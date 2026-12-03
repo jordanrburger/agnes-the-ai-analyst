@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import logging
 import threading
 import time
@@ -618,8 +620,57 @@ def _worker(ctx: _Run) -> None:
 def _dispatch(ctx: _Run) -> None:
     workers = max(1, min(instance_config.get_brain_score_settings().parallel_attempts, len(ctx.plan.slots)))
     with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="brain-score") as pool:
-        for future in [pool.submit(_worker, ctx) for _ in range(workers)]:
+        for future in [pool.submit(contextvars.copy_context().run, _worker, ctx) for _ in range(workers)]:
             future.result()
+
+
+def _budget_covers(run_id: str, usd: Decimal) -> bool:
+    run = brain_score_repo().get_run(run_id) or {}
+    spent = Decimal(str(run.get("cost_usd") or 0)) + Decimal(str(run.get("reserved_usd") or 0))
+    return spent + usd <= Decimal(str(run.get("budget_usd") or 0))
+
+
+def _story_guard(ctx: _Run) -> Callable[[str | None, Decimal], tuple[str, str] | None]:
+    def guard(persona_user_id: str | None, usd: Decimal) -> tuple[str, str] | None:
+        if not switch_value(SWITCH):
+            return "incomplete", "switched_off"
+        ended = _run_ended(ctx)
+        if ended is not None:
+            return ended
+        if persona_user_id is not None:
+            binding = ScoringBinding(
+                run_id=ctx.run_id,
+                attempt_id=f"story:{ctx.run_id}",
+                initiator_user_id=str(ctx.run["started_by"]),
+                acting_user_id=persona_user_id,
+            )
+            try:
+                scoring_identity.revalidate(binding)
+            except ScoringAuthorityLost as lost:
+                return "stopped_authority", lost.reason
+        if usd and not _budget_covers(ctx.run_id, usd):
+            return "stopped_budget", BUDGET
+        return None
+
+    return guard
+
+
+def _play_story(ctx: _Run) -> None:
+    from src.brain_score import story_phase
+
+    if not ctx.plan.story:
+        return
+    stop = story_phase.play(ctx.run_id, ctx.plan.story, job_id=ctx.job_id, guard=_story_guard(ctx))
+    if stop is not None:
+        ctx.stop.set(*stop)
+    elif _over_budget(ctx):
+        _stop_at_budget(ctx)
+
+
+def _answers(ctx: _Run) -> contextlib.AbstractContextManager[Any]:
+    from src.brain_testing.context import bind_test_run
+
+    return bind_test_run(ctx.run_id) if ctx.plan.story else contextlib.nullcontext()
 
 
 def _skip_rest(ctx: _Run) -> None:
@@ -728,7 +779,10 @@ def run_brain_score(
         ctx.stop.set(stop_status(str(run["stop_reason"])), str(run["stop_reason"]))
     else:
         try:
-            _dispatch(ctx)
+            _play_story(ctx)
+            if not ctx.stop.is_set():
+                with _answers(ctx):
+                    _dispatch(ctx)
         except Exception:
             logger.exception("brain score: run %s failed while answering", run_id)
             ctx.stop.set("incomplete", ATTEMPT_FAILED)

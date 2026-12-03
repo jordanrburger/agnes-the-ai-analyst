@@ -702,6 +702,12 @@ _SETTINGS: list[tuple[str, str, Callable[[Any], str | None]]] = [
         lambda v: _pick({"final": "Final (no new versions or comments until set back to draft)", "draft": "Draft"}, v),
     ),
     (
+        "brain",
+        "Add to the Brain",
+        lambda v: ("Yes, as a Brain Artifact" if v else "No") if isinstance(v, bool) else None,
+    ),
+    ("brain_description", "What the Brain shows about it", _str),
+    (
         "visibility",
         "Who can open it",
         lambda v: _pick(_VISIBILITY, v),

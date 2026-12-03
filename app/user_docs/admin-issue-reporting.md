@@ -14,7 +14,7 @@ follow a report is in [Reporting a problem](/documentation/reporting-a-problem).
 ## Two ways to run it
 
 **Coordinators** are the group of your people who take every report no team
-clearly takes. With no group named, the `Admin` group is the coordinators.
+clearly takes, and any kind of report the rubric gives them on purpose. With no group named, the `Admin` group is the coordinators.
 
 | | Your own support only | With the support team (recommended) |
 | --- | --- | --- |
@@ -118,7 +118,10 @@ answer each report before it reaches its responder, and
 ## Setting up triage
 
 **The coordinators** are a group with people in it: a rubric that is on can't
-be saved while that group is empty.
+be saved while that group is empty. To have them take a kind of report on
+purpose, such as a request only an admin can carry out, describe it in
+`coordinators_description` instead of adding a "Does not take" line to every
+team.
 
 **Each responder team** is an existing group plus a name and a description,
 all triage reads about it. Write the description for a stranger:
@@ -132,6 +135,7 @@ An example rubric:
 {
   "enabled": true,
   "coordinators_group_id": "<id of your coordinators group>",
+  "coordinators_description": "Requests only an admin can carry out, such as moving a data app to another owner.",
   "responders": [
     {
       "id": "finance-data",

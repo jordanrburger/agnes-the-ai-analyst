@@ -18483,6 +18483,7 @@ def register_foundation_tools(
         space: str | None = None,
         is_space: bool | None = None,
         origin: str | None = None,
+        in_brain: bool | None = None,
     ) -> dict:
         """Find or search artifacts (reports, dashboards, documents) by title or keywords: list those you can read, yours and those shared with you.
 
@@ -18559,6 +18560,11 @@ def register_foundation_tools(
                     from memory) are listed only with ``origin="brain"``,
                     and a search (``q``) without ``origin`` adds the ones
                     you may read that match as ``brain_pages``.
+            in_brain: ``True`` for only Brain Artifacts (Final artifacts the
+                    company added to the Brain as reference), ``False`` for
+                    only the others. With ``q`` they rank above equal
+                    matches; read one with ``artifact_knowledge``. Rows
+                    carry ``brain_state``.
 
         Returns ``{"data": [{"id", "title", "status", "visibility",
         "head_version", "url", "share_url", "share_markdown", "owner_name", "via_group_ids", "my_tags",
@@ -18616,6 +18622,8 @@ def register_foundation_tools(
             params["is_space"] = is_space
         if origin is not None:
             params["origin"] = origin
+        if in_brain is not None:
+            params["in_brain"] = in_brain
         async with _self_call_client() as c:
             r = await c.get(f"{base_url}/api/artifacts", params=params, headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
@@ -22656,6 +22664,8 @@ def register_foundation_tools(
         chat_suggested_questions: list[str] | None = None,
         everyone_ends_at: str | None = None,
         public_link_ends_at: str | None = None,
+        brain: bool | None = None,
+        brain_description: str | None = None,
     ) -> dict:
         """Change an artifact's settings: title, who can open it (the people it is shared with, everyone signed in, or a public link, which only the owner turns on), comments, expiry and Ask Agnes, or mark it final or reopen it as a draft; Editors.
 
@@ -22765,7 +22775,19 @@ def register_foundation_tools(
                                    still opens the artifact); the same approval
                                    applies.
 
-        Returns the updated artifact row (with ``chat_enabled``,
+            brain:                With ``status="final"``: add the artifact to the
+                                   Brain as a Brain Artifact. Defaults to true when
+                                   you set final; pass false to keep a plain Final.
+                                   Only the owner or an admin can add it, so an
+                                   Editor's final still works and the result says
+                                   so. Tell the person what ``brain.message`` says.
+            brain_description:    What search shows about the Brain Artifact; it
+                                   replaces the head version's summary (at most
+                                   2000 characters).
+
+        Returns the updated artifact row (with ``brain`` — ``state``, ``result``,
+        ``domain_label`` and a ``message`` to relay — when final or ``brain`` was
+        passed, and ``chat_enabled``,
         ``chat_available`` — the switch AND the opt-in — and, for managers,
         ``chat_agent_id`` / ``chat_agent_name``). Mirrors
         ``PATCH /api/artifacts/{id}`` (+ ``PUT .../visibility``) and
@@ -22848,6 +22870,13 @@ def register_foundation_tools(
             result = await _artifact_call(
                 "put", f"/api/artifacts/{_path_segment(artifact_id)}/visibility", json=visibility_body
             )
+        if brain is None and status == "final":
+            current = await _artifact_call("get", f"/api/artifacts/{_path_segment(artifact_id)}")
+            brain = True if current.get("brain_available") else None
+        if brain is not None:
+            fields["brain"] = brain
+        if brain_description is not None:
+            fields["brain_description"] = brain_description
         if fields:
             result = await _artifact_call("patch", f"/api/artifacts/{_path_segment(artifact_id)}", json=fields)
         if result is None:

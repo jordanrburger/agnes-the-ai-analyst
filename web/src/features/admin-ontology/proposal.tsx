@@ -9,6 +9,7 @@ import { documentSample, edgeTypes, nodeTypes, PROPOSAL_DOCUMENTS } from './api'
 import type { StepDeps } from './deps'
 import { exampleOf, synonymsOf, typeDescription } from './model'
 import type { TypeSearch } from './review'
+import { SourceRef } from './SourceRef'
 import { StepButton } from './StepButton'
 import { TextRows } from './TextRows'
 
@@ -77,9 +78,8 @@ function proposedRows(deps: StepDeps) {
           <>
             {typeDescription(spec ?? {}) || 'No description.'}
             <br />
-            {example
-              ? `Example from ${example.document}: “${example.quote}”`
-              : 'No example quote from the sample.'}
+            {example ? `“${example.quote}”` : 'No example quote.'}
+            {example && <SourceRef draft={deps.draft} example={example} />}
           </>
         ),
       }

@@ -117,6 +117,12 @@ reach all your data, skills, connections or memory stays that way on the copy, w
 | Team channels and voice calls | **Where you reach it** in the panel |
 | Unattended approvals, allowed actions, run limits, model and monthly token cap, runtime, tone, greeting | Ask the agent in its chat, or use `agnes agent update` |
 
+A connection, plugin or memory domain you attach or remove in **Works with**
+reaches a conversation that is already open in the web at your next message
+there: the agent then has the tools of a connection you just attached, without
+starting a new conversation (see
+[Long conversations](/documentation/agent-conversations#long-conversations)).
+
 When the agent's data includes a table with an access policy or a SharePoint collection, a schedule, **Run now** or an inbound trigger runs the agent with your access. A table shows only the rows you can see; a SharePoint collection shows all documents in the collection, or, while SharePoint document-level access is on, only the documents you can open in SharePoint.
 
 A name set in the panel takes up to 40 characters. Through the API or

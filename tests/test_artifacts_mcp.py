@@ -741,7 +741,7 @@ def test_artifact_settings_with_status_changes_nothing_while_status_is_off(statu
     ):
         tv.get.return_value = "tok"
         client = MC.return_value.__aenter__.return_value
-        client.patch, client.put = verb("patch"), verb("put")
+        client.patch, client.put, client.get = verb("patch"), verb("put"), verb("get")
         if status_on:
             _run(mod.artifact_settings(REF, status="final", visibility="public"))
         else:
@@ -749,7 +749,7 @@ def test_artifact_settings_with_status_changes_nothing_while_status_is_off(statu
                 _run(mod.artifact_settings(REF, status="final", visibility="public"))
             assert refused.value.response.status_code == 409
             assert refused.value.response.json()["detail"]["error"] == "artifact_status_disabled"
-    assert order == (["put", "patch"] if status_on else [])
+    assert order == (["put", "get", "patch"] if status_on else [])
 
 
 _ROUTE_CASES = [

@@ -496,6 +496,22 @@ reviewed by and assigned to the owner, mentioning the culprit PR's author.
 Nothing is merged automatically, at most 4 revert PRs open per day, and a
 release-cut PR is never reverted by the bot.
 
+**A red nightly is triaged too.** The hourly run never runs `rich-extras`, so a
+nightly-only red would otherwise find no culprit. When the scheduled `ci.yml`
+run fails a `test`, `test-shard`, `test-pg` or `rich-extras` job, its
+`nightly-triage` job dispatches `postmerge.yml` with `run_id` set to that run
+(`dry_run` follows `POSTMERGE_LIVE`). The adopt step waits up to
+`POSTMERGE_ADOPT_WAIT_S` for the run's test jobs to finish, not for the slower
+Docker E2E. When `rich-extras` failed, triage takes only its failures and
+installs exactly what that job installs (`dev server docling embeddings`, no
+`extraction`), so a test cannot pass on a parser the nightly does not have; the
+shard failures of the same run are left to the hourly run. The last good commit
+is then one whose scheduled or dispatched run passed `rich-extras` as well as
+every shard, searched `POSTMERGE_NIGHTLY_LOOKBACK` commits back. A run
+started with `run_id` (the nightly or by hand) reports only the bisect result,
+never writes `postmerge-state` and never posts the green message, so the hourly
+state of `main` stays what the hourly runs saw.
+
 Slack, not an issue, carries the news, through the `POSTMERGE_SLACK_WEBHOOK`
 secret (an incoming webhook of the channel that should get these messages; when
 it is unset the nightly run's `CI_NIGHTLY_SLACK_WEBHOOK` is used), and only when

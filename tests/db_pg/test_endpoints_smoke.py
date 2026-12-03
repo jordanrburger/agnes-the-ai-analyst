@@ -466,6 +466,32 @@ class TestDataAppLabelsSmoke:
 
 
 @pytest.mark.pg_only
+class TestBrainArtifactsSmoke:
+    def test_brain_toggle_and_backfill(self, seeded_app_both, monkeypatch):
+        from tests.artifacts.fakes import FakeObjectStore
+
+        monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+        monkeypatch.setenv("AGNES_ARTIFACTS_HOST", "hub.agnes.example.com")
+        monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: FakeObjectStore())
+        monkeypatch.setattr("src.artifacts.brain.available", lambda: True)
+        c = seeded_app_both["client"]
+        owner, admin = _analyst_headers(seeded_app_both), _admin_headers(seeded_app_both)
+        made = c.post("/api/artifacts", json={"markdown": "# Smoke\n\nbody\n", "title": "Smoke"}, headers=owner)
+        assert made.status_code == 201, made.text
+        artifact_id = made.json()["id"]
+        assert c.patch(f"/api/artifacts/{artifact_id}", json={"status": "final"}, headers=owner).status_code == 200
+        removed = c.put(f"/api/artifacts/{artifact_id}/brain", json={"added": False}, headers=owner)
+        assert removed.status_code == 200, removed.text
+        assert removed.json()["state"] == "declined"
+        listed = c.post("/api/admin/brain-artifacts/backfill", json={"limit": 1, "dry_run": True}, headers=admin)
+        assert listed.status_code == 200, listed.text
+        assert {"added", "skipped_no_description", "skipped_no_description_total", "failed", "remaining"} <= set(
+            listed.json()
+        )
+        assert c.post("/api/admin/brain-artifacts/backfill", json={}, headers=owner).status_code == 403
+
+
+@pytest.mark.pg_only
 class TestRecentArtifactsSmoke:
     def test_recent_artifacts_round_trip(self, seeded_app_both, monkeypatch):
         from app import switches
