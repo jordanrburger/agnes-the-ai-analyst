@@ -160,13 +160,14 @@ itself rather than by any explicit deploy call. Instead:
    **never push it to the draft's branch.**
 3. Diff against that recorded SHA, not the branch ref — once you've
    committed locally, the branch ref *is* your commit, so `git diff
-   <branch>` emits nothing. Use `git diff --binary <base-sha> HEAD`, and put
-   the resulting patch, verbatim, together with that base SHA and the exact
-   reason the build can't happen here (no npm registry / wrong-arch binary /
-   etc.), into the draft's `description` (`data_app_set_description`) — a
-   patch a human can apply is a durable handoff; a local commit only you can
-   see is not. The base SHA lets them tell if the draft branch has moved
-   since.
+   <branch>` emits nothing. Use `git diff --binary <base-sha> HEAD`, and
+   hand the resulting patch to the user in chat, verbatim, together with
+   that base SHA and the exact reason the build can't happen here (no npm
+   registry / wrong-arch binary / etc.). **Do not write it to the draft's
+   `description`** (`data_app_set_description` replaces the whole field —
+   it would erase any summary a human already wrote there, and applying the
+   patch doesn't restore it). The base SHA lets them tell if the draft
+   branch has moved since.
 4. Tell the user: apply that patch, run the real build, and push source and
    rebuilt `dist/` **together as one commit** — that single push is the only
    one that should reach the draft branch, so the auto-reload it triggers
