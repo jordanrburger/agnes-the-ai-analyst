@@ -1046,28 +1046,41 @@ _DIRECT_GOLDEN = {
     ),
     "filters": (
         [{"name": NAME, "filters": {"country": ["CZ"]}}],
-        b"",
+        b'{"name":"mrr_by_country","generation":7,"item":0,"columns":["n"],"row_count":1,"truncated":false,'
+        b'"refreshed_at":"2026-12-03T09:00:00+00:00","ms":0,'
+        b'"filters":{"filters":{"country":["CZ"]},"time_range":{"from":"2026-11-03","to":"2026-12-03"}},'
+        b'"rows":[[1]]}\n'
+        b'{"done":true,"generation":7}\n',
         (0, 1, 1),
         [(NAME, ["country"], False, [], "ready")],
         [("done", None)],
     ),
     "refused": (
         [{"name": "orders_in_range", "params": {"from": "2025-12-31"}}],
-        b"",
+        b'{"name":"orders_in_range","generation":7,"item":0,"error":{"code":"parameter_out_of_range","status":422,'
+        b'"message":"parameter \'from\' is below its minimum","hint":"send params as {name: value}; a list '
+        b"parameter takes a JSON array, [] for none; a date is a YYYY-MM-DD string within the parameter's min "
+        b'and max"}}\n'
+        b'{"done":true,"generation":7}\n',
         (0, 0, 0),
         [("orders_in_range", [], False, ["from"], "not_run")],
         [("done", None)],
     ),
     "oversized": (
         ["orders_in_range"],
-        b"",
+        b'{"name":"orders_in_range","generation":7,"error":{"code":"result_too_large","status":413,'
+        b'"message":"the result is 149 bytes, over the 60 byte limit",'
+        b'"hint":"narrow the query (fewer columns, a filter) or lower its max_rows"}}\n'
+        b'{"done":true,"generation":7}\n',
         (1, 0, 0),
         [],
         [("done", None)],
     ),
     "remote": (
         ["orders_in_range"],
-        b"",
+        b'{"name":"orders_in_range","generation":7,"error":{"code":"invalid_queries","status":422,'
+        b'"message":"REMOTE"}}\n'
+        b'{"done":true,"generation":7}\n',
         (1, 0, 0),
         [],
         [("done", None)],
@@ -1110,6 +1123,7 @@ def test_the_reader_host_query_route_answers_exactly_as_before_the_compute_core(
     from tests._wait import wait_until
 
     body, expected, charges, audits, timings = _DIRECT_GOLDEN[case]
+    _viewer_query_limits_one_at_a_time(monkeypatch)
     limits["max_refreshes_per_day"] = 100
     if case == "oversized":
         limits["max_result_bytes"] = 60
@@ -1126,7 +1140,6 @@ def test_the_reader_host_query_route_answers_exactly_as_before_the_compute_core(
     monkeypatch.setattr(
         code_review, "viewer_hold", lambda artifact, number, repo=None: hold if case == "held" else None
     )
-    _viewer_query_limits_one_at_a_time(monkeypatch)
     recorded: list[tuple] = []
     finished: list[tuple] = []
 
