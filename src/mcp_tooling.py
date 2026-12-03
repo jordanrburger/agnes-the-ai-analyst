@@ -712,14 +712,36 @@ def _with_document_read(hit: Any, tool_name: str) -> dict | None:
 _MENTION_FIELDS = ("file_id", "corpus_id", "chunk_id", "page", "passages", "source_url", "filename", "snippet")
 
 
-def _fit_mentions(mentions: dict, budget: int, keep: int | None = None) -> dict:
+def _fitting_prefix(items: list, room: float, size: Callable[[Any], int]) -> list:
+    used = 0
+    for index, item in enumerate(items):
+        used += size(item)
+        if used > room:
+            return items[:index]
+    return items
+
+
+def _citation_size(item: dict) -> int:
+    return wire_size({"mentions": {"listed": [item]}}) - wire_size({"mentions": {"listed": []}})
+
+
+def _list_citations(mentions: dict, listed: list, total: int) -> dict:
+    out = {**mentions, "listed": listed}
+    if len(listed) < total:
+        out["listed_note"] = (
+            f"{len(listed)} of {total} listed documents fit here; narrow with collection_id or path_prefix to see others."
+        )
+    return out
+
+
+def _fit_mentions(mentions: dict, budget: int) -> dict:
     from src.artifacts.agent_access import fence_untrusted
 
     fitted = dict(mentions)
     if counted := mentions.get("counted"):
         whole = list(counted)
-        while budget > 0 and whole and len(json.dumps(whole, ensure_ascii=False)) > budget * 0.15:
-            whole.pop()
+        if budget > 0:
+            whole = _fitting_prefix(whole, budget * 0.15, lambda name: len(json.dumps(name, ensure_ascii=False)) + 2)
         fitted["counted"] = fence_untrusted(json.dumps(whole, ensure_ascii=False))
         if len(whole) < len(counted):
             fitted["counted_note"] = f"{len(whole)} of {len(counted)} counted words and phrases fit here."
@@ -734,20 +756,21 @@ def _fit_mentions(mentions: dict, budget: int, keep: int | None = None) -> dict:
         for item in mentions["listed"]
     ]
     total = len(listed)
-    listed = listed[:keep]
-    while budget > 0 and listed and wire_size({**fitted, "listed": listed}) > budget * 0.75:
-        listed.pop()
-    fitted["listed"] = listed
-    if len(listed) < total:
-        fitted["listed_note"] = (
-            f"{len(listed)} of {total} listed documents fit here; narrow with collection_id or path_prefix to see others."
-        )
-    return fitted
+    if budget > 0:
+        room = budget * 0.75 - wire_size({**fitted, "listed": []})
+        listed = _fitting_prefix(listed, room, _citation_size)
+    return _list_citations(fitted, listed, total)
 
 
 def compact_search_results(payload: Any, tool_name: str, *, budget: int | None = None) -> Any:
     if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
         return payload
+    limit = search_max_chars() if budget is None else budget
+    mentions = payload.get("mentions")
+    if isinstance(mentions, dict):
+        total_citations = len(mentions.get("listed") or [])
+        mentions = _fit_mentions(mentions, limit)
+        payload = {**payload, "mentions": mentions}
     first_document = len(payload["results"])
     if tool_name in {"knowledge_search", "collections_search"} and payload.get("source") != "local":
         hits = []
@@ -772,17 +795,21 @@ def compact_search_results(payload: Any, tool_name: str, *, budget: int | None =
             )
         return protected
 
-    mentions = payload.get("mentions")
-    if not isinstance(mentions, dict):
-        return _compact_search_results(payload, tool_name, budget=budget, finalize=protect)
-    limit = search_max_chars() if budget is None else budget
-    keep = None
-    while True:
-        fitted = _fit_mentions(mentions, limit, keep)
-        result = _compact_search_results({**payload, "mentions": fitted}, tool_name, budget=budget, finalize=protect)
-        if "mentions" in result or not fitted.get("listed"):
-            return result
-        keep = len(fitted["listed"]) - 1
+    if isinstance(mentions, dict) and limit > 0 and mentions.get("listed"):
+        bare = {**payload, "mentions": _list_citations(mentions, [], total_citations)}
+        shell = protect(
+            _with_results(
+                _cap_envelope(bare, SEARCH_TEXT_FLOOR),
+                tool_name,
+                [],
+                total=len(payload["results"]),
+                budget=limit,
+            )
+        )
+        listed = _fitting_prefix(mentions["listed"], limit - wire_size(shell), _citation_size)
+        payload = {**payload, "mentions": _list_citations(mentions, listed, total_citations)}
+
+    return _compact_search_results(payload, tool_name, budget=budget, finalize=protect)
 
 
 def _compact_search_results(
