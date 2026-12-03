@@ -1219,11 +1219,11 @@ egress() {
 set -e
 uplink="$(ip -o route show default | awk '"'"'{print $5; exit}'"'"')"
 [ -n "$uplink" ]
-while iptables -D DOCKER-USER -i incusbr0 -j ACCEPT 2>/dev/null; do :; done
-iptables -C DOCKER-USER -i incusbr0 -o "$uplink" -j ACCEPT 2>/dev/null || iptables -I DOCKER-USER -i incusbr0 -o "$uplink" -j ACCEPT
-iptables -C DOCKER-USER -o incusbr0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT 2>/dev/null || iptables -I DOCKER-USER -o incusbr0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
-while iptables -D DOCKER-USER -i incusbr0 -d 169.254.169.254 -j REJECT 2>/dev/null; do :; done
-iptables -I DOCKER-USER -i incusbr0 -d 169.254.169.254 -j REJECT' && changed=0
+rules="$(iptables -w 10 -S DOCKER-USER)"
+swap="$(printf "%s\n" "$rules" | sed -n -e "s/^-A \(DOCKER-USER -i incusbr0 -j ACCEPT\)$/-D \1/p" -e "s/^-A \(DOCKER-USER -d 169[.]254[.]169[.]254\/32 -i incusbr0 -j REJECT .*\)$/-D \1/p"
+iptables -w 10 -C DOCKER-USER -i incusbr0 -o "$uplink" -j ACCEPT 2>/dev/null || echo "-I DOCKER-USER -i incusbr0 -o $uplink -j ACCEPT"
+iptables -w 10 -C DOCKER-USER -o incusbr0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT 2>/dev/null || echo "-I DOCKER-USER -o incusbr0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT")"
+printf "%s\n" "*filter" "$swap" "-I DOCKER-USER -d 169.254.169.254/32 -i incusbr0 -j REJECT --reject-with icmp-port-unreachable" COMMIT | iptables-restore -w 10 -n' && changed=0
   chmod 0755 /usr/local/sbin/agnes-incus-forward
   put /etc/systemd/system/agnes-incus-forward.service "[Unit]
 Description=Let Incus instances reach the network past Docker's FORWARD policy, egress only, never the cloud metadata server
