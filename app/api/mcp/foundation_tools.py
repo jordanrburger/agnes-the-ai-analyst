@@ -23276,7 +23276,7 @@ def register_foundation_tools(
                                    that incorporated it.
             note:                 Optional note (max 500 characters).
 
-        Returns the updated thread. Mirrors
+        Returns the updated thread, the text people wrote fenced as untrusted. Mirrors
         ``PATCH /api/artifacts/{id}/comments/{thread_id}`` and
         ``agnes artifact comment-status``.
         """
@@ -23286,9 +23286,14 @@ def register_foundation_tools(
             payload["addressed_in_version"] = addressed_in_version
         if note is not None:
             payload["note"] = note
-        return await _artifact_call(
+        from src.artifacts.agent_access import COMMENT_UNTRUSTED_NOTICE, fence_comment_thread
+
+        thread = await _artifact_call(
             "patch", f"/api/artifacts/{_path_segment(artifact_id)}/comments/{_path_segment(thread_id)}", json=payload
         )
+        if not isinstance(thread, dict):
+            return thread
+        return {**fence_comment_thread(thread), "untrusted": True, "notice": COMMENT_UNTRUSTED_NOTICE}
 
     @tool(read_only=False, destructive=True, idempotent=True, title="Delete Artifact Comment Thread")
     async def artifact_comment_delete(artifact_id: str, thread_id: str) -> dict:

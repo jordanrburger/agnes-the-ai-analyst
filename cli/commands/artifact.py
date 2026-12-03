@@ -2574,11 +2574,19 @@ def comment_status(
     resp = api_patch(f"{_BASE}/{artifact_id}/comments/{thread_id}", json=body)
     if resp.status_code != 200:
         _fail(resp, ref=artifact_id)
+    from src.artifacts.agent_access import COMMENT_UNTRUSTED_NOTICE, fence_comment_thread, fence_untrusted
+
     row = resp.json()
     if as_json:
-        typer.echo(json.dumps(row, indent=2, default=str))
+        typer.echo(
+            json.dumps(
+                {**fence_comment_thread(row), "untrusted": True, "notice": COMMENT_UNTRUSTED_NOTICE},
+                indent=2,
+                default=str,
+            )
+        )
         return
-    typer.echo(_comment_line(row))
+    typer.echo(fence_untrusted(_comment_line(row)))
 
 
 @artifact_app.command("share", rich_help_panel=_SECTION_SHARING)
