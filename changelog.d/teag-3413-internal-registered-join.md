@@ -5,3 +5,4 @@
   policied table is still refused with a message that says so, and a table over the 1,000,000-row limit is refused.
   The built-in side keeps its row scope (your own rows, other people's private sessions left out), and the query runs
   on a connection that cannot read files or attach databases. On a DuckDB-backed instance the join is still refused.
+  The `username` note on the session tables now says the Claude Enterprise tables join in one SELECT there.

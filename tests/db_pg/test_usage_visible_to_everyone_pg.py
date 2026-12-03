@@ -242,3 +242,10 @@ def test_session_descriptions_name_the_claude_enterprise_tables_the_caller_can_r
     for surface in ("username", "turns", "agnes_sessions", "agnes_sessions_everyone", "agnes_turns"):
         assert described[surface].startswith(f"{plain[surface]} "), surface
     assert described["agnes_telemetry"] == plain["agnes_telemetry"]
+    assert "one SELECT can join team_claude_tokens" in described["username"]
+
+    table_registry_repo().set_access_policy(
+        "ce_usage", sql="SELECT * FROM team_claude_tokens", note=None, updated_by="t"
+    )
+    invalidate_for_table("ce_usage", _publish=False)
+    assert "query team_claude_tokens separately" in username("agnes_sessions_everyone")

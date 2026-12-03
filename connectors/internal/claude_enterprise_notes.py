@@ -16,6 +16,7 @@ def _appended(text: str | None, note: str) -> str:
 class ClaudeEnterpriseNotes:
     tables: tuple[str, ...] = ()
     usage_tables: tuple[str, ...] = ()
+    policied_tables: tuple[str, ...] = ()
 
     def description(self, table_id: str, text: str | None) -> str | None:
         if not self.usage_tables:
@@ -37,12 +38,24 @@ class ClaudeEnterpriseNotes:
     def column(self, column: str, text: str) -> str:
         if column != "username" or not self.tables:
             return text
-        return _appended(
-            text,
-            f"Matches email of {', '.join(self.tables)} on lower(username) = lower(email); query each side "
-            "separately, as one SELECT cannot join a built-in table with a registered one; "
-            "their user_id is a different id.",
-        )
+        from src.repositories import use_pg
+
+        joinable = [t for t in self.tables if t not in self.policied_tables] if use_pg() else []
+        separate = [t for t in self.tables if t not in joinable]
+        clauses = [f"Matches email of {', '.join(self.tables)} on lower(username) = lower(email)"]
+        if joinable:
+            clauses.append(
+                f"one SELECT can join {', '.join(joinable)} with this table; put the time filter on this table "
+                "in WHERE, qualified with its alias (for example WHERE s.started_at >= now() - INTERVAL 30 DAY)"
+            )
+        if separate:
+            reason = (
+                "a registered table with an access policy cannot join a built-in table"
+                if use_pg()
+                else "one SELECT cannot join a built-in table with a registered one"
+            )
+            clauses.append(f"query {', '.join(separate)} separately, as {reason}")
+        return _appended(text, "; ".join([*clauses, "their user_id is a different id"]) + ".")
 
 
 def _notes(readable_rows: Iterable[Mapping[str, Any]]) -> ClaudeEnterpriseNotes:
@@ -51,6 +64,7 @@ def _notes(readable_rows: Iterable[Mapping[str, Any]]) -> ClaudeEnterpriseNotes:
     tables = [r for r in readable_rows if r.get("source_type") == "claude_enterprise"]
     return ClaudeEnterpriseNotes(
         tables=tuple(sorted(view_name_for_registry_row(r) for r in tables)),
+        policied_tables=tuple(sorted(view_name_for_registry_row(r) for r in tables if r.get("access_policy_sql"))),
         usage_tables=tuple(
             sorted(view_name_for_registry_row(r) for r in tables if r.get("source_table") == "usage_daily")
         ),
