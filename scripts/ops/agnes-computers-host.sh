@@ -132,7 +132,7 @@ running_incus() {
 
 install_incus() {
   if type -P incus >/dev/null \
-    && { [ -z "$MARKER_PHASE" ] || [ "$(dpkg-query -W -f '${db:Status-Status}' incus 2>/dev/null)" = installed ]; }; then
+    && { [ -z "$MARKER_PHASE" ] || [ "$(dpkg-query -W -f '${db:Status-Status} ' incus btrfs-progs 2>/dev/null)" = "installed installed " ]; }; then
     return 1
   fi
   . /etc/os-release
@@ -414,16 +414,11 @@ compose_profiles() {
 }
 
 hold_sidecar() {
-  local containers profiles kept
-  profiles="$(compose_profiles)"
-  case ",$profiles," in
-    *,computers,*)
-      kept=",$profiles,"
-      kept="${kept//,computers,/,}"
-      kept="${kept#,}"
-      rewrite_env '^COMPOSE_PROFILES=' "COMPOSE_PROFILES=${kept%,}"
-      ;;
-  esac
+  local containers kept
+  if grep -Eq "^COMPOSE_PROFILES=(.*[,\"' ])?computers([,\"' ]|\$)" "$ENV_FILE"; then
+    kept="$(compose_profiles | tr ',' '\n' | awk '$0 != "" && $0 != "computers"' | paste -sd, -)"
+    rewrite_env '^COMPOSE_PROFILES=' "COMPOSE_PROFILES=$kept"
+  fi
   containers="$(docker ps -aq --filter "name=^${SIDECAR}\$")"
   if [ -n "$containers" ]; then
     docker rm -f "$SIDECAR" >/dev/null
@@ -492,9 +487,9 @@ for profile in query("/1.0/profiles?recursion=1"):
     computer = profile["name"] == "agnes-computer"
     devices = {"root": root, "eth0": {**nic, "security.port_isolation": "true"} if computer else nic}
     ours = all(devices.get(name) == device for name, device in profile["devices"].items())
-    if not ours or profile["name"] not in ("default", "agnes-computer") or set(profile["config"]) - {"boot.autostart"}:
+    if not ours or profile["name"] not in ("default", "agnes-computer") or profile["config"] not in (({}, {"boot.autostart": "false"}) if computer else ({},)):
         held.append(profile["name"])
-held += query("/1.0/certificates") + [k for k in query("/1.0")["config"] or {} if not k.startswith("volatile.")]
+held += query("/1.0/network-acls") + query("/1.0/certificates") + [k for k in query("/1.0")["config"] or {} if not k.startswith("volatile.")]
 held += [p for p in query("/1.0/projects") if p.rsplit("/", 1)[1] != "default"]
 sys.exit(1 if held else 0)
 '
@@ -509,7 +504,9 @@ mounts_below_incus() {
 }
 
 first_entry() {
-  if [ -d "$1" ]; then
+  if [ -L "$1" ]; then
+    echo "$1"
+  elif [ -e "$1" ]; then
     find "$@" -print -quit
   fi
 }
@@ -627,7 +624,7 @@ prepare_disk() {
     fi
     return 0
   fi
-  if type -P incus >/dev/null || [ -n "$(ls -A "$INCUS_DIR" 2>/dev/null)" ] || ! udevadm settle --timeout=60; then
+  if type -P incus >/dev/null || { [ -e "$INCUS_DIR" ] && [ "$(find "$INCUS_DIR" -mindepth 1 -print -quit || echo unreadable)" ]; } || ! udevadm settle --timeout=60; then
     return 0
   fi
   declare_disk
@@ -717,22 +714,31 @@ try:
             os.makedirs(store, mode=0o700, exist_ok=True)
             os.rename(source, os.path.join(store, f"{stamp}-{folder}-{name}"))
 
+    plan = []
     for folder, kind in KINDS:
-        for name in folders(folder):
+        snapshots = folder + "-snapshots"
+        names = folders(folder)
+        parents = set(folders(snapshots))
+        for name in parents.union(names):
+            folders(snapshots, name)
+        for name in names:
             reason = fault(folder, kind, name)
             if reason and name in known:
                 stop(f"the machine {name} cannot be recovered ({reason}), but Incus already has one of that name; nothing is moved")
             if reason:
-                move(folder, name)
-                move(folder + "-snapshots", name)
-                warn(f"the machine {name} cannot be recovered ({reason}); it was moved to agnes-set-aside on the Computers disk, and its home is kept")
-        left = set(folders(folder))
-        for name in folders(folder + "-snapshots"):
-            if name not in left and folders(folder + "-snapshots", name):
-                if name in known:
-                    stop(f"Incus has the machine {name}, but the Computers disk holds only its snapshots; nothing is moved")
-                move(folder + "-snapshots", name)
-                warn(f"the snapshots of the missing machine {name} were moved to agnes-set-aside on the Computers disk")
+                plan.append((folder, name, f"the machine {name} cannot be recovered ({reason}); it was moved to agnes-set-aside on the Computers disk, and its home is kept"))
+                if name in parents:
+                    plan.append((snapshots, name, None))
+        for name in sorted(parents.difference(names)):
+            if not folders(snapshots, name):
+                continue
+            if name in known:
+                stop(f"Incus has the machine {name}, but the Computers disk holds only its snapshots; nothing is moved")
+            plan.append((snapshots, name, f"the snapshots of the missing machine {name} were moved to agnes-set-aside on the Computers disk"))
+    for folder, name, message in plan:
+        move(folder, name)
+        if message:
+            warn(message)
     subprocess.run(["btrfs", "filesystem", "sync", top], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, check=True)
 finally:
     subprocess.run(["umount", top], stdin=subprocess.DEVNULL, check=True)
@@ -780,7 +786,7 @@ for folder, kind in (("containers", "container"), ("virtual-machines", "virtual-
             if not os.path.islink(path) or os.path.realpath(path) != os.path.realpath(os.path.join(pool, link, name)):
                 missing.append("the link " + path)
 if missing:
-    stop("the recovery left out " + ", ".join(missing) + "; restarting the host starts it over")
+    stop("the recovery left out " + ", ".join(missing))
 ' "$INCUS_DIR" "$POOL_DIR"
 }
 
@@ -944,6 +950,9 @@ for url in query("/1.0/storage-pools/agnes/volumes/image"):
 
 prune_images() {
   local known path name found
+  if [ -L "$POOL_DIR/images" ]; then
+    return 1
+  fi
   exec 8>"$IMAGE_LOCK" || return 1
   if ! flock -n 8; then
     log "an image is being built; the images left on the Computers disk stay"
@@ -972,7 +981,7 @@ prune_images() {
 }
 
 require_pool_on_disk() {
-  if ! pool_on_disk; then
+  if ! pool_on_disk || { [ "$MARKER_UUID" != - ] && [ "$(disk_uuid)" != "$MARKER_UUID" ]; }; then
     fail "the pool agnes is not on the Computers disk whose recovery was started (its source is ${POOL_SOURCE:-unknown})"
   fi
 }
@@ -1025,6 +1034,7 @@ recover_pool() {
   if [ "$POOL_STATUS" != Created ]; then
     fail "the import left the pool agnes in state ${POOL_STATUS:-missing}"
   fi
+  require_pool_on_disk
   unknown="$(unknown_volumes "$known")"
   if [ "$unknown" != 0 ]; then
     fail "$unknown volumes on the Computers disk were not imported"
