@@ -82,7 +82,7 @@ describe('Add a number previews', () => {
   it('reads each preview through Home, not the artifact data route', async () => {
     const api = client()
     renderTiles(vi.fn(), api)
-    await userEvent.click(await screen.findByRole('button', { name: 'Add a number' }))
+    await userEvent.click(await screen.findByRole('button', { name: /^Add a number/ }))
     await waitFor(() => expect(api.candidateValue).toHaveBeenCalledTimes(2))
     const asked = (api.candidateValue as ReturnType<typeof vi.fn>).mock.calls.map((call) => call[1])
     expect(asked.sort()).toEqual(['open_receivables', 'revenue_mtd'])
