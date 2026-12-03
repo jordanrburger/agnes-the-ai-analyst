@@ -11,3 +11,7 @@
   loaded. It is now worked out once per page of messages.
 - Opening an agent loads the selected conversation's history without also loading other agents' histories.
 - Chat and agent pages load chart and code editor components when they are needed.
+- Managed instances can serve versioned web files directly through Caddy and keep the previous version's files available to open browser tabs during upgrades.
+
+### Internal
+- Measure Copilot workspace lock and executor waits separately from plugin authorization, collection, and file writes.
