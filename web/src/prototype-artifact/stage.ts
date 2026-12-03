@@ -139,6 +139,7 @@ export const createStage = (): Stage => {
   window.agnesPrototypeBody = () => stageElement() ?? document.body
   window.agnesPrototypeScrollTo = scrollStage
   window.agnesPrototypeTop = topInStage
+  window.agnesPrototypeScrollY = () => stageElement()?.scrollTop ?? window.scrollY
 
   const fit = () => {
     const stage = stageElement()

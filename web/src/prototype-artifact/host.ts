@@ -16,6 +16,7 @@ declare global {
     agnesPrototypeRealRect?: (element: Element) => DOMRect
     agnesPrototypeBody?: () => HTMLElement
     agnesPrototypeTop?: (element: Element) => number
+    agnesPrototypeScrollY?: () => number
     agnesPrototypeScrollTo?: (...args: [ScrollToOptions?] | [number, number]) => void
     agnesPrototypeSuccess?: (
       text: string,
