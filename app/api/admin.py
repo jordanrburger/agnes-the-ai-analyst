@@ -8780,7 +8780,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "string",
             "default": "",
             "hint": (
-                "Empty by default. The address of the Agnes instance this one copies finished sessions and Brain "
+                "Empty by default. The address of the instance this one copies finished sessions and Brain "
                 "knowledge from, for example `https://agnes.example.com`: https, or http on this machine only. The "
                 "source's service account token goes in the vault (`agnes admin mirror token set`), never here. "
                 "With both set, the mirror runs on the schedule below. Read on every scheduler tick."
