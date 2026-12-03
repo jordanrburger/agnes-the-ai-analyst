@@ -946,12 +946,28 @@ def test_r12_the_manifest_and_the_agent_status_only_describe_a_report_that_compu
     by_name = {entry["name"]: entry for entry in manifest["queries"]}
     assert set(by_name) == {"revenue", "regions"}
     assert by_name["revenue"]["sql"] == "SELECT 1 AS n FROM orders" and by_name["revenue"]["description"] == "money"
-    assert all(entry["refreshed_at"] is None and entry["row_count"] is None for entry in manifest["queries"])
+    kept_result_fields = {
+        "refreshed_at",
+        "stale_seconds",
+        "row_count",
+        "truncated",
+        "last_error",
+        "last_attempt_at",
+        "result_duration_ms",
+        "last_attempt_duration_ms",
+        "last_attempt_status",
+        "auto_refresh_due",
+        "withheld",
+    }
+    assert all(not kept_result_fields & entry.keys() for entry in manifest["queries"])
     status = _own_status(live, pub, monkeypatch)
-    assert (status["scope"], status["reason"]) == ("personal", "computed_on_read")
-    assert (status["can_refresh"], status["next_allowed_at"], status["refresh"]) == (False, None, {"state": "idle"})
-    assert {q["name"]: q["state"] for q in status["queries"]} == {"revenue": "not_run", "regions": "not_run"}
-    assert status["not_computed"] == [] and status["refreshed_at"] is None
+    assert (status["scope"], status["reason"], status["can_refresh"]) == ("personal", "computed_on_read", False)
+    assert {q["name"]: q["state"] for q in status["queries"]} == {
+        "revenue": "computed_on_read",
+        "regions": "computed_on_read",
+    }
+    assert all(set(q) == {"name", "state"} for q in status["queries"])
+    assert not {"refresh_min_interval_s", "refresh", "next_allowed_at", "refreshed_at", "not_computed"} & status.keys()
     assert guard.touched == [] and _delta(before, _ledger_accesses()) == {} and runner.calls == []
 
 
@@ -971,3 +987,52 @@ def test_r1_with_the_switch_off_the_manifest_and_the_agent_status_keep_their_kep
     assert (status["scope"], status["reason"]) == ("personal", None)
     assert {q["name"]: q["state"] for q in status["queries"]} == {"revenue": "ready", "regions": "ready"}
     assert _delta(before, _ledger_accesses()).get(("reader_snapshot", "read"), 0) > 0
+
+
+def test_access_revoked_while_a_base_query_runs_sends_no_rows_to_the_agent_or_the_direct_open(
+    svc, repos, live, runner, access, review, direct_switch, monkeypatch
+):
+    from src.artifacts import compute
+
+    pub = _artifact(svc, repos, mode="viewer")
+    plain_run = runner.run
+
+    def run(sql, **kwargs):
+        access.denied.add(("u2", "orders"))
+        return plain_run(sql, **kwargs)
+
+    monkeypatch.setattr(runner, "run", run)
+    agent = _agent_read(live, pub)
+    assert (agent["rows"], agent["refreshed_at"], agent["last_attempt_status"]) == ([], None, "failed")
+    access.denied.clear()
+    line = compute.ArtifactCompute(live).compute_one(_context(pub), "revenue", purpose="open")
+    assert line.answer["error"]["code"] == "access_denied" and "rows" not in line.answer
+    assert len(runner.calls) == 2
+
+
+def test_the_agent_read_forwards_the_cores_label_and_run_date_unchanged(
+    svc, repos, live, runner, review, direct_switch, monkeypatch
+):
+    from datetime import UTC, datetime
+
+    from src.artifacts import compute
+
+    pub = _artifact(svc, repos, mode="viewer")
+    seen: list = []
+    computed = compute.ArtifactCompute.compute_one
+
+    def kept(self, *args, **kwargs):
+        seen.append(computed(self, *args, **kwargs))
+        return seen[-1]
+
+    monkeypatch.setattr(compute.ArtifactCompute, "compute_one", kept)
+    served = _agent_read(live, pub)
+    meta = seen[-1].meta
+    assert served["verification"] == meta.projection and meta.projection["reason"] == "sql_entry"
+    assert served["run_date"] == meta.run_date == datetime.now(UTC).date().isoformat()
+    runner.results["SELECT 1 AS n FROM orders"] = RuntimeError("warehouse down")
+    failed = _agent_read(live, pub)
+    meta = seen[-1].meta
+    assert failed["verification"] == meta.projection
+    assert (meta.projection["status"], meta.projection["reason"]) == (meta.verification["status"], "refused")
+    assert "run_date" not in failed

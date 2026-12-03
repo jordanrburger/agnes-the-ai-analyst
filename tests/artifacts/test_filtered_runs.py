@@ -1629,3 +1629,68 @@ def test_the_core_alone_audits_a_filtered_agent_run_and_the_request_counts_its_r
         ("artifact.data.filtered_run", "reader_host"),
     ]
     assert rows[0]["params"]["status"] == "ready"
+
+
+def test_an_agent_run_refused_after_the_hour_turned_gives_back_the_hour_it_was_charged_in(
+    svc, repos, metrics, runs, runner, monkeypatch, direct_switch
+):
+    from app.artifacts.viewer_refresh_runs import MAX_ACTIVE_PER_READER
+    from src.artifacts import compute, filtered_runs
+
+    _no_hold(monkeypatch)
+    pub = _filterable_artifact(svc, repos, metrics, mode="viewer")
+    moments = iter([datetime(2026, 12, 3, 10, 59, 59, tzinfo=UTC)])
+    monkeypatch.setattr(filtered_runs, "_now", lambda: next(moments, datetime(2026, 12, 3, 11, 0, 0, tzinfo=UTC)))
+    held = [compute.admit("u2") for _ in range(MAX_ACTIVE_PER_READER)]
+    try:
+        with pytest.raises(ArtifactError) as busy:
+            _agent_variant(runs, pub, {"country": ["CZ"]})
+    finally:
+        for admission in held:
+            compute.release(admission)
+    assert busy.value.code == "direct_open_busy"
+    read = repos["pub"].read_counter
+    assert (read("filtered_runs", pub["id"], "2026-12-03T10"), read("filtered_runs", pub["id"], "2026-12-03T11")) == (
+        0,
+        0,
+    )
+
+
+def test_an_agent_run_that_never_executed_gives_back_its_artifact_hour(
+    svc, repos, metrics, runs, runner, monkeypatch, direct_switch
+):
+    from src.artifacts import compute
+    from src.artifacts.live_data import _ViewerQueryBusy
+
+    _no_hold(monkeypatch)
+    pub = _filterable_artifact(svc, repos, metrics, mode="viewer")
+
+    def busy(*args, **kwargs):
+        raise _ViewerQueryBusy(4, 60)
+
+    monkeypatch.setattr(compute._VIEWER_QUERY_SLOTS, "hold", busy)
+    with pytest.raises(ArtifactError) as refused:
+        _agent_variant(runs, pub, {"country": ["CZ"]})
+    assert (refused.value.status, refused.value.code) == (503, "query_slots_busy")
+    assert _variant_counts(repos, pub)[2] == 0 and runner.calls == []
+
+
+def test_a_filter_revoked_between_the_two_plans_is_refused_as_the_first_plan_would_and_costs_no_hour(
+    svc, repos, metrics, runs, runner, monkeypatch, direct_switch
+):
+    from src.artifacts.filtered_runs import FilteredRuns
+
+    _no_hold(monkeypatch)
+    pub = _filterable_artifact(svc, repos, metrics, mode="viewer")
+    planned = FilteredRuns.plan
+
+    def plan_then_revoke(self, *args, **kwargs):
+        made = planned(self, *args, **kwargs)
+        metrics["policies"].set_filter_policy(METRIC_ID, [], False, "u1")
+        return made
+
+    monkeypatch.setattr(FilteredRuns, "plan", plan_then_revoke)
+    with pytest.raises(ArtifactError) as refused:
+        _agent_variant(runs, pub, {"country": ["CZ"]})
+    assert (refused.value.status, refused.value.code) == (403, "filter_not_allowed")
+    assert _variant_counts(repos, pub)[2] == 0 and runner.calls == []

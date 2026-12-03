@@ -429,7 +429,7 @@ def test_data_says_a_report_that_computes_on_read_has_no_kept_numbers(runner, ap
     result = runner.invoke(app, ["artifact", "data", "p1"])
     assert result.exit_code == 0, result.output
     (line,) = [line for line in result.output.splitlines() if line.strip().startswith("rev")]
-    assert line.endswith("agnes artifact query p1 rev") and "refreshed_at=" not in line
+    assert "refreshed_at=" not in line and "rows=" not in line
 
 
 def test_data_settings_public_snapshot_switch(runner, api):

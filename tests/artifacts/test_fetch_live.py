@@ -711,6 +711,37 @@ def test_r11_an_agent_read_of_a_report_with_tool_fetches_keeps_the_kept_path_cou
     assert agent_access.computes_on_read(live, real_pub) is False
 
 
+@pytest.mark.parametrize("given", ["session_origin", "http_origin"])
+def test_a_read_that_falls_back_keeps_the_person_session_rule_of_its_declared_origin(
+    live, real_pub, upstream, runner, monkeypatch, direct_switch, given
+):
+    from types import SimpleNamespace
+
+    from src.artifacts import agent_access, compute
+    from src.source_access.refusals import SourceAccessRefusal
+
+    monkeypatch.setattr("src.artifacts.code_review.viewer_hold", lambda *_a, **_k: None)
+    agent_access.read_query(
+        real_pub, "revenue", level="read", policy="legacy_snapshot", viewer=VIEWER, live=live, schedule_review=False
+    )
+    runs = len(runner.calls)
+    monkeypatch.setattr("src.source_access.session_origin._get_session", lambda session_id: None)
+    request = SimpleNamespace(state=SimpleNamespace(token_payload={}, chat_session_id="shared-session"))
+    origin = compute.SessionOrigin("shared-session") if given == "session_origin" else compute.HttpOrigin(request)
+    with pytest.raises(SourceAccessRefusal) as refused:
+        agent_access.read_query(
+            real_pub,
+            "revenue",
+            level="read",
+            policy=agent_access.FRESH_WHEN_ENABLED,
+            origin=origin,
+            viewer=VIEWER,
+            live=live,
+            schedule_review=False,
+        )
+    assert refused.value.reason == "principal_unresolvable" and len(runner.calls) == runs
+
+
 def test_ask_agnes_carries_completeness_of_fetched_numbers(live, real_pub, upstream, monkeypatch):
     from src.artifacts import agent_access
 
