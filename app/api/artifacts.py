@@ -3474,24 +3474,31 @@ def _require_reader_data_parity(user: Any, pub: dict) -> None:
     audience.require_audience(pub, reader=user, status_code=403)
 
 
-async def _watch_disconnect(request: Request, cancel: threading.Event) -> None:
-    while not cancel.is_set():
+_WATCHERS: set[asyncio.Task] = set()
+
+
+async def _watch_disconnect(request: Request, cancel: threading.Event, finished: threading.Event) -> None:
+    while not (cancel.is_set() or finished.is_set()):
         message = await request.receive()
         if message.get("type") == "http.disconnect":
-            cancel.set()
+            if not finished.is_set():
+                cancel.set()
             return
 
 
 async def _until_disconnected(request: Request, cancel: threading.Event, work: Callable[[], Any]) -> Any:
-    watcher = asyncio.create_task(_watch_disconnect(request, cancel))
+    finished = threading.Event()
+    watcher = asyncio.create_task(_watch_disconnect(request, cancel, finished))
+    _WATCHERS.add(watcher)
+    watcher.add_done_callback(_WATCHERS.discard)
     try:
         return await run_in_threadpool(work)
     except BaseException:
         cancel.set()
         raise
     finally:
+        finished.set()
         watcher.cancel()
-        await asyncio.gather(watcher, return_exceptions=True)
 
 
 def _model_response(model: type[BaseModel], content: dict, status_code: int = 200) -> Response:

@@ -1305,7 +1305,10 @@ the request's row, so the route's fallback row is not written twice. The
 route runs the read and the response model in the thread pool, watches the
 request's receive channel and sets the core's cancel event when the caller
 disconnects (behind the app's middleware too) or the request task is
-cancelled. `GET /api/artifacts/{id}/data` answers such a report with
+cancelled. It never waits for the watcher to stop: behind the app's
+`BaseHTTPMiddleware` layers the watcher's receive runs inside a task group
+that can swallow its cancellation, so waiting for it would hold the request
+forever; the watcher ends on its own once the answer is sent. `GET /api/artifacts/{id}/data` answers such a report with
 `computed_on_read: true`, `can_refresh: false` and only the query definitions
 (names, descriptions, parameters, SQL for editors, no refresh times, counts or
 attempts), and `GET .../live-data-status` gives the person in their own

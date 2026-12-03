@@ -693,12 +693,12 @@ def test_agent_data_reads_through_the_apps_middleware_never_wait_on_their_own_wa
     shared_app.dependency_overrides[get_current_user] = lambda: user
     shared_app.dependency_overrides[pub_access.require_artifacts_enabled] = lambda: None
     shared_app.dependency_overrides[artifacts._require_agent_read] = lambda: (user, pub, "read")
-    client = Plain(shared_app)
+    http = Plain(shared_app)
     answered: list[int] = []
 
     def read_many() -> None:
         for _ in range(150):
-            answered.append(client.get("/api/artifacts/a1/data/q").status_code)
+            answered.append(http.get("/api/artifacts/a1/data/q").status_code)
 
     reader = threading.Thread(target=read_many, daemon=True)
     reader.start()
