@@ -68,8 +68,8 @@ describe('a group right after the start', () => {
     })
     const design = runLanes({ mode: 'who', model, definition: READS, viewer, design: true })
     expect(laneOf(run, 'n:~trigger')).toBe(laneOf(design, 'n:~trigger'))
-    expect(laneOf(run, 'n:costs')).toBe('agnes')
-    expect(laneOf(design, 'n:costs')).toBe('agnes')
+    expect(laneOf(run, 'n:costs')).toBe('built-in')
+    expect(laneOf(design, 'n:costs')).toBe('built-in')
   })
 
   it('names an agent lane the same on Design and on a run', () => {

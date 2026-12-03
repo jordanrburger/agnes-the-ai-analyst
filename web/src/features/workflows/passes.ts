@@ -155,7 +155,7 @@ export function withRunStart<T extends { id: string; title: string }>(
 function startWho(run: PassRun): string {
   if (run.trigger_kind === 'schedule') return 'Schedule'
   if (run.initiator_name) return `Started by ${run.initiator_name}`
-  return run.trigger_kind ? humanize(run.trigger_kind) : 'Agnes'
+  return run.trigger_kind ? humanize(run.trigger_kind) : 'Started on its own'
 }
 
 function whoOf(
@@ -180,7 +180,7 @@ function whoOf(
       return resolve(definition, input.connection) || 'A connection'
     }
   }
-  return 'Agnes'
+  return 'Built-in step'
 }
 
 function chosenCase(step: RunStep): boolean {

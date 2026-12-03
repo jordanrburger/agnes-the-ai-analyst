@@ -17,15 +17,19 @@ const DEFINITION = {
 describe('runLanes', () => {
   const model = diagramModel(DEFINITION)
 
-  it('draws one lane per agent, per person and one Agnes lane, in the order the flow uses them', () => {
+  it('draws one lane per agent, per person and one Built in lane, in the order the flow uses them', () => {
     const out = runLanes({ mode: 'who', model, definition: DEFINITION })
     expect(out.rows).toBe(true)
-    expect(out.lanes.map((lane) => lane.label)).toEqual(['Agnes', 'reviewer', 'dana@example.com'])
+    expect(out.lanes.map((lane) => lane.label)).toEqual([
+      'Built in',
+      'reviewer',
+      'dana@example.com',
+    ])
     const laneOf = (key: string) =>
       out.nodes.find((node) => model.info.get(node.id)?.stepKey === key)?.lane
     expect(laneOf('read')).toBe(out.lanes[1]?.id)
     expect(laneOf('ask')).toBe(out.lanes[2]?.id)
-    expect(laneOf('count')).toBe('agnes')
+    expect(laneOf('count')).toBe('built-in')
   })
 
   it('maps by kind to the workflow lanes and leaves no lanes at all for No lanes', () => {
@@ -85,14 +89,14 @@ describe('runLanes with loops and branches', () => {
     const out = runLanes({ mode: 'who', model, definition: SHAPED })
     const laneOf = (id: string) => out.nodes.find((node) => node.id === id)?.lane
     expect(out.lanes.map((lane) => lane.label)).toEqual([
-      'Agnes',
+      'Built in',
       'reviewer',
       'dana@example.com',
       'writer',
     ])
     expect(laneOf('n:fan')).toBeUndefined()
     expect(laneOf('n:ask')).toBe('person:dana@example.com')
-    expect(laneOf('n:count')).toBe('agnes')
+    expect(laneOf('n:count')).toBe('built-in')
     expect(laneOf('n:again')).toBe(laneOf('n:ask'))
     expect(laneOf('n:work')).toBe('agent:writer')
     expect(laneOf('n:route~after')).toBe(laneOf('n:route'))

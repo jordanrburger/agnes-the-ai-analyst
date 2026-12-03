@@ -74,9 +74,9 @@ export interface RunLanes {
   origins: (number | null)[]
 }
 
-const AGNES: FlowLane = {
-  id: 'agnes',
-  label: 'Agnes',
+const BUILT_IN: FlowLane = {
+  id: 'built-in',
+  label: 'Built in',
   subtitle: 'Data, checks, artifacts',
   color: 'teal',
   glyph: 'action',
@@ -165,15 +165,15 @@ export function runLanes(input: {
         if (viewer)
           return place({ id: 'person:you', label: 'You', color: 'violet', glyph: 'person' })
       }
-      return place(AGNES)
+      return place(BUILT_IN)
     }
     if (follows(node)) return ''
     const key = meta?.stepKey
     const body = key ? findBody(definition, key) : null
-    if (!key || !body) return place(AGNES)
+    if (!key || !body) return place(BUILT_IN)
     if (meta?.gate) {
       const who = describeApproval(body.approval)?.who
-      return who ? place(person(who, 'Approver')) : place(AGNES)
+      return who ? place(person(who, 'Approver')) : place(BUILT_IN)
     }
     const kind = stepKind(body)
     if (kind === 'agent') {
@@ -185,7 +185,7 @@ export function runLanes(input: {
         ref?.agent_name ??
         (ref?.agent_slug ? (input.agentNames?.get(ref.agent_slug) ?? ref.agent_slug) : undefined) ??
         (slug || '')
-      if (!name) return place(AGNES)
+      if (!name) return place(BUILT_IN)
       const avatar = ref?.agent_slug ?? ref?.agent_id ?? (slug || name)
       return place({
         id: `agent:${name.toLowerCase()}`,
@@ -201,7 +201,7 @@ export function runLanes(input: {
         return place(person(starter ?? 'Whoever started the run', 'Assignee'))
       }
       const who = resolve(definition, body.human) || lastStep(key)?.waits_for?.name
-      return who ? place(person(who, 'Assignee')) : place(AGNES)
+      return who ? place(person(who, 'Assignee')) : place(BUILT_IN)
     }
     if (kind === 'call') {
       const call = str(body.call) || str(body.action)
@@ -219,10 +219,10 @@ export function runLanes(input: {
         }
       }
     }
-    return place(AGNES)
+    return place(BUILT_IN)
   }
   const nodes = flat.nodes.map((node, index) => ({ ...node, lane: laneFor(node, index) }))
-  const placed = following(nodes, flat.edges, follows, () => place(AGNES), flat.nodes[0]?.id)
+  const placed = following(nodes, flat.edges, follows, () => place(BUILT_IN), flat.nodes[0]?.id)
   return {
     rows: true,
     lanes: [...lanes.values()],
