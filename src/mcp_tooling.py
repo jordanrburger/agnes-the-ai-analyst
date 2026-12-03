@@ -27,6 +27,7 @@ import inspect
 import json
 import os
 import re
+from bisect import bisect_left
 from collections.abc import Callable, Iterable, Mapping, MutableMapping
 from typing import Any, Literal
 
@@ -712,17 +713,8 @@ def _with_document_read(hit: Any, tool_name: str) -> dict | None:
 _MENTION_FIELDS = ("file_id", "corpus_id", "chunk_id", "page", "passages", "source_url", "filename", "snippet")
 
 
-def _fitting_prefix(items: list, room: float, size: Callable[[Any], int]) -> list:
-    used = 0
-    for index, item in enumerate(items):
-        used += size(item)
-        if used > room:
-            return items[:index]
-    return items
-
-
-def _citation_size(item: dict) -> int:
-    return wire_size({"mentions": {"listed": [item]}}) - wire_size({"mentions": {"listed": []}})
+def _fitting_prefix(items: list, fits: Callable[[list], bool]) -> list:
+    return items[: bisect_left(range(1, len(items) + 1), True, key=lambda count: not fits(items[:count]))]
 
 
 def _list_citations(mentions: dict, listed: list, total: int) -> dict:
@@ -741,7 +733,7 @@ def _fit_mentions(mentions: dict, budget: int) -> dict:
     if counted := mentions.get("counted"):
         whole = list(counted)
         if budget > 0:
-            whole = _fitting_prefix(whole, budget * 0.15, lambda name: len(json.dumps(name, ensure_ascii=False)) + 2)
+            whole = _fitting_prefix(whole, lambda names: len(json.dumps(names, ensure_ascii=False)) <= budget * 0.15)
         fitted["counted"] = fence_untrusted(json.dumps(whole, ensure_ascii=False))
         if len(whole) < len(counted):
             fitted["counted_note"] = f"{len(whole)} of {len(counted)} counted words and phrases fit here."
@@ -757,8 +749,7 @@ def _fit_mentions(mentions: dict, budget: int) -> dict:
     ]
     total = len(listed)
     if budget > 0:
-        room = budget * 0.75 - wire_size({**fitted, "listed": []})
-        listed = _fitting_prefix(listed, room, _citation_size)
+        listed = _fitting_prefix(listed, lambda items: wire_size({**fitted, "listed": items}) <= budget * 0.75)
     return _list_citations(fitted, listed, total)
 
 
@@ -795,18 +786,19 @@ def compact_search_results(payload: Any, tool_name: str, *, budget: int | None =
             )
         return protected
 
-    if isinstance(mentions, dict) and limit > 0 and mentions.get("listed"):
-        bare = {**payload, "mentions": _list_citations(mentions, [], total_citations)}
-        shell = protect(
-            _with_results(
+    if isinstance(mentions, dict) and limit > 0 and mentions.get("listed") and wire_size(protect(payload)) > limit:
+
+        def smallest(items: list) -> dict:
+            bare = {**payload, "mentions": _list_citations(mentions, items, total_citations)}
+            return _with_results(
                 _cap_envelope(bare, SEARCH_TEXT_FLOOR),
                 tool_name,
                 [],
                 total=len(payload["results"]),
                 budget=limit,
             )
-        )
-        listed = _fitting_prefix(mentions["listed"], limit - wire_size(shell), _citation_size)
+
+        listed = _fitting_prefix(mentions["listed"], lambda items: wire_size(protect(smallest(items))) <= limit)
         payload = {**payload, "mentions": _list_citations(mentions, listed, total_citations)}
 
     return _compact_search_results(payload, tool_name, budget=budget, finalize=protect)

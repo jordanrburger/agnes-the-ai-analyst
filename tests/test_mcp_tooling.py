@@ -1253,6 +1253,9 @@ def test_search_hit_carries_bounded_read_after_compaction(tool, budget):
         "mentions": {"documents": 50, "listed": counted},
     }
     assert protected_search(crowded, tool, budget=budget and 2000)["mentions"]["documents"] == 50
+    fitting = {"results": [], "searched_in": {"path_prefix": "p" * 3000}, "mentions": {"listed": counted[:1]}}
+    exact = wire_size(protected_search(fitting, tool, budget=0))
+    assert len(protected_search(fitting, tool, budget=exact)["mentions"]["listed"]) == 1
     assert (0 < len(mentions["listed"]) < 50 and "listed_note" in mentions) if budget else len(mentions["listed"]) == 50
     if tool == "knowledge_search":
         assert "read" not in third
