@@ -107,7 +107,6 @@ jobs:
           BRIDGE_RUN_ID: ${{ github.run_id }}
           BRIDGE_RUN_ATTEMPT: ${{ github.run_attempt }}
           BRIDGE_WORKFLOW_SHA: ${{ github.workflow_sha }}
-          RENUMBER_BOT_ID: ${{ vars.MIGRATION_RENUMBER_BOT_USER_ID }}
         run: |
           set -euo pipefail
           owner=${REPO%/*}; name=${REPO#*/}
@@ -391,14 +390,6 @@ jobs:
               if [ -n "$ours" ]; then live_head=$(gh api "repos/$REPO/pulls/$n" --jq '.head.sha' 2>/dev/null || true); fi
               if [[ "$live_head" =~ ^[0-9a-f]{40}$ ]] && [ "$live_head" != "$head" ]; then
                 echo "#$n: head moved past ${head:0:9} during this run; the next run decides"
-              elif [ -n "$ours" ] && [ "$runtime" != "true" ] && [ -n "$RENUMBER_BOT_ID" ] \
-                   && [[ "$verdict_id" =~ ^[0-9]+$ ]] && [[ "$ours" =~ ^[0-9]+$ ]] && [ "$verdict_id" -lt "$ours" ] \
-                   && ! printf '%s' "$verdict" | grep -Eq 'Devin Review: [1-9][0-9]* security issue' \
-                   && [ "$(open_devin_threads "$n")" = "0" ] \
-                   && GH_TOKEN="$ACTIONS_TOKEN" python3 -m scripts.ci.renumber_proven --repo "$REPO" \
-                        --branch "$(jq -r '.headRefName' <<<"$pr")" --head "$head" --bot-id "$RENUMBER_BOT_ID" \
-                        --main-branch "$default_branch" --approved "$ours_commit" >/dev/null; then
-                echo "#$n: head ${head:0:9} is the migration-renumber bot's merge of main onto approved ${ours_commit:0:9}; kept our approval $ours"
               elif [ -n "$ours" ] && { [ -z "$analysed_at" ] || [ "$ours_commit" != "$head" ] || printf '%s' "$verdict" | grep -Eq "$issues_re"; }; then
                 gh api -X PUT "repos/$REPO/pulls/$n/reviews/$ours/dismissals" \
                   -f message="Dismissed: Devin has not analysed the head ${head:0:9} clean yet. It re-approves once Devin has." >/dev/null

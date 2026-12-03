@@ -361,7 +361,7 @@ def test_the_downgrade_refuses_while_a_revision_holds_properties(pg_engine):
     with pg_engine.begin() as conn:
         conn.execute(sa.text("UPDATE artifact_versions SET properties = '{}'::jsonb"))
     command.downgrade(cfg, "0488_artifact_assets")
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "heads")
 
 
 BAD_MAPS = {
