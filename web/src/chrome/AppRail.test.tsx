@@ -86,32 +86,48 @@ afterEach(() => {
 })
 
 describe('AppRail in admin mode', () => {
-  it('loads deferred waiting badges in the admin rail, allows retry, and reuses the result', async () => {
-    let attempts = 0
-    const fetch = vi.fn(async (request: Request) => {
-      if (!request.url.endsWith('/api/admin/dashboard/overview')) return Response.json({})
-      attempts += 1
-      return attempts === 1
-        ? Response.json({}, { status: 500 })
-        : Response.json({ rail_waiting: { attention: { 'section:access': 2 }, hints: {} } })
-    })
-    vi.stubGlobal('fetch', fetch)
-    const router = renderRail('/dashboard', {}, { ...admin, attention_pending: true })
-    await screen.findByRole('navigation', { name: 'Primary' })
-    expect(attempts).toBe(0)
+  it.each(['/dashboard', '/admin/users'])(
+    'refreshes admin waiting badges from %s, allows retry, and reuses the result',
+    async (entry) => {
+      let attempts = 0
+      const fetch = vi.fn(async (request: Request) => {
+        if (!request.url.endsWith('/api/admin/dashboard/overview')) return Response.json({})
+        attempts += 1
+        return attempts === 1
+          ? Response.json({}, { status: 500 })
+          : Response.json({ rail_waiting: { attention: { 'section:access': 2 }, hints: {} } })
+      })
+      vi.stubGlobal('fetch', fetch)
+      const fromDashboard = entry === '/dashboard'
+      const router = renderRail(
+        entry,
+        {},
+        {
+          ...admin,
+          attention: fromDashboard ? {} : { 'section:access': 1 },
+          attention_pending: fromDashboard,
+        },
+      )
+      if (fromDashboard) {
+        await screen.findByRole('navigation', { name: 'Primary' })
+        expect(attempts).toBe(0)
+        await act(() => router.navigate({ to: '/inbox?from=admin' }))
+      }
 
-    await act(() => router.navigate({ to: '/inbox?from=admin' }))
-    const nav = () => within(screen.getByRole('navigation', { name: 'Admin' }))
-    const access = () => nav().getByRole('link', { name: /^Access\b/ })
-    const retry = within(await nav().findByRole('status')).getByRole('button')
-    expect(access()).toBeVisible()
-    fireEvent.click(retry)
-    expect(await within(access()).findByText('2')).toBeVisible()
-    await act(() => router.navigate({ to: '/dashboard' }))
-    await act(() => router.navigate({ to: '/admin/users' }))
-    expect(await within(access()).findByText('2')).toBeVisible()
-    expect(attempts).toBe(2)
-  })
+      await screen.findByRole('navigation', { name: 'Admin' })
+      const nav = () => within(screen.getByRole('navigation', { name: 'Admin' }))
+      const access = () => nav().getByRole('link', { name: /^Access\b/ })
+      const retry = within(await nav().findByRole('status')).getByRole('button')
+      expect(access()).toBeVisible()
+      if (!fromDashboard) expect(within(access()).getByText('1')).toBeVisible()
+      fireEvent.click(retry)
+      expect(await within(access()).findByText('2')).toBeVisible()
+      await act(() => router.navigate({ to: '/dashboard' }))
+      await act(() => router.navigate({ to: '/admin/users' }))
+      expect(await within(access()).findByText('2')).toBeVisible()
+      expect(attempts).toBe(2)
+    },
+  )
 
   it('leads the brand home, not to the admin overview', async () => {
     renderRail('/admin/users')

@@ -28,7 +28,6 @@ export function AdminRailNav({ admin, path }: { admin: AdminNav; path: string })
   const waiting = useQuery({
     queryKey: ADMIN_OVERVIEW_KEY,
     queryFn: () => dashboardApi(api).overview(),
-    enabled: admin.attention_pending === true,
     select: (overview) => overview.rail_waiting,
     staleTime: 30_000,
   })
@@ -62,13 +61,15 @@ export function AdminRailNav({ admin, path }: { admin: AdminNav; path: string })
           <Glyphs.adminHome />
           <span className="rail-i-label">{admin.home.label}</span>
         </AppLink>
-        {admin.attention_pending && waiting.isError && !waiting.data ? (
+        {waiting.isError && !waiting.data ? (
           <Note
             tone="warn"
             role="status"
             action={{ label: 'Try again', onClick: () => void waiting.refetch() }}
           >
-            Waiting counts are unavailable.
+            {admin.attention_pending
+              ? 'Waiting counts are unavailable.'
+              : 'Waiting counts could not be refreshed.'}
           </Note>
         ) : null}
         {admin.sections.map((section) => {

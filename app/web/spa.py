@@ -32,7 +32,7 @@ from dataclasses import dataclass
 from functools import cache
 from html.parser import HTMLParser
 from pathlib import Path
-from time import perf_counter
+from time import perf_counter, thread_time
 from typing import Any, Final, Literal
 from urllib.parse import quote, urlencode, urlsplit
 
@@ -2739,6 +2739,7 @@ def render_shell(
     not_found: bool = False,
 ) -> Response:
     started = perf_counter()
+    cpu_started = thread_time()
     pre_shell = auto_duration_ms()
     with ensure_request_memo():
         token = get_or_mint_web_csrf(request)
@@ -2806,6 +2807,7 @@ def render_shell(
                 ("document_page_data", (data_at - nav_at) * 1000),
                 ("document_bootstrap", (bootstrap_at - data_at) * 1000),
                 ("document_template", (perf_counter() - bootstrap_at) * 1000),
+                ("document_shell_cpu", (thread_time() - cpu_started) * 1000),
             ]
             if pre_shell is not None:
                 timings.insert(0, ("document_before_shell", pre_shell))

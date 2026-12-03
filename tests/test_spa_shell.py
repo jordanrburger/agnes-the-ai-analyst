@@ -1367,6 +1367,7 @@ def test_admin_waiting_badges_are_resolved_where_the_rail_displays_them(seeded_a
         assert nav["attention_pending"] is True
         assert nav["attention"] == nav["hints"] == {}
         assert "document_nav;dur=" in response.headers["Server-Timing"]
+        assert "document_shell_cpu;dur=" in response.headers["Server-Timing"]
     assert calls == []
 
     overview = client.get("/api/admin/dashboard/overview", headers=admin).json()["rail_waiting"]
