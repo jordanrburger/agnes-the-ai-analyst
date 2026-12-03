@@ -574,7 +574,11 @@ def test_a_statement_is_left_untouched_unless_every_path_can_be_rewritten(rename
         ("orders_src", " o WHERE o.id = 1", ""),
         ("orders", "", ""),
         ("group", " GROUP BY id", ""),
+        ("graph_table", " WHERE id = 1", ""),
+        ("user", "", " AS user"),
+        ("grant", "", " AS grant"),
         ("offset", "", None),
+        ("lambda", "", None),
         ("offset", " AS o", ""),
     ],
 )
@@ -582,6 +586,28 @@ def test_the_tables_own_name_is_kept_as_alias_unless_it_is_reserved(table, follo
     from src.source_access.catalog_names import _implicit_alias
 
     assert _implicit_alias(f"SELECT * FROM x{following}", len("SELECT * FROM x"), "orders", table) == expected
+
+
+def test_a_reserved_table_name_is_judged_by_each_engine_through_the_rewrite(
+    renamed_view, analyst_with_svc, monkeypatch
+):
+    _register("bq.ops.user", name="account_users", bucket="ops", source_table="user", connection_id="bq-service")
+    _register("bq.ops.lambda", name="functions", bucket="ops", source_table="lambda", connection_id="bq-service")
+    monkeypatch.setattr("src.rbac.can_access_table", lambda *_a, **_k: True)
+    unreserved, reserved = "SELECT * FROM `test-data-prj.ops.user`", "SELECT * FROM `test-data-prj.ops.lambda`"
+
+    assert _rewritten(unreserved) == (
+        "SELECT * FROM account_users AS user",
+        {"test-data-prj.ops.user": "account_users"},
+    )
+    assert _rewritten(reserved) == (reserved, {})
+
+
+def test_an_alias_that_is_another_tables_catalog_name_is_not_added(renamed_view, analyst_with_svc):
+    _register("bq.fin.other", name="svc_src", bucket="fin", source_table="other_src", connection_id="bq-service")
+    sql = f"SELECT * FROM {PATH}"
+
+    assert _rewritten(sql) == (sql, {})
 
 
 def test_an_admin_statement_is_never_rewritten(renamed_view, analyst_with_svc):

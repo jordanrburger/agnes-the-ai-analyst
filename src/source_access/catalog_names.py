@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import functools
 import logging
 import re
 from collections.abc import Callable, Iterable
@@ -410,21 +409,27 @@ def readable_catalog_names(user: Any, sql: str, *, limit: int = 10) -> dict[str,
     return names
 
 
-@functools.cache
-def _reserved_words() -> tuple[frozenset[str], frozenset[str]]:
-    from sqlglot.dialects.bigquery import BigQuery
-    from sqlglot.dialects.duckdb import DuckDB
-
-    bigquery = frozenset(word.lower() for word in BigQuery.Generator.RESERVED_KEYWORDS)
-    duckdb = frozenset(word.lower().removesuffix("_p") for word in DuckDB.Generator.RESERVED_KEYWORDS)
-    return bigquery, duckdb
+_BIGQUERY_RESERVED = frozenset(
+    (
+        "ALL AND ANY ARRAY AS ASC ASSERT_ROWS_MODIFIED AT BETWEEN BY CASE CAST "
+        "COLLATE CONTAINS CREATE CROSS CUBE CURRENT DEFAULT DEFINE DESC DISTINCT ELSE END "
+        "ENUM ESCAPE EXCEPT EXCLUDE EXISTS EXTRACT FALSE FETCH FOLLOWING FOR FROM FULL "
+        "GRAPH_TABLE GROUP GROUPING GROUPS HASH HAVING IF IGNORE IN INNER INTERSECT INTERVAL "
+        "INTO IS JOIN LATERAL LEFT LIKE LIMIT LOOKUP MERGE NATURAL NEW NO "
+        "NOT NULL NULLS OF ON OR ORDER OUTER OVER PARTITION PRECEDING PROTO "
+        "QUALIFY RANGE RECURSIVE RESPECT RIGHT ROLLUP ROWS SELECT SET SOME STRUCT TABLESAMPLE "
+        "THEN TO TREAT TRUE UNBOUNDED UNION UNNEST USING WHEN WHERE WINDOW WITH "
+        "WITHIN "
+    ).split()
+)
 
 
 def _implicit_alias(masked: str, end: int, name: str, table: str) -> str | None:
     if name.lower() == table.lower() or _PLAIN_IDENTIFIER.fullmatch(table) is None:
         return ""
-    bigquery, duckdb = _reserved_words()
-    if table.lower() in bigquery:
+    from src.sql_gate.parse import reserved_keywords
+
+    if table.upper() in _BIGQUERY_RESERVED:
         return ""
     if _OPERATOR_AFTER_TABLE.match(masked, end):
         return f" AS {table}"
@@ -436,7 +441,7 @@ def _implicit_alias(masked: str, end: int, name: str, table: str) -> str | None:
     )
     if explicit:
         return ""
-    return None if table.lower() in duckdb else f" AS {table}"
+    return None if table.lower() in reserved_keywords() else f" AS {table}"
 
 
 @dataclass
@@ -489,6 +494,7 @@ def _rewritten_paths(user: Any, sql: str, is_admin: Callable[[], bool]) -> tuple
     located = _registered_locations()
     names: dict[str, str] = {}
     pieces: list[str] = []
+    catalog: frozenset[str] | None = None
     cursor = 0
     for index, (start, end, parts) in enumerate(paths):
         written = ".".join(parts)
@@ -505,6 +511,10 @@ def _rewritten_paths(user: Any, sql: str, is_admin: Callable[[], bool]) -> tuple
             return sql, {}
         alias = _implicit_alias(masked, end, name, parts[-1])
         if alias is None:
+            return sql, {}
+        if alias and catalog is None:
+            catalog = frozenset(known.lower() for known in _catalog_names())
+        if alias and parts[-1].lower() in (catalog or ()):
             return sql, {}
         names[written] = name
         pieces += [sql[cursor:start], name, alias]

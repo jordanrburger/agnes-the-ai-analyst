@@ -411,8 +411,10 @@ relation such as `main.orders`. A reference without an alias keeps the table's
 own name as its alias (`FROM proj.ops.orders_src` becomes
 `FROM orders AS orders_src`), so `orders_src.amount` and a whole-row
 `SELECT orders_src` still resolve. No alias is added when the table's name is
-a BigQuery reserved word, which could not be referenced unquoted anyway, and a
-table whose name is reserved only in DuckDB is not rewritten.
+a BigQuery reserved word, which could not be referenced unquoted anyway. A
+path is not rewritten when the alias it would need is reserved only in DuckDB,
+or is the catalog name of another registered table, which query routing would
+read as that table.
 The rewrite is all or nothing: a path to an unregistered table, to a table the
 caller may not read, to a location two registered tables share, a wildcard or
 a decorated name leaves the whole statement as written, and so does a
