@@ -1011,7 +1011,20 @@ export const ChatPage = ({
   useEffect(() => {
     if (connectionAgent) reportConnection?.(connectionAgent, canConnect)
   }, [connectionAgent, canConnect, reportConnection])
-  useHostRequest(canConnect ? host?.connectionPick : null, () => setTool('connection'))
+  const pickRequest = host?.connectionPick
+  useHostRequest(canConnect && !pickRequest?.sourceId ? pickRequest : null, () =>
+    setTool('connection'),
+  )
+  useHostRequest(pickRequest?.sourceId ? pickRequest : null, ({ sourceId, fixHref }) => {
+    if (!sourceId || !agentChatSetup || readOnly) {
+      if (fixHref) (sameOriginParent() ?? window).location.assign(fixHref)
+      return
+    }
+    session
+      .ensureChat()
+      .then((sessionId) => chatConnectionsClient.card({ sourceId }, sessionId))
+      .then(picked.add, () => toast.error('The sign-in could not be shown in the chat. Try again.'))
+  })
 
   const lastAssistant = useRef<string | null>(null)
   const assistantIds = session.state.items.flatMap((item) =>
@@ -1429,13 +1442,13 @@ export const ChatPage = ({
   const signedInSource = historyPainted && !busy && !signInBlocked ? returnedSignIn(chatId) : null
   const signInLive = useRef({
     chatId,
-    items: session.state.items,
+    items: picked.state.items,
     blocked: true,
     send: session.sendFromCard,
   })
   signInLive.current = {
     chatId,
-    items: session.state.items,
+    items: picked.state.items,
     blocked: signInBlocked,
     send: session.sendFromCard,
   }

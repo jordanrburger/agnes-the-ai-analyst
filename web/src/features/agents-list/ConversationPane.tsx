@@ -14,7 +14,11 @@ import {
 import type { ApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import type { ScheduleRow } from '../agent-schedules/types'
-import type { AgentConversationHost, AgentMenuActions } from '../agent-conversation/host'
+import type {
+  AgentConversationHost,
+  AgentMenuActions,
+  ConnectionPickRequest,
+} from '../agent-conversation/host'
 import type { PanelConversation, PanelFileAction } from '../agent-conversation/model'
 import type { ScheduleHint } from './revealHints'
 import { AGENT_PANEL_TOGGLE } from '../chat/AgentPanelButton'
@@ -72,7 +76,7 @@ export interface ConversationPaneProps {
   onHistoryPainted?: () => void
   onRevealed?: () => void
   fileAction?: FileRequest | null
-  connectionPick?: number
+  connectionPick?: ConnectionPickRequest | null
   onConnectionsChanged?: () => void
   onConnectionAvailable?: (available: boolean) => void
   onChangeLook?: () => void
@@ -155,7 +159,7 @@ const KeptConversation = memo(function KeptConversation({
   panelOpen: boolean
   showRun: { id: string; n: number } | null
   fileAction: FileRequest | null
-  connectionPick: { n: number } | null
+  connectionPick: ConnectionPickRequest | null
   actions: AgentMenuActions
   link: PaneLink
   onBack?: () => void
@@ -333,7 +337,7 @@ export function ConversationPane(props: ConversationPaneProps) {
     keepsConversation,
     show = null,
     fileAction = null,
-    connectionPick = 0,
+    connectionPick = null,
   } = props
   const latest = useRef(props)
   latest.current = props
@@ -537,12 +541,12 @@ export function ConversationPane(props: ConversationPaneProps) {
   })
   if (fileTarget.current.request !== fileAction)
     fileTarget.current = { request: fileAction, key: pane.active }
-  const pick = useMemo(() => (connectionPick > 0 ? { n: connectionPick } : null), [connectionPick])
-  const pickTarget = useRef<{ request: { n: number } | null; key: string }>({
-    request: pick,
+  const pickTarget = useRef<{ request: ConnectionPickRequest | null; key: string }>({
+    request: connectionPick,
     key: '',
   })
-  if (pickTarget.current.request !== pick) pickTarget.current = { request: pick, key: pane.active }
+  if (pickTarget.current.request !== connectionPick)
+    pickTarget.current = { request: connectionPick, key: pane.active }
 
   const activeBox = useRef<HTMLDivElement>(null)
   const wasOpen = useRef(panelOpen)
