@@ -23494,7 +23494,7 @@ def preview_table_policy(
     row = table_registry_repo().get(table_id)
     if not row:
         raise HTTPException(status_code=404, detail="Table not found")
-    refuse_unsupported_bigquery_path(user, hint=POLICY_PREVIEW_PASSTHROUGH_HINT, row=row)
+    refuse_unsupported_bigquery_path(user, hint=POLICY_PREVIEW_PASSTHROUGH_HINT, row=row, variant="policy_preview")
 
     if request.as_user and request.as_groups is not None:
         raise HTTPException(
@@ -23810,7 +23810,7 @@ def preview_table_policy_all_groups(
     row = table_registry_repo().get(table_id)
     if not row:
         raise HTTPException(status_code=404, detail="Table not found")
-    refuse_unsupported_bigquery_path(user, hint=POLICY_PREVIEW_PASSTHROUGH_HINT, row=row)
+    refuse_unsupported_bigquery_path(user, hint=POLICY_PREVIEW_PASSTHROUGH_HINT, row=row, variant="policy_preview")
 
     is_candidate = request.sql is not None
     policy_sql = request.sql if is_candidate else row.get("access_policy_sql")
@@ -24201,7 +24201,7 @@ def preview_table_policy_matrix(
     row = table_registry_repo().get(table_id)
     if not row:
         raise HTTPException(status_code=404, detail="Table not found")
-    refuse_unsupported_bigquery_path(user, hint=POLICY_PREVIEW_PASSTHROUGH_HINT, row=row)
+    refuse_unsupported_bigquery_path(user, hint=POLICY_PREVIEW_PASSTHROUGH_HINT, row=row, variant="policy_preview")
 
     if request.limit is not None and not (1 <= request.limit <= _POLICY_PREVIEW_MATRIX_MAX_GROUP_SETS):
         raise HTTPException(

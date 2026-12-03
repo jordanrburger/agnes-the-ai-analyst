@@ -399,6 +399,29 @@ the caller may not read is never named) when, outside string literals and commen
   a set operation such as `UNION DISTINCT FROM …`;
 - a project number in such a reference.
 
+**A path Agnes can turn into a catalog name is rewritten, not refused.** Before
+any other check reads a non-admin's statement, Agnes looks at every table
+reference of two or more parts. When each one is the exact physical location of
+exactly one registered table the caller may read (matched as `catalog_names`
+is: project, dataset and table exactly, a two-part path in the project the job
+runs in), Agnes replaces each path with that table's catalog name, and the
+statement goes on as if the caller had written the catalog names. A reference
+without an alias keeps the table's own name as its alias (`FROM ops.orders_src`
+becomes `FROM orders AS orders_src`), so `orders_src.amount` still resolves.
+The rewrite is all or nothing: a path to an unregistered table, to a table the
+caller may not read, to a location two registered tables share, a wildcard or
+a decorated name leaves the whole statement as written, and so does a
+backtick-quoted name the rule above would still refuse afterwards. So does a
+path that could mean something else in the statement: one whose first part
+the statement also uses as a name elsewhere (an alias or a CTE, where
+`ops.items` may be a field of `ops`), and one whose catalog name the statement
+defines as a CTE. That
+statement is then refused as described here. The audit row of a statement
+that ran this way records `rewritten_paths`, the number of paths replaced.
+An admin's statement is never rewritten, the `where` of a scan or estimate is
+not rewritten, and nothing is rewritten on an instance with no passthrough
+table.
+
 Column references (`alias.column`), function calls (`ML.PREDICT(...)`,
 `SAFE.f(...)`, `UNNEST(alias.field)`) and `EXTRACT(... FROM alias.column)` are
 not table references and stay allowed. A correlated array path written as a
@@ -466,6 +489,19 @@ agent principal) keep physical paths; for them, hybrid
 | no table list from the dry run of the statement or of a view it names (for example a view over a view in a linked dataset) | `403 passthrough_path_unsupported`; when a view's own dry run gave it, `tables` names the view if it is registered and the caller can see it |
 | an incomplete table list from the dry run of the statement or of a view it names (50 or more tables, or an entry Agnes cannot read), or a statement type other than `SELECT` | `403 passthrough_path_unsupported`, `tables` as above |
 | the dry run fails | `passthrough_path_unsupported`, never a server error: `400` with `bigquery_error` holding BigQuery's message when BigQuery rejected the statement itself, `403` otherwise; nothing runs |
+
+Every `passthrough_path_unsupported` refusal carries `variant`, a short code
+for the rule that fired: `catalog_names`, `pipe_syntax`, `unparsed`,
+`passthrough_reference`, `unverified_tables`, `unreported_tables`,
+`information_schema`, `statement_too_large`, `dry_run_failed`,
+`service_account_forbidden`, `unregistered_path`, `materialized_copy`,
+`shared_identity` or `not_pushed_down` on `/api/query`, and one code per
+other path that refuses (`query_table`, `policy_preview`,
+`hybrid_register_bq`, `stored_result`, `stored_result_final`,
+`passthrough_read`, `ducklake_file_catalog`, `duckdb_session`,
+`not_person_access`). The query audit row records the same `variant`. It
+records `credential: delegated` only for a statement that was bound for the
+per-person read, not for one refused on the service path.
 
 Matching a passthrough row ignores letter case, so a differently cased name
 is treated as the passthrough object (over-refusing rather than under).

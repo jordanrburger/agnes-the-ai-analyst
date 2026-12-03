@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
 from src.source_access.refusals import SourceAccessRefusal
+
+logger = logging.getLogger(__name__)
 
 CATALOG_NAMES_HINT = (
     "While some BigQuery tables read as each person, Agnes runs statements under the service account only "
@@ -47,6 +50,34 @@ _CLAUSE_WORDS = _RESETS | {"FROM", "JOIN", "WITH"}
 _KEYWORDS = _CLAUSE_WORDS | _TABLE_ARGUMENTS
 _QUERY_OPENERS = frozenset({"SELECT", "WITH", "FROM"})
 _COMPARISON_NEGATORS = frozenset({"IS", "NOT"})
+_AFTER_TABLE = frozenset(
+    {
+        "WHERE",
+        "JOIN",
+        "LEFT",
+        "RIGHT",
+        "INNER",
+        "FULL",
+        "CROSS",
+        "NATURAL",
+        "ON",
+        "USING",
+        "GROUP",
+        "ORDER",
+        "LIMIT",
+        "HAVING",
+        "QUALIFY",
+        "WINDOW",
+        "UNION",
+        "INTERSECT",
+        "EXCEPT",
+        "PIVOT",
+        "UNPIVOT",
+        "TABLESAMPLE",
+        "FOR",
+    }
+)
+_NEXT_TOKEN = re.compile(r"\s*(?:(?P<word>[A-Za-z_][A-Za-z0-9_]*)|(?P<other>.))?", re.DOTALL)
 
 
 @dataclass
@@ -250,11 +281,15 @@ def refuse_pipe_syntax(user: Any, sql: str) -> None:
         piped = uses_pipe_syntax(sql)
     except UnterminatedSqlLiteralError:
         raise SourceAccessRefusal(
-            "passthrough_path_unsupported", hint=UNPARSED_HINT, user_id=acting_user_id(user)
+            "passthrough_path_unsupported", hint=UNPARSED_HINT, user_id=acting_user_id(user), variant="unparsed"
         ) from None
     if piped:
         raise SourceAccessRefusal(
-            "passthrough_path_unsupported", hint=PIPE_SYNTAX_HINT, user_id=acting_user_id(user), found="pipe syntax"
+            "passthrough_path_unsupported",
+            hint=PIPE_SYNTAX_HINT,
+            user_id=acting_user_id(user),
+            found="pipe syntax",
+            variant="pipe_syntax",
         )
 
 
@@ -312,44 +347,127 @@ def assert_catalog_names_only(user: Any, sql: str, *, admin: bool) -> None:
         hint=hint,
         user_id=acting_user_id(user),
         found=found,
+        variant="catalog_names",
         **({"catalog_names": names} if names else {}),
     )
 
 
-def readable_catalog_names(user: Any, sql: str, *, limit: int = 10) -> dict[str, str]:
-    from connectors.bigquery.access import bigquery_projects, bq_row_target
-    from src.rbac import can_access_table
+def _job_project() -> str | None:
+    from connectors.bigquery.access import bigquery_projects
+
+    projects = bigquery_projects()
+    return str((projects.billing or projects.data) if projects else "").lower() or None
+
+
+def _registered_locations() -> dict[tuple[str, str, str], list[Any]]:
+    from connectors.bigquery.access import bq_row_target
     from src.source_access.modes import current_snapshot
 
-    try:
-        entries = table_position_entries(sql)
-        projects = bigquery_projects()
-        job_project = str((projects.billing or projects.data) if projects else "").lower() or None
-    except Exception:  # noqa: BLE001
-        return {}
     snapshot = current_snapshot()
-    targets = []
+    located: dict[tuple[str, str, str], list[Any]] = {}
     for row in snapshot.rows:
         if (row.get("query_mode") or "") == "materialized":
             continue
         dataset, table, project = bq_row_target(dict(row))
         resolved = str(project or snapshot.default_project or "").lower() or None
         if dataset and table and resolved:
-            targets.append((resolved, str(dataset), str(table), row))
+            located.setdefault((resolved, str(dataset), str(table)), []).append(row)
+    return located
+
+
+def _location(parts: list[str], job_project: str | None) -> tuple[str, str, str] | None:
+    if not 2 <= len(parts) <= 3:
+        return None
+    project = parts[0].lower() if len(parts) == 3 else job_project
+    if project is None or "*" in parts[-1]:
+        return None
+    return project, parts[-2], parts[-1]
+
+
+def readable_catalog_names(user: Any, sql: str, *, limit: int = 10) -> dict[str, str]:
+    from src.rbac import can_access_table
+
+    try:
+        entries = table_position_entries(sql)
+        job_project = _job_project()
+    except Exception:  # noqa: BLE001
+        return {}
+    located = _registered_locations()
     names: dict[str, str] = {}
     for _start, _end, parts in entries:
-        if not 2 <= len(parts) <= 3 or len(names) >= limit:
-            continue
         written = ".".join(parts)
-        project = parts[0].lower() if len(parts) == 3 else job_project
-        dataset, table = parts[-2], parts[-1]
-        if written in names or project is None or "*" in table:
+        location = _location(parts, job_project)
+        if location is None or written in names or len(names) >= limit:
             continue
-        for target_project, target_dataset, target_table, row in targets:
-            if (target_project, target_dataset, target_table) != (project, dataset, table):
-                continue
+        for row in located.get(location, []):
             table_id = str(row.get("id") or "")
             if table_id and can_access_table(user, table_id):
                 names[written] = str(row.get("name") or table_id)
                 break
     return names
+
+
+def _implicit_alias(masked: str, end: int, name: str, table: str) -> str:
+    if name.lower() == table.lower() or _PLAIN_IDENTIFIER.fullmatch(table) is None:
+        return ""
+    following = _NEXT_TOKEN.match(masked, end)
+    word = following.group("word") if following else None
+    other = following.group("other") if following else None
+    if word is None and other is None:
+        return f" AS {table}"
+    if other in (")", ",", ";") or (word or "").upper() in _AFTER_TABLE:
+        return f" AS {table}"
+    return ""
+
+
+def _names_outside(masked: str, spans: list[tuple[int, int]]) -> frozenset[str]:
+    found: set[str] = set()
+    for kind, text, start in _tokens_with_starts(masked):
+        if kind in ("word", "quoted") and not any(first <= start < last for first, last in spans):
+            found.add(text.strip("`").lower())
+    return frozenset(found)
+
+
+def _defines_cte(masked: str, name: str) -> bool:
+    return re.search(rf"\b{re.escape(name)}\s+AS\s*\(", masked, re.IGNORECASE) is not None
+
+
+def _rewritten_paths(user: Any, sql: str, is_admin: Callable[[], bool]) -> tuple[str, dict[str, str]]:
+    from src.rbac import can_access_table
+    from src.source_access.bq_references import gate_active
+    from src.sql_masking import mask_engine_sql
+
+    paths = [entry for entry in table_position_entries(sql) if len(entry[2]) >= 2]
+    if not paths or not gate_active() or is_admin():
+        return sql, {}
+    masked = mask_engine_sql(sql, dialect="bigquery", mask_identifiers=False)
+    in_scope = _names_outside(masked, [(start, end) for start, end, _parts in paths]) | {
+        parts[-1].lower() for _start, _end, parts in paths
+    }
+    job_project = _job_project()
+    located = _registered_locations()
+    names: dict[str, str] = {}
+    rewritten = sql
+    for start, end, parts in reversed(paths):
+        location = _location(parts, job_project)
+        rows = located.get(location, []) if location else []
+        if len(rows) != 1 or parts[0].lower() in in_scope:
+            return sql, {}
+        table_id, name = str(rows[0].get("id") or ""), str(rows[0].get("name") or "")
+        if not table_id or _PLAIN_IDENTIFIER.fullmatch(name) is None or _defines_cte(masked, name):
+            return sql, {}
+        if not can_access_table(user, table_id):
+            return sql, {}
+        names[".".join(parts)] = name
+        rewritten = rewritten[:start] + name + _implicit_alias(masked, end, name, parts[-1]) + rewritten[end:]
+    if physical_reference(rewritten) is not None:
+        return sql, {}
+    return rewritten, names
+
+
+def rewrite_registered_paths(user: Any, sql: str, *, is_admin: Callable[[], bool]) -> tuple[str, dict[str, str]]:
+    try:
+        return _rewritten_paths(user, sql or "", is_admin) if sql else (sql, {})
+    except Exception as exc:  # noqa: BLE001
+        logger.info("BigQuery path rewrite skipped: %s", type(exc).__name__)
+        return sql, {}

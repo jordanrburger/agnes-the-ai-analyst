@@ -699,6 +699,7 @@ class LiveDataService:
             raise SourceAccessRefusal(
                 "passthrough_path_unsupported",
                 hint=stored_result_hint(row.get("source_bases"), self._table_rows(tables or [])),
+                variant="stored_result",
             )
         refreshed = _aware(row.get("refreshed_at"))
         query = manifest.get(name)
@@ -2307,7 +2308,9 @@ class LiveDataService:
         from src.source_access.refusals import SHARED_IDENTITY_HINT, SourceAccessRefusal
 
         if self._shared_bigquery_refused(artifact):
-            raise SourceAccessRefusal("passthrough_path_unsupported", hint=SHARED_IDENTITY_HINT)
+            raise SourceAccessRefusal(
+                "passthrough_path_unsupported", hint=SHARED_IDENTITY_HINT, variant="shared_identity"
+            )
 
     def _reads_passthrough_bigquery(self, artifact: dict) -> bool:
         return bool(self.passthrough_query_names(artifact))
