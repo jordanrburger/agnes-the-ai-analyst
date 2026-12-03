@@ -2588,9 +2588,7 @@ def submit_feedback(
     if not repo.has_turn(chat_id, body.turn_id):
         raise HTTPException(404, detail="turn not found in this session")
     comment = (body.comment or "").strip() or None
-    from app.switches import switch_value
-
-    reasons = body.reasons if switch_value("quick_choices") else []
+    reasons = body.reasons
     row = feedback_repo.upsert(
         session_id=chat_id,
         turn_id=body.turn_id,
@@ -5489,11 +5487,7 @@ async def _deliver_user_msg(
 
 
 def _approval_change(frame: dict) -> str:
-    from app.switches import switch_value
-
     change = frame.get("change")
-    if not switch_value("quick_choices"):
-        return ""
     return change if isinstance(change, str) else ""
 
 

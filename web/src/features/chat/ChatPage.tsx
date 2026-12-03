@@ -282,7 +282,6 @@ export interface ChatPageProps {
   agentPanel: boolean
   agentChatSetup?: boolean
   agentTopics?: boolean
-  quickChoices?: boolean
   questionOffers?: boolean
   decisionOffers?: boolean
   onCreated: (chatId: string) => void
@@ -417,7 +416,6 @@ export const ChatPage = ({
   voice,
   agentPanel,
   agentChatSetup = false,
-  quickChoices = false,
   questionOffers = false,
   decisionOffers = false,
   onCreated,
@@ -1938,7 +1936,6 @@ export const ChatPage = ({
     brand: agent.label,
     client,
     memory: userMemory?.on === true,
-    quickChoices,
     focusComposer: () => textareaRef.current?.focus(),
     onApproval: session.decide,
     onAdminChange: session.decideAdminChange,
@@ -2602,7 +2599,7 @@ export const ChatPage = ({
                 runCardApi={api}
                 onRunDetails={openRunFacts}
                 pinToHome={pinToHome ? pinHome : undefined}
-                onBadAnswer={quickChoices ? badAnswer : undefined}
+                onBadAnswer={badAnswer}
                 canFixAnswer={!readOnly && !paused && !busy}
                 resultOnly={proposeEdits}
                 artifactCards={{ artifacts: artifactsClient, origin: readerOrigin }}

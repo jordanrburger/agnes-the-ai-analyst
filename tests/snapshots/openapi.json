@@ -46187,10 +46187,6 @@
             "title": "Question Offers",
             "type": "boolean"
           },
-          "quick_choices": {
-            "title": "Quick Choices",
-            "type": "boolean"
-          },
           "stream_block_sealing": {
             "title": "Stream Block Sealing",
             "type": "boolean"
@@ -46216,7 +46212,6 @@
           "voice",
           "stream_block_sealing",
           "merge_follow_ups",
-          "quick_choices",
           "message_max_chars"
         ],
         "title": "ChatPageData",

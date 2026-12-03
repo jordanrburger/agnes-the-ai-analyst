@@ -5648,17 +5648,6 @@ FIELDS: dict[str, _Field] = {
         "Agent runs still cannot do any of it for themselves. On by default.",
         "control": "toggle",
     },
-    "features.quick_choices": {
-        "label": "Answer chat cards with the keyboard",
-        "area": "chat",
-        "group": "Chat",
-        "tier": "advanced",
-        "help": "A question or approval card in chat takes the keyboard while it is open: number keys choose, Enter "
-        "continues and Esc skips the question or denies the action. The agent also asks only when the answer "
-        "changes the result, offers at most three described options, and keeps plans to five steps with a time "
-        "estimate. A saved workspace prompt is unaffected. On by default.",
-        "control": "toggle",
-    },
     "features.semantic_drafter_access": {
         "label": "Show tables the auto-draft sweep cannot read",
         "area": "knowledge",

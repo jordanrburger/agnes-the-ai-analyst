@@ -315,12 +315,6 @@ def _data_app_agent_access_enabled() -> bool:
     return get_agent_data_app_access_enabled()
 
 
-def _quick_choices_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("quick_choices"))
-
-
 def _agent_chat_setup_enabled() -> bool:
     from src.agent_chat_setup.switch import available
 
@@ -603,7 +597,7 @@ def build_claude_md_context(
         "mention_count": {"enabled": _mention_count_enabled()},
         "answer_card": {"enabled": _answer_card_enabled()},
         "artifacts": {"enabled": _artifacts_enabled()},
-        "quick_choices": {"enabled": _quick_choices_enabled()},
+        "quick_choices": {"enabled": True},
         "agent_chat_setup": {
             "enabled": _agent_chat_setup_enabled(),
             "opens_ready": True,
