@@ -1,10 +1,11 @@
 import { Button, Checkbox, FormGroup, Label, Textarea, TextInput } from '@keboola/design'
 import { useEffect, useState, type ReactNode } from 'react'
 import type { PlacedErrors } from '../../api/errorMessages'
-import { ConfirmAction, CopyValue, ResultDialog, Timestamp } from '../../patterns'
+import { ConfirmAction, CopyValue, Note, ResultDialog, Timestamp } from '../../patterns'
 import { DialogShell } from '../../patterns/DialogShell'
 import { pluralize } from '../../patterns/pluralize'
 import type { ConnectorChanges, ConnectorWithToken, IssueConnector, NewConnector } from './api'
+import { pausedReason } from './columns'
 
 const MAX_TTL_DAYS = 365
 const MAX_CAP = 10_000
@@ -123,7 +124,7 @@ function LifetimeField({
       id="icn-lifetime"
       label="Token lifetime in days"
       error={invalid ? `Enter a whole number from 1 to ${MAX_TTL_DAYS}.` : undefined}
-      help={`From 1 to ${MAX_TTL_DAYS}. Leave empty for the instance default.`}
+      help={`From 1 to ${MAX_TTL_DAYS}. Leave empty for the instance’s service account token lifetime (90 days unless changed).`}
     >
       <TextInput
         id="icn-lifetime"
@@ -293,7 +294,9 @@ function changesOf(c: IssueConnector, d: Draft): ConnectorChanges | null {
 function consequences(changes: ConnectorChanges): string[] {
   const lines: string[] = []
   if (changes.enabled === false)
-    lines.push('Turned off, its calls are refused until you turn it back on.')
+    lines.push(
+      'It will be turned off: it can’t file reports, post comments or read its feed until you turn it back on.',
+    )
   if (changes.shares_people === true)
     lines.push(
       'It is told the names and email addresses of the people in each report’s team, and the reporter’s email.',
@@ -339,17 +342,21 @@ export function EditConnectorDialog({
   triage,
   busy,
   problems,
+  resumed,
   onEdit,
   onCancel,
   onSave,
+  onResume,
 }: {
   connector: IssueConnector | null
   triage: boolean
   busy: boolean
   problems: PlacedErrors
+  resumed: boolean
   onEdit: () => void
   onCancel: () => void
   onSave: (connector: IssueConnector, changes: ConnectorChanges) => void
+  onResume: (connector: IssueConnector) => void
 }) {
   const [draft, setDraft] = useState<Draft | null>(null)
   const [reviewing, setReviewing] = useState(false)
@@ -418,6 +425,15 @@ export function EditConnectorDialog({
       >
         {draft && (
           <>
+            {connector?.filing_paused_at && !resumed && (
+              <Note
+                tone="warn"
+                heading="Filing is paused"
+                actions={[{ label: 'Resume filing', onClick: () => onResume(connector) }]}
+              >
+                {pausedReason(connector)} New reports it files are refused until you resume filing.
+              </Note>
+            )}
             <Field id="icn-edit-name" label="Name" error={problems.at('name')}>
               <TextInput
                 id="icn-edit-name"
@@ -429,7 +445,7 @@ export function EditConnectorDialog({
             </Field>
             <Checkbox
               checked={draft.enabled}
-              description="Untick it and its calls are refused until you turn it back on."
+              description="When unticked, it can’t file reports, post comments or read its feed."
               onCheckedChange={(on) => set('enabled', on === true)}
             >
               Turned on
@@ -542,7 +558,9 @@ export function TokenShownOnce({
   const { token, connector, revoked_tokens: revoked } = result
   return (
     <ResultDialog title={`Token for ${connector.name}`} closeLabel="Done" onClose={onClose}>
-      <p>This token is shown once. Copy it now and give it to whoever runs this Issue Connector.</p>
+      <Note tone="warn" heading="Copy this token now">
+        It is shown only once. Give it to whoever runs this Issue Connector.
+      </Note>
       <CopyValue label="Token" value={token.token} secret />
       <p>
         {token.expires_at ? (
@@ -552,7 +570,8 @@ export function TokenShownOnce({
         ) : (
           'It does not expire.'
         )}
-        {revoked > 0 && ` ${pluralize(revoked, 'earlier token')} stopped working.`}
+        {revoked === 1 && ' The earlier token stopped working.'}
+        {revoked > 1 && ` The ${pluralize(revoked, 'earlier token')} stopped working.`}
       </p>
     </ResultDialog>
   )

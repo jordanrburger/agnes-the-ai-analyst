@@ -9528,6 +9528,18 @@ tr:hover .row-hover-reveal,
   gap: 2px;
 }
 
+.resource-name--title-lines .resource-name__title {
+  display: -webkit-box;
+  -webkit-line-clamp: var(--resource-name-title-lines, 1);
+  -webkit-box-orient: vertical;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.resource-name--meta-lines .resource-name__meta {
+  white-space: normal;
+}
+
 td > .resource-name {
   width: 0;
   min-width: 100%;

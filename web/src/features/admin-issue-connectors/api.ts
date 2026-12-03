@@ -60,7 +60,14 @@ function refusal(error: unknown): { code: string; message: string } | undefined 
   const known =
     typeof code === 'string' &&
     (Object.hasOwn(FIELD_OF, code) || code === 'service_account_inactive')
-  return known && typeof message === 'string' ? { code, message } : undefined
+  if (!known || typeof message !== 'string') return undefined
+  return { code, message: clientText(code, message) }
+}
+
+function clientText(code: string, message: string): string {
+  if (code === 'name_taken') return 'Another Issue Connector already has this name. Pick another.'
+  if (code === 'invalid_domain') return message.replace(/^(['"])(.*?)\1/, '“$2”')
+  return message
 }
 
 export function connectorProblems(error: unknown): PlacedErrors {

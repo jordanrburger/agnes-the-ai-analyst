@@ -407,6 +407,7 @@ export function OverflowMenu({
         align={align}
         side={side}
         className={described(safe)}
+        collisionPadding={described(safe) ? 16 : undefined}
         data-row-activate-ignore
         onCloseAutoFocus={(event) => {
           if (keepFocus.current || openDialogShown()) event.preventDefault()

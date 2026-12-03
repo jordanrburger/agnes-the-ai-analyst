@@ -10,7 +10,7 @@ import {
   type ConnectorWithToken,
   type IssueConnector,
 } from '../../features/admin-issue-connectors/api'
-import { CONNECTOR_COLUMNS } from '../../features/admin-issue-connectors/columns'
+import { CONNECTOR_COLUMNS, pausedReason } from '../../features/admin-issue-connectors/columns'
 import {
   CreateConnectorDialog,
   EditConnectorDialog,
@@ -88,6 +88,7 @@ function AdminIssueConnectorsRoute() {
   }
   const openEdit = (row: IssueConnector) => {
     save.reset()
+    resume.reset()
     setEditing(row)
   }
   const openRotate = (row: IssueConnector) => {
@@ -128,15 +129,16 @@ function AdminIssueConnectorsRoute() {
             {
               label: 'Rotate token…',
               disabled: !row.service_account_active,
-              disabledReason:
-                'Its service account is deactivated, so a new token would not work. Activate the account first.',
+              disabledReason: accountsV2
+                ? 'Its service account is deactivated, so a new token would not work. Activate it from Open service account first.'
+                : 'Its service account is deactivated, so a new token would not work. Activate it in People, under Service accounts, first.',
               onSelect: () => openRotate(row),
             },
             ...(row.filing_paused_at
               ? [
                   {
                     label: 'Resume filing',
-                    description: row.filing_paused_reason ?? undefined,
+                    description: pausedReason(row),
                     onSelect: () => resume.mutate(row.id),
                   },
                 ]
@@ -154,16 +156,15 @@ function AdminIssueConnectorsRoute() {
           ],
         },
         messages: {
-          loading: 'Loading connectors…',
+          loading: 'Loading Issue Connectors…',
           empty: {
             title: 'No Issue Connectors yet',
             message:
               'Create one to carry issue reports to a chat or ticketing tool. Its token is shown once.',
           },
           nothingFound: 'No Issue Connector matches this search.',
-          failed: connectors.error
-            ? 'Couldn’t load the Issue Connectors: ' + connectorErrorText(connectors.error)
-            : undefined,
+          failed:
+            'Couldn’t load the Issue Connectors. Try again, and if it keeps failing, check that the server is running.',
         },
       }}
     >
@@ -185,8 +186,10 @@ function AdminIssueConnectorsRoute() {
         onEdit={() => {
           if (save.error) save.reset()
         }}
+        resumed={resume.isSuccess && resume.variables === editing?.id}
         onCancel={() => setEditing(null)}
         onSave={(row, changes) => save.mutate({ id: row.id, changes })}
+        onResume={(row) => resume.mutate(row.id)}
       />
       <RotateTokenDialog
         connector={rotating}
