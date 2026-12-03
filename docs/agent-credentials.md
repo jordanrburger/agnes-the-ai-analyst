@@ -67,8 +67,8 @@ person's own tool grant, and their own `allow_mutating` grant for a tool that
 changes data.
 
 The agent's credential is sent even when its owner holds a sign-in of their
-own for the source, including an OAuth sign-in on a source that signs in with
-OAuth. When the upstream refuses it (HTTP 401 or 403), the call fails with a
+own for the source, including an OAuth sign-in when the source was switched to
+OAuth after the agent's credential was stored. When the upstream refuses it (HTTP 401 or 403), the call fails with a
 message that names the agent's own credential, not the owner's sign-in, and
 gives the command that removes it (`agnes agent credential remove <agent>
 --mcp-source <source id>`) or replaces it (`agnes agent credential set`):
