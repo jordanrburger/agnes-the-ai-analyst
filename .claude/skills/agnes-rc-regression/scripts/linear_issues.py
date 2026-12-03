@@ -690,7 +690,7 @@ def refuse_duplicates(team: str, rows: list[dict]) -> None:
         for issue in open_owners[fp]
     }
     for fp, members in owners.items():
-        if len(set(members.values())) > 1:
+        if len(set(members.values())) > 1 and (fp in creating or not open_owners[fp]):
             problems.append(
                 f"{sorted(members)} are the same failure: merge them in merge.json, map them to the same issue, "
                 "or list the tests of one in the tests of the other and close it as resolved"
