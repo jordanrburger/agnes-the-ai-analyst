@@ -214,7 +214,7 @@ def discover(context: Any, origin: str, start: str, settle_ms: int) -> list[str]
     quiet.wait(page, settle_ms, 60_000)
     landed = urllib.parse.urlsplit(page.url).path
     if landed.startswith(("/login", "/auth")):
-        raise SystemExit(f"{start} redirected to {landed}: sign in again with `agnes --profile <name> login`")
+        raise SystemExit(f"{start} redirected to {landed}: sign in again with `agnes --profile <name> auth login`")
     details: dict[str, str] = {}
 
     def sample(hrefs: list[str]) -> list[str]:
@@ -319,7 +319,7 @@ def build_markdown(report: dict[str, Any], previous: dict[str, Any] | None) -> s
     for probe in sorted(report["api_probes"], key=lambda a: -a["ttfb_ms_median"]):
         before = prev_api.get(probe["path"])
         lines.append(
-            f"| `{probe['path']}` | {probe['ttfb_ms_median']}"
+            f"| `{probe.get('label', probe['path'])}` | {probe['ttfb_ms_median']}"
             f"{delta(probe['ttfb_ms_median'], before and before['ttfb_ms_median'])} "
             f"| {probe['ttfb_ms_max']} | {probe['kb_gzip']} | {probe['status']} |"
         )
@@ -395,7 +395,7 @@ def main() -> int:
     not_get = {u for p in pages_out for load in p["loads"] for u in load["not_get_requests"]}
     api_paths = sorted({a["url"] for p in pages_out for a in p["loads"][-1]["api"]} - not_get)
     probes = [probe_api(origin, token, path, args.api_repeats) for path in api_paths]
-    probes.append(probe_api(origin, token, args.start, args.api_repeats) | {"path": f"{args.start} (HTML)"})
+    probes.append(probe_api(origin, token, args.start, args.api_repeats) | {"label": f"{args.start} (HTML)"})
 
     stamp = datetime.now(UTC).strftime("%Y-%m-%dT%H%M%SZ")
     report = {
