@@ -2009,7 +2009,7 @@ def test_stopped_stream_usage_does_not_hydrate_next_turn(copilot_app, monkeypatc
 
     app, session, _, engine = copilot_app
     selected_model = "claude-opus-5-5"
-    agents_repo().update("route-agent", model=selected_model)
+    agents_repo().update("route-agent", model="claude-opus-4-8")
     body = _body()
     body["model"] = selected_model
     body["messages"][0]["content"] = body["messages"][0]["content"][1:]

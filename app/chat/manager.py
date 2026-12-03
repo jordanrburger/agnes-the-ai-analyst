@@ -869,7 +869,7 @@ def copilot_runner_policy(
         current_routing_policy,
         purpose_for,
     )
-    from app.chat.copilot_providers import current_models
+    from app.chat.copilot_providers import configured_models
     from src.repositories import agents_repo, chat_session_repo
 
     if session_id is not None and surface == Surface.API.value:
@@ -885,7 +885,7 @@ def copilot_runner_policy(
         from app.chat.copilot_choice import effective_agent
 
         pinned = (effective_agent(agent, chat_session_repo().get_session(session_id), config) or {}).get("model")
-    pinned = copilot_pin(pinned, current_models())
+    pinned = copilot_pin(pinned, configured_models())
     selected = current_model_policy(purpose=purpose_for(surface), pinned_model=pinned, config=config)
     policy: dict[str, Any] = selected.as_dict()
     automatic = current_routing_policy(config) if not pinned and selected.wire == ANTHROPIC_WIRE else None

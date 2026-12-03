@@ -993,7 +993,8 @@ def _refuse_unpinning_chat_models(before_ai: dict, after_ai: dict, prospective: 
     served_before, served_after = provider_models(before_ai), provider_models(after_ai)
     lost = served_before.keys() - served_after.keys()
     chat = prospective.get("chat")
-    if not lost or not isinstance(chat, dict) or _resolve_chat_harness(chat) != "copilot":
+    chat = chat if isinstance(chat, dict) else {}
+    if not lost or _resolve_chat_harness(chat) != "copilot":
         return
     settings = chat.get("copilot")
     settings = settings if isinstance(settings, dict) else {}
