@@ -1,7 +1,6 @@
 import { Button } from '@keboola/design'
-import { CodeEditor } from '@keboola/design/editors'
 import { FolderIcon } from '@keboola/design/icons'
-import { useEffect, useRef, useState, type RefObject } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState, type RefObject } from 'react'
 import {
   ConfirmAction,
   Note,
@@ -18,6 +17,10 @@ import { languageFor } from './languageFor'
 import { toLf } from './lineEndings'
 import { askId, askLabel, pickedLines, type PickedLines } from './selectionLines'
 import type { CodeSession } from './useCodeSession'
+
+const CodeEditor = lazy(() =>
+  import('@keboola/design/editors').then((module) => ({ default: module.CodeEditor })),
+)
 
 function useEditorSelection(
   host: RefObject<HTMLDivElement | null>,
@@ -222,24 +225,28 @@ function EditorBody({ session }: { session: CodeSession }) {
   const canCompare = status === 'M'
   const text = session.buffers[openPath] ?? toLf(opened.text ?? '')
   return (
-    <CodeEditor
-      key={`${openPath}:${session.editorVersion}`}
-      value={text}
-      previousValue={
-        session.showDiff && canCompare && baseFile.data ? toLf(baseFile.data.text ?? '') : undefined
-      }
-      mode={languageFor(openPath)}
-      {...(session.editable
-        ? {
-            readOnly: false as const,
-            onChange: (next: string) => session.edit(openPath, next),
-            inputLocked: session.saving,
-          }
-        : { readOnly: true as const })}
-      ariaLabel={`Code of ${openPath}`}
-      withLineNumbers
-      withLineWrapping={false}
-      withCollapseUnchanged
-    />
+    <Suspense fallback={<StateView state="loading" message="Loading editor…" size="inline" />}>
+      <CodeEditor
+        key={`${openPath}:${session.editorVersion}`}
+        value={text}
+        previousValue={
+          session.showDiff && canCompare && baseFile.data
+            ? toLf(baseFile.data.text ?? '')
+            : undefined
+        }
+        mode={languageFor(openPath)}
+        {...(session.editable
+          ? {
+              readOnly: false as const,
+              onChange: (next: string) => session.edit(openPath, next),
+              inputLocked: session.saving,
+            }
+          : { readOnly: true as const })}
+        ariaLabel={`Code of ${openPath}`}
+        withLineNumbers
+        withLineWrapping={false}
+        withCollapseUnchanged
+      />
+    </Suspense>
   )
 }
