@@ -67,7 +67,7 @@ the reason.
 - [x] Long message collapses with "Show more" / "Show less" — `maybeMakeCollapsible`
 - [x] Copy message button, toasts "Answer copied" / "Couldn't copy to clipboard" — `attachMessageActions` (React: design-system `AnswerActions` copies; "Message copied" from `onCopy` once the copy succeeded, "Couldn't copy to clipboard" from `onCopyError`, design 17.1.0, TEAG-1078)
 - [x] "Ask the same question again" on the latest answer — `attachMessageActions`, `_markLatestAssistant` (decided, TEAG-3236: removed; the person sends the question again)
-- [x] Feedback "Good answer" / "Bad answer"; bad opens "What was wrong? (optional)" sent on Enter — `buildFeedbackControls` (design-system `AnswerActions`). With `quick_choices` the React chat opens the "What was wrong?" card instead (`QuickFeedbackCard`: reasons, comment, report to the admins, Send and fix the answer); the classic look keeps the comment box
+- [x] Feedback "Good answer" / "Bad answer"; bad opens "What was wrong? (optional)" sent on Enter — `buildFeedbackControls` (design-system `AnswerActions`). The React chat opens the "What was wrong?" card instead (`QuickFeedbackCard`: reasons, comment, report to the admins, Send and fix the answer); the classic look keeps the comment box
 - [x] Feedback errors "Couldn't send feedback." / "Feedback needs the Postgres app-state backend." — `submitFeedback`
 - [x] Interrupted answer rows show the outcome ("This answer was interrupted — ask again if you still need it", "Not answered" with a Send again button that resends the unanswered message, "Stopped") — `_isInterruptedRow`, `_interruptedReason`, `TURN_OUTCOME_COPY` (React: history notes, plus the outcome copy from `turn_state` frames and the turn watcher)
 - [x] An answer stopped so a message sent meanwhile is answered with it (`turn_merged`, switch `chat_merge_follow_ups`) disappears before the merged answer streams — `_dropUnfinishedAnswer` (React: `turn_merged` in `transcriptReducer.ts`)
@@ -529,7 +529,7 @@ Ticked only once React /chat renders it through her patterns on AIKit (agreed on
 
 ## Not ported (decided)
 
-- [ ] "Allow for session" approval button (decided: removed in #4196; history still labels old `allow_session` decisions). Back behind `quick_choices` as "… and don't ask again in this chat" (TEAG-1523), offered only when the request frame allows it (`allow_session !== false`, never on a plan)
+- [ ] "Allow for session" approval button (decided: removed in #4196; history still labels old `allow_session` decisions). Back as "… and don't ask again in this chat" (TEAG-1523), offered only when the request frame allows it (`allow_session !== false`, never on a plan)
 - [ ] Approval expiry countdown (decided: deferred)
 - [ ] Separate Stop button (decided: replaced by the design system's single send/stop button)
 - [ ] IME Enter guard (decided: dropped)

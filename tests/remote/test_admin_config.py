@@ -622,7 +622,6 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "data_request_source_hints": SweptFlag(("features", "data_request_source_hints")),
     "table_retirement": SweptFlag(("features", "table_retirement")),
-    "quick_choices": SweptFlag(("features", "quick_choices")),
     "answer_card": SweptFlag(("features", "answer_card")),
     "chat_views": SweptFlag(("features", "chat_views")),
     "simple_agents_list": SweptFlag(("features", "simple_agents_list")),

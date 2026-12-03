@@ -13608,14 +13608,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "the approval level where approval levels are on. ON by default. Takes effect on the next request."
             ),
         },
-        "quick_choices": {
-            "kind": "bool",
-            "default": _flag_default("features", "quick_choices", True),
-            "hint": (
-                "Quick choices: chat question and approval cards take the keyboard while open (number keys choose, "
-                "Enter continues, Esc skips or denies). ON by default. Takes effect on the next page load."
-            ),
-        },
         "semantic_drafter_access": {
             "kind": "bool",
             "default": _flag_default("features", "semantic_drafter_access", False),
@@ -16580,6 +16572,10 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
     ),
     ("features", "home_numbers_guided_add"): (
         "it is ignored; Home always guides adding a number. Send null to remove a leftover value."
+    ),
+    ("features", "quick_choices"): (
+        "it is ignored; chat question and approval cards always take the keyboard and the agent always offers "
+        "short described choices. Send null to remove a leftover value."
     ),
     ("features", "agent_first_prompts"): (
         "it is ignored; an agent you have not talked to yet opens with its greeting and suggested first prompts. "

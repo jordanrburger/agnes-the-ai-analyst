@@ -35957,7 +35957,6 @@ export interface components {
             message_max_chars: number;
             pin_to_home: boolean;
             question_offers: boolean;
-            quick_choices: boolean;
             stream_block_sealing: boolean;
             user_memory: components["schemas"]["ComposerMemory"];
             voice: components["schemas"]["VoiceState"];

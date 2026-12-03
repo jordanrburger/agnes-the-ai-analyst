@@ -981,8 +981,8 @@ caller cannot key feedback on another session's turn) writes one
 user_id)` — a second submit updates it rather than piling up a second
 opinion. Audited as `chat.feedback` (session, turn, verdict, reasons — never
 the comment). The web chat renders thumbs on every completed assistant bubble
-(the frame carries `turn_id`) and a short optional comment on thumbs-down, or,
-with the `quick_choices` switch on, a "What was wrong?" card with the reasons;
+(the frame carries `turn_id`) and, on thumbs-down, a "What was wrong?" card
+with the reasons;
 read the queue with `agnes admin telemetry feedback` (never prints the comment
 text in its table — use `--json` for that). The queue also lists external
 outcomes reported for agent runs (`POST /api/v1/agents/{slug}/runs/{run_id}/outcome`),

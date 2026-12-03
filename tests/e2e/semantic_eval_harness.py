@@ -387,7 +387,7 @@ def render_workspace_prompt(*, has_models: bool) -> str:
         "mention_count": {"enabled": False},
         "answer_card": {"enabled": False},
         "artifacts": {"enabled": False},
-        "quick_choices": {"enabled": False},
+        "quick_choices": {"enabled": True},
         "agent_chat_setup": {"enabled": False},
         "chief_of_staff": {"enabled": False},
         # Referenced unconditionally by the "Documents" section (TEAG-21). The

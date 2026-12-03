@@ -316,7 +316,6 @@ export const BootstrapSchema = z.object({
   chat_media_upload: z.object({ accept: z.string(), hint: z.string() }).optional(),
   chat_stream_block_sealing: z.boolean().optional(),
   chat_merge_follow_ups: z.boolean().optional(),
-  chat_quick_choices: z.boolean().optional(),
   chat_question_offers: z.boolean().optional(),
   chat_decision_offers: z.boolean().optional(),
   chat_message_max_chars: z.number().int().positive().optional(),
