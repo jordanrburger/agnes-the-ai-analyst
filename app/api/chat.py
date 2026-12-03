@@ -2783,7 +2783,7 @@ def session_cost(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     repo = _get_repo(request)
     s = repo.get_session(chat_id)
-    if s is None or s.user_email != user["email"]:
+    if s is None or s.user_email != user["email"] or session_audience.hidden_under_view_as(s, user):
         raise HTTPException(404)
     # Uncapped, deliberately: this is ONE conversation's total, and the cap
     # is applied after `GROUP BY (session, model)`, so a session that has run

@@ -137,14 +137,25 @@ def _person(user: Any) -> dict:
     return user
 
 
-def _owned_session(request: Request, chat_id: str, user: dict) -> Any:
+def _session_or_none(chat_id: str) -> Any:
     try:
         validate_chat_session_id(chat_id)
     except ValueError:
-        raise HTTPException(status_code=404) from None
+        return None
     from src import repositories
 
-    session = repositories.chat_session_repo().get_session(chat_id)
+    return repositories.chat_session_repo().get_session(chat_id)
+
+
+def _refuse_hidden(session: Any, user: Any) -> None:
+    from src.source_access import session_audience
+
+    if session_audience.hidden_under_view_as(session, user):
+        raise HTTPException(status_code=404)
+
+
+def _owned_session(request: Request, chat_id: str, user: dict) -> Any:
+    session = _session_or_none(chat_id)
     if session is None or session.user_email != user.get("email"):
         raise HTTPException(status_code=404)
     bound = credential_chat_session_id(request)
@@ -327,6 +338,7 @@ def list_session_admin_changes(
     bound = credential_chat_session_id(request)
     if bound is not None and bound != chat_id:
         raise HTTPException(status_code=404)
+    _refuse_hidden(_session_or_none(chat_id), user)
     now = _now()
     rows = _changes().list_for_session(chat_id, str(person["id"]))
     return AdminChangeList(changes=[AdminChangeView(**admin_changes.public_view(row, now)) for row in rows])
@@ -354,7 +366,7 @@ def list_my_admin_changes(
 )
 def get_outside_content(chat_id: str, request: Request, user: dict = Depends(get_current_user)) -> OutsideContentState:
     person = _person(user)
-    _owned_session(request, chat_id, person)
+    _refuse_hidden(_owned_session(request, chat_id, person), user)
     from app.chat.outside_observer import outside_content_checks_on
 
     if not outside_content_checks_on():

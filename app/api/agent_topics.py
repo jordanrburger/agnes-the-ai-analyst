@@ -30,6 +30,7 @@ from src.audit_helpers import log_safe
 from src.plain_text import is_plain_text
 from src.repositories import agent_conversation_repo, agents_repo, chat_message_repo, chat_turns_repo
 from src.repositories.agent_conversations_pg import TopicHasTask, TopicLimitReached, TopicNotFound, TurnRunning
+from src.source_access import session_audience
 from src.voice.instructions import (
     ACCESS_DENIED_MESSAGE,
     InstructionAccessDenied,
@@ -194,9 +195,10 @@ def list_agent_threads(
         next_cursor = encode_key_cursor(
             [mode, "1" if last.agent_thread == "main" else "0", last.started_at.isoformat(), last.id]
         )
+    hidden = session_audience.hidden_ids_under_view_as(page, user)
     return {
         "source": "server",
-        "data": [{**thread_view(thread), "agent_slug": agent["slug"]} for thread in page],
+        "data": [{**thread_view(thread), "agent_slug": agent["slug"]} for thread in page if thread.id not in hidden],
         "has_more": more,
         "next_cursor": next_cursor,
     }
@@ -205,7 +207,9 @@ def list_agent_threads(
 @router.get("/agent-threads/{session_id}", response_model=ThreadOut)
 def get_agent_thread(resolved: tuple[dict, object, dict] = Depends(_owned_thread_dep)) -> dict:
     """One of the caller's own threads by id, main conversation or topic; `404 thread_not_found` for any thread that is not theirs."""
-    _user, thread, agent = resolved
+    user, thread, agent = resolved
+    if session_audience.hidden_under_view_as(thread, user):
+        raise HTTPException(status_code=404, detail={"code": "thread_not_found"})
     return {**thread_view(thread), "agent_slug": agent["slug"]}
 
 
