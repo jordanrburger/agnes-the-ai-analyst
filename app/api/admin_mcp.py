@@ -1602,9 +1602,8 @@ async def update_mcp_source(
     """Partial update. Audit row carries before/after for the changed fields.
 
     **Changing ``url`` on an http/sse source discards every stored credential
-    for it** — the shared vault secret, all per-user secrets, every agent's own
-    credential for the source, and (when the source is OAuth) its client
-    registration, user tokens and in-flight flows.
+    for it** — the shared vault secret, all per-user secrets, and (when the
+    source is OAuth) its client registration, user tokens and in-flight flows.
     This is irreversible and happens without a separate confirmation, because
     a credential must never be forwarded to a host that did not issue it, and
     a path-only edit can still be a different protected resource. Users
@@ -1616,7 +1615,7 @@ async def update_mcp_source(
     ``stdio`` does not — there the secret goes into the subprocess environment
     and the url is never read.
 
-    Switching ``auth_method`` to or from ``oauth`` discards every agent's own
+    Switching ``auth_method`` to ``oauth`` discards every agent's own
     credential for the source. An OAuth source is always called with a
     person's own sign-in, so an agent then uses its owner's. The audit row
     lists ``agent_credentials`` in ``purged_kinds`` when any were removed.
@@ -1784,11 +1783,7 @@ async def update_mcp_source(
     # operator hunting "why did everyone lose access" saw an ordinary field
     # edit (Devin Review on #1124).
     purged: list[str] = []
-    agent_credentials_dropped = 0
     if url_repointed:
-        agent_credentials_dropped = await asyncio.to_thread(drop_mcp_source_credentials, source_id)
-        if not repo.get(source_id):
-            raise HTTPException(status_code=404, detail="mcp_source_not_found")
         # Per-user secrets go through the factory — a raw repo would write to
         # the always-DuckDB connection and orphan rows on a PG instance.
         shared_secrets_repo().delete(source_id)
@@ -1826,9 +1821,7 @@ async def update_mcp_source(
         # runs first, would have reported an internal error for a request that
         # had already dropped the source's credentials (Devin Review on #1124).
         raise HTTPException(status_code=409, detail="name_exists") from err
-    if url_repointed or was_oauth != still_oauth:
-        agent_credentials_dropped += await asyncio.to_thread(drop_mcp_source_credentials, source_id)
-    if agent_credentials_dropped:
+    if still_oauth and not was_oauth and await asyncio.to_thread(drop_mcp_source_credentials, source_id):
         purged.append("agent_credentials")
     mcp_source_health.reset_for(source_id, previous=existing)
     fresh = repo.get(source_id)

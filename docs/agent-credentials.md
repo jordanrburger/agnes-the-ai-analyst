@@ -68,10 +68,10 @@ changes data.
 
 An OAuth source is the exception. It is always called with a person's own
 sign-in, so an agent uses its owner's there and an agent credential is never
-sent. When an admin switches a source to or from OAuth, changes its URL or
-deletes it, every agent's credential for that source is removed. The
-`mcp_source.update` audit row lists `agent_credentials` in `purged_kinds` when
-any were removed.
+sent. When an admin switches a source to OAuth or deletes it, every agent's
+credential for that source is removed. The `mcp_source.update` audit row lists
+`agent_credentials` in `purged_kinds` when any were removed. A URL change does
+not remove them.
 
 On any other source the agent's credential is sent even when its owner holds
 a credential of their own for it. When the upstream refuses it (HTTP 401 or

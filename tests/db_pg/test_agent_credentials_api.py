@@ -206,7 +206,7 @@ class TestOwnerLifecycle:
 
         assert agent_credentials_repo().list_for_agent(agent_id) == []
 
-    def test_switching_a_source_to_oauth_or_moving_it_removes_the_agents_credential(self, pg):
+    def test_switching_the_source_to_oauth_removes_the_agents_credential(self, pg):
         c = pg["client"]
         agent_id = _create_agent(c, pg["owner"])
         sid = _source(scope="per_user")
@@ -220,16 +220,6 @@ class TestOwnerLifecycle:
         assert agent_credentials_repo().list_for_agent(agent_id) == []
         rows, _ = audit_repo().query(action="mcp_source.update", limit=5)
         assert "agent_credentials" in repr(rows[0]["params"])
-
-        moved = _source("src_moved")
-        assert _put(c, pg["owner"], agent_id, "mcp_source", moved, {"value": _SECRET}).status_code == 204
-        r = c.put(
-            f"/api/admin/mcp-sources/{moved}",
-            json={"url": "https://elsewhere.example.com/mcp", "enabled": False},
-            headers=_auth(pg["admin"]),
-        )
-        assert r.status_code == 200, r.text
-        assert agent_credentials_repo().list_for_agent(agent_id) == []
 
 
 class TestValidation:
