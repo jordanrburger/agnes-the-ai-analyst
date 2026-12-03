@@ -306,10 +306,10 @@ def ui_gate(root: str, event: str, payload: dict) -> str:
     return json.dumps(decision) + "\n" if decision else ""
 
 
-def web_typecheck_message(root: str, payload: dict) -> str:
+def web_typecheck_message(root: str, payload: dict, event: str) -> str:
     try:
         module = _module(root, WEB_TYPECHECK_SCRIPT, "web_typecheck")
-        output = module.stop_output(payload) if module is not None else ""
+        output = module.stop_output(payload, event, os.environ.get("CLAUDE_PROJECT_DIR")) if module is not None else ""
     except Exception as error:  # noqa: BLE001
         return f"Web typecheck did not run: {WEB_TYPECHECK_SCRIPT} failed to load: {error!r}"
     if module is None:
@@ -411,7 +411,9 @@ def main(argv: list[str]) -> int:
         sys.stdout.write(prompt_contexts(root, payload))
         return 0
     if argv[1] in ("stop", "subagent-stop"):
-        sys.stdout.write(with_web_typecheck(ui_gate(root, argv[1], payload), web_typecheck_message(root, payload)))
+        sys.stdout.write(
+            with_web_typecheck(ui_gate(root, argv[1], payload), web_typecheck_message(root, payload, argv[1]))
+        )
         return 0
     if argv[1] == "post-tool-use" and payload.get("tool_name") == "Bash":
         noticed = ui_gate(root, "post-shell", payload)

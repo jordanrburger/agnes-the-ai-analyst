@@ -324,3 +324,23 @@ def test_stop_typecheck_sees_a_new_file_whose_name_has_a_space(tmp_path, repo_wi
     run_hook_for(str(target), env, cwd=worktree)
     web_typecheck.stop(worktree)
     assert len(log.read_text(encoding="utf-8").splitlines()) == 2
+
+
+@pytest.mark.parametrize(("parent", "checked"), [("worktree", False), ("main", True)])
+def test_subagent_stop_typechecks_only_a_subagent_in_its_own_checkout(
+    tmp_path, repo_with_worktree, monkeypatch, parent, checked
+):
+    main, worktree = repo_with_worktree
+    env = _sealed_env(tmp_path, worktree)
+    log = _fake_web_toolchain(tmp_path, worktree, "", 0)
+    monkeypatch.setenv("PATH", env["PATH"])
+    web_typecheck = _web_typecheck_module()
+    target = worktree / "web" / "src" / "a.ts"
+    target.parent.mkdir(parents=True)
+    target.write_text("export const a = 1\n", encoding="utf-8")
+    run_hook_for(str(target), env, cwd=worktree)
+    project_dir = str(worktree if parent == "worktree" else main)
+    output = web_typecheck.stop_output({"cwd": str(worktree)}, "subagent-stop", project_dir)
+    assert bool(output) is checked
+    assert log.exists() is checked
+    assert web_typecheck.state_paths(web_typecheck.run_process, worktree).pending.exists() is not checked

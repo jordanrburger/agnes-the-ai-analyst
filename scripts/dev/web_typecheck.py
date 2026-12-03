@@ -192,11 +192,17 @@ def repo_root(cwd: str) -> Path | None:
     return Path(top) if result.returncode == 0 and top else None
 
 
-def stop_output(payload: dict) -> str:
+def in_own_checkout(root: Path, project_dir: str | None) -> bool:
+    project_root = repo_root(project_dir) if project_dir and os.path.isdir(project_dir) else None
+    return project_root is not None and project_root.resolve() != root.resolve()
+
+
+def stop_output(payload: dict, event: str = "stop", project_dir: str | None = None) -> str:
     cwd = payload.get("cwd")
     try:
         root = repo_root(cwd if isinstance(cwd, str) and cwd else os.getcwd())
-        message = stop(root) if root is not None else None
+        checked = root is not None and (event == "stop" or in_own_checkout(root, project_dir))
+        message = stop(root) if root is not None and checked else None
     except Exception as error:  # noqa: BLE001
         message = did_not_run(f"the stop-time check failed: {error!r}")
     return json.dumps({"systemMessage": message}) if message else ""
@@ -210,7 +216,8 @@ def main(argv: list[str]) -> int:
         raw = json.loads(sys.stdin.read() or "{}")
     except ValueError:
         raw = {}
-    sys.stdout.write(stop_output(raw if isinstance(raw, dict) else {}))
+    payload = raw if isinstance(raw, dict) else {}
+    sys.stdout.write(stop_output(payload, argv[1], os.environ.get("CLAUDE_PROJECT_DIR")))
     return 0
 
 
