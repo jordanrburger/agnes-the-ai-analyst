@@ -496,6 +496,11 @@ def test_keboola_gpu_fills_the_endpoint_and_a_built_in_model_empties_it(seeded_a
     _write_overlay(
         {
             "features": {"keboola_gpu_search": True},
+            "ai": {
+                "providers": {
+                    "models-box": {"provider": "openai_compat", "base_url": "https://gpu.example.com/v1", "models": []}
+                }
+            },
             "search": {
                 "keboola_gpu": without_reranker,
                 "embeddings": {"builtin_model": "bge-m3", "dimensions": 384},
@@ -529,8 +534,10 @@ def test_keboola_gpu_fills_the_endpoint_and_a_built_in_model_empties_it(seeded_a
 
     save({"search": {"keboola_gpu": moved_reranker}})
     assert _settings(seeded_app)[_SEARCH_MODEL]["value"] != "keboola-gpu"
+    save({"search": {"embeddings": {"provider": "models-box"}}})
     save({"search": {"embeddings": {"builtin_model": "bge-small"}}})
     assert (endpoint_embeddings_config(), reranker_config()) == (None, None)
+    assert not get_value("search", "embeddings", "provider")
 
     save({"search": {"embeddings": {"builtin_model": "keboola-gpu"}}})
     exported = client.get("/api/admin/server-config/overlay", headers=auth).json()["sections"]

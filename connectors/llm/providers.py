@@ -76,10 +76,10 @@ def _parse(name: object, block: object) -> NamedProvider | None:
     if not isinstance(models, list):
         return None
     ids = tuple(dict.fromkeys(m.strip() for m in models if isinstance(m, str) and m.strip()))
-    if not ids:
-        return None
     kind = block.get("provider")
     kind = kind.strip().lower() if isinstance(kind, str) else ""
+    if not ids and kind != "openai_compat":
+        return None
     settings = {key: value for key, value in block.items() if key != "models" and key not in SECRET_KEYS}
     settings["provider"] = kind
     return NamedProvider(name, kind, ids, settings)
@@ -91,6 +91,14 @@ def named_providers(ai_config: dict | None) -> dict[str, NamedProvider]:
         return {}
     parsed = (_parse(name, block) for name, block in section.items())
     return {provider.name: provider for provider in parsed if provider is not None}
+
+
+def compat_base_url(name: str, ai_config: object) -> str:
+    provider = named_providers(ai_config if isinstance(ai_config, dict) else {}).get(name)
+    if provider is None or provider.kind != "openai_compat":
+        return ""
+    value = provider.settings.get("base_url")
+    return value.strip() if isinstance(value, str) else ""
 
 
 def providers_listing(model: str | None, ai_config: dict | None) -> list[NamedProvider]:

@@ -202,6 +202,33 @@ function lockReason(s: ApiSetting): string | null {
   return null
 }
 
+function offerSearchProviders(data: SettingsResponse, byKey: Map<string, SettingItem>) {
+  const saved = data.settings.find((s) => s.key === 'ai.providers')?.value
+  const names = Object.entries((saved ?? {}) as Record<string, { provider?: unknown } | null>)
+    .filter(([, block]) => block?.provider === 'openai_compat')
+    .map(([name]) => name)
+    .sort()
+  for (const part of ['search.embeddings', 'search.reranker']) {
+    const item = byKey.get(`${part}.provider`)
+    if (!item) continue
+    const picked = typeof item.value === 'string' ? item.value : ''
+    item.kind = 'select'
+    item.control = undefined
+    item.options = names.map((name) => ({ value: name, label: name }))
+    if (picked && !names.includes(picked))
+      item.options.push({ value: picked, label: `${picked} (not usable)` })
+    if (!item.options.length)
+      item.options.push({
+        value: '_none',
+        label: 'No provider yet',
+        unavailable:
+          'Turn on “Route AI calls by task”, then add an “Other compatible service” provider on the AI page.',
+      })
+    if (picked && byKey.get(`${part}.url`)?.value)
+      item.warning ??= 'The address below is set, so this provider is not used.'
+  }
+}
+
 export function toItems(data: SettingsResponse): SettingItem[] {
   const listed = providerListOn(data)
   const invalidPaths = new Set(
@@ -262,14 +289,15 @@ export function toItems(data: SettingsResponse): SettingItem[] {
     return placeChatSetting(item)
   })
   const byKey = new Map(items.map((i) => [i.key, i]))
+  offerSearchProviders(data, byKey)
   const searchModel = byKey.get('search.embeddings.builtin_model')
   if (
     searchModel &&
     searchModel.value !== 'keboola-gpu' &&
-    byKey.get('search.embeddings.url')?.value
+    (byKey.get('search.embeddings.url')?.value || byKey.get('search.embeddings.provider')?.value)
   )
     searchModel.warning ??=
-      'An embedding model address is set below. It reads documents and artifacts instead of the model chosen here.'
+      'An embedding model address or provider is set below. It reads documents and artifacts instead of the model chosen here.'
   for (const s of data.settings) {
     const rule = s.only_when
     const switchItem = rule ? byKey.get(rule.key) : undefined

@@ -2966,7 +2966,7 @@ Where chat sends its Claude calls: chat's own Anthropic key, the server's worklo
 _Avoid_: Claude credential, Anthropic provider
 
 **Named Provider**:
-An AI provider an admin adds by name next to the Main Provider, listing the models it serves; a Model Route or Model Tier that names one of those models runs there, with that provider's own key, and so do the conversations of an agent on the Copilot chat engine that pins one of them. Saving one whose company or endpoint the instance does not already use is acknowledged as a new subprocessor for customer data.
+An AI provider an admin adds by name next to the Main Provider, listing the models it serves; a Model Route or Model Tier that names one of those models runs there, with that provider's own key, and so do the conversations of an agent on the Copilot chat engine that pins one of them. An “Other compatible service” one can also be picked to serve the embedding model or the re-ranking model of search, and may then list no models. Saving one whose company or endpoint the instance does not already use is acknowledged as a new subprocessor for customer data.
 _Avoid_: secondary provider, extra provider, provider profile
 
 **LLM Gateway**:

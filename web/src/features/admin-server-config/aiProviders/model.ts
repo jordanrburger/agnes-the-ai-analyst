@@ -153,7 +153,8 @@ export function problemsOf(
   if (form.kind === 'openai_compat' && form.anthropicOn && !isHttpUrl(form.anthropicAddress.trim()))
     problems.anthropicAddress = 'Enter the full address, starting with https://.'
   if (form.kind === 'vertex' && !form.project) problems.project = 'Enter the Google Cloud project.'
-  if (!mode.main && form.models.length === 0) problems.models = 'Add at least one model.'
+  if (!mode.main && form.kind !== 'openai_compat' && form.models.length === 0)
+    problems.models = 'Add at least one model.'
   if (form.kind === 'anthropic' && form.key.trim() && !form.key.trim().startsWith('sk-ant-'))
     problems.key = 'That isn’t an Anthropic key. Anthropic keys start with sk-ant-.'
   return problems
@@ -270,6 +271,8 @@ const MODEL_REFUSALS: Record<string, string> = {
 const REFUSALS: Record<string, string> = {
   ai_provider_runtime_off: '“Run AI calls on any provider” is off, so this kind can’t be saved.',
   llm_model_routing_disabled: '“Route AI calls by task” is off, so providers can’t be changed.',
+  search_provider_invalid:
+    'Search still uses this provider. Pick another one for search or clear it under Integrations, then try again.',
   vault_key_not_configured:
     'This server can’t store keys yet. Ask whoever runs the server to set up its key storage (AGNES_VAULT_KEY).',
   vault_key_invalid:

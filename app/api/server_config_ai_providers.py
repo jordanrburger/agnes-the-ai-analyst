@@ -11,7 +11,7 @@ from app.api.server_config_layout import FIELDS
 
 ProviderRole = Literal["main", "named", "chat"]
 KeyState = Literal["stored", "missing", "not_needed", "unknown"]
-UseKind = Literal["own_calls", "tier", "route", "cascade", "fallback", "chat", "chat_model"]
+UseKind = Literal["own_calls", "tier", "route", "cascade", "fallback", "chat", "chat_model", "search"]
 ChatEngine = Literal["claude-code", "copilot"]
 ModelBlock = Literal["providers_off", "runtime_off", "listed_twice", "provider_kind", "chat_no_claude_provider"]
 ChatMainBlock = Literal[
@@ -28,6 +28,7 @@ KIND_LABELS: dict[str, str] = {
 }
 
 _KEYLESS_KINDS = frozenset({"vertex"})
+_SEARCH_PART_LABELS = {"embeddings": "Embedding model provider", "reranker": "Re-ranking model provider"}
 _ROUTING_LABEL = FIELDS["features.llm_model_routing_enabled"]["label"]
 _RUNTIME_LABEL = FIELDS["features.inprocess_llm_runtime_enabled"]["label"]
 _CHAT_MODEL_SETTINGS: tuple[tuple[tuple[str, ...], str], ...] = (
@@ -106,6 +107,10 @@ class ProviderSignals:
     claude: bool = True
     claude_needed: bool = True
     chat_gateway_provider: str = ""
+    search_providers: Mapping[str, list[str]] = field(default_factory=dict)
+
+    def lists(self, name: str) -> bool:
+        return self.routing or name == self.chat_gateway_provider or name in self.search_providers
 
     @property
     def copilot_models(self) -> bool:
@@ -163,6 +168,7 @@ def read_signals(
     from connectors.llm.providers import named_providers, provider_status
     from connectors.llm.routing import routing_enabled
     from connectors.llm.runtime import runtime_enabled
+    from src.artifacts.search_models import provider_parts
 
     routing = routing_enabled()
     chat = _section(config, "chat")
@@ -177,8 +183,9 @@ def read_signals(
         wanted = configured_provider(llm)
         if wanted and named_gateway_url(wanted, _section(config, "ai")):
             gateway_provider = wanted
+    search = provider_parts(_section(config, "search"))
     for name, provider in named_providers(_section(config, "ai")).items():
-        if routing or name == gateway_provider:
+        if routing or name == gateway_provider or name in search:
             named_keys[name] = provider_status(provider)["key_set"]
     return ProviderSignals(
         routing=routing,
@@ -193,6 +200,7 @@ def read_signals(
         claude=claude,
         claude_needed=claude_needed,
         chat_gateway_provider=gateway_provider,
+        search_providers=search,
     )
 
 
@@ -213,11 +221,7 @@ def ai_provider_rows(config: Mapping[str, Any], signals: ProviderSignals) -> lis
     main_kind = _text(ai.get("provider")).lower() or "anthropic"
     main_model = _text(ai.get("model"))
     named = sorted(
-        (
-            provider
-            for provider in named_providers(ai).values()
-            if signals.routing or provider.name == signals.chat_gateway_provider
-        ),
+        (provider for provider in named_providers(ai).values() if signals.lists(provider.name)),
         key=lambda p: p.name,
     )
     owner = {model: provider.name for provider in named for model in provider.models}
@@ -234,6 +238,9 @@ def ai_provider_rows(config: Mapping[str, Any], signals: ProviderSignals) -> lis
     rows: dict[str, AiProviderRow] = {"main": main}
     for provider in named:
         known = signals.named_keys.get(provider.name)
+        formats = _formats(provider)
+        optional = not provider.models and "anthropic" not in formats
+        keyless = provider.kind in _KEYLESS_KINDS or (optional and known is False)
         rows[f"named:{provider.name}"] = AiProviderRow(
             id=f"named:{provider.name}",
             role="named",
@@ -241,11 +248,9 @@ def ai_provider_rows(config: Mapping[str, Any], signals: ProviderSignals) -> lis
             kind=provider.kind,
             kind_label=_kind_label(provider.kind),
             models=list(provider.models),
-            key="not_needed"
-            if provider.kind in _KEYLESS_KINDS
-            else ("unknown" if known is None else ("stored" if known else "missing")),
+            key="not_needed" if keyless else ("unknown" if known is None else ("stored" if known else "missing")),
             uses=[],
-            formats=_formats(provider),
+            formats=formats,
         )
 
     def row_for(model: str) -> AiProviderRow:
@@ -283,6 +288,12 @@ def ai_provider_rows(config: Mapping[str, Any], signals: ProviderSignals) -> lis
                     row_for(resolve_target(text, ai)),
                     AiProviderUse(kind="fallback", label=f"Model fallback: {key}", setting="ai.fallbacks"),
                 )
+
+    for name, parts in sorted(signals.search_providers.items()):
+        row = rows.get(f"named:{name}")
+        for part in parts if row else ():
+            label = _SEARCH_PART_LABELS[part]
+            add_use(row, AiProviderUse(kind="search", label=label, setting=f"search.{part}.provider"))
 
     if signals.chat_on:
         chat_kind = _chat_kind(config)

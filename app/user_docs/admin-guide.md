@@ -1290,6 +1290,15 @@ yourself:
   gaps and the memory items compared with them.
 - **Re-ranking model address:** search queries and the text found for them.
 
+Instead of typing an address, you can pick an **Embedding model provider** and a
+**Re-ranking model provider** from the **Other compatible service** providers on the **AI**
+page, so a model server is entered once. {{ brand }} then calls the provider's
+address with the provider's own key, never the search key, and sends no key when
+none is saved. The server receives the same as above. A typed address wins over
+the picked provider, and you still choose the model name. A provider that only
+search uses needs no models listed, and {{ brand }} refuses to remove or retype a
+provider while search uses it.
+
 **Keboola GPU** is greyed out until whoever runs your server switches it on and
 enters the service's details. The line under it says which of the two is missing,
 or that the service is still in use after it was switched off.

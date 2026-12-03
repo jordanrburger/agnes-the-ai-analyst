@@ -897,7 +897,7 @@ def _validate_provider_block(name: Any, block: Any, *, runtime_on: bool) -> None
     models = block.get("models")
     if (
         not isinstance(models, list)
-        or not models
+        or (not models and kind != "openai_compat")
         or any(not (isinstance(model, str) and model.strip()) for model in models)
     ):
         raise _ai_routing_refusal(
@@ -1228,6 +1228,39 @@ def _validate_chat_gateway_provider(prospective: dict, *, only_when_in_use: bool
             PROVIDER_FIELD,
             f"{PROVIDER_FIELD} names {name}, which must be an openai_compat provider in ai.providers with "
             f"{named_gateway_field(name)} set; to remove or rename it, first point chat's gateway elsewhere",
+        )
+
+
+def _validate_search_providers(before: dict, prospective: dict) -> None:
+    from connectors.llm.providers import compat_base_url
+    from src.artifacts.search_models import PROVIDER_ROUTES, picked_provider
+    from src.orchestrator_security import is_llm_base_url_host_allowed
+
+    def node(config: dict, part: str) -> dict:
+        search = config.get("search")
+        value = search.get(part) if isinstance(search, dict) else None
+        return value if isinstance(value, dict) else {}
+
+    for part in PROVIDER_ROUTES:
+        after = node(prospective, part)
+        name = str(after.get("provider") or "").strip()
+        if not name:
+            continue
+        earlier = node(before, part)
+        newly_picked = name != str(earlier.get("provider") or "").strip()
+        newly_used = picked_provider(after) != picked_provider(earlier)
+        block_changed = _provider_blocks(before).get(name) != _provider_blocks(prospective).get(name)
+        if not (newly_picked or (picked_provider(after) and (newly_used or block_changed))):
+            continue
+        base = compat_base_url(name, _ai_block(prospective))
+        if base and is_llm_base_url_host_allowed(base):
+            continue
+        raise _ai_routing_refusal(
+            "search_provider_invalid",
+            f"search.{part}.provider",
+            f"search.{part}.provider names {name}, which must be an openai_compat provider in ai.providers with a "
+            "base_url on an allowlisted host; to remove or change that provider, first pick another one for search "
+            "or clear the setting",
         )
 
 
@@ -8192,7 +8225,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
     "search": {
         "embeddings": {
             "kind": "object",
-            "hint": "The embedding model that lets search rank by meaning: artifact search (while better_search is on) and Collections. With url and model empty, the model built into the image is used. Both set: those two call that endpoint, which receives their texts and search queries and, with a bge-m3 model, the Brain's open knowledge questions, source gaps and the memory items compared with them. Notes, session analysis and company memory search always use the built-in model.",
+            "hint": "The embedding model that lets search rank by meaning: artifact search (while better_search is on) and Collections. With url, provider and model empty, the model built into the image is used. An address (url, or a picked provider) and a model set: those two call that endpoint, which receives their texts and search queries and, with a bge-m3 model, the Brain's open knowledge questions, source gaps and the memory items compared with them. Notes, session analysis and company memory search always use the built-in model.",
             "fields": {
                 "builtin_model": {
                     "kind": "select",
@@ -8231,13 +8264,25 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "one does. Set it equal to the floor to turn this off. Read on every call."
                     ),
                 },
+                "provider": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": (
+                        "Name of an openai_compat provider in ai.providers with a base_url. The embeddings address "
+                        "is then its base_url plus /embeddings and the key is that provider's own, never "
+                        "search/api_key; with no key stored, none is sent. Sent to it: text of documents and "
+                        "artifacts, search queries and, with a bge-m3 model, the Brain's open knowledge questions, "
+                        "source gaps and the memory items compared with them. A url set below wins over it. A "
+                        "provider that is missing or unsuitable leaves search on words only. Read on every call."
+                    ),
+                },
                 "url": {
                     "kind": "string",
                     "default": "",
                     "hint": (
                         "Address of an OpenAI-compatible embeddings endpoint, for example "
                         "http://models.internal:8000/v1/embeddings. Its host must be in the deployment's "
-                        "AGNES_LLM_BASE_URL_HOST_ALLOWLIST. Empty, with the model also empty, uses the model built into the image. Removing it, or pointing it elsewhere, keeps the stored vectors while the model, its vector length and its revision stay the same. Read on every call."
+                        "AGNES_LLM_BASE_URL_HOST_ALLOWLIST. Empty, with provider and model also empty, uses the model built into the image. Removing it, or pointing it elsewhere, keeps the stored vectors while the model, its vector length and its revision stay the same. Read on every call."
                     ),
                 },
                 "model": {
@@ -8310,7 +8355,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "reranker": {
             "kind": "object",
-            "hint": "An optional re-ranking model that reorders the best search results. An address set here receives search queries and the text found for them. Used for artifacts only while better_search is on. With url and model empty, the model built into the image is used when builtin_model names one.",
+            "hint": "An optional re-ranking model that reorders the best search results. An address set here, or a picked provider, receives search queries and the text found for them. Used for artifacts only while better_search is on. With url, provider and model empty, the model built into the image is used when builtin_model names one.",
             "fields": {
                 "builtin_model": {
                     "kind": "select",
@@ -8323,13 +8368,24 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "(search.deadline_ms) leaves room for it. Read on every call."
                     ),
                 },
+                "provider": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": (
+                        "Name of an openai_compat provider in ai.providers with a base_url. The rerank address is "
+                        "then its base_url plus /rerank and the key is that provider's own, never search/api_key; "
+                        "with no key stored, none is sent. Sent to it: search queries and the text found for them. "
+                        "A url set below wins over it. A provider that is missing or unsuitable skips re-ranking. "
+                        "Read on every call."
+                    ),
+                },
                 "url": {
                     "kind": "string",
                     "default": "",
                     "hint": (
                         "Address of a rerank endpoint taking {model, query, documents} (the vLLM and Jina shape), "
                         "for example http://models.internal:8000/v1/rerank. Its host must be in the deployment's "
-                        "AGNES_LLM_BASE_URL_HOST_ALLOWLIST. Empty skips re-ranking. Read on every call."
+                        "AGNES_LLM_BASE_URL_HOST_ALLOWLIST. Empty, with no provider picked, skips re-ranking. Read on every call."
                     ),
                 },
                 "model": {
@@ -17288,6 +17344,7 @@ def update_server_config(
             before, prospective, leased=leased, confirm_widen=request.confirm_widen
         )
         _validate_ai_providers(before, prospective)
+        _validate_search_providers(before, prospective)
         _validate_directory_sources(before, prospective)
         _validate_chat_gateway(before, prospective)
         _validate_chat_main(before, prospective)
