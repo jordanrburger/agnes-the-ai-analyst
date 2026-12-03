@@ -77,6 +77,8 @@ Before Incus is installed, or before it is first used for a pool, the script wri
 
 Cases that need an operator; the log names each:
 
+- A full Computers disk. The log says how much is free. Mount it (`mount -o subvolid=5 /dev/disk/by-id/google-agnes-computers /mnt`), delete what is not needed, for example in `agnes-set-aside`, and unmount it. The next tick goes on.
+- A stray file or folder in `containers`, `virtual-machines` or `custom` on the disk. Incus refuses the whole disk because of it (`Project ""`). The log names it; move it away.
 - A pool creation cut off before Incus wrote its folders. The disk holds no computers yet. Check that first. Then delete a pool left `Pending` or `Errored` (`incus storage delete agnes`), clear the disk (`wipefs -a /dev/disk/by-id/google-agnes-computers`) and create the pool by hand (`incus storage create agnes btrfs source=/dev/disk/by-id/google-agnes-computers`). The tick does not do it, because a cleared disk still holds other bytes and is not blank to it.
 - An import Incus refuses. Nothing is imported partly on purpose, and the sidecar stays down, because it would create an empty home for a computer whose volume is missing.
 - A recovery whose disk was detached or swapped, or a pool `agnes` made elsewhere meanwhile.
@@ -84,9 +86,11 @@ Cases that need an operator; the log names each:
 - Size limits that cannot be read. The next tick tries again.
 - A container's home whose files belong to an id range neither its machine nor the host knows. Only that home is skipped, and the log names it. When its container starts, Incus shifts the file owners again, so that person may see their files as `nobody` or the start may fail. The files are kept, and other computers are not affected. A virtual machine's home needs no mapping.
 - A pool that stays unusable for about a minute and a half, for example because its disk was removed. The sidecar is stopped, and no pool or image is created in its place.
-- The bridge `incusbr0` not starting within a few minutes. The script first removes a `dnsmasq.pid` that a reset left empty, which stops Incus from starting the bridge.
+- The bridge `incusbr0` not starting within a few minutes. The script first removes what stops Incus from starting the bridge: a `dnsmasq.pid` that a reset left empty, and a `dnsmasq` of this bridge that a killed Incus left running.
 
-One damaged machine does not stop the others. Before the import, a machine whose `backup.yaml` is missing, empty, cut off or does not match its snapshots is moved to the folder `agnes-set-aside` on the same disk, together with its snapshots, and the log names it. Nothing is deleted. Its home is kept, and the owner's next Start builds a new machine on that home. Its restore points are no longer offered.
+One damaged machine does not stop the others. Before the import, a machine whose `backup.yaml` is missing, empty, cut off or does not match its snapshots is moved to the folder `agnes-set-aside` on the same disk, together with its snapshots, and the log names it. Nothing is deleted. Its home is kept, and the owner's next Start builds a new machine on that home. Its restore points are no longer offered. On a replaced VM that Start answers 502 until the computer image is built, about 10 minutes.
+
+Nothing deletes what was moved aside, and it keeps its space. List it with `ls -d /var/lib/incus.interrupted-*` and `ls /var/lib/incus/storage-pools/agnes/agnes-set-aside`. Delete it only when every computer starts, its owner misses nothing, and `/var/lib/agnes-computers/recovery` is gone: `rm -r` for the Incus folders, `btrfs subvolume delete` for each machine, and for each snapshot inside a snapshot folder before `rmdir` of the folder.
 
 When the disk is made larger, the next tick grows the pool. A host that already has its pool on the boot disk keeps it; move it by hand (Move the pool to a dedicated disk).
 

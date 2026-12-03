@@ -1,5 +1,6 @@
 #!/bin/bash
-set -euo pipefail
+set -Eeuo pipefail
+trap 'echo "agnes-computers-host: stopped at line $LINENO" >&2' ERR
 export PATH="$PATH:/usr/local/sbin:/usr/sbin:/sbin"
 
 APP_DIR="${AGNES_APP_DIR:-/opt/agnes}"
@@ -8,6 +9,7 @@ STATE_DIR="${STATE_DIR:-/data/state}"
 INCUS_DIR="${AGNES_INCUS_DIR:-/var/lib/incus}"
 INCUS_TIMEOUT=120
 INCUS_IMPORT_TIMEOUT=600
+POOL_LOW_MIB=64
 WAIT_SECONDS=5
 POOL_WAIT_ATTEMPTS=18
 NETWORK_WAIT_ATTEMPTS=30
@@ -130,9 +132,13 @@ running_incus() {
   exit 1
 }
 
+packages_installed() {
+  [ "$(dpkg-query -W -f '${db:Status-Status} ' incus btrfs-progs 2>/dev/null)" = "installed installed " ]
+}
+
 install_incus() {
   if type -P incus >/dev/null \
-    && { [ -z "$MARKER_PHASE" ] || [ "$(dpkg-query -W -f '${db:Status-Status} ' incus btrfs-progs 2>/dev/null)" = "installed installed " ]; }; then
+    && { [ -z "$MARKER_PHASE" ] || packages_installed; }; then
     return 1
   fi
   . /etc/os-release
@@ -161,8 +167,15 @@ Signed-By: $ZABBLY_KEY" || true
     DEBIAN_FRONTEND=noninteractive timeout 300 dpkg --configure -a </dev/null >&2 || true
   fi
   DEBIAN_FRONTEND=noninteractive apt-get update -qq
+  if [ -n "$MARKER_PHASE" ]; then
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --fix-broken --no-remove >/dev/null || true
+  fi
   if ! DEBIAN_FRONTEND=noninteractive apt-get install -y -qq incus btrfs-progs >/dev/null; then
     log "Incus cannot be installed"
+    exit 1
+  fi
+  if ! packages_installed && ! { DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --reinstall incus btrfs-progs >/dev/null && packages_installed; }; then
+    log "Incus is only partly installed and cannot be repaired"
     exit 1
   fi
   systemctl enable --now incus.socket incus.service >/dev/null 2>&1
@@ -330,6 +343,45 @@ await_pool() {
   fail "the pool agnes cannot be used (state ${POOL_STATUS:-missing}, source ${POOL_SOURCE:-unknown}); is its disk attached? Nothing is created in its place"
 }
 
+stop_bridge_dnsmasq() {
+  python3 - "$NETWORK_DIR" "$1" <<'PY'
+import glob
+import os
+import re
+import signal
+import sys
+import time
+
+folder, which = sys.argv[1:]
+wanted = {b"--interface=incusbr0", f"--dhcp-hostsfile={folder}/dnsmasq.hosts".encode()}
+recorded = None
+try:
+    found = re.search(r"^pid: (\d+)$", open(os.path.join(folder, "dnsmasq.pid")).read(), re.M)
+    recorded = int(found.group(1)) if found else None
+except OSError:
+    pass
+for path in glob.glob("/proc/[0-9]*"):
+    name = os.path.basename(path)
+    try:
+        handle = os.pidfd_open(int(name))
+    except OSError:
+        continue
+    try:
+        args = open(f"/proc/{name}/cmdline", "rb").read().split(b"\0")
+        age = time.time() - os.stat(f"/proc/{name}").st_mtime
+        if os.path.basename(args[0]) != b"dnsmasq" or not wanted.issubset(args):
+            continue
+        if which == "orphan" and (int(name) == recorded or age < 30):
+            continue
+        signal.pidfd_send_signal(handle, signal.SIGTERM)
+        print(f"agnes-computers-host: stopped the dnsmasq {name} left over for incusbr0", file=sys.stderr)
+    except OSError:
+        pass
+    finally:
+        os.close(handle)
+PY
+}
+
 network_info() {
   NETWORK_STATUS="$(python3 -c "$INCUS_PY"'
 for network in query("/1.0/networks?recursion=1"):
@@ -353,6 +405,9 @@ network() {
     changed=1
     if [ -n "$(find "$NETWORK_DIR" -maxdepth 1 -name dnsmasq.pid -type f -empty ! -newermt '30 seconds ago' -print -delete)" ]; then
       log "removed the empty dnsmasq.pid of incusbr0, left by a reset, so that Incus can start the network"
+    fi
+    if [ "$NETWORK_STATUS" = Unavailable ]; then
+      stop_bridge_dnsmasq orphan
     fi
     if [ "$attempt" -lt "$NETWORK_WAIT_ATTEMPTS" ]; then
       sleep "$WAIT_SECONDS"
@@ -563,7 +618,7 @@ guard_reset() {
 reset_incus() {
   local units unit target aside attempt mounts sockets=""
   guard_reset
-  units="$(systemctl list-unit-files --plain --no-legend 'incus*.socket' 'incus*.service' | awk '$1 !~ /lxcfs/ {print $1}' | LC_ALL=C sort -t. -k2 -r)"
+  units="$({ systemctl list-unit-files --plain --no-legend 'incus*.socket' 'incus*.service' || true; } | awk '$1 !~ /lxcfs/ {print $1}' | LC_ALL=C sort -t. -k2 -r)"
   log "the setup of the pool agnes was cut off by a restart; it starts over with a clean Incus"
   for unit in $units; do
     case "$unit" in *.socket) systemctl -q is-active "$unit" </dev/null && sockets="$sockets $unit" ;; esac
@@ -587,7 +642,7 @@ reset_incus() {
     fail "something is still mounted below $INCUS_DIR, so the setup of the pool agnes cannot start over this tick"
   fi
   guard_reset
-  pkill -f -- '--interface=incusbr0' || true
+  stop_bridge_dnsmasq any
   if [ -d "/sys/class/net/incusbr0/bridge" ]; then
     ip link delete incusbr0
   fi
@@ -651,7 +706,7 @@ import errno, os, stat, time
 
 import yaml
 
-disk, top = sys.argv[1:]
+disk, top, low = sys.argv[1], sys.argv[2], int(sys.argv[3])
 KINDS = (("containers", "container"), ("virtual-machines", "virtual-machine"))
 
 
@@ -714,6 +769,14 @@ try:
             os.makedirs(store, mode=0o700, exist_ok=True)
             os.rename(source, os.path.join(store, f"{stamp}-{folder}-{name}"))
 
+    space = os.statvfs(top)
+    free = space.f_bavail * space.f_frsize // 2**20
+    if free < low:
+        warn(f"the Computers disk is full ({free} MiB free); if the recovery stops below, free space on it first")
+    for folder in ("containers", "virtual-machines", "custom"):
+        for entry in os.scandir(os.path.join(top, folder)):
+            if not entry.is_dir(follow_symlinks=False) or (folder == "custom" and "_" not in entry.name):
+                stop(f"{folder}/{entry.name} on the Computers disk is not a machine or volume of Incus, so Incus would refuse the whole disk; move it away")
     plan = []
     for folder, kind in KINDS:
         snapshots = folder + "-snapshots"
@@ -742,7 +805,7 @@ try:
     subprocess.run(["btrfs", "filesystem", "sync", top], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, check=True)
 finally:
     subprocess.run(["umount", top], stdin=subprocess.DEVNULL, check=True)
-' "$DISK" "$mount_point"
+' "$DISK" "$mount_point" "$POOL_LOW_MIB"
   rmdir "$mount_point"
 }
 
