@@ -94,7 +94,7 @@ def priority_of(finding: dict, plain: dict) -> str:
 
 
 def is_baseline_instance(path: Path) -> bool:
-    return path.name == "junit.baseline-instance.xml" or SUITE_CHARTER in path.parts[:-1]
+    return SUITE_CHARTER in path.parts[:-1] or SUITE_CHARTER in re.split(r"[.-]", path.stem)
 
 
 def suite_keys(run: Path) -> dict[str, str]:
@@ -723,7 +723,7 @@ def refuse_unmarked(team: str, run: Path, ledger_rows: list[dict]) -> None:
                 problems.append(
                     f"add the line '{reporter.FINGERPRINT_PREFIX}{fp}' to the description of {row['issue']}"
                 )
-            elif len(found) > 1 or (is_open and found != [row["issue"]]):
+            elif len(found) > 1 or ((is_open or row.get("attach_pending")) and found != [row["issue"]]):
                 problems.append(f"{row['finding']} is filed as {row['issue']} but open as {sorted(found)}: keep one open")
     if problems:
         raise SystemExit("; ".join(problems) + "; then re-run --apply")
