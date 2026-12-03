@@ -63,8 +63,8 @@ def web_fingerprint(run: Runner, root: Path) -> str:
     digest = hashlib.sha256()
     digest.update(git_out(run, root, "rev-parse", "HEAD").encode())
     digest.update(git_out(run, root, "diff", "HEAD", "--no-ext-diff", "--binary", "--", *WEB_PATHSPECS).encode())
-    untracked = git_out(run, root, "ls-files", "-o", "--exclude-standard", "--", *WEB_PATHSPECS).split()
-    for rel in sorted(untracked):
+    listed = git_out(run, root, "ls-files", "-z", "-o", "--exclude-standard", "--", *WEB_PATHSPECS)
+    for rel in sorted(name for name in listed.split("\0") if name):
         digest.update(rel.encode())
         file = root / rel
         if file.is_file():
