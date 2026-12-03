@@ -126,6 +126,24 @@ class El {
   get textContent() { return [this.text].concat(this.children.map(c => c.textContent)).filter(Boolean).join(' | '); }
 }
 
+async function kpiChips() {
+  const defined = loadComponents();
+  await settle();
+  const kpi = new defined['agnes-kpi']();
+  kpi.setAttribute('query', 'a');
+  kpi.setAttribute('value', 'value');
+  kpi.connectedCallback();
+  await settle();
+  const chips = el => (String(el.className || '').indexOf('agnes-chip-') >= 0 ? [el.className] : [])
+    .concat(...el.children.map(chips));
+  const before = chips(kpi);
+  kpi.applyFilter('region', ['EU']);
+  await settle();
+  await runNext();
+  await settle();
+  return {before, after: chips(kpi)};
+}
+
 function loadComponents() {
   const defined = {};
   window.customElements = {define: (name, cls) => { defined[name] = cls; }};
@@ -1841,28 +1859,27 @@ Object.assign(scenarios, {
     return outcomes;
   },
 
-  async a_filtered_kpi_served_directly_draws_no_chip() {
+  async a_direct_kpi_draws_the_chips_its_lines_carry() {
+    const verified = {status: 'verified', reason: null, kind: 'metric', data_mode: 'viewer', result_id: null};
+    const narrowed = {...verified, status: 'verified_narrowed'};
     routes = {'GET /': [[200, {mode: 'viewer', direct: true, can_refresh: true, refresh_min_interval_s: 3600,
       queries: [{name: 'a', reader_filters: ['region']}]}]],
-      'POST /query': [['stream', [{name: 'a', generation: 1, columns: ['value'], rows: [[5]], row_count: 1}, {done: true, generation: 1}]],
+      'POST /query': [['stream', [{name: 'a', generation: 1, columns: ['value'], rows: [[5]], row_count: 1,
+        verification: verified}, {done: true, generation: 1}]],
         ['stream', [{name: 'a', generation: 2, item: 0, columns: ['value'], rows: [[2]], row_count: 1,
-          filters: {filters: {region: ['EU']}, time_range: null}}, {done: true, generation: 2}]]]};
-    const defined = loadComponents();
-    await settle();
-    const kpi = new defined['agnes-kpi']();
-    kpi.setAttribute('query', 'a');
-    kpi.setAttribute('value', 'value');
-    kpi.connectedCallback();
-    await settle();
-    const chips = el => (String(el.className || '').indexOf('agnes-chip-') >= 0 ? [el.className] : [])
-      .concat(...el.children.map(chips));
-    const before = chips(kpi);
-    kpi.applyFilter('region', ['EU']);
-    await settle();
-    await runNext();
-    await settle();
-    return {before, after: chips(kpi), posts: count('POST /query'),
-      body: JSON.parse(calls.filter(c => c.key === 'POST /query')[1].body)};
+          filters: {filters: {region: ['EU']}, time_range: null}, verification: narrowed}, {done: true, generation: 2}]]]};
+    return {...await kpiChips(), posts: count('POST /query'), legacy: count('POST /a/runs')};
+  },
+
+  async a_runs_route_kpi_draws_the_chips_its_answers_carry() {
+    const verified = {status: 'verified', reason: null, kind: 'metric', data_mode: 'viewer', result_id: 's1'};
+    const narrowed = {...verified, status: 'verified_narrowed', result_id: 'r1'};
+    routes = {'GET /': [[200, {mode: 'viewer', can_refresh: true, refresh_min_interval_s: 3600,
+      queries: [{name: 'a', reader_filters: ['region']}]}]],
+      'GET /a': [[200, {columns: ['value'], rows: [[5]], verification: verified}]],
+      'POST /a/runs': [[200, {run_key: 'k', status: 'ready', columns: ['value'], rows: [[2]],
+        filters: {filters: {region: ['EU']}, time_range: null}, verification: narrowed}]]};
+    return {...await kpiChips(), posts: count('POST /query'), legacy: count('POST /a/runs')};
   },
 
   async without_the_direct_flag_a_run_keeps_the_runs_route() {
@@ -4530,12 +4547,12 @@ def test_a_busy_direct_run_retries_once_and_never_falls_back_to_the_runs_route()
     }
 
 
-def test_a_filtered_kpi_served_directly_draws_no_verification_chip():
-    result = _run("a_filtered_kpi_served_directly_draws_no_chip")
-    assert result["before"] == ["agnes-badge agnes-chip-unverified"]
-    assert result["after"] == []
-    assert result["posts"] == 2
-    assert result["body"]["queries"] == [{"name": "a", "filters": {"region": ["EU"]}}]
+def test_a_direct_kpi_draws_the_chip_a_refresh_and_the_runs_route_draw():
+    direct = _run("a_direct_kpi_draws_the_chips_its_lines_carry")
+    legacy = _run("a_runs_route_kpi_draws_the_chips_its_answers_carry")
+    assert direct["before"] == legacy["before"] == ["agnes-badge agnes-chip-verified"]
+    assert direct["after"] == legacy["after"] == ["agnes-badge agnes-chip-verified-narrowed"]
+    assert (direct["posts"], direct["legacy"], legacy["posts"], legacy["legacy"]) == (2, 0, 0, 1)
 
 
 def test_without_the_direct_flag_a_run_keeps_the_runs_route_and_sends_no_scope():

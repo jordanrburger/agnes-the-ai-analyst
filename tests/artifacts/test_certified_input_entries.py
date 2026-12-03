@@ -25,6 +25,7 @@ from tests.artifacts.test_certified_entries import (  # noqa: F401
     ENTRY,
     VIEWER,
     _artifact,
+    _open_directly,
     access,
     audience,
     catalog,
@@ -1261,37 +1262,6 @@ def test_an_access_change_after_the_run_keeps_the_measured_attempt(monkeypatch):
     )
 
 
-def _open_directly(live, pub, viewer=VIEWER, names=("big",)) -> dict:
-    from types import SimpleNamespace
-
-    from app.artifacts.reader_auth import DataContext
-    from src.artifacts import compute
-
-    verified = DataContext(
-        artifact=pub,
-        user=viewer,
-        level="read",
-        claims={"ver": pub.get("head_version"), "bnd": {"sb": "cookie"}},
-        current_version=pub.get("head_version"),
-    )
-    request = SimpleNamespace(state=SimpleNamespace(token_payload={}, chat_session_id=None))
-    context = compute.ComputeContext.for_reader(verified, request)
-    lines: dict = {}
-
-    def collect(item) -> None:
-        run.taken(item)
-        if item is compute.END:
-            run.close("done")
-            return
-        line = json.loads(item.wire)
-        lines[line["name"]] = (line, item.meta)
-
-    run = compute.ArtifactCompute(live).compute(context, list(names), generation=1, purpose="open", emit=collect)
-    run.start()
-    run.producer.join(30)
-    return lines
-
-
 RAW = {"name": "raw", "sql": "SELECT 1 AS n FROM subs"}
 
 
@@ -1327,7 +1297,10 @@ def test_a_direct_open_shows_what_a_refresh_shows_and_keeps_nothing_for_the_read
     legacy = refreshed["verification"]
     assert meta.verification == {"status": legacy["status"], "reason": legacy["reason"]}
     assert meta.verification["status"] == ("verified" if answer == "complete" else "unverified")
-    assert "verification" not in line and "evidence" not in line
+    shown = line["verification"]
+    assert list(shown) == list(legacy) and shown["result_id"] is None and "evidence" not in line
+    unlike = ("checked_at", "result_id", "data_as_of", "expires_at")
+    assert {k: v for k, v in shown.items() if k not in unlike} == {k: v for k, v in legacy.items() if k not in unlike}
 
 
 @pytest.mark.parametrize(

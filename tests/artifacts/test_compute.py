@@ -118,7 +118,7 @@ def test_the_core_answers_one_query_with_the_wire_line_and_keeps_its_definition_
         "sql_sha256": hashlib.sha256(runner.calls[0]["sql"].encode("utf-8")).hexdigest(),
         "certified": None,
     }
-    assert meta.verification == {"status": "unverified", "reason": "not_certified"}
+    assert meta.verification == {"status": "unverified", "reason": "sql_entry"}
     assert {"admission_ms", "queue_ms", "buffer_ms", "slot_ms", "run_ms"} <= set(meta.timing)
     assert compute.admitted() == 0 and _VIEWER_QUERY_SLOTS.total_held() == 0
     assert _charges(repos, pub) == (1, 0)
