@@ -177,6 +177,7 @@ STATE_CASES = [
     ({"base_ref": "feature-parent", "parent_pr": 7, "auto_merge_since": _at(21)}, 30, State.STACKED_ARMED, Verdict.ACT),
     ({"base_ref": "integration"}, 30, State.BASE_WITHOUT_PARENT, Verdict.ESCALATE),
     ({"base_ref": "feature-parent", "parent_pr": 7, "checks": ()}, 90, State.STACKED, Verdict.WAIT),
+    ({"base_changed_at": _at(10), "checks": ()}, 30, State.RETARGETED_NO_CI, Verdict.ACT),
     (
         {"base_ref": "feature-parent", "threads": (_devin_thread(resolved=False),)},
         30,

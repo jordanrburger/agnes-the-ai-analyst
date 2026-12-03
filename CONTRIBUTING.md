@@ -614,25 +614,43 @@ head saying the analysis completed (a status saying the review was skipped appro
 ### Keep a PR small enough for Devin
 
 Devin skips a diff over its size limit (`Review skipped: diff exceeds the size
-limit`), and then nothing can approve the PR. The limit is not documented: a diff
-of about 7,000 changed lines was analysed and one of about 40,000 was not. Check
-`git diff --shortstat origin/main...HEAD` before opening a PR from a large branch.
+limit`), and then nothing can approve the PR. The limit is not documented and is
+not a line count of the final diff: a PR of about 44,000 changed lines was
+analysed and one of about 35,000 was not. Above about 20,000 lines most PRs were
+skipped. Check `git diff --shortstat origin/main...HEAD` before opening a PR from
+a large branch.
 
 - A long-lived branch, such as one a separate test instance follows, lands on
   `main` in parts while it grows, not in one merge at the end. PRs into such a
   branch do not run the full CI (`ci.yml` runs on PRs into `main`, `integration`
   and `release/**`), so its failures appear only on the way to `main`.
-- Cut along the branch's own first-parent history: each part is `main` plus the
-  branch up to a point where it built. Cutting by directory tends to fail,
-  because imports cross the layers.
-- Stack the parts. Only the bottom one targets `main`; retarget the next one
-  after it merges. When one merged change is too big alone, cut inside its own
-  commits.
-- After retargeting, push a commit, such as a merge of `main`. Changing the base
-  starts no CI, and the old `Devin Review` status stays on the unchanged commit,
-  also when a smaller base has made the diff reviewable.
+- Cut along the branch's own first-parent history
+  (`git log --first-parent --oneline origin/main..HEAD`): each part is `main`
+  plus the branch up to a point where it built and the smoke lane passed, so
+  each part is an ancestor of the part above it
+  (`git merge-base --is-ancestor <lower head> <upper head>`). Parts cut
+  separately are not ancestors, and then the diff against the lower part is as
+  large as the diff against `main`. Cutting by directory tends to fail,
+  because imports cross the layers. When one merged change is too big alone,
+  cut inside its own commits.
+- Put every migration in the bottom part. Migration renumbering only handles
+  PRs into `main`; if a migration cannot go first, the change cannot be
+  stacked, so tell the person you work for.
+- Stack the parts. Only the bottom one targets `main`; each next one targets
+  the branch of the part below it, so `gh pr diff <N> --stat` shows only its
+  own changes. Open every part ready for review: Devin does not review a draft.
+- While a part is stacked it gets no CI: run the impacted lane locally and
+  settle its `Devin Review` status and threads. Never rebase or force-push a
+  part that has a part above it; merge `origin/main` into it instead. Do not
+  arm auto-merge or queue a stacked part: it would merge into the part below.
+- When the part below merges, GitHub retargets the next one to `main`. A base
+  change starts no CI, so push: `git fetch origin && git merge origin/main`,
+  resolve, `git push`. Devin reviews the part again after the retarget, on the
+  unchanged commit and after that push: plan one more round of findings per
+  part. Arm auto-merge only after the retarget and that push.
 - Each part passes CI by itself, carries its own migrations in order and ends
-  with a finished `Devin Review` status. Check that status on every part.
+  with a finished `Devin Review` status. Check that status on every part, then
+  close the original PR with a comment linking the parts.
 - Closing and reopening the same diff does not help.
 - Files marked `linguist-generated` in the root `.gitattributes` do not count
   toward the limit. Mark only files a tool generates.

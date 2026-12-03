@@ -119,6 +119,7 @@ class State(StrEnum):
     AWAITING_APPROVAL = "awaiting-approval"
     STACKED_ARMED = "stacked-armed"
     STACKED = "stacked"
+    RETARGETED_NO_CI = "retargeted-no-ci"
     BASE_WITHOUT_PARENT = "base-without-parent"
     AUTO_MERGE_OFF = "auto-merge-off"
     IN_QUEUE = "in-queue"
@@ -189,6 +190,7 @@ class Signals:
     head_ref: str = ""
     default_branch: str = "main"
     parent_pr: int | None = None
+    base_changed_at: datetime | None = None
     ship_intent: bool = False
     author_type: str = "User"
     author_association: str = "MEMBER"
@@ -364,7 +366,8 @@ RULES: tuple[Rule, ...] = (
         State.CONFLICTS,
         Verdict.ACT,
         lambda s, now: s.mergeable == "CONFLICTING",
-        "Conflicts with main: git fetch origin && git merge origin/main, resolve, push.",
+        "Conflicts with {base}: git fetch origin && git merge origin/{base}, resolve, push. Never rebase a PR that "
+        "another PR is stacked on.",
     ),
     Rule(
         State.RELEASE_CUT_ARMED,
@@ -392,6 +395,21 @@ RULES: tuple[Rule, ...] = (
         lambda s, now: s.parent_pr is not None and (s.auto_merge_since is not None or s.queued_since is not None),
         "Stacked on {parent} with auto-merge armed: it would merge into {base}, not {default}. "
         "Disarm it: gh pr merge {n} --disable-auto",
+    ),
+    Rule(
+        State.RETARGETED_NO_CI,
+        Verdict.ACT,
+        lambda s, now: (
+            not s.is_draft
+            and s.base_ref == s.default_branch
+            and s.base_changed_at is not None
+            and s.base_changed_at > s.pushed_at
+            and bool(s.required_pending)
+        ),
+        "Retargeted to {default} after your last push, and a base change starts no CI. Push to start it: "
+        "git fetch origin && git merge origin/{default}, resolve, git push (merge, never rebase). Devin reviews "
+        "this PR again after the retarget, so expect one more round of findings. Arm auto-merge only when this "
+        "command says so after that push.",
     ),
     Rule(
         State.CI_FAILED,
@@ -504,9 +522,11 @@ RULES: tuple[Rule, ...] = (
         "Devin will not review {head}: the diff is over its size limit, and retrying or reopening the same diff "
         "changes nothing. Split PR #{n} into PRs that each pass CI and Devin and can merge on their own "
         "(CONTRIBUTING.md, 'Keep a PR small enough for Devin'), check the 'Devin Review' status of every part, "
-        "then close this one. If you already made the diff smaller by changing the base, push a commit: this status "
-        "stays on the old one. Do not ask for a manual approval instead. If no split builds on its own, tell the "
-        "human you work for what you tried.",
+        "then close this one. Cut along the branch's first-parent history so each part is an ancestor of the part "
+        "above it (git merge-base --is-ancestor <lower head> <upper head>), or the stack does not shrink the diff; "
+        "put every migration in the bottom part and open every part ready for review, since Devin does not review "
+        "a draft. Do not ask for a manual approval instead. If no split builds on its own, tell the human you work "
+        "for what you tried.",
     ),
     Rule(
         State.DEVIN_ERRORED,
@@ -579,7 +599,9 @@ RULES: tuple[Rule, ...] = (
         lambda s, now: s.parent_pr is not None,
         "Stacked on {parent} ({base}). CI does not run on a PR whose base is not {default}; verify with the "
         "impacted lane locally. Follow {parent} with this command: its verdict is this PR's deadline. When it "
-        "merges, GitHub retargets this PR to {default} and CI runs; then run this command again.",
+        "merges, GitHub retargets this PR to {default}, which starts no CI: git fetch origin && git merge "
+        "origin/{default}, resolve, git push, then run this command again. Devin reviews it again after the "
+        "retarget. Never rebase this PR while another is stacked on it, and arm auto-merge only after that push.",
     ),
     Rule(
         State.BASE_WITHOUT_PARENT,
@@ -778,6 +800,12 @@ query($owner: String!, $name: String!, $number: Int!) {
       timelineItems(last: 20, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) {
         nodes { ... on RemovedFromMergeQueueEvent { createdAt reason } }
       }
+      baseChanges: timelineItems(last: 1, itemTypes: [AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT, BASE_REF_CHANGED_EVENT]) {
+        nodes {
+          ... on AutomaticBaseChangeSucceededEvent { createdAt }
+          ... on BaseRefChangedEvent { createdAt }
+        }
+      }
       commits(last: 1) { nodes { commit { oid statusCheckRollup { contexts(first: 100) {
         pageInfo { hasNextPage }
         nodes {
@@ -864,6 +892,7 @@ def parse_signals(
     checks, devin = _checks(rollup["contexts"]["nodes"])
     removals = [n for n in pr["timelineItems"]["nodes"] if n]
     last_removal = Removal(removals[-1]["reason"], _ts_required(removals[-1]["createdAt"])) if removals else None
+    base_changes = [n for n in pr["baseChanges"]["nodes"] if n]
     reviews = pr["reviews"]["nodes"]
     entry = pr.get("mergeQueueEntry") or {}
     approvals = [_ts_required(r["submittedAt"]) for r in reviews if r["state"] == "APPROVED" and r.get("submittedAt")]
@@ -916,6 +945,7 @@ def parse_signals(
         head_ref=pr["headRefName"],
         default_branch=default_branch,
         parent_pr=parent_pr,
+        base_changed_at=_ts_required(base_changes[-1]["createdAt"]) if base_changes else None,
         author_type=(pr["author"] or {}).get("__typename") or "User",
         author_association=pr["authorAssociation"],
         release_cut=any(label["name"] == RELEASE_CUT_LABEL for label in pr["labels"]["nodes"]),
