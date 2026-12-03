@@ -8482,6 +8482,18 @@
           "counts": {
             "$ref": "#/components/schemas/AgentIndexCounts"
           },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the agent was first saved.",
+            "title": "Created At"
+          },
           "deletable": {
             "default": false,
             "title": "Deletable",
@@ -194430,6 +194442,19 @@
           "artifact_id": {
             "title": "Artifact Id",
             "type": "string"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the workflow was first saved.",
+            "title": "Created At"
           },
           "instance": {
             "default": false,

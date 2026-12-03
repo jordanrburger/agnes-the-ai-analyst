@@ -358,10 +358,10 @@ export function spaceGroups(rows: readonly ArtifactRowData[]): RowGroup[] | unde
   ]
 }
 
-function sortsFor(search: FiltersSearch): Sort[] {
+export function sortsFor(search: FiltersSearch): Sort[] {
   return search.q
-    ? ['relevance', 'updated', 'created', 'title', 'opens']
-    : ['updated', 'created', 'title', 'opens']
+    ? ['relevance', 'title', 'updated', 'created', 'opens']
+    : ['updated', 'title', 'created', 'opens']
 }
 
 export function ArtifactDisplayMenu({

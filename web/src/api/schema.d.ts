@@ -30766,6 +30766,7 @@ export interface components {
             attention: number;
             avatar?: components["schemas"]["AgentAvatarLook"] | null;
             counts: components["schemas"]["AgentIndexCounts"];
+            created_at?: string | null;
             deletable: boolean;
             editable: boolean;
             failed: boolean;
@@ -57994,6 +57995,7 @@ export interface components {
         WorkflowListItem: {
             active_version?: number | null;
             artifact_id: string;
+            created_at?: string | null;
             instance: boolean;
             last_run?: components["schemas"]["WorkflowLastRun"] | null;
             latest_run_activity_at?: string | null;

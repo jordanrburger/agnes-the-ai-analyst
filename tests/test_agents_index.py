@@ -61,6 +61,7 @@ def test_index_lists_the_callers_agents_as_cards(web_client):
     assert by_id["close-checker"]["mine"] is True
     assert by_id["close-checker"]["editable"] is True
     assert by_id["close-checker"]["ownership"]["kind"] == "mine"
+    assert by_id["close-checker"]["created_at"], "the list carries the creation date so it can be ordered by it"
     assert {"attention_total", "chat_enabled", "can_chat", "is_admin"} <= body.keys()
 
 

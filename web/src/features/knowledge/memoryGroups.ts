@@ -7,6 +7,7 @@ import type {
   IndexOrdering,
   StatusTone,
 } from '../../patterns'
+import { ORDER_LABELS } from '../../patterns/indexDisplay'
 import type { AskIntent, AskVocabulary } from '../../patterns/askQuery'
 import type { KnowledgeMemoryItem } from './memory'
 
@@ -155,12 +156,12 @@ export const memoryGroupings = (
 export const MEMORY_ORDERINGS: readonly IndexOrdering<KnowledgeMemoryRow>[] = [
   {
     id: 'name',
-    label: 'Name',
+    label: ORDER_LABELS.name,
     compare: (a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }),
   },
   {
     id: 'recent',
-    label: 'Recently updated',
+    label: ORDER_LABELS.edited,
     compare: (a, b) => b.when.localeCompare(a.when),
   },
 ]

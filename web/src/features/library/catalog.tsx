@@ -9,6 +9,7 @@ import {
   type IndexGroup,
   type IndexOrdering,
 } from '../../patterns'
+import { ORDER_LABELS } from '../../patterns/indexDisplay'
 import { agentsState, stackAnchor } from './AgentsUseIt'
 import { cardDescription, detailsLink, EntryMark, type ColumnContext } from './columns'
 import { displayName, publishedByOrganization } from './display'
@@ -134,8 +135,7 @@ export function catalogOrder(rows: readonly Entry[]): Entry[] {
 
 export const CATALOG_ORDERINGS: IndexOrdering<Entry>[] = [
   { id: 'recommended', label: 'Recommended', compare: recommended },
-  { id: 'name_asc', label: 'Name A–Z', compare: byName },
-  { id: 'name_desc', label: 'Name Z–A', compare: (a, b) => byName(b, a) },
+  { id: 'name_asc', label: ORDER_LABELS.name, compare: byName },
 ]
 
 export const CATALOG_DEFAULT_ORDER = CATALOG_ORDERINGS[0]!.id

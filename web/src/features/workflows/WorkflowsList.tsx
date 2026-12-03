@@ -202,6 +202,7 @@ export function WorkflowsList({
   )
   const ctx: RowContext = {
     me: viewer.id ?? null,
+    cardDate: sort === 'created' ? 'created' : 'edited',
     checked: new Set(),
     onCheck: () => undefined,
     detailsHref: (row, hash) => {

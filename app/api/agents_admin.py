@@ -1755,6 +1755,7 @@ class AgentIndexRow(BaseModel):
         default=False,
         description="The agent is its owner's personal agent: the one agent bound to them, never shared.",
     )
+    created_at: str | None = Field(default=None, description="When the agent was first saved.")
     updated_at: str | None = None
     counts: AgentIndexCounts
     ownership: AgentIndexOwnership
@@ -1847,6 +1848,7 @@ def _index_row(
         deletable=bool((management.get("delete") or {}).get("available")),
         voice_enabled=bool(d.get("voice_enabled")),
         personal_agent=bool(d.get("personal_agent")),
+        created_at=str(d["created_at"]) if d.get("created_at") else None,
         updated_at=str(d["updated_at"]) if d.get("updated_at") else None,
         counts=AgentIndexCounts(
             **{

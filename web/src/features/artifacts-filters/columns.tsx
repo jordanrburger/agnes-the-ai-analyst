@@ -99,6 +99,8 @@ export interface RowContext {
   status?: (row: ArtifactRowData) => ReactNode
   quiet?: (row: ArtifactRowData) => boolean
   hosting?: boolean
+  /** The date a card's byline shows; `created` while the list is ordered by creation, so the dates read in order. */
+  cardDate?: 'edited' | 'created'
 }
 
 const PAGE_ID = /^[A-Za-z0-9_-]{1,128}$/
@@ -1210,8 +1212,17 @@ function statusOf(row: ArtifactRowData, ctx: RowContext): ReactNode {
   return ctx.status ? ctx.status(row) : cardStatus(row)
 }
 
+function createdPhrase(label: string): string {
+  if (/^[A-Z][a-z]{2} \d/.test(label)) return `Created ${label}`
+  const lower = label.toLowerCase()
+  return `Created ${lower === 'now' ? 'just now' : lower}`
+}
+
 function cardParts(row: ArtifactRowData, ctx: RowContext): { key: string; node: ReactNode }[] {
-  const edited = dateText(row.effective_updated_at ?? row.updated_at, undefined, true)
+  const byCreated = ctx.cardDate === 'created'
+  const edited = byCreated
+    ? dateText(row.effective_created_at ?? row.created_at, undefined, true)
+    : dateText(row.effective_updated_at ?? row.updated_at, undefined, true)
   const owner = ownerName(row, ctx.me, true)
   return [
     ...(seen(ctx, 'made_by')
@@ -1235,7 +1246,11 @@ function cardParts(row: ArtifactRowData, ctx: RowContext): { key: string; node: 
       ? [
           {
             key: 'edited',
-            node: <span title={`Edited ${edited.title ?? edited.label}`}>{edited.label}</span>,
+            node: (
+              <span title={`${byCreated ? 'Created' : 'Edited'} ${edited.title ?? edited.label}`}>
+                {byCreated ? createdPhrase(edited.label) : edited.label}
+              </span>
+            ),
           },
         ]
       : []),
@@ -1273,7 +1288,7 @@ function cardFacts(
   const AccessIcon = row.access_label ? ACCESS_ICONS[row.access_label] : null
   const hidden = row.opens_total === null || row.opens_total === undefined
   return [
-    ...(seen(ctx, 'created')
+    ...(seen(ctx, 'created') && !(ctx.cardDate === 'created' && seen(ctx, 'edited'))
       ? [
           {
             key: 'created',
@@ -1603,11 +1618,13 @@ export function ArtifactCard({
         : ownerName(row, ctx.me, ctx.look)
       : null,
     seen(ctx, 'access') ? (accessShort(row) ?? (row.app ? null : '—')) : null,
-    seen(ctx, 'created') ? `Created ${created.toLowerCase()}` : null,
+    seen(ctx, 'created') && !(ctx.cardDate === 'created' && seen(ctx, 'edited'))
+      ? createdPhrase(created)
+      : null,
     seen(ctx, 'opens') && row.opens_total !== null && row.opens_total !== undefined
       ? opensText(row).label
       : null,
-    seen(ctx, 'edited') ? label : null,
+    seen(ctx, 'edited') ? (ctx.cardDate === 'created' ? createdPhrase(created) : label) : null,
   ].filter((part): part is string => part !== null)
   const selecting = ctx.checked.size > 0 && !preview
   return (

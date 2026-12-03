@@ -156,6 +156,38 @@ header, never the toolbar. Never build a feature-specific filter bar or use a
 
 The full rules, with a live example, are the `Rules` story at `Patterns/ListToolbar`.
 
+### Ordering a list
+
+Every list orders the same way, so a person who learned one Display menu knows
+them all. The names live in `ORDER_LABELS` (`indexDisplay.ts`); never type
+them by hand.
+
+1. **The list's default comes first**, named for what it puts on top: Running
+   first, Recommended, What you can decide first, Last edited.
+2. **Then the shared orderings, in this order, where the list has that date:**
+   Name (A–Z), Last edited (newest first), Created (newest first). Two lists
+   say it their own way: conversations say Last activity instead of Last
+   edited (a chat gets new messages, nobody edits it), and the Library says
+   Added instead of Created (you add a package, you don't make it there).
+3. **Then the list's own orderings:** Next run, Last deployed, Most opened,
+   Owner, Status, Decided. Name them for what they sort by.
+4. **One direction each.** Names A–Z, dates newest first. No Z–A, no Oldest
+   first: a person who wants the other end searches or filters.
+5. **Leave out what would mislead.** Workflows has no Last edited because a
+   pause or a handover moves that date too.
+6. **The date on a card follows the ordering.** Ordered by Created, the card
+   shows when it was created ("Created 2 days ago"), so the dates read in
+   order down the page (`RowContext.cardDate`).
+
+Feeds that show events in time order (notifications, comments, tokens,
+sessions, sharing requests) keep Newest first and Oldest first: their one date
+is the event itself. Admin inventories (Admin › Tables, the artifacts
+inventory) keep two-way sorts because clean-up starts from the least used.
+
+`orderingStandard.test.ts` checks every user-facing list against these rules,
+and fails when a file defines an ordering menu it doesn't know about: add the
+new list to it, or to its exempt files if the README exempts it.
+
 ### Records and facts
 
 | Need                                                                                                                                                                                                                                                                  | Use                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |

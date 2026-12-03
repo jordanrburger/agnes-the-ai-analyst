@@ -1,4 +1,5 @@
 import type { DataAppRow } from './types'
+import { ORDER_LABELS } from '../../patterns/indexDisplay'
 
 export const HOSTED = 'Hosted'
 export const LINKED = 'Linked'
@@ -45,8 +46,8 @@ export const VIEW_DESCRIPTIONS: Record<ViewId, string> = {
 
 export const SORT_LABELS: Record<SortId, string> = {
   deployed: 'Last deployed',
-  name: 'Name',
-  created: 'Created',
+  name: ORDER_LABELS.name,
+  created: ORDER_LABELS.created,
 }
 
 const LEGACY_VIEWS: Record<string, Partial<AppsSearch>> = {

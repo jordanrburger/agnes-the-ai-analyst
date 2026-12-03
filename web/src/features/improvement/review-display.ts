@@ -1,4 +1,5 @@
 import type { IndexDisplay, IndexGrouping, IndexOrdering } from '../../patterns'
+import { ORDER_LABELS } from '../../patterns/indexDisplay'
 import { queueOrder } from './proposalList'
 import { STATUS_GROUP_LABELS, STATUS_GROUPS, statusGroup, statusOrder } from './review-status'
 import type { ReviewDisplaySearch } from './reviewQueue'
@@ -6,7 +7,7 @@ import type { ProposalSummary } from './types'
 
 const WAITING_ORDERINGS: readonly IndexOrdering<ProposalSummary>[] = [
   { id: 'next', label: 'What you can decide first', compare: statusOrder },
-  { id: 'newest', label: 'Newest first', compare: queueOrder },
+  { id: 'newest', label: ORDER_LABELS.created, compare: queueOrder },
 ]
 
 const WAITING_GROUPINGS: readonly IndexGrouping<ProposalSummary>[] = [
