@@ -568,7 +568,10 @@ class InstanceMirrorPgRepository:
                 "and t.mirrored_from is not null"
             )
         else:
-            sql = "select 1 from session_facets t where t.source = :source and t.thread_id = :thread and t.mirrored_from is not null"
+            sql = (
+                "select 1 from session_facets t where t.source = :source and t.thread_id = :thread "
+                "and t.mirrored_from is not null and t.test_run_id is null"
+            )
         sql += (
             " and not exists (select 1 from instance_mirror_samples ims where ims.source = :source "
             "and ims.thread_id = :thread)"

@@ -395,7 +395,7 @@ CHAT_SESSIONS = Root(
         "delegated_from",
         "model",
     ),
-    source="chat_sessions t join session_facets f on f.source = 'chat' and f.thread_id = t.id",
+    source="chat_sessions t join session_facets f on f.source = 'chat' and f.thread_id = t.id and f.test_run_id is null",
     keep=_chat_keep("t"),
     settled=_chat_settled("t", "f"),
     cursor="greatest(coalesce(t.last_message_at, t.started_at), f.extracted_at)",
