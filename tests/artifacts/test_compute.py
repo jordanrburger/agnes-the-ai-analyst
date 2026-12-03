@@ -42,17 +42,24 @@ def review(monkeypatch) -> dict:
     return state
 
 
-def _context(pub, *, user=VIEWER, claims=None, session=None, level="read"):
-    from src.artifacts.compute import ComputeContext, SessionOrigin
+def _request(session=None):
+    from types import SimpleNamespace
 
-    return ComputeContext(
+    return SimpleNamespace(state=SimpleNamespace(token_payload={}, chat_session_id=session))
+
+
+def _context(pub, *, user=VIEWER, claims=None, session=None, level="read"):
+    from app.artifacts.reader_auth import DataContext
+    from src.artifacts.compute import ComputeContext
+
+    verified = DataContext(
         artifact=pub,
         user=user,
         level=level,
         claims=claims if claims is not None else {"ver": pub.get("head_version"), "bnd": {"sb": "cookie"}},
         current_version=pub.get("head_version"),
-        origin=SessionOrigin(chat_session_id=session),
     )
+    return ComputeContext.for_reader(verified, _request(session))
 
 
 def _charges(repos, pub) -> tuple[int, int]:
@@ -112,7 +119,7 @@ def test_the_core_answers_one_query_with_the_wire_line_and_keeps_its_definition_
         "certified": None,
     }
     assert meta.verification == {"status": "unverified", "reason": "not_certified"}
-    assert {"slot_ms", "run_ms"} <= set(meta.timing)
+    assert {"admission_ms", "queue_ms", "buffer_ms", "slot_ms", "run_ms"} <= set(meta.timing)
     assert compute.admitted() == 0 and _VIEWER_QUERY_SLOTS.total_held() == 0
     assert _charges(repos, pub) == (1, 0)
 
@@ -178,26 +185,153 @@ def test_every_gate_holds_when_the_core_is_called_directly(
     assert runner.calls == [] and _charges(repos, pub) == before and compute.admitted() == 0
 
 
-def test_the_core_refuses_a_caller_that_does_not_say_who_and_where_it_is(svc, repos, live, review, direct_switch):
+def test_the_core_refuses_a_caller_that_does_not_say_who_and_where_it_is(
+    svc, repos, live, runner, review, direct_switch
+):
+    from types import SimpleNamespace
+
     from src.artifacts import compute
 
     pub = _artifact(svc, repos, mode="viewer")
     core = compute.ArtifactCompute(live)
-    no_request = compute.ComputeContext(
-        artifact=pub,
-        user=VIEWER,
-        level="read",
-        claims={"ver": pub["head_version"]},
-        current_version=pub["head_version"],
-        origin=compute.HttpOrigin(None),
-    )
+    for missing in (lambda: compute.HttpOrigin(None), lambda: compute.SessionOrigin(None)):
+        with pytest.raises(ValueError):
+            missing()
     with pytest.raises(ValueError):
-        core.compute_one(no_request, "revenue", purpose="open")
+        compute.SessionOrigin("")
+    with pytest.raises(TypeError):
+        compute.PersonOrigin(user_id="u2")
+    forged = SimpleNamespace(artifact=pub, user=VIEWER, level="owner", claims={"ver": 1}, current_version=1)
+    with pytest.raises(TypeError):
+        compute.ComputeContext.for_reader(forged, _request())
+    with pytest.raises(TypeError):
+        compute.ComputeContext(
+            artifact=pub,
+            user=VIEWER,
+            level="owner",
+            claims={},
+            current_version=1,
+            origin=compute.SessionOrigin("s"),
+        )
     with pytest.raises(ValueError):
         core.compute_one(_context(pub), "revenue", purpose="anything")
     with pytest.raises(ValueError):
         core.compute_one(_context(pub), "revenue", purpose="pin", lane="background")
-    assert compute.admitted() == 0
+    assert compute.admitted() == 0 and runner.calls == []
+
+
+def test_an_in_process_caller_gets_its_access_checked_by_the_core(svc, repos, live, runner, review, direct_switch):
+    from src.artifacts import compute
+
+    pub = _artifact(svc, repos, mode="viewer")
+    unreadable = {**pub, "import_state": "importing"}
+    context = compute.ComputeContext.in_process(unreadable, VIEWER, origin=compute.PersonOrigin.for_user(VIEWER))
+    assert context.level is None
+    with pytest.raises(ArtifactError) as refused:
+        compute.ArtifactCompute(live).compute_one(context, "revenue", purpose="agent")
+    assert (refused.value.status, refused.value.code) == (404, "not_found")
+    assert runner.calls == [] and compute.admitted() == 0
+
+
+def test_no_principal_reads_as_a_person_whatever_origin_it_states(
+    svc, repos, live, runner, review, direct_switch, monkeypatch
+):
+    from app.auth.session_principal import AgentPrincipal
+    from src.artifacts import compute
+
+    pub = _artifact(svc, repos, mode="viewer")
+    agent = AgentPrincipal(
+        session_id="sess-agent", agent_id="ag", owner_user_id="u2", owner_email="b@example.com", intersection={}
+    )
+    consulted: list = []
+
+    def session(session_id):
+        consulted.append(session_id)
+
+    monkeypatch.setattr(live, "_has_fetches", lambda artifact: True)
+    monkeypatch.setattr("src.source_access.session_origin._get_session", session)
+    core = compute.ArtifactCompute(live)
+    with pytest.raises(TypeError):
+        compute.PersonOrigin.for_user(agent)
+    with pytest.raises(TypeError):
+        compute.PersonOrigin.for_user((VIEWER, "co-session"))
+    with pytest.raises(SourceAccessRefusal) as over_http:
+        core.compute_one(_context(pub, user=agent), "revenue", purpose="agent")
+    assert over_http.value.reason == "principal_unresolvable"
+    in_session = compute.ComputeContext.in_process(pub, agent, origin=compute.SessionOrigin("a-person-session"))
+    with pytest.raises(SourceAccessRefusal):
+        core._compute_session_rule(in_session)
+    other = compute.ComputeContext.in_process(
+        pub, VIEWER, origin=compute.PersonOrigin.for_user({"id": "someone-else", "email": "s@example.com"})
+    )
+    with pytest.raises(SourceAccessRefusal):
+        core._compute_session_rule(other)
+    assert consulted == ["sess-agent", "sess-agent"]
+    assert runner.calls == [] and compute.admitted() == 0
+
+
+def test_a_request_admitted_before_the_switch_turns_off_still_runs(
+    svc, repos, live, runner, review, direct_switch, monkeypatch
+):
+    from src.artifacts import compute
+
+    pub = _artifact(svc, repos, mode="viewer")
+    core = compute.ArtifactCompute(live)
+    context = _context(pub)
+    available = core.refuse_unavailable(context)
+    monkeypatch.setattr("src.artifacts.manifest_cache.enabled", lambda: False)
+    lines: list = []
+
+    def collect(item) -> None:
+        run.taken(item)
+        if item is compute.END:
+            run.close("done")
+        else:
+            lines.append(json.loads(item.wire))
+
+    run = core.compute(context, ["revenue"], generation=1, purpose="open", emit=collect, available=available)
+    run.start()
+    run.producer.join(30)
+    assert [line["rows"] for line in lines] == [[[1]]]
+    with pytest.raises(ArtifactError) as refused:
+        core.compute(context, ["revenue"], generation=1, purpose="open", emit=collect)
+    assert refused.value.code == "direct_unavailable" and compute.admitted() == 0
+
+
+def test_a_definition_that_cannot_be_kept_still_answers_and_frees_its_slot(
+    svc, repos, live, runner, review, direct_switch, monkeypatch
+):
+    from src.artifacts import compute
+    from src.artifacts.live_data import _VIEWER_QUERY_SLOTS
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("no definition")
+
+    monkeypatch.setattr(compute, "_meta", broken)
+    pub = _artifact(svc, repos, mode="viewer")
+    result = compute.ArtifactCompute(live).compute_one(_context(pub), "revenue", purpose="open")
+    assert result.answer["rows"] == [[1]]
+    assert result.meta.verification == {"status": "unverified", "reason": "no_definition"}
+    assert compute.admitted() == 0 and _VIEWER_QUERY_SLOTS.total_held() == 0
+
+
+@pytest.mark.parametrize("consumer", ["chat_grounding", "render_trace"])
+def test_a_number_trace_and_its_filtered_runs_count_under_the_callers_consumer(monkeypatch, consumer):
+    from types import SimpleNamespace
+
+    from src.artifacts import ledger_access, number_trace
+    from src.artifacts.filtered_runs import filtered_runs
+
+    built: list = []
+
+    def service():
+        built.append(SimpleNamespace(cache=ledger_access.counted(SimpleNamespace())))
+        return built[-1]
+
+    monkeypatch.setattr("src.artifacts.live_data.live_data_service", service)
+    assert number_trace.resolve({"id": "a1", "data_mode": "viewer"}, [], VIEWER, consumer=consumer) == []
+    assert filtered_runs(consumer).live.cache.consumer == consumer
+    assert [live.cache.consumer for live in built] == [consumer, consumer]
 
 
 def test_a_consumer_whose_hand_over_fails_cancels_the_run_and_frees_everything(

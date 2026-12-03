@@ -181,7 +181,9 @@ def resolve_input(
         else:
             live._require_audience(artifact, reader=disclosed_to)
         if result_id:
-            found = _from_result_id(artifact, result_id, reader, http_request, live, filtered_runs(), disclosed_to)
+            found = _from_result_id(
+                artifact, result_id, reader, http_request, live, filtered_runs("action_inputs"), disclosed_to
+            )
         else:
             found = _from_snapshot(artifact, query_name, reader, live)
     except SourceAccessRefusal as exc:
@@ -205,7 +207,9 @@ def resolve_input(
         raise _unavailable(alias, "the certification behind this data could not be verified") from exc
     if mode == "viewer":
         try:
-            resolved.bindings = live.entitlement_bindings(artifact, query_name, found, reader, runs=filtered_runs())
+            resolved.bindings = live.entitlement_bindings(
+                artifact, query_name, found, reader, runs=filtered_runs("action_inputs")
+            )
         except Exception as exc:
             raise _unavailable(alias, "your access to this data could not be verified") from exc
     return resolved

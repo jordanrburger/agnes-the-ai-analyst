@@ -668,8 +668,8 @@ def _stream(runs, pub, raw, viewer=VIEWER) -> tuple[list, list[dict], dict]:
     lines: list = []
     outcomes: dict[int, str] = {}
     core = _core(runs.live)
-    items = core._items(pub, viewer, raw)
-    core._run_all(
+    items = core._compute_items(pub, viewer, raw)
+    core._compute_run_all(
         _reader(pub, viewer),
         items,
         generation=1,
@@ -850,11 +850,11 @@ def test_a_variant_whose_line_is_refused_for_size_is_recorded_as_failed(svc, rep
 
 def test_a_direct_request_names_its_variants_strictly(svc, repos, runs, runner):
     pub = _param_artifact(svc, repos, mode="viewer")
-    items = _core(runs.live)._items(
+    items = _core(runs.live)._compute_items(
         pub, VIEWER, [{"name": "orders_in_range", "params": {}}, {"name": "orders_in_range", "params": RANGE}]
     )
     assert [(item.item, item.plan is None) for item in items] == [(0, True), (1, False)]
-    same = _core(runs.live)._items(pub, VIEWER, ["orders_in_range", {"name": "orders_in_range"}])
+    same = _core(runs.live)._compute_items(pub, VIEWER, ["orders_in_range", {"name": "orders_in_range"}])
     assert [(item.item, item.also) for item in same] == [(None, (1,))]
     for raw, code in (
         ([{"name": "orders_in_range", "param": RANGE}], "invalid_body"),
@@ -866,7 +866,7 @@ def test_a_direct_request_names_its_variants_strictly(svc, repos, runs, runner):
         ),
         ([{"name": "nope", "params": RANGE}], "no_such_query"),
     ):
-        assert _refusal(lambda raw=raw: _core(runs.live)._items(pub, VIEWER, raw)) == (400, code)
+        assert _refusal(lambda raw=raw: _core(runs.live)._compute_items(pub, VIEWER, raw)) == (400, code)
     assert runner.calls == []
 
 
@@ -889,16 +889,16 @@ def test_direct_variants_draw_their_own_daily_count_and_the_identity_hourly_limi
             read("filtered_runs", pub["id"], hour),
         )
 
-    _core(live)._charge(pub, VIEWER, opens=1, variants=2)
+    _core(live)._compute_charge(pub, VIEWER, opens=1, variants=2)
     assert used() == (1, 2, 2, 0)
-    assert _refusal(lambda: _core(live)._charge(pub, VIEWER, opens=0, variants=2)) == (
+    assert _refusal(lambda: _core(live)._compute_charge(pub, VIEWER, opens=0, variants=2)) == (
         429,
         "filtered_runs_quota_exhausted",
     )
     assert used() == (1, 2, 2, 0)
-    _core(live)._charge(pub, VIEWER, opens=1, variants=0)
+    _core(live)._compute_charge(pub, VIEWER, opens=1, variants=0)
     assert used() == (2, 2, 2, 0)
-    _core(live)._charge(pub, VIEWER, opens=0, variants=1)
+    _core(live)._compute_charge(pub, VIEWER, opens=0, variants=1)
     assert _refusal(
         lambda: runs.admit(
             pub, "orders_in_range", None, None, viewer=VIEWER, reader=VIEWER, requested_by="u2", raw_params=RANGE
@@ -910,14 +910,14 @@ def test_heavy_filtering_never_stops_a_reader_opening_the_report(svc, repos, run
     limits["max_refreshes_per_day"] = 2
     pub = _param_artifact(svc, repos, mode="viewer")
     live = runs.live
-    _core(live)._charge(pub, VIEWER, opens=0, variants=2)
-    assert _refusal(lambda: _core(live)._charge(pub, VIEWER, opens=0, variants=1)) == (
+    _core(live)._compute_charge(pub, VIEWER, opens=0, variants=2)
+    assert _refusal(lambda: _core(live)._compute_charge(pub, VIEWER, opens=0, variants=1)) == (
         429,
         "filtered_runs_quota_exhausted",
     )
-    _core(live)._charge(pub, VIEWER, opens=1, variants=0)
-    _core(live)._charge(pub, VIEWER, opens=1, variants=0)
-    assert _refusal(lambda: _core(live)._charge(pub, VIEWER, opens=1, variants=0)) == (
+    _core(live)._compute_charge(pub, VIEWER, opens=1, variants=0)
+    _core(live)._compute_charge(pub, VIEWER, opens=1, variants=0)
+    assert _refusal(lambda: _core(live)._compute_charge(pub, VIEWER, opens=1, variants=0)) == (
         429,
         "direct_open_quota_exhausted",
     )
@@ -1198,3 +1198,28 @@ def _viewer_query_limits_one_at_a_time(monkeypatch) -> None:
     overlay_path.write_text(yaml.safe_dump(overlay))
     monkeypatch.setattr(instance_config, "_instance_config", None)
     monkeypatch.setattr(instance_config, "_overlay_cache_fingerprint", None)
+
+
+def test_a_metrics_definition_names_it_by_id_and_a_size_refusal_is_never_labelled_verified(
+    svc, repos, metrics, runs, limits, monkeypatch, direct_switch
+):
+    from app.artifacts.reader_auth import DataContext
+    from src.artifacts import code_review, compute
+
+    monkeypatch.setattr(code_review, "request_current_review", lambda artifact, version: None)
+    monkeypatch.setattr(code_review, "viewer_hold", lambda artifact, number, repo=None: None)
+    pub = _filterable_artifact(svc, repos, metrics, mode="viewer")
+    verified = DataContext(
+        artifact=pub, user=dict(VIEWER), level="read", claims={"ver": pub["head_version"]}, current_version=1
+    )
+    context = compute.ComputeContext.for_reader(verified, object())
+    core = compute.ArtifactCompute(runs.live)
+    served = core.compute_one(context, NAME, purpose="check")
+    assert "rows" in served.answer
+    assert served.meta.verification["status"] == "verified"
+    certified = served.meta.definition["certified"]
+    assert (certified["kind"], certified["id"]) == ("metric", METRIC_ID)
+    limits["max_result_bytes"] = 60
+    refused = core.compute_one(context, NAME, purpose="check")
+    assert refused.answer["error"]["code"] == "result_too_large"
+    assert refused.meta.verification == {"status": "unverified", "reason": "refused"}

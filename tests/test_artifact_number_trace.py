@@ -69,7 +69,7 @@ def world(monkeypatch):
             raise ArtifactError(state["audience"], status_code, "not open to you")
 
     monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: state["live"])
-    monkeypatch.setattr("src.artifacts.filtered_runs.filtered_runs", lambda: state["runs"])
+    monkeypatch.setattr("src.artifacts.filtered_runs.filtered_runs", lambda consumer: state["runs"])
     monkeypatch.setattr("src.artifacts.audience.require_audience", _audience)
     return state
 

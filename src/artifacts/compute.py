@@ -46,27 +46,68 @@ _ADMISSIONS_LOCK = threading.Lock()
 _clock: Callable[[], float] = time.monotonic
 
 
+_SEAL = object()
+
+
 @dataclass(frozen=True)
 class HttpOrigin:
     request: Any
 
+    def __post_init__(self) -> None:
+        if self.request is None:
+            raise ValueError("an HTTP origin needs the request it came with")
+
 
 @dataclass(frozen=True)
 class SessionOrigin:
-    chat_session_id: str | None
+    chat_session_id: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.chat_session_id, str) or not self.chat_session_id:
+            raise ValueError("a session origin needs the id of its chat session")
+
+
+@dataclass(frozen=True)
+class PersonOrigin:
+    user_id: str
+    _seal: object = field(default=None, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        if self._seal is not _SEAL or not isinstance(self.user_id, str) or not self.user_id:
+            raise TypeError("a person origin is built with PersonOrigin.for_user")
+
+    @classmethod
+    def for_user(cls, user: Any) -> PersonOrigin:
+        if not _plain_person(user):
+            raise TypeError("only a signed-in person without a session or delegation has a person origin")
+        return cls(user_id=str(user["id"]), _seal=_SEAL)
+
+
+Origin = HttpOrigin | SessionOrigin | PersonOrigin
 
 
 @dataclass(frozen=True)
 class ComputeContext:
     artifact: dict
     user: Any
-    level: str
+    level: str | None
     claims: dict
     current_version: int | None
-    origin: HttpOrigin | SessionOrigin
+    origin: Origin
+    _seal: object = field(default=None, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        if self._seal is not _SEAL:
+            raise TypeError("build a ComputeContext with ComputeContext.for_reader or ComputeContext.in_process")
+        if not isinstance(self.origin, (HttpOrigin, SessionOrigin, PersonOrigin)):
+            raise TypeError("a ComputeContext needs the origin of its caller")
 
     @classmethod
     def for_reader(cls, data_context: Any, request: Any) -> ComputeContext:
+        from app.artifacts.reader_auth import DataContext
+
+        if type(data_context) is not DataContext:
+            raise TypeError("for_reader takes the DataContext a verified data token produced")
         return cls(
             artifact=data_context.artifact,
             user=data_context.user,
@@ -74,6 +115,22 @@ class ComputeContext:
             claims=dict(data_context.claims or {}),
             current_version=data_context.current_version,
             origin=HttpOrigin(request),
+            _seal=_SEAL,
+        )
+
+    @classmethod
+    def in_process(cls, artifact: dict, user: Any, *, origin: SessionOrigin | PersonOrigin) -> ComputeContext:
+        if not isinstance(origin, (SessionOrigin, PersonOrigin)):
+            raise TypeError("an in-process caller states a session or a person origin")
+        version = artifact.get("head_version")
+        return cls(
+            artifact=artifact,
+            user=user,
+            level=None,
+            claims={"ver": version},
+            current_version=version,
+            origin=origin,
+            _seal=_SEAL,
         )
 
     @property
@@ -90,11 +147,21 @@ class ComputeContext:
     def http_request(self) -> Any:
         if isinstance(self.origin, HttpOrigin):
             return self.origin.request
-        if self.origin.chat_session_id is None:
-            return None
-        from app.auth.session_binding import session_context
+        if isinstance(self.origin, SessionOrigin):
+            from app.auth.session_binding import session_context
 
-        return session_context(self.origin.chat_session_id)
+            return session_context(self.origin.chat_session_id)
+        return None
+
+
+@dataclass(frozen=True)
+class ComputeAvailability:
+    context: ComputeContext
+    _seal: object = field(default=None, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        if self._seal is not _SEAL:
+            raise TypeError("only the compute core decides that a request may run")
 
 
 @dataclass(frozen=True)
@@ -170,18 +237,24 @@ class ArtifactCompute:
     def __init__(self, live: Any) -> None:
         self._live = live
 
-    def refuse_unavailable(self, context: ComputeContext) -> None:
+    def refuse_unavailable(self, context: ComputeContext) -> ComputeAvailability:
         from app.artifacts.access import at_least
         from app.artifacts.reader_auth import render_bound
         from src.artifacts import manifest_cache
 
+        _require_context(context)
         artifact = context.artifact
         if (artifact.get("data_mode") or "none") != "viewer" or context.user is None or not manifest_cache.enabled():
             raise _direct_unavailable()
         if render_bound(context.claims or {}):
             raise _direct_unavailable()
-        if not at_least(context.level, "read"):
+        if not at_least(_access_level(context), "read"):
             raise ArtifactError("not_found", 404, "no such artifact")
+        if not isinstance(context.origin, HttpOrigin):
+            from src.artifacts import audience
+
+            audience.require_audience(artifact, reader=context.user, status_code=403)
+        return ComputeAvailability(context, _SEAL)
 
     def compute(
         self,
@@ -195,11 +268,14 @@ class ArtifactCompute:
         timing: Any = None,
         entered: float = 0.0,
         cancel: threading.Event | None = None,
+        available: ComputeAvailability | None = None,
     ) -> ComputeRun:
         _require_call(context, purpose, lane)
+        asked = time.monotonic()
         try:
-            self.refuse_unavailable(context)
-            items, admission = self._admit(context, requests, generation)
+            if available is None or available._seal is not _SEAL or available.context is not context:
+                self.refuse_unavailable(context)
+            items, admission = self._compute_admit(context, requests, generation)
         except Exception as exc:
             refresh_timing.admitted(timing, entered)
             refresh_timing.finish(timing, status="refused", error_type=refresh_timing.error_code(exc))
@@ -218,6 +294,7 @@ class ArtifactCompute:
             buffered=buffered_lines(self._live.viewer_query_workers()),
             stall_s=float(max(1, int(self._live.limits.get("query_timeout_s", 60)))),
             cancel=cancel,
+            admission_ms=_ms(time.monotonic() - asked),
         )
 
     def compute_one(
@@ -250,48 +327,57 @@ class ArtifactCompute:
         line = lines[0]
         return ComputeResult(answer=json.loads(line.wire), meta=line.meta)
 
-    def _admit(self, context: ComputeContext, requests: Any, generation: Any) -> tuple[list[DirectItem], str]:
+    def _compute_admit(self, context: ComputeContext, requests: Any, generation: Any) -> tuple[list[DirectItem], str]:
         if isinstance(generation, bool) or not isinstance(generation, int) or not 0 <= generation <= 2**31:
             raise ArtifactError("invalid_body", 400, "generation must be a whole number")
-        hold = self._hold(context)
+        hold = self._compute_hold(context)
         if hold:
             from src.artifacts.code_review import hold_error
 
             raise hold_error(hold)
         self._live.refuse_view_as_passthrough(context.artifact, context.user)
-        self._require_person_session(context)
-        items = self._items(context.artifact, context.user, requests)
+        self._compute_session_rule(context)
+        items = self._compute_items(context.artifact, context.user, requests)
         variants = sum(1 for query in items if query.plan is not None)
         opens = int(any(query.plan is None and query.refusal is None for query in items))
         admission = admit(context.user_id)
         try:
-            self._charge(context.artifact, context.user, opens=opens, variants=variants)
+            self._compute_charge(context.artifact, context.user, opens=opens, variants=variants)
         except BaseException:
             release(admission)
             raise
         return items, admission
 
     @staticmethod
-    def _hold(context: ComputeContext) -> dict | None:
+    def _compute_hold(context: ComputeContext) -> dict | None:
         from src.artifacts.code_review import request_current_review, viewer_hold
 
         request_current_review(context.artifact, context.current_version)
         return viewer_hold(context.artifact, context.rendered_version)
 
-    def _require_person_session(self, context: ComputeContext) -> None:
-        if isinstance(context.origin, HttpOrigin):
-            self._live.require_person_session(context.artifact, context.user, context.origin.request)
+    def _compute_session_rule(self, context: ComputeContext) -> None:
+        origin = context.origin
+        if isinstance(origin, HttpOrigin):
+            self._live.require_person_session(context.artifact, context.user, origin.request)
             return
-        session_id = context.origin.chat_session_id
-        if session_id is None:
+        if isinstance(origin, PersonOrigin):
+            if not _plain_person(context.user) or str(context.user.get("id")) != origin.user_id:
+                from src.source_access.refusals import SourceAccessRefusal
+
+                raise SourceAccessRefusal("principal_unresolvable")
             return
+        if not isinstance(origin, SessionOrigin):
+            raise TypeError("compute needs the origin of its caller")
+        from app.auth.session_binding import request_chat_session_id, session_context
+
+        session_id = request_chat_session_id(session_context(origin.chat_session_id), context.user)
         live = self._live
         if live._has_fetches(context.artifact) or live._reads_passthrough_bigquery(context.artifact):
             from src.source_access.session_origin import assert_session_id_reads_as_person
 
-            assert_session_id_reads_as_person(session_id, context.user)
+            assert_session_id_reads_as_person(session_id or origin.chat_session_id, context.user)
 
-    def _items(self, artifact: dict, viewer: dict | None, raw: Any) -> list[DirectItem]:
+    def _compute_items(self, artifact: dict, viewer: dict | None, raw: Any) -> list[DirectItem]:
         if not isinstance(raw, list) or not raw:
             raise ArtifactError("invalid_body", 400, "queries must be a non-empty list of query names")
         known = {query.name: query for query in self._live.manifest(artifact).queries}
@@ -332,7 +418,7 @@ class ArtifactCompute:
             items[first] = replace(kept, also=(*kept.also, index if keyed else None))
         return items
 
-    def _charge(self, artifact: dict, viewer: dict, *, opens: int = 1, variants: int = 0) -> None:
+    def _compute_charge(self, artifact: dict, viewer: dict, *, opens: int = 1, variants: int = 0) -> None:
         live = self._live
         cap = int(live.limits.get("max_refreshes_per_day", 0) or 0)
         per_identity = int(live.limits.get("max_filtered_runs_per_identity_per_hour", 300) or 0)
@@ -373,7 +459,7 @@ class ArtifactCompute:
                     hint="try again next hour, or raise artifacts.limits.max_filtered_runs_per_identity_per_hour",
                 )
 
-    def _executable(self, query: Any, plan: Any) -> tuple[str, Any, dict[str, Any] | None]:
+    def _compute_executable(self, query: Any, plan: Any) -> tuple[str, Any, dict[str, Any] | None]:
         live = self._live
         if plan is None:
             sql, resolution = live._resolve_executable(query)
@@ -396,7 +482,7 @@ class ArtifactCompute:
         echo = compiled.params_echo
         return compiled.sql, resolution, {"filters": echo.get("filters"), "time_range": echo.get("time_range")}
 
-    def _entry(
+    def _compute_entry(
         self,
         query: Any,
         *,
@@ -414,7 +500,7 @@ class ArtifactCompute:
         ran = plan.query if plan is not None else query
         with refresh_timing.entry():
             try:
-                sql, resolution, echo = self._executable(query, plan)
+                sql, resolution, echo = self._compute_executable(query, plan)
             except ArtifactError as exc:
                 return {"error": _direct_error(exc)}
             if trace is not None:
@@ -448,7 +534,7 @@ class ArtifactCompute:
                 if held is not None:
                     return {"error": _direct_error(_EntryLapsed(held.reason, held.message))}
             if plan is not None:
-                withheld = self._withheld(query, plan, viewer, {**dependencies, "computed_at": begun})
+                withheld = self._compute_withheld(query, plan, viewer, {**dependencies, "computed_at": begun})
                 if withheld is not None:
                     return {"error": _direct_error(withheld)}
         return {
@@ -461,7 +547,9 @@ class ArtifactCompute:
             **({"filters": echo} if echo is not None else {}),
         }
 
-    def _withheld(self, query: Any, plan: Any, viewer: dict, dependencies: dict[str, Any]) -> ArtifactError | None:
+    def _compute_withheld(
+        self, query: Any, plan: Any, viewer: dict, dependencies: dict[str, Any]
+    ) -> ArtifactError | None:
         live = self._live
         try:
             denial = live._denial(query, viewer, dependencies, check_expiry=False)
@@ -486,7 +574,7 @@ class ArtifactCompute:
             log.warning("artifacts: could not re-check a direct variant of %s", query.name, exc_info=True)
             return ArtifactError("access_denied", 403, "your access to this query's tables could not be verified")
 
-    def _line(
+    def _compute_line(
         self,
         name: str,
         generation: int,
@@ -516,14 +604,14 @@ class ArtifactCompute:
                 self._live.assert_result_bytes(size)
                 time.sleep(0)
         except ArtifactError as exc:
-            return self._line(name, generation, {"error": _direct_error(exc)}, item, items)
+            return self._compute_line(name, generation, {"error": _direct_error(exc)}, item, items)
         except (TypeError, ValueError):
             log.warning("artifacts: the direct result of %s could not be encoded", name, exc_info=True)
-            return self._line(name, generation, {"error": _direct_failed()}, item, items)
+            return self._compute_line(name, generation, {"error": _direct_failed()}, item, items)
         pieces.append(b"]}\n")
         return b"".join(pieces)
 
-    def _run_all(
+    def _compute_run_all(
         self,
         context: ComputeContext,
         items: list[DirectItem],
@@ -536,6 +624,7 @@ class ArtifactCompute:
         outcomes: dict[int, str] | None = None,
         purpose: str = "open",
         lane: str = "interactive",
+        admission_ms: int = 0,
     ) -> None:
         from src.refresh_auth_cache import refresh_scope
 
@@ -550,22 +639,24 @@ class ArtifactCompute:
         def lines(asked_for: DirectItem, entry: dict[str, Any]) -> bytes:
             name = asked_for.query.name
             if not asked_for.also:
-                return self._line(name, generation, entry, asked_for.item)
-            return self._line(name, generation, entry, asked_for.item, [asked_for.item, *asked_for.also])
+                return self._compute_line(name, generation, entry, asked_for.item)
+            return self._compute_line(name, generation, entry, asked_for.item, [asked_for.item, *asked_for.also])
 
         def one(position: int, asked_for: DirectItem, queued: float) -> ComputeLine | None:
             query = asked_for.query
             refresh_timing.span("queue_wait", queued)
-            trace = _Trace()
-            began = time.monotonic()
+            trace = _Trace(timing={"admission_ms": admission_ms, "queue_ms": _ms(refresh_timing.clock() - queued)})
+            waited = time.monotonic()
             if not _took_room(room, cancelled, stalled):
                 return None
+            began = time.monotonic()
+            trace.timing["buffer_ms"] = _ms(began - waited)
             line = None
             try:
                 if asked_for.refusal is not None:
                     entry: dict[str, Any] = {"error": _direct_error(asked_for.refusal)}
                     line = lines(asked_for, entry)
-                    return ComputeLine(line, _meta(context, asked_for, entry, trace, purpose, lane))
+                    return _projected(line, context, asked_for, entry, trace, purpose, lane)
                 asked = refresh_timing.clock()
                 try:
                     with _VIEWER_QUERY_SLOTS.hold(viewer_id, _viewer_query_concurrency, wait_s, cancelled.is_set):
@@ -574,7 +665,7 @@ class ArtifactCompute:
                         if cancelled.is_set():
                             return None
                         try:
-                            entry = self._entry(
+                            entry = self._compute_entry(
                                 query,
                                 artifact=artifact,
                                 viewer=viewer,
@@ -594,9 +685,8 @@ class ArtifactCompute:
                     entry = {"error": {"code": "query_slots_busy", "status": 503, "message": str(exc)}}
                 line = lines(asked_for, entry)
                 if outcomes is not None:
-                    served = "error" not in entry and line.endswith(b"]}\n")
-                    outcomes[position] = "ready" if served else "failed"
-                return ComputeLine(line, _meta(context, asked_for, entry, trace, purpose, lane))
+                    outcomes[position] = "ready" if _served(line, entry) else "failed"
+                return _projected(line, context, asked_for, entry, trace, purpose, lane)
             finally:
                 if line is None:
                     room.release()
@@ -648,8 +738,10 @@ class ComputeRun:
         buffered: int,
         stall_s: float,
         cancel: threading.Event | None = None,
+        admission_ms: int = 0,
     ) -> None:
         self.core = core
+        self.admission_ms = admission_ms
         self.context = context
         self.items = items
         self.generation = generation
@@ -722,7 +814,7 @@ class ComputeRun:
         outcomes: dict[int, str] = {}
         try:
             with refresh_timing.active(self.timing), without_request_memo():
-                self.core._run_all(
+                self.core._compute_run_all(
                     self.context,
                     self.items,
                     generation=self.generation,
@@ -733,6 +825,7 @@ class ComputeRun:
                     outcomes=outcomes,
                     purpose=self.purpose,
                     lane=self.lane,
+                    admission_ms=self.admission_ms,
                 )
         except Exception:
             log.exception("artifacts: a direct live-data open failed")
@@ -781,13 +874,73 @@ def _require_call(context: ComputeContext, purpose: str, lane: str) -> None:
         raise ValueError(f"unknown compute lane {lane!r}")
     if lane not in OPEN_LANES:
         raise ValueError(f"the {lane} lane does not compute yet")
-    if not isinstance(context, ComputeContext):
+    _require_context(context)
+
+
+def _require_context(context: Any) -> None:
+    if type(context) is not ComputeContext or context._seal is not _SEAL:
         raise TypeError("compute needs a ComputeContext built from an authenticated principal")
-    if isinstance(context.origin, HttpOrigin):
-        if context.origin.request is None:
-            raise ValueError("an HTTP origin needs the request it came with")
-    elif not isinstance(context.origin, SessionOrigin):
+    if not isinstance(context.origin, (HttpOrigin, SessionOrigin, PersonOrigin)):
         raise TypeError("compute needs the origin of its caller")
+
+
+def _plain_person(user: Any) -> bool:
+    from app.auth.session_principal import PRINCIPAL_TYPES
+
+    return (
+        isinstance(user, dict)
+        and not isinstance(user, PRINCIPAL_TYPES)
+        and isinstance(user.get("id"), str)
+        and bool(user.get("id"))
+    )
+
+
+def _access_level(context: ComputeContext) -> str | None:
+    if isinstance(context.origin, HttpOrigin):
+        return context.level
+    from app.artifacts import reader_auth
+
+    return reader_auth.reader_level(context.user, context.artifact)
+
+
+def _served(line: Any, entry: dict[str, Any]) -> bool:
+    return "error" not in entry and isinstance(line, bytes) and line.endswith(b"]}\n")
+
+
+def _projected(
+    line: Any,
+    context: ComputeContext,
+    asked_for: DirectItem,
+    entry: dict[str, Any],
+    trace: _Trace,
+    purpose: str,
+    lane: str,
+) -> ComputeLine:
+    try:
+        effective = entry if _served(line, entry) or "error" in entry else {"error": _wire_error(line)}
+        return ComputeLine(line, _meta(context, asked_for, effective, trace, purpose, lane))
+    except Exception:
+        log.warning("artifacts: no definition could be kept for direct query %s", asked_for.query.name, exc_info=True)
+        return ComputeLine(line, _bare_meta(purpose, lane))
+
+
+def _wire_error(line: Any) -> dict[str, Any]:
+    if isinstance(line, bytes):
+        error = json.loads(line).get("error")
+        if isinstance(error, dict):
+            return error
+    return _direct_failed()
+
+
+def _bare_meta(purpose: str, lane: str) -> ComputeMeta:
+    return ComputeMeta(
+        purpose=purpose,
+        lane=lane,
+        computed_at=datetime.now(UTC).isoformat(),
+        timing={},
+        definition={},
+        verification={"status": "unverified", "reason": "no_definition"},
+    )
 
 
 def _meta(
@@ -823,7 +976,7 @@ def _certified_ref(query: Any, resolution: Any) -> dict[str, Any] | None:
         }
     approval = getattr(resolution, "approval", None)
     if isinstance(approval, dict):
-        return {"kind": "metric", "id": getattr(query, "metric", None), "revision": approval.get("id")}
+        return {"kind": "metric", "id": getattr(query, "metric_id", None), "revision": approval.get("id")}
     return None
 
 
@@ -831,11 +984,13 @@ def _verification(query: Any, plan: Any, trace: _Trace, entry: dict[str, Any]) -
     error = entry.get("error")
     if isinstance(error, dict) and error.get("code") in _LAPSED_CODES:
         return {"status": "lapsed", "reason": str(error["code"])}
+    if error is not None:
+        return {"status": "unverified", "reason": "refused"}
     if getattr(query, "certified", None) is None and getattr(query, "metric", None) is None:
         return {"status": "unverified", "reason": "not_certified"}
     if plan is not None:
         return {"status": "unverified", "reason": "reader_variant"}
-    if error is not None or trace.resolution is None:
+    if trace.resolution is None:
         return {"status": "unverified", "reason": "not_computed"}
     return {"status": "verified", "reason": "certified_definition"}
 
@@ -918,12 +1073,14 @@ def _direct_error(exc: BaseException, text: str | None = None) -> dict[str, Any]
 __all__ = [
     "END",
     "ArtifactCompute",
+    "ComputeAvailability",
     "ComputeContext",
     "ComputeLine",
     "ComputeMeta",
     "ComputeResult",
     "ComputeRun",
     "HttpOrigin",
+    "PersonOrigin",
     "SessionOrigin",
     "admitted",
 ]

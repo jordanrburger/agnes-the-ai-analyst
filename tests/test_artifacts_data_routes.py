@@ -123,7 +123,7 @@ class FakeLive:
         if self.planned is not None:
             return self.planned
         published = SimpleNamespace(queries=[SimpleNamespace(name=name) for name in self.snapshots])
-        return ArtifactCompute(SimpleNamespace(manifest=lambda _: published))._items(artifact, viewer, raw)
+        return ArtifactCompute(SimpleNamespace(manifest=lambda _: published))._compute_items(artifact, viewer, raw)
 
     def charge_direct_open(self, artifact: dict, viewer: dict, *, opens: int = 1, variants: int = 0) -> None:
         self.direct_charges += 1
@@ -175,7 +175,9 @@ class FakeCore:
     def __init__(self, live) -> None:
         self.live = live
 
-    def _run_all(self, context, items, *, generation, emit, cancelled, room, stalled=None, outcomes=None, **_kw):
+    def _compute_run_all(
+        self, context, items, *, generation, emit, cancelled, room, stalled=None, outcomes=None, **_kw
+    ):
         from src.artifacts.compute import ComputeLine
 
         self.live.run_direct(
@@ -194,23 +196,25 @@ class FakeCore:
 def _core_on_the_double(monkeypatch) -> None:
     from src.artifacts.compute import ArtifactCompute
 
-    planned = ArtifactCompute._items
+    planned = ArtifactCompute._compute_items
 
     def items(self, artifact, viewer, raw):
         if hasattr(self._live, "direct_items"):
             return self._live.direct_items(artifact, viewer, raw)
         return planned(self, artifact, viewer, raw)
 
-    monkeypatch.setattr(ArtifactCompute, "_items", items)
+    monkeypatch.setattr(ArtifactCompute, "_compute_items", items)
     monkeypatch.setattr(
         ArtifactCompute,
-        "_charge",
+        "_compute_charge",
         lambda self, artifact, viewer, *, opens=1, variants=0: self._live.charge_direct_open(
             artifact, viewer, opens=opens, variants=variants
         ),
     )
     monkeypatch.setattr(
-        ArtifactCompute, "_run_all", lambda self, *args, **kwargs: FakeCore(self._live)._run_all(*args, **kwargs)
+        ArtifactCompute,
+        "_compute_run_all",
+        lambda self, *args, **kwargs: FakeCore(self._live)._compute_run_all(*args, **kwargs),
     )
 
 
@@ -1922,11 +1926,11 @@ def test_a_render_job_token_is_never_offered_the_direct_open(live, direct_on):
     browser = SimpleNamespace(artifact=pub, user={"id": READER}, claims={"bnd": {"sb": "cookie"}})
     assert artifacts_reader.direct_open_offered(rendered, live) is False
     assert artifacts_reader.direct_open_offered(browser, live) is True
-    from src.artifacts.compute import ArtifactCompute, ComputeContext, HttpOrigin
+    from app.artifacts.reader_auth import DataContext
+    from src.artifacts.compute import ArtifactCompute, ComputeContext
 
-    rendering = ComputeContext(
-        artifact=pub, user={"id": READER}, level="read", claims=rendered.claims, current_version=1, origin=HttpOrigin(1)
-    )
+    verified = DataContext(artifact=pub, user={"id": READER}, level="read", claims=rendered.claims, current_version=1)
+    rendering = ComputeContext.for_reader(verified, object())
     with pytest.raises(ArtifactError) as exc:
         ArtifactCompute(live).refuse_unavailable(rendering)
     assert exc.value.code == "direct_unavailable"

@@ -3469,7 +3469,7 @@ def create_filtered_run(
     try:
         _require_reader_data_parity(user, pub)
         _hold_filtered_viewer_data(pub)
-        status, payload, plan = filtered_runs().admit(
+        status, payload, plan = filtered_runs("agent_access").admit(
             pub,
             name,
             body.filters,
@@ -3527,7 +3527,7 @@ def get_filtered_run(
     try:
         _require_reader_data_parity(user, pub)
         _hold_filtered_viewer_data(pub)
-        payload = filtered_runs().result(
+        payload = filtered_runs("agent_access").result(
             pub,
             name,
             run_key,

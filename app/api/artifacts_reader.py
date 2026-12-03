@@ -6672,7 +6672,7 @@ async def data_query(request: Request, ctx: DataContext = _DATA, live=_LIVE) -> 
     entered = refresh_timing.clock()
     core = ArtifactCompute(live)
     context = ComputeContext.for_reader(ctx, request)
-    await run_in_threadpool(core.refuse_unavailable, context)
+    available = await run_in_threadpool(core.refuse_unavailable, context)
     timing = refresh_timing.begin(
         "direct",
         user_id=ctx.user_id,
@@ -6701,6 +6701,7 @@ async def data_query(request: Request, ctx: DataContext = _DATA, live=_LIVE) -> 
             emit=direct_stream.sink(asyncio.get_running_loop(), queue),
             timing=timing,
             entered=entered,
+            available=available,
         )
     )
     run.start()
