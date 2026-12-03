@@ -380,8 +380,17 @@ parent: the upgrade succeeds, the app boots, and the objects are missing. Those
 databases cannot be reset. "Point your `down_revision` at the sibling" in the
 section above is only for a revision that is not yet on the target branch.
 `scripts/verify_syncmap.py` (rule `migration-reparented`) blocks a change that
-gives a revision present on the base a parent outside its old ancestry; the
-lift of [a patch release](#a-migration-a-patch-release-carries) stays allowed.
+gives a revision present on the target branch a parent outside its old
+ancestry; the lift of [a patch release](#a-migration-a-patch-release-carries)
+stays allowed. CI runs it on pull requests into `main`, `integration` and
+`release/**`. For another branch run it yourself:
+
+```bash
+python3 scripts/verify_syncmap.py --base origin/<branch> --migration-parents
+```
+
+It only compares with the target branch, so it cannot see a revision that was
+re-pointed while being picked: compare a picked file with its source.
 
 **Merge `main` into the branch, or the branch into `main`.** Keep every id and
 parent. Two heads are expected, and the next revision made with

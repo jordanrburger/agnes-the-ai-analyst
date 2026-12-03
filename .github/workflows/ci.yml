@@ -1084,6 +1084,9 @@ jobs:
         with:
           python-version: "3.13"
 
+      - name: A migration on the base branch gains no parent
+        run: python3 scripts/verify_syncmap.py --base "$(git rev-parse HEAD^1)" --migration-parents
+
       - name: The change stays within the suite CPU budget
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
