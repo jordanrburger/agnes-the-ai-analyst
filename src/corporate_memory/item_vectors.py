@@ -106,7 +106,7 @@ def refresh_all(*, seconds: float = EMBED_SECONDS) -> dict[str, object]:
     groups = open_groups()
     own = instance_mirror_repo().own_threads([thread for g in groups for thread in g.threads])
     questions = refresh(QUESTION_KIND, {str(g.question_id): g.subject for g in groups if own & set(g.threads)})
-    gaps = refresh(GAP_KIND, open_gap_texts())
+    gaps = refresh(GAP_KIND, open_gap_texts(own_only=True))
     embedded = embed_missing(model, KINDS, deadline=deadline)
     return {"status": "ok", "questions": questions, "gaps": gaps, "embedded": embedded}
 

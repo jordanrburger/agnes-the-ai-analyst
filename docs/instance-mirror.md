@@ -21,7 +21,11 @@ paying to analyse it again. Admin guide: `app/user_docs/instance-mirror.md`
   entity from its cursor (minus a 15-minute overlap), fetches the children of
   every page, maps references and upserts the page in one transaction. A daily
   reconcile pages through `/eligible` and deletes copies the source no longer
-  lists, and the evidence rows of copied proposals whose session became private.
+  lists (for every kind, also one no longer in `entities`), and the evidence rows
+  of copied proposals whose session became private. A reset deletes copies only
+  after the source answered; a reset or reconcile that finds a run in progress
+  waits and retries. Selecting checks or open questions in `entities` brings
+  the kinds they link to.
 - **State** (Postgres only, `src/repositories/instance_mirror_pg.py`, revision
   `261203_instance_mirror`): `instance_mirror_cursors`, `instance_mirror_people`
   (source user id to target user id, so an email change does not split a
@@ -58,7 +62,8 @@ on the old version refuse the source.
 Never copied: chats with `private_since`, `memory_off` or a Brain Score run;
 telemetry sessions with a `private_client_sessions` row or `owner_source =
 'client'`; sessions whose effective sensitivity decision is not `normal` or that
-were purged; memory items with `private_source_at`; Brain Score test rows
+were purged; while the source rates sessions (`session_analysis.sensitivity`),
+telemetry sessions not rated yet; memory items with `private_source_at`; Brain Score test rows
 (`test_run_id`); signals and proposal evidence from a session that is not
 eligible; rows that are themselves copies. A session is copied once it is
 settled: telemetry when the facets ledger matches its revision and owner, chat

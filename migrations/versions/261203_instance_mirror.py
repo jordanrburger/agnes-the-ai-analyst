@@ -28,6 +28,7 @@ MARKED_TABLES = (
     "memory_open_questions",
     "company_decisions",
     "memory_checks",
+    "memory_open_question_groups",
 )
 
 

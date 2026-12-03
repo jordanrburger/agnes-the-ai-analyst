@@ -16,15 +16,17 @@ admin_mirror_app.add_typer(sample_app, name="sample")
 _BASE = "/api/admin/instance-mirror"
 
 
+def _clean(value: object) -> str:
+    return "".join(ch for ch in str(value) if ch == "\t" or (ch.isprintable() and ch not in "\r\n"))
+
+
 def _fail(resp) -> None:
     detail = error_detail_object(resp)
     if isinstance(detail, dict):
-        typer.echo(
-            f"Error: {detail.get('message') or detail.get('error') or error_detail(resp)} (HTTP {resp.status_code})",
-            err=True,
-        )
+        message = detail.get("message") or detail.get("error") or error_detail(resp)
     else:
-        typer.echo(f"Error: {error_detail(resp)} (HTTP {resp.status_code})", err=True)
+        message = error_detail(resp)
+    typer.echo(f"Error: {_clean(message)} (HTTP {resp.status_code})", err=True)
     raise typer.Exit(1)
 
 
@@ -47,7 +49,7 @@ def _print_status(body: dict) -> None:
         f"has_token={body.get('has_token')} interval_minutes={body.get('interval_minutes')}"
     )
     if body.get("source_url_error"):
-        typer.echo(f"source_url_error={body['source_url_error']}")
+        typer.echo(f"source_url_error={_clean(body['source_url_error'])}")
     typer.echo(f"last_sync_at={body.get('last_sync_at')} last_reconcile_at={body.get('last_reconcile_at')}")
     people = body.get("people") or {}
     typer.echo(f"people mapped={people.get('mapped')} created={people.get('created')} sample={body.get('sample')}")
@@ -55,7 +57,7 @@ def _print_status(body: dict) -> None:
     for run in body.get("runs") or []:
         line = f"  {run.get('started_at')} {run.get('kind')} {run.get('status')} trigger={run.get('trigger')}"
         if run.get("error"):
-            line += f" error={run['error']}"
+            line += f" error={_clean(run['error'])}"
         typer.echo(line)
     typer.echo("source: server")
 

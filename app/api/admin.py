@@ -8797,7 +8797,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": None,
             "hint": (
                 "The kinds to copy; empty copies all of them: client_sessions, chat_sessions, memory_signals, "
-                "memory_items, improvement_proposals, memory_checks, company_decisions, memory_open_questions."
+                "memory_items, improvement_proposals, memory_checks, company_decisions, memory_open_questions, memory_open_question_groups."
             ),
         },
     },

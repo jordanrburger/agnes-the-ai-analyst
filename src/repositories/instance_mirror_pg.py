@@ -66,18 +66,19 @@ class InstanceMirrorPgRepository:
         self._engine = engine
         self._types: dict[str, dict[str, str]] = {}
 
-    def eligible_count(self, root: Root) -> int:
+    def eligible_count(self, root: Root, *, strict: bool) -> int:
         settled = f" and {root.settled}" if root.settled else ""
+        sql = f"select count(*) from {root.source} where {root.keep}{settled}"
         with self._engine.connect() as conn:
-            return int(
-                conn.execute(sa.text(f"select count(*) from {root.source} where {root.keep}{settled}")).scalar() or 0
-            )
+            return int(conn.execute(sa.text(sql), {"mirror_strict": strict}).scalar() or 0)
 
-    def export_roots(self, root: Root, after_at: str | None, after_key: str | None, limit: int) -> list[dict[str, Any]]:
+    def export_roots(
+        self, root: Root, after_at: str | None, after_key: str | None, limit: int, *, strict: bool
+    ) -> list[dict[str, Any]]:
         where = [root.keep]
         if root.settled:
             where.append(root.settled)
-        params: dict[str, Any] = {"limit": limit}
+        params: dict[str, Any] = {"limit": limit, "mirror_strict": strict}
         if after_at is not None:
             where.append(
                 f"({root.cursor}, cast(t.{quote_ident(root.key)} as text)) > (cast(:after_at as timestamptz), :after_key)"
@@ -91,7 +92,14 @@ class InstanceMirrorPgRepository:
             return [_wire_row(row) for row in conn.execute(sa.text(sql), params).mappings()]
 
     def export_children(
-        self, root: Root, child: Child, root_ids: Sequence[str], after: Sequence[str] | None, limit: int
+        self,
+        root: Root,
+        child: Child,
+        root_ids: Sequence[str],
+        after: Sequence[str] | None,
+        limit: int,
+        *,
+        strict: bool,
     ) -> list[dict[str, Any]]:
         order = [f"cast(t.{quote_ident(root.key)} as text)", *_key_text("c", child.key)]
         where = [root.keep, f"t.{quote_ident(root.key)} = any(:ids)"]
@@ -99,7 +107,7 @@ class InstanceMirrorPgRepository:
             where.append(root.settled)
         if child.where:
             where.append(child.where)
-        params: dict[str, Any] = {"ids": list(root_ids), "limit": limit}
+        params: dict[str, Any] = {"ids": list(root_ids), "limit": limit, "mirror_strict": strict}
         if after:
             if len(after) != len(order):
                 raise ValueError("cursor does not match the entity key")
@@ -114,11 +122,11 @@ class InstanceMirrorPgRepository:
         with self._engine.connect() as conn:
             return [_wire_row(row) for row in conn.execute(sa.text(sql), params).mappings()]
 
-    def eligible_ids(self, root: Root, after: str | None, limit: int) -> list[str]:
+    def eligible_ids(self, root: Root, after: str | None, limit: int, *, strict: bool) -> list[str]:
         table = root.source.split(" ", 1)[0]
         key = f"cast(t.{quote_ident(root.key)} as text)"
         where = [root.keep]
-        params: dict[str, Any] = {"limit": limit}
+        params: dict[str, Any] = {"limit": limit, "mirror_strict": strict}
         if after:
             where.append(f"{key} > :after")
             params["after"] = after
@@ -579,7 +587,7 @@ class InstanceMirrorPgRepository:
     def copied_ids(self, table: str, ids: Sequence[str]) -> set[str]:
         if table not in MARKED_TABLES or not ids:
             return set()
-        key = "question_key" if table == "memory_open_questions" else "id"
+        key = "question_key" if table in ("memory_open_questions", "memory_open_question_groups") else "id"
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
@@ -590,7 +598,7 @@ class InstanceMirrorPgRepository:
             )
             return {str(row.id) for row in rows}
 
-    def eligible_child_ids(self, root: Root, child: Child, root_ids: Sequence[str]) -> list[str]:
+    def eligible_child_ids(self, root: Root, child: Child, root_ids: Sequence[str], *, strict: bool) -> list[str]:
         if len(child.key) != 1 or not root_ids:
             return []
         where = [root.keep, f"t.{quote_ident(root.key)} = any(:ids)"]
@@ -601,7 +609,8 @@ class InstanceMirrorPgRepository:
             f"join {_joined(root.source)} on {child.join} where {' and '.join(where)}{_tagged('c', child.tagged)}"
         )
         with self._engine.connect() as conn:
-            return [str(row.id) for row in conn.execute(sa.text(sql), {"ids": list(root_ids)})]
+            rows = conn.execute(sa.text(sql), {"ids": list(root_ids), "mirror_strict": strict})
+            return [str(row.id) for row in rows]
 
     @_every_run
     def delete_children_except(self, root: Root, child: Child, root_ids: Sequence[str], keep: Sequence[str]) -> int:

@@ -19,6 +19,10 @@ router = APIRouter(prefix="/api/admin/instance-mirror", tags=["instance-mirror"]
 EXPORT_ACTION = "instance_mirror.export"
 _THREAD_SOURCES = ("chat", "analyst")
 _MAX_SAMPLE = 1000
+_INVALID_CHILD = {
+    "error": "invalid_child",
+    "message": "unknown child of this entity, or a cursor that does not fit its key",
+}
 
 mirror_reader = require_token_scope(INSTANCE_MIRROR_SCOPE)
 
@@ -224,8 +228,8 @@ def mirror_children(
     cursor = _ids(after, "after") if after else None
     try:
         body = export.child_page(_entity(entity), child, root_ids, cursor, limit)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail={"error": "invalid_child", "message": str(exc)}) from None
+    except ValueError:
+        raise HTTPException(status_code=422, detail=_INVALID_CHILD) from None
     _audit(user, entity, "children", len(body["rows"]), child)
     return _encoded(body)
 
@@ -246,8 +250,8 @@ def mirror_eligible(
     if child:
         try:
             body = export.eligible_children_page(name, child, _ids(roots, "roots"))
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail={"error": "invalid_child", "message": str(exc)}) from None
+        except ValueError:
+            raise HTTPException(status_code=422, detail=_INVALID_CHILD) from None
     else:
         body = export.eligible_page(name, after, limit)
     _audit(user, entity, "eligible", len(body["ids"]), child)

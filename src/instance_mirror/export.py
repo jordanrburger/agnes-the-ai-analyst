@@ -27,6 +27,12 @@ def _repo() -> Any:
     return instance_mirror_repo()
 
 
+def _strict() -> bool:
+    from app.auth.session_sensitivity import sensitivity_on
+
+    return bool(sensitivity_on())
+
+
 def _switches() -> dict[str, bool]:
     from app.switches import switch_value
 
@@ -44,6 +50,7 @@ def manifest() -> dict[str, Any]:
     from src.session_analysis.record import facets_prompt_version
 
     repo = _repo()
+    strict = _strict()
     return {
         "wire": WIRE_VERSION,
         "instance_id": get_instance_id(),
@@ -55,7 +62,7 @@ def manifest() -> dict[str, Any]:
                 "part": entity.part,
                 "page_size": entity.page_size,
                 "children": [c.name for c in entity.children],
-                "eligible": repo.eligible_count(entity),
+                "eligible": repo.eligible_count(entity, strict=strict),
             }
             for entity in ROOTS
         ],
@@ -64,7 +71,9 @@ def manifest() -> dict[str, Any]:
 
 def rows_page(entity: str, after_at: str | None, after_key: str | None, limit: int) -> dict[str, Any]:
     spec = root(entity)
-    rows = _repo().export_roots(spec, after_at, after_key, max(1, min(limit, spec.page_size, MAX_ROWS)))
+    rows = _repo().export_roots(
+        spec, after_at, after_key, max(1, min(limit, spec.page_size, MAX_ROWS)), strict=_strict()
+    )
     cursors = [(row.pop("_mirror_cursor"), str(row[spec.key])) for row in rows]
     encoder = Encoder(_repo())
     encoded = encoder.encode(rows, spec.refs)
@@ -85,7 +94,7 @@ def child_page(
     sub = child(entity, child_name)
     ids = [str(value) for value in root_ids][:MAX_ROOT_IDS]
     size = max(1, min(limit, MAX_CHILD_ROWS))
-    rows = _repo().export_children(spec, sub, ids, after, size)
+    rows = _repo().export_children(spec, sub, ids, after, size, strict=_strict())
     width = 1 + len(sub.key)
     positions = []
     for row in rows:
@@ -106,12 +115,12 @@ def child_page(
 def eligible_page(entity: str, after: str | None, limit: int) -> dict[str, Any]:
     spec = root(entity)
     size = max(1, min(limit, MAX_IDS))
-    ids = _repo().eligible_ids(spec, after, size)
+    ids = _repo().eligible_ids(spec, after, size, strict=_strict())
     return {"wire": WIRE_VERSION, "entity": spec.name, "ids": ids, "next": ids[-1] if len(ids) == size else None}
 
 
 def eligible_children_page(entity: str, child_name: str, root_ids: Sequence[str]) -> dict[str, Any]:
     spec = root(entity)
     sub = child(entity, child_name)
-    ids = _repo().eligible_child_ids(spec, sub, [str(value) for value in root_ids][:MAX_ROOT_IDS])
+    ids = _repo().eligible_child_ids(spec, sub, [str(value) for value in root_ids][:MAX_ROOT_IDS], strict=_strict())
     return {"wire": WIRE_VERSION, "entity": spec.name, "child": sub.name, "ids": ids, "next": None}

@@ -3096,15 +3096,20 @@ def _run_ops_export(payload: dict) -> dict:
     )
 
 
-def _run_instance_mirror(payload: dict) -> dict:
+def _run_instance_mirror(payload: dict) -> dict | Deferred:
+    from datetime import datetime, timedelta
+
     from src.instance_mirror.sync import tick
 
     reconcile = payload.get("reconcile")
-    return tick(
+    result = tick(
         trigger=str(payload.get("trigger") or "scheduler"),
         reconcile=bool(reconcile) if reconcile is not None else None,
         reset=bool(payload.get("reset")),
     )
+    if result.get("status") == "busy" and (payload.get("reset") or reconcile):
+        return Deferred(run_after=datetime.now(UTC) + timedelta(minutes=2), payload=payload)
+    return result
 
 
 def _run_brain_test_cleanup(payload: dict) -> dict:

@@ -66,7 +66,9 @@ def _telemetry_keep(t: str) -> str:
         f"{t}.{MARKER} is null and {t}.has_telemetry and {t}.owner_user_id is not null "
         f"and {t}.legacy_key is not null and coalesce({t}.owner_source, '') <> 'client' "
         f"and not exists (select 1 from private_client_sessions pc where pc.client_session_id = {t}.client_session_id) "
-        f"and {_held('analyst', f'{t}.client_session_id')}"
+        f"and {_held('analyst', f'{t}.client_session_id')} "
+        "and (not cast(:mirror_strict as boolean) or exists (select 1 from session_classification rated "
+        f"where rated.source = 'analyst' and rated.thread_id = {t}.client_session_id))"
     )
 
 
@@ -756,15 +758,6 @@ MEMORY_OPEN_QUESTIONS = Root(
     part=2,
     children=(
         Child(
-            name="memory_open_question_groups",
-            table="memory_open_question_groups",
-            key=("question_key",),
-            columns=("question_key", "group_id", "split", "domain_id", "updated_by", "updated_at"),
-            join="c.question_key = t.question_key",
-            refs={"group_id": GROUP, "domain_id": DOMAIN, "updated_by": USER},
-            tagged=True,
-        ),
-        Child(
             name="memory_question_asks",
             table="memory_question_asks",
             key=("id",),
@@ -791,6 +784,18 @@ MEMORY_OPEN_QUESTIONS = Root(
     ),
 )
 
+MEMORY_OPEN_QUESTION_GROUPS = Root(
+    name="memory_open_question_groups",
+    table="memory_open_question_groups",
+    key="question_key",
+    columns=("question_key", "group_id", "split", "domain_id", "updated_by", "updated_at"),
+    source="memory_open_question_groups t",
+    keep=f"t.{MARKER} is null and t.test_run_id is null",
+    cursor="t.updated_at",
+    refs={"group_id": GROUP, "domain_id": DOMAIN, "updated_by": USER},
+    part=2,
+)
+
 ROOTS: tuple[Root, ...] = (
     CLIENT_SESSIONS,
     CHAT_SESSIONS,
@@ -800,6 +805,7 @@ ROOTS: tuple[Root, ...] = (
     MEMORY_CHECKS,
     COMPANY_DECISIONS,
     MEMORY_OPEN_QUESTIONS,
+    MEMORY_OPEN_QUESTION_GROUPS,
 )
 BY_NAME: dict[str, Root] = {root.name: root for root in ROOTS}
 CHILDREN: dict[str, tuple[Root, Child]] = {
@@ -815,6 +821,7 @@ MARKED_TABLES: tuple[str, ...] = (
     "memory_open_questions",
     "company_decisions",
     "memory_checks",
+    "memory_open_question_groups",
 )
 
 

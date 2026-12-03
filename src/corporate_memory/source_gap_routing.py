@@ -113,7 +113,7 @@ def _rows(statuses: tuple[str, ...]) -> list[dict[str, Any]]:
         for view in statuses
         for status in GAP_STATUSES[view]
         for row in repo.list(target_kind=TARGET_KIND_SOURCE_GAP, status=status, limit=None, reader=reader)
-        if _status_of(row) == view and not row.get("mirrored_from")
+        if _status_of(row) == view
     ]
 
 
@@ -123,8 +123,10 @@ def _text(row: dict[str, Any]) -> str:
     return f"{title}. {payload.get('statement') or ''}".strip()
 
 
-def open_gap_texts() -> dict[str, str]:
-    return {str(row["id"]): _text(row) for row in _rows(("open",))}
+def open_gap_texts(*, own_only: bool = False) -> dict[str, str]:
+    return {
+        str(row["id"]): _text(row) for row in _rows(("open",)) if not (own_only and row.get("mirrored_from"))
+    }
 
 
 def _load(statuses: tuple[str, ...], profiles: list[DomainProfile] | None) -> list[RoutedGap]:

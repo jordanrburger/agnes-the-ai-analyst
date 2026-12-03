@@ -1196,6 +1196,7 @@ class SessionFacetsPgRepository:
         memory_reached: bool = False,
         correct_refusal: bool | None = None,
         include_held: bool = False,
+        own_only: bool = False,
     ) -> list[dict[str, Any]]:
         """One page of rows, newest conversation first.
 
@@ -1235,6 +1236,8 @@ class SessionFacetsPgRepository:
             include_held=include_held,
         ):
             stmt = stmt.where(term)
+        if own_only:
+            stmt = stmt.where(_own())
         stmt = (
             stmt.order_by(sa.desc(table.c.conversation_start))
             .limit(max(1, min(limit, MAX_PAGE)))

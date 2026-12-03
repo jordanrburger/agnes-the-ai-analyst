@@ -1485,7 +1485,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Instance mirror",
         "tier": "advanced",
         "help": "Empty copies everything. Otherwise any of: client_sessions, chat_sessions, memory_signals, "
-        "memory_items, improvement_proposals, memory_checks, company_decisions, memory_open_questions.",
+        "memory_items, improvement_proposals, memory_checks, company_decisions, memory_open_questions, memory_open_question_groups.",
     },
     "ops_export.enabled": {
         "label": "Export operating numbers",

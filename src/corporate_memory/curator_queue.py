@@ -17,14 +17,14 @@ class DomainTally:
     waiting: int = 0
 
 
-def open_memory_proposals(*, include_admin_only: bool = False) -> list[dict[str, Any]]:
+def open_memory_proposals(*, include_admin_only: bool = False, own_only: bool = False) -> list[dict[str, Any]]:
     from src.corporate_memory.scope import MemoryReader
     from src.repositories import improvement_proposals_repo
 
     rows = improvement_proposals_repo().list(
         status="open", limit=None, include_admin_only=include_admin_only, reader=MemoryReader.organisation()
     )
-    return [row for row in rows if not row.get("mirrored_from")]
+    return [row for row in rows if not row.get("mirrored_from")] if own_only else rows
 
 
 def decidable_domains(proposal: Mapping[str, Any], curated: frozenset[str]) -> list[str]:

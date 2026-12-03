@@ -195,6 +195,7 @@ class MemoryOpenQuestion(TestRunTagged, Base):
 
 class MemoryOpenQuestionGroup(TestRunTagged, Base):
     __tablename__ = "memory_open_question_groups"
+    mirrored_from: Mapped[str | None] = mapped_column(String, nullable=True)
 
     question_key: Mapped[str] = mapped_column(Text, nullable=False)
     group_id: Mapped[str | None] = mapped_column(String, nullable=True)

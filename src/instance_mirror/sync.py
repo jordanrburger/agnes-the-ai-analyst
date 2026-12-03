@@ -14,6 +14,10 @@ from src.instance_mirror.wire import Resolver, rewrite_ledger_hash
 logger = logging.getLogger(__name__)
 
 OVERLAP = timedelta(minutes=15)
+DEPENDS_ON: dict[str, tuple[str, ...]] = {
+    "memory_checks": ("memory_items", "improvement_proposals"),
+    "memory_open_questions": ("company_decisions", "memory_open_question_groups"),
+}
 TIME_BUDGET_S = 50 * 60
 ROOT_BATCH = 50
 CHILD_PAGE = 2000
@@ -224,6 +228,8 @@ class Mirror:
 
 def _roots(entities: Sequence[str]) -> list[Root]:
     wanted = set(entities)
+    for name in list(wanted):
+        wanted.update(DEPENDS_ON.get(name, ()))
     return [root for root in ROOTS if root.name in wanted]
 
 
@@ -265,11 +271,11 @@ def _run(
     report: dict[str, Any] = {"entities": {}}
     reconcile_run: str | None = None
     try:
-        if reset:
-            report["reset"] = repo.reset()
         with SourceClient(cfg["source_url"], token) as client:
             manifest = client.manifest()
             source_id = _guard_source(manifest)
+            if reset:
+                report["reset"] = repo.reset()
             report["source"] = {
                 "instance_id": source_id,
                 "facets_prompt_version": manifest.get("facets_prompt_version"),
@@ -286,7 +292,7 @@ def _run(
             due = reconcile if reconcile is not None else reconcile_due(repo, datetime.now(UTC))
             if due and not reset and not report.get("partial"):
                 reconcile_run = repo.start_run(RECONCILE, trigger)
-                outcome = {root.name: mirror.reconcile_root(root) for root in roots}
+                outcome = {root.name: mirror.reconcile_root(root) for root in ROOTS}
                 repo.finish_run(reconcile_run, "succeeded", {"entities": outcome}, None)
                 report["reconcile"] = outcome
         repo.finish_run(run_id, "succeeded", report, None)
@@ -295,7 +301,7 @@ def _run(
         message = str(exc)
     except Exception as exc:  # noqa: BLE001
         logger.exception("instance mirror run failed")
-        message = f"{type(exc).__name__}: {exc}"[:500]
+        message = f"internal error ({type(exc).__name__}); see the worker log"
     if reconcile_run:
         repo.finish_run(reconcile_run, "failed", {}, message)
     repo.finish_run(run_id, "failed", report, message)
