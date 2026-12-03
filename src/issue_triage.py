@@ -194,7 +194,7 @@ def _text(raw: Mapping[str, Any], key: str, limit: int, *, where: str) -> str:
     return value.strip()
 
 
-def parse_coordinators_description(raw: Mapping[str, Any]) -> str | None:
+def _coordinators_description(raw: Mapping[str, Any]) -> str | None:
     value = raw.get("coordinators_description")
     if value is None or (isinstance(value, str) and not value.strip()):
         return None
@@ -321,9 +321,9 @@ def active_member_count(group_id: str | None) -> int:
     )
 
 
-def validate_rubric(raw: Mapping[str, Any]) -> tuple[tuple[Responder, ...], str | None, str | None]:
+def validate_rubric(raw: Mapping[str, Any]) -> Rubric:
     responders = parse_responders(raw.get("responders", []))
-    description = parse_coordinators_description(raw)
+    description = _coordinators_description(raw)
     coordinators = raw.get("coordinators_group_id")
     if coordinators is not None and (not isinstance(coordinators, str) or not coordinators):
         raise RubricError("invalid_rubric", "`coordinators_group_id` must be a group id or null")
@@ -338,7 +338,12 @@ def validate_rubric(raw: Mapping[str, Any]) -> tuple[tuple[Responder, ...], str 
             "coordinators_empty",
             "the coordinators group has no active members, so reports nobody else takes would reach nobody",
         )
-    return responders, coordinators, description
+    return Rubric(
+        responders=responders,
+        coordinators_group_id=coordinators,
+        coordinators_description=description,
+        enabled=bool(raw.get("enabled")),
+    )
 
 
 def gate_holds_unassigned(created_at: datetime) -> bool:
