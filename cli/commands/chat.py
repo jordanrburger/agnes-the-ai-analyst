@@ -2051,6 +2051,14 @@ def _render_unknown_completion(result: TurnResult, session_id: str) -> None:
         typer.echo(f"Full traceback: {exc.logfile_path}", err=True)
 
 
+def _plugins_unverifiable_hint(session_id: str | None) -> str:
+    target = session_id or "<conversation id>"
+    return (
+        f"\n  To continue without plugins: agnes chat sessions continue-without-plugins {target}"
+        "\n  Then send your message again. To retry the check, just send it again."
+    )
+
+
 def _render_turn_error(result: TurnResult, *, session_id: str | None = None) -> None:
     if session_id is not None and _turn_outcome(result) is _TurnOutcome.UNKNOWN:
         _render_unknown_completion(result, session_id)
@@ -2063,6 +2071,13 @@ def _render_turn_error(result: TurnResult, *, session_id: str | None = None) -> 
                 "\n  A previous turn on this session is still running — "
                 "wait for it to finish before sending another message."
             )
+        if (
+            status == 409
+            and isinstance(detail, dict)
+            and detail.get("code") == "session_plugins_unverifiable"
+            and "continue_without_plugins" in (detail.get("actions") or [])
+        ):
+            msg += _plugins_unverifiable_hint(session_id)
         typer.echo(msg, err=True)
     elif result.cancelled:
         typer.echo("Cancelled.", err=True)
@@ -3197,6 +3212,24 @@ def chat_sessions_unpin(
         as_json,
         lambda: api_put_json(f"/api/chat/sessions/{encode_segment(chat_id)}/pin", {"pinned": False}),
         lambda body: f"Unpinned {body.get('id', chat_id)}.",
+    )
+
+
+@sessions_app.command("continue-without-plugins")
+def chat_sessions_continue_without_plugins(
+    chat_id: str = typer.Argument(..., help="Conversation id"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Continue a conversation whose plugins can't be checked, without plugins.
+
+    The answer to a `session_plugins_unverifiable` refusal. The conversation's
+    next sandbox starts with no plugins, until the plugin check works again;
+    then its plugins come back on their own. Send your message again afterwards.
+    """
+    _mutate(
+        as_json,
+        lambda: api_post_json(f"/api/chat/sessions/{encode_segment(chat_id)}/continue-without-plugins", {}),
+        lambda body: f"{chat_id} continues without plugins. Send your message again.",
     )
 
 

@@ -9736,6 +9736,9 @@ field ever being non-empty.
   proceeds; a forward that cannot be published, or an owner that does not
   answer within the bounded wait, answers the same `409 teardown_failed`.
 - /api/chat/sessions/{chat_id}/pin
+- /api/chat/sessions/{chat_id}/continue-without-plugins — `409 agent_owner_deactivated`
+  when the conversation's agent is paused because its owner's account is
+  deactivated; the refusal for that cause offers only `retry`.
 - /api/chat/sessions/{chat_id}/prepare
 - /api/chat/sessions/{chat_id}/status — `GET`, a best-effort answer to "is an
   answer still being written": `{state, last_assistant_message_id}` with `state`

@@ -330,6 +330,14 @@ def test_sink_keeps_typing_until_the_answer_and_words_errors(outbox, monkeypatch
         await bridge.send_json({"type": "done", "turn_id": "t2"})
         await bridge.send_json({"type": "error", "kind": "subprocess_crashed", "turn_id": "t2", "auto_respawn": True})
         await bridge.send_json({"type": "error", "kind": "boom", "message": "it broke"})
+        await bridge.send_json(
+            {
+                "type": "error",
+                "kind": "session_plugins_unverifiable",
+                "message": "x" * 400 + " end",
+                "actions": ["retry"],
+            }
+        )
         await bridge.send_json({"type": "cancelled"})
         await bridge.send_json(
             {"type": "assistant_message", "content": "half an answer", "interrupted_reason": "stopped_by_user"}
@@ -340,6 +348,7 @@ def test_sink_keeps_typing_until_the_answer_and_words_errors(outbox, monkeypatch
     assert outbox.sent[0] == "done"
     assert sum("restarted" in line for line in outbox.sent) == 1
     assert "Warning: boom: it broke" in outbox.sent
+    assert any(line.startswith("Warning: " + "x" * 400 + " end") for line in outbox.sent)
     assert outbox.sent[-1] == "(stopped)"
 
 
@@ -365,9 +374,16 @@ def test_sink_nudges_to_the_web_only_when_unattended(outbox):
         channel = sink_mod.TeamsSinkBridge(service_url=SERVICE_URL, conversation_id="19:c@thread.v2", chat_id="c2")
         await channel.send_json({"type": "confirmation_required"})
         await channel.close()
+        refused = sink_mod.TeamsSinkBridge(
+            service_url=SERVICE_URL, conversation_id="a:1", chat_id="c3", web_base="https://agnes.example.com"
+        )
+        for _ in range(2):
+            await refused.send_json({"type": "error", "kind": "session_plugins_unverifiable", "actions": ["retry"]})
+        await refused.close()
 
     asyncio.run(run())
-    assert len(outbox.sent) == 8
+    assert len(outbox.sent) == 10
+    assert all("https://agnes.example.com/chat?session=c3" in line for line in outbox.sent[8:])
     assert "https://agnes.example.com/chat?session=c1" in outbox.sent[0]
     assert outbox.sent[1] == "(approval closed)"
     assert "rm -rf \\*\\_tmp" in outbox.sent[2] and outbox.sent[3] == "(denied)"

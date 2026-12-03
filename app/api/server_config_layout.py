@@ -1479,6 +1479,14 @@ FIELDS: dict[str, _Field] = {
         "unit": "minutes",
         "help": "Minutes between syncs, 15 to 1440. Once a day the sync also removes copies the source no longer lists.",
     },
+    "instance_mirror.since": {
+        "label": "Copy sessions since",
+        "area": "integrations",
+        "group": "Instance mirror",
+        "tier": "advanced",
+        "help": "Empty copies all history. An ISO date such as 2026-11-27 copies only sessions last active on or "
+        "after it, with their analysis and signals; Brain knowledge is always copied in full.",
+    },
     "instance_mirror.entities": {
         "label": "Kinds to copy",
         "area": "integrations",
@@ -3952,11 +3960,14 @@ FIELDS: dict[str, _Field] = {
         "help": "How much one Brain Score run may spend by default. Between 0 and 1000.",
     },
     "brain_score.parallel_attempts": {
-        "label": "People asked at once",
+        "label": "Answers at once",
         "area": "knowledge",
         "group": "Brain Score",
         "tier": "advanced",
-        "help": "How many personas Brain Score asks at the same time. Between 1 and 4.",
+        "help": (
+            "How many Brain Score answers run at the same time, across questions and people. Between 1 and 25. "
+            "Each answer holds one sandbox, so keep it within the host's sandbox limit."
+        ),
     },
     "brain_score.attempt_timeout_s": {
         "label": "Time limit per question",

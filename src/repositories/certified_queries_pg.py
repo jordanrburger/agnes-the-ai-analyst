@@ -100,6 +100,22 @@ class CertifiedQueriesPgRepository:
     def get_by_slug(self, slug: str) -> dict[str, Any] | None:
         return self._fetch("slug = :ref", slug)
 
+    def get_many(self, query_ids: list[str]) -> dict[str, dict[str, Any]]:
+        if not query_ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT {_QUERY_COLUMNS} FROM certified_queries WHERE id = ANY(:ids) AND deleted_at IS NULL"
+                    ),
+                    {"ids": list(query_ids)},
+                )
+                .mappings()
+                .all()
+            )
+        return {str(r["id"]): dict(r) for r in rows}
+
     def _fetch(self, where: str, ref: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             row = (

@@ -4795,6 +4795,14 @@ def _validate_instance_mirror_section(sections: dict[str, dict[str, Any]]) -> No
         isinstance(interval, bool) or not isinstance(interval, int) or not low <= interval <= high
     ):
         raise HTTPException(status_code=422, detail=f"instance_mirror.interval_minutes must be {low} to {high}")
+    since = patch.get("since")
+    if since is not None:
+        try:
+            if not isinstance(since, str):
+                raise ValueError("since must be an ISO date or datetime string")
+            mirror_settings.parse_since(since)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=f"instance_mirror.{exc}") from None
     entities = patch.get("entities")
     if entities is not None:
         unknown = sorted(
@@ -6703,8 +6711,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "parallel_attempts": {
             "kind": "int",
-            "default": 2,
-            "hint": "How many people Brain Score asks at once. Between 1 and 4. Read on every call.",
+            "default": 8,
+            "hint": (
+                "How many Brain Score answers run at once, across questions and people. Between 1 and 25. "
+                "Each answer holds one sandbox, so keep it within the host's sandbox limit. Read on every call."
+            ),
         },
         "attempt_timeout_s": {
             "kind": "int",
@@ -8798,6 +8809,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "The kinds to copy; empty copies all of them: client_sessions, chat_sessions, memory_signals, "
                 "memory_items, improvement_proposals, memory_checks, company_decisions, memory_open_questions, memory_open_question_groups."
+            ),
+        },
+        "since": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "Empty copies all history. An ISO date or datetime, for example `2026-11-27`, copies only sessions "
+                "last active on or after it, with their messages, events, analysis and memory signals; Brain "
+                "knowledge (company memory, notes, proposals, checks, decisions, open questions) is copied in full. "
+                "Copies made before a later change stay until a reset. Read on every run."
             ),
         },
     },
