@@ -130,8 +130,16 @@ switch; with one, none.
 The reader forbids frames, so the app runs in a box of the same document. It
 is laid out at the reader's real width, so its breakpoints are the reader's,
 and scaled to fit the box (to 85% on a wide screen, to the page's width on a
-narrow one). **Expand** gives it the whole reader area at full size;
-**Back to the document** (next to the Prototype button) or **Escape** returns.
+narrow one). The app's height is the reader's height less the window's bar,
+in the box and expanded alike, so both show the same layout; the app measures
+itself in its own unscaled pixels. **Expand** gives it the whole reader area at
+full size under the bar; the same button, now **Back to the document (Esc)**,
+or **Escape** returns. The bar above the app, never over it, holds **What is
+simulated**: the latest simulated or not recorded moment a person caused, and
+a menu with the recorded screens and every such moment. A sent message shows
+"Not sent: simulated in this prototype" in place of the app's send failure, and
+every word of the prototype's own (the bar, the menu, Not recorded, the
+message box notes) follows the document's CS / EN switch.
 The browser's own full screen is not used: the reader's frame does not allow
 it. The document's styles and the app's do not reach each other: the app's
 `body` rules apply to its window, and the document's are scoped to its own
