@@ -47,8 +47,8 @@ TAGGED = (
     "chat_sessions",
 )
 
-_FUNCTION_SQL = f"""
-CREATE OR REPLACE FUNCTION {FUNCTION}() RETURNS trigger LANGUAGE plpgsql AS $$
+_FUNCTION_SQL = """
+CREATE OR REPLACE FUNCTION agnes_brain_test_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
     run text := nullif(current_setting('agnes.test_run', true), '');
 BEGIN
