@@ -1154,7 +1154,7 @@ Questions an admin keeps in Brain, each with an Expected answer per Persona, and
 _Avoid_: eval set, test set, dataset, question file
 
 **Story**:
-An optional part of a Brain Score set: chats the set's Personas say and Brain steps between them, played through the real Brain before the questions are asked, so a run checks what Agnes answers after it was taught or corrected. What it writes is Hidden test data. Version 1 stores the story; runs play it from a later release.
+An optional part of a Brain Score set: chats the set's Personas say and Brain steps between them, played through the real Brain before the questions are asked, so a run checks what Agnes answers after it was taught or corrected. What it writes is Hidden test data, and each step's checks are graded in the run.
 _Avoid_: scenario, fixture, test case
 
 **Persona** (scoring):

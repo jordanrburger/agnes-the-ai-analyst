@@ -1774,8 +1774,9 @@ holds it, and nothing is saved.
   `messages` as `{role, content}`) or a `brain` step (`to`), with its `checks`,
   plus the story's `digest`. `PUT /sets/{set_id}/story` `{steps}` replaces it:
   a step is `{"chat": {"persona", "messages"}}` (persona by id or label, one of
-  the set's) or `{"brain": {"to"?}}` (`analyse`, `capture`, `propose`, `judge`,
-  `store` or `page`, default `store`), with optional `checks`, each one of
+  the set's) or `{"brain": {"to"?}}` (`analyse`, `capture`, `propose`, `judge`
+  or `store`, default `store`; `page` is refused until Brain pages for a test
+  run exist), with optional `checks`, each one of
   `proposal` (`none|create|update|conflict`), `held` (`{reason?}`), `stored`
   and `page` (`{contains}`), `support` (`{people}`), `decision_request`
   (`{to}`) or `card` (`{persona, kind?}`). A story starts with a chat, never
@@ -1783,6 +1784,26 @@ holds it, and nothing is saved.
   on a chat; an invalid one answers 422 `invalid_story` at the path of the
   first problem. `DELETE /sets/{set_id}/story` removes it. An archived set
   refuses with 409 `set_archived`.
+- A run of a set with a story plays it first, inside the run: each chat is
+  written as said by its persona, and each brain step runs the Brain over the
+  chats before it (analysis and capture together; with Brain autopilot on,
+  `propose` also judges and stores). Everything the story writes is hidden
+  test data, and while the run is bound it cannot change a row it did not
+  write. Checks on a chat step are evaluated after the next brain step. The
+  questions are then asked inside the run, so answers see the story's facts.
+  The preview (`POST .../runs` without `confirm`) adds `story: {chats,
+  estimate_usd}` and the estimate includes it; a story that speaks as a
+  person the caller may not use answers 409 `story_persona_blocked`. The run
+  detail adds `story: {checks_ok, checks_total, not_checked,
+  first_failed_step, steps}`, where each step has its `outcome` and its checks
+  with `ok`, `found` and, for a failed check, `step_failed` (the first loop
+  step that did not produce what the check needed, or `real_fact` when the
+  story's correction targets a real fact, which a test run may not change
+  until copy-on-write exists). Before each chat the run re-checks that the
+  admin may still view as its persona, and before each brain step it stops
+  on the kill switch, a cancel or the budget, as answers do. `support` and
+  `page` checks are not checked yet. Runs compare only when their stories
+  match.
 - `DELETE /runs/{run_id}/test-data` deletes, at once, the hidden test data a
   run's story wrote, and answers 204, also when it was already deleted; 404
   `test_data_not_found` when the run wrote none.
