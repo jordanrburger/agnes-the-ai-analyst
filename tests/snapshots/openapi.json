@@ -300859,6 +300859,71 @@
         ]
       }
     },
+    "/api/me/home/pins/{pin_id}/value": {
+      "get": {
+        "description": "One artifact pin's value as its owner may read it now: the report's shared result, or the owner's own kept\nper-reader result, computed on a first read exactly like a refresh. It never computes a query on every read, so\nloading Home spends none of the owner's daily opens. `404 pin_not_found` for a pin that is not the caller's\nartifact pin, `404 artifact_not_found` when the artifact is gone or no longer readable; otherwise the same\nanswers and errors as `GET /api/artifacts/{id}/data/{name}` gives without computing on read.",
+        "operationId": "pin_value_api_me_home_pins__pin_id__value_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pin_id",
+            "required": true,
+            "schema": {
+              "title": "Pin Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactQueryResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Pin Value",
+        "tags": [
+          "me-home"
+        ]
+      }
+    },
     "/api/me/home/tile-candidates": {
       "get": {
         "operationId": "tile_candidates_api_me_home_tile_candidates_get",

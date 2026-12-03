@@ -3651,6 +3651,7 @@ def _filtered_run_answer(
     from src.artifacts.filtered_runs import filtered_runs
 
     user, pub, level = ctx
+    head = pub.get("head_version")
     pub = as_seen_at(pub, level)
     try:
         _require_reader_data_parity(user, pub)
@@ -3665,6 +3666,7 @@ def _filtered_run_answer(
             viewer=user,
             origin=HttpOrigin(request),
             cancel=cancel,
+            head=head,
         )
         if fresh is not None:
             return 200, {**fresh, **artifact_identity(pub)}

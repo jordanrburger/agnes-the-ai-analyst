@@ -1224,7 +1224,9 @@ and `POST /api/artifacts/{id}/data/{name}/runs` (filters and parameters).
 `src/artifacts/agent_access.py::read_query` takes an explicit read policy:
 the REST route passes `fresh_when_enabled` with `HttpOrigin(request)`, while
 Home pins and chat grounding pass `legacy_snapshot` and keep the kept result
-(a pin never computes) until their own migration; `purpose="agent"` is
+until their own migration (Home reads each artifact pin through its own route,
+`GET /api/me/home/pins/{pin_id}/value`, never through the agent data route, so
+loading Home spends no opens and never meets the admission cap); `purpose="agent"` is
 attribution only, and a fresh read without a stated origin is refused (no
 person origin is ever derived from a missing request or an agent's owner).
 The stated origin also drives a read that falls back to the kept-result path:
@@ -1232,8 +1234,9 @@ its request (`HttpOrigin`) or chat session (`SessionOrigin`) is what the
 person-session rule checks there.
 The route builds its context with `ComputeContext.for_agent`, which takes the
 artifact as `as_seen_at` resolved it once (the served version, so the hold,
-the manifest and the run name the same version), the caller's resolved level
-and the request, and refuses an agent, co-session, channel or data-app
+the manifest and the run name the same version), the actual head separately
+(for the current version's review), the caller's resolved level and the
+request, and refuses an agent, co-session, channel or data-app
 principal; `read_query` refuses those with `403 principal_not_supported`
 before anything runs, and the public-link parity check
 (`_require_reader_data_parity`, rotated share ids included) runs before it in
@@ -1250,7 +1253,15 @@ ledger accesses count under the `agent_unsupported` consumer instead of
 reader host's direct open computes it. The core re-checks every line's table
 access and access policies after the run, outside the refresh auth cache, for
 base queries as for variants, so access revoked while a query runs sends no
-rows on either surface. The fresh answer has the `ArtifactQueryResult` shape:
+rows on either surface. Before delivering a certified-input line the core
+re-reads the artifact and compares the version the caller is entitled to now
+(`ComputeContext.entitled`: the reader version on the reader host, `as_seen_at`
+for an agent) and its share generation and data mode with what ran, so an
+approved version behind a pending head delivers and a served version that
+moves during the run is refused (`report_changed`). The plain SQL path checks
+the cancel event right before the runner, so a caller who left before the SQL
+started never runs it; a statement already running in the engine is not
+interrupted. The fresh answer has the `ArtifactQueryResult` shape:
 rows, columns, `row_count` and `truncated` from the line; `verification` the
 core's projection for the line (`ComputeMeta.projection`: the transient
 evaluation on a certified or metric line, else the projection of the line's

@@ -9,5 +9,6 @@
   once with `status` `ready` or `failed` and cannot be polled later.
   `agnes artifact data` and `artifact_data` list such a report's queries as
   computed on read, and the live-data status says `computed_on_read`. Reports
-  that read data from connected tools keep the earlier behaviour. Switch off:
-  unchanged. See /documentation/artifacts.
+  that read data from connected tools keep the earlier behaviour, and Home
+  pins keep showing the numbers last kept for their owner, so loading Home
+  spends no openings. Switch off: unchanged. See /documentation/artifacts.

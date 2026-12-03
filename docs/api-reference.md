@@ -12351,6 +12351,8 @@ Behind the `home_dashboard` switch (default off): every route answers `404 {"err
 
 `POST /api/me/home/day/brief {kind, id, tz, fresh, numbers}` — `kind` is `meeting` or `issue`, `id` the item's id from today's day list, `numbers` up to 8 `{label, value, change}` the page shows from the caller's Home numbers. `200 {state, bullets, sources, nothing_new, prepared_at, message}`: a brief of at most 4 bullets, each `{text, sources}` citing ids from `sources` (`{id, kind, label, url}`, `kind` `meeting`, `issue`, `previous` or `number`), written by the instance's server-side model from what the caller's own Calendar and Linear connections return (the item, the meeting's previous occurrence in the last 35 days, related issues or meetings) and the numbers sent. A bullet without a known source is dropped; no bullets means `nothing_new`. Kept per caller, item and day unless `fresh=true`. `state` is `ready`, `not_found` (no longer on today's list), `not_connected`, `expired`, `unavailable`, `not_configured` (no server-side model) or `error`. `429 rate_limited` past 6 a minute; `404` while Home is off.
 
+`GET /api/me/home/pins/{pin_id}/value` — one artifact pin's value for its Home tile, in the live-data result shape: the report's shared result or the owner's own kept per-reader result (computed on a first read, like a refresh), never a computation on every read, so loading Home spends none of the owner's daily opens of the report. `404 pin_not_found` for a pin that is not the caller's artifact pin, `404 artifact_not_found` when the artifact is gone or no longer readable, and otherwise the answers and errors of `GET /api/artifacts/{id}/data/{name}` without computing on read. Audited as `artifact.read`.
+
 REST + web UI only: Home is a page a person arranges for themselves, so there is no CLI or MCP surface.
 
 - /api/me/home/day/{kind}
@@ -12365,6 +12367,7 @@ REST + web UI only: Home is a page a person arranges for themselves, so there is
 - /api/me/home/pins/order
 - /api/me/home/pins/usage
 - /api/me/home/pins/{pin_id}
+- /api/me/home/pins/{pin_id}/value
 - /api/me/home/tile-candidates
 - /api/me/home/usage/{key}
 

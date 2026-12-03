@@ -500,6 +500,41 @@ def create_usage_pin(
     return _view(user, row)
 
 
+@router.get("/pins/{pin_id}/value", response_model=ArtifactQueryResult, response_model_exclude_unset=True)
+@read_once_per_request
+def pin_value(pin_id: str, request: Request, user: Any = Depends(get_current_user)) -> dict:
+    """One artifact pin's value as its owner may read it now: the report's shared result, or the owner's own kept
+    per-reader result, computed on a first read exactly like a refresh. It never computes a query on every read, so
+    loading Home spends none of the owner's daily opens. `404 pin_not_found` for a pin that is not the caller's
+    artifact pin, `404 artifact_not_found` when the artifact is gone or no longer readable; otherwise the same
+    answers and errors as `GET /api/artifacts/{id}/data/{name}` gives without computing on read."""
+    from app.artifacts.reader_auth import browser_reader
+    from src.artifacts.agent_access import LEGACY_SNAPSHOT, read_query
+
+    row = next((p for p in _repo().list_for_user(human_id(user)) if p["id"] == pin_id), None)
+    if row is None or (row.get("kind") or "artifact") != "artifact":
+        raise HTTPException(status_code=404, detail={"error": "pin_not_found"})
+    pub = artifacts_repo().get(row["artifact_id"])
+    level = None
+    if pub is not None and pub.get("status") != "trashed":
+        level = pub_access.agent_read_level(user, pub, pub["id"])
+    if pub is None or level is None:
+        raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
+    try:
+        _require_reader_data_parity(user, pub)
+        return read_query(
+            pub,
+            row["query_name"],
+            level=level,
+            viewer=user,
+            policy=LEGACY_SNAPSHOT,
+            http_request=request,
+            reader=browser_reader(request, user),
+        )
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+
+
 @router.get("/usage/{key}", response_model=ArtifactQueryResult)
 def usage_number(key: str, user: Any = Depends(get_current_user), svc: Any = Depends(_service)) -> ArtifactQueryResult:
     """One counted usage number for the last 30 days, with the 30 days before as `previous` where it applies."""

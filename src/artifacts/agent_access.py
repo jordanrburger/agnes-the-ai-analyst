@@ -527,6 +527,7 @@ def read_query(
 
     from src.artifacts.code_review import as_seen_at
 
+    head = artifact.get("head_version")
     artifact = as_seen_at(artifact, level)
     if live is None:
         from src.artifacts.ledger_access import attribute
@@ -567,7 +568,9 @@ def read_query(
         if policy == FRESH_WHEN_ENABLED:
             if hold_version is not None:
                 raise TypeError("a fresh read runs the served version; it takes no hold_version")
-            fresh = _fresh_read(artifact, name, viewer=viewer, level=level, origin=origin, live=live, cancel=cancel)
+            fresh = _fresh_read(
+                artifact, name, viewer=viewer, level=level, origin=origin, live=live, cancel=cancel, head=head
+            )
             if isinstance(fresh, dict):
                 return fresh
             route = fresh
@@ -721,11 +724,11 @@ def _route(live: Any, artifact: dict) -> str | None:
     return None
 
 
-def _context(artifact: dict, viewer: dict, level: str, origin: Any) -> Any:
+def _context(artifact: dict, viewer: dict, level: str, origin: Any, head: Any = None) -> Any:
     from src.artifacts.compute import ComputeContext, HttpOrigin
 
     if isinstance(origin, HttpOrigin):
-        return ComputeContext.for_agent(artifact, viewer, level=level, request=origin.request)
+        return ComputeContext.for_agent(artifact, viewer, level=level, request=origin.request, current_version=head)
     return ComputeContext.in_process(artifact, viewer, origin=origin)
 
 
@@ -739,7 +742,7 @@ def _admitted(core: Any, context: Any) -> Any:
 
 
 def _fresh_read(
-    artifact: dict, name: str, *, viewer: dict, level: str, origin: Any, live: Any, cancel: Any
+    artifact: dict, name: str, *, viewer: dict, level: str, origin: Any, live: Any, cancel: Any, head: Any = None
 ) -> dict | str:
     from src.artifacts.compute import ArtifactCompute
 
@@ -750,7 +753,7 @@ def _fresh_read(
     if query is None:
         raise ArtifactError("no_such_query", 404, f"this artifact publishes no query named {name!r}")
     core = ArtifactCompute(live)
-    context = _context(artifact, viewer, level, origin)
+    context = _context(artifact, viewer, level, origin, head)
     available = _admitted(core, context)
     if available is None:
         return _LEGACY
@@ -854,6 +857,7 @@ def run_variant(
     origin: Any,
     live: Any = None,
     cancel: Any = None,
+    head: Any = None,
 ) -> dict | None:
     from src.artifacts.compute import ArtifactCompute, HttpOrigin
     from src.artifacts.filtered_runs import FilteredRuns
@@ -886,7 +890,7 @@ def run_variant(
     if not variant:
         raise ArtifactError("no_filters", 422, "send at least one filter, a time_range or a parameter value")
     core = ArtifactCompute(live)
-    context = _context(artifact, viewer, level, origin)
+    context = _context(artifact, viewer, level, origin, head)
     available = _admitted(core, context)
     if available is None:
         return None

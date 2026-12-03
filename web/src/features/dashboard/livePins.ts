@@ -41,7 +41,7 @@ function pinQuery(client: Client, pin: HomePin) {
     }
   return {
     queryKey: ['home-dashboard', 'tile', pin.artifact_id, pin.query_name],
-    queryFn: () => client.tileData(pin.artifact_id, pin.query_name),
+    queryFn: () => client.pinValue(pin.id),
   }
 }
 

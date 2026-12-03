@@ -204,6 +204,8 @@ export function homeDashboardApi(api: ApiClient, features: HomeFeatures = ALL_FE
           params: { path: { slug: app, metric }, query: { refresh } },
         }),
       ),
+    pinValue: (pinId: string): Promise<TileData> =>
+      unwrap(api.GET('/api/me/home/pins/{pin_id}/value', { params: { path: { pin_id: pinId } } })),
     tileData: (artifactId: string, name: string): Promise<TileData> =>
       unwrap(
         api.GET('/api/artifacts/{artifact_id}/data/{name}', {

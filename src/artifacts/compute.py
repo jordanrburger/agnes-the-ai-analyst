@@ -128,7 +128,9 @@ class ComputeContext:
         )
 
     @classmethod
-    def for_agent(cls, served: dict, user: Any, *, level: str, request: Any) -> ComputeContext:
+    def for_agent(
+        cls, served: dict, user: Any, *, level: str, request: Any, current_version: int | None = None
+    ) -> ComputeContext:
         if not _plain_person(user):
             raise ArtifactError(
                 "principal_not_supported",
@@ -143,7 +145,7 @@ class ComputeContext:
             user=user,
             level=level,
             claims={"ver": version},
-            current_version=version,
+            current_version=current_version if current_version is not None else version,
             origin=HttpOrigin(request),
             surface=AGENT_API,
             _seal=_SEAL,
@@ -170,6 +172,15 @@ class ComputeContext:
         from app.artifacts.access import human_id
 
         return human_id(self.user)
+
+    def entitled(self, row: dict) -> dict:
+        from src.artifacts.code_review import as_seen_at, reader_view
+
+        if self.surface == READER_HOST:
+            return reader_view(row)
+        if self.surface == AGENT_API:
+            return as_seen_at(row, self.level)
+        return row
 
     @property
     def rendered_version(self) -> Any:
@@ -568,6 +579,7 @@ class ArtifactCompute:
         plan: Any = None,
         trace: _Trace | None = None,
         proceed: Callable[[], bool] | None = None,
+        entitled: Callable[[dict], dict] | None = None,
     ) -> dict[str, Any]:
         live = self._live
         if getattr(query, "over_fetches", False):
@@ -578,7 +590,13 @@ class ArtifactCompute:
             if plan is not None or not certified_input_live.direct_eligible(live, artifact, live.manifest(artifact)):
                 return {"error": _direct_error(_direct_unsupported())}
             return self._compute_inputs_entry(
-                query, artifact=artifact, viewer=viewer, http_request=http_request, trace=trace, proceed=proceed
+                query,
+                artifact=artifact,
+                viewer=viewer,
+                http_request=http_request,
+                trace=trace,
+                proceed=proceed,
+                entitled=entitled,
             )
         started = time.monotonic()
         begun = datetime.now(UTC)
@@ -597,6 +615,8 @@ class ArtifactCompute:
                     "artifacts: could not resolve the tables of direct query %s of %s", query.name, artifact["id"]
                 )
                 return {"error": _direct_error(_tables_unverified())}
+            if proceed is not None and not proceed():
+                raise _ViewerQueryCancelled()
             try:
                 live.assert_remote_at_run(artifact, ran, sql, dependencies["tables"])
                 before = live._read_versions(dependencies) if resolution is not None else None
@@ -654,6 +674,7 @@ class ArtifactCompute:
         http_request: Any,
         trace: _Trace | None,
         proceed: Callable[[], bool] | None,
+        entitled: Callable[[dict], dict] | None = None,
     ) -> dict[str, Any]:
         from src.artifacts import certified_input_live
 
@@ -696,7 +717,9 @@ class ArtifactCompute:
 
             def deliverable() -> dict[str, Any] | None:
                 try:
-                    failure = certified_input_live.direct_deliverable(live, artifact, query, prepared, viewer, begun)
+                    failure = certified_input_live.direct_deliverable(
+                        live, artifact, query, prepared, viewer, begun, entitled=entitled
+                    )
                 except Exception:
                     log.warning("artifacts: could not re-check direct query %s", query.name, exc_info=True)
                     failure = certified_input_live.unverifiable()
@@ -852,6 +875,7 @@ class ArtifactCompute:
                                 plan=asked_for.plan,
                                 trace=trace,
                                 proceed=proceeding,
+                                entitled=context.entitled,
                             )
                         except _ViewerQueryCancelled:
                             raise
