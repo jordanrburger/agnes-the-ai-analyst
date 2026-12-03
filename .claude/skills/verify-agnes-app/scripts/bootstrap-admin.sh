@@ -2,9 +2,7 @@
 set -euo pipefail
 
 PORT="$("$(dirname "$0")/port.sh")"
-TMP_ROOT="${TMPDIR:-/tmp}"
-RUN_DIR="${AGNES_VERIFY_RUN_DIR:-${TMP_ROOT%/}/agnes-verify-$PORT}"
-RUN_DIR="${RUN_DIR%/}"
+RUN_DIR="$("$(dirname "$0")/port.sh" --run-dir)"
 STATE="$RUN_DIR/state"
 BASE="http://127.0.0.1:$PORT"
 ADMIN_EMAIL="admin@verify.localhost"

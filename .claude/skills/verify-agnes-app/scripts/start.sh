@@ -6,18 +6,31 @@ ROOT="$(cd "$SCRIPTS/../../../.." && pwd -P)"
 RECORD="$("$SCRIPTS/port.sh" --record-file)"
 LOG="${RECORD%.port}.launch.log"
 LIMIT="$(( ${AGNES_VERIFY_START_TIMEOUT:-180} + 420 ))"
-TMP_ROOT="${TMPDIR:-/tmp}"
 fail() { echo "start: FAILED $*" >&2; exit 1; }
 
-run_dir() { echo "${AGNES_VERIFY_RUN_DIR:-${TMP_ROOT%/}/agnes-verify-$("$SCRIPTS/port.sh")}"; }
-ours() { [[ "$("$SCRIPTS/owner.sh" "$(run_dir)")" == "$ROOT" ]]; }
+run_dir() { "$SCRIPTS/port.sh" --run-dir 2>/dev/null; }
+ours() {
+  local dir
+  dir="$(run_dir)" || return 1
+  [[ "$("$SCRIPTS/owner.sh" "$dir")" == "$ROOT" ]]
+}
+launched_by() {
+  local dir
+  dir="$(run_dir)" || return 1
+  [[ "$(cat "$dir/launch.pid" 2>/dev/null)" == "$1" ]]
+}
 launch_in_progress() {
-  local pid
+  local dir pid
   ours || return 1
-  pid="$(cat "$(run_dir)/launch.pid" 2>/dev/null || true)"
+  dir="$(run_dir)" || return 1
+  pid="$(cat "$dir/launch.pid" 2>/dev/null || true)"
   [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null && ps -p "$pid" -o command= 2>/dev/null | grep -q 'launch\.sh' && echo "$pid"
 }
-ready() { ours && [[ -f "$(run_dir)/ready" ]] && "$SCRIPTS/doctor.sh" >/dev/null 2>&1; }
+ready() {
+  local dir
+  dir="$(run_dir)" || return 1
+  ours && [[ -f "$dir/ready" ]] && "$SCRIPTS/doctor.sh" >/dev/null 2>&1
+}
 seed_wanted() {
   case "${AGNES_VERIFY_SEED:-}" in
     1) return 0 ;;
@@ -49,19 +62,19 @@ else
   [[ -d "$LOG_DIR" && ! -L "$LOG_DIR" && -O "$LOG_DIR" ]] || fail "$LOG_DIR is not a directory of this user"
   [[ ! -L "$LOG" && ( ! -e "$LOG" || -O "$LOG" ) ]] || fail "$LOG is a link or belongs to someone else; remove it"
   : >"$LOG"
-  if ours; then rm -f "$(run_dir)/ready" "$(run_dir)/seeded"; fi
+  if ours && STALE="$(run_dir)"; then rm -f "$STALE/ready" "$STALE/seeded"; fi
   python3 -c 'import os, sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' "$SCRIPTS/launch.sh" "$@" >"$LOG" 2>&1 </dev/null &
   PID=$!
 fi
 
 for ((waited = 0; waited < LIMIT; waited += 2)); do
-  if [[ -f "$(run_dir)/ready" ]] && ours; then break; fi
+  if launched_by "$PID" && ours && [[ -f "$(run_dir)/ready" ]]; then break; fi
   if grep -q -E '^launch: (FAILED|STOPPED)' "$LOG" 2>/dev/null; then break; fi
   if ! kill -0 "$PID" 2>/dev/null; then break; fi
   sleep 2
 done
 grep -E '^launch: ' "$LOG" 2>/dev/null || true
-if ready; then
+if launched_by "$PID" && ready; then
   seed_if_missing
   echo "start: running on http://127.0.0.1:$("$SCRIPTS/port.sh"); it keeps running after this command returns; log $LOG; stop it with $SCRIPTS/cleanup.sh"
   exit 0

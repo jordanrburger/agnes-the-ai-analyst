@@ -4,9 +4,7 @@ set -uo pipefail
 SCRIPTS="$(cd "$(dirname "$0")" && pwd -P)"
 ROOT="$(cd "$SCRIPTS/../../../.." && pwd -P)"
 PORT="$("$SCRIPTS/port.sh")"
-TMP_ROOT="${TMPDIR:-/tmp}"
-RUN_DIR="${AGNES_VERIFY_RUN_DIR:-${TMP_ROOT%/}/agnes-verify-$PORT}"
-RUN_DIR="${RUN_DIR%/}"
+RUN_DIR="$("$SCRIPTS/port.sh" --run-dir)"
 BASE="http://127.0.0.1:$PORT"
 fail() { echo "doctor: FAIL $*"; exit 1; }
 

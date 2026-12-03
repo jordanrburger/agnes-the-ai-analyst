@@ -6,8 +6,7 @@ ROOT="$(cd "$HERE/../../../.." && pwd)"
 VERIFY="$ROOT/.claude/skills/verify-agnes-app/scripts"
 PORT="$("$VERIFY/port.sh")"
 PG_PORT="${AGNES_VERIFY_PG_PORT:-$((PORT + 46000))}"
-TMP_ROOT="${TMPDIR:-/tmp}"
-RUN_DIR="${AGNES_VERIFY_RUN_DIR:-${TMP_ROOT%/}/agnes-verify-$PORT}"
+RUN_DIR="$("$VERIFY/port.sh" --run-dir)"
 STATE="${RUN_DIR%/}/state"
 
 if [[ "$(cat "$STATE/auth.mode" 2>/dev/null || echo dev)" != dev ]]; then

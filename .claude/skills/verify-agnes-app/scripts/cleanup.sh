@@ -1,19 +1,8 @@
 #!/usr/bin/env bash
 set -uo pipefail
 
-TMP_ROOT="${TMPDIR:-/tmp}"
-if [[ "${AGNES_VERIFY_PORT:-}" == auto ]]; then
-  TARGET="$("$(dirname "$0")/port.sh" --auto)" || { echo "cleanup: nothing removed; name the instance with AGNES_VERIFY_PORT=<port>" >&2; exit 1; }
-  PORT="$(sed -n 1p <<<"$TARGET")"
-  RUN_DIR="$(sed -n 2p <<<"$TARGET")"
-  if [[ -n "${AGNES_VERIFY_RUN_DIR:-}" && "${AGNES_VERIFY_RUN_DIR%/}" != "${RUN_DIR%/}" ]]; then
-    echo "cleanup: AGNES_VERIFY_RUN_DIR=$AGNES_VERIFY_RUN_DIR is not the run dir of the auto launch ($RUN_DIR); nothing removed" >&2
-    exit 1
-  fi
-else
-  PORT="$("$(dirname "$0")/port.sh")"
-  RUN_DIR="${AGNES_VERIFY_RUN_DIR:-${TMP_ROOT%/}/agnes-verify-$PORT}"
-fi
+PORT="$("$(dirname "$0")/port.sh")" || { echo "cleanup: nothing removed" >&2; exit 1; }
+RUN_DIR="$("$(dirname "$0")/port.sh" --run-dir)" || { echo "cleanup: nothing removed" >&2; exit 1; }
 RUN_DIR="${RUN_DIR%/}"
 [[ -n "$RUN_DIR" ]] || { echo "cleanup: the run dir resolves to an empty path; nothing removed" >&2; exit 1; }
 ROOT="$(cd "$(dirname "$0")/../../../.." && pwd -P)"

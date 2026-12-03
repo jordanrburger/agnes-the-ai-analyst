@@ -9,7 +9,6 @@ import socket
 import stat
 import subprocess
 import sys
-import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -229,7 +228,7 @@ def protected_in(root: Path, mode: str, paths: list[str], ui_work: bool) -> list
     return [p for p in paths if p.startswith(PROTECTED_PREFIXES) and not p.startswith(SHARED_UI_PREFIXES)]
 
 
-def port_script(root: Path, *args: str) -> tuple[list[str], str | None]:
+def port_script(root: Path, *args: str, numeric: bool = True) -> tuple[list[str], str | None]:
     try:
         result = subprocess.run(
             [str(root / SCRIPTS / "port.sh"), *args], capture_output=True, text=True, check=False, timeout=10
@@ -237,7 +236,7 @@ def port_script(root: Path, *args: str) -> tuple[list[str], str | None]:
     except (OSError, subprocess.SubprocessError) as error:
         return [], f"{SCRIPTS}/port.sh could not run: {error}"
     lines = result.stdout.strip().splitlines()
-    if result.returncode != 0 or not lines or not lines[0].strip().isdigit():
+    if result.returncode != 0 or not lines or (numeric and not lines[0].strip().isdigit()):
         output = (result.stderr or result.stdout).strip().splitlines()
         return [], f"{SCRIPTS}/port.sh exited {result.returncode}: {output[-1] if output else ''}"
     return [line.strip() for line in lines], None
@@ -263,11 +262,18 @@ def sandbox_of(root: Path) -> Sandbox:
     lines, problem = port_script(root)
     if problem is not None:
         return Sandbox(None, None, problem)
-    text = lines[0]
-    explicit = os.environ.get("AGNES_VERIFY_RUN_DIR")
-    run_dir = Path(explicit) if explicit else Path(tempfile.gettempdir()) / f"agnes-verify-{text}"
+    dirs, problem = port_script(root, "--run-dir", numeric=False)
+    if problem is not None:
+        return Sandbox(None, None, problem)
+    run_dir = Path(dirs[0])
     owned = run_dir if is_own_directory(run_dir) and launched_from(run_dir, root) else None
-    return Sandbox(int(text), owned, None, branch_slug(branch_of(root)), branch_created_at(root))
+    return Sandbox(int(lines[0]), owned, None, branch_slug(branch_of(root)), branch_created_at(root))
+
+
+def targeted(sandbox: Sandbox, command: str) -> str:
+    if sandbox.port is None or sandbox.run_dir is None:
+        return command
+    return f"AGNES_VERIFY_PORT={sandbox.port} AGNES_VERIFY_RUN_DIR={shlex.quote(str(sandbox.run_dir))} {command}"
 
 
 def branch_slug(branch: str) -> str:
@@ -559,8 +565,9 @@ def entry_todos(root: Path, mode: str) -> list[Todo]:
         todos.append(
             Todo(
                 "before",
-                f"capture the screen as it is today: `{SCRIPTS}/look.sh --label {BEFORE_LABEL} <path of the "
-                "screen>` and read what it already does",
+                "capture the screen as it is today: "
+                f"`{targeted(sandbox, f'{SCRIPTS}/look.sh --label {BEFORE_LABEL}')} <path of the screen>` and read "
+                "what it already does",
             )
         )
     fit = fit_todo(sandbox, mode)
@@ -660,7 +667,8 @@ def states_todos(root: Path, sandbox: Sandbox, mode: str, ui: list[str], changed
             todos.append(
                 Todo(
                     "state-capture",
-                    f"capture the state `{state.id}` after the last UI change: `{state.command}`, then read its "
+                    f"capture the state `{state.id}` after the last UI change: `{targeted(sandbox, state.command)}`, "
+                    "then read its "
                     "screenshots and layout findings and fix what you can",
                 )
             )
@@ -1030,9 +1038,16 @@ def states_listing(root: Path) -> str:
         return f"no state inventory at {path or f'<run dir>/evidence/{mode}/<branch>/states.md'}"
     states, problems = parse_states(found[0])
     lines = [
-        f"{state.id}: {state.command}" + (f"\n  setup first: {state.setup}" if state.setup else "") for state in states
+        f"{state.id}: {targeted(sandbox, state.command)}" + (f"\n  setup first: {state.setup}" if state.setup else "")
+        for state in states
     ]
-    return "\n".join([*lines, *(f"problem: {p}" for p in problems)])
+    target = (
+        f"instance: port {sandbox.port}, run dir {sandbox.run_dir}; run every setup step with "
+        f"AGNES_VERIFY_PORT={sandbox.port} AGNES_VERIFY_RUN_DIR={shlex.quote(str(sandbox.run_dir))}"
+        if sandbox.port is not None and sandbox.run_dir is not None
+        else f"instance: none found{sandbox_problem(sandbox)}"
+    )
+    return "\n".join([target, *lines, *(f"problem: {p}" for p in problems)])
 
 
 def status(root: Path) -> str:

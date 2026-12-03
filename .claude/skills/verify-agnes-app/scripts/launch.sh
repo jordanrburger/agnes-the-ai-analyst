@@ -51,9 +51,9 @@ port_free_for_us() {
 choose_port() {
   local recorded derived candidate step
   if [[ -n "$AUTO" ]]; then
-    recorded="$("$SCRIPTS/port.sh")"
+    recorded="$("$SCRIPTS/port.sh" --auto 2>/dev/null | head -n 1 || true)"
   else
-    recorded="$(env -u AGNES_VERIFY_PORT "$SCRIPTS/port.sh")"
+    recorded="$("$SCRIPTS/port.sh" --launched 2>/dev/null | head -n 1 || true)"
   fi
   derived="$("$SCRIPTS/port.sh" --derived)"
   for candidate in $recorded 9100 "$derived"; do

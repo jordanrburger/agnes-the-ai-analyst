@@ -106,7 +106,9 @@ def sandbox(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Sandbox
     listener.bind(("127.0.0.1", 0))
     listener.listen(64)
     port = listener.getsockname()[1]
-    (scripts / "port.sh").write_text(f"#!/bin/sh\necho {port}\n")
+    (scripts / "port.sh").write_text(
+        f'#!/bin/sh\ncase "$1" in --run-dir) echo "$AGNES_VERIFY_RUN_DIR" ;; --*) exit 1 ;; *) echo {port} ;; esac\n'
+    )
     (scripts / "port.sh").chmod(0o755)
     run(tmp_path, "init", "-q", "-b", "main", str(root))
     run(root, "config", "user.email", "t@example.com")
