@@ -407,10 +407,12 @@ registered table the caller may read (project, dataset and table matched
 exactly), Agnes replaces each path with that table's catalog name, and the
 statement goes on as if the caller had written the catalog names. A two-part
 `dataset.table` is never rewritten, because the same text can name a local
-relation such as `main.orders`. When the statement refers to the table by its
-own name (`orders_src.amount`) and gives no alias, the reference keeps that
-name as its alias (`FROM proj.ops.orders_src` becomes
-`FROM orders AS orders_src`); otherwise no alias is added.
+relation such as `main.orders`. A reference without an alias keeps the table's
+own name as its alias (`FROM proj.ops.orders_src` becomes
+`FROM orders AS orders_src`), so `orders_src.amount` and a whole-row
+`SELECT orders_src` still resolve. No alias is added when the table's name is
+a BigQuery reserved word, which could not be referenced unquoted anyway, and a
+table whose name is reserved only in DuckDB is not rewritten.
 The rewrite is all or nothing: a path to an unregistered table, to a table the
 caller may not read, to a location two registered tables share, a wildcard or
 a decorated name leaves the whole statement as written, and so does a

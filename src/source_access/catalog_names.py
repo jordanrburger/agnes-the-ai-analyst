@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import functools
 import logging
 import re
 from collections.abc import Callable, Iterable
@@ -409,28 +410,39 @@ def readable_catalog_names(user: Any, sql: str, *, limit: int = 10) -> dict[str,
     return names
 
 
-def _implicit_alias(masked: str, end: int, name: str, table: str, qualifiers: frozenset[str]) -> str:
-    if table.lower() not in qualifiers or name.lower() == table.lower():
+@functools.cache
+def _reserved_words() -> tuple[frozenset[str], frozenset[str]]:
+    from sqlglot.dialects.bigquery import BigQuery
+    from sqlglot.dialects.duckdb import DuckDB
+
+    bigquery = frozenset(word.lower() for word in BigQuery.Generator.RESERVED_KEYWORDS)
+    duckdb = frozenset(word.lower().removesuffix("_p") for word in DuckDB.Generator.RESERVED_KEYWORDS)
+    return bigquery, duckdb
+
+
+def _implicit_alias(masked: str, end: int, name: str, table: str) -> str | None:
+    if name.lower() == table.lower() or _PLAIN_IDENTIFIER.fullmatch(table) is None:
         return ""
-    if _PLAIN_IDENTIFIER.fullmatch(table) is None:
+    bigquery, duckdb = _reserved_words()
+    if table.lower() in bigquery:
         return ""
     if _OPERATOR_AFTER_TABLE.match(masked, end):
         return f" AS {table}"
     following = _NEXT_TOKEN.match(masked, end)
     word = following.group("word") if following else None
     other = following.group("other") if following else None
-    if word is None and other is None:
-        return f" AS {table}"
-    if other in (")", ",", ";") or (word or "").upper() in _AFTER_TABLE:
-        return f" AS {table}"
-    return ""
+    explicit = not (
+        (word is None and other is None) or other in (")", ",", ";") or (word or "").upper() in _AFTER_TABLE
+    )
+    if explicit:
+        return ""
+    return None if table.lower() in duckdb else f" AS {table}"
 
 
 @dataclass
 class _Surroundings:
     every: frozenset[str]
     bare: frozenset[str]
-    qualifiers: frozenset[str]
     before: list[str]
 
 
@@ -438,7 +450,6 @@ def _surroundings(masked: str, spans: list[tuple[int, int]]) -> _Surroundings:
     tokens = _tokens_with_starts(masked)
     every: set[str] = set()
     bare: set[str] = set()
-    qualifiers: set[str] = set()
     before = [""] * len(spans)
     span = 0
     previous = ""
@@ -455,11 +466,9 @@ def _surroundings(masked: str, spans: list[tuple[int, int]]) -> _Surroundings:
             continue
         name = text.strip("`").lower()
         every.add(name)
-        if i + 1 < len(tokens) and tokens[i + 1][:2] == ("other", "."):
-            qualifiers.add(name)
-        else:
+        if i + 1 == len(tokens) or tokens[i + 1][:2] != ("other", "."):
             bare.add(name)
-    return _Surroundings(frozenset(every), frozenset(bare), frozenset(qualifiers), before)
+    return _Surroundings(frozenset(every), frozenset(bare), before)
 
 
 def _rewritten_paths(user: Any, sql: str, is_admin: Callable[[], bool]) -> tuple[str, dict[str, str]]:
@@ -494,8 +503,11 @@ def _rewritten_paths(user: Any, sql: str, is_admin: Callable[[], bool]) -> tuple
             return sql, {}
         if not can_access_table(user, table_id):
             return sql, {}
+        alias = _implicit_alias(masked, end, name, parts[-1])
+        if alias is None:
+            return sql, {}
         names[written] = name
-        pieces += [sql[cursor:start], name, _implicit_alias(masked, end, name, parts[-1], around.qualifiers)]
+        pieces += [sql[cursor:start], name, alias]
         cursor = end
     pieces.append(sql[cursor:])
     rewritten = "".join(pieces)

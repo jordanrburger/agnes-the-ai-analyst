@@ -503,12 +503,13 @@ def _rewritten(sql, *, admin=False):
 @pytest.mark.parametrize(
     ("sql", "expected"),
     [
-        (f"SELECT * FROM {PATH}", "SELECT * FROM svc"),
-        ("SELECT * FROM test-data-prj.ops.svc_src", "SELECT * FROM svc"),
-        ("SELECT * FROM `test-data-prj`.ops.svc_src WHERE id = 1", "SELECT * FROM svc WHERE id = 1"),
+        (f"SELECT * FROM {PATH}", "SELECT * FROM svc AS svc_src"),
+        ("SELECT * FROM test-data-prj.ops.svc_src", "SELECT * FROM svc AS svc_src"),
+        ("SELECT * FROM `test-data-prj`.ops.svc_src WHERE id = 1", "SELECT * FROM svc AS svc_src WHERE id = 1"),
         ("SELECT svc_src.id FROM test-data-prj.ops.svc_src", "SELECT svc_src.id FROM svc AS svc_src"),
+        (f"SELECT svc_src FROM {PATH}", "SELECT svc_src FROM svc AS svc_src"),
         (f"SELECT t.id FROM {PATH} t WHERE t.id = 1", "SELECT t.id FROM svc t WHERE t.id = 1"),
-        (f"SELECT id FROM {PATH} GROUP BY id", "SELECT id FROM svc GROUP BY id"),
+        (f"SELECT id FROM {PATH} GROUP BY id", "SELECT id FROM svc AS svc_src GROUP BY id"),
         (f"SELECT * FROM {PATH} pivot WHERE pivot.id = 1", "SELECT * FROM svc pivot WHERE pivot.id = 1"),
         (
             f"SELECT svc_src.id FROM {PATH} PIVOT (SUM(x) FOR y IN ('a'))",
@@ -518,11 +519,11 @@ def _rewritten(sql, *, admin=False):
             f"SELECT svc_src.id FROM {PATH} MATCH_RECOGNIZE (ORDER BY id PATTERN (a) DEFINE a AS true)",
             "SELECT svc_src.id FROM svc AS svc_src MATCH_RECOGNIZE (ORDER BY id PATTERN (a) DEFINE a AS true)",
         ),
-        (f"SELECT * FROM (SELECT * FROM {PATH}) AS s", "SELECT * FROM (SELECT * FROM svc) AS s"),
-        (f"(SELECT id FROM {PATH}) UNION ALL (SELECT 1)", "(SELECT id FROM svc) UNION ALL (SELECT 1)"),
+        (f"SELECT * FROM (SELECT * FROM {PATH}) AS s", "SELECT * FROM (SELECT * FROM svc AS svc_src) AS s"),
+        (f"(SELECT id FROM {PATH}) UNION ALL (SELECT 1)", "(SELECT id FROM svc AS svc_src) UNION ALL (SELECT 1)"),
         (
             f"SELECT * FROM {PATH} -- FROM fin.hidden_v\nJOIN {PATH} AS b USING (id)",
-            "SELECT * FROM svc -- FROM fin.hidden_v\nJOIN svc AS b USING (id)",
+            "SELECT * FROM svc AS svc_src -- FROM fin.hidden_v\nJOIN svc AS b USING (id)",
         ),
     ],
 )
@@ -563,6 +564,24 @@ def test_a_path_to_a_readable_registered_table_becomes_its_catalog_name(renamed_
 )
 def test_a_statement_is_left_untouched_unless_every_path_can_be_rewritten(renamed_view, analyst_with_svc, sql):
     assert _rewritten(sql) == (sql, {})
+
+
+@pytest.mark.parametrize(
+    ("table", "following", "expected"),
+    [
+        ("orders_src", "", " AS orders_src"),
+        ("orders_src", " WHERE id = 1", " AS orders_src"),
+        ("orders_src", " o WHERE o.id = 1", ""),
+        ("orders", "", ""),
+        ("group", " GROUP BY id", ""),
+        ("offset", "", None),
+        ("offset", " AS o", ""),
+    ],
+)
+def test_the_tables_own_name_is_kept_as_alias_unless_it_is_reserved(table, following, expected):
+    from src.source_access.catalog_names import _implicit_alias
+
+    assert _implicit_alias(f"SELECT * FROM x{following}", len("SELECT * FROM x"), "orders", table) == expected
 
 
 def test_an_admin_statement_is_never_rewritten(renamed_view, analyst_with_svc):
