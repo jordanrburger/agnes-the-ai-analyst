@@ -62,7 +62,7 @@ The rules are ordered: the first state that matches wins, so a red check
 outranks a pending review, and anything that needs you outranks anything you
 could wait for.
 
-When auto-merge is armed and the next step is a fix (`migration-parent-taken`, `conflicts`, `ci-failed`,
+When auto-merge is armed and the next step is a fix (`conflicts`, `ci-failed`,
 `changes-requested`, `devin-findings-open`, `devin-verdict-unthreaded`), the
 step starts with `gh pr merge <N> --disable-auto`: disarm before you change
 anything, so nothing merges half-fixed. The classifier leads you back to
@@ -74,7 +74,6 @@ anything, so nothing merges half-fixed. The classifier leads you back to
 |---|---|---|---|
 | `merged` | DONE | `state == MERGED` | Remove the worktree and the local branch. |
 | `closed` | DONE | `state == CLOSED` | Nothing, unless it was closed by mistake. |
-| `migration-parent-taken` | ACT | the PR changes `migrations/HEAD` (it adds an Alembic revision) and conflicts with `main` or was ejected with `merge_conflict` | Another migration took its parent. Merge `origin/main` and, before resolving anything, list the conflicts (`git diff --name-only --diff-filter=U`). A conflict inside `migrations/versions/` means both PRs added the same revision id: `git merge --abort` and tell the human you work for (a database may already carry that id). Otherwise resolve conflicts outside `migrations/` by hand and run `python3 scripts/dev/renumber_migration.py`, review the staged diff, commit (with any `migrations/renumbered/*.json`), push, and arm it again: `gh pr merge <N> --merge --auto`. |
 | `conflicts` | ACT | `mergeable == CONFLICTING` | `git fetch origin && git merge origin/main`, resolve, push. |
 | `ci-failed` | ACT | any check on the head is FAILURE, ERROR, CANCELLED, TIMED_OUT, ACTION_REQUIRED or STARTUP_FAILURE | See *Red CI* below. Auto-merge never gets past a red required check, so arming it or waiting for approval does nothing. |
 | `release-cut-ejected` | ESCALATE | a `release-cut` PR the merge queue took out for any reason but a conflict | Read the merge-group run. A cut goes back in by `gh pr merge <N> --merge --match-head-commit <approved sha>` once its required checks are green and, after a failed-checks ejection, an `ejection-retest` started after it passed (queueing without one makes the re-entry guard take it out and re-run its CI; `queue-retry` applies as for any PR) (with checks pending, `gh pr merge` arms auto-merge instead), never armed auto-merge: the release orchestrator (`agnes-release`) requeues a back-merge from `release-branch-cut.yml` itself, except after a manual or unknown removal; for those and any other cut, tell the human you work for. |

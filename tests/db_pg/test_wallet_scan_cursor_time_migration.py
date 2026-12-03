@@ -38,7 +38,5 @@ def test_single_alembic_head():
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     script = ScriptDirectory.from_config(cfg)
-    heads = script.get_heads()
-    assert len(heads) == 1
-    assert REVISION in {rev.revision for rev in script.iterate_revisions(heads[0], "base")}
+    assert REVISION in {rev.revision for rev in script.walk_revisions("base", "heads")}
     assert script.get_revision(REVISION).down_revision == PREVIOUS

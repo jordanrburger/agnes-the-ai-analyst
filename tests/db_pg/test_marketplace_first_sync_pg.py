@@ -217,7 +217,7 @@ def test_history_owner_migration_preserves_dates_and_prunes_only_orphans(pg_engi
                 {"mid": mid, "observed": observed},
             )
         conn.execute(sa.text("DELETE FROM marketplace_registry WHERE id = 'deleted'"))
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "heads")
     with engine.connect() as conn:
         assert conn.execute(sa.text("SELECT marketplace_id, first_seen_at FROM marketplace_plugin_history")).all() == [
             ("kept", observed)

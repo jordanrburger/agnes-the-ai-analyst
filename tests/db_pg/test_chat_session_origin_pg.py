@@ -14,7 +14,7 @@ pytestmark = pytest.mark.pg_only
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
-def _upgrade(pg_engine, target: str = "head") -> None:
+def _upgrade(pg_engine, target: str = "heads") -> None:
     from alembic import command
     from alembic.config import Config
 

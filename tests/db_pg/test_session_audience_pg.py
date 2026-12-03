@@ -17,7 +17,7 @@ STARTER = PassthroughHuman(user_id="u_s", email="s@x.com")
 OTHER = PassthroughHuman(user_id="u_p", email="p@x.com")
 
 
-def _upgrade(pg_engine, target: str = "head") -> None:
+def _upgrade(pg_engine, target: str = "heads") -> None:
     from alembic import command
     from alembic.config import Config
 

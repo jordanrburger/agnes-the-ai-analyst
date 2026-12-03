@@ -543,10 +543,6 @@ summary says so. The summary also names the selector, the selection size
 (files and test ids) and its share of the recorded runtime. Merge queue
 entries and pushes are not affected by this variable.
 
-A head the `migration-renumber` bot pushed runs the renumber lane instead,
-under either value, once the `MIGRATION_RENUMBER_BOT_USER_ID` variable is set
-(see `docs/migrations.md`, *Two pull requests on the same parent*).
-
 ### The merge queue's test set
 
 By default a `merge_group` run runs the full suite, as it always has. The

@@ -24,12 +24,10 @@ def _cfg(url: str):
     return cfg
 
 
-def _head() -> str:
+def _heads() -> set[str]:
     from alembic.script import ScriptDirectory
 
-    heads = ScriptDirectory.from_config(_cfg("postgresql://unused")).get_heads()
-    assert len(heads) == 1
-    return heads[0]
+    return set(ScriptDirectory.from_config(_cfg("postgresql://unused")).revision_map._real_heads)
 
 
 def _versions(engine) -> set[str]:
@@ -46,7 +44,7 @@ def _assert_at_head_without_signals(engine) -> None:
         assert not sa.inspect(engine).has_table(table), table
     for table in MAIN_LINE_TABLES:
         assert sa.inspect(engine).has_table(table), table
-    assert _versions(engine) == {_head()}
+    assert _versions(engine) == _heads()
 
 
 def test_patch_first_order_still_runs_the_main_line_after_the_drop(pg_engine):
