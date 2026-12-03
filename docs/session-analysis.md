@@ -1820,7 +1820,7 @@ the answer without effect, `off` also stops requiring the category. Shipped
 actions: `personal` and `pii_high` erase, `mnpi` restricts, `secrets` records. A rating that lacks a
 category whose action is not `off` is an error, except `secrets`, which Agnes sets from its own secret scan. A running session, and a rating that covers only
 part of a session, never move to a less strict decision; once it is quiet and
-fully rated, the last rating's decision stands. A provider's own `secrets` yes stored before the built-in scan existed stays on the session and keeps every later decision at least as strict, until an admin override. A changed action re-decides stored ratings on the next run; a
+fully rated, the last rating's decision stands. A provider's own `secrets` yes stored before the built-in scan existed stays on the session and keeps every later decision at least as strict, until an admin override. A changed action re-decides stored ratings on the next run, and a looser action reaches a running session on the first run after it ends; a
 changed built-in threshold or aggregate re-decides built-in ratings from their
 stored chunk scores on the next daily retention sweep (trail
 `session_not_saved`), or at once with `POST /api/admin/run-retention-prune`.

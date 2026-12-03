@@ -160,11 +160,15 @@ class _Run:
         categories, legacy = stored_categories(row["categories"])
         if not categories or missing_required(categories, self.config.actions):
             return
+        fresh = decide(categories, self.config.actions)
         decision = never_looser(
             row["decision"],
-            decide(categories, self.config.actions),
+            fresh,
             running=_running(row["last_event_at"], self.config, now) or row["content_seen_at"] is None or legacy,
         )
+        held_until_session_ends = decision != fresh and not legacy
+        if held_until_session_ends:
+            return
         if self.repo.redecide(
             row["source"],
             row["thread_id"],

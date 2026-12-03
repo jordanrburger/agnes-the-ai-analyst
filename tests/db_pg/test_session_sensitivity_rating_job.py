@@ -346,6 +346,54 @@ def test_a_rule_made_secrets_yes_follows_the_configured_action_on_redecide(job):
     assert job.row("s-rule")["decision"] == "normal"
 
 
+STRICT = {"personal": "erase", "pii_high": "erase", "mnpi": "restrict", "secrets": "restrict"}
+
+
+def _stale(job):
+    from app.worker.kinds_session_sensitivity import actions_digest
+
+    return job.repo.actions_stale_page(actions_digest(SensitivityConfig().actions), 10)
+
+
+def test_a_loosened_action_met_while_running_takes_effect_once_the_session_ends(job):
+    _append(job.engine, "s-loose", [f"use {'ghp_' + 'a' * 36} please", "ok"], RUNNING)
+    _received(job.engine, "s-loose", RUNNING)
+    job.run(actions=STRICT, quiet_minutes=1)
+    assert job.row("s-loose")["decision"] == "restrict"
+    job.run()
+    assert job.row("s-loose")["decision"] == "restrict"
+    assert [row["thread_id"] for row in _stale(job)] == ["s-loose"]
+    assert job.run(quiet_minutes=1)["redecided"] == 1
+    assert job.row("s-loose")["decision"] == "normal"
+    assert _stale(job) == []
+    assert len(job.provider.calls) == 1
+
+
+def test_a_providers_secrets_floor_holds_after_the_session_ends_and_is_not_redecided_each_run(job):
+    _append(job.engine, "s-floor", ["a", "b"], RUNNING)
+    _received(job.engine, "s-floor", RUNNING)
+    job.run(actions=STRICT, quiet_minutes=1)
+    with job.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "update session_classification set decision = 'restrict', versions = versions - 'actions', "
+                """categories = categories || '{"secrets": {"score": 95, "decision": "yes"}}' where thread_id = 's-floor'"""
+            )
+        )
+    job.run()
+    assert (job.row("s-floor")["decision"], _stale(job)) == ("restrict", [])
+    assert job.run(quiet_minutes=1)["redecided"] == 0
+    assert (job.row("s-floor")["decision"], _stale(job)) == ("restrict", [])
+
+
+def test_an_action_switched_and_switched_back_between_runs_leaves_nothing_stale(job):
+    _append(job.engine, "s-flip", [f"use {'ghp_' + 'a' * 36} please", "ok"], ENDED)
+    _received(job.engine, "s-flip", ENDED)
+    job.run()
+    assert job.run()["redecided"] == 0
+    assert (job.row("s-flip")["decision"], _stale(job)) == ("normal", [])
+
+
 def test_session_without_events_is_not_due(job):
     _append(job.engine, "s8", ["<system-reminder>only injected</system-reminder>"], ENDED)
     result = job.run()
