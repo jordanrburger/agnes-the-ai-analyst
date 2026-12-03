@@ -1943,6 +1943,7 @@ READ_POSTURE: dict[str, str] = {
     # conversation, not just its summary fields.
     "GET /api/admin/session-analysis/facets/{source}/{thread_id}/extraction": "session_analysis.extraction_view",
     "GET /api/admin/session-analysis/sensitivity": "exempt:ui_support",
+    "GET /api/admin/session-analysis/sensitivity/history": "session_analysis.sensitivity_rating.history_view",
     "GET /api/admin/session-analysis/sensitivity/ratings": "session_analysis.sensitivity_rating.list_view",
     "GET /api/admin/session-analysis/status": "exempt:ui_support",
     "GET /api/admin/session-analysis/summary": "exempt:ui_support",
@@ -2664,6 +2665,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/me/stats/queries": "exempt:self",
     "GET /api/me/stats/sessions": "exempt:self",
     "GET /api/me/sessions/ratings": "exempt:self",
+    "GET /api/me/sessions/ratings/history": "exempt:self",
     "GET /api/me/stats/summary": "usage.leaderboard_view",
     "GET /api/me/stats/sync": "exempt:self",
     "GET /api/me/stats/tokens": "exempt:self",

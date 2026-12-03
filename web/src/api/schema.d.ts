@@ -6735,6 +6735,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/session-analysis/sensitivity/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["rating_history_api_admin_session_analysis_sensitivity_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/session-analysis/sensitivity/provider-key": {
         parameters: {
             query?: never;
@@ -18743,6 +18759,22 @@ export interface paths {
             cookie?: never;
         };
         get: operations["own_ratings_api_me_sessions_ratings_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/sessions/ratings/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["own_rating_history_api_me_sessions_ratings_history_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -49384,6 +49416,28 @@ export interface components {
         };
         RateRequest: {
             vote: number;
+        };
+        RatingHistoryPage: {
+            limit: number;
+            offset: number;
+            rows: components["schemas"]["RatingHistoryRow"][];
+            total: number;
+        };
+        RatingHistoryRow: {
+            categories: {
+                [key: string]: components["schemas"]["CategoryScore"];
+            };
+            decision: string;
+            id: number;
+            provider?: string | null;
+            rated_at?: string | null;
+            source: string;
+            status: string;
+            thread_id: string;
+            user_id?: string | null;
+            versions: {
+                [key: string]: unknown;
+            };
         };
         RatingOut: {
             categories: {
@@ -81713,6 +81767,52 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BackfillEstimateOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rating_history_api_admin_session_analysis_sensitivity_history_get: {
+        parameters: {
+            query?: {
+                source?: ("analyst" | "chat") | null;
+                thread_id?: string | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RatingHistoryPage"];
                 };
             };
             401: {
@@ -122427,6 +122527,52 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RatingsPage"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    own_rating_history_api_me_sessions_ratings_history_get: {
+        parameters: {
+            query?: {
+                source?: ("analyst" | "chat") | null;
+                thread_id?: string | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RatingHistoryPage"];
                 };
             };
             401: {

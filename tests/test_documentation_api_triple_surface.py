@@ -912,6 +912,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/chat/agents/{agent_ref}/runs": ("chat conversation-runs", "agent_conversation_runs"),
     "/api/admin/session-analysis/status": ("admin session-analysis status", "admin_session_analysis_status"),
     "/api/me/sessions/ratings": ("sessions ratings", "session_ratings"),
+    "/api/me/sessions/ratings/history": ("sessions ratings", "session_ratings"),
     "/api/me/sessions/ratings/{source}/{thread_id}/report": ("sessions report", "session_rating_report"),
     "/api/admin/session-analysis/sensitivity/backfill/estimate": (
         "admin sensitivity-backfill",
@@ -2425,6 +2426,11 @@ _EXEMPT: dict[str, str] = {
         "every session's sensitivity scores for a super admin; reachable from the CLI as `agnes sessions ratings "
         "--all`, but no MCP tool, because an agent must not be able to list which sessions hold restricted content "
         "and how they scored (the `session_ratings` tool covers the caller's own)"
+    ),
+    "/api/admin/session-analysis/sensitivity/history": (
+        "earlier ratings of sessions for a super admin; reachable from the CLI as `agnes sessions ratings "
+        "--history --all`, but no MCP tool, because an agent must not be able to list how every session scored over "
+        "time (the `session_ratings` tool with `history` covers the caller's own)"
     ),
     "/api/admin/session-analysis/sensitivity/backfill": (
         "queues paid sensitivity rating over a date range; reachable from the web page and `agnes admin "

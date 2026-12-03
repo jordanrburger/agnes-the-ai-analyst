@@ -1119,3 +1119,35 @@ def test_an_unrated_row_an_empty_reason_and_an_unknown_source_are_refused(state_
     rate("t-own", "analyst1")
     assert c.post("/api/me/sessions/ratings/analyst/t-own/report", json={"reason": ""}, headers=tok).status_code == 422
     assert c.post("/api/me/sessions/ratings/other/t-own/report", json={"reason": "x"}, headers=tok).status_code == 422
+
+
+def test_a_person_reads_the_earlier_ratings_of_their_own_sessions_only(state_backend, seeded_app_both, monkeypatch):
+    if state_backend != "pg":
+        pytest.skip("PG-only feature — the DuckDB contract is the typed 501")
+    c, tok, rate = _rating_env(monkeypatch, seeded_app_both)
+    url = "/api/me/sessions/ratings/history"
+    for _ in range(2):
+        rate("t-own", "analyst1")
+        rate("t-other", "someone-else")
+    rate("t-once", "analyst1")
+
+    body = c.get(url, headers=tok).json()
+    assert (body["total"], [r["thread_id"] for r in body["rows"]]) == (1, ["t-own"])
+    assert {"id", "source", "thread_id", "decision", "categories"} <= set(body["rows"][0])
+    assert c.get(url, params={"source": "analyst", "thread_id": "t-own"}, headers=tok).json()["total"] == 1
+    assert c.get(url, params={"source": "analyst", "thread_id": "t-once"}, headers=tok).json()["rows"] == []
+    assert c.get(url, params={"thread_id": "t-own"}, headers=tok).status_code == 422
+
+
+def test_the_earlier_ratings_of_another_user_or_a_made_up_thread_give_the_same_404(
+    state_backend, seeded_app_both, monkeypatch
+):
+    if state_backend != "pg":
+        pytest.skip("PG-only feature — the DuckDB contract is the typed 501")
+    c, tok, rate = _rating_env(monkeypatch, seeded_app_both)
+    rate("t-other", "someone-else")
+    rate("t-other", "someone-else")
+
+    for thread in ("t-other", "t-made-up"):
+        r = c.get("/api/me/sessions/ratings/history", params={"source": "analyst", "thread_id": thread}, headers=tok)
+        assert r.status_code == 404 and r.json()["detail"]["error"] == "rating_not_found"

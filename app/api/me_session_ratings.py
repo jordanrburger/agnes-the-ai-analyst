@@ -6,7 +6,14 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, R
 from starlette.concurrency import run_in_threadpool
 
 from app.api.issues import _issues_repo, _public_base_url, _reporter, _server_context, _surface, file_report
-from app.api.session_sensitivity_models import RatingReportBody, RatingReported, RatingsPage, rating_out
+from app.api.session_sensitivity_models import (
+    RatingHistoryPage,
+    RatingReportBody,
+    RatingReported,
+    RatingsPage,
+    rating_history_out,
+    rating_out,
+)
 from app.auth.dependencies import get_current_user
 from app.auth.session_sensitivity import effective_decision
 from app.cursor import MAX_OFFSET
@@ -51,6 +58,26 @@ def own_ratings(
     _require_own_ratings(user)
     total, rows = session_classification_repo().ratings_page(user_id=str(user["id"]), limit=limit, offset=offset)
     return RatingsPage(total=total, offset=offset, limit=limit, rows=[rating_out(row) for row in rows])
+
+
+@router.get("/ratings/history", response_model=RatingHistoryPage)
+def own_rating_history(
+    source: Literal["analyst", "chat"] | None = Query(None),
+    thread_id: str | None = Query(None, min_length=1),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0, le=MAX_OFFSET),
+    user: dict = Depends(get_current_user),
+) -> RatingHistoryPage:
+    """Earlier ratings of the caller's own sessions, newest first. The current rating is in `/ratings`."""
+    _require_own_ratings(user)
+    if thread_id is not None and source is None:
+        raise HTTPException(status_code=422, detail="thread_id needs source")
+    if thread_id is not None:
+        _own_rated_row(source, thread_id, str(user["id"]))
+    total, rows = session_classification_repo().history_page(
+        source=source, thread_id=thread_id, limit=limit, offset=offset, user_id=str(user["id"])
+    )
+    return RatingHistoryPage(total=total, offset=offset, limit=limit, rows=[rating_history_out(row) for row in rows])
 
 
 @router.post("/ratings/{source}/{thread_id}/report", response_model=RatingReported, status_code=201)

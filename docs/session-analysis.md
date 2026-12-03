@@ -1921,7 +1921,12 @@ date in its Sessions table (`GET /api/me/stats/sessions` adds `scores` and
 `GET /api/admin/session-analysis/sensitivity/ratings` (the Ratings table of the
 Sensitivity view, `agnes sessions ratings --all`), audited as
 `session_analysis.sensitivity_rating.list_view`. Chunk details and provider extras
-are never returned; ordinary admins see only the decision label.
+are never returned; ordinary admins see only the decision label. A super admin reads the earlier
+ratings of sessions (the current one is in the Ratings table) with
+`GET /api/admin/session-analysis/sensitivity/history` or `agnes sessions ratings --history --all`
+(`--csv` for a spreadsheet), audited as `session_analysis.sensitivity_rating.history_view`. A person reads
+only the earlier ratings of their own sessions, with `GET /api/me/sessions/ratings/history`, `agnes sessions
+ratings --history` or the `session_ratings` tool with `history`.
 
 **Owner restriction.** A person can restrict one of their own analyst sessions with
 the Restrict button in the Sessions table of `/me/activity` or with

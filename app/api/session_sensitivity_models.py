@@ -65,3 +65,18 @@ def rating_out(row: dict[str, Any]) -> RatingOut:
         },
         versions=row.get("versions") if isinstance(row.get("versions"), dict) else {},
     )
+
+
+class RatingHistoryRow(RatingOut):
+    id: int
+
+
+class RatingHistoryPage(BaseModel):
+    total: int
+    offset: int
+    limit: int
+    rows: list[RatingHistoryRow]
+
+
+def rating_history_out(row: dict[str, Any]) -> RatingHistoryRow:
+    return RatingHistoryRow(**rating_out(row).model_dump(), id=row["id"])

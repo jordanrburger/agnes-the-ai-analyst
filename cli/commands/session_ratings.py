@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import csv
 import json
+import sys
 from enum import StrEnum
 
 import typer
@@ -11,6 +13,8 @@ sessions_app = typer.Typer(help="Your sessions: how sensitive each one was rated
 
 _OWN = "/api/me/sessions/ratings"
 _ALL = "/api/admin/session-analysis/sensitivity/ratings"
+_OWN_HISTORY = "/api/me/sessions/ratings/history"
+_HISTORY = "/api/admin/session-analysis/sensitivity/history"
 _BACKFILL = "/api/admin/session-analysis/sensitivity/backfill"
 
 
@@ -24,7 +28,9 @@ def _fail(resp, context: str) -> None:
     if resp.status_code == 404 and "session_sensitivity_disabled" in detail:
         typer.echo(f"[err] {context}: this server does not rate session sensitivity", err=True)
     elif resp.status_code == 404 and "rating_not_found" in detail:
-        typer.echo(f"[err] {context}: no rating of yours has that id; list yours with `agnes sessions ratings`", err=True)
+        typer.echo(
+            f"[err] {context}: no rating of yours has that id; list yours with `agnes sessions ratings`", err=True
+        )
     elif resp.status_code == 403:
         typer.echo(f"[err] {context}: needs a super admin while super admin mode is on", err=True)
     else:
@@ -40,20 +46,90 @@ def _scores(categories: dict) -> str:
     return ", ".join(parts) or "-"
 
 
+_CSV_COLUMNS = (
+    "id",
+    "rated_at",
+    "source",
+    "thread_id",
+    "user_id",
+    "provider",
+    "status",
+    "decision",
+    "categories",
+    "versions",
+)
+_CSV_PAGE = 200
+
+
+def _csv_cell(column: str, value):
+    if column in ("categories", "versions"):
+        return json.dumps(value or {}, separators=(",", ":"), sort_keys=True)
+    if value is None:
+        return ""
+    if isinstance(value, str) and value[:1] in ("=", "+", "-", "@"):
+        return "'" + value
+    return value
+
+
+def _write_history_csv(path: str, params: dict) -> None:
+    writer = csv.writer(sys.stdout, lineterminator="\n")
+    writer.writerow(_CSV_COLUMNS)
+    offset = 0
+    while True:
+        resp = client.api_get(path, params={**params, "limit": _CSV_PAGE, "offset": offset})
+        if resp.status_code != 200:
+            _fail(resp, "sessions ratings")
+        body = resp.json()
+        rows = body.get("rows") or []
+        for row in rows:
+            writer.writerow([_csv_cell(column, row.get(column)) for column in _CSV_COLUMNS])
+        offset += len(rows)
+        if not rows or offset >= body.get("total", 0):
+            break
+    typer.echo("source: server", err=True)
+
+
 @sessions_app.command("ratings")
 def ratings(
     all_sessions: bool = typer.Option(False, "--all", help="Every session's rating (super admin only)."),
     limit: int = typer.Option(50, "--limit", min=1, max=200),
     offset: int = typer.Option(0, "--offset", min=0),
     as_json: bool = typer.Option(False, "--json"),
+    history: bool = typer.Option(
+        False, "--history", help="Earlier ratings of your sessions; with --all, of every session (super admin only)."
+    ),
+    source: RatedSource | None = typer.Option(
+        None, "--source", help="With --history: only this source (analyst or chat)."
+    ),
+    thread: str = typer.Option(None, "--thread", help="With --history: only this thread; needs --source."),
+    as_csv: bool = typer.Option(False, "--csv", help="With --history: every matching row as CSV."),
 ) -> None:
     """List rated sessions with their scores, decisions and rating dates.
 
     Each row also names the provider and versions. Your own sessions by default (`GET /api/me/sessions/ratings`); `--all` lists every session
-    (`GET /api/admin/session-analysis/sensitivity/ratings`, super admin only). Server-only: the
+    (`GET /api/admin/session-analysis/sensitivity/ratings`, super admin only); `--history` lists the earlier
+    ratings of your own sessions, newest first (`GET /api/me/sessions/ratings/history`), and with `--all`
+    of every session (`GET /api/admin/session-analysis/sensitivity/history`, super admin only); `--csv`
+    writes them all as a spreadsheet. Server-only: the
     ratings live on the server. Output ends with `source: server`.
     """
-    resp = client.api_get(_ALL if all_sessions else _OWN, params={"limit": limit, "offset": offset})
+    bad = (
+        (not history and (source or thread or as_csv), "--source, --thread and --csv need --history"),
+        (as_csv and as_json, "--csv and --json do not combine"),
+        (as_csv and offset, "--csv always starts at the first row"),
+    )
+    for refused, message in bad:
+        if refused:
+            typer.echo(f"[err] sessions ratings: {message}", err=True)
+            raise typer.Exit(2)
+    filters = {k: v for k, v in (("source", source), ("thread_id", thread)) if v}
+    if as_csv:
+        _write_history_csv(_HISTORY if all_sessions else _OWN_HISTORY, filters)
+        return
+    resp = client.api_get(
+        (_HISTORY if all_sessions else _OWN_HISTORY) if history else _ALL if all_sessions else _OWN,
+        params={"limit": limit, "offset": offset, **filters},
+    )
     if resp.status_code != 200:
         _fail(resp, "sessions ratings")
     body = resp.json()
@@ -65,8 +141,9 @@ def ratings(
         typer.echo("No rated sessions.")
     for row in rows:
         owner = f" {row.get('user_id')}" if all_sessions else ""
+        prefix = f"{row.get('id')}  " if history else ""
         typer.echo(
-            f"{row.get('rated_at') or '-'}  {row.get('thread_id')}{owner}  {row.get('decision')}  "
+            f"{prefix}{row.get('rated_at') or '-'}  {row.get('source')}/{row.get('thread_id')}{owner}  {row.get('decision')}  "
             f"{row.get('provider') or '-'}  {_scores(row.get('categories') or {})}"
         )
     shown = body.get("offset", 0) + len(rows)

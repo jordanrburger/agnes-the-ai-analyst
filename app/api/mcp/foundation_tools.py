@@ -10225,25 +10225,41 @@ def register_foundation_tools(
         return r.json()
 
     @tool(read_only=True)
-    async def session_ratings(limit: int = 50, offset: int = 0) -> dict:
+    async def session_ratings(
+        limit: int = 50, offset: int = 0, history: bool = False, source: str = "", thread_id: str = ""
+    ) -> dict:
         """List how sensitive your own sessions were rated, newest first.
 
         Each row has ``thread_id``, ``source``, ``rated_at``, ``provider``,
         ``status``, ``decision`` (``normal``, ``restrict`` or ``erase``),
         ``categories`` (``{name: {score, decision}}``) and ``versions``;
         ``total`` counts all of them. Only the caller's own sessions, never
-        conversation text. Reads ``GET /api/me/sessions/ratings``; mirrors
-        ``agnes sessions ratings``. Listed only while the
+        conversation text. With ``history`` it lists the earlier ratings of
+        your own sessions instead (rows also carry ``id``; ``thread_id`` needs
+        ``source``); other people's ratings are never readable here. Reads
+        ``GET /api/me/sessions/ratings`` or, with ``history``,
+        ``GET /api/me/sessions/ratings/history``; mirrors
+        ``agnes sessions ratings [--history]``. Listed only while the
         ``session_sensitivity`` switch is on.
 
         Args:
             limit: Rows per page, 1 to 200.
             offset: Rows to skip.
+            history: Earlier ratings instead of the current ones.
+            source: With ``history``: only ``analyst`` or ``chat``.
+            thread_id: With ``history``: only this thread; needs ``source``.
         """
+        if not history and (source or thread_id):
+            raise ValueError("source and thread_id need history=True")
+        params = {
+            "limit": limit,
+            "offset": offset,
+            **{k: v for k, v in (("source", source), ("thread_id", thread_id)) if v},
+        }
         async with _self_call_client() as c:
             r = await c.get(
-                f"{base_url}/api/me/sessions/ratings",
-                params={"limit": limit, "offset": offset},
+                f"{base_url}/api/me/sessions/ratings{'/history' if history else ''}",
+                params=params,
                 headers=headers_fn(),
                 timeout=30,
             )

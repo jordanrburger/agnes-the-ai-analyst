@@ -293,6 +293,11 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "A super admin listed every session's sensitivity rating with its scores.",
     ),
+    "session_analysis.sensitivity_rating.history_view": AuditEvent(
+        "session_analysis.sensitivity_rating.history_view",
+        "read",
+        "A super admin listed the earlier sensitivity ratings of sessions.",
+    ),
     "session.restricted_by_owner": AuditEvent(
         "session.restricted_by_owner",
         "mutation",

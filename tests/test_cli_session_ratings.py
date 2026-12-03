@@ -47,3 +47,61 @@ def test_report_posts_the_reason_for_a_chat_and_prints_the_issue_number():
         result = runner.invoke(app, ["sessions", "report", "nope", "-m", "x"])
     assert result.exit_code == 1
     assert "agnes sessions ratings" in result.output
+
+
+def _history_row(row_id, thread_id):
+    return {
+        "id": row_id,
+        "rated_at": "2026-01-01T00:00:00+00:00",
+        "source": "analyst",
+        "thread_id": thread_id,
+        "user_id": "u1",
+        "provider": "builtin",
+        "status": "ok",
+        "decision": "normal",
+        "categories": {"mnpi": {"score": 0.1, "decision": "no"}},
+        "versions": {"questions": "v1"},
+    }
+
+
+def test_history_csv_pages_the_route_and_guards_formulas():
+    import csv
+    import io
+
+    pages = [
+        _response(
+            200, {"total": 3, "offset": 0, "limit": 200, "rows": [_history_row(3, "=cmd"), _history_row(2, "t2")]}
+        ),
+        _response(200, {"total": 3, "offset": 2, "limit": 200, "rows": [_history_row(1, "t1")]}),
+    ]
+    with patch("cli.client.api_get", side_effect=pages) as get:
+        result = runner.invoke(app, ["sessions", "ratings", "--history", "--all", "--csv"])
+    assert result.exit_code == 0, result.output
+    assert [call.kwargs["params"]["offset"] for call in get.call_args_list] == [0, 2]
+    assert get.call_args_list[0].args[0] == "/api/admin/session-analysis/sensitivity/history"
+    rows = list(csv.reader(io.StringIO(result.stdout)))
+    assert len(rows) == 4
+    assert rows[0][0] == "id"
+    assert rows[1][3] == "'=cmd"
+
+
+def test_history_flags_are_refused_in_bad_mixes():
+    for flags in (["--csv"], ["--source", "chat"], ["--history", "--csv", "--json"]):
+        with patch("cli.client.api_get") as get:
+            result = runner.invoke(app, ["sessions", "ratings", *flags])
+        assert result.exit_code == 2, flags
+        get.assert_not_called()
+
+
+def test_history_without_all_reads_the_own_route_and_with_all_the_admin_route():
+    page = _response(200, {"total": 1, "offset": 0, "limit": 50, "rows": [_history_row(1, "t1")]})
+    for flags, path in (
+        (["--history"], "/api/me/sessions/ratings/history"),
+        (["--history", "--all"], "/api/admin/session-analysis/sensitivity/history"),
+    ):
+        with patch("cli.client.api_get", return_value=page) as get:
+            result = runner.invoke(app, ["sessions", "ratings", *flags, "--source", "analyst", "--thread", "t1"])
+        assert result.exit_code == 0, result.output
+        assert get.call_args.args[0] == path
+        assert get.call_args.kwargs["params"]["thread_id"] == "t1"
+        assert result.output.startswith("1  ")

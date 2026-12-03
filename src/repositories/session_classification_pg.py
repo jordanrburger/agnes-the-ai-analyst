@@ -960,6 +960,42 @@ class SessionClassificationPgRepository:
             ).mappings()
             return int(total), [dict(row) for row in rows]
 
+    def history_page(
+        self, *, source: str | None, thread_id: str | None, limit: int, offset: int, user_id: str | None = None
+    ) -> tuple[int, list[dict[str, Any]]]:
+        conditions = []
+        if user_id is not None:
+            conditions.append(_TABLE.c.user_id == user_id)
+        if source is not None:
+            conditions.append(_HISTORY.c.source == source)
+        if thread_id is not None:
+            conditions.append(_HISTORY.c.thread_id == thread_id)
+        joined = _HISTORY.outerjoin(
+            _TABLE, sa.and_(_TABLE.c.source == _HISTORY.c.source, _TABLE.c.thread_id == _HISTORY.c.thread_id)
+        )
+        with self._engine.connect() as conn:
+            total = conn.execute(sa.select(sa.func.count()).select_from(joined).where(*conditions)).scalar_one()
+            rows = conn.execute(
+                sa.select(
+                    _HISTORY.c.id,
+                    _HISTORY.c.source,
+                    _HISTORY.c.thread_id,
+                    _TABLE.c.user_id,
+                    _HISTORY.c.rated_at,
+                    _HISTORY.c.provider,
+                    _HISTORY.c.status,
+                    _HISTORY.c.decision,
+                    _HISTORY.c.categories,
+                    _HISTORY.c.versions,
+                )
+                .select_from(joined)
+                .where(*conditions)
+                .order_by(_HISTORY.c.id.desc())
+                .limit(limit)
+                .offset(offset)
+            ).mappings()
+            return int(total), [dict(row) for row in rows]
+
     def restrict_chat(self, chat_id: str) -> bool:
         with self._engine.begin() as conn:
             where = (_TABLE.c.source == CHAT_SOURCE, _TABLE.c.thread_id == chat_id)

@@ -223,7 +223,7 @@ opens anything; it only delays ratings.
    quiet for `quiet_minutes`, and start a run with
    `agnes admin jobs enqueue session-sensitivity-rate`. `agnes admin jobs
    show <id>` reports how many sessions were rated and how many failed.
-4. `agnes sessions ratings --all` (super admin) shows the stored scores,
+4. `agnes sessions ratings --all` (super admin; `--history --all` for earlier ratings; `--history` alone shows your own) shows the stored scores,
    decision, provider and versions. A session that never got a successful
    answer is not listed; one that did keeps its last good scores with status
    `error` after a failed round. Failures are counted as `errors` in the run's

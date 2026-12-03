@@ -288,6 +288,39 @@ def test_save_rating_keeps_history_and_replaces_chunks(pg_engine_at_head):
     assert repo.get("analyst", "t1")["decision"] == "restrict"
 
 
+def test_history_page_lists_earlier_ratings_newest_first_with_the_owner(pg_engine_at_head):
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    _rate(repo, "t1", "normal")
+    _rate(repo, "t1", "restrict")
+    _rate(repo, "t1", "normal")
+    total, rows = repo.history_page(source=None, thread_id=None, limit=50, offset=0)
+    assert total == 2
+    assert [row["decision"] for row in rows] == ["restrict", "normal"]
+    assert rows[0]["id"] > rows[1]["id"]
+    assert {row["user_id"] for row in rows} == {"owner"}
+    assert repo.history_page(source="chat", thread_id="t1", limit=50, offset=0) == (0, [])
+
+
+def test_history_page_is_empty_for_a_session_rated_once_and_past_the_end(pg_engine_at_head):
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    _rate(repo, "once", "normal")
+    assert repo.history_page(source=None, thread_id=None, limit=50, offset=0) == (0, [])
+    _rate(repo, "twice", "normal")
+    _rate(repo, "twice", "restrict")
+    _rate(repo, "twice", "normal")
+    assert repo.history_page(source="analyst", thread_id="twice", limit=50, offset=2) == (2, [])
+
+
+def test_history_page_for_one_user_never_lists_another_users_ratings(pg_engine_at_head):
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    for thread, user in (("mine", "me"), ("theirs", "you")):
+        _rate(repo, thread, "normal", user_id=user)
+        _rate(repo, thread, "restrict", user_id=user)
+    total, rows = repo.history_page(source=None, thread_id=None, limit=50, offset=0, user_id="me")
+    assert (total, [row["thread_id"] for row in rows]) == (1, ["mine"])
+    assert repo.history_page(source=None, thread_id=None, limit=50, offset=0, user_id="nobody") == (0, [])
+
+
 def test_a_stale_save_is_refused_and_keeps_the_newer_rating(pg_engine_at_head):
     repo = SessionClassificationPgRepository(pg_engine_at_head)
     _rate(repo, "t2", "normal")
