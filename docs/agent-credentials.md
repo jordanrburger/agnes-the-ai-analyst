@@ -66,6 +66,22 @@ someone other than the owner drives the agent, the call also needs that
 person's own tool grant, and their own `allow_mutating` grant for a tool that
 changes data.
 
+The agent's credential is sent even when its owner holds a sign-in of their
+own for the source, including an OAuth sign-in when the source was switched to
+OAuth after the agent's credential was stored. When the upstream refuses it
+(HTTP 401 or 403, or a Slack authentication error inside a tool result), the
+call fails with a message that names the agent's own credential, not the
+owner's sign-in: reconnecting a sign-in cannot help while the agent's
+credential exists. The message gives the owner the command that removes it
+(`agnes agent credential remove <agent> --mcp-source <source id>`), after which
+the next call uses the source's usual credential: the owner's sign-in on a
+source where each person signs in, the shared credential otherwise. On a
+source that is not OAuth it also offers `agnes agent credential set` to
+replace it; on an OAuth source a new agent credential is refused, so removal
+is the only fix. Someone the agent is shared with sees neither the binding nor
+the commands, only that the credential the agent uses was rejected and that
+the agent's owner should check it.
+
 This applies wherever the agent's calls are forwarded: the REST passthrough
 (`POST /api/mcp/passthrough/tools/{tool_id}/call`, which the chat
 sandbox reaches through the secret broker) and the Streamable MCP transport

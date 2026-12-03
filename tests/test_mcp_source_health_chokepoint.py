@@ -131,6 +131,54 @@ def test_a_401_on_an_agent_credential_is_not_recorded(status, monkeypatch):
     assert _observed(status) == []
 
 
+@pytest.mark.parametrize("auth_method", ["oauth", "bearer"])
+def test_a_401_on_an_agent_credential_names_it_instead_of_the_owners_sign_in(status, monkeypatch, auth_method):
+    from dataclasses import replace
+    from datetime import datetime, timezone
+
+    from app.api.mcp_policy import (
+        agent_credential_refused,
+        connection_error_text,
+        tool_error_text,
+        upstream_failure_text,
+    )
+    from app.services.passthrough_call import UNAVAILABLE, _failure
+    from app.services.slack_mcp import SLACK_ENDPOINT
+
+    class Tokens:
+        def get(self, source_id, user_id):
+            return {"access_token": "owner-oauth", "refresh_token": "r", "updated_at": datetime.now(timezone.utc)}
+
+    monkeypatch.setattr("src.repositories.mcp_user_oauth_tokens_repo", lambda: Tokens())
+    monkeypatch.setattr("src.repositories.per_user_secrets_repo", lambda: type("S", (), {"get": lambda *a: "own"})())
+    monkeypatch.setattr("src.agent_credentials.agent_mcp_credential", lambda agent_id, source_id: TOKEN)
+    with stub_server() as base:
+        source = _source(f"{base}/status401", auth_method=auth_method, scope="per_user")
+        exc = _fails(source, caller_user_id="owner1", caller_agent_id="agent-1")
+    assert exc.mcp_diagnosis.agent_credential is True
+    assert _failure(exc)[0] == UNAVAILABLE
+    slack = {"id": "src_stub", "name": "Slack", "url": SLACK_ENDPOINT, "auth_method": auth_method, "scope": "per_user"}
+    slack_refusal = Exception()
+    slack_refusal.mcp_diagnosis = replace(exc.mcp_diagnosis, message="invalid_auth")
+    texts = [
+        connection_error_text(source, exc.mcp_diagnosis, (False, None), is_admin=False),
+        upstream_failure_text(slack_refusal, slack, is_admin=False),
+        tool_error_text(
+            slack,
+            "probe",
+            "invalid_auth",
+            is_admin=False,
+            agent_credential=asyncio.run(agent_credential_refused(slack, "agent-1", True)),
+        ),
+    ]
+    for text in texts:
+        assert "agnes agent credential remove <agent> --mcp-source src_stub" in text
+        assert ("agnes agent credential set" in text) is (auth_method != "oauth")
+        assert "/settings/connections" not in text
+    shared = connection_error_text(source, exc.mcp_diagnosis, (False, None), is_admin=False, owner_view=False)
+    assert "agnes agent credential" not in shared and "/settings/connections" not in shared
+
+
 def test_a_json_rpc_error_is_an_endpoint_error_whose_message_is_not_stored(status, monkeypatch):
     monkeypatch.setenv("STUB_MCP_TOKEN", TOKEN)
     with stub_server() as base:
