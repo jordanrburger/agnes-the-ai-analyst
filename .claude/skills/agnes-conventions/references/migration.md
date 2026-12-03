@@ -7,29 +7,24 @@ write, and `SCHEMA_VERSION` must not move.
 
 ## Alembic side (`migrations/versions/`) — the only ladder that advances
 
-1. Create `migrations/versions/00NN_<desc>.py`, `down_revision` chained to
-   the current head (no `_v<N>` suffix tied to a DuckDB version — there is
-   no longer a corresponding one):
+1. Run `python3 scripts/dev/new_migration.py <slug>`. It writes
+   `migrations/versions/YYMMDD_<slug>.py` (the id is 32 characters at most and
+   never changes) with `down_revision` set to every head of your tree, and the
+   empty marker `migrations/shipped/<revision_id>`. Fill in the two functions:
 
    ```python
-   revision = "00NN_<desc>"
-   down_revision = "<previous revision id>"
-
    def upgrade() -> None: ...   # op.create_table / op.add_column
    def downgrade() -> None: ...  # exact inverse
    ```
 
-2. Run `python3 scripts/dev/renumber_migration.py`. It creates the empty
-   marker file `migrations/shipped/<revision_id>` — the append-only directory
-   of every id that ever shipped (issue #2086) — and rewrites the one line of
-   `migrations/HEAD` to the new id, re-parenting your revision first if `main`
-   moved. `tests/test_alembic_revision_ratchet.py` (smoke set) fails until
-   both are there. When `migrations/HEAD` later conflicts with `main`, another
-   PR took your parent: merge `main` and run the same command — it renumbers
-   only your branch's own revisions, never one `main` already has, and
-   writes a boot repair in `migrations/renumbered/` for every old id a remote
-   branch carries, since its dev image may have applied it. See
-   `docs/migrations.md` → "Two pull requests on the same parent".
+2. The date in the id is only a name. Order comes from `down_revision` and
+   `depends_on`, so two PRs that each add a revision leave two heads and never
+   conflict in git. `tests/db_pg/test_alembic_head_order.py` upgrades the heads
+   in every order; when it fails after merging `main`, add
+   `depends_on = "<the sibling's id>"` to your revision (and reset any dev
+   database that already applied it). Never rename, renumber or re-parent a
+   revision: a dev image may already have applied it. See
+   `docs/migrations.md` → "Two pull requests that add a migration".
    All pending revisions run in one transaction (`docs/migrations.md` →
    "Running migrations"). For a table carrying a
    `DEFERRABLE INITIALLY DEFERRED` constraint, put every `ALTER TABLE` before
@@ -99,9 +94,8 @@ verifies. Review only ([`REVIEW.md` section 12](../../../../REVIEW.md#12-defect-
 ## Steps
 
 1. A new table/column needs no test of its own; the Alembic roundtrip and drift gates in step 5 cover it.
-2. Alembic: new revision (up + down), chained to head; then run
-   `python3 scripts/dev/renumber_migration.py`, which adds the empty marker
-   file `migrations/shipped/<revision_id>` and rewrites `migrations/HEAD`.
+2. Alembic: `python3 scripts/dev/new_migration.py <slug>`, then fill in up and
+   down. It adds the empty marker file `migrations/shipped/<revision_id>`.
 3. Update `src/db_pg.py` `Base.metadata`.
 4. Do NOT touch `src/db.py` / `SCHEMA_VERSION`.
 5. Green `test_db_schema_version_frozen.py` + `test_alembic_roundtrip.py`

@@ -445,7 +445,7 @@ def test_the_downgrade_refuses_while_link_rows_exist_and_runs_without_them(pg_en
     from alembic import command
 
     engine = pg_engine
-    command.upgrade(_cfg(str(engine.url)), "head")
+    command.upgrade(_cfg(str(engine.url)), "heads")
     with engine.begin() as conn:
         conn.execute(sa.text("INSERT INTO users (id, email) VALUES ('u1', 'a@example.com') ON CONFLICT DO NOTHING"))
         conn.execute(
@@ -489,7 +489,7 @@ def test_the_downgrade_refuses_while_link_rows_exist_and_runs_without_them(pg_en
         conn.execute(sa.text("DELETE FROM artifact_revision_link_scans"))
     command.downgrade(cfg, "0485_artifact_page_metadata")
     assert "artifact_revision_links" not in sa.inspect(engine).get_table_names()
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "heads")
 
 
 def test_a_historical_revision_that_failed_once_is_scanned_by_the_retry_and_a_missing_blob_ends_as_unreadable(

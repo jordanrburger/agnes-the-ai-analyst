@@ -116,6 +116,49 @@ def test_unparsable_prefix_keeps_ahead_wording_with_a_stranded_hint(monkeypatch)
     assert "ffffffffffff" in msg
 
 
+@pytest.mark.parametrize("head", ["0095_memory_detection_runs", "261202_embedding_fill"])
+def test_unknown_dated_id_is_ahead_never_stranded(monkeypatch, head):
+    from src import db_pg
+
+    _patch_revisions(monkeypatch, "261203_a_future_revision", head, True)
+
+    with pytest.raises(RuntimeError) as exc:
+        db_pg.assert_pg_at_head()
+
+    msg = str(exc.value)
+    assert "Postgres schema is AHEAD of the application" in msg
+    assert "STRANDED" not in msg
+    assert "#2086" not in msg
+
+
+def test_legacy_unknown_id_is_stranded_when_every_head_is_dated(monkeypatch):
+    from src import db_pg
+
+    _patch_revisions(monkeypatch, "0077_facts_ingest_runs", "261202_embedding_fill", True)
+
+    with pytest.raises(RuntimeError) as exc:
+        db_pg.assert_pg_at_head()
+
+    assert "STRANDED" in str(exc.value)
+
+
+def test_legacy_ceiling_counts_ancestors_of_a_dated_head(monkeypatch):
+    from src import db_pg
+
+    revisions = db_pg._PgRevisions(
+        frozenset({"0600_a_lost_sibling"}),
+        frozenset({"0095_memory_detection_runs", "261202_embedding_fill"}),
+        frozenset({"0600_a_lost_sibling"}),
+        False,
+    )
+    monkeypatch.setattr(db_pg, "_pg_revisions", lambda: revisions)
+
+    with pytest.raises(RuntimeError) as exc:
+        db_pg.assert_pg_at_head()
+
+    assert "STRANDED" in str(exc.value)
+
+
 def test_assert_never_mutates_schema_on_a_repairable_stranded_id(monkeypatch):
     """``assert_pg_at_head()`` is the check-only path — even when the
     stranded id has a registered repair, it must only name the repair, not
