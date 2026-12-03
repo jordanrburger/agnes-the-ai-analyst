@@ -3384,8 +3384,9 @@ def get_data_query(
     request: Request,
     compute: bool = Query(
         True,
-        description="False answers only from a result already stored for the caller: a viewer-mode query with none "
-        "answers `404 no_snapshot` instead of running.",
+        description="False answers only from a result already stored for the caller and never runs the query: a "
+        "viewer-mode query with none answers `404 no_snapshot`, except one that needs a connection the caller "
+        "has not made, which answers as a normal read does (200 with the connection error and no rows).",
     ),
     ctx: Any = Depends(_require_agent_read),
 ) -> dict:
@@ -3403,7 +3404,8 @@ def get_data_query(
     — it runs the artifact's queries as the caller, subject to the same
     refresh cooldown and daily refresh cap a manual refresh is (``409`` once
     the daily cap is exhausted); ``compute=false`` reads only a stored result,
-    runs nothing and requests no security review. ``artifact.data_mode == "none"`` is ``409
+    runs nothing and requests no security review (a query needing a
+    connection the caller lacks still answers with that error, as by default). ``artifact.data_mode == "none"`` is ``409
     data_disabled``; an unknown query ``name`` is ``404 no_such_query``; a
     known query with genuinely no result (after the compute-on-read above has
     had its chance) is ``404 no_snapshot``. The result's ``error`` field
