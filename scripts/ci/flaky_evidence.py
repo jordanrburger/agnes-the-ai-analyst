@@ -34,7 +34,7 @@ ATTEMPT_PASS = "failed_attempt_then_rerun_passed"
 READ_JOBS = frozenset(
     {"test-shard", "test-pg", "guards", "Web unit tests", "docker-build", "cq-plus-shard", "cq-plus-pg"}
 )
-RERUN_MESSAGE = re.compile(r"^(\S+) failed once and passed on its rerun")
+RERUN_MESSAGE = re.compile(r"^(.+?) failed once and passed on its rerun")
 NODE_ID = re.compile(r"^[A-Za-z0-9_=-]+$")
 VITEST_PREFIX = "vitest:"
 WEB_ROOT = "web/"
@@ -221,6 +221,14 @@ def in_window(run: Run, since: datetime, until: datetime) -> bool:
     return since <= parse_time(run.created_at) < until
 
 
+def unread_run_tests(github: GitHub, run: Run, cfg: mq_triage.Config) -> list[str] | None:
+    try:
+        return failed_attempt_tests(github, run, cfg)
+    except RuntimeError as error:
+        print(f"::warning::run {run.id}: its attempts could not be read, the next run tries again ({error})")
+        return None
+
+
 def failed_attempt_tests(github: GitHub, run: Run, cfg: mq_triage.Config) -> list[str]:
     tests: list[str] = []
     for attempt in range(1, run.attempt):
@@ -269,8 +277,9 @@ def collect(
         if run.event == PULL_REQUEST and run.conclusion == "success" and run.attempt > 1 and not store.read(run)
     ]
     with ThreadPoolExecutor(max(workers, 1)) as pool:
-        for run, tests in zip(rerun, pool.map(lambda run: failed_attempt_tests(github, run, cfg), rerun), strict=True):
-            store.record(run, tests, ATTEMPT_PASS)
+        for run, tests in zip(rerun, pool.map(lambda run: unread_run_tests(github, run, cfg), rerun), strict=True):
+            if tests is not None:
+                store.record(run, tests, ATTEMPT_PASS)
     print(
         f"read {len(queue)} new merge_group run(s) and {len(rerun)} new pull_request run(s) re-run to success, "
         f"{len(listed)} run(s) in the window"

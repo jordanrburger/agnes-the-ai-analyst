@@ -133,6 +133,7 @@ def test_a_test_that_failed_and_passed_on_one_commit_in_two_runs_is_flagged_and_
     proven = quarantine_update.proven_flaky(flagged, [listed], quarantine_update.test_exists(REPO), today)
     assert [item.test for item in proven] == [vitest_id]
     assert proven[0].expires == "2026-12-04" and len(proven[0].runs) == 2
+    assert not quarantine_update.test_exists(REPO)(vitest_id + " > a name no longer in the file")
 
     data = {"default_owner": "someone", "entries": [{"test": pytest_id}]}
     merged = quarantine_update.add_entries(data, [{"test": pytest_id}, {"test": vitest_id}])

@@ -172,7 +172,11 @@ def test_exists(root: Path) -> Callable[[str], bool]:
 
     def check(test: str) -> bool:
         if VITEST_ID.match(test):
-            return (root / quarantine.source_file(test)).is_file()
+            path = root / quarantine.source_file(test)
+            if not path.is_file():
+                return False
+            source = path.read_text(encoding="utf-8")
+            return all(name in source for name in test.split(quarantine.VITEST_SEPARATOR)[1:])
         return bool(PYTEST_ID.match(test)) and pytest_exists(test)
 
     return check
