@@ -1,25 +1,57 @@
-from scripts.ci.pr_evidence import report, template_placeholder
+import pytest
 
-INERT = ["web/**/*.test.ts"]
-TEMPLATE = f"## Change\n\nx\n\n## Evidence\n\n{template_placeholder()}\n"
-FILLED = "## Evidence\n\n![desktop](https://example.com/a.png)\n\n## Other\n"
+from scripts.ci.pr_evidence import (
+    MISSING,
+    NO_RESULT,
+    NO_REVISION,
+    NOT_NEEDED,
+    PRESENT,
+    STALE,
+    evaluate,
+    load_rules,
+    surfaces,
+    template_placeholders,
+)
+
+RULES = load_rules()
+HEAD = "c" * 40
+OLDER = "b" * 40
+COMMITS = [HEAD, OLDER]
+TEMPLATE = (
+    "## Change\n\nx\n\n## Validation\n\n"
+    "For a behavior change, give the candidate revision, environment, requested scenario and observed result. "
+    "Use a local run when it reproduces the relevant conditions, or a test deployment when the behavior depends on "
+    "that environment. List other checks run and their results.\n"
+)
+CHANGELOG = {"changelog.d/x.md": "### Added\n- **Run it from the `agnes ask` command or the MCP tool.**\n"}
 
 
-def test_ui_pr_with_empty_evidence_is_missing():
-    assert report(["web/src/a.tsx"], TEMPLATE, INERT, template_placeholder())[0] == "missing"
-    assert report(["app/web/x.html"], "no section at all", INERT)[0] == "missing"
+def found_for(paths):
+    return surfaces(paths, CHANGELOG.get, RULES)
 
 
-def test_ui_pr_with_filled_evidence_is_present():
-    assert report(["web/src/a.tsx"], FILLED, INERT)[0] == "present"
+def test_surfaces_come_from_paths_and_from_the_changelog_text():
+    found = found_for(["web/src/a.tsx", "app/api/mcp_http.py", "clients/ios/App/x.swift", "changelog.d/x.md"])
+    assert list(found.by_path) == ["web", "MCP", "iOS app"]
+    assert set(found.named) == {"CLI", "MCP"}
+    assert found_for(["docs/a.md", "tests/test_a.py", "scripts/x.py", "changelog.d/x.md"]).needed is False
 
 
-def test_non_ui_or_inert_only_pr_needs_nothing():
-    assert report(["src/a.py", "web/src/a.test.ts"], TEMPLATE, INERT)[0] == "not-ui"
+@pytest.mark.parametrize(
+    ("body", "since", "status"),
+    [
+        (TEMPLATE, [], MISSING),
+        ("## Validation\n\nOpened the page, it showed the list.\n", [], NO_REVISION),
+        (f"## Validation\n\nOn {OLDER[:10]} the page showed the list.\n", ["web/src/a.tsx"], STALE),
+        (f"## Validation\n\nOn {OLDER[:10]} the page showed the list.\n", ["docs/a.md"], PRESENT),
+        (f"## Validation\n\nRan the page on {HEAD[:7]}.\n", [], NO_RESULT),
+        (f"## How it was checked\n\n`agnes ask` on {HEAD[:12]} printed the answer.\n", [], PRESENT),
+    ],
+)
+def test_description_is_judged_against_the_last_commit(body, since, status):
+    found = found_for(["web/src/a.tsx"])
+    assert evaluate(body, found, COMMITS, lambda _rev: since, RULES, template_placeholders())[0] == status
 
 
-def test_footer_and_not_a_ui_change_do_not_count_on_a_ui_pr():
-    footer = "## Evidence\n\nNot a UI change\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n"
-    assert report(["web/src/a.tsx"], footer, INERT)[0] == "missing"
-    only_footer = "## Evidence\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n"
-    assert report(["web/src/a.tsx"], only_footer, INERT)[0] == "missing"
+def test_no_behaviour_change_needs_no_evidence():
+    assert evaluate("", found_for(["docs/a.md"]), COMMITS, lambda _rev: [], RULES)[0] == NOT_NEEDED

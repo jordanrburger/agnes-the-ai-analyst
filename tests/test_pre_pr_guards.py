@@ -12,6 +12,7 @@ from scripts.dev.pre_pr_guards import (
     Check,
     Result,
     checkout,
+    create_body,
     decide,
     docs_only,
     failed_ids,
@@ -182,3 +183,18 @@ def test_only_failures_absent_from_the_base_block():
 def test_failed_ids_reads_the_pytest_short_summary():
     output = "FAILED tests/a.py::test_one[x y] - assert 1 == 2\nERROR tests/b.py::test_two\n3 failed"
     assert failed_ids(output) == ["tests/a.py::test_one[x y]", "tests/b.py::test_two"]
+
+
+@pytest.mark.parametrize(
+    ("command", "body"),
+    [
+        ("gh pr create --title x --body 'On abc1234 it showed y'", "On abc1234 it showed y"),
+        ("gh pr create --body \"$(cat <<'EOF'\n## Validation\n\nran it\nEOF\n)\"", "## Validation\n\nran it"),
+        ('gh pr create --body "$BODY"', None),
+        ("gh pr create --fill", None),
+        ("gh pr create --body-file body.md", "from a file"),
+    ],
+)
+def test_the_description_is_read_from_the_create_command(tmp_path, command, body):
+    (tmp_path / "body.md").write_text("from a file")
+    assert create_body(match(command).args, tmp_path)[0] == body
