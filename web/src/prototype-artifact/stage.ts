@@ -59,6 +59,15 @@ const scrollStage = (...args: [ScrollToOptions?] | [number, number]) => {
   else stage.scrollTo(args[0] ?? {})
 }
 
+const topInStage = (element: Element) => {
+  const stage = stageElement()
+  const box = element.getBoundingClientRect()
+  if (!stage || !stage.contains(element)) return box.top + window.scrollY
+  const frame = stage.getBoundingClientRect()
+  const scale = stage.offsetHeight ? frame.height / stage.offsetHeight : 1
+  return (box.top - frame.top) / (scale || 1) + stage.scrollTop
+}
+
 const showLanguage = (language: string) => {
   for (const node of document.querySelectorAll<HTMLElement>('[data-lang]'))
     node.hidden = node.dataset.lang !== language
@@ -76,6 +85,7 @@ export const createStage = (): Stage => {
 
   window.agnesPrototypeBody = () => stageElement() ?? document.body
   window.agnesPrototypeScrollTo = scrollStage
+  window.agnesPrototypeTop = topInStage
 
   const fit = () => {
     const stage = stageElement()
@@ -110,6 +120,7 @@ export const createStage = (): Stage => {
     expanded = next
     document.documentElement.classList.toggle(EXPANDED_CLASS, expanded)
     fit()
+    window.dispatchEvent(new Event('resize'))
     announce()
     if (!expanded) {
       const button = document.querySelector<HTMLElement>('[data-prototype-expand]')

@@ -9,6 +9,7 @@ declare global {
     agnesPrototypeLeave?: (href: string | URL) => void
     agnesPrototypeReload?: () => void
     agnesPrototypeBody?: () => HTMLElement
+    agnesPrototypeTop?: (element: Element) => number
     agnesPrototypeScrollTo?: (...args: [ScrollToOptions?] | [number, number]) => void
     agnesPrototypeSuccess?: (text: string, show: () => () => void, undo: boolean) => () => void
   }

@@ -5,6 +5,7 @@ const RELOAD = /(?:window\.)?location\.reload\(/g
 const HREF_ASSIGNMENT = /(?:window\.)?location\.href\s*=(?!=)\s*([^\n;]+)/g
 const BODY = /(?<![.\w$])(?:window\.)?document\.body\b(?!\s*=[^=])/g
 const SCROLL = /(?<![.\w$])window\.scroll(?:To)?\(/g
+const PAGE_TOP = /([\w$]+(?:\.[\w$]+)*)\.getBoundingClientRect\(\)\.top\s*\+\s*window\.scrollY/g
 const TOAST_SHOW = /\bfunction show\(/
 const TOAST_MODULE = '/web/src/patterns/toast.tsx'
 const HELD_SHOW = `
@@ -25,6 +26,7 @@ export const rewriteStage = (code: string) =>
   code
     .replace(BODY, 'window.agnesPrototypeBody()')
     .replace(SCROLL, 'window.agnesPrototypeScrollTo(')
+    .replace(PAGE_TOP, 'window.agnesPrototypeTop($1)')
 
 const holdSuccessToasts = (code: string) =>
   TOAST_SHOW.test(code) ? code.replace(TOAST_SHOW, 'function shownNow(') + HELD_SHOW : code
