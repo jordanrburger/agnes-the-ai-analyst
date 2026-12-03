@@ -2805,6 +2805,7 @@ def run_catalog_query(
     """
     _assert_sql_within_length_cap(sql)
     _t0 = time.monotonic()
+    sql, _rewritten_paths = _rewrite_registered_bq_paths(user, sql, conn)
     if isinstance(user, ChannelPrincipal) and find_internal_refs(sql):
         refusal = HTTPException(status_code=403, detail="channel_internal_tables_not_available")
         _audit_query_http_error(user, sql, refusal, _t0, action=None, dry_run=dry_run)
@@ -3355,6 +3356,8 @@ def run_catalog_query(
         }
         if _passthrough is not None:
             _audit_params["credential"] = "delegated"
+        if _rewritten_paths:
+            _audit_params["rewritten_paths"] = len(_rewritten_paths)
         if _bq_job_info:
             _audit_params["bq_job_id"] = _bq_job_info.get("bq_job_id")
             _audit_params["bytes_billed"] = _bq_job_info.get("bytes_billed")
@@ -3386,7 +3389,8 @@ def run_catalog_query(
                     {
                         "sql_preview": (request.sql or "")[:200],
                         "error": refusal.reason,
-                        "credential": "delegated",
+                        **refusal.audit_fields(bound=_passthrough is not None),
+                        **({"rewritten_paths": len(_rewritten_paths)} if _rewritten_paths else {}),
                         "duration_ms": int((time.monotonic() - _t0) * 1000),
                     },
                     user,
@@ -3874,6 +3878,12 @@ def _assert_service_catalog_names(user, sql: str, sys_conn=None) -> None:
     from src.source_access.catalog_names import assert_catalog_names_only
 
     assert_catalog_names_only(user, sql, admin=_bq_path_admin(user, sys_conn))
+
+
+def _rewrite_registered_bq_paths(user, sql: str, sys_conn=None) -> tuple[str, dict[str, str]]:
+    from src.source_access.catalog_names import rewrite_registered_paths
+
+    return rewrite_registered_paths(user, sql, is_admin=lambda: _bq_path_admin(user, sys_conn))
 
 
 def _bq_guardrail_inputs(
@@ -6460,6 +6470,7 @@ def _passthrough_bq_or_none(
             "passthrough_path_unsupported",
             hint=SHARED_IDENTITY_HINT,
             user_id=acting_user_id(user),
+            variant="shared_identity",
         )
 
     inner_sql: str | None = None
@@ -6610,7 +6621,9 @@ def _run_passthrough_select(
         )
         return table, job_info
     if passthrough.inner_sql is None:
-        raise SourceAccessRefusal("passthrough_path_unsupported", user_id=getattr(passthrough.bq, "user_id", None))
+        raise SourceAccessRefusal(
+            "passthrough_path_unsupported", user_id=getattr(passthrough.bq, "user_id", None), variant="not_pushed_down"
+        )
     bq_sql = passthrough.inner_sql
     if outer_limit is not None:
         bq_sql = f"SELECT * FROM ({terminate_subquery_body(bq_sql)}) AS _bqq_outer LIMIT {int(outer_limit)}"
@@ -7002,6 +7015,7 @@ def run_remote_select_to_arrow(
         QuotaExceededError — daily-budget / concurrent-slot exhaustion.
     """
     _assert_sql_within_length_cap(sql)
+    sql, _ = _rewrite_registered_bq_paths(user, sql, conn)
     allowed = _allowed_tables_for_gates(user, conn)
     analytics = get_analytics_db_readonly()
     try:

@@ -14315,6 +14315,10 @@ followed by a dot), a multi-part table name or a project number is refused
 `403 passthrough_path_unsupported` (`found`) before anything runs, while a
 plain quoted identifier such as a column `` r.`orders` `` is allowed; the same
 applies to the `where` of `POST /api/v2/scan` and `/api/v2/scan/estimate`.
+A statement whose every path is the location of exactly one registered table
+the caller may read is not refused: each path is replaced with the catalog
+name and the statement runs. Every `passthrough_path_unsupported` detail carries
+`variant`, a code for the rule that fired.
 BigQuery pipe syntax (`|>`) is refused on that path for everyone, admins and
 `/api/query/hybrid` included (`403 passthrough_path_unsupported`). A
 materialized table built from tables that now read as passthrough, or with no
