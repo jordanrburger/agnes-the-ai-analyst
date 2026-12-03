@@ -656,6 +656,35 @@ describe('chat stream: connect and send', () => {
     expect(t.deps.onUndelivered).toHaveBeenCalledWith([{ clientMsgId: 'm1', text: 'hello' }], false)
   })
 
+  it('withdraws a held message on Stop without asking the server to cancel', async () => {
+    const t = await connected()
+    vi.mocked(t.deps.mintTicket).mockRejectedValue(new ApiError('Internal Server Error', 500))
+    t.drop(CLOSE.normal)
+    const sent = t.stream.send('m1', 'never mind')
+    await vi.advanceTimersByTimeAsync(10_000)
+    t.stream.stop()
+    expect(await sent).toBe(false)
+    expect(t.deps.onUndelivered).toHaveBeenCalledWith(
+      [{ clientMsgId: 'm1', text: 'never mind' }],
+      false,
+    )
+    expect(t.deps.cancelTurns).not.toHaveBeenCalled()
+    expect(t.stream.isQueued('m1')).toBe(false)
+  })
+
+  it('does not count a long sleep against the outbox deadline', async () => {
+    const t = await connected()
+    vi.mocked(t.deps.mintTicket).mockRejectedValue(new ApiError('Internal Server Error', 500))
+    t.drop(CLOSE.normal)
+    void t.stream.send('m1', 'before sleep')
+    await vi.advanceTimersByTimeAsync(10_000)
+    vi.setSystemTime(Date.now() + 10 * 60_000)
+    t.stream.wake()
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(t.stream.isQueued('m1')).toBe(true)
+    expect(t.deps.onUndelivered).not.toHaveBeenCalled()
+  })
+
   it('does not count time offline against the outbox deadline', async () => {
     let online = false
     const t = await connected({ isOnline: () => online })

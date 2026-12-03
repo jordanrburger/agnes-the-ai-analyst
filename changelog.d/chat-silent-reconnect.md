@@ -5,6 +5,6 @@
   The conversation keeps reconnecting quietly in the background and right away
   when you come back to the tab or your network returns. A message you send
   while the connection is down waits and goes out by itself once it is back,
-  and the message box stays usable meanwhile; only when the agent cannot be
-  reached for two minutes while you are online is it marked as not sent, with Retry. Only a conversation that is really
+  and the message box stays usable meanwhile; only when the server answers but
+  the agent cannot be started for two minutes is it marked as not sent, with Retry. Only a conversation that is really
   gone or no longer yours says so.

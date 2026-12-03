@@ -373,8 +373,9 @@ retried automatically. After a few quick tries the page keeps trying quietly in
 the background, and right away when you come back to the tab or your network
 returns, so you never need to reload. A message you send while the connection
 is down shows as Sending and goes out by itself once the connection is back, however
-long the outage lasts; you can keep typing meanwhile. Only if the agent cannot be
-reached for two minutes while you are online is it marked as not sent with Retry. A question the server has
+long the outage, a server restart or your computer's sleep lasts; you can keep
+typing meanwhile, and Stop takes the message back. Only if the server answers but
+the agent cannot be started for two minutes is it marked as not sent with Retry. A question the server has
 already accepted is not sent again during reconnect. A connection problem after
 an answer finishes does not mark that completed answer as failed; its saved
 content and answer actions remain available. Only a conversation that was

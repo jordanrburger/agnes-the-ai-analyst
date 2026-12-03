@@ -230,6 +230,7 @@ export const createChatStream = (deps: StreamDeps) => {
   let idleTimer: ReturnType<typeof setTimeout> | null = null
   let idleRound = 0
   let dormant = false
+  let outage = false
   const waiting = new Set<string>()
   const nudges = new Set<() => void>()
   let reopening: Promise<boolean> | null = null
@@ -456,6 +457,7 @@ export const createChatStream = (deps: StreamDeps) => {
   }
 
   const scheduleRestartReconnect = (id: string) => {
+    outage = true
     const now = Date.now()
     restart = restart ?? { startedAt: now, attempt: 0 }
     const delay = restartReconnectDelay(restart.startedAt, now, restart.attempt)
@@ -500,7 +502,10 @@ export const createChatStream = (deps: StreamDeps) => {
   const scheduleQuiesce = (id: string, reason: string) => {
     const now = Date.now()
     quiesce = quiesce ?? { startedAt: now, attempt: 0 }
-    if (reason === 'server_upgrading') quiesce.upgrade = true
+    if (reason === 'server_upgrading') {
+      quiesce.upgrade = true
+      outage = true
+    }
     const delay = quiesceDelay(quiesce.startedAt, now, quiesce.attempt)
     if (delay === null) {
       if (
@@ -899,6 +904,7 @@ export const createChatStream = (deps: StreamDeps) => {
   }
 
   const connect = (id: string, ticket: Ticket) => {
+    outage = false
     teardown()
     if (!preparation) {
       if (ticket.turnStatus) noteTurnStatus(id, ticket.turnStatus)
@@ -1112,7 +1118,7 @@ export const createChatStream = (deps: StreamDeps) => {
         pauseForConnection(OUTBOX_RETRY_MS),
       ])
       const now = Date.now()
-      if (deps.isOnline?.() !== false) spent += now - last
+      if (deps.isOnline?.() !== false && !outage) spent += Math.min(now - last, OUTBOX_RETRY_MS * 2)
       last = now
       if (outcome) {
         attempt = null
@@ -1280,10 +1286,25 @@ export const createChatStream = (deps: StreamDeps) => {
     })
   }
 
+  const withdrawWaiting = () => {
+    const withdrawn = [...waiting].flatMap((clientMsgId) => {
+      const text = pending.get(clientMsgId)
+      pending.delete(clientMsgId)
+      return text === undefined ? [] : [{ clientMsgId, text }]
+    })
+    nudgeWaiting()
+    if (withdrawn.length > 0) deps.onUndelivered(withdrawn, false)
+    return withdrawn.length > 0
+  }
+
   const stop = () => {
     const id = chatId
     if (!id || preparation) return
     clearStop()
+    if (withdrawWaiting() && admittedTurns.size === 0 && earlyPending.size === 0) {
+      deps.onTurn(false)
+      return
+    }
     const current = live
     if (admittedTurns.size > 0 || (current?.admissionReady && pending.size > 0)) {
       for (const submit of pending.keys()) stopPendingSubmits.add(submit)
