@@ -1023,6 +1023,10 @@ prune_images() {
   if [ -L "$POOL_DIR/images" ]; then
     return 1
   fi
+  if [ "$(image_wanted)" = pinned ]; then
+    log "computers.image is pinned, so the images left on the Computers disk stay"
+    return 0
+  fi
   exec 8>"$IMAGE_LOCK" || return 1
   if ! flock -n 8; then
     log "an image is being built; the images left on the Computers disk stay"
