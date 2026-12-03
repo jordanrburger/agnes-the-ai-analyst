@@ -137,7 +137,7 @@ struct HomeView: View {
 
   private var unobscured: Bool {
     app.sceneActive && app.tab == .home && !app.needsYouOpen && sheet == nil && briefing == nil && !composing
-      && !confirmingSignOut && !app.push.explainerVisible && !app.addingServer && app.blockedTap == nil
+      && !confirmingSignOut && !app.push.explainerVisible && !app.addingServer
   }
 
   private func syncUnobscured() {

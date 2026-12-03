@@ -227,7 +227,7 @@ struct ConversationScreen: View {
         }
       },
       onVisibilityChange: { session, visible in setVisible(session, visible) },
-      drafts: drafts)
+      drafts: drafts, agentName: route.name, approvalGate: app.approvalGate(for: api, sessionID: sessionID))
     if let first = app.takeFirstMessage(for: sessionID) { model?.sendWhenReady(first) }
   }
 

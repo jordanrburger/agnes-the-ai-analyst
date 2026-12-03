@@ -115,6 +115,7 @@ App/
       PushRegistrar.swift           permission flow, per-server token registration with bounded retries, binding-based routing
       PushModels.swift              binding, payload checks, environment, tap routing, retract matching, sign-out sequence
       PushActions.swift             notification categories and actions, the device owner check, reminder timing and content
+      ApprovalDecide.swift          Approve/Deny from an AGNES_APPROVAL notification: binding lookup, one bounded REST answer, local notice
       NotificationReconciler.swift  removes delivered card notifications on a retract push and on every foreground
       PushBindingKeychain.swift     one registration binding per server origin
       SystemPushCenter.swift        UserNotifications and UIApplication behind the PushSystem and NotificationTray seams
@@ -349,8 +350,13 @@ again, or opens the iPhone's Settings once iOS has been told no.
 While signed in and allowed, every launch and foreground calls
 `registerForRemoteNotifications`; each device token (lowercase hex) is sent with
 `PUT /api/v1/me/push-devices {device_token, environment, capabilities, alert_level}`
-(`capabilities` is `["structured_v1"]`; a server that refuses the two new fields
-with `400` or `422` gets the plain body at once). `alert_level` is
+(`capabilities` is `["structured_v1", "approval_actions_v1"]`; a server that refuses the two new fields
+with `400` or `422` gets the plain body at once). `approval_actions_v1` tells the
+server this build can answer an approval from the notification, so only such a
+phone gets `AGNES_APPROVAL` with `"actions": "decide"`. The registration is sent
+again on the first foreground after every launch (the last-registered token and
+time are kept in memory only), so an updated build declares the new capability
+without a sign-in. `alert_level` is
 **Notifications** in the account menu, `everything` or `needs_you`, kept per
 server and forgotten on sign-out and when another person signs in; the row shows only when the server's answer
 carries `alert_level`, a change registers again, and one that did not get
@@ -490,18 +496,33 @@ opened, the payload's `delivery_id` is reported once with `POST /api/v1/me/push-
 and an update is marked read with `POST /api/notifications/{id}/read`, both best
 effort. A tap closes any sheet first.
 
-The app registers two categories. `AGNES_UPDATE` has no actions.
+The app registers three categories. `AGNES_UPDATE` has no actions.
 `AGNES_NEEDS_YOU` has **Review** (foreground, the same as a tap) and **Remind me
-in 5 min** (no foreground); neither decides anything, deciding a card always
-happens in the conversation. A tap or Review on a needs-you notification (by
-category, or an approval or question of an older server) first runs
-`deviceOwnerAuthentication` with a 60-second reuse of a biometric device unlock,
-before the account is switched or the row fetched. A refusal opens nothing and
-shows **Try again**; a phone without a passcode skips the check. The check waits
-until the app is active. A tap that arrives before the app has restored its
-accounts, or while it is not active, is kept with its action, binding, generation
-and sign-in, and is dropped when that account signs out or its sign-in is
-replaced; the account is checked again after the check and after the lookup.
+in 5 min** (no foreground); neither decides anything. `AGNES_APPROVAL`, sent only
+with `"actions": "decide"` to a phone that declared `approval_actions_v1`, has
+**Approve** and **Deny** (background, `.authenticationRequired`, Deny destructive)
+and **Review**. Approve and Deny never go through the tap path:
+`ApprovalActionHandler` resolves the payload's registration id and generation to
+its server and credential, sends one
+`POST /api/v1/sessions/{sid}/approvals/{rid}` with `Idempotency-Key: <rid>:<decision>`
+bounded to 20 seconds and authorized with that account's own sign-in token,
+removes the notification, posts one notice without actions and calls the
+completion handler once; the whole handler, notice included, is cut off after 25
+seconds. `delivered` posts a quiet **Sent to <agent>**, `409 idempotency_key_reused`
+a quiet **Already decided on this phone**; a locked Keychain, an unknown binding, a
+401 (which signs out only that account), a network failure or a timeout posts
+**Open Agnes to check** without a retry; `already_answered` and `unknown_request`
+post their own notice. The phone's clock never decides that a card expired: the
+server's answer does. Opening a notification asks for no device check. In the
+app, an approval card is one tap when its `approval_request` frame carries
+`decidable: true` or a decide push for the same server, account, session and
+request arrived in this process (kept in memory until the card resolves); any
+other approval runs `deviceOwnerAuthentication` and sends only on `.allowed`
+while the card is still pending. A tap waits until the app is
+active. A tap that arrives before the app has restored its accounts, or while it
+is not active, is kept with its action, binding, generation and sign-in, and is
+dropped when that account signs out or its sign-in is replaced; the account is
+checked again after the lookup.
 
 **Remind me in 5 min** copies the alert into a local notification for the same
 binding and generation: after 5 minutes, or halfway to the payload's `deadline`
@@ -708,8 +729,9 @@ the login changed is discarded, retries are bounded and honor `Retry-After`, sig
 before any network call and still revokes when the delete fails, authorization is requested only when
 not determined, and a tap resolves to a topic. `NotificationReconcilerTests` covers a retract removing only
 its own card, foreground reconciliation keeping answers and busy conversations, and where a Needs you row
-opens. `PushActionsTests` covers Review and Remind: a cancelled check, no passcode, an account replaced or
-signed out during the check, a tap kept across restore, reminder timing and every way a reminder is cancelled,
+opens. `PushActionsTests` covers Review, Remind and Approve/Deny: no device check on opening, an old registration
+or locked phone sending nothing, a 401 without retry, a lost answer never shown as approved, a passed deadline,
+the completion called once, a tap kept across restore, reminder timing and every way a reminder is cancelled,
 old payloads, an unknown row and the per-server setting. `BadgeStoreTests` covers the badge store: an older count is ignored, a
 tombstoned binding stays ignored, the icon sums active bindings only, an
 unknown, tombstoned or incomplete push shows the store total instead of its own

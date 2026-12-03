@@ -147,11 +147,25 @@ Press and hold a notification about something that needs you for two choices:
   out. This is best effort: a phone that is offline can still show it, and iOS can
   show it a little late.
 
-Before the app opens something that needs you from a notification, it checks that
-it is you with Face ID, Touch ID or the phone's passcode; right after you unlocked
-the phone with Face ID or Touch ID it does not ask again. If the check is
-cancelled, nothing opens and you can choose **Try again**. A phone without a
-passcode opens it directly, and other notifications open without the check.
+An approval that the server marks as safe to answer from the notification also
+has **Approve** and **Deny** when you press and hold it, beside **Review**. The
+phone has to be unlocked first. The answer goes to the server the notification
+came from, and once the server took it a quiet **Sent to** notice names the
+agent. That means the agent received your answer, not that the action is already
+done. If the answer
+cannot be sent (no connection, your sign-in ended, or the server did not answer
+within about 20 seconds) the phone shows **Open {{ brand }} to check** instead and
+does not try again. **Already answered — open to check** means someone answered
+first, on the web or another device, and your answer was not used. **No longer
+waiting** means the request ended before your answer arrived. An approval that
+can send, share or delete something, or that the server could not classify,
+has only **Review**.
+
+Opening a notification does not ask for Face ID. Approving, in the app, a request
+that can send, share or delete something, or that the server did not classify,
+asks for Face ID, Touch ID or the phone's passcode first; nothing is sent if the
+check is cancelled. On a phone
+without a passcode such a request can only be approved on the web.
 
 Under **Notifications** in the account menu choose, for each server, **Everything**
 or **Only what needs me**. The choice appears once the server supports it and
@@ -268,7 +282,8 @@ list down to refresh it.
 - **Stopping.** While the agent is answering, the send button becomes a stop
   button.
 - **Approvals and questions.** When the agent asks for your OK or asks a
-  question, a card appears in the conversation. Your answer is sent once; the
+  question, a card appears in the conversation. An approval card shows the
+  agent, the tool, what will happen and why. Your answer is sent once; the
   card shows that it is on its way until the agent confirms it.
 - **Older messages.** Scroll to the top to load earlier messages.
 - **Latest.** While an answer is being written the conversation follows it.

@@ -60,16 +60,6 @@ struct MainTabView: View {
       }
     }
     .animation(.easeOut(duration: 0.2), value: app.notice)
-    .alert(
-      PhoneText.deviceCheckTitle,
-      isPresented: Binding(get: { app.blockedTap != nil }, set: { if !$0 { app.dismissBlockedTap() } }),
-      presenting: app.blockedTap
-    ) { tap in
-      Button(PhoneText.tryAgain) { Task { await app.retryBlockedTap(tap) } }
-      Button(PhoneText.cancel, role: .cancel) {}
-    } message: { _ in
-      Text(PhoneText.deviceCheckRefused)
-    }
     .sheet(isPresented: .constant(app.push.explainerVisible)) {
       PushExplainerView()
         .interactiveDismissDisabled()

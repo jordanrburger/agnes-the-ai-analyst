@@ -633,4 +633,81 @@ final class ConversationModelTests: XCTestCase {
     XCTAssertNil(model.readOnly)
     model.suspend()
   }
+
+  func testACriticalApproveWithoutConfirmationSendsNothing() async {
+    for (outcome, notice) in [
+      (DeviceCheck.refused, PhoneText.approveNotConfirmed), (DeviceCheck.noPasscode, PhoneText.approveNeedsPasscode),
+    ] {
+      var asked = 0
+      let model = ConversationModel(
+        sessionID: "s1", readTarget: .main(agentSlug: "analyst"), api: FakeServer(), onUnauthorized: {},
+        onRead: { _, _ in },
+        approvalGate: ApprovalGate(check: { _ in
+          asked += 1
+          return outcome
+        }))
+      model.handle(frame(#"{"type":"approval_request","request_id":"r1","tool":"Bash","command":"ls","seq":1}"#))
+      model.answerApproval(requestID: "r1", decision: .allow)
+      let settled = await eventually { model.items.card(requestID: "r1")?.notice != nil }
+      XCTAssertTrue(settled)
+      XCTAssertEqual(asked, 1)
+      XCTAssertEqual(model.items.card(requestID: "r1")?.phase, .awaiting)
+      XCTAssertEqual(model.items.card(requestID: "r1")?.notice, notice)
+    }
+  }
+
+  func testACardAnsweredElsewhereDuringTheCheckIsNotSent() async {
+    final class Holder { var model: ConversationModel? }
+    let holder = Holder()
+    let model = ConversationModel(
+      sessionID: "s1", readTarget: .main(agentSlug: "analyst"), api: FakeServer(), onUnauthorized: {},
+      onRead: { _, _ in },
+      approvalGate: ApprovalGate(check: { [frame] _ in
+        holder.model?.handle(frame(#"{"type":"approval_resolved","request_id":"r1","decision":"deny","seq":2}"#))
+        return .allowed
+      }))
+    holder.model = model
+    model.handle(frame(#"{"type":"approval_request","request_id":"r1","tool":"Bash","command":"ls","seq":1}"#))
+    model.answerApproval(requestID: "r1", decision: .allow)
+    let settled = await eventually {
+      if case .resolved = model.items.card(requestID: "r1")?.phase { return true }
+      return false
+    }
+    XCTAssertTrue(settled)
+    for _ in 0..<20 { await Task.yield() }
+    XCTAssertNil(model.items.card(requestID: "r1")?.notice)
+  }
+
+  func testAServerDecidableApprovalIsOneTapAndOthersAskAndSettleTheGate() async {
+    var asked = 0
+    var settled: [String] = []
+    let model = ConversationModel(
+      sessionID: "s1", readTarget: .main(agentSlug: "analyst"), api: FakeServer(), onUnauthorized: {},
+      onRead: { _, _ in },
+      approvalGate: ApprovalGate(
+        check: { _ in
+          asked += 1
+          return .refused
+        }, settled: { settled.append($0) }))
+    model.handle(
+      frame(#"{"type":"approval_request","request_id":"r1","tool":"Bash","command":"ls","decidable":true,"seq":1}"#))
+    model.handle(frame(#"{"type":"approval_request","request_id":"r2","tool":"Bash","command":"ls","seq":2}"#))
+    guard case .approval(let safe)? = model.items.card(requestID: "r1")?.kind,
+      case .approval(let risky)? = model.items.card(requestID: "r2")?.kind
+    else { return XCTFail("expected two approval cards") }
+    XCTAssertTrue(safe.decidable)
+    XCTAssertFalse(risky.decidable)
+
+    model.answerApproval(requestID: "r1", decision: .allow)
+    for _ in 0..<20 { await Task.yield() }
+    XCTAssertEqual(asked, 0)
+    XCTAssertEqual(model.items.card(requestID: "r1")?.notice, Vocabulary.chatCardNotSent)
+
+    model.answerApproval(requestID: "r2", decision: .allow)
+    let checked = await eventually { asked == 1 }
+    XCTAssertTrue(checked)
+
+    model.handle(frame(#"{"type":"approval_resolved","request_id":"r2","decision":"deny","seq":3}"#))
+    XCTAssertEqual(settled, ["r2"])
+  }
 }

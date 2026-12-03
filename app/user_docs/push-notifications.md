@@ -45,7 +45,8 @@ after your first sign-in; if you said no, turn notifications on for the app in
 the iPhone's Settings.
 
 - Tapping a push notification opens that chat, or the topic inside it, at the approval or question it is about; one about something else opens that item.
-- A push notification about something that needs you has **Review** and **Remind me in 5 min** when you press and hold it. Neither answers anything. Opening it asks for Face ID, Touch ID or the passcode, unless you just unlocked the phone with Face ID or Touch ID.
+- A push notification about something that needs you has **Review** and **Remind me in 5 min** when you press and hold it. Neither answers anything. Opening it no longer asks for Face ID.
+- An approval that the server classified as safe to answer from the phone has **Approve**, **Deny** and **Review** instead. The phone must be unlocked; the answer goes to the server that sent the notification. When it cannot be sent, the phone shows **Open {{ brand }} to check** and does not retry. An approval that can send, share or delete something keeps only **Review**, and approving it in the app asks for Face ID, Touch ID or the passcode.
 - In the account menu, **Notifications** sets **Everything** or **Only what needs me** for that server.
 - Each push notification sets the number on the app icon to how many new Needs you items in your [Inbox](/inbox) ask something of you, even while the app is closed. For an admin, a single request in a queue counts; the row that sums up a whole queue does not.
 - While you have that chat open in the app, no banner is shown for it.
