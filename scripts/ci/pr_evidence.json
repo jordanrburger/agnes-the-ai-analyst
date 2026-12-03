@@ -35,37 +35,162 @@
     "scripts/ci/stamp_build_version.py"
   ],
   "path_surfaces": [
-    {"surfaces": ["web"], "globs": ["web/**", "app/web/**"]},
-    {"surfaces": ["iOS app", "macOS app"], "globs": ["clients/shared/**"]},
-    {"surfaces": ["iOS app"], "globs": ["clients/ios/**"]},
-    {"surfaces": ["macOS app"], "globs": ["clients/macos/**"]},
-    {"surfaces": ["CLI"], "globs": ["cli/**"]},
-    {"surfaces": ["MCP"], "globs": ["**/*mcp*/**", "**/*mcp*"]},
     {
-      "surfaces": ["chat"],
-      "globs": ["app/chat/**", "services/slack_bot/**", "services/telegram_bot/**", "services/teams_bot/**"]
+      "surfaces": [
+        "web"
+      ],
+      "globs": [
+        "web/**",
+        "app/web/**"
+      ]
     },
     {
-      "surfaces": ["background"],
-      "globs": ["services/**", "connectors/**", "migrations/**", "src/orchestrator.py", "src/scheduler/**"]
+      "surfaces": [
+        "iOS app",
+        "macOS app"
+      ],
+      "globs": [
+        "clients/shared/**"
+      ]
     },
-    {"surfaces": ["API"], "globs": ["app/**", "src/**"]},
-    {"surfaces": ["background"], "globs": ["scripts/migrate_duckdb_to_pg/**"]},
     {
-      "surfaces": ["deployment"],
-      "globs": ["infra/**", "deploy/**", "docker-compose*.yml", "Dockerfile*", "config/**", "scripts/**"]
+      "surfaces": [
+        "iOS app"
+      ],
+      "globs": [
+        "clients/ios/**"
+      ]
+    },
+    {
+      "surfaces": [
+        "macOS app"
+      ],
+      "globs": [
+        "clients/macos/**"
+      ]
+    },
+    {
+      "surfaces": [
+        "CLI"
+      ],
+      "globs": [
+        "cli/**"
+      ]
+    },
+    {
+      "surfaces": [
+        "MCP"
+      ],
+      "globs": [
+        "**/*mcp*/**",
+        "**/*mcp*"
+      ]
+    },
+    {
+      "surfaces": [
+        "chat"
+      ],
+      "globs": [
+        "app/chat/**",
+        "services/slack_bot/**",
+        "services/telegram_bot/**",
+        "services/teams_bot/**"
+      ]
+    },
+    {
+      "surfaces": [
+        "background"
+      ],
+      "globs": [
+        "services/**",
+        "connectors/**",
+        "migrations/**",
+        "src/orchestrator.py",
+        "src/scheduler/**"
+      ]
+    },
+    {
+      "surfaces": [
+        "API"
+      ],
+      "globs": [
+        "app/**",
+        "src/**"
+      ]
+    },
+    {
+      "surfaces": [
+        "background"
+      ],
+      "globs": [
+        "scripts/migrate_duckdb_to_pg/**"
+      ]
+    },
+    {
+      "surfaces": [
+        "deployment"
+      ],
+      "globs": [
+        "infra/**",
+        "deploy/**",
+        "docker-compose*.yml",
+        "Dockerfile*",
+        "config/**",
+        "scripts/**"
+      ]
     }
   ],
-  "naming_files": ["changelog.d/*.md", "app/user_docs/**/*.md"],
+  "naming_files": [
+    "changelog.d/*.md",
+    "app/user_docs/**/*.md"
+  ],
   "named_surfaces": {
-    "web": ["page", "pages", "screen", "button", "dialog", "sidebar", "browser", "web app"],
-    "iOS app": ["ios", "iphone", "ipad"],
-    "macOS app": ["macos app", "mac app", "desktop app"],
-    "CLI": ["cli", "command line", "`agnes "],
-    "MCP": ["mcp"],
-    "chat": ["chat", "slack", "telegram", "teams bot"],
-    "background": ["scheduler", "background job", "sync", "startup", "migration"],
-    "API": ["api", "endpoint", "/api/"]
+    "web": [
+      "page",
+      "pages",
+      "screen",
+      "button",
+      "dialog",
+      "sidebar",
+      "browser",
+      "web app"
+    ],
+    "iOS app": [
+      "ios",
+      "iphone",
+      "ipad"
+    ],
+    "macOS app": [
+      "macos app",
+      "mac app",
+      "desktop app"
+    ],
+    "CLI": [
+      "cli",
+      "command line",
+      "`agnes "
+    ],
+    "MCP": [
+      "mcp"
+    ],
+    "chat": [
+      "chat",
+      "slack",
+      "telegram",
+      "teams bot"
+    ],
+    "background": [
+      "scheduler",
+      "background job",
+      "sync",
+      "startup",
+      "migration"
+    ],
+    "API": [
+      "api",
+      "endpoint",
+      "/api/"
+    ]
   },
   "evidence_headings": [
     "validation",
@@ -96,9 +221,6 @@
     "result",
     "exit code",
     "exited",
-    "http 2",
-    "http 4",
-    "http 5",
     "->",
     "→",
     "got",
@@ -128,6 +250,10 @@
     "replied",
     "came back",
     "reported"
+  ],
+  "result_patterns": [
+    "\\bhttp(?:/[\\d.]+)?(?: status)?:? [1-5]\\d\\d\\b",
+    "\\b[1-5]\\d\\d (?:ok|created|accepted|no content|found|not found|forbidden|unauthorized|conflict)\\b"
   ],
   "lookup_timeout_seconds": 20
 }

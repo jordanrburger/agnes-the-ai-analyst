@@ -23,7 +23,7 @@ NOT_UI = re.compile(r"^[\s`*_]*not a ui change[\s`*_.]*$", re.MULTILINE | re.IGN
 LINK = re.compile(r"\]\([^)]*\)|https?://\S+")
 SHA = re.compile(r"(?<![0-9a-f])[0-9a-f]{7,40}(?![0-9a-f])")
 HEADING_WORDS = re.compile(r"[^a-z ]+")
-ENTRY_BREAK = re.compile(r"\n[ \t]*\n(?=\S)|\n(?=[ \t]*(?:[-*+]|\d+[.)])\s)")
+LIST_ITEM = re.compile(r"^[ \t]*(?:[-*+]|\d+[.)])\s")
 LISTED_PATHS = 3
 
 NOT_NEEDED = "not needed"
@@ -148,12 +148,37 @@ def named_revision(text: str, commits: list[str]) -> str | None:
     return next((commit for commit in commits if any(commit.startswith(token) for token in tokens)), None)
 
 
+def entries(text: str) -> list[str]:
+    out: list[list[str]] = []
+    in_item = blank = False
+    for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        if not line.strip():
+            blank = True
+            continue
+        item = bool(LIST_ITEM.match(line))
+        continues = not blank or (in_item and line[:1] in " \t")
+        if item or not out or not continues:
+            out.append([line])
+            in_item = item
+        else:
+            out[-1].append(line)
+        blank = False
+    return ["\n".join(lines) for lines in out]
+
+
+def states_result(text: str, rules: dict) -> bool:
+    lowered = text.lower()
+    return _mentions(lowered, rules["result_terms"]) or any(
+        re.search(pattern, lowered) for pattern in rules["result_patterns"]
+    )
+
+
 def observed_revision(text: str, commits: list[str], rules: dict) -> str | None:
     runs: set[str] = set()
     current: str | None = None
-    for entry in ENTRY_BREAK.split(text):
+    for entry in entries(text):
         current = named_revision(entry, commits) or current
-        if current is not None and _mentions(entry.lower(), rules["result_terms"]):
+        if current is not None and states_result(entry, rules):
             runs.add(current)
     return next((commit for commit in commits if commit in runs), None)
 

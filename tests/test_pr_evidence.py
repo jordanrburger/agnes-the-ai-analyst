@@ -54,6 +54,12 @@ def test_surfaces_come_from_paths_and_from_the_changelog_text():
         (f"## How it was checked\n\n`agnes ask` on {HEAD[:12]} printed the answer.\n", [], PRESENT),
         (f"## Validation\n\n- The endpoint returned HTTP 200.\n\n  Revision: {HEAD[:10]}.\n", [], PRESENT),
         (f"## Validation\n\nCI status pending on {HEAD[:10]}.\n", [], NO_RESULT),
+        (f"## Validation\n\nGET /health on {HEAD[:10]}: HTTP status 200.\n", [], PRESENT),
+        (
+            f"## Validation\r\n\r\nOn {OLDER[:10]}, the page showed the list.\r\n\r\n Rerun pending on {HEAD[:10]}.\r\n",
+            ["web/src/a.tsx"],
+            STALE,
+        ),
     ],
 )
 def test_description_is_judged_against_the_last_commit(body, since, status):
