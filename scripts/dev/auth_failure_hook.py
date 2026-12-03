@@ -68,6 +68,15 @@ def _command_of(payload: dict) -> str:
     return command if isinstance(command, str) else ""
 
 
+def _cleared(names: tuple[str, ...], command: str) -> list[str]:
+    return [
+        name
+        for name in names
+        if os.environ.get(name)
+        and any(value in _EMPTY_VALUES for value in re.findall(rf"(?<![A-Za-z0-9_]){name}=(\S*)", command))
+    ]
+
+
 def _override(names: tuple[str, ...], command: str) -> tuple[str, str] | None:
     for name in names:
         inline = re.search(rf"(?<![A-Za-z0-9_]){name}=(\S*)", command)
@@ -96,7 +105,8 @@ def _advice(what: str, login: str, overrides: tuple[str, ...], command: str) -> 
             f"{what}: `{login}`, run in the same directory and with the same `AGNES_PROFILE` as the failing command "
             f"so it signs in to the same profile"
         )
-    return f"{what}: `{login}`"
+    clear = "".join(f"{name}= " for name in _cleared(overrides, command))
+    return f"{what}: `{clear}{login}`"
 
 
 def expired_logins(payload: dict) -> list[str]:

@@ -99,5 +99,5 @@ def test_token_override_is_named_instead_of_a_login(monkeypatch, capsys):
 
     payload["tool_input"]["command"] = "GITHUB_TOKEN= gh pr list"
     context = json.loads(_run(monkeypatch, capsys, payload)[1])["hookSpecificOutput"]["additionalContext"]
-    assert "`gh auth login`" in context
+    assert "`GITHUB_TOKEN= gh auth login`" in context
     assert "is set" not in context
