@@ -850,7 +850,7 @@ describe('Agent panel for the owner', () => {
     expect(screen.queryByText(/Couldn’t load schedules/)).toBeNull()
   })
 
-  it('folds an empty schedules and works-with section into one line', async () => {
+  it('folds an empty schedules and works-with section into one line with its add action', async () => {
     mount(
       {
         'GET /api/v1/agents/a2/reach': () =>
@@ -860,14 +860,20 @@ describe('Agent panel for the owner', () => {
       [],
     )
     expect(await screen.findByText('No schedules')).toBeInTheDocument()
-    expect(screen.queryByRole('link', { name: 'Add schedule' })).toBeNull()
+    expect(screen.getByRole('link', { name: 'Add schedule' })).toHaveAttribute(
+      'href',
+      '/agents?open=a2',
+    )
     expect(await screen.findByText('Works with nothing yet')).toBeInTheDocument()
-    expect(screen.queryByRole('link', { name: 'Attach data or skills' })).toBeNull()
+    expect(screen.getByRole('link', { name: 'Attach data or skills' })).toHaveAttribute(
+      'href',
+      '/agents?open=a2',
+    )
     expect(screen.queryByRole('region', { name: 'Schedules' })).toBeNull()
     expect(screen.queryByRole('region', { name: 'Works with' })).toBeNull()
   })
 
-  it('says there is no description without a link to add one', async () => {
+  it('offers adding a description as an inline action', async () => {
     mount(
       {
         'GET /api/v1/agents/index': () =>
@@ -881,8 +887,10 @@ describe('Agent panel for the owner', () => {
       },
       '/agents?open=a2',
     )
-    expect(await screen.findByText('No description yet')).toBeInTheDocument()
-    expect(screen.queryByRole('link', { name: 'Add one' })).toBeNull()
+    expect(await screen.findByRole('link', { name: 'Add one' })).toHaveAttribute(
+      'href',
+      '/agents?open=a2',
+    )
   })
 })
 

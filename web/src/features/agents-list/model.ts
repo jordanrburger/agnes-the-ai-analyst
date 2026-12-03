@@ -305,8 +305,15 @@ function statusGroup(a: AgentIndexRow): (typeof STATUS_GROUPS)[number][0] {
   return 'rest'
 }
 
-export function settingsHref(a: Pick<AgentIndexRow, 'id'>, editSchedule?: string): string {
-  const kept = new URLSearchParams({ open: a.id, ...(editSchedule ? { edit: editSchedule } : {}) })
+export function settingsHref(
+  a: Pick<AgentIndexRow, 'id'>,
+  section?: string,
+  extra: Record<string, string> = {},
+): string {
+  const kept = new URLSearchParams({
+    open: a.id,
+    ...(extra.schedule ? { edit: extra.schedule } : {}),
+  })
   return `/agents?${kept.toString()}`
 }
 

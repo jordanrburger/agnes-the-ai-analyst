@@ -37,11 +37,11 @@ import {
   agentDisplayName,
   agentStatus,
   agentStatusLabel,
+  settingsHref,
   chatHref,
   isRecipient,
   runOutcome,
   type AgentIndexRow,
-  settingsHref,
 } from './model'
 import { isFailed, RunDrawer, runLabel, type RunDrawerView } from './RunDrawer'
 import { useRunStopping, useStopRun } from './runStop'
@@ -58,6 +58,7 @@ import { canChangeLook, useAgentLook } from './AgentLookDialog'
 import { AgentAccess, agentAccess } from './AgentAccess'
 import { failedOfLast, runKey, useAgentProblems, useRunNow } from './useAgentProblems'
 import {
+  Dot,
   Ledger,
   LedgerRow,
   Muted,
@@ -629,6 +630,7 @@ export function AgentDetail({
     })
 
   const scheduleItems: ActivityItem[] = sortSchedules(schedules).map((s) => {
+    const edit = settingsHref(agent, 'schedules', { schedule: s.id })
     const health = scheduleHealth(s)
     const live = health.tone === 'running' || health.tone === 'stuck'
     return {
@@ -654,7 +656,7 @@ export function AgentDetail({
             ...(s.enabled
               ? [{ label: 'Pause', onSelect: () => toggle.mutate(s), disabled: toggle.isPending }]
               : []),
-            { label: 'Edit schedule', href: settingsHref(agent, s.id) },
+            { label: 'Edit schedule', href: edit },
             {
               label: 'All its runs',
               onSelect: () => setDrawer({ mode: 'history', filter: { source: [s.name] } }),
@@ -813,7 +815,20 @@ export function AgentDetail({
     label: string,
     actions: { label: string; onClick?: () => void; href?: string }[],
   ) => <SectionHead label={label} actions={actions} />
-  const sparse = (words: string) => <p className="agent-detail__sparse">{words}</p>
+  const sparse = (words: string, action?: { label: string; href: string }) => (
+    <p className="agent-detail__sparse">
+      {words}
+      {action ? (
+        <>
+          <Dot />
+          <ButtonInline variant="link-reverse" asChild>
+            <AppLink href={action.href}>{action.label}</AppLink>
+          </ButtonInline>
+        </>
+      ) : null}
+    </p>
+  )
+  const addSchedule = canEdit && !draft ? settingsHref(agent, 'schedules') : undefined
   const history = hasRuns ? () => setDrawer({ mode: 'history', filter: {} }) : undefined
   const historyAction = history ? [{ label: 'History', onClick: history }] : []
   const ownerSparse =
@@ -823,20 +838,28 @@ export function AgentDetail({
     schedules.length === 0 &&
     chatItem.length === 0
   const schedulesSection: ReactNode = !showSchedules ? null : ownerSparse ? (
-    sparse('No schedules')
+    sparse('No schedules', addSchedule ? { label: 'Add schedule', href: addSchedule } : undefined)
   ) : (
     <section
       className="agent-detail__section"
       data-section="schedules"
       aria-label={recipient ? 'Runs' : 'Schedules'}
     >
-      {sectionHead(recipient ? 'Runs' : 'Schedules', historyAction)}
+      {sectionHead(
+        recipient ? 'Runs' : 'Schedules',
+        recipient
+          ? historyAction
+          : [...(addSchedule ? [{ label: 'Add', href: addSchedule }] : []), ...historyAction],
+      )}
       {schedulesBody}
     </section>
   )
   const worksSection: ReactNode = !showWorksWith ? null : reachEmpty ? (
     canBuild ? (
-      sparse('Works with nothing yet')
+      sparse('Works with nothing yet', {
+        label: 'Attach data or skills',
+        href: settingsHref(agent),
+      })
     ) : (
       sparse('Works with nothing attached')
     )
@@ -913,6 +936,13 @@ export function AgentDetail({
               healthy ? undefined : { tone: status.tone, label: agentStatusLabel(agent, status) }
             }
             meta={meta}
+            secondaryAction={
+              canBuild && draft ? (
+                <Button variant="secondary" asChild>
+                  <AppLink href={settingsHref(agent)}>Edit</AppLink>
+                </Button>
+              ) : undefined
+            }
             primaryAction={
               canChat && chat && !paused && !(draft && !recipient) ? (
                 <Button asChild>
@@ -924,6 +954,7 @@ export function AgentDetail({
               ) : undefined
             }
             menu={[
+              ...(canBuild && !draft ? [{ label: 'Edit', href: settingsHref(agent) }] : []),
               ...(canBuild && canChangeLook(agent)
                 ? [{ label: 'Change look…', onSelect: () => openLook(agent) }]
                 : []),
@@ -935,7 +966,17 @@ export function AgentDetail({
             {lead ? (
               <p className="agent-detail__lead-text">{lead}</p>
             ) : (
-              <Muted>No description yet</Muted>
+              <Muted>
+                No description yet
+                {canBuild ? (
+                  <>
+                    <Dot />
+                    <ButtonInline variant="link-reverse" asChild>
+                      <AppLink href={settingsHref(agent)}>Add one</AppLink>
+                    </ButtonInline>
+                  </>
+                ) : null}
+              </Muted>
             )}
             {draft && recipient ? (
               <Muted>{ownerFirst} is still building it, so answers may change.</Muted>

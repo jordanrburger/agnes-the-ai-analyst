@@ -481,10 +481,10 @@ describe('AgentsPage', () => {
     ).toHaveAttribute('href', '/me/connections?source=s1')
   })
 
-  it('offers no chat and no self-pointing Edit on a draft', async () => {
+  it('offers Edit on a draft instead of a chat', async () => {
     mount({}, '/agents?open=a3')
     await screen.findByRole('heading', { name: 'Scratch' })
-    expect(screen.queryByRole('link', { name: 'Edit' })).toBeNull()
+    expect(screen.getByRole('link', { name: 'Edit' })).toHaveAttribute('href', '/agents?open=a3')
     expect(screen.queryByRole('link', { name: 'Start a conversation' })).toBeNull()
   })
 
@@ -821,20 +821,21 @@ describe('AgentsPage', () => {
     expect(document.querySelector('a[href^="/agents/build"]')).toBeNull()
   })
 
-  it.each(['/agents?from_template=1', '/agents?view=templates&tpl=t1'])(
-    'offers no templates: %s',
-    async (entry) => {
-      mount(
-        { 'GET /api/v1/agent-templates': () => json({ sections: TEMPLATE_SECTIONS }) },
-        entry,
-        false,
-        { plugins_destination: false, agent_chat_setup: true },
-      )
-      await screen.findAllByText('Close checker')
-      expect(screen.queryByRole('dialog', { name: 'New agent' })).toBeNull()
-      expect(screen.queryByText('Revenue digest')).toBeNull()
-    },
-  )
+  it.each([
+    '/agents?from_template=1',
+    '/agents?view=templates&tpl=t1',
+    '/agents?view=templates&q=quarterly',
+  ])('offers no templates: %s', async (entry) => {
+    mount(
+      { 'GET /api/v1/agent-templates': () => json({ sections: TEMPLATE_SECTIONS }) },
+      entry,
+      false,
+      { plugins_destination: false, agent_chat_setup: true },
+    )
+    await screen.findAllByText('Close checker')
+    expect(screen.queryByRole('dialog', { name: 'New agent' })).toBeNull()
+    expect(screen.queryByText('Revenue digest')).toBeNull()
+  })
 
   it('opens Share on a draft without publishing it, and marks it ready only on save', async () => {
     const calls: string[] = []
@@ -876,14 +877,18 @@ describe('AgentsPage', () => {
     await waitFor(() => expect(calls).toEqual(['ready {"status":"ready"}', 'share ["g_fin"]']))
   })
 
-  it("offers Start a conversation, then sharing and delete in an owned agent's menu", async () => {
+  it("offers Start a conversation, then Edit, sharing and delete in an owned agent's menu", async () => {
     mount({}, '/agents?open=a1')
     await screen.findByRole('heading', { name: 'Close checker' })
     expect(screen.getByRole('link', { name: 'Start a conversation' })).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Edit' })).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Actions for Close checker' }))
     const menu = await screen.findByRole('menu')
-    expect(within(menu).queryByRole('menuitem', { name: 'Edit' })).toBeNull()
+    expect(within(menu).getByRole('menuitem', { name: 'Edit' })).toHaveAttribute(
+      'href',
+      '/agents?open=a1',
+    )
+    expect(within(menu).queryByRole('menuitem', { name: 'Open builder' })).toBeNull()
     expect(within(menu).getByRole('menuitem', { name: 'Share…' })).toBeInTheDocument()
     expect(within(menu).getByRole('menuitem', { name: 'Delete' })).toBeInTheDocument()
   })

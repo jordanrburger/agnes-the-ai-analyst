@@ -468,6 +468,11 @@ function AgentsRoute() {
   }, [search.open, search.section, navigate])
 
   useEffect(() => {
+    if (search.view !== 'templates') return
+    void navigate({ search: (s) => ({ ...s, view: undefined, q: undefined }), replace: true })
+  }, [search.view, navigate])
+
+  useEffect(() => {
     if (!openable || agnesPending) return
     if (!search.open || search.section) return
     if (
