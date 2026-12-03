@@ -523,6 +523,8 @@ def test_search_with_meta_over_cap_stopword_only_query_raises(e2e_env, monkeypat
         retrieval.search_with_meta(collection_scope([cid]), "the and is")
     assert excinfo.value.cap == 1
     assert excinfo.value.chunk_count == 2
+    counted = _seed("rs-cap-counting", [{"ordinal": 0, "text": "all hands"}, {"ordinal": 1, "text": "all reports"}])
+    assert retrieval.search_with_meta(collection_scope([counted]), "all")["truncated"] is True
 
 
 def test_search_with_meta_stopword_only_query_under_cap_is_not_refused(e2e_env, monkeypatch):

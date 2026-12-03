@@ -281,7 +281,7 @@ def _usable_query_terms(query: str) -> list[str]:
     an ILIKE-any-term prefilter degenerate to "everything" on a large
     corpus, which is no narrowing at all — so they don't count as usable.
     """
-    return sorted({t for t in _tokenize(query) if t not in _QUERY_STOP_TOKENS})
+    return sorted({t for t in _tokenize(query) if t not in _FUNCTION_WORD_TOKENS})
 
 
 # Confidence calibration (see module docstring point 4). Deliberately
@@ -507,7 +507,7 @@ def rank_chunks(
     # degenerate all-zero-becomes-uniform case in `_minmax_normalize` must
     # never resurrect a chunk with no actual lexical or vector match).
     if relevance_floor:
-        content_terms = q_terms - _QUERY_STOP_TOKENS
+        content_terms = q_terms - _QUERY_STOP_TOKENS or q_terms - _FUNCTION_WORD_TOKENS
         lex_content = _lexical_scores(content_terms, texts, groups)
         min_lexical = _float_setting("min_lexical", _DEFAULT_MIN_LEXICAL)
         min_cosine = _float_setting("min_cosine", builtin_min_cosine() if builtin_vectors else default_min_cosine())
@@ -614,6 +614,7 @@ _QUANTIFIER_TOKENS = frozenset(
         "všichni",
     }
 )
+_FUNCTION_WORD_TOKENS = _QUERY_STOP_TOKENS
 _QUERY_STOP_TOKENS |= _QUANTIFIER_TOKENS
 
 #: Filename tokens too generic to identify a file. An extension is shared by
@@ -662,8 +663,7 @@ def _content_terms(query: str) -> set[str]:
     (``corpus_chunks_repo().search_by_filename``) could possibly match
     anything.
     """
-    dropped = _FILENAME_STOP_TOKENS | (_QUERY_STOP_TOKENS - _QUANTIFIER_TOKENS)
-    return {t for t in _tokenize(query) if t not in dropped}
+    return {t for t in _tokenize(query) if t not in _FILENAME_STOP_TOKENS and t not in _FUNCTION_WORD_TOKENS}
 
 
 def _rank_by_filename(

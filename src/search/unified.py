@@ -129,9 +129,10 @@ def _plain(row: Dict[str, Any], field: str) -> str:
 
 
 def _content_terms(query: str) -> set:
-    from src.ingest.retrieval import _QUERY_STOP_TOKENS
+    from src.ingest.retrieval import _FUNCTION_WORD_TOKENS, _QUERY_STOP_TOKENS
 
-    return set(_tokenize(query)) - _QUERY_STOP_TOKENS
+    terms = set(_tokenize(query))
+    return terms - _QUERY_STOP_TOKENS or terms - _FUNCTION_WORD_TOKENS
 
 
 def _table_scores(query: str, tables: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
