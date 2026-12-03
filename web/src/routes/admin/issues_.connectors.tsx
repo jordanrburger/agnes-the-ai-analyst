@@ -136,9 +136,7 @@ function AdminIssueConnectorsRoute() {
               ? [
                   {
                     label: 'Resume filing',
-                    description: row.filing_paused_reason
-                      ? `Paused: ${row.filing_paused_reason}`
-                      : undefined,
+                    description: row.filing_paused_reason ?? undefined,
                     onSelect: () => resume.mutate(row.id),
                   },
                 ]
