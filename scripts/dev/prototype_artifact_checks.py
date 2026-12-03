@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -113,23 +114,127 @@ def edit_mode_check(page: Any, frame: Any) -> dict[str, Any]:
     }
 
 
+DONE_BUTTONS = """() => [...document.querySelectorAll('#agnes-spa button')]
+  .filter((b) => b.textContent.trim() === 'Done' && b.getClientRects().length).length"""
+TAB_COUNTS = "() => document.querySelector('#agnes-spa [role=tablist], #agnes-spa [role=radiogroup]')?.innerText || ''"
+NOTE_LOOK = """() => {
+  const note = document.querySelector('agnes-prototype-marks')?.shadowRoot?.querySelector('.latest')
+  if (!note || !note.textContent) return null
+  const style = getComputedStyle(note)
+  return { image: style.backgroundImage.slice(0, 80), color: style.backgroundColor }
+}"""
+FILL = """() => {
+  const stage = document.getElementById('agnes-prototype-stage')
+  const frame = stage.getBoundingClientRect()
+  const shown = (el) => el.getClientRects().length > 0
+  const views = [...stage.querySelectorAll('.split-view')].filter(shown)
+  const rows = [...stage.querySelectorAll('.resolve-row, [role=option]')].filter((row) => {
+    const box = row.getBoundingClientRect()
+    return box.height > 0 && box.top < frame.bottom && box.bottom > frame.top
+  })
+  return { views: views.length, gaps: views.map((v) => Math.round(frame.bottom - v.getBoundingClientRect().bottom)), rows: rows.length }
+}"""
+MISSING_SHOWN = "() => { const h = document.querySelector('agnes-prototype-missing'); return !!h && !h.hidden }"
+FOCUS_INSIDE = """() => document.hasFocus() && !!document.activeElement &&
+  document.getElementById('agnes-prototype-stage').contains(document.activeElement)"""
+NOT_RECORDED_CANDIDATES = ("/people", "/artifacts", "/library", "/home", "/chats", "/dashboard")
+FILL_SLACK_PX = 16
+
+
+def fill_check(frame: Any) -> dict[str, Any]:
+    found: dict[str, Any] = frame.evaluate(FILL)
+    found["passed"] = all(gap <= FILL_SLACK_PX for gap in found["gaps"])
+    return found
+
+
 def simulated_success_check(page: Any, frame: Any, out: Path, label: str, go: Any) -> dict[str, Any]:
     go("/inbox")
     page.wait_for_timeout(1500)
     done = frame.locator("#agnes-spa button", has_text="Done").first
     if not done.count():
-        return {"clicked": False, "passed": None}
+        return {"clicked": False, "passed": None, "why": "no Done button on this layout"}
+    before = {"done": frame.evaluate(DONE_BUTTONS), "tabs": frame.evaluate(TAB_COUNTS)}
     done.click()
-    page.wait_for_timeout(2500)
-    page.screenshot(path=str(out / f"{label}-inbox-done.png"))
+    page.wait_for_timeout(500)
     toasts = frame.evaluate(TOASTS)
     mark = frame.evaluate(LATEST_MARK)
+    note = frame.evaluate(NOTE_LOOK)
+    page.screenshot(path=str(out / f"{label}-inbox-done.png"))
+    page.wait_for_timeout(3500)
+    after = {"done": frame.evaluate(DONE_BUTTONS), "tabs": frame.evaluate(TAB_COUNTS)}
+    page.screenshot(path=str(out / f"{label}-inbox-done-after.png"))
+    toasts += frame.evaluate(TOASTS)
+    no_success = not any(toast["type"] == "success" or "Undo" in toast["text"] for toast in toasts)
     return {
         "clicked": True,
         "toasts": toasts,
         "mark": mark,
-        "passed": not any(toast["type"] == "success" or "Undo" in toast["text"] for toast in toasts),
+        "note_background": note,
+        "before": before,
+        "after": after,
+        "put_back": after == before,
+        "passed": no_success and after == before,
     }
+
+
+def missing_check(page: Any, frame: Any, out: Path, label: str, recorded: set[str]) -> dict[str, Any]:
+    for path in NOT_RECORDED_CANDIDATES:
+        if path in recorded:
+            continue
+        href = "[href=" + json.dumps(path) + "]:visible"
+        link = frame.locator("#agnes-rail a" + href + ", #agnes-spa a" + href).first
+        if not link.count():
+            continue
+        link.click()
+        page.wait_for_timeout(2500)
+        shown = frame.evaluate(MISSING_SHOWN)
+        page.screenshot(path=str(out / f"{label}-not-recorded.png"))
+        if shown:
+            frame.locator("agnes-prototype-missing button.back").click()
+            page.wait_for_timeout(1500)
+        return {"path": path, "shown": shown, "back_hides": not frame.evaluate(MISSING_SHOWN), "passed": shown}
+    return {"path": None, "passed": None, "why": "every candidate screen is recorded or has no link"}
+
+
+def focus_check(page: Any, frame: Any) -> dict[str, Any]:
+    expand(page, frame)
+    for _ in range(40):
+        page.keyboard.press("Tab")
+    inside = frame.evaluate(FOCUS_INSIDE)
+    for _ in range(3):
+        if not frame.evaluate(EXPANDED):
+            break
+        page.keyboard.press("Escape")
+        page.wait_for_timeout(500)
+    returned = not frame.evaluate(EXPANDED)
+    return {"focus_inside_after_40_tabs": inside, "escape_returns": returned, "passed": inside and returned}
+
+
+def send_check(page: Any, frame: Any, out: Path, label: str, go: Any, paths: list[str]) -> dict[str, Any]:
+    for path in paths:
+        go(path)
+        page.wait_for_timeout(3000)
+        box = frame.locator("#agnes-spa textarea[data-prototype-composer]").first
+        if not box.count() or box.evaluate("(b) => b.disabled || b.readOnly"):
+            continue
+        box.click()
+        box.type("Prototype send check")
+        box.press("Enter")
+        page.wait_for_timeout(3500)
+        text = frame.evaluate("() => document.getElementById('agnes-spa').innerText")
+        page.screenshot(path=str(out / f"{label}-send.png"))
+        toasts = frame.evaluate(TOASTS)
+        stuck = "Sending" in text[-600:]
+        failed = "Failed to send" in text or "not sent" in text
+        return {
+            "path": path,
+            "stuck_sending": stuck,
+            "marked_not_sent": failed,
+            "mark": frame.evaluate(LATEST_MARK),
+            "success_toast": any(toast["type"] == "success" for toast in toasts),
+            "passed": failed and not stuck,
+        }
+    return {"path": None, "passed": None, "why": "no recorded screen with a message box"}
 
 
 def locked_composers(frame: Any) -> list[str]:

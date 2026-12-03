@@ -26,7 +26,11 @@ from prototype_artifact_checks import (
     document_checks,
     edit_mode_check,
     expand,
+    fill_check,
+    focus_check,
     locked_composers,
+    missing_check,
+    send_check,
     simulated_success_check,
 )
 
@@ -195,14 +199,30 @@ def run(url: str, token: str | None, out: Path, widths: list[int], themes: list[
                 ]
                 chosen = pages if label == full else pages[:14]
                 around = document_checks(page, frame, out, label)
+                fill_window = guarded(partial(fill_check, frame), {"passed": None})
                 expand(page, frame)
+                page.wait_for_timeout(800)
+                fill_expanded = guarded(partial(fill_check, frame), {"passed": None})
+                page.screenshot(path=str(out / f"{label}-expanded-start.png"))
                 screens = walk(page, frame, out, label, chosen)
                 edit_mode = guarded(partial(edit_mode_check, page, frame), {"edit_field_in_prototype": None})
                 success = guarded(
                     partial(simulated_success_check, page, frame, out, label, partial(reach_path, frame)),
                     {"passed": None},
                 )
-                write = simulate_write(page, frame, out, label, pages)
+                recorded = {screen["path"] for screen in pages}
+                agent_paths = [path for path in recorded if path.startswith("/agents")]
+                sent = guarded(
+                    partial(send_check, page, frame, out, label, partial(reach_path, frame), agent_paths),
+                    {"passed": None},
+                )
+                missing = guarded(partial(missing_check, page, frame, out, label, recorded), {"passed": None})
+                focus = guarded(partial(focus_check, page, frame), {"passed": None})
+                write = (
+                    simulate_write(page, frame, out, label, pages)
+                    if "/chats" in recorded
+                    else {"skipped": "/chats is not recorded"}
+                )
                 violations = frame.evaluate("() => window.__prototypeViolations || []")
                 errors = frame.evaluate("() => window.__prototypeErrors || []")
                 summary["runs"].append(
@@ -213,6 +233,11 @@ def run(url: str, token: str | None, out: Path, widths: list[int], themes: list[
                         "document": around,
                         "edit_mode": edit_mode,
                         "simulated_success": success,
+                        "fill_window": fill_window,
+                        "fill_expanded": fill_expanded,
+                        "send": sent,
+                        "not_recorded": missing,
+                        "focus": focus,
                         "console_errors": console,
                         "uncaught_errors": errors,
                         "csp_violations": violations,
@@ -252,7 +277,18 @@ def main(argv: list[str] | None = None) -> int:
             for name, failed in (
                 ("document or expand", not item["document"]["passed"]),
                 ("reader edit mode inside the prototype", item["edit_mode"]["edit_field_in_prototype"]),
-                ("success toast for a simulated write", item["simulated_success"].get("passed") is False),
+                (
+                    "success toast or a save kept for a simulated write",
+                    item["simulated_success"].get("passed") is False,
+                ),
+                ("list does not fill the window", item["fill_window"].get("passed") is False),
+                ("list does not fill the expanded view", item["fill_expanded"].get("passed") is False),
+                ("a send stays at Sending", item["send"].get("passed") is False),
+                (
+                    "a screen the recording lacks shows no Not recorded state",
+                    item["not_recorded"].get("passed") is False,
+                ),
+                ("focus leaves or Escape stays expanded", item["focus"].get("passed") is False),
                 ("read-only composer without a reason", bool(unexplained)),
             )
             if failed
