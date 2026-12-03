@@ -90,8 +90,8 @@ def keys_of(finding: dict) -> list[str]:
     if key is not None:
         if not isinstance(key, str) or not key.strip():
             raise SystemExit(f"{finding['id']}: key must be a finding key of result.json")
-        if SUITE_PREFIX in key:
-            raise SystemExit(f"{finding['id']}: key is the key of result.json, without {SUITE_PREFIX}; put node ids in tests")
+        if SUITE_PREFIX in key or group_key(key.strip())[0] != key.strip():
+            raise SystemExit(f"{finding['id']}: key is not a key of result.json; put node ids in tests")
         return [key.strip()]
     tests = finding.get("tests")
     if tests is None:
@@ -593,23 +593,23 @@ def open_matches(team: str, fp: str) -> list[str]:
     return [issue.identifier for issue in reporter.issues_marked_with(data["issues"]["nodes"], fp) if not issue.closed]
 
 
-TARGET_QUERY = "query($id: String!) { issue(id: $id) { archivedAt state { type } } }"
+TARGET_QUERY = "query($id: String!) { issue(id: $id) { archivedAt team { key } state { type } } }"
 
 
-def is_open(issue: str) -> bool:
+def is_open(team: str, issue: str) -> bool:
     answer = json.loads(linear("api", TARGET_QUERY, "--variables-json", json.dumps({"id": issue})))
     node = (answer.get("data") or {}).get("issue")
     if answer.get("errors") or not node:
         raise RuntimeError(f"linear api gave no issue {issue}")
-    return not node["archivedAt"] and node["state"]["type"] not in reporter.CLOSED_STATE_TYPES
+    return node["team"]["key"] == team and not node["archivedAt"] and node["state"]["type"] not in reporter.CLOSED_STATE_TYPES
 
 
-def refuse_closed_targets(rows: list[dict]) -> None:
+def refuse_closed_targets(team: str, rows: list[dict]) -> None:
     targets = {row["target"]: row["finding"] for row in rows if row["action"] == "comment"}
-    closed = [f"{finding} is mapped to {issue}" for issue, finding in targets.items() if not is_open(issue)]
+    closed = [f"{finding} is mapped to {issue}" for issue, finding in targets.items() if not is_open(team, issue)]
     if closed:
         raise SystemExit(
-            f"{closed}: the issue is closed; map it as related (or incomplete-fix with its match_state), then re-run --apply"
+            f"{closed}: the issue is closed or not in team {team}; map it as related (or incomplete-fix with its match_state), then re-run --apply"
         )
 
 
@@ -642,9 +642,8 @@ def refuse_duplicates(team: str, rows: list[dict]) -> None:
             )
         elif not found:
             for target in sorted(set(members.values())):
-                print(
-                    f"{sorted(members)}: add the line '{reporter.FINGERPRINT_PREFIX}{fp}' to the description of {target}",
-                    file=sys.stderr,
+                problems.append(
+                    f"{sorted(members)}: add the line '{reporter.FINGERPRINT_PREFIX}{fp}' to the description of {target}"
                 )
     if problems:
         raise SystemExit("; ".join(problems) + "; then re-run --apply")
@@ -725,7 +724,7 @@ def apply(args, rows: list[dict]) -> None:
         attach(out, pending["issue"], str(archive))
         record(ledger, pending, pending["issue"], confirmed=True, attach_pending=False)
         print(f"{pending['finding']}: attachment completed on {pending['issue']}")
-    refuse_closed_targets(rows)
+    refuse_closed_targets(meta["team"], rows)
     refuse_duplicates(meta["team"], rows)
     for row in rows:
         if row["action"] == "create":

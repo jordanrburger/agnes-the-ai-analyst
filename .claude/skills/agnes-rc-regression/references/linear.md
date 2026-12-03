@@ -94,8 +94,8 @@ rest after triage. Tell the operator about every Urgent child at once.
    the fingerprints up in Linear and refuses to file a finding that is already
    open, or two findings of one run that are the same failure; map or merge
    them. Two runs that file at the same moment are not serialized. When the issue a suite finding duplicates has
-   no such line, add the line to its description; `--apply` prints which line is
-   missing where.
+   no such line, add the line to its description; `--apply` stops and names the
+   line and the issue.
 
 ## Filing
 
