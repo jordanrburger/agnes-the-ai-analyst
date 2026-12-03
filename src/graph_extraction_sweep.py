@@ -61,13 +61,13 @@ def run() -> dict[str, Any]:
     queued: list[str] = []
     eligible = _eligible_collections()
     for key in sorted(_SUBMITTED - busy):
-        if may_run(key) and pass_resolves_to_batch(key) and batch_results_in_flight(key):
+        if not (may_run(key) and batch_results_in_flight(key)):
+            _SUBMITTED.discard(key)
+        elif pass_resolves_to_batch(key):
             _enqueue(key, 0, max_documents=0)
             queued.append(key)
             busy.add(key)
             slots -= 1
-        else:
-            _SUBMITTED.discard(key)
     if slots <= 0:
         return {"queued": queued}
 
