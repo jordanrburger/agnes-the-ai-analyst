@@ -18994,7 +18994,7 @@ def register_foundation_tools(
         if isinstance(payload.get("data"), list):
             payload = {
                 **payload,
-                "data": [fence_comment_thread(t) for t in payload["data"]],
+                "data": await asyncio.to_thread(list, map(fence_comment_thread, payload["data"])),
                 "untrusted": True,
                 "notice": COMMENT_UNTRUSTED_NOTICE,
             }
@@ -19020,7 +19020,8 @@ def register_foundation_tools(
         )
         if not isinstance(thread, dict):
             return thread
-        return {**fence_comment_thread(thread), "untrusted": True, "notice": COMMENT_UNTRUSTED_NOTICE}
+        fenced = await asyncio.to_thread(fence_comment_thread, thread)
+        return {**fenced, "untrusted": True, "notice": COMMENT_UNTRUSTED_NOTICE}
 
     # "comment" is not in _TITLE_VERBS — "add" is.
     @tool(read_only=False, title="Add Artifact Comment")
@@ -23293,7 +23294,8 @@ def register_foundation_tools(
         )
         if not isinstance(thread, dict):
             return thread
-        return {**fence_comment_thread(thread), "untrusted": True, "notice": COMMENT_UNTRUSTED_NOTICE}
+        fenced = await asyncio.to_thread(fence_comment_thread, thread)
+        return {**fenced, "untrusted": True, "notice": COMMENT_UNTRUSTED_NOTICE}
 
     @tool(read_only=False, destructive=True, idempotent=True, title="Delete Artifact Comment Thread")
     async def artifact_comment_delete(artifact_id: str, thread_id: str) -> dict:
