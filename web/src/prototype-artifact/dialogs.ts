@@ -1,13 +1,19 @@
 const STAGE_ID = 'agnes-prototype-stage'
 const MODAL = 'data-prototype-modal'
-const DIM = `[${MODAL}] { box-shadow: 0 0 0 100vmax var(--ds-scrim, rgba(0, 0, 0, 0.32)); }`
+const BACKDROP = 'agnes-prototype-backdrop'
+const LAYER = 2147482000
+const STYLE = `
+[${MODAL}] { position: fixed; inset-block: 0; z-index: ${LAYER}; }
+.${BACKDROP} { position: fixed; inset: 0; z-index: ${LAYER - 1}; background: color-mix(in srgb, black 32%, transparent); backdrop-filter: blur(4px); }
+`
+const BACKDROP_EVENTS = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'] as const
 
 const nativeShowModal = HTMLDialogElement.prototype.showModal
 
-const shelter = (dialog: HTMLDialogElement, stage: HTMLElement) => {
+const shelter = (dialog: HTMLDialogElement, stage: HTMLElement, backdrop: HTMLElement) => {
   const covered = [...stage.children].filter(
     (child): child is HTMLElement =>
-      child instanceof HTMLElement && !child.contains(dialog) && !child.inert,
+      child instanceof HTMLElement && child !== backdrop && !child.contains(dialog) && !child.inert,
   )
   for (const child of covered) child.inert = true
   return () => {
@@ -21,28 +27,29 @@ const cancelOnEscape = (dialog: HTMLDialogElement) => (event: KeyboardEvent) => 
   if (dialog.dispatchEvent(new Event('cancel', { cancelable: true }))) dialog.close()
 }
 
-const BACKDROP_EVENTS = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'] as const
-
-const pressOnBackdrop = (dialog: HTMLDialogElement) => (event: Event) => {
-  if (!(event instanceof MouseEvent) || event.target !== event.currentTarget) return
+const forwardToDialog = (dialog: HTMLDialogElement) => (event: Event) => {
+  if (!(event instanceof MouseEvent)) return
   const Kind = event instanceof PointerEvent ? PointerEvent : MouseEvent
   dialog.dispatchEvent(new Kind(event.type, event))
 }
 
 const showInStage = (dialog: HTMLDialogElement, stage: HTMLElement) => {
+  const backdrop = document.createElement('div')
+  backdrop.className = BACKDROP
+  stage.append(backdrop)
   dialog.show()
   dialog.setAttribute(MODAL, '')
-  const release = shelter(dialog, stage)
+  const release = shelter(dialog, stage, backdrop)
   const escape = cancelOnEscape(dialog)
-  const backdrop = pressOnBackdrop(dialog)
+  const forward = forwardToDialog(dialog)
   dialog.addEventListener('keydown', escape)
-  for (const type of BACKDROP_EVENTS) stage.addEventListener(type, backdrop)
+  for (const type of BACKDROP_EVENTS) backdrop.addEventListener(type, forward)
   dialog.addEventListener(
     'close',
     () => {
       dialog.removeAttribute(MODAL)
       dialog.removeEventListener('keydown', escape)
-      for (const type of BACKDROP_EVENTS) stage.removeEventListener(type, backdrop)
+      backdrop.remove()
       release()
     },
     { once: true },
@@ -51,7 +58,7 @@ const showInStage = (dialog: HTMLDialogElement, stage: HTMLElement) => {
 
 export const keepDialogsInStage = () => {
   const style = document.createElement('style')
-  style.textContent = DIM
+  style.textContent = STYLE
   document.head.append(style)
   HTMLDialogElement.prototype.showModal = function showModal(this: HTMLDialogElement) {
     const stage = document.getElementById(STAGE_ID)
