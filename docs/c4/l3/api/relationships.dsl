@@ -352,7 +352,7 @@ apiRender -> appsRunner "Takes one artifact preview screenshot at a time and ask
 apiArtifactsReader -> apiRender "Redeems an identity-less preview grant; preview-bound data and asset tokens hold only while the preview lease does" "in-process"
 apiArtifactsService -> apiRender "Queues a preview after a live publish or head pin, and cancels previews and deletes Agnes screenshots when a password, viewer data or purge is saved" "in-process"
 apiArtifactsReader -> apiArtifactsService "Audience, secrets and the design kit; renders a working-copy preview with the one Markdown render function that publishing uses, including the pinned design system's colours and bundled fonts" "in-process"
-apiArtifactsReader -> apiArtifactsLiveData "Serves live data and queues a refresh" "in-process"
+apiArtifactsReader -> apiArtifactsLiveData "Serves live data, queues a refresh and streams a per-reader open in one request" "in-process"
 apiArtifactsReader -> apiArtifacts "Similar sections: Nearby at section level under the reader's list filters" "in-process"
 apiArtifactsReader -> apiArtifactKnowledgeSpaces "Reads current curation and bounded hierarchy snapshots using reader-host authority; locked member metadata never grants body or descendant access" "in-process"
 apiArtifactsReader -> apiPatResolver "Resolves the PAT a CLI or agent reader presents; checks PAT expiry and session revocation" "in-process"

@@ -4477,9 +4477,12 @@ SWITCHES: tuple[Switch, ...] = (
             "in memory instead of reading and checking it again on every request, and checks it again when a "
             "new version is published, a data setting or query limit changes, or a remote table in the catalog "
             "changes (seen within 30 seconds). While on, every query is also refused at run time when it reads a "
-            "remote table and the artifact does not allow remote tables. Off: every request reads and checks "
-            "the query set, as before. Live, read on every request; any server configuration save, turning this "
-            "switch off and on included, empties the kept query sets."
+            "remote table and the artifact does not allow remote tables. A per-reader report also opens with one "
+            "request that runs its queries as the reader and streams each result as it finishes, keeping nothing "
+            "on the server, instead of a read per query, a refresh and its polling; Check numbers is hidden on "
+            "reports that open this way. Off: every request reads and checks the query set and a per-reader "
+            "report opens through the refresh, as before. Live, read on every request; any server configuration "
+            "save, turning this switch off and on included, empties the kept query sets."
         ),
     ),
     Switch(

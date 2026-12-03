@@ -1645,6 +1645,7 @@ POSTURE: dict[str, str] = {
     # viewer path runs inline and the fallback middleware covers it.
     "POST /_pub/p/{share_id}/data/refresh": "artifact.data.refresh",
     "POST /_pub/p/{share_id}/data/auto-refresh": "artifact.data.refresh",
+    "POST /_pub/p/{share_id}/data/query": "artifact.data.refresh",
     "POST /_pub/p/{share_id}/data/{name}/runs": "artifact.data.filtered_run",
     "POST /_pub/p/{share_id}/unlock": "artifact.unlock",
     "POST /_pub/p/{share_id}/guest/code": "artifact.guest.sign_in_requested",

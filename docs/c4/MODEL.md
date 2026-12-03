@@ -1471,7 +1471,7 @@ The artifacts.host side, reached only through ArtifactsHostMiddleware: renders /
   - → `apiRender` Render service — Redeems a render grant and holds a render-bound asset token only while the job runs [in-process]
   - → `apiRender` Render service — Redeems an identity-less preview grant; preview-bound data and asset tokens hold only while the preview lease does [in-process]
   - → `apiArtifactsService` Artifacts service — Audience, secrets and the design kit; renders a working-copy preview with the one Markdown render function that publishing uses, including the pinned design system's colours and bundled fonts [in-process]
-  - → `apiArtifactsLiveData` Artifacts live data — Serves live data and queues a refresh [in-process]
+  - → `apiArtifactsLiveData` Artifacts live data — Serves live data, queues a refresh and streams a per-reader open in one request [in-process]
   - → `apiArtifacts` Artifacts API — Similar sections: Nearby at section level under the reader's list filters [in-process]
   - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Reads current curation and bounded hierarchy snapshots using reader-host authority; locked member metadata never grants body or descendant access [in-process]
   - → `apiPatResolver` Caller resolution — Resolves the PAT a CLI or agent reader presents; checks PAT expiry and session revocation [in-process]
@@ -1545,7 +1545,7 @@ Direct-grant diffs, the audience rule that keeps a service-account-backed artifa
 
 *Component · Python, DuckDB*
 
-Runs an artifact version's queries.json through the same catalog query path as POST /api/query: shared mode as the artifact's service account into one fenced stored snapshot, viewer mode as the reader into a per-reader cache re-checked on every serve. Viewer-mode queries over MCP tool fetches run the fetches as the reader and their SQL in an isolated child, cached per reader, day and connection. A certified query entry runs the newest certification, or the definition its author locked. An authorization failure drops the previous rows, and so does a result over the row cap, which is an error rather than partial rows. Each query records how long the run behind its result and its latest attempt took.
+Runs an artifact version's queries.json through the same catalog query path as POST /api/query: shared mode as the artifact's service account into one fenced stored snapshot, viewer mode as the reader into a per-reader cache re-checked on every serve, or, behind artifact_live_direct, as the reader straight into one streamed answer that keeps nothing on the server and shares the reader's query slots with the refresh. Viewer-mode queries over MCP tool fetches run the fetches as the reader and their SQL in an isolated child, cached per reader, day and connection. A certified query entry runs the newest certification, or the definition its author locked. An authorization failure drops the previous rows, and so does a result over the row cap, which is an error rather than partial rows. Each query records how long the run behind its result and its latest attempt took.
 
 - Uses:
   - → `apiQuery` Query API — run_catalog_query with RBAC, policies and engine caps [in-process]
@@ -1564,7 +1564,7 @@ Runs an artifact version's queries.json through the same catalog query path as P
 - Used by:
   - ← `apiArtifacts` Artifacts API — Reads data manifests and snapshots; queues a shared refresh; summarises a version's freshness for the viewer, and per query with timing for agents [in-process]
   - ← `apiRender` Render service — Reads each traced number's stored result again under the caller's current access whenever a render job with a trace is read [in-process]
-  - ← `apiArtifactsReader` Artifacts reader host — Serves live data and queues a refresh [in-process]
+  - ← `apiArtifactsReader` Artifacts reader host — Serves live data, queues a refresh and streams a per-reader open in one request [in-process]
   - ← `apiArtifactsService` Artifacts service — Validates a version's queries.json at publish; runs new or changed shared-mode queries once against the row cap before writing [in-process]
   - ← `apiArtifactsPreparedNumbers` Prepared numbers — Runs a reader's refresh for a preparation through a private result cache; re-checks kept results with the serve-time checks [in-process]
   - ← `gwArtifactChat` Ask Agnes in artifacts — Reads the selected queries' results to ground a selection [in-process]

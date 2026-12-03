@@ -949,6 +949,56 @@ the publish row check read them per query. With the switch off only certified
 entries get that run-time check, as before. Any server configuration save in any process,
 turning the switch off and on included, empties the kept query sets.
 
+**Direct open of a per-reader report.** With `artifact_live_direct` on, the
+manifest of a `viewer` report whose queries read no MCP fetches and no
+certified inputs carries `direct: true`, and the helper opens it with one
+request, `POST /p/{share}/data/query` with `{queries: [names], generation}`,
+instead of a snapshot read per query, a progressive refresh and its polling.
+The route takes the data token (`_DATA`, never the anonymous public-snapshot
+read, and never a render job's token, whose traces need stored result ids),
+refuses a body over 64 KiB with `413 body_too_large` before reading further,
+checks the rendered version's security review and its author's approval
+(`_viewer_hold` on the token's `ver`) and the view-as and person-session rules
+of a refresh once, refuses an unknown or repeated name with `400` before
+anything runs, admits at most 3 direct opens per reader and 32 per process at a
+time (the progressive refresh's limits; over them `429 direct_open_busy`, and the
+helper then opens through the refresh), and
+charges the reader's own daily count of direct opens (`max_refreshes_per_day`
+per reader and artifact; over it `429 direct_open_quota_exhausted`; the
+report-wide count that refreshes and filtered runs draw is left alone, and a
+refused request charges nothing). It then runs each query with its published
+defaults as the reader through the same steps as a refresh: the query is
+resolved (metric and certified entries included), its tables and policy
+revisions are read, a remote table the artifact does not allow is refused, the
+catalog query path runs it under the reader's identity with the row cap,
+timeout and byte limit, and a certified entry whose certification moved while
+it ran is refused. What a refresh adds for keeping a result (carrying the last
+good rows forward, the per-reader cache, published entries, evidence and result
+records) is skipped: nothing is written to the ledger, the cache or the
+coordination store. Queries take the reader's query slots
+(`viewer_query_concurrency_per_reader`, default 4, shared with every refresh
+of that reader in the process, so two tabs share them; on an mtier deployment
+the route is pinned to the gateway process for that reason), and a reader who
+leaves stops every query that has not started. The open runs in its own thread
+from the moment it is admitted and gives its admission back when that thread
+ends; an answer nobody takes for the query timeout stops it the same way. The answer is
+`application/x-ndjson` and is never compressed or buffered
+(`X-Accel-Buffering: no`): one line per query in the order they finish,
+`{name, generation, columns, rows, row_count, truncated, refreshed_at, ms}` or
+`{name, generation, error: {code, status, message}}`, then
+`{done: true, generation}`. A query over MCP fetches or with certified inputs
+answers `direct_unsupported` and the helper reads it through a refresh. With the
+switch off, or for a report that is not per-reader, the route answers
+`404 direct_unavailable`. The helper keeps the results in page memory for the
+rest of the visit, ignores lines of another generation, falls back to the
+refresh only on `direct_unavailable` or a network failure before any answer,
+marks the queries without a line as failed when the stream ends without its
+`done` line, and drops what it kept when the request is refused; a network
+failure before the first byte of the answer falls back too. Check numbers is
+hidden on a report that opens this way, because it reads the retained results a
+direct open no longer writes; a per-reader report that still opens through the
+refresh keeps it.
+
 **Two modes, two different products:**
 
 - **`shared`** — every query runs under one admin-managed *service
@@ -1849,8 +1899,9 @@ run already going writes no second row; the run's `run_id` links them. Params
 hold milliseconds, counts and bounded codes only, never SQL, rows or error
 text:
 
-- `mode` (`progressive`, `inline`, or `inline_fallback` when no progressive
-  slot was free), `status` (`done`, `stopped`, `failed`), `error_type` (an
+- `mode` (`progressive`, `inline`, `inline_fallback` when no progressive
+  slot was free, or `direct` for a direct open), `status` (`done`, `stopped`,
+  `failed`; a direct open also `refused` and `disconnected`), `error_type` (an
   error code, or the exception's class name), `run_id` (progressive),
   `served` (`ran`; `cadence` inside the cadence; `last_answer` when a waiting
   refresh answered with another run's rows), `lease_outcome` (`acquired`,
@@ -1869,7 +1920,8 @@ text:
   `fetches_ms`, `commit_ms`, `keep_ms` (keeping prepared numbers after a
   finished run), `finish_ms` (all queries done to run end) and `total_ms`.
 - Offsets from request arrival: `first_query_start_ms` (the first query
-  handed to its engine), `last_query_end_ms`, `queries_done_ms`.
+  handed to its engine), `last_query_end_ms`, `queries_done_ms`, and for a
+  direct open `first_result_ms` (the first line ready to send).
 - Per-query phases as `<name>_ms_sum`, `<name>_ms_max` and `<name>_count`:
   `queue_wait` (waiting for a parallel worker), `slot_wait` (a query slot),
   `ready` (the reader's access re-check before a query runs), `entry_prepare`

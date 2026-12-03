@@ -45,13 +45,31 @@ const fetch = async (url, init) => {
   const path = bare.replace('/p/sh1/data', '') || '/';
   const key = init.method + ' ' + path;
   calls.push({key, query: query || null, at: clock, auth: init.headers.Authorization || null, credentials: init.credentials,
-    runtime: init.headers['X-Agnes-Runtime'] || null});
+    runtime: init.headers['X-Agnes-Runtime'] || null, body: init.body || null});
   await new Promise(r => setImmediate(r));   // stay async, like the network
   let [status, body] = answer(key);
   if (status === 'defer') { [status, body] = await body; }
   if (status === 'network') { throw new TypeError('Failed to fetch'); }
+  if (status === 'stream') { return streamed(body); }
   return {ok: status >= 200 && status < 300, status, json: async () => body};
 };
+
+const cancelledReads = [];
+function streamed(chunks) {
+  const queue = chunks.slice();
+  const encoder = new TextEncoder();
+  return {ok: true, status: 200, json: async () => { throw new SyntaxError('ndjson'); }, body: {getReader: () => ({
+    read: async () => {
+      await new Promise(r => setImmediate(r));
+      while (queue.length && queue[0] && queue[0].wait) { await queue.shift().wait; }
+      if (!queue.length) { return {done: true, value: undefined}; }
+      const item = queue.shift();
+      if (item === 'BREAK') { throw new TypeError('network error'); }
+      return {done: false, value: encoder.encode(typeof item === 'string' ? item : JSON.stringify(item) + '\n')};
+    },
+    cancel: async () => { cancelledReads.push(clock); },
+  })}};
+}
 
 // A manual clock: timers carry a due time, runNext() jumps to the earliest.
 let clock = 1000000;
@@ -86,7 +104,8 @@ const count = key => calls.filter(c => c.key === key).length;
 const MANIFEST = [200, {mode: 'viewer', queries: [{name: 'a'}, {name: 'b'}], refresh_min_interval_s: 60}];
 
 function load(extra) {
-  const context = {window, document, fetch, CustomEvent, Promise, Date: FakeDate, Math, Number, Object, Error, encodeURIComponent, ...extra};
+  const context = {window, document, fetch, CustomEvent, Promise, Date: FakeDate, Math, Number, Object, Error, encodeURIComponent,
+    TextDecoder, ...extra};
   window.window = window;
   window.document = document;
   vm.runInNewContext(SOURCE, context);
@@ -357,6 +376,117 @@ const scenarios = {
     ]);
     const again = (await Agnes.data('a')).rows;
     return {outcomes, again};
+  },
+
+  async direct_open_streams_every_query_in_one_request() {
+    const manifest = [200, {...MANIFEST[1], direct: true}];
+    let release = null;
+    const held = new Promise(r => { release = r; });
+    routes = {'GET /': [manifest], 'POST /query': [['stream', [
+      {name: 'b', generation: 1, columns: ['v'], rows: [['b']], row_count: 1, truncated: false, refreshed_at: '2026-12-03T08:00:00+00:00'},
+      {wait: held},
+      {name: 'a', generation: 7, columns: ['v'], rows: [['stale']], row_count: 1, truncated: false},
+      {name: 'a', generation: 1, columns: ['v'], rows: [['a']], row_count: 1, truncated: false, refreshed_at: '2026-12-03T08:00:01+00:00'},
+      {done: true, generation: 1}]]]};
+    const Agnes = load();
+    const order = [];
+    const got = {};
+    let summary = null;
+    await settle();
+    ['a', 'b'].forEach(name => Agnes.data(name).then(r => { order.push(name); got[name] = r.rows; }));
+    Agnes.refresh().then(s => { summary = s; });
+    await settle();
+    const beforeLast = {order: order.slice(), refreshing: Agnes.freshness().refreshing};
+    release();
+    await settle();
+    const again = (await Agnes.data('a')).rows;
+    const post = calls.find(c => c.key === 'POST /query');
+    return {beforeLast, order, got, again, summary: summary && summary.status, body: JSON.parse(post.body),
+      posts: count('POST /query'), snapshots: count('GET /a') + count('GET /b'),
+      refreshes: count('POST /refresh') + calls.filter(c => c.key.startsWith('GET /refresh')).length,
+      notComputed: Agnes.freshness().not_computed, refreshedAt: Agnes.freshness().refreshed_at};
+  },
+
+  async direct_open_falls_back_only_when_unavailable() {
+    const outcomes = {};
+    for (const [label, answerOf] of [
+      ['unavailable', [404, {error: 'direct_unavailable'}]],
+      ['network', ['network', null]],
+      ['other404', [404, {error: 'not_found'}]],
+      ['held', [409, {error: 'code_review_flagged', message: 'flagged'}]],
+      ['busy', [429, {error: 'direct_open_busy'}]],
+      ['brokenBeforeBytes', ['stream', ['BREAK']]],
+      ['brokenAfterBytes', ['stream', [{name: 'a', generation: 1, columns: ['v'], rows: [['a']], row_count: 1}, 'BREAK']]],
+    ]) {
+      calls.length = 0;
+      delete window.Agnes;
+      routes = {'GET /': [[200, {...MANIFEST[1], direct: true}]], 'POST /query': [answerOf],
+        'GET /a': [[409, {error: 'refresh_required'}]], 'GET /b': [[409, {error: 'refresh_required'}]],
+        'POST /refresh': [[200, {refreshed: true, generation: 0, omitted: [], refused: {},
+          snapshots: {a: {columns: ['v'], rows: [['legacy']]}, b: {columns: ['v'], rows: [['legacy']]}}}]]};
+      const Agnes = load();
+      await settle();
+      const a = await Agnes.data('a').then(r => r.rows[0][0], e => e.code);
+      await settle();
+      outcomes[label] = {a, refreshes: count('POST /refresh'), posts: count('POST /query')};
+    }
+    return outcomes;
+  },
+
+  async direct_open_without_done_fails_the_rest_and_a_refusal_clears_kept_rows() {
+    routes = {'GET /': [[200, {...MANIFEST[1], direct: true}]], 'POST /query': [
+      ['stream', [{name: 'a', generation: 1, columns: ['v'], rows: [['a']], row_count: 1, truncated: false}]],
+      [409, {error: 'code_review_flagged', message: 'flagged'}]]};
+    const Agnes = load();
+    await settle();
+    const first = await Promise.all(['a', 'b'].map(n => Agnes.data(n).then(r => r.rows[0][0], e => e.code)));
+    const failedRefresh = await Agnes.refresh().then(s => s.status, e => e.code);
+    const afterRefusal = await Agnes.data('a').then(r => r.rows[0][0], e => e.code);
+    return {first, failedRefresh, afterRefusal, posts: count('POST /query'), refreshes: count('POST /refresh')};
+  },
+
+  async direct_open_hands_an_unsupported_query_to_the_refresh() {
+    routes = {'GET /': [[200, {...MANIFEST[1], direct: true}]], 'POST /query': [['stream', [
+      {name: 'a', generation: 1, error: {code: 'direct_unsupported', status: 409, message: 'refresh it'}},
+      {name: 'b', generation: 1, columns: ['v'], rows: [['b']], row_count: 1, truncated: false},
+      {done: true, generation: 1}]]],
+      'GET /a': [[409, {error: 'refresh_required'}]],
+      'POST /refresh': [[200, {refreshed: true, generation: 0, omitted: [], refused: {},
+        snapshots: {a: {columns: ['v'], rows: [['legacy']]}}}]]};
+    const Agnes = load();
+    await settle();
+    const rows = await Promise.all(['a', 'b'].map(n => Agnes.data(n).then(r => r.rows[0][0], e => e.code)));
+    return {rows, posts: count('POST /query'), refreshes: count('POST /refresh')};
+  },
+
+  async without_the_direct_flag_the_page_keeps_the_refresh() {
+    routes = {'GET /': [MANIFEST], 'GET /a': [[200, {columns: ['v'], rows: [['snap']]}]]};
+    const Agnes = load();
+    await settle();
+    const a = (await Agnes.data('a')).rows[0][0];
+    return {a, posts: count('POST /query'), reads: count('GET /a')};
+  },
+
+  async direct_open_shows_prepared_rows_while_the_stream_runs() {
+    attrs['data-prepared'] = '1';
+    let release = null;
+    const held = new Promise(r => { release = r; });
+    routes = {'GET /': [[200, {...MANIFEST[1], direct: true, prepared: {available: true, consent: true, state: 'active'}}]],
+      'GET /p/sh1/prepared': [[200, {prepared_at: '2026-12-02T06:12:00Z', expires_at: new Date(clock + 3600000).toISOString(),
+        snapshots: {a: {columns: ['v'], rows: [['prepared']], refreshed_at: '2026-12-02T06:12:00Z'}}, refused: {}}]],
+      'POST /query': [['stream', [{wait: held},
+        {name: 'a', generation: 1, columns: ['v'], rows: [['fresh']], row_count: 1},
+        {name: 'b', generation: 1, columns: ['v'], rows: [['b']], row_count: 1},
+        {done: true, generation: 1}]]]};
+    const Agnes = load();
+    let progressed = [];
+    Agnes.onData((freshness, reason, names) => { if (reason === 'progress') { progressed = progressed.concat(names); } });
+    await settle();
+    const before = await Agnes.data('a').then(r => r.rows[0][0], e => e.code);
+    release();
+    await settle();
+    const after = await Agnes.data('a').then(r => r.rows[0][0], e => e.code);
+    return {before, after, progressed, posts: count('POST /query'), reads: count('GET /a')};
   },
 
   async parallel_cold_panels() {
@@ -1594,6 +1724,39 @@ def test_bind_marks():
     assert progressive["polls"] == ["after=0", "after=1", "after=1", "after=2"]
     assert (progressive["status"], progressive["run"], progressive["leaked"]) == ("done", "r1", [])
     assert progressive["progress"] == 2 and progressive["panels"] == {"a": [["a"]], "b": [["b"]]}
+
+
+def test_a_direct_open_streams_every_query_in_one_request_and_falls_back_only_when_unavailable():
+    opened = _run("direct_open_streams_every_query_in_one_request")
+    assert opened["beforeLast"] == {"order": ["b"], "refreshing": True}
+    assert (
+        opened["order"] == ["b", "a"] and opened["got"] == {"a": [["a"]], "b": [["b"]]} and opened["again"] == [["a"]]
+    )
+    assert opened["body"] == {"queries": ["a", "b"], "generation": 1} and opened["summary"] == "done"
+    assert (opened["posts"], opened["snapshots"], opened["refreshes"]) == (1, 0, 0)
+    assert opened["notComputed"] == [] and opened["refreshedAt"] == "2026-12-03T08:00:01+00:00"
+
+    fallback = _run("direct_open_falls_back_only_when_unavailable")
+    assert fallback["unavailable"] == {"a": "legacy", "refreshes": 1, "posts": 1}
+    assert fallback["network"] == {"a": "legacy", "refreshes": 1, "posts": 1}
+    assert fallback["other404"] == {"a": "not_found", "refreshes": 0, "posts": 1}
+    assert fallback["held"] == {"a": "code_review_flagged", "refreshes": 0, "posts": 1}
+    assert fallback["busy"] == {"a": "legacy", "refreshes": 1, "posts": 1}
+    assert fallback["brokenBeforeBytes"] == {"a": "legacy", "refreshes": 1, "posts": 1}
+    assert fallback["brokenAfterBytes"] == {"a": "a", "refreshes": 0, "posts": 1}
+
+    broken = _run("direct_open_without_done_fails_the_rest_and_a_refusal_clears_kept_rows")
+    assert broken["first"] == ["a", "live_data_stream_broken"]
+    assert broken["failedRefresh"] == "code_review_flagged" and broken["afterRefusal"] == "code_review_flagged"
+    assert (broken["posts"], broken["refreshes"]) == (2, 0)
+
+    unsupported = _run("direct_open_hands_an_unsupported_query_to_the_refresh")
+    assert unsupported == {"rows": ["legacy", "b"], "posts": 1, "refreshes": 1}
+
+    assert _run("without_the_direct_flag_the_page_keeps_the_refresh") == {"a": "snap", "posts": 0, "reads": 1}
+
+    prepared = _run("direct_open_shows_prepared_rows_while_the_stream_runs")
+    assert prepared == {"before": "prepared", "after": "fresh", "progressed": ["a", "b"], "posts": 1, "reads": 0}
 
 
 def test_a_query_over_its_row_cap_rejects_alone_with_its_message_and_drops_its_cached_numbers():

@@ -6758,7 +6758,8 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Each server keeps an artifact version's checked query set in memory instead of checking it "
         "again on every request, and refuses a query at run time when a table it reads has turned remote "
-        "and the artifact does not allow remote tables.",
+        "and the artifact does not allow remote tables. A per-reader report opens with one request that streams "
+        "each result as it finishes; Check numbers is hidden on reports that open this way.",
         "control": "toggle",
     },
     "features.artifact_recently_opened": {
