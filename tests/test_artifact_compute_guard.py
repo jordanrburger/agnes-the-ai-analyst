@@ -69,7 +69,7 @@ class _Scanner(ast.NodeVisitor):
     def __init__(self, rel: str) -> None:
         self.rel = rel
         self.scope: list[str] = []
-        self.classes: list[str] = []
+        self.classes: list[tuple[str, frozenset[str], frozenset[str]]] = []
         self.references: Counter = Counter()
         self.bypasses: list[str] = []
         self.services: Counter = Counter()
@@ -82,15 +82,25 @@ class _Scanner(ast.NodeVisitor):
         if name in CORE_PRIVATE:
             self.bypasses.append(f"{self.rel}:{getattr(node, 'lineno', 0)} reaches the core's private {name}")
             return
-        if name in EXECUTION:
-            own = isinstance(receiver, ast.Name) and receiver.id == "self"
-            if own and self.classes[-1:] != ["LiveDataService"]:
-                return
+        if name in EXECUTION and isinstance(receiver, ast.Name) and receiver.id == "self" and self._own_method(name):
+            return
         self.references[(self.rel, self._qualname(), name)] += 1
 
+    def _own_method(self, name: str) -> bool:
+        if not self.classes:
+            return False
+        cls, defined, bases = self.classes[-1]
+        if cls == "LiveDataService":
+            return False
+        return name in defined and not any("LiveDataService" in base for base in bases)
+
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
+        defined = frozenset(
+            item.name for item in node.body if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
+        )
+        bases = frozenset(ast.unparse(base) for base in node.bases)
         self.scope.append(node.name)
-        self.classes.append(node.name)
+        self.classes.append((node.name, defined, bases))
         self.generic_visit(node)
         self.classes.pop()
         self.scope.pop()
@@ -237,6 +247,20 @@ BYPASSES = {
         {"_run": 1},
         1,
         1,
+    ),
+    "a_subclass_using_the_inherited_runner": (
+        "from src.artifacts.live_data import LiveDataService\n"
+        "class Shortcut(LiveDataService):\n"
+        "    def numbers(self, q, v):\n"
+        "        return self._run(q, v, sql='SELECT 1')\n"
+        "    def _run(self, q, v, sql):\n"
+        "        return super()._run(q, v, sql=sql)\n"
+        "class Plain:\n"
+        "    def go(self, q):\n"
+        "        return self._viewer_entry(q)\n",
+        {"_run": 2, "_viewer_entry": 1},
+        0,
+        0,
     ),
     "the_runner_called_directly": (
         "from src.artifacts.live_data import live_data_service\n"

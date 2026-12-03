@@ -1094,6 +1094,8 @@ nothing. The availability gate (switch, `viewer` mode, a signed-in reader, no
 render token, read access) runs once: the transport takes its decision before
 reading the body and hands it to `compute`, so a switch turned off while a
 request is admitted does not change that request, as before the extraction.
+That decision counts once and only for the HTTP request it was taken for; an
+in-process computation always runs the whole gate, its access check included.
 `compute` then runs, in this order, the generation check, the rendered
 version's hold (which also schedules a review of the current version), the
 view-as and person-session rules, the plan (positions, coalesced variants,
@@ -1115,7 +1117,9 @@ built leaves the line unchanged with an `unverified` label. Only the
 `interactive` lane runs; the `background` lane is refused until a later change
 adds it. `tests/test_artifact_compute_guard.py` keeps it the only path: it
 reads every production module and fails on any reference, under any import
-form, receiver or `getattr` literal, to `_run`, `_resolve_executable`,
+form, receiver or `getattr` literal, `self` in a class other than
+`LiveDataService` included unless that class defines the method itself and does
+not derive from `LiveDataService`, to `_run`, `_resolve_executable`,
 `_viewer_entry` or `runner.run` outside the existing legacy call sites, to the
 core's private steps, or to `ComputeContext`, `ComputeRun`, the origins,
 `compute` or `compute_one` outside the reader host transport. The same guard

@@ -298,6 +298,48 @@ def test_a_request_admitted_before_the_switch_turns_off_still_runs(
     assert refused.value.code == "direct_unavailable" and compute.admitted() == 0
 
 
+def test_an_availability_decision_is_spent_once_and_never_spares_an_in_process_access_check(
+    svc, repos, live, runner, review, direct_switch, monkeypatch
+):
+    from src.artifacts import compute
+
+    pub = _artifact(svc, repos, mode="viewer")
+    core = compute.ArtifactCompute(live)
+
+    def run_once(context, available):
+        run = core.compute(context, ["revenue"], generation=1, purpose="open", emit=collect, available=available)
+        runs.append(run)
+        run.start()
+        run.producer.join(30)
+
+    def collect(item) -> None:
+        run = runs[-1]
+        run.taken(item)
+        if item is compute.END:
+            run.close("done")
+
+    runs: list = []
+    owner = {"id": pub["owner_user_id"], "email": "a@example.com"}
+    in_process = compute.ComputeContext.in_process(dict(pub), owner, origin=compute.PersonOrigin.for_user(owner))
+    spared = core.refuse_unavailable(in_process)
+    in_process.artifact["import_state"] = "importing"
+    with pytest.raises(ArtifactError) as unreadable:
+        run_once(in_process, spared)
+    assert (unreadable.value.status, unreadable.value.code) == (404, "not_found")
+
+    http = _context(pub)
+    available = core.refuse_unavailable(http)
+    monkeypatch.setattr("src.artifacts.manifest_cache.enabled", lambda: False)
+    with pytest.raises(ArtifactError) as foreign:
+        run_once(_context(pub), available)
+    assert foreign.value.code == "direct_unavailable"
+    run_once(http, available)
+    with pytest.raises(ArtifactError) as spent:
+        run_once(http, available)
+    assert spent.value.code == "direct_unavailable"
+    assert len(runner.calls) == 1 and compute.admitted() == 0
+
+
 def test_a_definition_that_cannot_be_kept_still_answers_and_frees_its_slot(
     svc, repos, live, runner, review, direct_switch, monkeypatch
 ):

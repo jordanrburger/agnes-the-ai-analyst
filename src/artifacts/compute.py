@@ -154,14 +154,24 @@ class ComputeContext:
         return None
 
 
-@dataclass(frozen=True)
 class ComputeAvailability:
-    context: ComputeContext
-    _seal: object = field(default=None, repr=False, compare=False)
-
-    def __post_init__(self) -> None:
-        if self._seal is not _SEAL:
+    def __init__(self, context: ComputeContext, request: Any, seal: object = None) -> None:
+        if seal is not _SEAL:
             raise TypeError("only the compute core decides that a request may run")
+        self._context = context
+        self._request = request
+        self._lock = threading.Lock()
+        self._spent = False
+
+    def spend(self, context: ComputeContext) -> bool:
+        origin = context.origin
+        if not isinstance(origin, HttpOrigin) or self._context is not context or self._request is not origin.request:
+            return False
+        with self._lock:
+            if self._spent:
+                return False
+            self._spent = True
+            return True
 
 
 @dataclass(frozen=True)
@@ -254,7 +264,8 @@ class ArtifactCompute:
             from src.artifacts import audience
 
             audience.require_audience(artifact, reader=context.user, status_code=403)
-        return ComputeAvailability(context, _SEAL)
+        request = context.origin.request if isinstance(context.origin, HttpOrigin) else None
+        return ComputeAvailability(context, request, _SEAL)
 
     def compute(
         self,
@@ -273,7 +284,7 @@ class ArtifactCompute:
         _require_call(context, purpose, lane)
         asked = time.monotonic()
         try:
-            if available is None or available._seal is not _SEAL or available.context is not context:
+            if not (isinstance(available, ComputeAvailability) and available.spend(context)):
                 self.refuse_unavailable(context)
             items, admission = self._compute_admit(context, requests, generation)
         except Exception as exc:
