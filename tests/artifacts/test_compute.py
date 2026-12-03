@@ -1225,6 +1225,13 @@ def _two_rows_report(svc, repos, runner):
     return _artifact(svc, repos, mode="viewer"), {"row": 1}, "7"
 
 
+def _later_row_report(svc, repos, runner):
+    from tests.artifacts.test_live_data import FakeResult
+
+    runner.default = FakeResult(rows=[[7]])
+    return _artifact(svc, repos, mode="viewer"), {"row": 3}, "7"
+
+
 def _keyed_report(svc, repos, runner):
     from tests.artifacts.test_live_data import FakeResult
 
@@ -1232,7 +1239,7 @@ def _keyed_report(svc, repos, runner):
     return _artifact(svc, repos, mode="viewer"), {"key_field": "k", "key": "b"}, "7"
 
 
-@pytest.mark.parametrize("report", [_variant_report, _two_rows_report, _keyed_report])
+@pytest.mark.parametrize("report", [_variant_report, _two_rows_report, _later_row_report, _keyed_report])
 def test_w25_r4_a_number_the_fresh_rows_cannot_place_uniquely_stays_unverified(
     svc, repos, live, runner, review, direct_switch, monkeypatch, report
 ):
