@@ -1,4 +1,5 @@
 import { Button, FormGroup, Label, Select, TextInput, Textarea } from '@keboola/design'
+import { HeartIcon, ThumbsDownIcon, ThumbsUpIcon } from '@keboola/design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouteContext } from '@tanstack/react-router'
 import {
@@ -15,6 +16,7 @@ import {
 import type { ApiClient } from '../../api/client'
 import type { components } from '../../api/schema'
 import {
+  type CommentReactions,
   CommentThread,
   ConfirmAction,
   copyText,
@@ -38,7 +40,43 @@ import { AddImageButton, useCommentImages } from '../artifact-detail/CommentImag
 import { CommentText } from '../artifact-detail/CommentText'
 
 type Thread = components['schemas']['ArtifactCommentThread']
+type Reply = components['schemas']['ArtifactCommentReply']
 type Comments = components['schemas']['ArtifactCommentsResponse']
+type ReactionKey = 'up' | 'down' | 'heart'
+type ReactionChange = { threadId: string; commentId: string; reaction: ReactionKey | null }
+
+const REACTIONS: { key: ReactionKey; label: string; icon: ReactNode }[] = [
+  { key: 'up', label: 'Thumbs up', icon: <ThumbsUpIcon size={14} /> },
+  { key: 'down', label: 'Thumbs down', icon: <ThumbsDownIcon size={14} /> },
+  { key: 'heart', label: 'Heart', icon: <HeartIcon size={14} /> },
+]
+
+function reacted(comment: Thread | Reply, reaction: ReactionKey | null): Thread | Reply {
+  const before = comment.reactions?.mine ?? null
+  const counts = { ...comment.reactions?.counts }
+  if (before) counts[before] = Math.max(0, (counts[before] ?? 0) - 1)
+  if (reaction) counts[reaction] = (counts[reaction] ?? 0) + 1
+  return {
+    ...comment,
+    reactions: { counts, names: comment.reactions?.names ?? {}, mine: reaction },
+  }
+}
+
+function withReaction(data: Comments, change: ReactionChange): Comments {
+  return {
+    ...data,
+    data: data.data.map((t) => {
+      if (t.id !== change.threadId) return t
+      if (change.commentId === t.id) return reacted(t, change.reaction) as Thread
+      return {
+        ...t,
+        replies: (t.replies ?? []).map((r) =>
+          r.id === change.commentId ? (reacted(r, change.reaction) as Reply) : r,
+        ),
+      }
+    }),
+  }
+}
 type Filter = 'open' | 'addressed' | 'dismissed' | 'all'
 type Status = Exclude<Filter, 'all'>
 type Order = 'document' | 'newest' | 'oldest'
@@ -161,6 +199,13 @@ export function commentsApi(api: ApiClient, id: string) {
       if (error || !response.ok)
         throw new Error(detailText(error) ?? 'The reply couldn’t be posted.')
     },
+    react: (change: ReactionChange) =>
+      unwrap<Thread>(
+        api.PUT('/api/artifacts/{artifact_id}/comments/{thread_id}/reactions', {
+          params: { path: { ...path, thread_id: change.threadId } },
+          body: { comment_id: change.commentId, reaction: change.reaction },
+        } as never),
+      ),
     post: async (body: {
       body: string
       title?: string
@@ -302,6 +347,31 @@ export function useComments(ctx: CommentsContext) {
     meta: { errorShownInline: true },
     onError: (e) => toast.error(humanError(e)),
   })
+  const panelKey = commentsQuery(ctx.api, ctx.id, allPages).queryKey
+  const reactionKey = ['comment-reaction', ctx.id] as const
+  const react = useMutation({
+    mutationKey: reactionKey,
+    mutationFn: (change: ReactionChange) => client.react(change),
+    onMutate: async (change) => {
+      await queryClient.cancelQueries({ queryKey: panelKey })
+      const before = queryClient.getQueryData<Comments>(panelKey)
+      if (before) queryClient.setQueryData<Comments>(panelKey, withReaction(before, change))
+      return { before }
+    },
+    onSuccess: (thread) => {
+      if (queryClient.isMutating({ mutationKey: reactionKey }) > 1) return
+      queryClient.setQueryData<Comments>(panelKey, (now) =>
+        now
+          ? { ...now, data: now.data.map((t) => (t.id === thread.id ? { ...t, ...thread } : t)) }
+          : now,
+      )
+    },
+    onError: (e, _change, context) => {
+      if (context?.before) queryClient.setQueryData(panelKey, context.before)
+      toast.error(humanError(e))
+    },
+    meta: { success: { inPlace: true }, errorShownInline: true },
+  })
   const [pending, setPending] = useState<Pending>(null)
   const [active, setActive] = useState<string | null>(null)
   const [reveal, setReveal] = useState<string | null>(null)
@@ -348,6 +418,7 @@ export function useComments(ctx: CommentsContext) {
     counts,
     status,
     remove,
+    react,
     pending,
     setPending,
     refresh,
@@ -635,6 +706,38 @@ function ReplyBox({
   )
 }
 
+function reactionsOf(
+  comment: Thread | Reply,
+  threadId: string,
+  state: CommentsState,
+  mayReact: boolean,
+): CommentReactions {
+  const mine = comment.reactions?.mine ?? null
+  const own = comment.mine === true
+  return {
+    items: REACTIONS.map((r) => ({
+      key: r.key,
+      label: r.label,
+      icon: r.icon,
+      count: comment.reactions?.counts?.[r.key] ?? 0,
+      names: comment.reactions?.names?.[r.key] ?? [],
+      mine: mine === r.key,
+    })),
+    onToggle:
+      mayReact && !own
+        ? (key) =>
+            state.react.mutate({
+              threadId,
+              commentId: comment.id,
+              reaction: key === mine ? null : (key as ReactionKey),
+            })
+        : undefined,
+    readOnlyReason: own
+      ? 'You can’t react to your own comment'
+      : 'Only people who can comment here can react',
+  }
+}
+
 function CommentRow({ t, ctx, state }: { t: Thread; ctx: CommentsContext; state: CommentsState }) {
   const [replying, setReplying] = useState(false)
   const passage = t.kind !== 'document'
@@ -725,11 +828,13 @@ function CommentRow({ t, ctx, state }: { t: Thread; ctx: CommentsContext; state:
             : undefined
       }
       body={<CommentText source={bodyOf(t)} artifactId={ctx.id} threadId={t.id} />}
+      reactions={reactionsOf(t, t.id, state, mayReply)}
       replies={(t.replies ?? []).map((r) => ({
         id: r.id,
         author: { name: r.author_name || 'A reader' },
         when: r.created_at ? relativeAgo(String(r.created_at)) : undefined,
         body: <CommentText source={(r.body ?? '').trim()} artifactId={ctx.id} threadId={t.id} />,
+        reactions: reactionsOf(r, t.id, state, mayReply),
       }))}
       status={
         [

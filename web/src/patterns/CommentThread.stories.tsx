@@ -1,6 +1,7 @@
 import { Button } from '@keboola/design'
+import { HeartIcon, ThumbsDownIcon, ThumbsUpIcon } from '@keboola/design/icons'
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import { CommentThread } from './CommentThread'
+import { CommentThread, type CommentReaction } from './CommentThread'
 
 const meta = {
   title: 'Patterns/CommentThread',
@@ -59,4 +60,52 @@ export const ActiveWithReplies: Story = {
 
 export const Resolved: Story = {
   args: { muted: true, status: 'Resolved in v4' },
+}
+
+const reactions = (mine: string | null, up: string[], heart: string[]): CommentReaction[] => [
+  {
+    key: 'up',
+    label: 'Thumbs up',
+    icon: <ThumbsUpIcon size={14} />,
+    count: up.length,
+    names: up,
+    mine: mine === 'up',
+  },
+  {
+    key: 'down',
+    label: 'Thumbs down',
+    icon: <ThumbsDownIcon size={14} />,
+    count: 0,
+    names: [],
+    mine: false,
+  },
+  {
+    key: 'heart',
+    label: 'Heart',
+    icon: <HeartIcon size={14} />,
+    count: heart.length,
+    names: heart,
+    mine: mine === 'heart',
+  },
+]
+
+export const WithReactions: Story = {
+  args: {
+    reactions: {
+      items: reactions('up', ['You', 'Ada Owner'], ['Petr Reader']),
+      onToggle: () => {},
+    },
+    replies: [
+      {
+        id: 'r1',
+        author: { name: 'Ada Owner' },
+        when: 'just now',
+        body: 'Adding them in the next version.',
+        reactions: {
+          items: reactions(null, ['Dana Editor'], []),
+          readOnlyReason: 'You can’t react to your own comment',
+        },
+      },
+    ],
+  },
 }
