@@ -32,6 +32,12 @@ describe('numberFormat', () => {
     expect(formatUsd(3)).toContain('3.00')
     expect(formatMoney(4_820_000, 'eur', { digits: 2, compact: true })).toMatch(/4\.82\s?M/)
     expect(formatMoney(4_820_000, 'eur', { digits: 2, compact: true })).toContain('€')
+    expect(formatMoney(49_220, 'czk', { digits: 0, signed: true, narrow: true })).toMatch(
+      /^\+Kč\s?49,220$/,
+    )
+    expect(formatMoney(-25_300, 'czk', { digits: 0, signed: true, narrow: true })).toMatch(
+      /^\u2212Kč\s?25,300$/,
+    )
     expect(formatMoney(100, 'JPY')).not.toMatch(/\.00/)
     expect(formatMoney(1, 'USD', { minDigits: 0 })).not.toMatch(/\.00/)
   })
