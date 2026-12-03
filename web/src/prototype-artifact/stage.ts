@@ -68,8 +68,8 @@ const showLanguage = (language: string) => {
 }
 
 export const createStage = (): Stage => {
-  const config = readConfig()
-  let language = pickLanguage(config.languages)
+  let config: DocumentConfig = { languages: ['en'], labels: { en: ENGLISH } }
+  let language = 'en'
   let expanded = false
   const listeners = new Set<() => void>()
   const labels = () => config.labels[language] ?? ENGLISH
@@ -122,6 +122,8 @@ export const createStage = (): Stage => {
   }
 
   const wire = () => {
+    config = readConfig()
+    language = pickLanguage(config.languages)
     showLanguage(language)
     fit()
     announce()

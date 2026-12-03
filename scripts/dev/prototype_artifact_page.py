@@ -304,7 +304,7 @@ def document_head(title: str, swatches: dict[str, str], description: Description
         f'<script type="application/json" id="{CONFIG_ID}">{payload}</script>'
         f'<style data-from="prototype-document">{PAGE_CSS}'
         + (
-            f"@media (prefers-color-scheme: light){{#agnes-prototype-doc,#agnes-prototype-window{{{tokens}}}}}"
+            f"@media (prefers-color-scheme: light){{:root{{{tokens}}}}}"
             if tokens
             else ""
         )
@@ -350,8 +350,8 @@ def window_open(description: Description, start: str) -> str:
 WINDOW_CLOSE = "</div></section>"
 
 PAGE_CSS = """
-body.agnes-prototype-page{margin:0;background:var(--pa-bg);color:var(--pa-text)}
-#agnes-prototype-doc,#agnes-prototype-window{--pa-bg:var(--ds-surface,#fff);--pa-surface:var(--ds-surface-sunken,#f4f4f5);--pa-text:var(--ds-text-primary,#18181b);--pa-muted:var(--ds-text-muted,#55555f);--pa-border:var(--ds-border-strong,var(--ds-border,#d4d4d8));--pa-accent:var(--ds-primary,#2f55d4);--pa-on-accent:#fff;--pa-font:var(--ds-font,system-ui,-apple-system,'Segoe UI',sans-serif);--pa-font-heading:var(--pa-font);--pa-radius:var(--ds-radius-card,10px)}
+html:has(body.agnes-prototype-page),body.agnes-prototype-page{margin:0;background:var(--pa-bg);color:var(--pa-text)}
+:root{--pa-bg:var(--ds-surface,#fff);--pa-surface:var(--ds-surface-sunken,#f4f4f5);--pa-text:var(--ds-text-primary,#18181b);--pa-muted:var(--ds-text-muted,#55555f);--pa-border:var(--ds-border-strong,var(--ds-border,#d4d4d8));--pa-accent:var(--ds-primary,#2f55d4);--pa-on-accent:#fff;--pa-font:var(--ds-font,system-ui,-apple-system,'Segoe UI',sans-serif);--pa-font-heading:var(--pa-font);--pa-radius:var(--ds-radius-card,10px)}
 #agnes-prototype-doc,#agnes-prototype-doc *,#agnes-prototype-window>.pa-bar,#agnes-prototype-window>.pa-bar *{all:revert;box-sizing:border-box}
 #agnes-prototype-doc{display:block;max-width:760px;margin:0 auto;padding:40px 24px 8px;font:16px/1.6 var(--pa-font);color:var(--pa-text);background:var(--pa-bg)}
 #agnes-prototype-doc .pa-top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
