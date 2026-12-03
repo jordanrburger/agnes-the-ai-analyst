@@ -2587,6 +2587,12 @@ def test_the_status_bar_says_disconnected_and_names_missing_columns_without_a_re
     assert all(text in named for text in ("mrr: ", "sales.<b>amount", "both: ", "sales.amount", "crm.amount"))
     assert [m["column"] for m in result["missing"]] == ["sales.<b>amount", "sales.amount", "crm.amount"]
 
+    direct = _direct_missing_columns(node)
+    assert direct["bars"] == 0
+    (named,) = direct["named"]
+    assert all(text in named for text in ("mrr: ", "issues.id"))
+    assert direct["missing"] == [{"query": "mrr", "column": "issues.id"}]
+
 
 _DIRECT_FETCH = r"""
 const encoder = new TextEncoder();
@@ -2609,10 +2615,7 @@ context.fetch = async (url, init) => {
 """
 
 
-def test_the_status_bar_names_a_missing_input_column_of_a_direct_line():
-    node = shutil.which("node")
-    if not node:
-        pytest.skip("Node is needed to execute the reader chrome")
+def _direct_missing_columns(node: str) -> dict:
     start = _CHROME_HARNESS.index("context.fetch = async")
     end = _CHROME_HARNESS.index("const attrs = ")
     script = (_CHROME_HARNESS[:start] + _DIRECT_FETCH + _CHROME_HARNESS[end:]).replace(
@@ -2629,11 +2632,7 @@ def test_the_status_bar_names_a_missing_input_column_of_a_direct_line():
     assert "Agnes.data('mrr')" in script and "removeChild(c)" in script
     run = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=20, check=False)
     assert run.returncode == 0, run.stderr
-    result = json.loads(run.stdout.strip().splitlines()[-1])
-    assert result["bars"] == 0
-    (named,) = result["named"]
-    assert all(text in named for text in ("mrr: ", "issues.id"))
-    assert result["missing"] == [{"query": "mrr", "column": "issues.id"}]
+    return json.loads(run.stdout.strip().splitlines()[-1])
 
 
 def test_bind_marks_an_element_with_its_query_and_row_key():
