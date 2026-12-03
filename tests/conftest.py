@@ -1641,6 +1641,7 @@ def _reserved_names_never_resolve(monkeypatch):
     def _getaddrinfo(host, *args, **kwargs):
         name = host.decode() if isinstance(host, bytes) else host
         if isinstance(name, str) and _is_reserved_name(name.lower().rstrip(".")):
+            name.encode("idna")
             raise _socket.gaierror(_socket.EAI_NONAME, f"Name or service not known: {name}")
         return real_getaddrinfo(host, *args, **kwargs)
 
