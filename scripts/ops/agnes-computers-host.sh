@@ -133,7 +133,7 @@ running_incus() {
 }
 
 packages_installed() {
-  [ "$(dpkg-query -W -f '${db:Status-Status} ' incus btrfs-progs 2>/dev/null)" = "installed installed " ]
+  type -P incus >/dev/null && [ "$(dpkg-query -W -f '${db:Status-Abbrev}|' incus btrfs-progs 2>/dev/null)" = "ii |ii |" ]
 }
 
 install_incus() {
@@ -170,11 +170,11 @@ Signed-By: $ZABBLY_KEY" || true
   if [ -n "$MARKER_PHASE" ]; then
     DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --fix-broken --no-remove >/dev/null || true
   fi
-  if ! DEBIAN_FRONTEND=noninteractive apt-get install -y -qq incus btrfs-progs >/dev/null; then
+  if ! DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-remove incus btrfs-progs >/dev/null; then
     log "Incus cannot be installed"
     exit 1
   fi
-  if ! packages_installed && ! { DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --reinstall incus btrfs-progs >/dev/null && packages_installed; }; then
+  if ! packages_installed && ! { DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-remove --reinstall incus btrfs-progs >/dev/null && packages_installed; }; then
     log "Incus is only partly installed and cannot be repaired"
     exit 1
   fi
@@ -369,7 +369,8 @@ for path in glob.glob("/proc/[0-9]*"):
     try:
         args = open(f"/proc/{name}/cmdline", "rb").read().split(b"\0")
         age = time.time() - os.stat(f"/proc/{name}").st_mtime
-        if os.path.basename(args[0]) != b"dnsmasq" or not wanted.issubset(args):
+        here = os.readlink(f"/proc/{name}/ns/net") == os.readlink("/proc/self/ns/net")
+        if not here or os.path.basename(args[0]) != b"dnsmasq" or not wanted.issubset(args):
             continue
         if which == "orphan" and (int(name) == recorded or age < 30):
             continue
@@ -559,7 +560,7 @@ mounts_below_incus() {
 }
 
 first_entry() {
-  if [ -L "$1" ]; then
+  if [ -L "$1" ] || { [ -e "$1" ] && [ ! -d "$1" ]; }; then
     echo "$1"
   elif [ -e "$1" ]; then
     find "$@" -print -quit
@@ -619,6 +620,9 @@ reset_incus() {
   local units unit target aside attempt mounts sockets=""
   guard_reset
   units="$({ systemctl list-unit-files --plain --no-legend 'incus*.socket' 'incus*.service' || true; } | awk '$1 !~ /lxcfs/ {print $1}' | LC_ALL=C sort -t. -k2 -r)"
+  if [ -z "$units" ] && ! systemctl list-unit-files --no-legend basic.target >/dev/null; then
+    refuse_reset "systemd does not list its units"
+  fi
   log "the setup of the pool agnes was cut off by a restart; it starts over with a clean Incus"
   for unit in $units; do
     case "$unit" in *.socket) systemctl -q is-active "$unit" </dev/null && sockets="$sockets $unit" ;; esac
@@ -679,7 +683,7 @@ prepare_disk() {
     fi
     return 0
   fi
-  if type -P incus >/dev/null || { [ -e "$INCUS_DIR" ] && [ "$(find "$INCUS_DIR" -mindepth 1 -print -quit || echo unreadable)" ]; } || ! udevadm settle --timeout=60; then
+  if type -P incus >/dev/null || [ -L "$INCUS_DIR" ] || { [ -e "$INCUS_DIR" ] && [ "$(find "$INCUS_DIR" -mindepth 1 -print -quit || echo unreadable)" ]; } || ! udevadm settle --timeout=60; then
     return 0
   fi
   declare_disk
@@ -726,7 +730,9 @@ def folders(*parts):
 def fault(folder, kind, name):
     path = os.path.join(top, folder, name, "backup.yaml")
     try:
-        with open(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), encoding="utf-8") as handle:
+        with open(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), encoding="utf-8") as handle:
+            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                return "its backup.yaml is not a file"
             text = handle.read()
         backup = yaml.safe_load(text)
         if not isinstance(backup, dict):
@@ -759,7 +765,7 @@ if subprocess.run(["mount", "-o", options, disk, top], stdin=subprocess.DEVNULL)
     stop("the Computers disk cannot be mounted to check its machines")
 try:
     store = os.path.join(top, "agnes-set-aside")
-    for folder in ("agnes-set-aside", "containers-snapshots", "virtual-machines-snapshots", "containers", "virtual-machines"):
+    for folder in ("agnes-set-aside", "containers-snapshots", "virtual-machines-snapshots", "containers", "virtual-machines", "custom"):
         folders(folder)
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
 
@@ -769,8 +775,11 @@ try:
             os.makedirs(store, mode=0o700, exist_ok=True)
             os.rename(source, os.path.join(store, f"{stamp}-{folder}-{name}"))
 
-    space = os.statvfs(top)
-    free = space.f_bavail * space.f_frsize // 2**20
+    try:
+        space = os.statvfs(top)
+        free = space.f_bavail * space.f_frsize // 2**20
+    except OSError:
+        free = low
     if free < low:
         warn(f"the Computers disk is full ({free} MiB free); if the recovery stops below, free space on it first")
     for folder in ("containers", "virtual-machines", "custom"):
@@ -1084,6 +1093,7 @@ recover_pool() {
   guarded_computer_profile
   body="$known"
   if [ -z "$POOL_STATUS" ]; then
+    check_marker_disk
     set_aside_machines
     body="{\"pools\":[{\"name\":\"agnes\",\"driver\":\"btrfs\",\"config\":{\"source\":\"$DISK\"}}]}"
   fi
