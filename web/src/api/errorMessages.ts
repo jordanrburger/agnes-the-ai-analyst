@@ -1,6 +1,7 @@
 import { ApiError, rawDetail } from './errors'
 import { formatBytes as bytesText } from '../patterns/numberFormat'
 import { pluralize } from '../patterns/pluralize'
+import { currentBrand } from '../brand'
 
 type Info = Record<string, unknown>
 type Message = string | ((info: Info) => string)
@@ -131,13 +132,14 @@ const MESSAGES: Record<string, Message> = {
   data_apps_disabled: 'Data apps are not turned on for this instance. Ask an admin to enable them.',
   data_app_not_found:
     'This app no longer exists, or you no longer have access to it. Go back to the list of apps.',
-  linked_app_not_hosted:
-    'This app runs outside Agnes, so deploying, stopping and logs do not apply to it.',
-  linked_app_has_no_runtime: 'This app runs outside Agnes, so hosting settings do not apply to it.',
+  linked_app_not_hosted: () =>
+    `This app runs outside ${currentBrand().full}, so deploying, stopping and logs do not apply to it.`,
+  linked_app_has_no_runtime: () =>
+    `This app runs outside ${currentBrand().full}, so hosting settings do not apply to it.`,
   external_url_required: 'Enter the address of the external app.',
   invalid_external_url: 'Enter a full http(s) address for the external app.',
   external_url_requires_linked: 'An address can only be set on a linked app.',
-  invalid_repo_mode: 'Choose whether the app is hosted by Agnes or linked.',
+  invalid_repo_mode: () => `Choose whether the app is hosted by ${currentBrand().full} or linked.`,
   nothing_to_update: 'There is nothing to save yet. Change something first.',
   owner_cannot_author:
     "The app's owner is no longer allowed to build apps, so code cannot be pushed to this app. Ask an admin to add the owner to a group with Build apps in Access.",
@@ -320,8 +322,8 @@ const MESSAGES: Record<string, Message> = {
   policy_unknown_variable: 'Use only $user_email, $user_id or $user_groups as policy variables.',
   policy_var_in_pattern_position:
     'Use equality or list_contains for identity variables instead of using them as LIKE or regular-expression patterns.',
-  policy_function_duckdb_only:
-    'That function runs only on the Agnes server. Use a function supported by the remote data source.',
+  policy_function_duckdb_only: () =>
+    `That function runs only on the ${currentBrand().full} server. Use a function supported by the remote data source.`,
   policy_untranspilable:
     'That policy cannot be translated for the remote data source. Simplify the SQL and preview it again.',
   policy_probe_failed:
@@ -416,8 +418,8 @@ const MESSAGES: Record<string, Message> = {
     [sentence(info.message), sentence(info.hint)].filter(Boolean).join(' ') ||
     'That is too large for the server to accept.',
   invalid_secret: 'Use a signing secret of 16 to 512 characters.',
-  secret_not_allowed:
-    'Only GitHub, Linear and Jira signatures use your own secret. Pick one of them or let Agnes make the secret.',
+  secret_not_allowed: () =>
+    `Only GitHub, Linear and Jira signatures use your own secret. Pick one of them or let ${currentBrand().full} make the secret.`,
   capability_evidence_choice_invalid:
     'That capability can no longer be picked. Pick another one, or answer Yes without one.',
 }

@@ -85,9 +85,9 @@ export function MacosApp({
       {connectUrl ? (
         <p className="tw:m-0">
           Already installed?{' '}
-          <ButtonInline onClick={() => open(connectUrl)}>Open in the Agnes app</ButtonInline> to
-          sign in to this instance. The link only names this instance; the app asks you to confirm
-          before it does anything.
+          <ButtonInline onClick={() => open(connectUrl)}>Open in the {brandShort} app</ButtonInline>{' '}
+          to sign in to this instance. The link only names this instance; the app asks you to
+          confirm before it does anything.
         </p>
       ) : null}
       <Callout title="From a terminal instead">
