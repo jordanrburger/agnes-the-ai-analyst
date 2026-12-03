@@ -1,0 +1,395 @@
+import AgnesCore
+import XCTest
+
+@testable import AgnesPhone
+
+actor FakeHomeBackend: HomeBackend {
+  var brief: Result<JSONValue, APIError> = .success(.object(["data": .array([]), "findings": .array([])]))
+  var pins: Result<JSONValue, APIError> = .success(.object(["pins": .array([])]))
+  var feed: JSONValue = .object(["state": .string("ready"), "items": .array([])])
+  private(set) var deliveries: [[String]] = []
+  private(set) var pinReads = 0
+  private var holdsFeed = false
+  var feedError: APIError?
+
+  func failFeed(_ error: APIError) { feedError = error }
+  private var heldFeed: CheckedContinuation<Void, Never>?
+
+  func setBrief(_ value: Result<JSONValue, APIError>) { brief = value }
+  func setPins(_ value: Result<JSONValue, APIError>) { pins = value }
+  func holdFeed() { holdsFeed = true }
+  var isHoldingFeed: Bool { heldFeed != nil }
+
+  func releaseFeed() {
+    heldFeed?.resume()
+    heldFeed = nil
+  }
+
+  func monitoringBrief() async throws -> JSONValue { try brief.get() }
+
+  func recordDeliveries(_ findings: [FindingLine]) async throws {
+    deliveries.append(findings.map(\.deliveryKey))
+  }
+
+  func homePins() async throws -> JSONValue {
+    pinReads += 1
+    return try pins.get()
+  }
+
+  func dayFeed(_ kind: DayKind, timeZone: String) async throws -> JSONValue {
+    if holdsFeed, kind == .meetings {
+      holdsFeed = false
+      await withCheckedContinuation { heldFeed = $0 }
+    }
+    if let feedError { throw feedError }
+    return feed
+  }
+
+  func dayBrief(_ kind: DayKind, id: String, timeZone: String) async throws -> JSONValue { .object([:]) }
+}
+
+@MainActor
+final class HomeTests: XCTestCase {
+  private let session = AuthSession(
+    origin: "https://agnes.example.com", token: "secret", tokenID: "tok-1", email: "a@example.com", expiresAt: nil)
+
+  private func temporaryCache() -> HomeCache {
+    HomeCache(root: FileManager.default.temporaryDirectory.appendingPathComponent("home-\(UUID().uuidString)"))
+  }
+
+  private func makeApp(backend: FakeNeedsYouBackend, cache: HomeCache) -> AppModel {
+    let push = PushRegistrar(
+      system: FakePushSystem(status: .authorized), makeBackend: { _ in FakePushBackend() },
+      store: FakePushStore(), environment: "sandbox",
+      defaults: UserDefaults(suiteName: "HomeTests-\(UUID().uuidString)")!)
+    let model = AppModel(
+      push: push, reconciler: NotificationReconciler(tray: FakeTray()), accounts: FakeAccountStore(),
+      teardown: { _, _ in TeardownResult(confirmed: true) }, needsYouBackend: { _ in backend },
+      pendingUnregisters: FakePendingStore(),
+      defaults: UserDefaults(suiteName: "HomeTests-\(UUID().uuidString)")!, homeCache: cache)
+    model.adopt(session)
+    model.sceneActive = true
+    return model
+  }
+
+  private func makeHome(
+    _ backend: FakeHomeBackend, cache: HomeCache, account: Account, current: @escaping @MainActor () -> Bool = { true }
+  ) -> HomeModel {
+    HomeModel(
+      account: account, backend: backend, cache: cache, isCurrent: current, onUnauthorized: {}, timeZone: "UTC")
+  }
+
+  private static func brief(findings: [(String, Int)]) -> JSONValue {
+    .object([
+      "data": .array([
+        .object([
+          "name": .string("Revenue set"),
+          "indicators": .array([.object(["id": .string("i1"), "name": .string("Revenue")])]),
+          "evaluation": .object([
+            "result": .object([
+              "observations": .array([
+                .object([
+                  "indicator_id": .string("i1"), "name": .string("Revenue"), "status": .string("ready"),
+                  "value": .number(120), "previous": .number(100),
+                ])
+              ])
+            ])
+          ]),
+        ])
+      ]),
+      "findings": .array(
+        findings.map { id, revision in
+          .object([
+            "id": .string(id), "status": .string("open"), "new": .bool(true),
+            "attention_revision": .number(Double(revision)), "headline": .string("Headline \(id)"),
+          ])
+        }),
+    ])
+  }
+
+  func testHomeShowingThreeCardsDoesNotMarkTheInboxSeen() async {
+    let backend = FakeNeedsYouBackend(newCount: 4)
+    let app = makeApp(backend: backend, cache: temporaryCache())
+    app.setNeedsYouListShowing(false)
+    XCTAssertEqual(app.tab, .home)
+    XCTAssertFalse(app.needsYouOpen)
+
+    await app.refreshNeedsYou()
+
+    let calls = await backend.calls
+    XCTAssertEqual(calls, ["list", "count"])
+    XCTAssertEqual(app.counts[session.origin], 4)
+  }
+
+  func testReplacingOrSigningOutAnAccountPurgesItsHomeCache() async {
+    let cache = temporaryCache()
+    let app = makeApp(backend: FakeNeedsYouBackend(newCount: 0), cache: cache)
+    let first = app.selectedAccount!
+    cache.save(HomeSnapshot(numbers: WatchedNumbers(numbers: [], findings: [], origin: .pins)), for: first)
+    XCTAssertNotNil(cache.load(first))
+
+    app.adopt(
+      AuthSession(
+        origin: session.origin, token: "secret-2", tokenID: "tok-2", email: "a@example.com", expiresAt: nil))
+    XCTAssertNil(cache.load(first))
+
+    let second = app.selectedAccount!
+    cache.save(HomeSnapshot(), for: second)
+    await app.signOut()
+    XCTAssertNil(cache.load(second))
+  }
+
+  func testALateAnswerAfterAnAccountSwitchIsDiscardedAndNotCached() async {
+    let backend = FakeHomeBackend()
+    await backend.holdFeed()
+    let cache = temporaryCache()
+    let account = Account.signedIn(session)
+    var current = true
+    let home = makeHome(backend, cache: cache, account: account, current: { current })
+
+    let load = Task { await home.loadDay(.meetings) }
+    while await !backend.isHoldingFeed { await Task.yield() }
+    current = false
+    await backend.releaseFeed()
+    await load.value
+
+    XCTAssertNil(home.meetings.value)
+    XCTAssertNil(cache.load(account))
+  }
+
+  func testMonitoringOffOrEmptyFallsBackToPins() async {
+    let pins = JSONValue.object([
+      "pins": .array([
+        .object([
+          "id": .string("p1"), "available": .bool(true), "position": .number(0), "artifact_title": .string("Sales"),
+          "query_name": .string("orders"),
+          "last_value": .object([
+            "columns": .array([.string("value"), .string("previous")]),
+            "rows": .array([.array([.number(42), .number(40)])]),
+            "refreshed_at": .string("2026-12-03T08:00:00Z"),
+          ]),
+        ])
+      ])
+    ])
+    let backend = FakeHomeBackend()
+    await backend.setBrief(.failure(.server(status: 404, code: "monitored_indicators_disabled", message: nil)))
+    await backend.setPins(.success(pins))
+    let home = makeHome(backend, cache: temporaryCache(), account: Account.signedIn(session))
+
+    await home.loadNumbers()
+    XCTAssertEqual(home.numbers.value?.origin, .pins)
+    XCTAssertEqual(home.numbers.value?.numbers.first?.value, 42)
+    XCTAssertEqual(home.numbers.value?.numbers.first?.source, "Sales")
+
+    await backend.setBrief(.success(.object(["data": .array([]), "findings": .array([])])))
+    await home.loadNumbers()
+    XCTAssertEqual(home.numbers.value?.origin, .pins)
+    let reads = await backend.pinReads
+    XCTAssertEqual(reads, 2)
+  }
+
+  func testNoPercentageIsComputedFromAMissingOrZeroPrevious() {
+    XCTAssertNil(NumberChange.of(value: 10, previous: nil, unit: nil))
+    XCTAssertNil(NumberChange.of(value: nil, previous: 5, unit: nil))
+    XCTAssertEqual(NumberChange.of(value: 10, previous: 0, unit: nil), .difference(10))
+    XCTAssertNil(NumberChange.of(value: 0, previous: 0, unit: nil))
+    XCTAssertEqual(NumberChange.of(value: 12, previous: 10, unit: "%"), .points(2))
+    XCTAssertEqual(NumberChange.of(value: 120, previous: 100, unit: nil), .percent(20))
+  }
+
+  func testFindingsAreRecordedOnlyWhileVisibleOnAnUnobscuredHomeAndAgainForANewRevision() async {
+    let backend = FakeHomeBackend()
+    await backend.setBrief(.success(Self.brief(findings: [("f1", 3), ("f2", 1)])))
+    let home = makeHome(backend, cache: temporaryCache(), account: Account.signedIn(session))
+
+    await home.loadNumbers()
+    let first = home.numbers.value!.findings[0]
+    home.findingVisible(first, true)
+    await home.pendingDelivery?.value
+    var recorded = await backend.deliveries
+    XCTAssertEqual(recorded, [])
+
+    home.setUnobscured(true)
+    await home.pendingDelivery?.value
+    home.findingVisible(first, true)
+    await home.pendingDelivery?.value
+    recorded = await backend.deliveries
+    XCTAssertEqual(recorded, [["f1:3"]])
+
+    await backend.setBrief(.success(Self.brief(findings: [("f1", 4), ("f2", 1)])))
+    await home.loadNumbers()
+    await home.pendingDelivery?.value
+    recorded = await backend.deliveries
+    XCTAssertEqual(recorded, [["f1:3"], ["f1:4"]])
+
+    home.setUnobscured(false)
+    home.findingVisible(home.numbers.value!.findings[1], true)
+    await home.pendingDelivery?.value
+    recorded = await backend.deliveries
+    XCTAssertEqual(recorded, [["f1:3"], ["f1:4"]])
+  }
+
+  private func twoAccounts(cache: HomeCache) -> (AppModel, Account, Account) {
+    let app = makeApp(backend: FakeNeedsYouBackend(newCount: 0), cache: cache)
+    let a = app.selectedAccount!
+    app.adopt(
+      AuthSession(
+        origin: "https://other.example.com", token: "other", tokenID: "tok-b", email: "b@example.com",
+        expiresAt: nil))
+    let b = app.selectedAccount!
+    return (app, a, b)
+  }
+
+  func testALate401ForAnAccountNoLongerSelectedStillExpiresItAndPurgesItsCache() async {
+    let cache = temporaryCache()
+    let (app, a, b) = twoAccounts(cache: cache)
+    app.select(a.origin)
+    let backend = FakeHomeBackend()
+    await backend.holdFeed()
+    await backend.failFeed(.unauthorized)
+    let home = HomeModel.make(for: app, backend: backend)!
+    cache.save(HomeSnapshot(), for: a)
+
+    let load = Task { await home.loadDay(.meetings) }
+    while await !backend.isHoldingFeed { await Task.yield() }
+    app.select(b.origin)
+    await backend.releaseFeed()
+    await load.value
+
+    XCTAssertFalse(app.accounts.contains(a))
+    XCTAssertEqual(app.selectedAccount, b)
+    XCTAssertNil(cache.load(a))
+  }
+
+  func testAnObsoleteHomeNeverAppliesOrCachesAfterSwitchingAwayAndBack() async {
+    let cache = temporaryCache()
+    let (app, a, b) = twoAccounts(cache: cache)
+    app.select(a.origin)
+    let backend = FakeHomeBackend()
+    await backend.holdFeed()
+    let home = HomeModel.make(for: app, backend: backend)!
+
+    let load = Task { await home.loadDay(.meetings) }
+    while await !backend.isHoldingFeed { await Task.yield() }
+    app.select(b.origin)
+    app.select(a.origin)
+    await backend.releaseFeed()
+    await load.value
+
+    XCTAssertEqual(app.selectedAccount, a)
+    XCTAssertFalse(home.belongs(to: app))
+    XCTAssertNil(home.meetings.value)
+    XCTAssertNil(cache.load(a))
+  }
+
+  func testAnUncertainTopicIsReusedInsteadOfCreatedAgain() async {
+    let backend = FakeAskBackend()
+    let model = AgnesComposerModel(attached: nil)
+    let typed = "How did sales do?"
+    model.text = typed
+
+    let first = await model.start(backend: backend, stillCurrent: { true })
+    guard case .notice = first else { return XCTFail("expected an uncertain outcome") }
+    XCTAssertNotNil(model.uncertain)
+    XCTAssertEqual(model.text, typed)
+
+    let second = await model.start(backend: backend, stillCurrent: { true })
+    XCTAssertEqual(second, .opened(AgentRoute(slug: "agnes", name: "Agnes", threadID: "s-landed")))
+    let creates = await backend.creates
+    XCTAssertEqual(creates, 1)
+  }
+
+  func testALookupThatFailsAsksToCheckTeamAndKeepsTheText() async {
+    let backend = FakeAskBackend()
+    await backend.failLookup()
+    let model = AgnesComposerModel(attached: nil)
+    let typed = "How did sales do?"
+    model.text = typed
+    _ = await model.start(backend: backend, stillCurrent: { true })
+
+    let second = await model.start(backend: backend, stillCurrent: { true })
+    guard case .notice = second else { return XCTFail("expected a notice") }
+    XCTAssertNotNil(model.uncertain)
+    XCTAssertEqual(model.text, typed)
+    let creates = await backend.creates
+    XCTAssertEqual(creates, 1)
+  }
+
+  func testASavedArtifactGivesItsCanonicalReaderLink() {
+    XCTAssertEqual(
+      AgnesContext.savedLink(readerURL: "https://reader.example.com/p/Ab12Cd34", shareID: "Ab12Cd34")?.absoluteString,
+      "https://reader.example.com/p/Ab12Cd34")
+    XCTAssertNil(AgnesContext.savedLink(readerURL: "https://reader.example.com/p/other", shareID: "Ab12Cd34"))
+  }
+
+  func testAnObservationNamesItsOwnSourceNotItsSet() {
+    let numbers = WatchedNumbers.fromBrief(
+      .object([
+        "data": .array([
+          .object([
+            "name": .string("My set"),
+            "indicators": .array([.object(["id": .string("i1")])]),
+            "evaluation": .object([
+              "result": .object([
+                "observations": .array([
+                  .object([
+                    "indicator_id": .string("i1"), "name": .string("Orders"), "status": .string("ready"),
+                    "value": .number(5),
+                    "source": .object(["kind": .string("metric"), "metric_id": .string("sales.orders")]),
+                  ])
+                ])
+              ])
+            ]),
+          ])
+        ])
+      ]))
+    XCTAssertEqual(numbers.numbers.first?.source, "sales.orders")
+  }
+
+  func testEachTodayFeedKeepsItsOwnStaleness() async {
+    let cache = temporaryCache()
+    let account = Account.signedIn(session)
+    let feed = DayFeed(state: .ready, items: [], message: nil, moreURL: nil)
+    cache.save(HomeSnapshot(meetings: feed, meetingsAt: Date(), tasks: feed, tasksAt: Date()), for: account)
+    let backend = FakeHomeBackend()
+    let home = makeHome(backend, cache: cache, account: account)
+    XCTAssertTrue(home.meetings.isStale)
+    XCTAssertTrue(home.tasks.isStale)
+
+    await home.loadDay(.tasks)
+    XCTAssertTrue(home.meetings.isStale)
+    XCTAssertFalse(home.tasks.isStale)
+  }
+}
+
+actor FakeAskBackend: AskBackend {
+  private(set) var creates = 0
+  private var lookupFails = false
+
+  func failLookup() { lookupFails = true }
+
+  func agents() async throws -> [AgentSummary] {
+    [AgentSummary(id: "a1", slug: "agnes", name: "Agnes", role: nil, initials: "A", isDefault: true, mine: false)]
+  }
+
+  func createTopic(agentSlug: String, title: String) async throws -> AgentThreadRow {
+    creates += 1
+    throw APIError.transport("timed out")
+  }
+
+  func threads(agentSlug: String, pageSize: Int, maxPages: Int) async throws -> [AgentThreadRow] {
+    if lookupFails { throw APIError.transport("offline") }
+    return [
+      AgentThreadRow.decode(.object(["session_id": .string("s-main"), "kind": .string("main")])),
+      AgentThreadRow.decode(
+        .object([
+          "session_id": .string("s-old"), "title": .string("How did sales do?"), "message_count": .number(4),
+          "last_message_at": .string("2026-12-03T08:00:00Z"),
+        ])),
+      AgentThreadRow.decode(
+        .object([
+          "session_id": .string("s-landed"), "title": .string("How did sales do?"), "message_count": .number(0),
+        ])),
+    ].compactMap { $0 }
+  }
+}

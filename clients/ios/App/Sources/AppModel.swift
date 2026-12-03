@@ -27,11 +27,9 @@ protocol ConversationLookup: Sendable {
 extension AgnesAPI: ConversationLookup {}
 
 enum MainTab: Hashable {
-  case needsYou
-  case agents
+  case home
+  case team
   case artifacts
-  case apps
-  case more
 }
 
 enum NoticeKind: Equatable, Sendable {
@@ -85,9 +83,13 @@ final class AppModel {
   }
   var path: [ScreenRoute] = []
   @ObservationIgnored private(set) var drafts = DraftStore()
-  var tab: MainTab = .needsYou {
-    didSet { if oldValue == .needsYou, tab != .needsYou { needsYou.clearSeenMarks() } }
+  var tab: MainTab = .home {
+    didSet { if oldValue == .home, tab != .home { needsYou.clearSeenMarks() } }
   }
+  var needsYouOpen = false {
+    didSet { if oldValue, !needsYouOpen { needsYou.clearSeenMarks() } }
+  }
+  @ObservationIgnored private var openingMessages: [String: String] = [:]
   private(set) var shownCounts: [String: Int] = [:]
   var typedInstance: String
   var addingServer = false {
@@ -102,6 +104,7 @@ final class AppModel {
   let offline: OfflineLibrary
   let reconciler: NotificationReconciler
   let links: UniversalLinks
+  let homeCache: HomeCache
 
   typealias Teardown = @Sendable (AuthSession, PushBinding?) async -> TeardownResult
 
@@ -148,7 +151,7 @@ final class AppModel {
     deviceCheck: (any DeviceOwnerChecking)? = nil, pushInbox: ((AgnesAPI) -> any PushInboxBackend)? = nil,
     dismissSheets: (@MainActor () -> Void)? = nil, conversationLookup: ((AgnesAPI) -> any ConversationLookup)? = nil,
     commentDrafts: CommentDraftStore? = nil, offline: OfflineLibrary? = nil, defaults: UserDefaults = .standard,
-    servers: ServerWatch? = nil, links: UniversalLinks? = nil,
+    servers: ServerWatch? = nil, links: UniversalLinks? = nil, homeCache: HomeCache? = nil,
     webSignIn: (@MainActor (URL, String) async throws -> URL)? = nil
   ) {
     if let webSignIn {
@@ -158,6 +161,7 @@ final class AppModel {
       self.webSignIn = { try await session.run(url: $0, callbackScheme: $1) }
     }
     self.links = links ?? UniversalLinks()
+    self.homeCache = homeCache ?? HomeCache()
     self.servers = servers ?? ServerWatch()
     let push = push ?? PushRegistrar.live()
     self.push = push
@@ -241,7 +245,10 @@ final class AppModel {
       }
     }
     accounts = live
-    if store.answered { offline.sweep(keeping: live) }
+    if store.answered {
+      offline.sweep(keeping: live)
+      self.homeCache.sweep(keeping: live)
+    }
     for account in live {
       push.begin(account)
       beginOffline(account)
@@ -403,6 +410,7 @@ final class AppModel {
     readerHosts[account.origin] = nil
     readerOrigins[account.origin] = nil
     accounts = AccountStore.ordered(accounts + [account])
+    homeCache.sweep(keeping: accounts)
     links.signedIn()
     addingServer = false
     commentDrafts.purge(origin: account.origin, keeping: account.session)
@@ -443,7 +451,9 @@ final class AppModel {
     path = []
     drafts = DraftStore()
     openings.clear()
-    tab = .needsYou
+    openingMessages = [:]
+    tab = .home
+    needsYouOpen = false
     needsYou = NeedsYouModel()
   }
 
@@ -475,6 +485,7 @@ final class AppModel {
     readerHosts[account.origin] = nil
     readerOrigins[account.origin] = nil
     accounts.removeAll { $0.origin == account.origin }
+    homeCache.sweep(keeping: accounts)
     store.remove(origin: account.origin)
     if !accounts.isEmpty { reconciler.tray.setBadge(iconBadge) }
     countApplied[account.origin] = nil
@@ -729,13 +740,13 @@ final class AppModel {
     guard isCurrent(account) else { return }
     if session?.origin != account.origin { show(account) }
     path = [.artifact(route)]
-    tab = .agents
+    tab = .team
   }
 
   func showLinkedArtifact(_ route: ArtifactRoute, in account: Account) {
     guard session?.origin == account.origin else { return showArtifact(route, in: account) }
     path.append(.artifact(route))
-    tab = .agents
+    tab = .team
   }
 
   var switchLosesText: Bool {
@@ -756,7 +767,17 @@ final class AppModel {
   func open(_ route: AgentRoute) {
     guard session != nil else { return }
     path = [.agent(route)]
-    tab = .agents
+    tab = .team
+  }
+
+  func open(_ route: AgentRoute, firstMessage: String) {
+    guard session != nil, let sessionID = route.threadID else { return }
+    openingMessages[sessionID] = firstMessage
+    open(route)
+  }
+
+  func takeFirstMessage(for sessionID: String) -> String? {
+    openingMessages.removeValue(forKey: sessionID)
   }
 
   func restore() async {
@@ -963,7 +984,7 @@ final class AppModel {
   }
 
   var needsYouOnScreen: Bool {
-    session != nil && sceneActive && tab == .needsYou && needsYouListShowing && !push.explainerVisible
+    session != nil && sceneActive && tab == .home && needsYouListShowing && !push.explainerVisible
   }
 
   func setNeedsYouListShowing(_ showing: Bool, revision: Int? = nil) {
@@ -1240,7 +1261,8 @@ final class AppModel {
   }
 
   private func openNeedsYou() {
-    tab = .needsYou
+    tab = .home
+    needsYouOpen = true
     needsYouRequests += 1
     Task { await refreshNeedsYou() }
   }

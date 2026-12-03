@@ -263,4 +263,68 @@ enum PhoneText {
   static func steps(_ count: Int) -> String {
     count == 1 ? Vocabulary.chatStepsOne : Vocabulary.chatStepsCount(count: count)
   }
+
+  static let homeTitle = "Home"
+  static let teamTitle = "Team"
+  static let todayTitle = "Today"
+  static let monitoredTitle = "Monitored indicators"
+  static let pickHome = "Artifacts you open from Home appear here."
+  static let showAllNeedsYou = "Show all"
+  static let nothingWaiting = "Nothing is waiting for you."
+  static let homeMenu = "Apps and more"
+  static let done = "Done"
+  static let noMonitored = "Nothing monitored yet. Pin numbers to Home on the web to see them here."
+  static let numberUnavailable = "No value right now"
+  static let numberStale = "Out of date"
+  static let percentPoints = "pts"
+  static let newFinding = "New finding"
+  static let allDay = "All day"
+  static let noMeetingsLeft = "No meetings today."
+  static let noOpenIssues = "No open issues assigned to you."
+  static let connectOnWeb = "Connect on the web"
+  static let homeWebPath = "/dashboard"
+  static let preparingBrief = "Preparing a brief…"
+  static let nothingNew = "Nothing new since last time."
+  static let briefGone = "This is no longer on today’s list."
+  static let briefNotConfigured = "Briefs need a server-side model. An admin can set one up."
+  static let briefFailed = "The brief couldn’t be prepared right now."
+  static let briefTitle = "Brief"
+  static let askAgnes = "Ask \(brand)"
+  static let askAgnesHint = "Starts a new conversation with \(brand)."
+  static let askAgnesAboutHint = "Starts a new conversation with \(brand) about this artifact."
+  static let agnesComposerPrompt = "Ask \(brand) anything"
+  static let agnesRemoveArtifact = "Remove the artifact link"
+  static let agnesUnavailable =
+    "New conversations can’t be started from here on this server. Open Team to talk to an agent."
+  static let agnesUncertain =
+    "It is not clear whether the conversation was started. Press Send again to check first, so nothing is sent twice."
+  static let agnesCheckTeam = "Check Team before sending again."
+  static let agnesNoDefaultAgent = "This server has no default agent to ask. Open Team to choose an agent."
+
+  static func agnesAbout(_ title: String) -> String { "About \(title)" }
+
+  static func briefLimited(_ seconds: Int?) -> String {
+    seconds.map { "Several briefs were just prepared. Try again in \($0) seconds." }
+      ?? "Several briefs were just prepared. Try again in a moment."
+  }
+
+  static func preparedAt(_ when: String) -> String { "Prepared \(when)" }
+
+  static func lastLoaded(_ when: String) -> String { "Last loaded \(when)" }
+
+  static func dayNotConnected(_ kind: DayKind) -> String {
+    kind == .meetings ? "Your calendar is not connected." : "Your issue tracker is not connected."
+  }
+
+  static func dayExpired(_ kind: DayKind) -> String {
+    kind == .meetings ? "Your calendar sign-in has expired." : "Your issue tracker sign-in has expired."
+  }
+
+  static func dayUnavailable(_ kind: DayKind) -> String {
+    kind == .meetings ? "Your calendar can’t be read here." : "Your issues can’t be read here."
+  }
+
+  static func dayFailed(_ kind: DayKind) -> String {
+    kind == .meetings ? "Your calendar couldn’t be read right now." : "Your issues couldn’t be read right now."
+  }
 }

@@ -228,6 +228,7 @@ struct ConversationScreen: View {
       },
       onVisibilityChange: { session, visible in setVisible(session, visible) },
       drafts: drafts)
+    if let first = app.takeFirstMessage(for: sessionID) { model?.sendWhenReady(first) }
   }
 
   private func createTopic() async {

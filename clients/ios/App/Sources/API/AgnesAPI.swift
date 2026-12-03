@@ -842,3 +842,37 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
     return value
   }
 }
+
+extension AgnesAPI: HomeBackend {
+  func monitoringBrief() async throws -> JSONValue {
+    try await send("GET", "/api/v1/monitoring/brief", query: [URLQueryItem(name: "client_id", value: HomeModel.clientID)])
+  }
+
+  func recordDeliveries(_ findings: [FindingLine]) async throws {
+    guard !findings.isEmpty else { return }
+    let entries = findings.map { finding in
+      JSONValue.object([
+        "finding_id": .string(finding.id), "attention_revision": .number(Double(finding.attentionRevision)),
+      ])
+    }
+    _ = try await send(
+      "POST", "/api/v1/monitoring/deliveries",
+      body: .object(["client_id": .string(HomeModel.clientID), "findings": .array(entries)]))
+  }
+
+  func homePins() async throws -> JSONValue {
+    try await send("GET", "/api/me/home/pins", query: [URLQueryItem(name: "with_values", value: "true")])
+  }
+
+  func dayFeed(_ kind: DayKind, timeZone: String) async throws -> JSONValue {
+    try await send("GET", "/api/me/home/day/\(kind.rawValue)", query: [URLQueryItem(name: "tz", value: timeZone)])
+  }
+
+  func dayBrief(_ kind: DayKind, id: String, timeZone: String) async throws -> JSONValue {
+    try await send(
+      "POST", "/api/me/home/day/brief",
+      body: .object([
+        "kind": .string(kind.briefKind), "id": .string(id), "tz": .string(timeZone), "numbers": .array([]),
+      ]))
+  }
+}
