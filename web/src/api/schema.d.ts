@@ -50667,11 +50667,13 @@ export interface components {
             updated_at?: string | null;
         };
         RubricBody: {
+            coordinators_description?: string | null;
             coordinators_group_id?: string | null;
             enabled: boolean;
             responders?: components["schemas"]["ResponderBody"][];
         };
         RubricView: {
+            coordinators_description: string | null;
             coordinators_group_id: string | null;
             default_group_id: string | null;
             enabled: boolean;

@@ -145390,6 +145390,18 @@
         "additionalProperties": false,
         "description": "The rubric an admin saves. The read-only fields of the rubric as read are accepted and ignored.",
         "properties": {
+          "coordinators_description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the coordinators take on purpose, beyond reports nobody else takes; triage reads it.",
+            "title": "Coordinators Description"
+          },
           "coordinators_group_id": {
             "anyOf": [
               {
@@ -145422,6 +145434,17 @@
       "RubricView": {
         "description": "The instance's rubric and its default responder.",
         "properties": {
+          "coordinators_description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Coordinators Description"
+          },
           "coordinators_group_id": {
             "anyOf": [
               {
@@ -145494,6 +145517,7 @@
         "required": [
           "responders",
           "coordinators_group_id",
+          "coordinators_description",
           "default_group_id",
           "enabled",
           "enabled_at",

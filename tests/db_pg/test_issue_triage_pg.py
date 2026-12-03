@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
 import sqlalchemy as sa
 
 from connectors.llm.exceptions import LLMQuotaExhaustedError, LLMTimeoutError, LLMTruncatedError
+from src.issue_triage import TRIAGE_SYSTEM
 from src.models.issue_triage import TRIAGE_JOB_KIND
 from tests.db_pg._issue_helpers import add_comment, auth, file_report, repo
 
@@ -156,7 +158,10 @@ def test_a_report_triage_gives_the_support_tracker_is_sent(env):
     assert call["model"] == "claude-sonnet-5-5"
     assert call["workload"] == "issue_triage"
     assert call["schema"]["properties"]["responder_id"]["enum"] == ["support", "default"]
-    assert "`support`: Support. Takes: Agnes itself is broken." in call["system"]
+    assert call["system"] == TRIAGE_SYSTEM + (
+        "- `support`: Support. Takes: Agnes itself is broken.\n"
+        "- `default`: the coordinators. Takes every report no other responder clearly takes."
+    )
     assert '<untrusted field="title">' in call["prompt"]
     assert call["timeout_s"] == 60.0
     assert call["max_tokens"] == 1024
@@ -441,11 +446,46 @@ def test_the_rubric_as_shown_saves_back_unchanged_and_unknown_fields_are_still_r
     _rubric_on(env, TRACKER)
     shown = env["client"].get(RUBRIC, headers=auth(env["admin_token"])).json()
     assert {"default_group_id", "enabled_at", "updated_at", "updated_by"} <= shown.keys()
+    assert shown["coordinators_description"] is None
 
     saved = _put_rubric(env, **shown)
     assert saved.status_code == 200, saved.text
     assert (saved.json()["responders"], saved.json()["enabled"]) == (shown["responders"], True)
     assert _put_rubric(env, **shown, colour="red").status_code == 422
+
+
+def test_the_coordinators_description_round_trips_through_the_cli_and_reaches_the_prompt(env, tmp_path, monkeypatch):
+    from cli.main import app
+    from tests._cli import CliRunner
+
+    headers = auth(env["admin_token"])
+    monkeypatch.setattr("cli.commands.admin_issue.api_get", lambda path, **kw: env["client"].get(path, headers=headers))
+    monkeypatch.setattr(
+        "cli.commands.admin_issue.api_put", lambda path, **kw: env["client"].put(path, headers=headers, **kw)
+    )
+    takes = "Requests only a super admin can run, such as moving an app to another owner."
+    rubric = tmp_path / "rubric.json"
+    rubric.write_text(json.dumps({"responders": [TRACKER], "coordinators_description": takes, "enabled": True}))
+    runner = CliRunner()
+    assert runner.invoke(app, ["admin", "issue", "rubric", "set", str(rubric)]).exit_code == 0
+    shown = runner.invoke(app, ["admin", "issue", "rubric", "show"])
+    assert takes in shown.output
+    as_json = json.loads(runner.invoke(app, ["admin", "issue", "rubric", "show", "--json"]).output)
+    assert as_json["coordinators_description"] == takes
+
+    row = file_report(env["client"], env["analyst_token"])
+    _run_triage(row["id"])
+    [call] = env["llm"].calls
+    assert call["system"].endswith(
+        f"- `default`: the coordinators. Takes every report no other responder clearly takes. Also takes: {takes}"
+    )
+
+    too_long = _put_rubric(env, responders=[TRACKER], coordinators_description="x" * 2001)
+    assert too_long.status_code == 400, too_long.text
+    assert too_long.json()["detail"]["error"] == "invalid_rubric"
+    assert (
+        _put_rubric(env, responders=[TRACKER], coordinators_description="  ").json()["coordinators_description"] is None
+    )
 
 
 def test_the_rubric_refuses_coordinators_nobody_staffs(env):
