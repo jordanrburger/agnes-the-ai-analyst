@@ -60,6 +60,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from app.instance_config import get_memory_config, get_public_url, get_session_analysis_config
+from src.observability.brain_step import Step, brain_step
 from src.corporate_memory.autopilot import improve_at_once
 from connectors.llm.exceptions import TRANSIENT_LLM_ERRORS
 from src.agent_runs import TASK_YIELD, UNATTENDED_TRIGGER_KINDS, end_reason
@@ -1044,8 +1045,10 @@ def chat_capture_records(thread_ids: list[str]) -> dict[str, ConversationRecord]
 def chat_record_now(thread_id: str) -> tuple[ConversationRecord, datetime | None] | None:
     from src.repositories import chat_session_repo
 
+    from src.repositories import instance_mirror_repo
+
     session = chat_session_repo().get_session(thread_id)
-    if session is None or getattr(session, "profile", None):
+    if session is None or getattr(session, "profile", None) or instance_mirror_repo().held_copy("chat", thread_id):
         return None
     for conv in _chat_records([thread_id]):
         record = record_from_conversation(conv)
@@ -1055,6 +1058,11 @@ def chat_record_now(thread_id: str) -> tuple[ConversationRecord, datetime | None
     return None
 
 
+def _analyse_step(result: str, record: ConversationRecord, *args: Any, **kwargs: Any) -> Step:
+    return Step(decision=result, subject_ids=[record.thread_id])
+
+
+@brain_step("analyse", _analyse_step)
 def analyse_chat_now(record: ConversationRecord, feedback_seen_at: datetime | None, *, deadline: float) -> str:
     cfg = get_session_analysis_config()
     if cfg is None or "chat" not in cfg["corpora"]:

@@ -30,9 +30,10 @@ row-level rules, each person sees only their own rows.
 
 ### Set it up once
 
-**Build it in conversation** · Available — Describe the job; the builder
-drafts the role, instructions and what to attach. Every field stays editable,
-or start from a template.
+**Set it up in conversation** · Available — **+** creates an agent at once.
+Tell it the job and it names itself after it; the agent panel beside the chat
+holds its role, instructions and what it works with, and anything else you
+change by asking the agent.
 
 **Decide what it can reach** · Available — Attach data packages, files,
 skills and connections to systems such as a ticket tracker. Outside that, the
@@ -97,17 +98,10 @@ caption: Your agents and the ones shared with you, each with its owner and shari
 ```
 
 ```screenshot
-path: /agents (builder open on one agent)
-state: builder conversation on the left with a drafted configuration; configuration panel on the right showing Identity, Data & resources with one data package, Capabilities with one connection
-crop: builder area, both panes
-caption: The builder pairs a conversation with an editable configuration.
-```
-
-```screenshot
-path: /agents (builder, Preview open)
-state: Preview conversation answering a question, status line "Thinking… · ran agnes_catalog, agnes_schema"
-crop: Preview pane
-caption: Preview is a real conversation with the agent as it is configured now.
+path: /agents (one agent open)
+state: the agent's chat in the middle; agent panel on the right showing About, Works with one data package and one connection, and When it runs with one schedule
+crop: chat and panel
+caption: The agent panel beside the chat is where you set an agent up.
 ```
 
 ```screenshot
@@ -117,8 +111,8 @@ crop: schedules list and the attention card
 caption: Every schedule in one place, with the runs that need a person.
 ```
 
-**Walkthrough.** On **Agents**, create an agent, tell the builder its job,
-attach only what it needs, test it in **Preview**, **Mark ready**, then add a
+**Walkthrough.** On **Agents**, choose **+**, tell the agent its job,
+attach only what it needs in the panel, try it in its chat, then add a
 schedule or **Share** it.
 
 ## Who controls it {#controls}

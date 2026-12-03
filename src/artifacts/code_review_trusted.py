@@ -20,7 +20,7 @@ class TrustedScript(NamedTuple):
 TRUSTED_SCRIPTS: dict[str, TrustedScript] = {
     "/_static/agnes-components.js": TrustedScript(
         "artifacts/agnes-components.js",
-        "9486e1ba177135564a5f84c0db3f63a18394375ee22775d7cf58a5cf890a8423",
+        "1c8564b46b8c4d2e0478ee09056690a5c2e04cc40a68ef24b9ad3a3757ceb4f6",
         "Agnes's report components. It defines the custom elements <agnes-kpi>, <agnes-table>, <agnes-chart>, "
         "<agnes-provenance>, <agnes-filter>, <agnes-time-filter> and <agnes-action>. Each element reads the "
         "query named in its query, target-query or options-query attribute through Agnes.data or Agnes.run "
@@ -28,13 +28,14 @@ TRUSTED_SCRIPTS: dict[str, TrustedScript] = {
         "through Agnes.dataset (embedded in the page, no request), and renders the rows inside itself: text set with "
         "textContent, "
         "table cells (with a row's key value also in the row's data-agnes-key attribute when the key attribute "
-        "is set), a select's option labels, a checkbox list's labels, or a Chart.js canvas. "
+        "is set, and data-agnes-key-type naming a number or boolean key), a select's option labels, a checkbox list's labels, or a Chart.js canvas. "
         "A bar <agnes-chart> or an <agnes-table> with a drill attribute also renders, with textContent, a line "
         "naming the picked value, a Reset button, a status line, author notes, buttons in its table cells and, on a "
         "chart, a Choose values list of buttons with a search box and a Show more button; a click on one of those "
         "buttons, a table row or a bar (found through Chart.js's own hit test, ignored when another handler already "
         "called preventDefault) sets that reader parameter on the other components, which re-request through "
-        "Agnes.run after a short pause, and outlines the picked bars by setting Chart.js border widths and a colour "
+        "Agnes.run after a short pause (with a fixed per-element scope string in its options when "
+        "Agnes.runsDirect(name) is true, so the helper replaces only that element's older request), and outlines the picked bars by setting Chart.js border widths and a colour "
         "read from the element's computed --agnes-selected-line or --ds-state-selected-line value, repainted when a "
         "prefers-color-scheme media query or a MutationObserver on the root element's data-theme, class or style "
         "attribute reports a theme change. It counts document focusin events only to tell whether the reader "
@@ -46,6 +47,12 @@ TRUSTED_SCRIPTS: dict[str, TrustedScript] = {
         "latest request, and window.AgnesComponents.bindings() lists, per connected component, whether it drew "
         "its latest request, its query names and each query's outcome (state, reason code and row count, never "
         "values). "
+        "It marks each drawn KPI value and table with fixed binding attributes for the number trace and Pick: "
+        "data-agnes-query (the query name) or data-agnes-dataset (a static dataset name), data-agnes-source "
+        "(component or static), data-agnes-result (the server-issued result id of the rows it drew, never for a "
+        "static dataset) and data-agnes-key-field (the key attribute), and each value and table cell with "
+        "data-agnes-column (its column name) and data-agnes-format (number, percent, currency or text), and each row "
+        "of a table without a key attribute with data-agnes-row (its position in the result). "
         "It never assigns location, opens a window, posts to "
         "an opener, opens a WebRTC connection, or builds script, HTML or CSS from data. Its only links go to the "
         "reader host's own pages: <agnes-provenance> links to /p/<share>/numbers carrying a random server-issued "

@@ -905,6 +905,10 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/library/{kind}/{item_id}/membership": ("library add", "library_add"),
     "/api/chat/agents/{agent_ref}/conversation": ("chat conversation show", "agent_conversation_get"),
     "/api/chat/agents/{agent_ref}/conversations": ("chat conversations", "agent_conversations_list"),
+    "/api/chat/sessions/{chat_id}/continue-without-plugins": (
+        "chat sessions continue-without-plugins",
+        "chat_continue_without_plugins",
+    ),
     "/api/chat/agents/{agent_ref}/runs": ("chat conversation-runs", "agent_conversation_runs"),
     "/api/admin/session-analysis/status": ("admin session-analysis status", "admin_session_analysis_status"),
     "/api/me/sessions/ratings": ("sessions ratings", "session_ratings"),
@@ -1652,21 +1656,6 @@ _ENTITY_BUILDER_TURN_REASON = (
     "draft — which a CLI invocation would have to invent, and its output is "
     "not a resource. The thing it helps produce is created through "
     "POST /api/store/entities, which has its own coverage."
-)
-
-_AGENTS_BUILDER_TURN_REASON = (
-    "one turn of the /agents builder's CONVERSATION — web-UI-only by nature. "
-    "It is not an operation on an agent; it is the page asking a model to "
-    "translate a sentence into a patch for the panel the owner is looking at, "
-    "and it only makes sense with that panel in front of you. Its inputs are "
-    "the page's own transient state (the transcript so far, the candidate "
-    "lists the picker is offering, the unsaved working copy), which a CLI "
-    "invocation would have to invent, and its output is a patch the caller is "
-    "expected to review before saving — `apply=false` is what the page sends. "
-    "Everything it can write is already writable through "
-    "`PATCH /api/agents/{id}`, which carries the same exemption above, so no "
-    "capability is reachable here and nowhere else. Retired with the rest of "
-    "`/api/agents` by the agent-core consolidation (remediation Track C)."
 )
 
 _SHARE_REQUESTS_ADMIN_REASON = (
@@ -3523,11 +3512,6 @@ _EXEMPT: dict[str, str] = {
         "as the caller (`oid`/`tid`) — auth-linkage reconnaissance a "
         "prompt-injected chat session has no analyst-tooling reason to hold"
     ),
-    # `/api/agents/{agent_id}/builder/turn` is NOT here: it sits with the other
-    # four builder-turn routes further down, as `_AGENTS_BUILDER_TURN_REASON`.
-    # It used to be in both places — an inline prose entry here and the
-    # constant there — and a dict keeps the LAST value, so this one was dead
-    # text that read like the live justification.
     "/api/me/profile": (
         "web-page-only read backing the /me/profile SPA migration — every "
         "field is already CLI-reachable on its own (`agnes whoami` for the "
@@ -3777,6 +3761,45 @@ _EXEMPT: dict[str, str] = {
         "MCP-exposed per the 'admin credential-provisioning writes' standing "
         "exemption in CONTRIBUTING.md: the request body carries the Storage token"
     ),
+    "/api/instance-mirror/manifest": (
+        "instance mirror export, source side — read only by a target instance's "
+        "mirror job with a `read:instance-mirror` service account token; a person, "
+        "an admin included, is refused, so no CLI command or MCP tool can call it"
+    ),
+    "/api/instance-mirror/rows": (
+        "instance mirror export page of sessions and Brain rows — machine-to-machine "
+        "for a target's mirror job only (scoped service account token); a bulk "
+        "export of other people's conversations is never an agent tool"
+    ),
+    "/api/instance-mirror/children": (
+        "instance mirror export of child rows — machine-to-machine for a target's "
+        "mirror job only (scoped service account token), same reasoning as /rows"
+    ),
+    "/api/instance-mirror/eligible": (
+        "instance mirror reconcile ids — machine-to-machine for a target's mirror "
+        "job only (scoped service account token), same reasoning as /rows"
+    ),
+    "/api/admin/instance-mirror/status": (
+        "instance mirror health on the target — CLI-reachable via `agnes admin "
+        "mirror status`, deliberately never MCP-exposed per the 'operator "
+        "security-posture diagnostics' standing exemption in CONTRIBUTING.md"
+    ),
+    "/api/admin/instance-mirror/runs": (
+        "queues an instance mirror sync or reset — CLI-reachable via `agnes admin "
+        "mirror run|reset`, never MCP-exposed per the 'admin credential-provisioning "
+        "writes' standing exemption: an operator action on the pipeline the token "
+        "write provisions, copying or deleting another instance's data in bulk"
+    ),
+    "/api/admin/instance-mirror/sample": (
+        "releases copied sessions for a deliberate paid re-run — CLI-reachable via "
+        "`agnes admin mirror sample add|clear`, never MCP-exposed: it lifts a cost "
+        "gate, an operator decision about spend"
+    ),
+    "/api/admin/instance-mirror/token": (
+        "the instance mirror source token presence/set/clear — write-only vault "
+        "write; CLI-reachable via `agnes admin mirror token set|clear|status`, "
+        "never MCP-exposed (same reasoning as `/api/admin/ops-export/token`)"
+    ),
     "/api/me/home-events": (
         "the Home page's own channel for reporting that a person opened Home or "
         "opened a number or a Needs you item from it — no CLI command and no MCP "
@@ -3947,10 +3970,6 @@ _EXEMPT: dict[str, str] = {
         "tool surface"
     ),
     "/api/collections/{collection_id}/files/{file_id}/move": _LIBRARY_MOVE_REASON,
-    "/api/agents/{agent_id}/builder/turn": _AGENTS_BUILDER_TURN_REASON,
-    # The engine-backed half of the same builder: parses the session reply the
-    # page already holds, writes nothing — web-page-only for the same reason.
-    "/api/agents/{agent_id}/builder/engine-reply": _AGENTS_BUILDER_TURN_REASON,
     "/api/store/entities/builder/turn": _ENTITY_BUILDER_TURN_REASON,
     "/api/store/entities/builder/preview-agent": _ENTITY_PREVIEW_AGENT_REASON,
     "/api/admin/data-packages/builder/turn": _PACKAGE_BUILDER_TURN_REASON,
@@ -4091,6 +4110,18 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/agent-tasks/{task_id}/retry": _AGENT_TASK_OWNER_REASON,
     "/api/v1/agent-tasks/continue": _AGENT_TASK_SESSION_REASON,
     "/api/v1/agent-tasks/ask": _AGENT_QUESTION_ASK_REASON,
+    "/api/data-apps/{slug}/progress/{report}": (
+        "Home's report card reads an app's own progress for a month; an agent reads the same through the app's "
+        "declared read action with `data_app_action_call`, so no separate tool or command"
+    ),
+    "/api/v1/agent-flags/{flag_id}/dismiss": (
+        "a person's decision on a flag an agent raised, reachable as `agnes agent flag dismiss`; no MCP tool, "
+        "so an agent can't set aside its own findings on the person's behalf"
+    ),
+    "/api/v1/agent-flags/{flag_id}/undo-dismiss": (
+        "the person's own undo of their dismissal, reachable as `agnes agent flag undo-dismiss`; no MCP tool, "
+        "for the same reason as dismiss"
+    ),
     "/api/v1/agent-flags/{flag_id}/resolve": (
         "the running agent's own `flag_resolve` tool: only a run or conversation of the agent that raised the "
         "flag may resolve it, and the agent comes from the session, so it has no CLI verb"
@@ -5400,6 +5431,12 @@ _EXEMPT: dict[str, str] = {
         "draft a wide starting ontology from a sample of a collection's documents via the server-side LLM — "
         "admin-only builder action, no analyst CLI/MCP analogue"
     ),
+    "/api/admin/ontology/drafts/{draft_id}/suggestions/{suggestion_id}/accept": (
+        "add one suggested type to an ontology draft — admin-only builder action, no analyst CLI/MCP analogue"
+    ),
+    "/api/admin/ontology/drafts/{draft_id}/suggestions/{suggestion_id}/dismiss": (
+        "dismiss one suggested type of an ontology draft — admin-only builder action, no analyst CLI/MCP analogue"
+    ),
     "/api/admin/ontology/drafts/{draft_id}/save": (
         "materialize the frozen draft into a semantic model — admin-only builder "
         "action; the semantic-model surface is where analysts consume it"
@@ -6336,6 +6373,14 @@ _EXEMPT: dict[str, str] = {
         "Brain Score authoring; CLI surface `agnes brain-score sets show` and `agnes brain-score sets rename`. No"
         " MCP tool: authoring and persona choice stay with people (spec §7). The read-only list is "
         "the MCP tool brain_score_sets_list."
+    ),
+    "/api/admin/brain-score/sets/{set_id}/story": (
+        "Brain Score authoring; CLI surface `agnes brain-score story show|set|remove`. No MCP tool: authoring and "
+        "persona choice stay with people (spec §7)."
+    ),
+    "/api/admin/brain-score/runs/{run_id}/test-data": (
+        "Deleting a run's hidden test data is an admin cleanup action; CLI surface `agnes brain-score runs "
+        "purge-test-data`. No MCP tool: an agent never curates test runs."
     ),
     "/api/admin/brain-score/sets/{set_id}/archive": (
         "Brain Score authoring; CLI surface `agnes brain-score sets archive`. No MCP tool: authoring and persona "

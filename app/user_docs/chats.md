@@ -70,8 +70,8 @@ A few things on the new-chat page are worth knowing:
 - **Choosing an agent.** If your instance has agents turned on and you can
   use more than one, the name at the top of a new chat is a picker. Choose
   the agent *before* you send your first message: the conversation runs as
-  that agent for its whole life. To switch agents, start a new chat. With
-  agent conversations on there is no picker: a new chat is always with
+  that agent for its whole life. To switch agents, start a new chat. Where
+  agent conversations are on there is no picker: a new chat is always with
   {{ brand }}, and you talk to another agent in its conversation on
   [Agents](/agents). See [Agents](/documentation/agents).
 - **Skills and commands.** Type `/` at the start of the message box to see
@@ -416,13 +416,43 @@ A conversation you come back to after a while keeps working when the plugins
 you have were updated or changed in the meantime: {{ brand }} starts it on a
 fresh sandbox with your current plugins, and it continues where you left off.
 Files the conversation wrote are kept; software it installed may have to be
-installed again. A conversation whose agent works on a computer continues on that
-computer: {{ brand }} removes the plugins it installed in the computer's home folder
-and starts the conversation there again with your current plugins, keeping the
-computer's files. If that cleanup cannot be confirmed, your message is not answered
-and the chat says so; send it again in a minute. A conversation stops and asks you to start a new one when its
-plugins cannot be matched to your current plugin access, for example when they
-change while it is still active.
+installed again. The same happens when an agent moved to a new owner: the
+conversation continues with the plugins of the agent's new owner. A
+conversation whose agent works on a computer continues on that computer:
+{{ brand }} removes the plugins it installed in the computer's home folder and
+starts the conversation there again with your current plugins, keeping the
+computer's files. If that cleanup cannot be confirmed, your message is not
+answered and the chat says so; send it again in a minute.
+
+Sometimes {{ brand }} can't check which plugins a conversation may use, for
+example because the account it runs as was deactivated. The conversation then pauses with a
+short notice; its **Details** say why and who can fix it (usually an admin). It
+offers two choices:
+
+- **Continue without plugins** starts the conversation again with no plugins.
+  It stays that way until the check works again; then the plugins come back
+  on their own.
+- **Retry** runs the check again, for example after an admin fixed the cause.
+
+When the agent's owner's account is deactivated, the agent itself is paused,
+so the conversation offers only **Retry**: an admin can reactivate the owner's
+account or move the agent to a new owner, and then you try again. Continuing
+without plugins would not help, because a paused agent answers no messages.
+
+When the conversation's agent was deleted, the conversation says so and stays
+readable; start a new conversation to keep working.
+
+Outside the web chat the refusal is `session_plugins_unverifiable`. From the
+command line, `agnes chat sessions continue-without-plugins <conversation>`
+makes the same choice, and an MCP client calls `chat_continue_without_plugins`.
+In Slack and Teams the reply says the same and how to choose: open the
+conversation in the web app, or run the command above. A conversation whose
+agent was deleted can't continue, with or without plugins: the chat and
+`continue-without-plugins` answer `agent_deleted`.
+
+A conversation still stops and asks you to start a new one when its plugins
+changed while it was active, or when it runs on a computer and its plugins
+can't be checked.
 
 ### If the sandbox stops while an answer is being written
 

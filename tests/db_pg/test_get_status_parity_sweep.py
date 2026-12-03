@@ -525,6 +525,12 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "GET /api/admin/artifacts/usage-telemetry/status": (
         "artifacts_repo() is PG-only (0169_usage_telemetry_state, A3 ratchet); see src/repositories/artifacts_pg.py"
     ),
+    "GET /api/admin/instance-mirror/status": (
+        "instance_mirror_repo() is PG-only (261203_instance_mirror, A3 ratchet); see src/repositories/instance_mirror_pg.py"
+    ),
+    "GET /api/admin/instance-mirror/token": (
+        "instance_mirror_repo() is PG-only (261203_instance_mirror, A3 ratchet); see src/repositories/instance_mirror_pg.py"
+    ),
     "GET /api/admin/ops-export/status": (
         "ops_export_repo() is PG-only (0388_ops_export_state, A3 ratchet); see src/repositories/ops_export_pg.py"
     ),
@@ -687,7 +693,7 @@ def test_get_status_is_identical_across_backends(tmp_path, monkeypatch, pg_engin
         state = tmp_path / backend / "state"
         state.mkdir(parents=True, exist_ok=True)
         (state / "instance.yaml").write_text(
-            "features:\n  monitored_indicators: true\n"
+            "features:\n  monitored_indicators: true\n  agent_chat_setup: false\n  agent_conversations_enabled: false\n  simple_agents_list: false\n"
             "  telemetry_health: false\n  quiet_telemetry: false\n"
         )
     reset_cache()

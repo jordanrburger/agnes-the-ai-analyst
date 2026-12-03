@@ -1672,7 +1672,7 @@ def test_s9_backfill_makes_a_legacy_alias_and_q_search_work_for_a_non_admin(pg_e
         claims=[("cl_legacy_rollout", fact_id, None, "cf_a1", CORPUS_A, "The legacy engagement is underway.")],
     )
 
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "heads")
 
     from src.repositories import users_repo
 
@@ -1817,7 +1817,7 @@ def test_s9_backfill_covers_an_edge_anchor_alias_for_a_non_admin(pg_engine, monk
         ],
     )
 
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "heads")
 
     from src.repositories import users_repo
 

@@ -45,29 +45,18 @@ the same chat, deletes the new agent. That works for 24 hours, and only while
 nobody has written to the new agent, it is in no channel, it has no computer and it has not run;
 after that, delete it on the agent's page.
 
-## The new agent sets itself up
+## The new agent is ready to use
 
-A new agent's conversation opens with its own questions: what it should do,
-unless you already said, and what it should check with you before acting.
-Answer the second with a click or the keys 1 to 4; S skips it and keeps the
-default, "before any write, send or delete". The agent saves your answers to its
-settings and asks about data or a schedule only when the job needs them.
+A new agent asks no setup questions, whether you made it in chat, by name on the
+Agents page, from Claude or with the CLI. Its conversation opens with its
+greeting, one sentence on what its job is and what it works with, and it is
+ready to use. A **New agent** made with **+** asks only what it should do.
 
-The questions never hold up work. Ask a question or give the agent something to
-do instead, and it does it right away, checking with you before any write, send
-or delete until you answer; it does not save the request as its job and does not
-ask the questions again. Asking it to create a new agent creates a separate one.
-You can answer the questions in the opening message whenever you want.
-
-When you already said what the agent is for and what it should check with you
-before acting, it asks nothing: its conversation opens with its greeting, one
-sentence on what its job is and what it works with.
-
-Where your admin turned it on, a new agent asks no setup questions at all, whether
-you made it in chat, by name on the Agents page, from Claude or with the CLI. Its conversation opens with its greeting and it is ready to use. To have it
-check with you first, say so when you ask for it ("check with me before sending
-anything"), or tell it later in its chat or set it on the agent's page. An agent
-that was still waiting for your answers stops asking them.
+Until you tell it otherwise, the agent checks with you before any write, send or
+delete. To have it check with you about something else, say so when you ask for
+it ("check with me before sending anything"), or tell it later in its chat or
+set it on the agent's page. An agent that was still waiting for answers to its
+old setup questions stops asking them.
 
 ## Changing an agent in chat
 
@@ -153,12 +142,12 @@ allowed actions always wait for the card. A card that changes routines is applie
 not from a terminal. Sharing an artifact from a chat with an agent someone else shared with you
 also shows a card first.
 
-Everything you can set in the agent builder you can also ask for in chat: its
+Everything you can set on an agent you can also ask for in chat: its
 status (draft or ready), instructions from an artifact, team channels, run
 limits and internet access, the runtime and answer review, triggers, the connection
 tools it may call (allowed actions), the tools it may use in unattended runs, who it is shared with, its spending budget,
 its monthly token cap, voice calls, how much it may do without asking you, pausing or resuming it,
-and making a copy, saving it as a template (not where your admin retired the agent builder) or deleting it. Sharing with more
+and making a copy or deleting it. Sharing with more
 people, a spending budget, a trigger, internet access, a higher limit or token cap, a change
 to allowed actions or unattended tools and deleting always wait for **Apply change**. A new trigger's
 address and secret appear once on the card after you apply it.

@@ -78,7 +78,7 @@ def test_owner_gets_management_and_the_about_details(env):
     assert body["kind"] == "built"
     assert body["role"] == "Digests the pipeline"
     assert body["can_manage"] is True
-    assert body["builder_path"] == f"/agents/build?open={env['agent_id']}"
+    assert body["builder_path"] is None
     assert body["tabs"] == ["about", "schedules"]
 
 

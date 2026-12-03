@@ -122,8 +122,8 @@ def _user_msgs(handle) -> list[dict]:
     return [f for f in frames if f.get("type") == "user_msg"]
 
 
-async def _live_session(env):
-    session = await env.mgr.create_session(user_email="owner@example.com", surface=Surface.WEB)
+async def _live_session(env, agent_id=None):
+    session = await env.mgr.create_session(user_email="owner@example.com", surface=Surface.WEB, agent_id=agent_id)
     ws = FakeWS()
     task = asyncio.create_task(env.mgr.attach(session.id, ws))
     await _wait_until(lambda: any(e.sink is ws for e in getattr(env.mgr._live.get(session.id), "sinks", [])))
@@ -164,7 +164,7 @@ def test_unseen_agent_posts_reach_the_next_turn_as_bounded_data_only_after_succe
     original_read = repo.unseen_agent_posts
 
     async def run():
-        chat_id, task = await _live_session(env)
+        chat_id, task = await _live_session(env, agent_id)
         with env.engine.begin() as conn:
             conn.execute(
                 sa.text(

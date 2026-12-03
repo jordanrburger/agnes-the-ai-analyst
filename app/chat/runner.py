@@ -393,7 +393,6 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "workflow_run_offer",
         "agent_settings_get",
         "agent_secret_offer",
-        "agent_builder_propose",
         "approval_level_get",
         "agent_job_file_download",
         "agent_job_files",
@@ -1000,7 +999,11 @@ def _vault_extension_config(home: str) -> str | None:
             {
                 "browser": {
                     "launchOptions": {
-                        "args": [f"--disable-extensions-except={target}", f"--load-extension={target}"],
+                        "args": [
+                            f"--disable-extensions-except={target}",
+                            f"--load-extension={target}",
+                            "--hide-crash-restore-bubble",
+                        ],
                         "ignoreDefaultArgs": ["--disable-extensions"],
                     }
                 }

@@ -393,9 +393,11 @@ most of `main` as `Train N: #…`; the hand-driven train is retired.
   left is addressing what the review finds. The monitor does not see the merge
   queue: CI there runs on `gh-readonly-queue/main/pr-<N>-<sha>` branches, so an
   ejection (`failed_checks`, or a conflict with a PR queued ahead) leaves the
-  PR head green and turns auto-merge off without telling anyone. Use the
-  `merge-queue-babysit` skill (`python3 scripts/ci/mq_triage.py own`, then
-  `triage <N>`) to notice an ejection of your own PR and learn why. Exception: on a PR that already
+  PR head green and turns auto-merge off. `mq-ejection-comment.yml` then
+  comments the cause and the next step on the PR, from
+  `python3 scripts/ci/mq_triage.py triage <N>`; the `merge-queue-babysit` skill
+  (`mq_triage.py own`, then `triage <N>`) watches your own PRs in a loop and
+  acts on the class. Exception: on a PR that already
   carries an approval from an earlier head (back to draft and out again, or
   commits pushed after the bridge approved), arm auto-merge only once Devin's
   status is on the current head — a person's approval survives a push here
@@ -542,10 +544,6 @@ artifact; none available means the rule layer alone selects, and the step
 summary says so. The summary also names the selector, the selection size
 (files and test ids) and its share of the recorded runtime. Merge queue
 entries and pushes are not affected by this variable.
-
-A head the `migration-renumber` bot pushed runs the renumber lane instead,
-under either value, once the `MIGRATION_RENUMBER_BOT_USER_ID` variable is set
-(see `docs/migrations.md`, *Two pull requests on the same parent*).
 
 ### The merge queue's test set
 

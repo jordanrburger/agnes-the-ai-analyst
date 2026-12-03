@@ -17,7 +17,7 @@ CHANGES = "/api/v1/agent-settings-changes"
 
 def _asking(world):
     world.flags["approval_levels"] = True
-    world.flags["agent_builder_retired"] = True
+    world.flags["agent_chat_setup"] = True
     _level("ask")
     return world
 
@@ -33,7 +33,6 @@ def test_plus_agent_asks_its_job_and_names_itself_once(settings_world):
     from src.repositories import agent_conversation_repo, agents_repo, chat_message_repo
 
     world = _asking(settings_world)
-    world.flags["agent_opens_ready"] = True
 
     first, second = _plus(world), _plus(world)
     assert (first["name"], first["status"]) == ("New agent", "ready")
@@ -42,6 +41,7 @@ def test_plus_agent_asks_its_job_and_names_itself_once(settings_world):
     conversation, _ = agent_conversation_repo().ensure_main(user_email=OWNER, agent_id=first["id"])
     opening = chat_message_repo().list_recent_messages(conversation.id, limit=5)
     assert len(opening) == 1 and "What should I do for you?" in opening[0].content
+    assert "check with you before acting" not in opening[0].content
     assert "```next_actions" not in opening[0].content and "template" not in opening[0].content
     note = setup_turn_note(first["id"], conversation.id)
     assert "Your name is still `New agent`" in note and "template" not in note
@@ -91,7 +91,9 @@ def test_a_name_the_person_gave_is_never_replaced(settings_world):
     assert proposed.json()["status"] != "applied"
     assert agents_repo().get_by_id(created["id"])["name"] == "Loads"
 
-    world.flags["agent_builder_retired"] = False
-    plain = world.client.post("/api/v1/agents", headers=_auth(world.owner), json={"created_via": "agents_plus"})
+    world.flags["agent_chat_setup"] = False
+    plain = world.client.post(
+        "/api/v1/agents", headers=_auth(world.owner), json={"created_via": "agents_plus", "name": "Plain agent"}
+    )
     assert plain.status_code == 201, plain.text
-    assert plain.json()["name"] != "New agent"
+    assert plain.json()["name"] == "Plain agent"

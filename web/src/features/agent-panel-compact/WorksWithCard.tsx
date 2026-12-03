@@ -36,7 +36,9 @@ export function WorksWithCard({
   onAddSkill,
   connectionMarks = false,
   extra,
+  onConnect,
 }: {
+  onConnect?: (sourceId: string, fixHref: string) => void
   extra?: ReactNode
   agent: AgentIndexRow
   client: AgentsListApi
@@ -109,6 +111,7 @@ export function WorksWithCard({
           recipient={recipient}
           owner={owner}
           connectionMarks={connectionMarks}
+          onConnect={onConnect}
         />
       )}
       {extra}

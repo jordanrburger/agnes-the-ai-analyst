@@ -178,7 +178,28 @@ gated table without the gate. Chat tables are tagged but owner-scoped: only the
 Brain's own walks over chats (`list_completed_between`, the conversation
 export) skip test chats. The ops export views and `session_conversation_paths`
 skip tagged rows. Maintenance paths that must see every row (migrations,
-account merge, cleanup) run under `every_test_run()`.
+account merge, cleanup) run under `every_test_run()`. While a run is bound,
+nothing leaves it: `publish_notification`, push `enqueue` and job `enqueue`
+(both backends) record the effect in `brain_test_held` and do nothing else
+(`src/brain_testing/holdback.py`), so no person hears of a test and the
+runner, not the queue, calls each next step. A new channel that reaches a
+person starts with the same `holding()` check. The database backs this up: while
+a run is bound every transaction carries `agnes.test_run`
+(`src/brain_testing/guard.py`), and trigger `brain_test_guard` on each tagged
+table tags an untagged insert and refuses to update or delete a row the run
+did not write (migration `0731`). Each loop step's decision is an
+`agnes.brain.step` span (`@brain_step(step, describe)`,
+`src/observability/brain_step.py`); a new step gets the decorator and a
+describer that reads its own return value.
+
+**Copies from another instance.** An Instance mirror target holds rows copied
+from a source instance (`src/instance_mirror/`,
+[`docs/instance-mirror.md`](../../docs/instance-mirror.md)); each copied root
+carries `mirrored_from`. A worker that calls a model or reaches a person never
+picks a copy: its candidate query adds `own_sql`/`own_clause` (or
+`own_thread_sql`/`own_thread_clause` for a `(source, thread_id)` table) from
+`src/instance_mirror/gate.py`. A new worker of that kind starts with the same
+gate.
 
 Switches: `session_analysis`, `corporate_memory_v2` and
 `personal_memory_capture` start off, so an instance without them has no loop.

@@ -34,6 +34,35 @@ class MarketplaceSnapshotStale(ValueError):
     pass
 
 
+class MarketplaceIdentityUnavailable(ValueError):
+    def __init__(self, cause: str) -> None:
+        super().__init__(f"session marketplace identity unavailable: {cause}")
+        self.cause = cause
+
+
+def _without_plugins_marker(data_dir: Path, chat_id: str) -> Path:
+    validate_chat_session_id(chat_id)
+    return data_dir / "native_runtime" / f"{chat_id}.without-plugins"
+
+
+def continue_without_plugins(data_dir: Path, chat_id: str) -> None:
+    validate_chat_session_id(chat_id)
+    root = data_dir / "native_runtime"
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    parent_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.close(
+            os.open(f"{chat_id}.without-plugins", os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600, dir_fd=parent_fd)
+        )
+    finally:
+        os.close(parent_fd)
+
+
+def runs_without_plugins(data_dir: Path, chat_id: str) -> bool:
+    marker = _without_plugins_marker(data_dir, chat_id)
+    return marker.is_file() and not marker.is_symlink()
+
+
 #: Where ``POST /api/chat/uploads`` writes, relative to the user's workspace.
 #: Named here rather than in the endpoint because this module is what makes
 #: the directory REACHABLE: it is linked into every session dir below, and
@@ -897,7 +926,7 @@ class WorkdirManager:
 
     def _session_marketplace_identity(self, session):
         from app.auth.scoring_identity import session_is_scoring
-        from app.chat.session_identity import content_principal
+        from app.chat.session_identity import content_principal, principal_owner_active
         from src.repositories import users_repo
 
         from src.source_access.channel_reach import is_channel_session
@@ -907,7 +936,8 @@ class WorkdirManager:
         if not session.agent_id and not is_channel_session(session):
             return session.user_email
         owner = users_repo().get_by_email(session.user_email)
-        return content_principal(session, owner)
+        identity = content_principal(session, owner)
+        return identity if principal_owner_active(identity) else None
 
     def session_marketplace_user(self, session):
         from src.repositories import users_repo
@@ -925,7 +955,9 @@ class WorkdirManager:
         if self._export_marketplace is None:
             return None
         try:
-            identity = self._session_marketplace_identity(session)
+            identity = (
+                None if self.session_runs_without_plugins(session.id) else self._session_marketplace_identity(session)
+            )
         except Exception:
             logger.exception("session marketplace identity resolution failed")
             identity = None
@@ -949,10 +981,15 @@ class WorkdirManager:
             refresh_session_marketplace(session_dir, staging)
             return fingerprint
 
-    def save_session_marketplace_snapshot(self, chat_id: str, sandbox_id: str, fingerprint: str) -> None:
+    def save_session_marketplace_snapshot(
+        self, chat_id: str, sandbox_id: str, fingerprint: str, identity: str | None = None
+    ) -> None:
         validate_chat_session_id(chat_id)
         if not isinstance(sandbox_id, str) or not sandbox_id:
             raise ValueError("missing sandbox identity")
+        record = {"session_id": chat_id, "sandbox_id": sandbox_id, "fingerprint": fingerprint}
+        if identity is not None:
+            record["identity"] = identity
         root = self._data_dir / "native_runtime"
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
         parent_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -960,7 +997,7 @@ class WorkdirManager:
         try:
             fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=parent_fd)
             with os.fdopen(fd, "w") as stream:
-                json.dump({"session_id": chat_id, "sandbox_id": sandbox_id, "fingerprint": fingerprint}, stream)
+                json.dump(record, stream)
             os.replace(temporary, f"{chat_id}.json", src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
         finally:
             try:
@@ -989,27 +1026,81 @@ class WorkdirManager:
     def computer_plugin_clear_done(self, chat_id: str) -> None:
         self._computer_plugin_clear_marker(chat_id).unlink(missing_ok=True)
 
-    def require_session_marketplace_snapshot(self, session, sandbox_id: str | None) -> None:
+    def session_marketplace_identity_key(self, session) -> str | None:
+        from app.chat.session_identity import principal_key
+
+        try:
+            return principal_key(self._session_marketplace_identity(session))
+        except Exception:
+            logger.warning("session plugins: identity key unavailable for %s", session.id, exc_info=True)
+            return None
+
+    def continue_session_without_plugins(self, chat_id: str) -> None:
+        continue_without_plugins(self._data_dir, chat_id)
+
+    def session_runs_without_plugins(self, chat_id: str) -> bool:
+        return runs_without_plugins(self._data_dir, chat_id)
+
+    def _clear_without_plugins(self, chat_id: str) -> None:
+        marker = _without_plugins_marker(self._data_dir, chat_id)
+        if marker.is_symlink() or marker.is_file():
+            marker.unlink(missing_ok=True)
+            logger.info("session plugins: identity of %s resolves again; plugins return on its next sandbox", chat_id)
+
+    def _readable_session_marketplace_snapshot(self, chat_id: str) -> dict | None:
+        try:
+            snapshot = self._read_session_marketplace_snapshot(chat_id)
+        except (OSError, ValueError) as exc:
+            logger.warning("session plugins: launch snapshot of %s unreadable (%s); treating it as stale", chat_id, exc)
+            return None
+        if snapshot is not None and snapshot.get("session_id") != chat_id:
+            logger.warning(
+                "session plugins: launch snapshot of %s names another session; treating it as stale", chat_id
+            )
+            return None
+        return snapshot
+
+    def require_session_marketplace_snapshot(
+        self, session, sandbox_id: str | None, *, plugin_free_runner_ok: bool = False
+    ) -> None:
+        from app.auth.scoring_identity import run_as_persona, session_is_scoring
+        from app.chat.session_identity import principal_key, unresolved_identity_cause
+
         if self._marketplace_fingerprint is None:
             return
         validate_chat_session_id(session.id)
-        snapshot = self._read_session_marketplace_snapshot(session.id)
-        if snapshot is not None and snapshot.get("session_id") != session.id:
-            raise ValueError("marketplace launch identity mismatch")
-        from app.auth.scoring_identity import run_as_persona
-
-        identity = self._session_marketplace_identity(session)
-        if identity is None:
+        snapshot = self._readable_session_marketplace_snapshot(session.id)
+        same_runner = bool(sandbox_id) and snapshot is not None and snapshot.get("sandbox_id") == sandbox_id
+        runner_plugin_free = same_runner and snapshot is not None and snapshot.get("fingerprint") == ""
+        try:
+            identity = self._session_marketplace_identity(session)
+            current = run_as_persona(session, self._marketplace_fingerprint, identity) if identity is not None else None
+        except Exception:
+            logger.warning("session plugins: plugin check of %s failed", session.id, exc_info=True)
+            identity, current = None, None
+        if identity is None and session_is_scoring(session):
             raise ValueError("session marketplace identity unavailable")
-        current = run_as_persona(session, self._marketplace_fingerprint, identity)
+        cause = unresolved_identity_cause(session) if identity is None else None
+        if cause is not None:
+            if self.session_runs_without_plugins(session.id):
+                if runner_plugin_free:
+                    return
+                raise MarketplaceSnapshotStale("continuing without plugins")
+            raise MarketplaceIdentityUnavailable(cause)
+        self._clear_without_plugins(session.id)
         if not isinstance(current, str):
-            raise ValueError("invalid session marketplace fingerprint")
+            raise MarketplaceSnapshotStale("invalid session marketplace fingerprint")
         if snapshot is None:
-            raise MarketplaceSnapshotStale("marketplace launch snapshot missing")
+            raise MarketplaceSnapshotStale("marketplace launch snapshot missing or unreadable")
         if not isinstance(snapshot.get("fingerprint"), str):
-            raise ValueError("invalid marketplace launch snapshot")
-        if snapshot.get("sandbox_id") != sandbox_id or not sandbox_id:
+            raise MarketplaceSnapshotStale("invalid marketplace launch snapshot")
+        if not same_runner:
             raise MarketplaceSnapshotStale("marketplace launch sandbox mismatch")
+        if plugin_free_runner_ok and runner_plugin_free:
+            return
+        launched_as = snapshot.get("identity")
+        if isinstance(launched_as, str) and launched_as != principal_key(identity):
+            raise MarketplaceSnapshotStale("session marketplace identity changed")
         if snapshot["fingerprint"] != current:
             raise MarketplaceSnapshotStale("session marketplace changed")
 
@@ -1195,13 +1286,9 @@ class WorkdirManager:
         and those are written for a chat USER, not for an author: the
         `agnes-web-guide` skill advertises itself as the thing to load
         "whenever a chat user asks ... how to do something in the UI", which
-        is the exact shape of the sentence an owner opens a builder with. Seen
-        live on the agent builder — "I need an agent that writes hi to me
-        every day" was answered with directions to the Agents page, a list of
-        the owner's other empty drafts and a mermaid diagram, with
-        `agent_builder_propose` never called and the configuration panel left
-        empty. The persona's "You LEAD" lost to a guide whose whole job is to
-        send the reader somewhere else. A profiled session therefore carries
+        is the exact shape of the sentence an owner opens a builder with. The
+        persona's "You LEAD" loses to a guide whose whole job is to send the
+        reader somewhere else. A profiled session therefore carries
         exactly one skill: its own.
         """
         import shutil

@@ -10,6 +10,7 @@ from typing import Any
 from app.instance_config import get_memory_config, get_session_analysis_config, memory_fast_path_catch_target
 from app.switches import switch_value
 from app.worker.registry import Deferred
+from src.observability.brain_step import Step, brain_step
 from src.corporate_memory.autopilot import autopilot_on
 from src.corporate_memory.fast_path import Scoring, Window, score, windows
 from src.session_analysis.record import ConversationRecord
@@ -122,7 +123,7 @@ def _telemetry_record(key: str) -> tuple[ConversationRecord, dict[str, Any]] | N
 
     store = client_sessions_repo()
     session = store.get(key)
-    if not session or not session.get("owner_user_id"):
+    if not session or not session.get("owner_user_id") or session.get("mirrored_from"):
         return None
     record = record_from_store(session, store.events(key))
     return (record, session) if record.has_conversation else None
@@ -196,6 +197,18 @@ def _early(
     return result
 
 
+def _fast_path_step(result: Any, payload: dict) -> Step:
+    if isinstance(result, Deferred):
+        return Step(decision="deferred", subject_ids=[str(payload.get("key") or "")])
+    return Step(
+        decision=str(result.get("status")),
+        reason=result.get("reason") or result.get("skipped_reason"),
+        subject_ids=[str(payload.get("key") or "")],
+        counts={k: v for k, v in result.items() if k in ("scored", "flagged") and isinstance(v, int)},
+    )
+
+
+@brain_step("fast_path", _fast_path_step)
 def run_brain_fast_path(payload: dict) -> dict | Deferred:
     if not fast_path_on():
         return {"status": "skipped", "reason": "brain_fast_path off"}

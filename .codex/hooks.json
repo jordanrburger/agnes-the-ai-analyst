@@ -7,7 +7,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$(git rev-parse --show-toplevel)/scripts/dev/worktree-link-shared.sh\" \"$(git rev-parse --show-toplevel)\" >/dev/null 2>&1; true"
+            "command": "python3 \"$(git rev-parse --show-toplevel)/scripts/dev/prototype_mode.py\" hook session-start; \"$(git rev-parse --show-toplevel)/scripts/dev/worktree-link-shared.sh\" \"$(git rev-parse --show-toplevel)\" >/dev/null 2>&1; true"
           }
         ]
       }
@@ -17,18 +17,19 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"$(git rev-parse --show-toplevel)/scripts/dev/feature_switch_prompt_hook.py\"; true"
+            "command": "python3 \"$(git rev-parse --show-toplevel)/scripts/codex_hook.py\" user-prompt-submit"
           }
         ]
       }
     ],
     "PreToolUse": [
       {
-        "matcher": "Edit|Write",
+        "matcher": "Edit|Write|Bash",
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"$(git rev-parse --show-toplevel)/scripts/codex_hook.py\" pre-tool-use"
+            "command": "python3 \"$(git rev-parse --show-toplevel)/scripts/codex_hook.py\" pre-tool-use",
+            "timeout": 600
           }
         ]
       }

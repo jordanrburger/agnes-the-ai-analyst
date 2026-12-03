@@ -42,10 +42,6 @@
       "kind": "reversible",
       "reason": "Unticking a folder or forgetting a manually added site in the picker; ticking or adding it again restores the scope."
     },
-    "features/agent-builder/InstructionsArtifactSection.tsx": {
-      "kind": "reversible",
-      "reason": "Unbinds the instructions page from the agent; the page itself stays and can be bound again from the same section."
-    },
     "features/agents-list/AgentLookDialog.tsx": {
       "kind": "reversible",
       "reason": "Let Agnes pick replaces the agent's look inside the look dialog; the person can upload or pick another look at any time."
@@ -260,21 +256,13 @@
       "kind": "not-a-page",
       "reason": "A search inside a picker, dialog, popover or side panel that ends when the choice is made; not a page list."
     },
-    "features/agent-builder/IngredientPicker.tsx": {
+    "features/agent-settings/IngredientPicker.tsx": {
       "kind": "not-a-page",
       "reason": "A search inside a picker, dialog, popover or side panel that ends when the choice is made; not a page list."
-    },
-    "features/agent-builder/InstructionsArtifactSection.tsx": {
-      "kind": "not-a-page",
-      "reason": "An inline picker that opens on Choose and closes when an artifact is picked or on Cancel; the pick, not the term, is what the builder keeps."
     },
     "features/agent-sharing/ReviewItems.tsx": {
       "kind": "not-a-page",
       "reason": "Filters a shared item's tables inside the hover popover of the share-request review (inline on touch); it ends when the popover closes, and several items can each show one at a time."
-    },
-    "features/agents-list/NewAgentGallery.tsx": {
-      "kind": "not-a-page",
-      "reason": "A search inside the new-agent gallery dialog; it ends when the dialog closes."
     },
     "features/artifact-detail/AddArtifactsDialog.tsx": {
       "kind": "not-a-page",
@@ -437,22 +425,9 @@
         }
       }
     },
-    "features/agent-builder/useAboutPage.tsx": {
-      "count": 1,
-      "sections": {
-        "instructions": {
-          "kind": "not-settings",
-          "reason": "The agent's About page is a read page for the people who use the agent, not a management or settings page; its instructions are edited in the builder."
-        }
-      }
-    },
     "features/artifact-detail/useArtifactDetailPage.tsx": {
-      "count": 6,
+      "count": 4,
       "sections": {
-        "pd-space": {
-          "kind": "debt",
-          "reason": "Whether the artifact is a space and which spaces hold it; the parent spaces load inside the section, so the summary needs that query lifted to the page."
-        },
         "pd-pages": {
           "kind": "not-settings",
           "reason": "The artifact's pages: a list of related records, not a saved value."
@@ -465,10 +440,6 @@
           "kind": "not-settings",
           "reason": "The reader, review, presentation and raw addresses, derived from the artifact's link; nothing is saved here."
         },
-        "pd-comment-settings": {
-          "kind": "debt",
-          "reason": "Four collaboration rules are saved here; a one-line summary of them needs product wording."
-        },
         "pd-transfer": {
           "kind": "not-settings",
           "reason": "An admin action that hands the artifact to another owner; it holds no saved value."
@@ -476,19 +447,11 @@
       }
     },
     "features/data-app-detail/sections.tsx": {
-      "count": 3,
+      "count": 1,
       "sections": {
         "code": {
           "kind": "not-settings",
           "reason": "The app's files opened as an editor (D92); a code browser, not a setting."
-        },
-        "alerts": {
-          "kind": "debt",
-          "reason": "Slack channels and webhooks load inside the section from the alerts endpoint; the summary needs that query lifted into the page's section summaries."
-        },
-        "app-menu": {
-          "kind": "debt",
-          "reason": "Whether the app shows in the left menu loads inside the section (AppMenuSettings); the summary needs that query lifted into the page's section summaries."
         }
       }
     },

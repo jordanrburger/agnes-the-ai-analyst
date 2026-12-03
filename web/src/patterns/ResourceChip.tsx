@@ -37,6 +37,7 @@ export interface ResourceChipProps {
   state?: ResourceState
   stateLabel?: string
   fixHref?: string
+  onFix?: () => void
   size?: 'sm' | 'md'
   neutral?: boolean
   title?: string
@@ -120,6 +121,12 @@ function Mark({
   )
 }
 
+const fixClick = (onFix: () => void) => (event: MouseEvent<HTMLAnchorElement>) => {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+  event.preventDefault()
+  onFix()
+}
+
 function ResourceChipBase({
   kind,
   name,
@@ -131,6 +138,7 @@ function ResourceChipBase({
   state = 'ok',
   stateLabel,
   fixHref,
+  onFix,
   size = 'md',
   neutral = false,
   title,
@@ -182,7 +190,7 @@ function ResourceChipBase({
       {...common}
       href={target}
       download={download && target === href ? name : undefined}
-      onClick={target === href ? onClick : undefined}
+      onClick={target === href ? onClick : onFix ? fixClick(onFix) : undefined}
     >
       {body}
     </a>

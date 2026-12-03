@@ -56,6 +56,8 @@ agnes -> publicWeb "Reads public pages named by a workflow, only from its bound 
 agnes -> webhookReceivers "Signed webhook deliveries and conversation export"
 agnes -> supportTracker "Mirrors problem reports, and fetches their changes when the tracker cannot reach the instance"
 agnes -> otlpCollector "Exports LLM traces and artifact usage"
+agnes -> peerAgnes "Copies finished sessions and Brain knowledge from the source instance (instance mirror target)" "HTTPS + scoped service account token"
+peerAgnes -> agnes "A target instance reads finished sessions and Brain knowledge from this one (instance mirror source)" "HTTPS + scoped service account token"
 agnes -> usageReceiver "Product events as JSON batches" "HTTPS"
 agnes -> evmChain "Reads USDC state"
 agnes -> x402Network "Buys access over x402"

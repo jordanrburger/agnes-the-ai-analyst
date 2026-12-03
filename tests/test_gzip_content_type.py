@@ -146,3 +146,39 @@ def test_an_event_stream_sends_its_headers_before_the_first_event(accept_encodin
     assert [m["type"] for m in sent] == ["http.response.start", last_message["type"]]
     assert b"content-encoding" not in dict(sent[0]["headers"])
 
+
+@pytest.mark.parametrize("accept_encoding", [b"gzip", b"identity"])
+def test_an_unbuffered_ndjson_stream_sends_each_line_as_it_comes_and_uncompressed(accept_encoding):
+    sent: list[dict] = []
+    seen_before_second_line: list[list[bytes]] = []
+    stream_headers = [(b"content-type", b"application/x-ndjson"), (b"x-accel-buffering", b"no")]
+
+    async def streaming(scope, receive, send):
+        await send({"type": "http.response.start", "status": 200, "headers": stream_headers})
+        await send({"type": "http.response.body", "body": b'{"name":"a"}\n', "more_body": True})
+        seen_before_second_line.append([m.get("body", b"") for m in sent if m["type"] == "http.response.body"])
+        await send({"type": "http.response.body", "body": b'{"done":true}\n', "more_body": False})
+
+    async def receive():
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message):
+        sent.append(message)
+
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/p/s/data/query",
+        "headers": [(b"accept-encoding", accept_encoding)],
+    }
+    asyncio.run(ContentTypeGZipMiddleware(streaming, minimum_size=1024)(scope, receive, send))
+
+    assert seen_before_second_line == [[b'{"name":"a"}\n']]
+    assert b"content-encoding" not in dict(sent[0]["headers"])
+
+
+def test_an_ndjson_download_without_the_stream_marker_is_still_gzipped():
+    app = Starlette(routes=[Route("/export", lambda r: Response(_TEXT, media_type="application/x-ndjson"))])
+    app.add_middleware(ContentTypeGZipMiddleware, minimum_size=1024)
+    resp = TestClient(app).get("/export", headers=_GZIP)
+    assert resp.headers.get("content-encoding") == "gzip"

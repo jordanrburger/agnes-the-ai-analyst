@@ -288,8 +288,7 @@ that covers: `src/store_guardrails/` (guardrails LLM review — see `llm_review.
 `src/table_autodoc.py` + `cli/commands/admin_autodoc.py`,
 `src/knowledge_digests.py`, `app/api/admin_usage.py` (`POST /api/admin/telemetry/ask`),
 and the admin builder endpoints (`app/api/package_builder.py`,
-`app/api/mcp_builder.py`, `app/api/entity_builder.py`,
-`app/api/agent_builder.py`). `src/ingest/vision.py`
+`app/api/mcp_builder.py`, `app/api/entity_builder.py`). `src/ingest/vision.py`
 (Tier-2 image OCR) builds a raw `AnthropicVertex`
 client via `vertex_config_or_none()` + `connectors.llm.vertex_provider
 .create_vertex_client()` instead — same fallback, no `StructuredExtractor`

@@ -60,8 +60,9 @@ def _spent_today(now: datetime, *, cached: bool) -> float:
     reading = _spend_reading
     if cached and reading is not None and reading[1] == day and time.monotonic() - reading[0] < _SPEND_CHECK_INTERVAL_S:
         return reading[2]
-    spent = llm_calls_repo().cost_usd_since(
-        workload="extraction", purposes=FACTS_SPEND_PURPOSES, since=_utc_day_start(now)
+    spent = sum(
+        llm_calls_repo().cost_usd_since(workload=workload, purposes=purposes, since=_utc_day_start(now))
+        for workload, purposes in (("extraction", FACTS_SPEND_PURPOSES), ("semantic_layer", ("ontology_draft",)))
     )
     _spend_reading = (time.monotonic(), day, spent)
     return spent

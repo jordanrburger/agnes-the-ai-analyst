@@ -305,6 +305,12 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "POST /api/admin/artifacts/usage-telemetry/test": (
         "artifacts_repo() is PG-only (0169_usage_telemetry_state, A3 ratchet); see src/repositories/artifacts_pg.py"
     ),
+    "DELETE /api/admin/instance-mirror/sample": (
+        "instance_mirror_repo() is PG-only (261203_instance_mirror, A3 ratchet); see src/repositories/instance_mirror_pg.py"
+    ),
+    "DELETE /api/admin/instance-mirror/token": (
+        "instance_mirror_repo() is PG-only (261203_instance_mirror, A3 ratchet); see src/repositories/instance_mirror_pg.py"
+    ),
     "POST /api/admin/ops-export/runs": (
         "ops_export_repo() is PG-only (0388_ops_export_state, A3 ratchet); see src/repositories/ops_export_pg.py"
     ),
@@ -409,6 +415,7 @@ def test_mutation_status_is_identical_across_backends(tmp_path, monkeypatch, pg_
     # the duration of this sweep so `assert_pg_only_exemptions_fail_clean`
     # genuinely exercises `graph_repo()` on DuckDB.
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
+    monkeypatch.setattr("app.chat.agent_conversations.conversations_enabled", lambda: False)
 
     duck_client, duck_token = build_seeded_client("duckdb", tmp_path / "duck", monkeypatch, pg_engine)
     duck = collect_statuses(duck_client, duck_token, methods=_METHODS, skip_substr=_SKIP_SUBSTR)

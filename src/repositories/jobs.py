@@ -103,6 +103,8 @@ from typing import Any, Dict, List, Optional, Sequence
 
 import duckdb
 
+from src.brain_testing.holdback import hold, holding
+
 #: Serializes every mutating critical section (enqueue, claim_next,
 #: heartbeat, complete, fail) across ALL JobsRepository instances (see
 #: module docstring for why this must be module-level, not per-instance).
@@ -237,6 +239,9 @@ class JobsRepository:
         in-process across every ``JobsRepository`` instance (see the
         module docstring), so ``lock_key`` is a no-op on this backend.
         """
+        if holding():
+            hold("job", name=kind)
+            return None
         with _JOBS_LOCK:
             if require_sql is not None:
                 guard_sql, guard_values = _named_sql_to_positional(require_sql, require_params or {})

@@ -23,6 +23,7 @@ export function AppAskThread({
   onSend,
   onCardSend,
   onAskAgain,
+  onSetupEngine = null,
   unavailable,
   empty,
 }: {
@@ -37,6 +38,7 @@ export function AppAskThread({
   onSend: (text: string) => void
   onCardSend: (text: string) => void
   onAskAgain: (() => void) | null
+  onSetupEngine?: (() => void) | null
   unavailable: string | null
   empty: { about: string; starters: string[] }
 }) {
@@ -120,8 +122,10 @@ export function AppAskThread({
         }}
         onDiscard={session.discard}
         onContinue={() => session.sendFromCard('continue')}
+        pluginCheck={unavailable === null ? session.pluginCheck : null}
         onFeedback={feedback}
         onAskAgain={unavailable === null ? onAskAgain : null}
+        onSetupEngine={onSetupEngine}
         onAskAgainMessage={unavailable === null ? session.askAgain : null}
         decisionHandlers={decisionHandlers}
         notes={{ client, chatId, agentId }}

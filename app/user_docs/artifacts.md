@@ -1259,7 +1259,7 @@ Where redesigned artifact settings are enabled, the management page has three vi
 - **Connections**: knowledge links, Pages and Spaces. Space membership does not grant access to independent members; Pages inherit the parent artifact's access.
 - **Settings**: sharing and comment permissions, reader experience, publication and validity, live data, Ask {{ brand }}, webhooks and ownership.
 
-The right column shows saved access, named recipients where you may see them, owner, your role, live data and the content and design systems of the published version. Your private labels and watching options stay under **For you**. Collapsed sections summarize saved outcomes. Switching views or collapsing sections keeps unfinished settings; leaving the artifact asks before discarding them.
+The right column shows saved access, named recipients where you may see them, owner, your role, live data and the content and design systems of the published version. Your private labels and watching options stay under **For you**. Collapsed sections summarize saved outcomes: **Spaces** names the spaces the artifact is in ("In 2 spaces: Sales, Q4", "Not in any space") or says it is a space and how much it holds, and **Sharing** adds the collaboration rules you changed from a new artifact's ("Comments private · Asks for answers"). Switching views or collapsing sections keeps unfinished settings; leaving the artifact asks before discarding them.
 
 **Publication & review** saves **Draft** or **Final** with its validity settings. A reminder may use the instance default, be off or have a custom lead time; an administrator's enforced lead time cannot be overridden. Final remains editable and does not change sharing or live-data access.
 
@@ -1812,7 +1812,10 @@ reader's filter narrows what the entry already shows and can never widen it;
 a filter that matches nothing returns no rows. A filtered number is verified
 like any other and can be inspected in *Check numbers* while it is kept; the
 filter a reader chose is shown separately from any limit their access puts on
-the data. From the command line use `agnes artifact query <id> <name>
+the data. On a report where each reader sees their own data and that opens
+all its numbers in one request (your admin's faster live-data opening), a
+filtered number or a number for a period you picked shows no verification chip:
+it is computed for you at once and not kept, so it was not checked. From the command line use `agnes artifact query <id> <name>
 --filter region=EMEA --from 2026-01-01 --to 2026-04-01`.
 
 **A date range readers pick.** When your admin has turned on reader
@@ -1991,6 +1994,16 @@ container, a card or a table, and `data-agnes-key="<row key>"` on anything
 that shows one row — or call `Agnes.bind(element, name, key)` from the
 document's script. A Chart.js or ECharts chart names the clicked bar by
 itself; a hand-drawn SVG needs the key on each bar's group.
+
+**Checking a number on screen.** KPI cards and tables built from the
+report components also say which result, row and column each number comes
+from. When you **Pick** such a number, {{ brand }} reads that cell again
+itself, as you, and says whether the number on screen matches it
+(*verified*) or not (*mismatch*); a number whose source it cannot read for
+you stays unverified. In your own markup, add the column with
+`Agnes.bind(element, name, key, {field: "revenue", key_field: "region"})`.
+An agent checking a report can do the same for every number on the page with
+a render that asks for a trace.
 
 ### Numbers from your connected tools
 
@@ -2628,7 +2641,11 @@ other words still comes up, and the part of it that matched best is named under
 the result (in `agnes artifact list`, as `section:`). The artifact's Pages are
 searched too: when the best match is on a Page, the result names that Page (in
 `agnes artifact list`, as `page:`). A search ranked this way
-shows at most 200 results. If the search model is not reachable, the search
+shows at most 200 results. By meaning it considers the passages closest to your
+question across the instance, so in a narrow view, such as your own artifacts,
+an artifact with no passage among them and none of your words may not be
+listed. An artifact edited or added moments ago can for a while be found by its
+words only. If the search model is not reachable, the search
 falls back to matching words and still answers. `agnes artifact list` says which
 way the search ran in a `search:` line above `source: server`, and `--json --envelope`
 carries it as `search_mode`, `reranked` and `partial`.

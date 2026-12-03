@@ -112,6 +112,11 @@ const MESSAGES: Record<string, Message> = {
   too_many_logins: 'This computer holds as many saved logins as allowed. Remove one first.',
   invalid_site: 'Enter a site such as example.com or https://app.example.com.',
   computer_not_running: 'The computer is asleep. Start it first.',
+  hand_request_replaced: 'That request was answered or replaced by a newer one.',
+  computer_held: 'Hand the screen back on the computer first, then ask the agent again.',
+  hand_request_without_conversation: 'No conversation is waiting on that request any more.',
+  reopen_not_delivered:
+    'The agent could not be asked right now, maybe because of a usage limit. The request stays open; try again later.',
   agent_not_owned: 'You can only give a computer to agents you own.',
   bad_container_name: 'That service name is not valid.',
   slug_exists: 'An app with this slug already exists. Pick another slug.',
@@ -401,6 +406,10 @@ const MESSAGES: Record<string, Message> = {
   brain_score_disabled: (info) =>
     sentence(info.message) || 'Brain Score is switched off on this instance.',
   invalid_content: (info) => sentence(info.message) || 'Check what you entered and try again.',
+  suggestion_conflict: (info) =>
+    sentence(info.message) || 'This suggestion has changed meanwhile. Reload the page.',
+  spend_cap_reached: (info) =>
+    sentence(info.message) || 'The daily spending cap is reached. Try again tomorrow.',
   vault_key_invalid:
     'Secrets cannot be stored because the encryption key on this instance is not valid. Ask an admin to fix it.',
   too_large: (info) =>

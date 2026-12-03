@@ -290,6 +290,12 @@ def normalize_renamed_feature_keys(layer: Any) -> Any:
     return {**layer, "features": features}
 
 
+def config_revision() -> tuple[int, tuple[int, int, int, int] | None]:
+    load_instance_config()
+    with _instance_config_lock:
+        return (_reset_generation, _overlay_cache_fingerprint)
+
+
 def _load_instance_config(*, strict: bool = False) -> dict:
     from app.secrets import _state_dir
 
@@ -1373,14 +1379,6 @@ def get_agent_first_prompts_enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("agent_first_prompts"))
-
-
-def get_agent_builder_retired() -> bool:
-    from app.switches import switch_value
-
-    from src.agent_chat_setup.switch import available
-
-    return bool(switch_value("agent_builder_retired")) and available()
 
 
 def get_simple_agents_list_enabled() -> bool:
@@ -4645,7 +4643,7 @@ def _clamped_float(raw: object, *, default: float, lo: float, hi: float) -> floa
 
 
 BRAIN_SCORE_BUDGET_BOUNDS = (15.0, 0.0, 1000.0)
-BRAIN_SCORE_PARALLEL_BOUNDS = (2, 1, 4)
+BRAIN_SCORE_PARALLEL_BOUNDS = (8, 1, 25)
 BRAIN_SCORE_TIMEOUT_BOUNDS = (600, 60, 3600)
 BRAIN_SCORE_WEIGHT_DEFAULTS: dict[str, float] = {"trusted": 1.0, "sourced": 0.75, "improvised": 0.5, "wrong": 0.0}
 

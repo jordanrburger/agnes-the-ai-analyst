@@ -828,11 +828,8 @@ def test_profiled_session_carries_only_its_own_skill(workdir_mgr: WorkdirManager
     The workspace ships guides written for a chat user, and `agnes-web-guide`
     advertises itself as the thing to load "whenever a chat user asks ... how
     to do something in the UI" — which is exactly the sentence an owner opens
-    the agent builder with. Observed live on agnes-dev: given "I need an agent
-    that writes hi to me every day", the model answered with directions ("open
-    Agents, click New agent, you already have three empty drafts"), drew a
-    mermaid diagram, and never called `agent_builder_propose`, so the panel
-    stayed empty. The persona says "You LEAD"; a copied-in guide outvoted it.
+    a conversation with. The persona says "You LEAD"; a copied-in guide
+    outvoted it.
     """
     from app.chat.profiles import get_profile
     from app.chat.types import Surface
@@ -845,12 +842,12 @@ def test_profiled_session_carries_only_its_own_skill(workdir_mgr: WorkdirManager
     guide.mkdir(parents=True, exist_ok=True)
     (guide / "SKILL.md").write_text("---\nname: agnes-web-guide\n---\n", encoding="utf-8")
 
-    row = workdir_mgr._repo.create_session(user_email="admin@x", surface=Surface.WEB, profile="agent-builder")
-    profile = get_profile("agent-builder")
+    row = workdir_mgr._repo.create_session(user_email="admin@x", surface=Surface.WEB, profile="skill-author")
+    profile = get_profile("skill-author")
     sdir = workdir_mgr.prepare_session_dir("admin@x", row.id, profile=profile)
 
     skills = sdir / ".claude" / "skills"
-    assert sorted(p.name for p in skills.iterdir()) == ["agnes-agent-builder"]
+    assert sorted(p.name for p in skills.iterdir()) == ["agnes-skill-authoring"]
     # ...and the workspace keeps its own — the session copy is what narrows.
     assert (guide / "SKILL.md").exists()
     assert (sdir / "CLAUDE.md").read_text() == profile.claude_md
@@ -867,7 +864,7 @@ def test_profiled_session_keeps_the_rest_of_dot_claude(workdir_mgr: WorkdirManag
     (ws / ".claude" / "hooks").mkdir(parents=True, exist_ok=True)
     (ws / ".claude" / "hooks" / "on_start.sh").write_text("#!/bin/sh\n", encoding="utf-8")
 
-    sdir = workdir_mgr.prepare_session_dir("admin@x", "chat_prof_rest", profile=get_profile("agent-builder"))
+    sdir = workdir_mgr.prepare_session_dir("admin@x", "chat_prof_rest", profile=get_profile("skill-author"))
 
     assert (sdir / ".claude" / "settings.json").exists()
     assert (sdir / ".claude" / "hooks" / "on_start.sh").exists()
@@ -1174,7 +1171,7 @@ def test_session_marketplace_refresh_follows_the_configured_size_limit(tmp_path,
     assert (session / ".claude/agnes-marketplace/knowledge.sqlite").read_bytes() == big
 
 
-@pytest.mark.parametrize("profile_name", [None, "agent-builder"])
+@pytest.mark.parametrize("profile_name", [None, "skill-author"])
 @pytest.mark.parametrize("reconcile_marketplace", [True, False])
 def test_agent_marketplace_delivery_uses_live_selected_scope(
     workdir_mgr, tmp_path, monkeypatch, profile_name, reconcile_marketplace
@@ -1314,6 +1311,7 @@ def test_agent_marketplace_delivery_uses_live_selected_scope(
         "session_id": row.id,
         "sandbox_id": handle.sandbox_id,
         "fingerprint": manifest["metadata"]["version"],
+        "identity": "agent:scoped-agent:scope-owner",
     }
     agents.update("scoped-agent", plugins_mode="all")
     asyncio.run(manager._spawn_runner(row, sdir, refresh_standing=False))
@@ -1323,7 +1321,12 @@ def test_agent_marketplace_delivery_uses_live_selected_scope(
     handle = asyncio.run(manager._spawn_runner(row, sdir, refresh_standing=False))
     assert not (sdir / ".claude/agnes-marketplace").exists()
     snapshot = json.loads((workdir_mgr._data_dir / "native_runtime" / f"{row.id}.json").read_text())
-    assert snapshot == {"session_id": row.id, "sandbox_id": handle.sandbox_id, "fingerprint": ""}
+    assert snapshot == {
+        "session_id": row.id,
+        "sandbox_id": handle.sandbox_id,
+        "fingerprint": "",
+        "identity": "agent:scoped-agent:scope-owner",
+    }
     agents.soft_delete("scoped-agent")
     workdir_mgr.prepare_session_dir("owner@x", row.id, profile=profile)
     assert not (sdir / ".claude/agnes-marketplace").exists()

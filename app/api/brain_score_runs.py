@@ -4,7 +4,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, Depends, Path, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.api.brain_score import (
@@ -157,6 +157,7 @@ class BrainScoreAttemptOut(BaseModel):
     tools: list[dict[str, Any]] | None = None
     drift: dict[str, Any] | None = None
     diagnosis: BrainScoreDiagnosisOut | None = None
+    error_message: str | None = None
 
 
 class BrainScoreDriftDecisionIn(BaseModel):
@@ -335,3 +336,25 @@ def compare_runs(
     left out, with `content_hidden`, when the caller may not view as that persona.
     """
     return _served(lambda: run_service.compare_runs(run, against, user=admin), where="query")
+
+
+def _delete_test_data(run_id: str, admin: dict) -> None:
+    from datetime import UTC
+
+    from src.brain_score.service import BrainScoreRefusal
+    from src.brain_testing.cleanup import TestDataNotFound, delete_run_data
+
+    try:
+        delete_run_data(run_id, deleted_by=str(admin.get("id") or ""), now=datetime.now(UTC))
+    except TestDataNotFound:
+        raise BrainScoreRefusal(404, "test_data_not_found", "This run wrote no hidden test data.") from None
+
+
+@router.delete("/runs/{run_id}/test-data", status_code=204, response_class=Response)
+def delete_run_test_data(run_id: str = Path(max_length=ID_MAX), admin: dict = Depends(require_admin)):
+    """Delete the hidden test data a run's story wrote, at once rather than after its 7 days.
+
+    Deleting data that is already gone answers 204 as well. 404 `test_data_not_found` when the run wrote none.
+    """
+    _served(lambda: _delete_test_data(run_id, admin))
+    return Response(status_code=204)

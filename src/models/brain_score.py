@@ -167,6 +167,7 @@ class BrainScoreAttempt(Base):
     drift_decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     review_proposal_id: Mapped[str | None] = mapped_column(String, nullable=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
@@ -210,4 +211,38 @@ class BrainScoreExpectationHistory(Base):
     __table_args__ = (
         CheckConstraint("reason IN ('edited', 'confirmed_drift')", name="ck_brain_score_expectation_history_reason"),
         UniqueConstraint("expectation_id", "version", name="uq_brain_score_expectation_history_version"),
+    )
+
+
+class BrainScoreStory(Base):
+    __tablename__ = "brain_score_stories"
+
+    set_id: Mapped[str] = mapped_column(String, ForeignKey("brain_score_sets.id", ondelete="CASCADE"), primary_key=True)
+    digest: Mapped[str] = mapped_column(String, nullable=False)
+    updated_by: Mapped[str] = mapped_column(String, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=_NOW, nullable=False)
+
+
+class BrainScoreStoryStep(Base):
+    __tablename__ = "brain_score_story_steps"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    set_id: Mapped[str] = mapped_column(
+        String, ForeignKey("brain_score_stories.set_id", ondelete="CASCADE"), nullable=False
+    )
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+    kind: Mapped[str] = mapped_column(String, nullable=False)
+    persona_id: Mapped[str | None] = mapped_column(String, ForeignKey("brain_score_personas.id"), nullable=True)
+    messages: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    stretch_to: Mapped[str | None] = mapped_column(String, nullable=True)
+    checks: Mapped[list] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+
+    __table_args__ = (
+        UniqueConstraint("set_id", "position", name="uq_brain_score_story_steps_position"),
+        CheckConstraint("kind IN ('chat', 'brain')", name="ck_brain_score_story_steps_kind"),
+        CheckConstraint(
+            "(kind = 'chat') = (persona_id IS NOT NULL AND messages IS NOT NULL)",
+            name="ck_brain_score_story_steps_chat",
+        ),
+        CheckConstraint("(kind = 'brain') = (stretch_to IS NOT NULL)", name="ck_brain_score_story_steps_brain"),
     )

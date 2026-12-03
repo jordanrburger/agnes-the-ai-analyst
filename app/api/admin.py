@@ -4775,6 +4775,48 @@ def _refuse_locked_ops_export_destination(patch: dict[str, Any], ops_settings: A
             )
 
 
+def _validate_instance_mirror_section(sections: dict[str, dict[str, Any]]) -> None:
+    patch = sections.get("instance_mirror")
+    if not isinstance(patch, dict):
+        return
+    from src.instance_mirror import settings as mirror_settings
+
+    url = patch.get("source_url")
+    if url is not None:
+        if not isinstance(url, str):
+            raise HTTPException(status_code=422, detail="instance_mirror.source_url must be a string")
+        try:
+            mirror_settings.check_source_url(url)
+        except mirror_settings.SourceRefused as exc:
+            raise HTTPException(status_code=422, detail=f"instance_mirror.{exc}") from None
+    interval = patch.get("interval_minutes")
+    low, high = mirror_settings.INTERVAL_RANGE
+    if interval is not None and (
+        isinstance(interval, bool) or not isinstance(interval, int) or not low <= interval <= high
+    ):
+        raise HTTPException(status_code=422, detail=f"instance_mirror.interval_minutes must be {low} to {high}")
+    since = patch.get("since")
+    if since is not None:
+        try:
+            if not isinstance(since, str):
+                raise ValueError("since must be an ISO date or datetime string")
+            mirror_settings.parse_since(since)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=f"instance_mirror.{exc}") from None
+    entities = patch.get("entities")
+    if entities is not None:
+        unknown = sorted(
+            str(value)
+            for value in (entities if isinstance(entities, list) else [entities])
+            if value not in mirror_settings.ENTITY_NAMES
+        )
+        if not isinstance(entities, list) or unknown:
+            raise HTTPException(
+                status_code=422,
+                detail=f"instance_mirror.entities lists only: {', '.join(mirror_settings.ENTITY_NAMES)}",
+            )
+
+
 def _validate_ops_export_section(sections: dict[str, dict[str, Any]]) -> None:
     if "ops_export" not in sections:
         return
@@ -5848,6 +5890,7 @@ def _apply_extraction_env_locks(fields: dict[str, Any]) -> None:
 # being merged into the YAML root.
 _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "document_sources",
+    "instance_mirror",
     "instance",
     "brain_score",
     "session_telemetry",
@@ -6347,6 +6390,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "support": "live",  # `intake_url` and `cutover_at` are read per send by the API and the worker (app/support_config.py::_setting -> get_value, no cache), and the scheduler re-derives its `support-sync` retry row and cadence (`support.retry_interval`) every minute (services/scheduler/__main__.py::reconcile_tick, #2855), so a save applies within a minute with no restart. An AGNES_SUPPORT_* environment override still needs a restart, but it locks the field read-only in the editor.
     "product_events": "live",
     "ops_export": "live",
+    "instance_mirror": "live",
     "knowledge_repository": "live",
     "capabilities": "live",
     "people": "live",
@@ -6667,8 +6711,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "parallel_attempts": {
             "kind": "int",
-            "default": 2,
-            "hint": "How many people Brain Score asks at once. Between 1 and 4. Read on every call.",
+            "default": 8,
+            "hint": (
+                "How many Brain Score answers run at once, across questions and people. Between 1 and 25. "
+                "Each answer holds one sandbox, so keep it within the host's sandbox limit. Read on every call."
+            ),
         },
         "attempt_timeout_s": {
             "kind": "int",
@@ -8499,6 +8546,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 10,
             "hint": "Seconds of the render's time limit kept for each viewport still to capture while live data loads (3-30); the data wait ends early enough to leave them. Read on every call.",
         },
+        "trace_max_elements": {
+            "kind": "int",
+            "default": 500,
+            "hint": "Most bound numbers one render's trace lists per viewport (1-2000); more are counted and reported as truncated. Read on every call.",
+        },
+        "trace_max_bytes": {
+            "kind": "int",
+            "default": 262144,
+            "hint": "Largest stored trace of one viewport, in bytes (16384-1048576); elements past it are dropped and the trace is reported as truncated. Read on every call.",
+        },
         "retention_minutes": {
             "kind": "int",
             "default": 60,
@@ -8726,6 +8783,42 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "The model that reads a person's own message and picks out the standing instruction in it. It "
                 "sees that message and the person's current instructions only, with no tools. Read on every call."
+            ),
+        },
+    },
+    "instance_mirror": {
+        "source_url": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "Empty by default. The address of the instance this one copies finished sessions and Brain "
+                "knowledge from, for example `https://agnes.example.com`: https, or http on this machine only. The "
+                "source's service account token goes in the vault (`agnes admin mirror token set`), never here. "
+                "With both set, the mirror runs on the schedule below. Read on every scheduler tick."
+            ),
+        },
+        "interval_minutes": {
+            "kind": "int",
+            "default": 60,
+            "hint": "Minutes between syncs, 15 to 1440. A daily reconcile removes copies the source no longer lists.",
+        },
+        "entities": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": (
+                "The kinds to copy; empty copies all of them: client_sessions, chat_sessions, memory_signals, "
+                "memory_items, improvement_proposals, memory_checks, company_decisions, memory_open_questions, memory_open_question_groups."
+            ),
+        },
+        "since": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "Empty copies all history. An ISO date or datetime, for example `2026-11-27`, copies only sessions "
+                "last active on or after it, with their messages, events, analysis and memory signals; Brain "
+                "knowledge (company memory, notes, proposals, checks, decisions, open questions) is copied in full. "
+                "Copies made before a later change stay until a reset. Read on every run."
             ),
         },
     },
@@ -12890,12 +12983,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "agent_conversations_enabled": {
             "kind": "bool",
-            "default": _flag_default("features", "agent_conversations_enabled", False),
+            "default": _flag_default("features", "agent_conversations_enabled", True),
             "hint": (
                 "Agent conversations: one main conversation per person and agent that keeps its full history "
-                "and renews its sandbox between turns. OFF keeps every agent chat a separate session and the "
-                "conversation routes answer 409 agent_conversations_disabled. Turn on only once every gateway, "
-                "API process and worker runs a release that carries it."
+                "and renews its sandbox between turns. ON by default. OFF keeps every agent chat a separate "
+                "session and the conversation routes answer 409 agent_conversations_disabled."
             ),
         },
         "agent_panel_enabled": {
@@ -13393,22 +13485,12 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "narrowed by the tool allowlist. OFF by default. Takes effect on the next request."
             ),
         },
-        "agent_builder_retired": {
-            "kind": "bool",
-            "default": _flag_default("features", "agent_builder_retired", False),
-            "hint": (
-                "Retire the agent builder: + creates an agent that names itself after its job, the agent panel "
-                "sets it up and the rest is changed by asking the agent in its chat; builder links open the "
-                "agent's chat. OFF by default. "
-                "Takes effect on the next page load."
-            ),
-        },
         "simple_agents_list": {
             "kind": "bool",
-            "default": _flag_default("features", "simple_agents_list", False),
+            "default": _flag_default("features", "simple_agents_list", True),
             "hint": (
                 "Simple agents list: Agnes first with her own conversation, then your agents by recent activity, "
-                "rename and delete in a row menu. OFF by default. Takes effect on the next page load."
+                "rename and delete in a row menu. ON by default. Takes effect on the next page load."
             ),
         },
         "agent_first_prompts": {
@@ -13438,10 +13520,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "agent_chat_setup": {
             "kind": "bool",
-            "default": _flag_default("features", "agent_chat_setup", False),
+            "default": _flag_default("features", "agent_chat_setup", True),
             "hint": (
                 "A person asks an agent in a live chat to create a new agent for them, and it is created at once. "
-                "OFF by default. Takes effect on the next request."
+                "ON by default. Takes effect on the next request."
             ),
         },
         "chat_artifact_sharing": {
@@ -13450,14 +13532,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Share artifacts from chat: in a person's own live chat, sharing with people and groups happens at "
                 "once, with an Undo. OFF by default. Takes effect on the next approval card."
-            ),
-        },
-        "agent_opens_ready": {
-            "kind": "bool",
-            "default": _flag_default("features", "agent_opens_ready", False),
-            "hint": (
-                "A new agent opens with its greeting, ready to use, without asking what to do and what to check "
-                "before acting. OFF by default. Takes effect on the next request."
             ),
         },
         "approval_levels": {
@@ -13722,7 +13796,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "agent_instruction_history", False),
             "hint": (
-                "Show each agent's owner every earlier version of its instructions in the builder, the CLI and "
+                "Show each agent's owner every earlier version of its instructions in the CLI and "
                 "the API, and let them restore one. Versions are recorded whether this is on or off. OFF by "
                 "default. Takes effect on the next request."
             ),
@@ -16467,6 +16541,10 @@ async def get_server_config_history(
 
 
 _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
+    ("features", "agent_opens_ready"): (
+        "it is ignored; every new agent opens its conversation with its greeting and asks no setup questions. "
+        "Send null to remove a leftover value."
+    ),
     ("features", "settings_card_outcomes"): (
         "it is ignored; agents always learn what happened to the settings cards they proposed and can withdraw "
         "a card proposed by mistake. Send null to remove a leftover value."
@@ -16595,6 +16673,9 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
     ("mcp", "source_url_runtime_enforce"): (
         "it is ignored; credentialed HTTP and SSE MCP calls always check the source url's scheme and literal IP. "
         "Send null to remove a leftover value."
+    ),
+    ("features", "agent_builder_retired"): (
+        "it is ignored; the agent builder is gone on every instance. Send null to remove a leftover value."
     ),
     ("features", "agents_inbox_next_enabled"): (
         "it is ignored; the Agents and Inbox workflow is on every instance. Send null to remove a leftover value."
@@ -17107,6 +17188,7 @@ def update_server_config(
     _validate_support_section(scrubbed_sections)
     _validate_product_events_section(scrubbed_sections)
     _validate_ops_export_section(scrubbed_sections)
+    _validate_instance_mirror_section(scrubbed_sections)
     _validate_jira_section(scrubbed_sections)
     _validate_sharepoint_section(scrubbed_sections)
     _validate_group_sources_section(scrubbed_sections)

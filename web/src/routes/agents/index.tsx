@@ -7,34 +7,7 @@ import { createFileRoute, useRouter } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from '../../patterns/toast'
 import { agentReachKey } from '../../features/agents-list/agentQueries'
-import { agentsListApi, type AgentTemplate } from '../../features/agents-list/api'
-import {
-  SaveTemplateDialog,
-  saveTemplateProblem,
-} from '../../features/agents-list/SaveTemplateDialog'
-import {
-  EditTemplateDialog,
-  editTemplateProblem,
-} from '../../features/agents-list/EditTemplateDialog'
-import { NewAgentGallery } from '../../features/agents-list/NewAgentGallery'
-import { TemplateDetail, useTemplateDetail } from '../../features/agents-list/TemplateDetail'
-import { UpdateFromAgentDialog } from '../../features/agents-list/UpdateFromAgentDialog'
-import {
-  pickedCategory,
-  shownSections,
-  TEMPLATE_CATEGORY,
-  templateFacets,
-  TemplatesList,
-} from '../../features/agents-list/TemplatesList'
-import {
-  allTemplates,
-  categoriesIn,
-  draftOf,
-  sectionTitle,
-  templateHref as hrefForTemplate,
-  type AgentTemplateDetail,
-  type TemplateDraft,
-} from '../../features/agents-list/templateModel'
+import { agentsListApi } from '../../features/agents-list/api'
 import { AgentDetail } from '../../features/agents-list/AgentDetail'
 import { DefaultRunDrawer } from '../../features/agents-list/DefaultRunDrawer'
 import { ConversationPane, preloadAgentChat } from '../../features/agents-list/ConversationPane'
@@ -49,6 +22,7 @@ import { usePaintGate } from '../../features/agents-list/usePaintGate'
 import { useRailHold } from '../../features/agents-list/useRailHold'
 import { useRailOpensHere } from '../../features/agents-list/useRailOpensHere'
 import { useRailAgentCount } from '../../features/agents-list/useRailAgentCount'
+import type { ConnectionPickRequest } from '../../features/agent-conversation/host'
 import type { PanelConversation, PanelFileAction } from '../../features/agent-conversation/model'
 import { scheduleHintOf } from '../../features/agent-conversation/model'
 import {
@@ -62,7 +36,6 @@ import { CompactAgentPanel } from '../../features/agent-panel-compact/CompactAge
 import { canAddConnection } from '../../features/chat-connections/access'
 import { refreshAbout } from '../../features/agent-panel-compact/useSettingsSave'
 import { COMPACT_DOCK_QUERY } from '../../features/agent-panel-compact/model'
-import { builderRetiredIn } from '../../features/agents-list/retired'
 import { AgentsList } from '../../features/agents-list/AgentsList'
 import { SimpleAgentsList } from '../../features/agents-list/SimpleAgentsList'
 import { NewAgentDialog } from '../../features/agents-list/NewAgentDialog'
@@ -109,7 +82,6 @@ import {
   withPending,
 } from '../../features/agents-list/pendingAcks'
 import {
-  builderRetired,
   AGENT_FACETS,
   OWNER_MINE,
   OWNER_SHARED,
@@ -143,7 +115,7 @@ import { Note } from '../../patterns/Note'
 import { dialogOpener } from '../../patterns/DialogShell'
 import { SplitView } from '../../patterns/SplitView'
 import { StateView } from '../../patterns/StateView'
-import { PickAgent, PickTemplate } from '../../features/agents-list/paneStates'
+import { PickAgent } from '../../features/agents-list/paneStates'
 import {
   AppLink,
   ConfirmAction,
@@ -169,7 +141,6 @@ type AgentsSearch = {
   session?: string
   run?: string
   share?: string
-  from_template?: string
   group?: string
   order?: string
   layout?: string
@@ -179,10 +150,9 @@ type AgentsSearch = {
   view?: string
   section?: string
   schedule?: string
+  edit?: string
   focus?: string
   drawer?: string
-  tpl?: string
-  category?: string
   topics_q?: string
   runs_q?: string
   topics?: string
@@ -202,7 +172,6 @@ function validateSearch(raw: Record<string, unknown>): AgentsSearch {
     'session',
     'run',
     'share',
-    'from_template',
     'group',
     'order',
     'layout',
@@ -212,10 +181,9 @@ function validateSearch(raw: Record<string, unknown>): AgentsSearch {
     'view',
     'section',
     'schedule',
+    'edit',
     'focus',
     'drawer',
-    'tpl',
-    'category',
     'topics_q',
     'runs_q',
     'topics',
@@ -245,19 +213,11 @@ const keepsConversation = (search: object, agents: readonly AgentIndexRow[] | un
     Boolean(next.open) &&
     !next.schedule &&
     !next.drawer &&
-    next.view !== 'templates' &&
     !(target && agentStatus(target).key === 'paused')
   )
 }
-const TEMPLATE_GONE =
-  "We couldn't find that template. It may have been deleted or not shared with you."
 const ADMIN_HINT_KEY = 'agnes.agents.adminHintDismissed'
 const BAD_LINK = "We couldn't open that agent. It may have been deleted or not shared with you."
-
-function deleteTemplateBody(used: number): string {
-  const times = used === 1 ? 'It was used once. ' : used > 1 ? `It was used ${used} times. ` : ''
-  return `Nobody can start a new agent from it any more. ${times}Agents already made from it keep working and don’t change.`
-}
 
 function readFlag(key: string): boolean {
   try {
@@ -321,15 +281,6 @@ function AgentsRoute() {
     queryFn: scheduleClient.list,
     refetchInterval: 30_000,
   })
-  const templateQuery = useQuery({
-    queryKey: ['agent-templates'],
-    queryFn: client.templateCatalog,
-    staleTime: 60_000,
-    enabled: paintGate,
-  })
-  const templateSections = useMemo(() => templateQuery.data?.sections ?? [], [templateQuery.data])
-  const templateList = useMemo(() => allTemplates(templateSections), [templateSections])
-
   const grouping: AgentGrouping = GROUPINGS.some((g) => g.value === search.group)
     ? (search.group as AgentGrouping)
     : 'none'
@@ -346,12 +297,8 @@ function AgentsRoute() {
   )
   const nextLook = useMotionEnv().look
   const simpleList = bootstrap.switches?.simple_agents_list ?? false
-  const retiredBuilder = builderRetiredIn(bootstrap.switches)
-  const galleryTemplates = nextLook || simpleList
   const linkedView = toAgentView(search.view)
-  const view: AgentView = simpleList
-    ? 'all'
-    : ((linkedView === 'templates' && (nextLook || retiredBuilder) ? null : linkedView) ?? 'all')
+  const view: AgentView = simpleList ? 'all' : (linkedView ?? 'all')
   const strayView = search.view !== undefined && search.view !== (view === 'all' ? undefined : view)
   useEffect(() => {
     if (!strayView) return
@@ -373,8 +320,6 @@ function AgentsRoute() {
         view: next === 'all' ? undefined : next,
         schedule: undefined,
         drawer: undefined,
-        tpl: undefined,
-        category: undefined,
       }),
     })
   }
@@ -397,19 +342,8 @@ function AgentsRoute() {
   const [adminHintHidden, setAdminHintHidden] = useState(() => readFlag(adminHintKey))
   const [sharing, setSharing] = useState<AgentIndexRow | null>(null)
   const openShareRef = useRef<(agent: AgentIndexRow) => void>(() => undefined)
-  const [templating, setTemplating] = useState<AgentIndexRow | null>(null)
   const { openLook, lookDialog } = useAgentLook(client, brand)
-  const [sharingTemplate, setSharingTemplate] = useState<{ id: string; name: string } | null>(null)
   const [deleting, setDeleting] = useState<AgentIndexRow | null>(null)
-  const [picking, setPicking] = useState(false)
-  const [picked, setPicked] = useState<string | null>(null)
-  const [editingTemplate, setEditingTemplate] = useState<AgentTemplateDetail | null>(null)
-  const [refreshingTemplate, setRefreshingTemplate] = useState<AgentTemplateDetail | null>(null)
-  const [deletingTemplate, setDeletingTemplate] = useState<AgentTemplateDetail | null>(null)
-  const openGallery = (templateId: string | null = null) => {
-    setPicked(templateId)
-    setPicking(true)
-  }
 
   const settleAcks = () =>
     Promise.all([
@@ -472,12 +406,7 @@ function AgentsRoute() {
     mainSessions.get(ref) ??
     railRows?.find((row) => row.agent_id === ref || row.agent_slug === ref)?.session_id
   const prefetchSession =
-    search.open &&
-    !search.session &&
-    !search.ask &&
-    !search.schedule &&
-    !search.drawer &&
-    search.view !== 'templates'
+    search.open && !search.session && !search.ask && !search.schedule && !search.drawer
       ? mainSessionOf(search.open)
       : undefined
   useEffect(() => {
@@ -536,15 +465,13 @@ function AgentsRoute() {
 
   useEffect(() => {
     if (!search.open || !search.section) return
-    if (retiredBuilder) {
-      void navigate({ search: (s) => ({ ...s, section: undefined }), replace: true })
-      return
-    }
-    const q = new URLSearchParams({ open: search.open, section: search.section })
-    if (search.schedule) q.set('schedule', search.schedule)
-    if (search.focus) q.set('focus', search.focus)
-    window.location.replace(`/agents/build?${q.toString()}`)
-  }, [search.open, search.section, search.schedule, search.focus, retiredBuilder, navigate])
+    void navigate({ search: (s) => ({ ...s, section: undefined }), replace: true })
+  }, [search.open, search.section, navigate])
+
+  useEffect(() => {
+    if (search.view !== 'templates') return
+    void navigate({ search: (s) => ({ ...s, view: undefined, q: undefined }), replace: true })
+  }, [search.view, navigate])
 
   useEffect(() => {
     if (!openable || agnesPending) return
@@ -600,49 +527,6 @@ function AgentsRoute() {
     navigate,
   ])
 
-  useEffect(() => {
-    if (!search.from_template) return
-    if (!retiredBuilder) {
-      setPicked(null)
-      setPicking(true)
-    }
-    void navigate({ search: (s) => ({ ...s, from_template: undefined }), replace: true })
-  }, [search.from_template, retiredBuilder, navigate])
-
-  const [linkedPick, setLinkedPick] = useState<string | null>(null)
-  const linkedPickDetail = useTemplateDetail(client, galleryTemplates ? linkedPick : null)
-  useEffect(() => {
-    if (!(linkedPickDetail.error instanceof ApiError) || linkedPickDetail.error.status !== 404)
-      return
-    toast(TEMPLATE_GONE)
-    setPicked(null)
-    setLinkedPick(null)
-  }, [linkedPickDetail.error])
-
-  useEffect(() => {
-    if (!(galleryTemplates || retiredBuilder) || linkedView !== 'templates') return
-    if (!retiredBuilder) {
-      setPicked(search.tpl ?? null)
-      setLinkedPick(search.tpl ?? null)
-      setPicking(true)
-    }
-    void navigate({
-      search: (s) => ({ ...s, view: undefined, tpl: undefined, category: undefined, q: undefined }),
-      replace: true,
-    })
-  }, [galleryTemplates, retiredBuilder, linkedView, search.tpl, navigate])
-
-  const linkedTemplate = useTemplateDetail(
-    client,
-    toAgentView(search.view) === 'templates' && search.tpl ? search.tpl : null,
-  )
-  useEffect(() => {
-    if (!search.tpl || !(linkedTemplate.error instanceof ApiError)) return
-    if (linkedTemplate.error.status !== 404) return
-    toast(TEMPLATE_GONE)
-    void navigate({ search: (s) => ({ ...s, tpl: undefined }), replace: true })
-  }, [search.tpl, linkedTemplate.error, navigate])
-
   const narrow = useNarrow(SPLIT_QUERY)
   const returnFocus = useRef<HTMLElement | null>(null)
   const rememberFocus = () => {
@@ -672,9 +556,9 @@ function AgentsRoute() {
       for (const key of [
         'open',
         'share',
-        'from_template',
         'section',
         'schedule',
+        'edit',
         'focus',
         'owner',
         'drawer',
@@ -720,7 +604,7 @@ function AgentsRoute() {
         words.leftOut
           ? {
               action: {
-                label: builderRetired() ? 'Open agent' : 'Edit agent',
+                label: 'Open agent',
                 onClick: () => window.location.assign(settingsHref(copy)),
               },
             }
@@ -737,9 +621,7 @@ function AgentsRoute() {
           run: undefined,
           schedule: undefined,
           drawer: undefined,
-          ...(keepView
-            ? {}
-            : { view: undefined, owner: undefined, tpl: undefined, category: undefined }),
+          ...(keepView ? {} : { view: undefined, owner: undefined }),
         }),
       })
     },
@@ -748,9 +630,8 @@ function AgentsRoute() {
 
   const [naming, setNaming] = useState(false)
   const [renamingId, setRenamingId] = useState<string | null>(null)
-  const oneClick = retiredBuilder
-  const startNew = () =>
-    oneClick ? createNow.mutate() : simpleList ? setNaming(true) : openGallery()
+  const oneClick = bootstrap.switches?.agent_chat_setup === true
+  const startNew = () => (oneClick ? createNow.mutate() : setNaming(true))
   const openAgentById = (id: string) => {
     landingHeld.current = false
     setBadLink(false)
@@ -758,6 +639,7 @@ function AgentsRoute() {
       search: (s) => ({
         ...s,
         open: id,
+        ask: undefined,
         session: undefined,
         run: undefined,
         schedule: undefined,
@@ -882,7 +764,6 @@ function AgentsRoute() {
             ...agentPageMenu(agent, {
               share: () => openShare(agent),
               changeLook: () => openLook(agent),
-              saveTemplate: () => openSaveTemplate(agent),
               duplicate: () => duplicate.mutate(agent),
               remove: () => openDelete(agent),
             }),
@@ -890,43 +771,7 @@ function AgentsRoute() {
     })
   }
 
-  const templateHref = (template: AgentTemplate) => hrefForTemplate(template)
-
   const canChat = Boolean(index.data?.chat_enabled && index.data?.can_chat)
-  const saveTemplate = useMutation({
-    mutationFn: ({
-      agent,
-      draft,
-    }: {
-      agent: AgentIndexRow
-      draft: { name: string; description: string }
-    }) => client.saveTemplate(agent.id, draft),
-    onSuccess: async (template) => {
-      setTemplating(null)
-      await queryClient.invalidateQueries({ queryKey: ['agent-templates'] })
-      toast('Saved as a template. Only you can use it until you share it.', 'success')
-      if (galleryTemplates) {
-        openGallery(template.id)
-        return
-      }
-      void navigate({
-        search: (s) => ({
-          ...s,
-          view: 'templates',
-          tpl: template.id,
-          open: undefined,
-          schedule: undefined,
-          drawer: undefined,
-        }),
-      })
-    },
-  })
-  const openSaveTemplate = (agent: AgentIndexRow) => {
-    rememberFocus()
-    saveTemplate.reset()
-    setTemplating(agent)
-  }
-
   const menuFor = (agent: AgentIndexRow): OverflowMenuItem[] => {
     const items: OverflowMenuItem[] = []
     if (agent.mine && agent.ownership.kind === 'mine') {
@@ -937,8 +782,6 @@ function AgentsRoute() {
         })
       if (canChangeLook(agent))
         items.push({ label: 'Change look…', onSelect: () => openLook(agent) })
-      if (!retiredBuilder)
-        items.push({ label: 'Save as template…', onSelect: () => openSaveTemplate(agent) })
     }
     if (agent.deletable && agent.ownership.kind === 'mine') {
       items.push({ label: 'Delete', danger: true, onSelect: () => openDelete(agent) })
@@ -1049,7 +892,7 @@ function AgentsRoute() {
     (PanelConversation & { agentId: string }) | null
   >(null)
   const [fileAction, setFileAction] = useState<{ n: number; request: PanelFileAction } | null>(null)
-  const [connectionPick, setConnectionPick] = useState(0)
+  const [connectionPick, setConnectionPick] = useState<ConnectionPickRequest | null>(null)
   const [connectable, setConnectable] = useState<ReadonlyMap<string, boolean>>(() => new Map())
   const panelConversation =
     openAgent &&
@@ -1086,6 +929,19 @@ function AgentsRoute() {
     setDetail({ agentId: openAgent.id, runId })
     agentPanel.set(true)
   }
+  const [scheduleEdit, setScheduleEdit] = useState<{
+    agentId: string
+    id: string
+    prompt: boolean
+  } | null>(null)
+  const openPanel = agentPanel.set
+  const editAgentId = openAgent?.id
+  useEffect(() => {
+    if (!search.edit || !editAgentId) return
+    setScheduleEdit({ agentId: editAgentId, id: search.edit, prompt: search.focus === 'prompt' })
+    openPanel(true)
+    void navigate({ search: (s) => ({ ...s, edit: undefined, focus: undefined }), replace: true })
+  }, [search.edit, search.focus, editAgentId, openPanel, navigate])
   useRailHold(openAgent !== null && !nextLook)
   useRailAgentCount(agents ? agents.length : null)
 
@@ -1255,13 +1111,11 @@ function AgentsRoute() {
   const landingOn =
     !narrow &&
     !listHeld &&
-    view !== 'templates' &&
     !badLink &&
     !listEmpty &&
     !search.open &&
     !search.schedule &&
     !search.drawer &&
-    !search.tpl &&
     !search.section
   useEffect(() => {
     if (!landingOn || landingHeld.current) return
@@ -1312,17 +1166,7 @@ function AgentsRoute() {
   const welcome = (variant: 'page' | 'pane') => (
     <AgentsWelcome
       brand={brand}
-      templates={retiredBuilder ? [] : templateList}
-      groups={(retiredBuilder ? [] : templateSections).map((section) => ({
-        key: section.key,
-        title: sectionTitle(section.key, brand),
-        templates: section.templates,
-      }))}
       variant={variant}
-      templateHref={templateHref}
-      onAllTemplates={() =>
-        variant === 'page' && !galleryTemplates ? setView('templates') : openGallery()
-      }
       start={
         oneClick
           ? {
@@ -1330,134 +1174,10 @@ function AgentsRoute() {
               blank: () => createNow.mutate(),
               busy: createNow.isPending,
             }
-          : undefined
+          : { blank: () => setNaming(true), busy: false }
       }
     />
   )
-
-  const templatesView = view === 'templates'
-  const categoryOrder = useMemo(() => templateQuery.data?.categories ?? [], [templateQuery.data])
-  const templateSelection: FacetSelection = useMemo(
-    () => ({ [TEMPLATE_CATEGORY]: search.category ? search.category.split(',') : [] }),
-    [search.category],
-  )
-  const pickedCategories = pickedCategory(templateSelection)
-  const visibleTemplates = useMemo(
-    () => shownSections(templateSections, search.q ?? '', pickedCategories),
-    [templateSections, search.q, pickedCategories],
-  )
-  const templateId =
-    search.tpl ?? (narrow ? undefined : (visibleTemplates[0]?.templates[0]?.id ?? undefined))
-  const openTemplateItem = templateList.find((t) => t.id === templateId)
-  const facets = useMemo(
-    () => templateFacets(categoriesIn(templateSections, categoryOrder)),
-    [templateSections, categoryOrder],
-  )
-  const templatesBody = (
-    <TemplatesList
-      sections={templateSections}
-      state={templateQuery.isPending ? 'loading' : templateQuery.isError ? 'failed' : 'ready'}
-      onRetry={() => void templateQuery.refetch()}
-      brand={brand}
-      term={search.q ?? ''}
-      categories={pickedCategories}
-      openId={templateId}
-      onOpen={(template) => void navigate({ search: (s) => ({ ...s, tpl: template.id }) })}
-      onClearSearch={() => setSearch({ q: undefined, category: undefined })}
-    />
-  )
-  const invalidateTemplates = () => queryClient.invalidateQueries({ queryKey: ['agent-templates'] })
-  const editTemplate = useMutation({
-    mutationFn: ({ id, draft }: { id: string; draft: Partial<TemplateDraft> }) =>
-      client.editTemplate(id, draft),
-    onSuccess: async (updated) => {
-      setEditingTemplate(null)
-      await invalidateTemplates()
-      toast(
-        updated.pending_review
-          ? 'Template saved. People get the new version once it’s checked.'
-          : 'Template saved.',
-        'success',
-      )
-      restoreFocus()
-    },
-  })
-  const ownAgents = useMemo(
-    () =>
-      (index.data?.agents ?? [])
-        .filter((a) => !a.is_default && a.mine && a.ownership.kind === 'mine')
-        .map((a) => ({ value: a.id, label: a.name || 'Untitled agent' })),
-    [index.data],
-  )
-  const refreshTemplate = useMutation({
-    mutationFn: ({ template, agentId }: { template: AgentTemplateDetail; agentId?: string }) =>
-      client.updateTemplateFromAgent(template.id, agentId),
-    onSuccess: async (updated) => {
-      setRefreshingTemplate(null)
-      await invalidateTemplates()
-      toast(
-        updated.pending_review
-          ? 'Updated from the agent. People get the new version once it’s checked.'
-          : `Updated from “${updated.source_agent_name ?? 'the agent'}”.`,
-        'success',
-      )
-      restoreFocus()
-    },
-    onError: (e: Error) => {
-      setRefreshingTemplate(null)
-      toast(saveTemplateProblem(e).text, 'error')
-    },
-  })
-  const removeTemplate = useMutation({
-    mutationFn: (template: AgentTemplateDetail) => client.deleteTemplate(template.id),
-    onSuccess: async (_, template) => {
-      setDeletingTemplate(null)
-      if (picked === template.id) setPicked(null)
-      if (search.tpl === template.id)
-        void navigate({ search: (s) => ({ ...s, tpl: undefined }), replace: true })
-      await invalidateTemplates()
-      toast(`Deleted “${template.name}”.`, 'success')
-      window.setTimeout(
-        () => document.querySelector<HTMLElement>('[data-template-row]')?.focus(),
-        0,
-      )
-    },
-    onError: (e: Error) => toast('Could not delete the template: ' + humanError(e), 'error'),
-  })
-  const templatePane = templateId ? (
-    <TemplateDetail
-      key={templateId}
-      templateId={templateId}
-      fallback={openTemplateItem}
-      client={client}
-      brand={brand}
-      fullScreen={narrow}
-      onClose={() => void navigate({ search: (s) => ({ ...s, tpl: undefined }), replace: true })}
-      onShare={(t) => {
-        rememberFocus()
-        setSharingTemplate({ id: t.id, name: t.name })
-      }}
-      onEdit={(t) => {
-        rememberFocus()
-        editTemplate.reset()
-        setEditingTemplate(t)
-      }}
-      onUpdateFromAgent={
-        retiredBuilder
-          ? undefined
-          : (t) => {
-              rememberFocus()
-              setRefreshingTemplate(t)
-            }
-      }
-      updating={refreshTemplate.isPending}
-      canChooseAgent={ownAgents.length > 0}
-      onDelete={(t) => {
-        rememberFocus()
-        setDeletingTemplate(t)
-      }}
-    />
-  ) : null
 
   const list = simpleList ? (
     <SimpleAgentsList
@@ -1579,17 +1299,6 @@ function AgentsRoute() {
           />
         ) : null
       }
-      templatesBody={templatesBody}
-      templateFilter={{
-        facets,
-        rows: templateList,
-        selection: templateSelection,
-        onChange: (next) =>
-          setSearch({
-            category: pickedCategory(next).length ? pickedCategory(next).join(',') : undefined,
-            tpl: undefined,
-          }),
-      }}
       emptyMine={
         noOwnAgents ? (
           narrow ? (
@@ -1719,11 +1428,6 @@ function AgentsRoute() {
               replace: !picked && (search.session === undefined || search.session === sessionId),
             })
         }}
-        onSaveTemplate={
-          openAgent.mine && openAgent.ownership.kind === 'mine'
-            ? () => openSaveTemplate(openAgent)
-            : undefined
-        }
         onChangeLook={canChangeLook(openAgent) ? () => openLook(openAgent) : undefined}
         onShare={
           openAgent.mine && openAgent.ownership.kind === 'mine' && !openAgent.personal_agent
@@ -1744,7 +1448,7 @@ function AgentsRoute() {
         onMarkHandled={acks.mark}
       />
     )
-  ) : !search.open && !narrow && !templatesView && (listHeld || landingOn) ? (
+  ) : !search.open && !narrow && (listHeld || landingOn) ? (
     <div className="agent-detail agents-conversation" data-pane="conversation">
       <ConversationSkeleton meta={headerMetaFor(null)} />
     </div>
@@ -1752,8 +1456,7 @@ function AgentsRoute() {
     index.isPending &&
     bootstrap.user.can_chat === true &&
     !search.schedule &&
-    !search.drawer &&
-    !templatesView ? (
+    !search.drawer ? (
     <ConversationPane
       api={api}
       bootstrap={bootstrap}
@@ -1775,7 +1478,6 @@ function AgentsRoute() {
     openAgent !== null &&
     !search.schedule &&
     !search.drawer &&
-    !templatesView &&
     agentStatus(openAgent).key !== 'paused'
   const addConnection =
     conversationOpen &&
@@ -1784,7 +1486,14 @@ function AgentsRoute() {
     connectionMarks &&
     canAddConnection(openAgent)
       ? () => {
-          setConnectionPick((n) => n + 1)
+          setConnectionPick((current) => ({ n: (current?.n ?? 0) + 1 }))
+          if (!agentPanel.docked) agentPanel.set(false)
+        }
+      : undefined
+  const connectSource =
+    conversationOpen && canChat && bootstrap.user.can_chat === true && connectionMarks
+      ? (sourceId: string, fixHref: string) => {
+          setConnectionPick((current) => ({ n: (current?.n ?? 0) + 1, sourceId, fixHref }))
           if (!agentPanel.docked) agentPanel.set(false)
         }
       : undefined
@@ -1812,14 +1521,16 @@ function AgentsRoute() {
         detailRunId={detail?.agentId === openAgent.id ? detail.runId : null}
         onDetailRun={(id) => setDetail(id ? { agentId: openAgent.id, runId: id } : null)}
         onAddConnection={addConnection}
+        onConnectSource={connectSource}
         connectionMarks={connectionMarks}
+        scheduleEdit={scheduleEdit?.agentId === openAgent.id ? scheduleEdit : null}
+        onScheduleEditDone={() => setScheduleEdit(null)}
       />
     ) : null
 
   const asideClass = 'agents-pane__aside agents-pane__aside--compact'
   const panelPending =
     agentPanel.docked &&
-    !templatesView &&
     !search.schedule &&
     !search.drawer &&
     (openAgent === null || !paintGate) &&
@@ -1835,7 +1546,7 @@ function AgentsRoute() {
 
   return (
     <>
-      {noAgents && !templatesView && !simpleList ? (
+      {noAgents && !simpleList ? (
         <div className="agents-welcome-page">
           {notices ? <div className="agents-welcome-page__notices">{notices}</div> : null}
           {welcome('page')}
@@ -1845,21 +1556,11 @@ function AgentsRoute() {
           resizableAside={false}
           listWidth={simpleList ? 'narrow' : undefined}
           list={list}
-          pane={
-            templatesView
-              ? search.tpl || !narrow
-                ? templatePane
-                : null
-              : search.open || scheduleAgent || !narrow
-                ? pane
-                : null
-          }
-          aside={templatesView ? undefined : dockedPanel}
+          pane={search.open || scheduleAgent || !narrow ? pane : null}
+          aside={dockedPanel}
           asideOpen={agentPanel.open}
           empty={
-            templatesView ? (
-              <PickTemplate />
-            ) : noOwnAgents ? (
+            noOwnAgents ? (
               welcome('pane')
             ) : listEmpty ? null : badLink ? (
               <StateView state="not_found" size="page" title="Agent not found" message={BAD_LINK} />
@@ -1884,46 +1585,6 @@ function AgentsRoute() {
             void queryClient.invalidateQueries({ queryKey: SCHEDULES_KEY })
           }}
           onClose={close}
-        />
-      ) : null}
-      <SaveTemplateDialog
-        open={templating !== null}
-        agentName={templating?.name ?? ''}
-        takenNames={templateList.map((t) => t.name)}
-        agentRole={templating?.role ?? ''}
-        editHref={templating ? settingsHref(templating) : '/agents'}
-        busy={saveTemplate.isPending}
-        problem={saveTemplate.error ? saveTemplateProblem(saveTemplate.error) : null}
-        onCancel={() => {
-          setTemplating(null)
-          restoreFocus()
-        }}
-        onSave={(draft) => templating && saveTemplate.mutate({ agent: templating, draft })}
-      />
-      {sharingTemplate ? (
-        <ShareDialog
-          api={api}
-          request={{
-            resourceType: 'store_entity',
-            resourceId: sharingTemplate.id,
-            title: sharingTemplate.name,
-            isAdmin: index.data?.is_admin ?? false,
-            usable: true,
-            approvalRequired: templateQuery.data?.approvalRequired ?? false,
-            note: 'Members can start their own agent from it. Their agents don’t change when you edit the template.',
-          }}
-          onClose={() => {
-            setSharingTemplate(null)
-            restoreFocus()
-          }}
-          onSaved={() => {
-            void queryClient.invalidateQueries({ queryKey: ['agent-templates'] })
-            setSharingTemplate(null)
-            restoreFocus()
-          }}
-          onDeclinesSeen={() => {
-            void queryClient.invalidateQueries({ queryKey: ['agent-templates'] })
-          }}
         />
       ) : null}
       {sharing ? (
@@ -1990,101 +1651,6 @@ function AgentsRoute() {
           create.reset()
         }}
         onCreate={(name) => create.mutate(name)}
-      />
-      <NewAgentGallery
-        open={picking && !retiredBuilder}
-        brand={brand}
-        client={client}
-        sections={templateSections}
-        state={templateQuery.isPending ? 'loading' : templateQuery.isError ? 'failed' : 'ready'}
-        onRetry={() => void templateQuery.refetch()}
-        value={picked}
-        onChange={setPicked}
-        onCancel={() => setPicking(false)}
-        onBrowse={() => {
-          setPicking(false)
-          setBadLink(false)
-          landingHeld.current = false
-          void navigate({
-            search: (s) => ({
-              ...s,
-              view: 'templates',
-              tpl: picked ?? undefined,
-              open: undefined,
-              schedule: undefined,
-              drawer: undefined,
-            }),
-          })
-        }}
-        narrow={narrow}
-        all={galleryTemplates}
-        linked={linkedPick && picked === linkedPick ? linkedPickDetail.data : undefined}
-        categoryOrder={categoryOrder}
-        owner={
-          galleryTemplates
-            ? {
-                onShare: (t) => {
-                  rememberFocus()
-                  setSharingTemplate({ id: t.id, name: t.name })
-                },
-                onEdit: (t) => {
-                  rememberFocus()
-                  editTemplate.reset()
-                  setEditingTemplate(t)
-                },
-                onUpdateFromAgent: retiredBuilder
-                  ? undefined
-                  : (t) => {
-                      rememberFocus()
-                      setRefreshingTemplate(t)
-                    },
-                onDelete: (t) => {
-                  rememberFocus()
-                  setDeletingTemplate(t)
-                },
-                updating: refreshTemplate.isPending,
-                canChooseAgent: ownAgents.length > 0,
-              }
-            : undefined
-        }
-      />
-      <EditTemplateDialog
-        open={editingTemplate !== null}
-        initial={editingTemplate ? draftOf(editingTemplate) : null}
-        categories={categoryOrder}
-        busy={editTemplate.isPending}
-        problem={editTemplate.error ? editTemplateProblem(editTemplate.error) : null}
-        onCancel={() => {
-          setEditingTemplate(null)
-          restoreFocus()
-        }}
-        onSave={(draft) =>
-          editingTemplate && editTemplate.mutate({ id: editingTemplate.id, draft })
-        }
-      />
-      <UpdateFromAgentDialog
-        template={refreshingTemplate}
-        agents={ownAgents}
-        busy={refreshTemplate.isPending}
-        onCancel={() => {
-          setRefreshingTemplate(null)
-          restoreFocus()
-        }}
-        onConfirm={(template, agentId) => refreshTemplate.mutate({ template, agentId })}
-      />
-      <ConfirmAction
-        open={deletingTemplate !== null}
-        title={deletingTemplate ? `Delete “${deletingTemplate.name}”?` : ''}
-        body={deletingTemplate ? deleteTemplateBody(deletingTemplate.used_count) : ''}
-        confirmLabel="Delete"
-        busyLabel="Deleting…"
-        busy={removeTemplate.isPending}
-        tone="danger"
-        onCancel={() => {
-          setDeletingTemplate(null)
-          restoreFocus()
-        }}
-        onConfirm={() => deletingTemplate && removeTemplate.mutate(deletingTemplate)}
       />
     </>
   )

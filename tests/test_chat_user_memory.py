@@ -215,7 +215,7 @@ def test_the_organization_tool_call_never_takes_provenance_from_arguments():
         (lambda s: s.agent.update(owner_user_id="someone-else"), "not_your_notebook"),
         (lambda s: s.agent.update(is_default=False), "not_your_notebook"),
         (lambda s: s.agent.update(deleted_at="2026-01-01"), "not_your_notebook"),
-        (lambda s: setattr(s.session, "profile", "agent-builder"), "not_your_notebook"),
+        (lambda s: setattr(s.session, "profile", "workflow-designer"), "not_your_notebook"),
         (lambda s: setattr(s, "may_chat", False), "chat_not_granted"),
         (lambda s: setattr(s.session, "memory_off", True), "memory_off_for_session"),
     ],

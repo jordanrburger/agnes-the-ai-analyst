@@ -1,0 +1,15 @@
+{
+ "name": "artifact-comments-error",
+ "description": "Artifact comments: listing the threads fails with a server error",
+ "rules": [
+  {
+   "method": "GET",
+   "path": "/api/artifacts/[^/]+/comments",
+   "match": "regex",
+   "status": 500,
+   "json": {
+    "detail": "Simulated failure"
+   }
+  }
+ ]
+}

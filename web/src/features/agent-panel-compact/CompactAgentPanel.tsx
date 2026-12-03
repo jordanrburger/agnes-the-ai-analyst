@@ -5,13 +5,7 @@ import { ConfirmAction, SidePanel, StateView } from '../../patterns'
 import type { AgentSchedulesApi } from '../agent-schedules/api'
 import type { ScheduleRow } from '../agent-schedules/types'
 import type { AgentsListApi } from '../agents-list/api'
-import {
-  agentDisplayName,
-  builderRetired,
-  settingsHref,
-  isRecipient,
-  type AgentIndexRow,
-} from '../agents-list/model'
+import { agentDisplayName, isRecipient, type AgentIndexRow } from '../agents-list/model'
 import type { PanelConversation, PanelFileAction } from '../agent-conversation/model'
 import { PanelSkeleton } from '../agents-list/skeletons'
 import { agentDetailKey } from '../agents-list/agentQueries'
@@ -24,7 +18,7 @@ import { unitsKey } from '../people/api'
 import { AboutCard } from './AboutCard'
 import { ActivityCard } from './ActivityCard'
 import { accessModeOf, type CompactPanelApi } from './api'
-import { AdminToolsCard, AdminToolsRow } from './AdminToolsCard'
+import { AdminToolsRow } from './AdminToolsCard'
 import { BudgetCard } from './BudgetCard'
 import { OutputsCard } from './OutputsCard'
 import { ScheduleCard } from './ScheduleCard'
@@ -137,7 +131,10 @@ export function CompactAgentPanel({
   detailRunId,
   onDetailRun,
   onAddConnection,
+  onConnectSource,
   connectionMarks,
+  scheduleEdit,
+  onScheduleEditDone,
 }: {
   agent: AgentIndexRow
   brand: string
@@ -156,7 +153,10 @@ export function CompactAgentPanel({
   detailRunId: string | null
   onDetailRun: (id: string | null) => void
   onAddConnection?: () => void
+  onConnectSource?: (sourceId: string, fixHref: string) => void
   connectionMarks?: boolean
+  scheduleEdit?: { id: string; prompt: boolean } | null
+  onScheduleEditDone?: () => void
 }) {
   const slug = agent.slug ?? ''
   const owner = agent.ownership.owner_name || 'its owner'
@@ -168,7 +168,6 @@ export function CompactAgentPanel({
     retry: false,
   })
   const canManage = !recipient && agent.editable && !agent.is_default
-  const retired = builderRetired()
   const access = useQuery({
     queryKey: agentDetailKey(agent.id),
     queryFn: () =>
@@ -177,7 +176,7 @@ export function CompactAgentPanel({
           params: { path: { agent_id: agent.id } },
         }),
       ),
-    enabled: canManage && retired,
+    enabled: canManage,
     retry: false,
   })
   const allData =
@@ -257,7 +256,7 @@ export function CompactAgentPanel({
               api={panelApi}
               onEditingChange={setEditing}
               responsibilities={
-                retired && !agent.is_default ? (
+                !agent.is_default ? (
                   <AboutResponsibilities
                     agentId={agent.id}
                     canEdit={!recipient && agent.mine && agent.ownership.kind === 'mine'}
@@ -269,13 +268,12 @@ export function CompactAgentPanel({
               agent={agent}
               client={client}
               onAdd={onAddConnection}
-              onAddData={canManage && retired && !allData ? () => setAddingData(true) : undefined}
-              onAddSkill={
-                canManage && retired && !allPlugins ? () => setAddingSkill(true) : undefined
-              }
+              onConnect={onConnectSource}
+              onAddData={canManage && !allData ? () => setAddingData(true) : undefined}
+              onAddSkill={canManage && !allPlugins ? () => setAddingSkill(true) : undefined}
               connectionMarks={connectionMarks}
               extra={
-                retired && !recipient ? (
+                !recipient ? (
                   <>
                     {canManage ? (
                       <WorksWithExtras
@@ -319,26 +317,18 @@ export function CompactAgentPanel({
                 onChanged={onSchedulesChanged}
                 manage={agent.editable}
                 runsAvailable={schedulesRunsAvailable}
-                editHref={canManage ? settingsHref(agent, 'schedules') : undefined}
-                editor={
-                  canManage && builderRetired()
-                    ? { api: panelApi.client, agentId: agent.id }
-                    : undefined
-                }
-                title={retired ? 'When it runs' : undefined}
-                extra={
-                  retired ? (
-                    <TriggersBlock api={panelApi.client} slug={slug} manage={canManage} />
-                  ) : undefined
-                }
+                editor={canManage ? { api: panelApi.client, agentId: agent.id } : undefined}
+                edit={scheduleEdit}
+                onEditDone={onScheduleEditDone}
+                title="When it runs"
+                extra={<TriggersBlock api={panelApi.client} slug={slug} manage={canManage} />}
               />
             )}
-            {canManage && retired ? <ReachCard api={panelApi.client} agentId={agent.id} /> : null}
+            {canManage ? <ReachCard api={panelApi.client} agentId={agent.id} /> : null}
             <BudgetCard api={panelApi} agentId={agent.id} />
-            {recipient || retired ? null : <AdminToolsCard api={panelApi} agentId={agent.id} />}
             {peopleAvailable() && !agent.is_default ? (
               <PlaceAbout
-                withResponsibilities={!retired}
+                withResponsibilities={false}
                 agentId={agent.id}
                 canEdit={!recipient && agent.mine && agent.ownership.kind === 'mine'}
                 frame={(part, title, body) => (

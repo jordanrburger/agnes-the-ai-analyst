@@ -33,7 +33,6 @@ your organization), **You**, or the person who shared it. Organization and Verif
 ones are listed first. An item's page shows the same mark beside its name. Data,
 files and memory stay in the [Library](/library). (Some instances call this page
 Marketplace in the navigation; it is the same page, at [/marketplace](/marketplace).)
-Agent templates now live on the [Agents](/agents?from_template=1) page, in the New agent window.
 
 - Search by name or topic, or filter by kind.
 - Open **Filter** and choose **Agents use it**: **Not added** shows what you

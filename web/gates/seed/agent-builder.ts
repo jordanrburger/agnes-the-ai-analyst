@@ -41,7 +41,3 @@ export async function ensureAgent(page: Page): Promise<string> {
     throw new Error(`create agent: unexpected body ${JSON.stringify(created)}`)
   return created.id
 }
-
-export async function seed(page: Page): Promise<{ path: string }> {
-  return { path: `/agents/build?open=${encodeURIComponent(await ensureAgent(page))}` }
-}

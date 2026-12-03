@@ -12,8 +12,8 @@ import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from app.api.agent_builder import PATCHABLE, _sanitize_patch
 from app.api import agent_settings_level as level
+from app.api.agent_patch import PATCHABLE, sanitize_agent_patch
 from app.api.agent_settings_change_out import (
     AgentSettingsChangeListOut,
     AgentSettingsChangeOut,
@@ -28,6 +28,7 @@ from app.api.agent_settings_fields import (
     SpendingPatch,
     TriggerPatch,
     VoicePatch,
+    refuse_retired_action,
 )
 from app.api.agent_settings_policy import action_tool_choices, grant_key_name, policy_row
 from app.api.agent_topics import require_posting_session, require_reporting_session
@@ -400,7 +401,7 @@ def plan_patch(
         if item_id not in knowledge_ids:
             raise scope_item_refused("knowledge", item_id)
     values = (
-        _sanitize_patch(
+        sanitize_agent_patch(
             builder,
             knowledge_ids=knowledge_ids,
             plugin_ids=None,
@@ -1457,11 +1458,7 @@ def _undo_locked(row: dict[str, Any], user_id: str, ctx: Ctx, reach: Any) -> dic
 
 
 def lifecycle_choices() -> list[str]:
-    from app.instance_config import get_agent_builder_retired
-
-    if get_agent_builder_retired():
-        return ["duplicate", "delete"]
-    return ["duplicate", "save_as_template", "delete"]
+    return ["duplicate", "delete"]
 
 
 def _choices_for(agent: dict[str, Any], owner_id: str, request: Request, human: bool) -> dict[str, Any]:
@@ -1722,6 +1719,7 @@ def _confirm_locked(row: dict[str, Any], user_id: str, ctx: Ctx) -> dict:
     agent = _target_agent(row["agent_id"], user_id)
     current = current_settings(agent, user_id)
     before, proposed, _ = _rebased_lists(row["before"], row["patch"].get("values", {}), current)
+    refuse_retired_action(proposed.get("lifecycle"))
     row = {**row, "before": before, "patch": {**row["patch"], "values": proposed}}
     if not _unchanged_since(row, current, before):
         raise _err(409, "changed_since")

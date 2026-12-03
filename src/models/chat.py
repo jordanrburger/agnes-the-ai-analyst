@@ -53,6 +53,7 @@ class ChatSession(TestRunTagged, Base):
     """Per-session chat transcript header (v68)."""
 
     __tablename__ = "chat_sessions"
+    mirrored_from: Mapped[str | None] = mapped_column(String, nullable=True)
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
     user_email: Mapped[str] = mapped_column(String, nullable=False)

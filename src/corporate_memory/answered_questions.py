@@ -379,7 +379,11 @@ def sweep(
     if not questions and not definitions:
         return []
     items_repo = memory_items_repo()
-    rows = items_repo.revisions_since(moment - SWEEP_WINDOW, limit=500, reader=_reader())
+    rows = [
+        row
+        for row in items_repo.revisions_since(moment - SWEEP_WINDOW, limit=500, reader=_reader())
+        if not row.get("mirrored_from")
+    ]
     proposal_ids = [str(r["proposal_id"]) for r in rows if r.get("proposal_id")]
     proposals = {str(p["id"]): p for p in improvement_proposals_repo().by_ids(proposal_ids, reader=_reader())}
     waiting = [

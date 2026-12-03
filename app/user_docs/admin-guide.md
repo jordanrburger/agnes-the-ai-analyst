@@ -728,7 +728,10 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   **Set up sign-in**. The button opens the source to change, or another
   source at the same address that already signs in with OAuth but still
   needs its **Member Access**. People who are not admins, and admins who
-  paused Admin mode, don't see this.
+  paused Admin mode, don't see this. Changing a source to sign people in
+  with OAuth removes any credential an agent had of its own for it: from
+  then on each agent uses its owner's sign-in, so the owner connects once
+  under Settings › Connections.
 
   Each source shows its **Last check** on [MCP sources](/admin/mcp-sources),
   on its own page and in `agnes admin mcp source list` / `show`: whether the

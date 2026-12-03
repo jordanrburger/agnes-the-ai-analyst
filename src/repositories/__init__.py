@@ -348,6 +348,7 @@ __all__ = [
     "artifact_spaces_repo",
     "product_events_repo",
     "ops_export_repo",
+    "instance_mirror_repo",
     "artifact_access_requests_repo",
     "artifact_ownership_transfers_repo",
     "artifact_comments_repo",
@@ -462,6 +463,7 @@ __all__ = [
     "chat_card_facts_repo",
     "fast_path_decisions_repo",
     "brain_test_data_repo",
+    "brain_test_held_repo",
     "agent_voice_settings_repo",
     "user_preferences_repo",
     "daily_budget_topups_repo",
@@ -1396,6 +1398,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "ops_export": {
         PG: ("src.repositories.ops_export_pg", "OpsExportPgRepository"),
     },
+    "instance_mirror": {
+        PG: ("src.repositories.instance_mirror_pg", "InstanceMirrorPgRepository"),
+    },
     "artifact_comments": {
         PG: ("src.repositories.artifact_comments_pg", "ArtifactCommentsPgRepository"),
     },
@@ -1725,6 +1730,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "brain_test_data": {
         PG: ("src.repositories.brain_test_data_pg", "BrainTestDataPgRepository"),
+    },
+    "brain_test_held": {
+        PG: ("src.repositories.brain_test_held_pg", "BrainTestHeldPgRepository"),
     },
     "push_deliveries": {
         PG: ("src.repositories.push_deliveries_pg", "PushDeliveriesPgRepository"),
@@ -2765,6 +2773,10 @@ def ops_export_repo() -> Any:
     return _build("ops_export")
 
 
+def instance_mirror_repo() -> Any:
+    return _build("instance_mirror")
+
+
 def artifact_access_requests_repo() -> Any:
     """Artifact access requests (PG-only)."""
     return _build("artifact_access_requests")
@@ -3221,6 +3233,10 @@ def fast_path_decisions_repo() -> Any:
 
 def brain_test_data_repo() -> Any:
     return _build("brain_test_data")
+
+
+def brain_test_held_repo() -> Any:
+    return _build("brain_test_held")
 
 
 def agent_pauses_repo() -> Any:

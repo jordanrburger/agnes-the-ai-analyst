@@ -1,0 +1,2 @@
+### Internal
+- Alembic revisions are made with `scripts/dev/new_migration.py`: the id is `YYMMDD_<slug>`, never changes, and follows every head of the tree. Two pull requests that add a migration no longer conflict or get renumbered, so the `migration-renumber` workflow, `migrations/HEAD` and the renumber scripts are removed. Several heads are normal, and `tests/db_pg/test_alembic_head_order.py` checks that their order does not change the schema.

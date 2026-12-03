@@ -115,9 +115,19 @@ def build_questions(docs: list[Doc], names: dict[str, dict[str, list[str]]]) -> 
             questions.append(Question("canonical", f"{doc.type} {doc.entity}", gold))
         if doc.language == "cs" and doc.name in INFLECTED:
             questions.append(Question("cs-inflected", f"{INFLECTED[doc.name]} {doc.entity}", gold))
-    for type_name in names:
+    for type_name, by_language in names.items():
         gold = frozenset(d.filename for d in docs if d.type == type_name and d.language == "en")
-        questions.append(Question("enumerate", f"every {type_name}", gold, ENUMERATE_K))
+        for category, text in (
+            ("enumerate", f"every {type_name}"),
+            ("enumerate-all", f"all {type_name}"),
+            ("how-many", f"how many {type_name}"),
+            ("plural", f"all {type_name}s"),
+        ):
+            questions.append(Question(category, text, gold, ENUMERATE_K))
+        if type_name in CZECH_TYPES:
+            czech = frozenset(d.filename for d in docs if d.type == type_name and d.language == "cs")
+            for text in (f"všechny {by_language['cs'][0]}", f"kolik {by_language['cs'][0]}"):
+                questions.append(Question("cs-enumerate", text, czech, ENUMERATE_K))
     return questions
 
 

@@ -564,11 +564,11 @@ change the setting, then set a key.
 You pay for what your agents buy, within the allowance finance gave you. A
 budget belongs to one agent and one task.
 
-- **In the agent builder.** Open [Agents](/agents), pick the agent and use its
-  Spending section to set an amount, the task the money is for, an optional
+- **In the agent's chat.** Open [Agents](/agents), pick the agent and ask it to set an
+  amount, the task the money is for, an optional
   per-purchase ceiling and an expiry.
 - **For an agent shared with you.** When someone shares an agent with you, its
-  Spending section appears for you too. The budget you set there is your own:
+  Spending card in the agent panel appears for you too. The budget you set there is your own:
   it pays for your runs of that agent, comes out of your own spending allowance,
   and you can edit or revoke it like any other. Agent tokens stay with the
   agent's owner. Without a budget of your own, and unless the agent's owner has

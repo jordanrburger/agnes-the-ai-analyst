@@ -4,8 +4,8 @@ import { useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ConfirmAction } from '../../patterns'
 import { SettingRow } from '../../patterns/SettingRow'
-import { channelsApi, channelsHidden, turnOffWarning } from '../agent-builder/channels'
-import { moreApi } from '../agent-builder/moreApi'
+import { channelsApi, channelsHidden, turnOffWarning } from '../agent-settings/channels'
+import { moreApi } from '../agent-settings/moreApi'
 import { PanelCard } from './PanelCard'
 
 export function ReachCard({ api, agentId }: { api: ApiClient; agentId: string }) {

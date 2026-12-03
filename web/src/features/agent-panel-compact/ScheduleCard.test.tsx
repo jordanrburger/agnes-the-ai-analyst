@@ -42,7 +42,7 @@ function renderCard(
 describe('ScheduleCard', () => {
   it('adds a schedule in the panel when it may edit there, even before the first one', async () => {
     const api = { GET: () => new Promise(() => {}) } as unknown as ApiClient
-    render(
+    const view = render(
       <QueryClientProvider client={new QueryClient()}>
         <ScheduleCard
           slug="scout"
@@ -51,13 +51,29 @@ describe('ScheduleCard', () => {
           onChanged={vi.fn()}
           manage
           runsAvailable
-          editHref="/agents/settings?open=a1&section=schedules"
           editor={{ api, agentId: 'a1' }}
         />
       </QueryClientProvider>,
     )
     expect(screen.queryByText('Manage schedules')).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Add schedule' }))
+    expect(await screen.findByText('Loading schedules…')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Add schedule' })).toBeNull()
+    view.unmount()
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ScheduleCard
+          slug="scout"
+          schedules={[ROUTINE]}
+          client={{} as AgentSchedulesApi}
+          onChanged={vi.fn()}
+          manage
+          runsAvailable
+          editor={{ api, agentId: 'a1' }}
+          edit={{ id: 's1', prompt: true }}
+        />
+      </QueryClientProvider>,
+    )
     expect(await screen.findByText('Loading schedules…')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Add schedule' })).toBeNull()
   })

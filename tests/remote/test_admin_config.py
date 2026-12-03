@@ -46,6 +46,7 @@ EXCLUDED_FROM_SWEEP = {
     "collections_rerank": "gates a call to the search re-ranker inside Collections search and has no page or route to probe; covered by tests/test_ingest_retrieval.py",
     "search_index_mirror": "gates a background copy into the search index and has no page or route to probe; covered by tests/test_search_index_mirror_switch.py",
     "data_app_autoscaling": "gates a background agent that has no page or route to probe yet",
+    "artifact_live_direct": "keeps checked query sets in memory and refuses remote reads at run time; no response differs while the catalog is stable, so the sweep cannot probe it; covered by tests/artifacts/test_manifest_cache.py",
     "chat_admin_policy_data_apps": "only changes what a chat sandbox's own credential may write; the personas hold person tokens, so there is nothing to probe; covered by tests/test_admin_server_config.py",
     "chat_admin_policy_tables": "only changes what a chat sandbox's own credential may write; the personas hold person tokens, so there is nothing to probe; covered by tests/test_admin_server_config.py",
     "chat_admin_policy_jobs_routine": "only changes what a chat sandbox's own credential may write; the personas hold person tokens, so there is nothing to probe; covered by tests/test_admin_server_config.py",
@@ -106,7 +107,6 @@ EXCLUDED_FROM_SWEEP = {
     "standing_instructions": "a personal-agent turn while it is on copies legacy rules into standing instructions",
     "corporate_memory_v2": "a scheduler reconciliation while it is on registers the memory jobs",
     "artifact_comment_emails": "while on, queued reply emails go out and mention emails follow the none preference",
-    "agent_conversations": "a scheduled agent run while it is on creates its owner's main conversation",
     "agent_artifact_reach": "widens what every running agent may read and comment on, an authority surface",
     "plugins_destination": "a guardrail approval finishing while it is on installs the entity into its author's stack",
     "voice_calls": "with voice credentials configured, a call while it is on is admitted and billed",
@@ -347,7 +347,7 @@ SWEEP: dict[str, SweptFlag] = {
         surface_needs_on=("agent_profiles",),
     ),
     "agent_run_cancel": SweptFlag(("features", "agent_run_cancel")),
-    "agent_topics": SweptFlag(("features", "agent_topics_enabled"), inert_while_off=("agent_conversations",)),
+    "agent_topics": SweptFlag(("features", "agent_topics_enabled")),
     "agent_workflows": SweptFlag(
         ("features", "agent_workflows"),
         (StatusProbe("analyst_a", "/api/workflows/{slug_prefix}none", (404,), (404,), off_code="feature_disabled"),),
@@ -428,11 +428,11 @@ SWEEP: dict[str, SweptFlag] = {
     "artifacts_apps_merged": SweptFlag(("features", "artifacts_apps_merged_enabled")),
     "autonomous_agent": SweptFlag(
         ("features", "autonomous_agent_enabled"),
-        inert_while_off=("agent_conversations", "agent_topics", "agent_job_durable_runs"),
+        inert_while_off=("agent_topics", "agent_job_durable_runs"),
     ),
-    "chat_channels": SweptFlag(("features", "chat_channels_enabled"), inert_while_off=("agent_conversations",)),
+    "chat_channels": SweptFlag(("features", "chat_channels_enabled")),
     "channel_shared_context": SweptFlag(
-        ("features", "channel_shared_context_enabled"), inert_while_off=("chat_channels", "agent_conversations")
+        ("features", "channel_shared_context_enabled"), inert_while_off=("chat_channels",)
     ),
     "chat_clear_command": SweptFlag(("features", "chat_clear_command_enabled")),
     "desktop_app_download": SweptFlag(
@@ -528,7 +528,6 @@ SWEEP: dict[str, SweptFlag] = {
     "native_table_definition_push": SweptFlag(("features", "native_table_definition_push")),
     "agent_chat_setup": SweptFlag(("features", "agent_chat_setup")),
     "chat_artifact_sharing": SweptFlag(("features", "chat_artifact_sharing")),
-    "agent_opens_ready": SweptFlag(("features", "agent_opens_ready")),
     "approval_levels": SweptFlag(
         ("features", "approval_levels"),
         (StatusProbe("admin", "/api/me/preferences/approval-level", (404,), (200,)),),
@@ -616,6 +615,7 @@ SWEEP: dict[str, SweptFlag] = {
     "graph_auto_reconcile": SweptFlag(("features", "graph_auto_reconcile")),
     "graph_word_order_key": SweptFlag(("features", "graph_word_order_key")),
     "ontology_query_map": SweptFlag(("features", "ontology_query_map")),
+    "ontology_auto_proposal": SweptFlag(("features", "ontology_auto_proposal")),
     "mcp_source_instructions": SweptFlag(
         ("features", "mcp_source_instructions"),
         (StatusProbe("analyst_a", "/api/mcp/passthrough/instructions", (404,), (200,)),),
@@ -627,7 +627,6 @@ SWEEP: dict[str, SweptFlag] = {
     "chat_views": SweptFlag(("features", "chat_views")),
     "agent_first_prompts": SweptFlag(("features", "agent_first_prompts")),
     "simple_agents_list": SweptFlag(("features", "simple_agents_list")),
-    "agent_builder_retired": SweptFlag(("features", "agent_builder_retired")),
     "quiet_telemetry": SweptFlag(
         ("features", "quiet_telemetry"),
         (

@@ -1666,15 +1666,9 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     # sync-only — background mode/waiting-in-one-call has no MCP tool).
     "agent_list",
     "agent_ask",
+    "chat_continue_without_plugins",
     "agent_create",
     "agent_update",
-    # The `/agents` builder conversation's one output channel: the model
-    # proposes a configuration patch for the agent being built and the page
-    # fills its panel from the call. Chat-only by nature (it addresses the
-    # unsaved draft of a builder session); its REST twin is
-    # POST /api/agents/{agent_id}/builder/engine-reply, web-only for the same
-    # reason. Read-only: it writes nothing — Save is the owner's click.
-    "agent_builder_propose",
     # The non-admin counterpart to `admin_job_get` — reads back the status/
     # result of the caller's OWN `agent_response` job (owner-scoped, no
     # admin privilege needed). Mirrors `GET /api/v1/jobs/{job_id}`; was the
@@ -2316,8 +2310,6 @@ AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
         "agent_job_file_download",
         "agent_session_files",
         "agent_session_file_download",
-        # Same router gate: `/api/agents/*` carries require_agent_profiles_enabled.
-        "agent_builder_propose",
         "agent_schedule_propose",
         "agent_creation_undo",
         "agent_settings_update",
@@ -3907,7 +3899,7 @@ def register_foundation_tools(
     @tool(read_only=True)
     async def collections_document_counts(
         collection_id: str,
-        name: str,
+        name: str | None = None,
         match: Literal["exact", "prefix"] = "exact",
         date_from: str | None = None,
         date_to: str | None = None,
@@ -3916,9 +3908,11 @@ def register_foundation_tools(
         """Count matching files, distinct prepared contents and optional whole-word occurrences in a Collection.
 
         Use this for exact file or word totals, lists by date, and duplicate-content questions. Get the
-        Collection ID from collections_list. Pass name without its final extension, match="prefix"
-        for a title series or "exact" for a whole title. date_from and date_to are inclusive ISO
-        dates in filenames. word counts case-insensitive whole words in the complete prepared text.
+        Collection ID from collections_list. Omit name to cover every file; one unindexed file then makes
+        the result incomplete. Otherwise pass name without
+        its final extension, match="prefix" for a title series or "exact" for a whole title.
+        date_from and date_to are inclusive ISO dates in filenames. word counts case-insensitive whole
+        words in the complete prepared text.
         On status="complete" report Collection totals, by_month and each source_url or file_id. On "incomplete"
         report the reason and withhold totals.
         If truncated, the totals are complete. For missing links page collection_get with q=name, advancing offset
@@ -6268,11 +6262,21 @@ def register_foundation_tools(
         line: str = "",
         to_email: str = "",
         to_group: str = "",
+        documents: list[str] | None = None,
+        amounts: list[dict] | None = None,
+        report_label: str = "",
+        check: str = "",
+        period: str = "",
+        blocks_close: bool = False,
+        action_label: str = "",
+        action_link: str = "",
+        entity: str = "",
+        entity_label: str = "",
     ) -> dict:
-        """Put a finding or an action in front of a person, in their Inbox and under Needs you on Home, until you resolve it. Use it for something a person must see or act on, such as a payment that looks like a duplicate invoice, with what you propose. `key` is your own stable id for the thing you flag (for example `bank:2026-10:item-4411`): raising the same key again updates the flag, or reopens it after it was resolved, so raise every open finding on each run without making duplicates. `kind` is `finding` (something wrong) or `action` (something a person should do). Name the accounting `document_number`, the `report` (for example `income_statement`, `balance_sheet`, `cash_flow`) and its `line` when you know them; `link` must be a page on this instance. It goes to your owner unless you pass `to_email` (a person in a group you are shared with) or `to_group` (such a group, by name). The flag links to this run. Runs without a prompt.
+        """Put a finding or an action in front of a person, in their Inbox and under Needs you on Home, until you resolve it. Use it for something a person must see or act on, such as a payment that looks like a duplicate invoice, with what you propose. `key` is your own stable id for the thing you flag (for example `bank:2026-10:item-4411`): raising the same key again updates the flag, or reopens it after it was resolved, so raise every open finding on each run without making duplicates. `kind` is `finding` (something wrong) or `action` (something a person should do). Name the accounting `documents` (the most important first), their signed `amounts` (one per document, never summed across directions), the `report` (for example `income_statement`, `balance_sheet`, `cash_flow`) with the `report_label` people read and its `line`, the `check` that found it, the `period` and the company it concerns (`entity` as the app identifies it, `entity_label` as people know it), when you know them; set `blocks_close` when the period can't close while it is open, and name the one thing to do as `action_label`, a verb first, with `action_link`; `link` and `action_link` must be pages on this instance. It goes to your owner unless you pass `to_email` (a person in a group you are shared with) or `to_group` (such a group, by name). The flag links to this run. Runs without a prompt.
 
         Args:
-            key: Your stable id for what you flag; letters, digits and `._:-`.
+            key: Your stable id for what you flag; letters, digits and `._:+-`.
             title: What is wrong or what to do, in one line.
             kind: `finding` or `action`.
             body: The detail and what you propose.
@@ -6282,8 +6286,18 @@ def register_foundation_tools(
             line: The line of that report.
             to_email: A person other than your owner, in a group you are shared with.
             to_group: A group you are shared with.
+            documents: The accounting documents it concerns, the most important first.
+            amounts: One per document: `{"value": -25300, "currency": "CZK", "document": "BNK-25904"}`, positive for incoming and negative for outgoing.
+            report_label: The report's name as people read it, such as `Balance sheet`.
+            check: The check that found it, such as `Bank`.
+            period: The month it belongs to, as `YYYY-MM`.
+            blocks_close: True when the period can't be closed while this is open.
+            action_label: The one thing to do, a verb first, such as `Open entries`.
+            action_link: The page on this instance where it is done.
+            entity: The company it concerns, as the app identifies it, such as an entity code.
+            entity_label: The company's name as people know it, such as `Acme CZ`.
 
-        Returns the flag with `outcome` (`created`, `updated`, `reopened`, `unchanged`) and `delivered_to`. Mirrors ``POST /api/v1/agent-flags``.
+        Returns the flag with `outcome` (`created`, `updated`, `reopened`, `unchanged`, or `kept_dismissed` when a person dismissed this same flag: `resolution` holds their reason, so don't raise it again unless what you report has changed) and `delivered_to`. Mirrors ``POST /api/v1/agent-flags``.
         """
         payload = {
             "key": key,
@@ -6296,6 +6310,15 @@ def register_foundation_tools(
             "line": line or None,
             "to_email": to_email or None,
             "to_group": to_group or None,
+            "documents": documents or None,
+            "amounts": amounts or None,
+            "report_label": report_label or None,
+            "check": check or None,
+            "period": period or None,
+            "blocks_close": blocks_close,
+            "entity": entity or None,
+            "entity_label": entity_label or None,
+            "action": {"label": action_label, "link": action_link or None} if action_label else None,
         }
         status, data = await _wallet_call("POST", "/api/v1/agent-flags", json_body=payload)
         if status == 200:
@@ -7256,11 +7279,11 @@ def register_foundation_tools(
 
     @tool(read_only=False, idempotent=True, content_origin="web")
     async def computer_request_person(computer_id: str, reason: str) -> dict:
-        """Ask your owner to take over the computer you work on, when a step needs their own hands: a sign-in, a code sent to their phone, a captcha, a payment page. They get a notification on the Inbox and their phone with your reason, take control of the screen, and hand it back when done. After calling this, end your turn and wait: their Hand back sends you a message to carry on. Do not use it to ask a question; ask in the conversation instead.
+        """Ask your owner for their hands on the computer you work on, for the one step you cannot do yourself: a captcha you tried and could not pass, a code sent to their phone, a sign-in, card or payment details. Leave the browser on that step. They see your reason and the live screen in the conversation (and a notification on the Inbox and their phone), take control, do only that step and hand it back. After calling this, end your turn and wait: their Hand back sends you a message, and you then carry on with the rest of the task yourself from the same page. Never use it to hand over the whole task, and do not use it to ask a question; ask in the conversation instead.
 
         Args:
             computer_id: Your computer's id, as your session notice gives it.
-            reason: What they should do, in one or two sentences, up to 500 characters.
+            reason: The one step they should do, in one short sentence, up to 500 characters (for example "Tick the Cloudflare check on alza.cz").
 
         Mirrors ``POST /api/v1/computers/{computer_id}/hand-request``.
         """
@@ -7278,7 +7301,7 @@ def register_foundation_tools(
             return {
                 **data,
                 "status": "asked",
-                "next": "End your turn now; you get a message when the computer is handed back.",
+                "next": "Leave the page on that step and end your turn now; when the computer is handed back, carry on with the task yourself.",
             }
         detail = data.get("detail") if isinstance(data, dict) else None
         reason_code = detail.get("code") if isinstance(detail, dict) else detail
@@ -14405,6 +14428,32 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
+    @tool(read_only=False, idempotent=True)
+    async def chat_continue_without_plugins(session_id: str) -> dict:
+        """Continue a conversation whose plugins can't be checked, without plugins.
+
+        The answer to a ``session_plugins_unverifiable`` refusal (its
+        ``cause`` says why the check fails and ``fixed_by`` who can fix it).
+        The conversation's next sandbox starts with no plugins until the
+        check works again; then its plugins come back on their own. Only the
+        conversation's own user may call it. Send the message again afterwards.
+
+        Args:
+            session_id: The conversation id the refusal named.
+
+        Returns ``{"without_plugins": true}``. Mirrors
+        ``POST /api/chat/sessions/{chat_id}/continue-without-plugins`` and
+        ``agnes chat sessions continue-without-plugins``.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/chat/sessions/{_path_segment(session_id)}/continue-without-plugins",
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
     @tool(read_only=True)
     async def agent_conversations_list(agent: str) -> dict:
         """List your conversations with an agent, newest first.
@@ -14813,59 +14862,6 @@ def register_foundation_tools(
             )
             _raise_for_status_with_detail(r)
             return {"deleted": template_id}
-
-    @tool(read_only=True)
-    async def agent_builder_propose(agent_id: str, patch: dict) -> dict:
-        """Propose configuration for the agent you are building in THIS builder session.
-
-        The owner is looking at a configuration panel next to the
-        conversation; this is the one way to change it. ``patch`` holds ONLY
-        the fields you are changing: ``name``, ``role`` (a one-line
-        description for the people choosing the agent on cards and pickers —
-        the agent never sees it), ``instructions`` (the agent's system
-        prompt), ``tone`` (one of concise, friendly, formal, playful and is
-        passed to the agent), ``greeting`` (the agent's first line to its
-        users; the agent is told it opened with it), ``knowledge`` (list of
-        knowledge-source ids from the session context), ``plugins`` (list of
-        capability ids), ``surfaces`` (object of web/slack/telegram/cli/mcp
-        to booleans).
-        Anything else — ``status``, scope modes, budgets — is the owner's
-        decision and is dropped. Ids the owner cannot reach are dropped too.
-
-        Nothing is written: the panel fills in at once and the owner saves
-        with a click. Returns ``{accepted, slots, note}`` — ``accepted`` is
-        the patch after sanitizing, ``slots`` what the draft still needs.
-        Mirrors ``POST /api/agents/{agent_id}/builder/engine-reply`` (web
-        builder only; there is no CLI form because the draft lives on the
-        page). Refused for an agent-run principal and while
-        viewing as another user; only the agent's owner may use it.
-        """
-        async with _self_call_client() as c:
-            r = await c.post(
-                f"{base_url}/api/agents/{_path_segment(agent_id)}/builder/engine-reply",
-                json={"patch": patch},
-                headers=headers_fn(),
-                timeout=30,
-            )
-            _raise_for_status_with_detail(r)
-            body = r.json()
-            accepted = dict(body.get("patch") or {})
-            # Capability ids cannot be verified on this call: the picker list
-            # they are checked against lives on the page, which gates them on
-            # its own pass. Reporting them as accepted would let the model tell
-            # the owner a capability is on when the panel dropped it.
-            unverified: dict = {}
-            if "plugins" in accepted:
-                unverified["plugins"] = accepted.pop("plugins")
-            note = "Shown to the owner in the configuration panel; nothing is saved until they click Save."
-            if unverified:
-                note += " Capability ids are checked by the page against its picker; the panel shows the result."
-            return {
-                "accepted": accepted,
-                "unverified": unverified,
-                "slots": body.get("slots") or [],
-                "note": note,
-            }
 
     @tool(read_only=False, open_world=True, content_origin="exchange")
     async def agent_ask(prompt: str, slug: str = "", timeout_s: int = 120) -> dict:
@@ -21121,6 +21117,8 @@ def register_foundation_tools(
         wait_ms: int | None = None,
         color_scheme: Literal["light", "dark"] | None = None,
         full_page: bool = False,
+        trace: bool = False,
+        selector: str | None = None,
     ) -> list[Any]:
         """Open an artifact version or a URL in a headless browser and return screenshots plus what went wrong while it loaded.
 
@@ -21151,6 +21149,23 @@ def register_foundation_tools(
         queue full); it says nothing about the page. Look at the screenshots
         before you say the page is done and quote the findings; a screenshot
         helps find defects, it does not prove the page looks right.
+        trace (artifact only) also lists, per viewport, each visible number
+        bound to live data as the page showed it just before the screenshot:
+        selector, query, result id, key column, key, field, format, the text
+        on screen (read by the render browser itself, outside the page's own
+        scripts, only for elements visible in the screenshot) and source
+        (component, author or static); selector limits it to one CSS
+        selector, and trace_summary counts the verdicts. verified means only
+        that the element's rendered text matches the source value at that
+        address; an element decorated with CSS content or hidden or distorted
+        by styles is unverified with reason styled_content or obscured, and
+        cells inside a shadow root are not traced. The server then reads each number's raw value
+        for you, now, under your current access: state resolved, ambiguous,
+        incomplete, expired, refused or not_found, value, and verdict
+        verified (the screen text matches that value), mismatch or
+        unverified. Only verified is evidence that a number is right; quote
+        mismatches as findings. trace state unstable means the data changed
+        between the trace and the screenshot even after one retry.
         Mirrors POST /api/render-jobs and GET /api/render-jobs/{id}.
         """
         import mcp.types as mcp_types
@@ -21168,6 +21183,10 @@ def register_foundation_tools(
             body["wait_ms"] = wait_ms
         if color_scheme:
             body["color_scheme"] = color_scheme
+        if trace:
+            body["trace"] = True
+        if selector:
+            body["selector"] = selector
         job = await _artifact_call("post", "/api/render-jobs", json=body)
         job_path = f"/api/render-jobs/{_path_segment(str(job['id']))}"
         loop = asyncio.get_running_loop()
@@ -21175,6 +21194,18 @@ def register_foundation_tools(
         while job.get("status") in ("queued", "running") and loop.time() < give_up:
             await asyncio.sleep(1.5)
             job = await _artifact_call("get", job_path)
+        from src.artifacts.agent_access import UNTRUSTED_CONTENT_NOTICE, fence_untrusted
+
+        traced = False
+        for item in job.get("viewports") or []:
+            trace = item.get("trace") if isinstance(item, dict) else None
+            for cell in (trace or {}).get("elements") or [] if isinstance(trace, dict) else []:
+                for key in ("text", "selector"):
+                    if isinstance(cell.get(key), str) and cell[key]:
+                        cell[key] = fence_untrusted(cell[key])
+                        traced = True
+        if traced:
+            job["untrusted_content"] = UNTRUSTED_CONTENT_NOTICE
         content: list[Any] = [mcp_types.TextContent(type="text", text=json.dumps({**job, "source": "server"}))]
         async with _self_call_client() as c:
             for item in job.get("viewports") or []:
