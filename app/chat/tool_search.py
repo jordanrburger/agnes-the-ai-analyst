@@ -227,6 +227,7 @@ TOOL_GROUPS: tuple[ToolGroup, ...] = (
                 "activity",
                 "chat_suggestions",
                 "chat_upload_file",
+                "chat_continue_without_plugins",
             }
         ),
     ),

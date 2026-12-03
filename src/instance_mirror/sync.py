@@ -141,10 +141,11 @@ def _project(session_ids: Sequence[str]) -> None:
 
 
 class Mirror:
-    def __init__(self, client: SourceClient, source_id: str, deadline: float) -> None:
+    def __init__(self, client: SourceClient, source_id: str, deadline: float, since: str | None = None) -> None:
         self.client = client
         self.source_id = source_id
         self.deadline = deadline
+        self.since = since
         self.repo = _repo()
         self.resolver = Resolver(self.repo, LocalDirectory())
 
@@ -156,7 +157,7 @@ class Mirror:
         cursor_at, cursor_key = self.repo.cursor(root.name)
         after_at, after_key = _overlapped(cursor_at), ("" if cursor_at else None)
         while not self.out_of_time():
-            page = self.client.rows(root.name, after_at, after_key, root.page_size)
+            page = self.client.rows(root.name, after_at, after_key, root.page_size, self.since)
             rows = page.get("rows") or []
             if not rows:
                 break
@@ -194,7 +195,7 @@ class Mirror:
         for chunk in _batches(list(ids), ROOT_BATCH, ID_CHARS):
             if self.out_of_time():
                 break
-            page = self.client.rows_by_ids(root.name, chunk)
+            page = self.client.rows_by_ids(root.name, chunk, self.since)
             if page.get("rows"):
                 self._land(root, page, stats)
         return int(stats["written"])
@@ -210,7 +211,7 @@ class Mirror:
             for chunk in _batches(ids, ROOT_BATCH, ID_CHARS):
                 after: list[str] | None = None
                 while True:
-                    page = self.client.children(root.name, child.name, chunk, after, CHILD_PAGE)
+                    page = self.client.children(root.name, child.name, chunk, after, CHILD_PAGE, self.since)
                     self.resolver.learn(page.get("refs") or {})
                     fetched.extend(page.get("rows") or [])
                     after = page.get("next")
@@ -229,15 +230,18 @@ class Mirror:
             out[child.name] = decoded_rows
         return out
 
-    def reconcile_root(self, root: Root, *, backfill: bool = True) -> dict[str, int]:
+    def _eligible(self, root: Root, since: str | None) -> set[str]:
         eligible: set[str] = set()
         after: str | None = None
         while True:
-            page = self.client.eligible(root.name, after, ELIGIBLE_PAGE)
+            page = self.client.eligible(root.name, after, ELIGIBLE_PAGE, since)
             eligible.update(str(value) for value in page.get("ids") or [])
             after = page.get("next")
             if not after:
-                break
+                return eligible
+
+    def reconcile_root(self, root: Root, *, backfill: bool = True) -> dict[str, int]:
+        eligible = self._eligible(root, None)
         gone: list[str] = []
         marked: list[str] = []
         cursor: str | None = None
@@ -261,7 +265,8 @@ class Mirror:
                 trimmed += self.repo.delete_children_except(root, child, chunk, sorted(set(ids)))
                 present = self.repo.child_ids(root, child, chunk)
                 stale.update(owner for owner, child_id in zip(owners, ids, strict=False) if child_id not in present)
-        missing = sorted(eligible - set(marked))[:BACKFILL_LIMIT] if backfill else []
+        wanted = self._eligible(root, self.since) if backfill and self.since and root.window else eligible
+        missing = sorted(wanted - set(marked))[:BACKFILL_LIMIT] if backfill else []
         backfilled = self.refresh(root, missing) if missing else 0
         refreshed = self.refresh(root, sorted(stale)) if stale and backfill else 0
         return {
@@ -303,6 +308,8 @@ def tick(*, trigger: str = "scheduler", reconcile: bool | None = None, reset: bo
     token = mirror_settings.token() if cfg["source_url"] else None
     if not cfg["source_url"] or not token:
         return {"status": "not_configured", "source_url_error": cfg.get("source_url_error")}
+    if cfg.get("since_error"):
+        return {"status": "not_configured", "since_error": cfg["since_error"]}
     repo = _repo()
     with repo.run_lock(mirror_settings.LOCK_KEY) as held:
         if not held:
@@ -321,6 +328,9 @@ def _run(
         with SourceClient(cfg["source_url"], token) as client:
             manifest = client.manifest()
             source_id = _guard_source(manifest)
+            since = cfg.get("since")
+            if since and "since" not in (manifest.get("filters") or []):
+                raise MirrorRefused("the source cannot limit by instance_mirror.since; upgrade it first")
             if reset:
                 report["reset"] = repo.reset()
             report["source"] = {
@@ -328,7 +338,8 @@ def _run(
                 "facets_prompt_version": manifest.get("facets_prompt_version"),
                 "switches": manifest.get("switches"),
             }
-            mirror = Mirror(client, source_id, time.monotonic() + TIME_BUDGET_S)
+            report["since"] = since
+            mirror = Mirror(client, source_id, time.monotonic() + TIME_BUDGET_S, since)
             roots = _roots(cfg["entities"])
             for root in roots:
                 if mirror.out_of_time():
@@ -365,6 +376,8 @@ def status() -> dict[str, Any]:
         "has_token": mirror_settings.has_token(),
         "interval_minutes": cfg["interval_minutes"],
         "entities": cfg["entities"],
+        "since": cfg.get("since"),
+        "since_error": cfg.get("since_error"),
         "copies": repo.marked_counts(),
         "people": repo.people_counts(),
         "cursors": repo.cursors(),

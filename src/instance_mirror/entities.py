@@ -45,6 +45,7 @@ class Root:
     keep: str
     cursor: str
     settled: str = ""
+    window: str = ""
     refs: Mapping[str, str] = field(default_factory=dict)
     required: tuple[str, ...] = ()
     children: tuple[Child, ...] = ()
@@ -86,6 +87,26 @@ def _chat_keep(t: str) -> str:
 
 def _chat_settled(t: str, f: str) -> str:
     return f"{f}.test_run_id is null and {f}.extracted_at >= coalesce({t}.last_message_at, {t}.started_at)"
+
+
+SINCE = "cast(:mirror_since as timestamptz)"
+
+
+def _telemetry_active(t: str) -> str:
+    return f"coalesce({t}.last_event_at, {t}.last_received_at) >= {SINCE}"
+
+
+def _chat_active(t: str) -> str:
+    return f"coalesce({t}.last_message_at, {t}.started_at) >= {SINCE}"
+
+
+def _thread_in_window(source: str, thread: str) -> str:
+    return (
+        f"({source} not in ('chat', 'analyst') "
+        f"or ({source} = 'chat' and exists (select 1 from chat_sessions ws where ws.id = {thread} and {_chat_active('ws')})) "
+        f"or ({source} = 'analyst' and exists (select 1 from client_sessions ws "
+        f"where ws.client_session_id = {thread} and {_telemetry_active('ws')})))"
+    )
 
 
 def thread_eligible(source: str, thread: str) -> str:
@@ -326,6 +347,7 @@ CLIENT_SESSIONS = Root(
     f"on p.processor_name = '{LEDGER}' and p.session_file = t.legacy_key",
     keep=_telemetry_keep("t"),
     settled=_telemetry_settled("t", "p"),
+    window=_telemetry_active("t"),
     cursor="greatest(t.last_received_at, p.processed_at)",
     refs={"owner_user_id": USER, "identity_id": IDENTITY},
     required=("owner_user_id",),
@@ -398,6 +420,7 @@ CHAT_SESSIONS = Root(
     source="chat_sessions t join session_facets f on f.source = 'chat' and f.thread_id = t.id and f.test_run_id is null",
     keep=_chat_keep("t"),
     settled=_chat_settled("t", "f"),
+    window=_chat_active("t"),
     cursor="greatest(coalesce(t.last_message_at, t.started_at), f.extracted_at)",
     refs={"user_email": EMAIL, "agent_id": AGENT},
     required=("user_email",),
@@ -479,6 +502,7 @@ MEMORY_SIGNALS = Root(
     ),
     source="memory_signals t",
     keep=f"t.{MARKER} is null and t.test_run_id is null and {thread_eligible('t.source', 't.thread_id')}",
+    window=_thread_in_window("t.source", "t.thread_id"),
     cursor="greatest(t.created_at, coalesce(t.consumed_at, t.created_at), coalesce(t.withdrawn_at, t.created_at))",
     refs={"user_id": USER, "owner_user_id": USER, "author_user_id": USER, "agent_id": AGENT},
     part=2,

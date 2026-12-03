@@ -39,13 +39,13 @@ async def _send_or_explain_limit_ephemeral(send, response_url: str) -> bool:
     skips sender-limit ``error`` frames (``SENDER_LIMIT_FRAME_KINDS``) so the
     refusal is posted exactly once, from here.
     """
-    from app.chat.manager import SessionRuntimeUnavailable
+    from app.chat.manager import SessionRuntimeUnavailable, channel_refusal_text
     from services.slack_bot.events import _SENDER_LIMIT_MESSAGES
 
     try:
         await send
     except SessionRuntimeUnavailable as exc:
-        await send_ephemeral(response_url, str(exc))
+        await send_ephemeral(response_url, channel_refusal_text(exc))
         return False
     except RuntimeError as exc:
         msg = _SENDER_LIMIT_MESSAGES.get(str(exc))
@@ -148,7 +148,7 @@ def _is_attached(mgr, chat_id: str) -> bool:
 async def _cmd_agnes(app, cmd: dict) -> None:
     from app.auth.access import can_access
     from app.chat.config import concurrency_cap
-    from app.chat.manager import ConcurrencyCapHit, SessionRuntimeUnavailable
+    from app.chat.manager import ConcurrencyCapHit, SessionRuntimeUnavailable, channel_refusal_text
     from app.chat.types import Surface
     from app.resource_types import ResourceType
     from src.repositories import users_repo
@@ -216,7 +216,7 @@ async def _cmd_agnes(app, cmd: dict) -> None:
                 slack_channel_id=im_channel,
             )
         except SessionRuntimeUnavailable as exc:
-            await send_ephemeral(response_url, str(exc))
+            await send_ephemeral(response_url, channel_refusal_text(exc))
             return
         except _CapHit:
             await send_ephemeral(
@@ -245,7 +245,7 @@ async def _cmd_agnes(app, cmd: dict) -> None:
             slack_channel_id=im_channel,
         )
     except SessionRuntimeUnavailable as exc:
-        await send_ephemeral(response_url, str(exc))
+        await send_ephemeral(response_url, channel_refusal_text(exc))
         return
     except ConcurrencyCapHit:
         cap = concurrency_cap(mgr.config)

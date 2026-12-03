@@ -13,6 +13,7 @@ import { AGENT_ACCESS_QUERY_KEY } from '../data-app-detail/keys'
 import { ROOT_TAB } from '../data-app-view/model'
 import { quickSearchKeys } from '../quick-search/api'
 import { appMenuApi } from './api'
+import { useAppMenuList } from './useAppMenuList'
 import { APP_MENU_KEY, APP_MENU_LABEL_MAX, APP_MENU_MAX_ITEMS, moveItem, sectionOf } from './model'
 
 interface Page {
@@ -139,11 +140,7 @@ export function AppMenuSettings({
     queryFn: () => dataAppDetailApi(api).agentAccess(slug),
     retry: false,
   })
-  const menu = useQuery({
-    queryKey: APP_MENU_KEY,
-    queryFn: () => client.list(),
-    retry: false,
-  })
+  const menu = useAppMenuList(api)
   if (access.isError || menu.isError)
     return (
       <StateView

@@ -4,7 +4,7 @@ import { failedJobItems, jobRunHref } from './jobNotes'
 import { AGENT_ACCESS_QUERY_KEY, JOBS_QUERY_KEY, TABLES_QUERY_KEY } from './keys'
 import { refreshDeployedState } from './refreshDeployedState'
 import { sectionVisibility } from './sectionVisibility'
-import { agentsSummary, failedJobs } from './summaries'
+import { agentsSummary, alertsSummary, failedJobs } from './summaries'
 import type { AgentAccess, DataAppJob, DataAppJobRun } from './types'
 
 const access = (
@@ -114,22 +114,84 @@ describe('section visibility', () => {
     my_role: 'owner',
     is_draft: false,
     repo_mode: 'internal',
+    alerts_available: true,
   }
 
   it('shows a viewer no managed section', () => {
-    expect(sectionVisibility(hosted, { canManage: false, agentAccess: true })).toEqual({
+    expect(
+      sectionVisibility(hosted, {
+        canManage: false,
+        agentAccess: true,
+        isAdmin: false,
+      }),
+    ).toEqual({
       agents: false,
       settings: false,
       jobs: false,
       tables: false,
       files: false,
+      alerts: false,
+      appMenu: false,
     })
+  })
+
+  it('keeps the left menu to admins', () => {
+    const owner = { canManage: true, agentAccess: true }
+    expect(sectionVisibility(hosted, { ...owner, isAdmin: false }).appMenu).toBe(false)
+    expect(sectionVisibility(hosted, { ...owner, isAdmin: true }).appMenu).toBe(true)
   })
 
   it('keeps agents from a collaborator', () => {
     const collaborator: typeof hosted = { ...hosted, my_role: 'collaborator' }
-    expect(sectionVisibility(collaborator, { canManage: true, agentAccess: true }).agents).toBe(
-      false,
-    )
+    expect(
+      sectionVisibility(collaborator, {
+        canManage: true,
+        agentAccess: true,
+        isAdmin: false,
+      }).agents,
+    ).toBe(false)
+  })
+})
+
+describe('alerts summary', () => {
+  type Alerts = Parameters<typeof alertsSummary>[0]
+  const hook = (active: boolean): Alerts['webhooks'][number] => ({
+    id: active ? 'on' : 'off',
+    url: 'https://example.com/h',
+    events: ['deploy_failed'],
+    active,
+    failures: 0,
+  })
+  const alerts = (over: Partial<Alerts['settings']>, slack: number, hooks: boolean[]): Alerts => ({
+    slug: 'app',
+    settings: {
+      events: ['deploy_failed'],
+      bell: false,
+      telegram: false,
+      telegram_status: 'ready',
+      ...over,
+    },
+    slack_channels: Array.from({ length: slack }, (_, i) => ({
+      channel_id: `C${i}`,
+    })),
+    webhooks: hooks.map(hook),
+    webhook_limit: 5,
+  })
+
+  it('names where alerts go and counts only webhooks that still receive them', () => {
+    const summary = alertsSummary(alerts({}, 2, [true, false]), 'Acme')
+    expect(summary).toMatch(/2 Slack channels/)
+    expect(summary).toMatch(/1 webhook/)
+    expect(summary).not.toMatch(/bell|Telegram/)
+  })
+
+  it('is off when nothing is sent or no event is picked', () => {
+    const off = alertsSummary(alerts({}, 0, [false]), 'Acme')
+    expect(alertsSummary(alerts({ events: [], bell: true }, 1, [true]), 'Acme')).toBe(off)
+    expect(alertsSummary(alerts({ bell: true }, 0, []), 'Acme')).toBe('Acme bell')
+    expect(
+      alertsSummary(alerts({ telegram: true, telegram_status: 'not_linked' }, 0, []), 'Acme'),
+    ).toBe(off)
+    expect(alertsSummary(alerts({ events: ['app_error'] }, 0, [true]), 'Acme')).toBe(off)
   })
 })

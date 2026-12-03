@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useLocation } from '@tanstack/react-router'
 import type { ApiClient } from '../../api/client'
 import { detailBackFor, type Bootstrap } from '../../bootstrap'
+import { brandNames } from '../../brand'
 import { LoadFailed, Note, byUrgency, type DetailPageProps } from '../../patterns'
 import { useLookNext } from '../../patterns/look'
 import { useFormSections } from '../../patterns/FormPage'
@@ -91,8 +92,13 @@ export function useDataAppDetailPage(
   const summaries = useSectionSummaries(
     api,
     query.data,
+    brandNames(bootstrap.instance).short,
     query.data && !query.data.trashed_at
-      ? sectionVisibility(query.data, { canManage, agentAccess })
+      ? sectionVisibility(query.data, {
+          canManage,
+          agentAccess,
+          isAdmin: bootstrap.user.is_admin,
+        })
       : undefined,
   )
   const canDiscuss = bootstrap.user.can_chat !== false && query.data?.can_author !== false
