@@ -17,9 +17,8 @@ agent) — token issuance requires all four scope modes to be `'selected'`.
 
 from __future__ import annotations
 
-import functools
-
 import contextlib
+import functools
 import hashlib
 import json
 import logging
@@ -49,9 +48,8 @@ from app.agents_model import (
     shared_via_by_agent,
     sharing_summaries,
 )
-from app.api.agent_templates import DESCRIPTION_MAX, AgentTemplateItem
 from app.api._plain_name import plain_name
-from app.middleware.nul_character import NUL_REFUSAL, NulCharacterRefused
+from app.api.agent_templates import DESCRIPTION_MAX, AgentTemplateItem
 from app.api.agents_builder_shared import AGENT_SLUG_MAX
 from app.api.people_models import AgentAccountability
 from app.auth.access import (
@@ -83,22 +81,23 @@ from app.chat.tool_runtime import (
     stored_runtime,
     tools_runtime_available,
 )
+from app.instance_config import get_instance_brand_short
+from app.middleware.nul_character import NUL_REFUSAL, NulCharacterRefused
 from app.resource_types import ResourceType
 from app.services.agent_activity import RunStates
 from app.services.agent_attention_notify import resolve_schedule_attention
 from app.services.journey import mark_journey
 from app.services.library_sharing import withdraw_pending_shares
-from app.instance_config import get_instance_brand_short
 from src.agent_instruction_history import RevisionMeta
 from src.agent_tool_preflight import run_start_toolset, tools_unavailable_to_caller
 from src.audit_helpers import log_safe
 from src.corporate_memory.explicit_capture import SuggestRefused, suggest_memory_note
 from src.corporate_memory.notebook import notebook_reader, notebook_scope
-from src.llm_pricing import answer_model, largest_answer_usd, model_label
 from src.corporate_memory.scope import MemoryReader
 from src.corporate_memory.scope_moves import ScopeMoveRefused, move
 from src.corporate_memory.scope_moves import promote as scope_promote
 from src.corporate_memory.scope_moves import withdraw as scope_withdraw
+from src.llm_pricing import answer_model, largest_answer_usd, model_label
 from src.memory_note_flags import note_flags
 from src.object_store import object_store
 from src.plain_text import CONTROL_CHAR_RE, has_invisible_format, has_visible_character, to_plain_text

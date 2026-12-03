@@ -26,9 +26,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy import exc as sa_exc
 from starlette.concurrency import run_in_threadpool
 
+from app import switches
 from app.auth.access import is_user_admin, require_admin, require_admin_not_agent_token
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.group_names import GROUP_NAME_MAX_LENGTH, find_name_clash, name_clash_message
+from app.auth.group_sources import group_labels
+from app.auth.group_write_policy import confirm_owned_write, guard_group_write, is_google_managed
 from app.auth.read_scope import get_management_scope, get_read_scope
 from app.auth.super_admin import (
     INTERNAL_DATA_RIGHTS,
@@ -61,6 +64,7 @@ from app.auth.super_admin import (
     super_admin_status,
     with_listed_super_admin_membership,
 )
+from app.instance_config import get_instance_brand_short, with_brand
 from app.resource_types import ResourceType, list_resource_types
 from app.services.library_sharing import (
     approve_pending_for_grant,
@@ -70,7 +74,9 @@ from app.services.library_sharing import (
 )
 from app.services.user_shares import shares_owned_by
 from connectors.sharepoint import site_group_map
+from src import owned_groups
 from src.audit_helpers import log_safe
+from src.directory.unit_groups import definitions as unit_group_definitions
 from src.grant_access_levels import EDIT as EDIT_LEVEL
 from src.grant_access_levels import of as level_of
 from src.grant_access_levels import parse as parse_access_level
@@ -88,14 +94,8 @@ from src.grant_scopes import normalize as normalize_scope
 from src.grant_sources import ACCESS_PAGE, resolve_source
 from src.grant_sources import describe as describe_grant_source
 from src.grant_sources import section_for as grant_section
-from app import switches
-from app.auth.group_sources import group_labels
-from app.auth.group_write_policy import confirm_owned_write, guard_group_write, is_google_managed
-from app.instance_config import get_instance_brand_short, with_brand
-from src import owned_groups
 from src.owned_groups import SWITCH as OWNED_GROUPS_SWITCH
 from src.plain_text import has_visible_character
-from src.repository_errors import RequiresPostgresBackend
 from src.repositories import (
     audit_repo,
     corpus_files_repo,
@@ -111,8 +111,8 @@ from src.repositories import (
     users_repo,
 )
 from src.repositories.user_groups import SystemGroupProtected
+from src.repository_errors import RequiresPostgresBackend
 from src.request_memo import request_memo_scope
-from src.directory.unit_groups import definitions as unit_group_definitions
 from src.service_accounts import is_person
 from src.sharepoint_access.scope import ReadScope
 from src.source_anchors import is_anchor_collection

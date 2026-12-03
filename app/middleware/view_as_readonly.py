@@ -58,7 +58,6 @@ import json
 
 from starlette.requests import HTTPConnection
 
-from app.instance_config import with_brand
 from app.auth.view_as import (
     EXIT_PATH,
     VIEW_AS_COOKIE,
@@ -67,6 +66,7 @@ from app.auth.view_as import (
     stash_on_scope,
     verify_ticket,
 )
+from app.instance_config import with_brand
 
 #: The only methods a view-as session may use. Everything else is refused.
 _READ_METHODS = frozenset({"GET", "HEAD"})

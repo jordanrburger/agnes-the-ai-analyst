@@ -31,8 +31,8 @@ the admin-consent step.
 """
 
 import asyncio
-import os
 import logging
+import os
 from urllib.parse import quote
 
 from authlib.integrations.starlette_client import OAuth
@@ -40,11 +40,10 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import RedirectResponse
 from starlette.concurrency import run_in_threadpool
 
-from app.auth.jwt import create_access_token, SESSION_COOKIE_MAX_AGE_SECONDS
 from app.auth._common import login_error_url, safe_next_path
+from app.auth.jwt import SESSION_COOKIE_MAX_AGE_SECONDS, create_access_token
 from app.auth.provider_registry import require_provider
 from app.instance_config import get_allowed_domains, get_instance_brand_short
-
 
 logger = logging.getLogger(__name__)
 

@@ -6,13 +6,13 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from app.instance_config import with_brand
 from app.auth.directory_sync.permission import (
     group_permission_for,
     okta_group_mode,
     okta_reads_mirrored_groups,
     people_permission_for,
 )
+from app.instance_config import with_brand
 from src.directory.sync import (
     LABELS,
     SHORT_LABELS,

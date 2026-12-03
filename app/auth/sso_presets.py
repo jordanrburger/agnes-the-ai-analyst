@@ -7,6 +7,7 @@ from typing import Any
 from urllib.parse import quote, urlsplit
 
 from authlib.integrations.httpx_client.utils import HTTPX_CLIENT_KWARGS
+
 from app.instance_config import with_brand
 
 ENTRA = "entra"

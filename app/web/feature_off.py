@@ -5,8 +5,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.api.server_config_layout import FIELDS, setting_path
-from app.switches import get_switch, switch_value
 from app.instance_config import with_brand
+from app.switches import get_switch, switch_value
 
 
 def _artifacts_switch() -> bool:

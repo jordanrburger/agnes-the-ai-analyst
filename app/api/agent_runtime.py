@@ -128,13 +128,12 @@ from app.chat.toolset_snapshot import snapshot_for_chat
 from app.chat.types import validate_chat_session_id
 from app.cursor import check_limit, decode_id_cursor, encode_id_cursor, raise_invalid_cursor
 from app.file_response import DisconnectAwareFileResponse
-from app.instance_config import chat_message_max_chars
+from app.instance_config import chat_message_max_chars, with_brand
 from app.logging_config import request_id_var
 from app.resource_types import ResourceType
 from app.services.agent_activity import owner_schedules
 from app.services.agent_attention_notify import resolve_if_settled, resolve_schedule_attention
 from app.worker.registry import job_max_attempts
-from app.instance_config import with_brand
 from src import transcript_parts
 from src.agent_runs import (
     ACTIVE_STATUSES,

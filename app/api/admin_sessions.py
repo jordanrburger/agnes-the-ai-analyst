@@ -70,9 +70,8 @@ from src.session_listing import (
     SESSION_SOURCE_PATTERN,
     SESSION_SOURCES,
 )
-from src.session_search import SearchLimits
+from src.session_search import SearchLimits, search_turns, snippet_for
 from src.session_search import scan as scan_transcripts
-from src.session_search import search_turns, snippet_for
 from src.session_telemetry.stored import find_stored_session, stored_session_turns
 
 if TYPE_CHECKING:

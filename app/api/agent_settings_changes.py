@@ -49,8 +49,8 @@ from src.agent_chat_setup.check_before import CHECK_BEFORE, check_before_of, wit
 from src.agent_chat_setup.switch import enabled as chat_setup_enabled
 from src.agent_chat_setup.switch import require_enabled
 from src.audit_helpers import log_safe
-from src.people import capabilities as caps
 from src.human_turn import HUMAN_CHAT_SURFACES, HumanTurnRefused, verified_human_turn
+from src.people import capabilities as caps
 from src.people.agent_responsibilities import (
     BY_AGENT,
     CapabilityLimitReached,
@@ -63,11 +63,11 @@ from src.people.agent_responsibilities import (
 )
 from src.people.place import place_settings
 from src.repositories import (
-    capabilities_repo,
     agent_schedules_repo,
     agent_settings_changes_repo,
     agent_settings_versions_repo,
     agents_repo,
+    capabilities_repo,
     chat_session_repo,
     mcp_sources_repo,
     users_repo,

@@ -1636,7 +1636,6 @@ def _data_context(artifact: dict, claims: dict, method: str, renewal: bool, path
 def _render_authority(artifact: dict, binding: dict, subject: str) -> tuple[Any, str]:
     from app.render.grants import binding_authority
     from src.artifacts.errors import ArtifactError
-
     from src.repositories import artifacts_repo
 
     authority = binding_authority(str(binding.get("job") or ""), subject, artifact)

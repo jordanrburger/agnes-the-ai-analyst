@@ -104,8 +104,8 @@ from app.artifacts.reader_auth import (
     encode_return_cookie,
     mint_csrf,
     mint_data_token,
-    render_bound,
     passage_fragment,
+    render_bound,
     renew_data_token,
     resolve_reader_context,
     resolve_space_context,
@@ -5057,9 +5057,8 @@ def diff(spec: str, format: str = "unified", ctx: ReaderContext = _READ) -> Resp
 
 @router.get("/p/{share_id}/signin", dependencies=[Depends(_require_host_scope)])
 def reader_sign_in(request: Request, page: str = "", ctx: ReaderContext = _READ) -> Response:
-    from app.artifacts.reader_auth import sign_in_challenge
-
     from app.artifacts.access import effective_level
+    from app.artifacts.reader_auth import sign_in_challenge
     from app.instance_config import get_artifact_viewer_enabled
 
     if not get_artifact_viewer_enabled():
@@ -6555,9 +6554,8 @@ def data_refresh(request: Request, progressive: bool = False, ctx: DataContext =
         finally:
             refresh_timing.finish(timing, status=status, error_type=refresh_timing.error_code(failure))
         return _data_body(_viewer_refresh_answer(request, ctx, live, answer))
-    from src.artifacts.live_data import shared_refresh_pending
-
     from src.artifacts.data_approvals import open_manifest
+    from src.artifacts.live_data import shared_refresh_pending
 
     if shared_refresh_pending(live, ctx.artifact) is not None:
         manifest = open_manifest(ctx.artifact, ctx.reader, live.manifest_for(ctx.artifact, viewer=ctx.user))

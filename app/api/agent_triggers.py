@@ -55,8 +55,8 @@ from app.auth.dependencies import require_session_or_user_pat, require_session_t
 from app.auth.human_witnessed import deny_non_human
 from app.auth.public_url import public_base_url
 from app.chat import agent_jobs
-from app.worker.registry import job_max_attempts
 from app.instance_config import get_instance_brand_short
+from app.worker.registry import job_max_attempts
 from src import agent_triggers as core
 from src.audit_helpers import log_safe
 from src.repositories import agent_runs_repo, agent_triggers_repo, agents_repo, jobs_repo, use_pg, users_repo

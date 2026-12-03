@@ -9,6 +9,7 @@ from urllib.parse import quote
 
 import httpx
 import jwt
+
 from app.instance_config import get_instance_brand_short
 
 SCOPE = "https://www.googleapis.com/auth/admin.directory.user.readonly"

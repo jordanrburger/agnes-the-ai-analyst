@@ -4,6 +4,7 @@ import logging
 import re
 from contextlib import contextmanager
 from typing import Any
+
 from app.instance_config import with_brand
 
 log = logging.getLogger(__name__)
@@ -163,7 +164,7 @@ def error_page_payload(
     return {
         "code": code,
         "title": with_brand(title),
-        "explain": explain,
+        "explain": with_brand(explain),
         "tone": tone,
         "reason": _reason(path, user, code, detail),
         "request_id": request_id_var.get() or None,

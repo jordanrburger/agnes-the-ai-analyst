@@ -115,9 +115,9 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, R
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
-from app.instance_config import get_instance_brand_short
 from app.api._plain_name import is_plain_name, plain_name
 from app.auth.access import require_admin
+from app.instance_config import get_instance_brand_short
 from app.keboola_identity import project_identity
 from app.resource_types import ResourceType
 from app.secrets_vault import (

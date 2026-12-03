@@ -81,8 +81,8 @@ from app.chat.workdir import (
     user_uploads_dir,
 )
 from app.file_response import DisconnectAwareFileResponse
-from app.utils import get_data_dir
 from app.instance_config import with_brand
+from app.utils import get_data_dir
 from src import deck_preview
 from src.audit_helpers import log_safe
 from src.images.thumbnail import AnimatedImage, ImageTooLarge, ThumbnailError, make_thumbnail

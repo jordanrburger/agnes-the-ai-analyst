@@ -58,6 +58,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Callable, Optional
 from urllib.parse import quote
+
 from app.instance_config import get_instance_brand_short
 
 ZONE_NEEDS_YOU = "needs_you"

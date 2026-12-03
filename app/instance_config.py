@@ -7,10 +7,10 @@ import logging
 import math
 import os
 import re
-from html import escape as html_escape
 import threading
 import time
 from dataclasses import dataclass, field
+from html import escape as html_escape
 from typing import Any, Final
 from urllib.parse import unquote_to_bytes
 
@@ -25,6 +25,8 @@ from src.session_analysis.agent_findings import (
     AgentFindingThresholds,
 )
 from src.session_analysis.naming import NamingPolicy
+from src.session_analysis.taxonomy import DEFAULT_MATCH_THRESHOLD, DEFAULT_RETIRE_AFTER_COLD_REFITS, MatchPolicy
+from src.session_analysis.topic_findings import FindingThresholds
 from src.session_sensitivity.policy import ACTIONS as SENSITIVITY_ACTIONS
 from src.session_sensitivity.policy import AGGREGATES as SENSITIVITY_AGGREGATES
 from src.session_sensitivity.policy import DEFAULT_ACTIONS as SENSITIVITY_DEFAULT_ACTIONS
@@ -32,8 +34,6 @@ from src.session_sensitivity.policy import DEFAULT_BUILTIN_CATEGORIES as SENSITI
 from src.session_sensitivity.policy import ERASE as SENSITIVITY_ERASE
 from src.session_sensitivity.policy import RESTRICT as SENSITIVITY_RESTRICT
 from src.session_sensitivity.policy import BuiltinCategory, SensitivityConfig
-from src.session_analysis.taxonomy import DEFAULT_MATCH_THRESHOLD, DEFAULT_RETIRE_AFTER_COLD_REFITS, MatchPolicy
-from src.session_analysis.topic_findings import FindingThresholds
 
 logger = logging.getLogger(__name__)
 

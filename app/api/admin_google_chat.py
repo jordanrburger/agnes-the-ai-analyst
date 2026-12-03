@@ -7,8 +7,8 @@ from pydantic import BaseModel
 
 from app.auth.access import require_admin
 from app.auth.super_admin import require_super_admin
-from app.secrets_vault import VaultKeyNotConfiguredError
 from app.instance_config import with_brand
+from app.secrets_vault import VaultKeyNotConfiguredError
 from src.audit_helpers import log_safe
 from src.google_chat import secrets
 from src.google_chat.client import forget_credentials
