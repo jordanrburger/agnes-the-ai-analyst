@@ -164,7 +164,6 @@ function DashboardRoute() {
             day={daySignals(home, layout)}
             draft={draft}
             preparation={preparation}
-            column={column}
           />
         ) : undefined
       }
