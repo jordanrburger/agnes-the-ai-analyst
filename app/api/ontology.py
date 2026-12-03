@@ -316,10 +316,11 @@ def _example_links(visible: Dict[str, Any]) -> Dict[str, str]:
         if isinstance(spec, dict) and EXAMPLE_KEY in spec
     }
     slugs = file_corpora_repo().slugs_for_ids(sorted(set(files.values())))
+    stored = corpus_files_repo().get_many(list(files))
     return {
         file_id: library_file_href(quote(slugs[collection_id], safe=""), quote(file_id, safe=""))
         for file_id, collection_id in files.items()
-        if collection_id in slugs and corpus_files_repo().get(file_id)
+        if collection_id in slugs and file_id in stored
     }
 
 

@@ -131,13 +131,11 @@ export function isAccepted(spec: Record<string, unknown>): boolean {
 }
 
 export function exampleOf(spec: Record<string, unknown>): Example | null {
-  const raw = spec[EXAMPLE_KEY] as Partial<Example> | undefined
+  const raw = spec[EXAMPLE_KEY] as
+    | { quote?: unknown; document?: unknown; file_id?: unknown }
+    | undefined
   return raw && typeof raw.quote === 'string' && raw.quote
-    ? {
-        quote: raw.quote,
-        document: text(raw.document),
-        fileId: text((raw as Record<string, unknown>).file_id),
-      }
+    ? { quote: raw.quote, document: text(raw.document), fileId: text(raw.file_id) }
     : null
 }
 

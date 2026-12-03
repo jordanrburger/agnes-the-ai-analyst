@@ -735,8 +735,7 @@ function ReviewQueue({
   const total = types.length + suggestions.length
   const found = { suggested: shownSuggestions, review: shownWaiting, done: shownDone }[current]
   const left = current === 'done' ? 0 : Math.max(found.length - limit, 0)
-  const searching = search.term.trim() !== ''
-  const nothingFound = searching && found.length === 0
+  const nothingFound = search.term.trim() !== '' && found.length === 0
 
   const doneList = (initialCount: number) => (
     <CollapsibleList
