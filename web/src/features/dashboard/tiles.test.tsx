@@ -7,7 +7,8 @@ import { homeDashboardApi, type AgentResult } from './api'
 import { createApiClient } from '../../api/client'
 import { MonitoringHome } from './MonitoringHome'
 import { NEEDS_CHAT } from './NoNumbersYet'
-import { Tiles, packed } from './Tiles'
+import { Tiles } from './Tiles'
+import { packed } from './AddTileGallery'
 
 type Client = ReturnType<typeof homeDashboardApi>
 
