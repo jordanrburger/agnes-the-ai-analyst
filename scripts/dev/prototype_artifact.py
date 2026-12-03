@@ -46,7 +46,7 @@ from prototype_artifact_page import (
     restage_css,
     window_open,
 )
-from prototype_artifact_share import ShareRefused, fenced_comment, guard_profile, list_comments
+from prototype_artifact_share import NoServer, ShareRefused, fenced_comment, guard_profile, list_comments
 from prototype_artifact_share import answer as answer_comments
 from prototype_artifact_share import publish as publish_artifact
 from ui_flow import NOTES, PROTOTYPE, evidence, mode_of, sandbox_of
@@ -763,8 +763,16 @@ def main(argv: list[str] | None = None) -> int:
         return run(args, working_folder(args.out, args.command, scope))
 
 
-def reaches_server(args: argparse.Namespace) -> bool:
-    return args.command in REMOTE_COMMANDS or (args.command == "build" and args.design_system != "none")
+def guard_destination(args: argparse.Namespace) -> None:
+    if args.command in REMOTE_COMMANDS:
+        guard_profile(args.profile)
+    elif args.command == "build" and args.design_system != "none":
+        try:
+            guard_profile(args.profile)
+        except NoServer:
+            if args.design_system is not None:
+                raise
+            args.design_system = "none"
 
 
 def run(args: argparse.Namespace, out: Path) -> int:
@@ -772,8 +780,7 @@ def run(args: argparse.Namespace, out: Path) -> int:
     recording_path, document_path, html_path = out / "recording.json", out / "document.html", out / "prototype.html"
     times: dict[str, float] = {}
     try:
-        if reaches_server(args):
-            guard_profile(args.profile)
+        guard_destination(args)
         if args.command == "comments":
             show_comments(args.profile)
             return 0

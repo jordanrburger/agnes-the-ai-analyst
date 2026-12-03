@@ -19,6 +19,7 @@ from src.artifacts.agent_access import fence_untrusted  # noqa: E402
 STORE = ROOT / "prototype" / "artifact.json"
 REFUSED_PROFILES = {"default", "prod", "production"}
 SERVER_OVERRIDE = "AGNES_SERVER"
+UNSET_SERVER = "-"
 SUMMARY = "A clickable prototype on recorded demo data. Nothing done in it is saved."
 OUTSIDE_UI = re.compile(
     r"(?i)\b(run|execute|exec|command|terminal|shell|script|curl|wget|install|deploy|merge|push|commit|"
@@ -29,6 +30,10 @@ OUTSIDE_UI = re.compile(
 
 
 class ShareRefused(Exception):
+    pass
+
+
+class NoServer(ShareRefused):
     pass
 
 
@@ -69,8 +74,8 @@ def agnes(profile: str, *args: str, parse: bool = True, saved: bool = False) -> 
 def server_of(profile: str, saved: bool = False) -> str:
     text = agnes(profile, "profile", "show", parse=False, saved=saved)
     match = re.search(r"^Server:\s*(\S+)", text, re.M)
-    if not match:
-        raise ShareRefused(f"profile {profile!r} names no server")
+    if not match or match.group(1) == UNSET_SERVER:
+        raise NoServer(f"profile {profile!r} names no server")
     return match.group(1).rstrip("/")
 
 
