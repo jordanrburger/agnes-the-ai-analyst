@@ -58,6 +58,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Callable, Optional
 from urllib.parse import quote
+from app.instance_config import get_instance_brand_short
 
 ZONE_NEEDS_YOU = "needs_you"
 ZONE_NEEDS_FIXING = "needs_fixing"
@@ -286,7 +287,7 @@ def _resolve_data_requests() -> Optional[Signal]:
     return Signal(
         count=total,
         href="/admin/improvement/data-requests",
-        blurb=f"{_plural(total, 'kind of data people asked for is', 'kinds of data people asked for are')} not in Agnes.",
+        blurb=f"{_plural(total, 'kind of data people asked for is', 'kinds of data people asked for are')} not in {get_instance_brand_short()}.",
     )
 
 

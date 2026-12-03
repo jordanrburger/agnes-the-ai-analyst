@@ -7,6 +7,7 @@ import logging
 import math
 import os
 import re
+from html import escape as html_escape
 import threading
 import time
 from dataclasses import dataclass, field
@@ -2204,10 +2205,10 @@ BRAND_PLACEHOLDER = "{brand}"
 _ARTICLE_BEFORE_BRAND = re.compile(r"\b([Aa])n? \{brand\}")
 
 
-def with_brand(text: str) -> str:
+def with_brand(text: str, *, html: bool = False) -> str:
     if BRAND_PLACEHOLDER not in text:
         return text
-    brand = get_instance_brand_short()
+    brand = html_escape(get_instance_brand_short()) if html else get_instance_brand_short()
     article = "n" if brand[:1].lower() in "aeiou" else ""
     text = _ARTICLE_BEFORE_BRAND.sub(lambda m: f"{m.group(1)}{article} {BRAND_PLACEHOLDER}", text)
     return text.replace(BRAND_PLACEHOLDER, brand)

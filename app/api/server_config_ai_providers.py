@@ -8,6 +8,7 @@ from typing import Any, Literal, cast
 from pydantic import BaseModel
 
 from app.api.server_config_layout import FIELDS
+from app.instance_config import get_instance_brand_short
 
 ProviderRole = Literal["main", "named", "chat"]
 KeyState = Literal["stored", "missing", "not_needed", "unknown"]
@@ -232,7 +233,7 @@ def ai_provider_rows(config: Mapping[str, Any], signals: ProviderSignals) -> lis
         kind_label=_kind_label(main_kind),
         models=[main_model] if main_model else [],
         key="not_needed" if main_kind in _KEYLESS_KINDS else ("stored" if signals.main_key else "missing"),
-        uses=[AiProviderUse(kind="own_calls", label="Agnes's own AI calls")],
+        uses=[AiProviderUse(kind="own_calls", label=f"{get_instance_brand_short()}'s own AI calls")],
     )
     rows: dict[str, AiProviderRow] = {"main": main}
     for provider in named:

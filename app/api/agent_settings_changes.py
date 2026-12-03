@@ -44,6 +44,7 @@ from app.auth.agent_surface_parity import (
 from app.auth.dependencies import _get_db, get_current_user, require_human_credential, require_session_token
 from app.chat import approval_level
 from app.chat.tool_runtime import RUN_REVIEWS, RUNTIMES
+from app.instance_config import with_brand
 from src.agent_chat_setup.check_before import CHECK_BEFORE, check_before_of, with_check_before
 from src.agent_chat_setup.switch import enabled as chat_setup_enabled
 from src.agent_chat_setup.switch import require_enabled
@@ -157,8 +158,8 @@ MESSAGES = {
     "setting_not_available": "This setting cannot be changed from here.",
     "mcp_source_not_found": "That connection does not exist.",
     "trigger_not_found": "That trigger does not exist.",
-    "unknown_git_host": "Agnes cannot store a token for that Git host.",
-    "unknown_secret_kind": "Agnes cannot store that kind of secret.",
+    "unknown_git_host": "{brand} cannot store a token for that Git host.",
+    "unknown_secret_kind": "{brand} cannot store that kind of secret.",
     "capability_limit": f"An agent has at most {caps.MAX_ACTIVE} active Capabilities.",
     "change_applied_use_undo": "This change was already applied. The person takes it back with Undo on its card.",
     "change_from_another_chat": "Only a change proposed in this chat can be withdrawn here.",
@@ -173,7 +174,9 @@ NEEDS_ADMIN = "admin_turned_off"
 
 
 def _err(status: int, code: str, **extra: Any) -> HTTPException:
-    return HTTPException(status_code=status, detail={"code": code, "message": MESSAGES.get(code, code), **extra})
+    return HTTPException(
+        status_code=status, detail={"code": code, "message": with_brand(MESSAGES.get(code, code)), **extra}
+    )
 
 
 class AgentSettingsScheduleItem(BaseModel):

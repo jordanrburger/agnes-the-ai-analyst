@@ -4,6 +4,7 @@ import logging
 import re
 from contextlib import contextmanager
 from typing import Any
+from app.instance_config import with_brand
 
 log = logging.getLogger(__name__)
 
@@ -36,7 +37,7 @@ ERROR_COPY: dict[int, tuple[str, str, str]] = {
         "gone",
     ),
     422: (
-        "Agnes couldn’t read that request",
+        "{brand} couldn’t read that request",
         "Something in it wasn’t in the expected shape. Check the address, or start again from the Library.",
         "gone",
     ),
@@ -50,8 +51,8 @@ ERROR_COPY: dict[int, tuple[str, str, str]] = {
         "This one isn’t you. It’s already been logged — quote the reference below if you report it.",
         "broken",
     ),
-    502: ("Agnes is briefly unavailable", "A service is restarting. Try again in a minute.", "wait"),
-    503: ("Agnes is briefly unavailable", "A service is restarting. Try again in a minute.", "wait"),
+    502: ("{brand} is briefly unavailable", "A service is restarting. Try again in a minute.", "wait"),
+    503: ("{brand} is briefly unavailable", "A service is restarting. Try again in a minute.", "wait"),
     504: ("That took too long", "The request timed out upstream. Try again in a moment.", "wait"),
 }
 ERROR_COPY_FALLBACK = (
@@ -161,7 +162,7 @@ def error_page_payload(
         explain = RIGHT_REFUSAL_COPY[detail]
     return {
         "code": code,
-        "title": title,
+        "title": with_brand(title),
         "explain": explain,
         "tone": tone,
         "reason": _reason(path, user, code, detail),

@@ -88,6 +88,7 @@ from app.services.agent_activity import RunStates
 from app.services.agent_attention_notify import resolve_schedule_attention
 from app.services.journey import mark_journey
 from app.services.library_sharing import withdraw_pending_shares
+from app.instance_config import get_instance_brand_short
 from src.agent_instruction_history import RevisionMeta
 from src.agent_tool_preflight import run_start_toolset, tools_unavailable_to_caller
 from src.audit_helpers import log_safe
@@ -1928,7 +1929,9 @@ def set_agent_avatar(
     row = _load_agent(agent_id, user, None, require_owner=True)
     repo = agent_avatars_repo()
     if row.get("is_default"):
-        raise _err(400, "default_agent_avatar", "the default agent always wears Agnes's own mark")
+        raise _err(
+            400, "default_agent_avatar", f"the default agent always wears {get_instance_brand_short()}'s own mark"
+        )
     if payload.colour is None and payload.accessory is None and payload.shape is None:
         raise _err(400, "empty_update", "send a colour, an accessory, a shape or any of them together")
     if payload.colour is not None and payload.colour not in GLASS_COLORS:
@@ -1972,7 +1975,9 @@ def reset_agent_avatar(
     row = _load_agent(agent_id, user, None, require_owner=True)
     repo = agent_avatars_repo()
     if row.get("is_default"):
-        raise _err(400, "default_agent_avatar", "the default agent always wears Agnes's own mark")
+        raise _err(
+            400, "default_agent_avatar", f"the default agent always wears {get_instance_brand_short()}'s own mark"
+        )
     repo.delete(agent_id)
     look = look_for_agent(row, writer=_avatar_writer(user))
     if look is None:

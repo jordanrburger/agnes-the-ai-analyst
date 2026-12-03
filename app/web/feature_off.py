@@ -6,6 +6,7 @@ from typing import Any
 
 from app.api.server_config_layout import FIELDS, setting_path
 from app.switches import get_switch, switch_value
+from app.instance_config import with_brand
 
 
 def _artifacts_switch() -> bool:
@@ -55,16 +56,16 @@ FEATURES: dict[str, OffFeature] = {
     ),
     "news": OffFeature("News", "Announcements and product updates for everyone, in one place.", "news"),
     "agnes_features": OffFeature(
-        "What's new", "A tour of what Agnes can do and what changed lately.", "agnes_features"
+        "What's new", "A tour of what {brand} can do and what changed lately.", "agnes_features"
     ),
     "issue_reports": OffFeature(
         "Reports", "Report a wrong answer or a problem and follow it to a fix.", "issue_reports"
     ),
     "data_apps": OffFeature("Apps", "Interactive tools built on your data, shared with your team.", "data_apps"),
     "sharepoint": OffFeature(
-        "SharePoint extraction", "Documents from SharePoint, extracted and kept in sync for Agnes.", "sharepoint"
+        "SharePoint extraction", "Documents from SharePoint, extracted and kept in sync for {brand}.", "sharepoint"
     ),
-    "studio": OffFeature("Studio", "Build and suggest skills, definitions and other content for Agnes.", "studio"),
+    "studio": OffFeature("Studio", "Build and suggest skills, definitions and other content for {brand}.", "studio"),
     "knowledge_digests": OffFeature(
         "Knowledge digests", "Regular summaries of what changed in your company's knowledge.", "knowledge_digests"
     ),
@@ -157,6 +158,6 @@ def off_payload(feature: OffFeature, user: dict[str, Any] | None) -> dict[str, A
     is_admin = bool((user or {}).get("is_admin"))
     return {
         "name": feature.name,
-        "what": feature.what,
+        "what": with_brand(feature.what),
         "setting_href": setting_href(feature) if is_admin else None,
     }

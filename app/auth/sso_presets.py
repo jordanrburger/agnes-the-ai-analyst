@@ -7,6 +7,7 @@ from typing import Any
 from urllib.parse import quote, urlsplit
 
 from authlib.integrations.httpx_client.utils import HTTPX_CLIENT_KWARGS
+from app.instance_config import with_brand
 
 ENTRA = "entra"
 OKTA = "okta"
@@ -67,7 +68,7 @@ PRESET_INFO: dict[str, Preset] = {
         app_type="OIDC - OpenID Connect, Web Application",
         assignment_note=(
             "Assign the app to the people or groups who should reach this instance; "
-            "Okta refuses everyone else before the sign-in reaches Agnes."
+            "Okta refuses everyone else before the sign-in reaches {brand}."
         ),
     ),
     GENERIC: Preset(
@@ -258,6 +259,6 @@ def idp_registration(preset: str, redirect_uri: str) -> dict[str, Any]:
         "subject_claim": info.subject_claim,
         "realm_claim": info.realm_claim,
         "required_claims": list(info.required_claims),
-        "assignment": info.assignment_note,
+        "assignment": with_brand(info.assignment_note),
         "admin_enters": info.locator_label + ", client ID, client secret, allowed email domains",
     }

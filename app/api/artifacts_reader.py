@@ -120,6 +120,7 @@ from app.artifacts.reader_auth import (
     view_as_refresh_refused,
 )
 from app.file_response import DisconnectAwareFileResponse
+from app.instance_config import get_instance_brand_short
 from src.artifacts import (
     covers,
     engagement,
@@ -5240,7 +5241,7 @@ def _closed_note(ctx: ReaderContext) -> str:
         return "As a guest Reader you can read this document and its comments, but not comment."
     if ctx.actor is not None:
         return "Comments are closed for you on this artifact."
-    return "Sign in to this Agnes instance to comment."
+    return f"Sign in to this {get_instance_brand_short()} instance to comment."
 
 
 def _guest_identity_note(ctx: ReaderContext) -> str | None:
@@ -5428,7 +5429,9 @@ async def create_form_response(request: Request, ctx: ReaderContext = _READ) -> 
     from src.artifacts.errors import ArtifactError
 
     if ctx.actor is None and ctx.guest is None:
-        raise ArtifactError("sign_in_required", 403, "sign in to this Agnes instance to send an answer")
+        raise ArtifactError(
+            "sign_in_required", 403, f"sign in to this {get_instance_brand_short()} instance to send an answer"
+        )
     if ctx.read_only:
         raise view_as_read_only_error()
     if not ctx.artifact.get("form_responses"):
@@ -5851,7 +5854,9 @@ def _require_comment_gate(ctx: ReaderContext) -> None:
             )
         return
     if ctx.actor is None:
-        raise InsufficientLevel("commenting needs a signed-in reader", hint="sign in to this Agnes instance")
+        raise InsufficientLevel(
+            "commenting needs a signed-in reader", hint=f"sign in to this {get_instance_brand_short()} instance"
+        )
     if not may_comment(ctx.level, ctx.artifact):
         raise InsufficientLevel("commenting is not open to you on this artifact")
 
@@ -7162,7 +7167,9 @@ def numbers(
     ):
         raise ArtifactError("navigation_required", 403, "open this page from the document menu; scripts cannot read it")
     if ctx.actor is None or ctx.user is None:
-        raise ArtifactError("sign_in_required", 403, "sign in to this Agnes instance to check the numbers")
+        raise ArtifactError(
+            "sign_in_required", 403, f"sign in to this {get_instance_brand_short()} instance to check the numbers"
+        )
     artifact = ctx.artifact
     items: list[dict] = []
     data_mode = artifact.get("data_mode") or "none"

@@ -91,6 +91,7 @@ from src.grant_sources import section_for as grant_section
 from app import switches
 from app.auth.group_sources import group_labels
 from app.auth.group_write_policy import confirm_owned_write, guard_group_write, is_google_managed
+from app.instance_config import get_instance_brand_short, with_brand
 from src import owned_groups
 from src.owned_groups import SWITCH as OWNED_GROUPS_SWITCH
 from src.plain_text import has_visible_character
@@ -688,7 +689,7 @@ def access_overview(
         {
             "type_key": spec.key.value,
             "type_display": spec.display_name,
-            "type_description": spec.description,
+            "type_description": with_brand(spec.description),
             "family": spec.family.value,
             "family_display": RESOURCE_FAMILIES[spec.family].display_name,
             "blocks": list_blocks_for(spec, scope),
@@ -711,7 +712,7 @@ def access_overview(
         {
             "key": fam.value,
             "display_name": fspec.display_name,
-            "blurb": fspec.blurb,
+            "blurb": with_brand(fspec.blurb),
         }
         for fam, fspec in RESOURCE_FAMILIES.items()
     ]
@@ -1315,7 +1316,7 @@ def _grant_super_admin(target: dict, actor: dict) -> bool:
             status_code=409,
             detail={
                 "error": "super_admin_must_be_a_person",
-                "message": "A service account or an identity Agnes runs as cannot be a super admin.",
+                "message": f"A service account or an identity {get_instance_brand_short()} runs as cannot be a super admin.",
             },
         )
     try:

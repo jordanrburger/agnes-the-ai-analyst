@@ -6,6 +6,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from app.instance_config import with_brand
 from app.auth.directory_sync.permission import (
     group_permission_for,
     okta_group_mode,
@@ -43,7 +44,7 @@ PERSON_FAILED = "The last profile read with a group refresh failed."
 WRITE_FAILED = (
     "A profile read with a group refresh could not be saved to the directory. The server log has the details."
 )
-UNKNOWN_REASON = "Agnes has no words for this failure yet; the server log has the details"
+UNKNOWN_REASON = "{brand} has no words for this failure yet; the server log has the details"
 _GROUP_ONLY_CODES = frozenset(
     {
         "too_many_groups",
@@ -58,20 +59,20 @@ _GROUP_ONLY_CODES = frozenset(
     }
 )
 _PEOPLE_HINTS = {
-    "error": "Agnes hit an unexpected error while reading people; the server log has the details",
-    "read_failed": "Agnes hit an unexpected error while reading the profile; the server log has the details",
+    "error": "{brand} hit an unexpected error while reading people; the server log has the details",
+    "read_failed": "{brand} hit an unexpected error while reading the profile; the server log has the details",
     "bad_base_url": "The custom address for this provider is not an https:// address without credentials. "
     "Fix it under directory.sources, or remove it",
     "empty_listing": "The provider listed nobody, so the stored people were kept",
     "too_many_pages": "The provider returned more pages than one pass reads",
-    "keyless_custom_address": "A custom address for Google needs a stored service-account key: without one, Agnes "
+    "keyless_custom_address": "A custom address for Google needs a stored service-account key: without one, {brand} "
     "would send a Google access token to that address. Store the key, or remove the custom address",
 }
 _GOOGLE_PEOPLE_HINTS = {
     "forbidden": "Google refused the read of people although the token was issued, so the scope is granted. "
     "The admin address needs a Workspace admin role that may read users, and the Admin SDK API must be enabled "
     "for the project",
-    "unauthorized": "Google rejected the access token Agnes sent. Check the service account, its key and the "
+    "unauthorized": "Google rejected the access token {brand} sent. Check the service account, its key and the "
     "server clock",
     "page_token_expired": "Google let the page token expire twice in a row; the next pass starts over",
 }
@@ -122,7 +123,7 @@ def _people_words(provider: str, code: str) -> str:
     words = _PEOPLE_HINTS.get(code) or (_GOOGLE_PEOPLE_HINTS.get(code) if provider == "google" else None)
     if words is None and code not in _GROUP_ONLY_CODES:
         words = _hint(provider, code)
-    return _sentence(words or UNKNOWN_REASON)
+    return _sentence(with_brand(words or UNKNOWN_REASON))
 
 
 def _missing(state: SyncState, summary: str, permission: Permission, message: str | None = None) -> SyncPart:
@@ -294,7 +295,8 @@ def groups_part(provider: str) -> SyncPart:
     if permission is not None:
         return _missing("missing_permission", f"{label} refused the group read. {permission.without_it}.", permission)
     return SyncPart(
-        state="error", summary=f"The last group refresh failed. {_sentence(_hint(provider, code) or UNKNOWN_REASON)}."
+        state="error",
+        summary=f"The last group refresh failed. {_sentence(with_brand(_hint(provider, code) or UNKNOWN_REASON))}.",
     )
 
 

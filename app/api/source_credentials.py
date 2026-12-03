@@ -16,6 +16,7 @@ from app.auth.providers import google_data_oauth as google_oauth
 from app.auth.source_connect_state import ConnectStateInvalid, sign_connect_state, verify_connect_state
 from app.chat.session_principal_guard import deny_principal
 from app.secrets_vault import VaultKeyNotConfiguredError
+from app.instance_config import get_instance_brand_short
 from connectors.mcp.oauth_client import OAuthTokenError, OAuthTransportError, generate_pkce_pair
 from src.audit_helpers import log_safe
 from src.net.ssrf_safe_client import SSRFRejected
@@ -217,7 +218,9 @@ def _capture_sign_in_credential(user: dict, token: dict) -> bool:
     claims = token.get("userinfo") or {}
     subject = claims.get("sub")
     if not identity_matches(claims, human.email) or not isinstance(subject, str) or not subject:
-        logger.warning("google sign-in: Google identity does not match the Agnes account; source credential not stored")
+        logger.warning(
+            f"google sign-in: Google identity does not match the {get_instance_brand_short()} account; source credential not stored"
+        )
         _audit_refusal(human.user_id, "bigquery", "identity_mismatch")
         return False
     store_source_credential(

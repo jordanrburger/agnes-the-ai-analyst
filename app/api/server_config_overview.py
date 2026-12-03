@@ -25,7 +25,7 @@ from app.api.server_config_ai_providers import (
     read_signals,
 )
 from app.api.server_config_layout import AREAS, FIELDS, card_shown
-from app.instance_config import with_brand
+from app.instance_config import get_instance_brand_short, with_brand
 from app.switches import switch_value
 from src.audit_helpers import classify_result
 from src.sharepoint_access import read_model
@@ -381,7 +381,9 @@ def _restart_state() -> RestartState:
     rows = [row for row in rows if not _refused(row)]
     return RestartState(
         can_restart=can_restart,
-        reason=None if can_restart else "This server can't restart itself. Ask whoever runs it to restart Agnes.",
+        reason=None
+        if can_restart
+        else f"This server can't restart itself. Ask whoever runs it to restart {get_instance_brand_short()}.",
         last_started_at=started_at.isoformat(),
         pending=compute_pending_restart(rows, started_at, acks=use_pg()),
     )
@@ -667,9 +669,11 @@ def _ai_summary(merged: dict, signals: ProviderSignals, chat: ChatModels, *, own
     model = str(ai.get("model") or "").strip()
     provider = KIND_LABELS.get(kind, kind)
     if not own_ready:
-        own = "Agnes's own work has no AI key"
+        own = f"{get_instance_brand_short()}'s own work has no AI key"
     else:
-        own = f"Agnes's own work runs on {provider}" + (f", {_model_name(model)}" if model else "")
+        own = f"{get_instance_brand_short()}'s own work runs on {provider}" + (
+            f", {_model_name(model)}" if model else ""
+        )
     return f"{own}. {_chat_summary(merged, signals, chat)}"
 
 
@@ -803,7 +807,7 @@ def build_overview_response() -> ServerConfigOverviewResponse:
             AttentionItem(
                 id="email_relay",
                 severity="warn",
-                text="Agnes can't send email, so invitations and reminders won't arrive. "
+                text=f"{get_instance_brand_short()} can't send email, so invitations and reminders won't arrive. "
                 "Whoever runs the server needs to set SMTP_HOST, plus SMTP_USER and SMTP_PASSWORD "
                 "if the mail server asks for a login.",
                 action="See what's needed",
@@ -836,7 +840,7 @@ def build_overview_response() -> ServerConfigOverviewResponse:
             AttentionItem(
                 id="data_not_connected",
                 severity="warn",
-                text=f"{chosen_label} is the main data source, but Agnes can't read it yet.",
+                text=f"{chosen_label} is the main data source, but {get_instance_brand_short()} can't read it yet.",
                 action=f"Connect {chosen_label}",
                 area="data",
                 target=f"card:source-{chosen_source}",
@@ -904,7 +908,7 @@ def build_overview_response() -> ServerConfigOverviewResponse:
             AttentionItem(
                 id="chat_start_restart",
                 severity="warn",
-                text="Chat can run without a Claude provider now, but it starts only when Agnes restarts.",
+                text=f"Chat can run without a Claude provider now, but it starts only when {get_instance_brand_short()} restarts.",
                 action="Open the chat area",
                 area="chat",
                 target=_CHAT_KEY_ITEM,

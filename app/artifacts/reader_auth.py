@@ -71,6 +71,7 @@ from urllib.parse import quote, unquote
 
 from fastapi import Request
 
+from app.instance_config import get_instance_brand_short
 from src.artifacts.errors import NotFound
 from src.artifacts.secrets import (
     DATA_TOKEN_TYPE,
@@ -427,7 +428,7 @@ def view_as_read_only_error() -> Exception:
     return ArtifactError(
         "view_as_read_only",
         403,
-        "this reader session was opened while viewing Agnes as another user, and is read-only",
+        f"this reader session was opened while viewing {get_instance_brand_short()} as another user, and is read-only",
         hint="exit view-as and open the link as yourself to make changes",
     )
 
@@ -1518,7 +1519,7 @@ def verify_data_token(request: Request, share_id: str, *, renewal: bool = False)
             "sign_in_required",
             403,
             "live data is for signed-in readers",
-            hint="open the artifact while signed in to this Agnes instance",
+            hint=f"open the artifact while signed in to this {get_instance_brand_short()} instance",
         )
     claims = read_data_token(header.split(" ", 1)[1].strip())
     if claims is None:
@@ -1594,7 +1595,7 @@ def _data_context(artifact: dict, claims: dict, method: str, renewal: bool, path
             "sign_in_required",
             403,
             "live data is for signed-in readers",
-            hint="open the artifact while signed in to this Agnes instance",
+            hint=f"open the artifact while signed in to this {get_instance_brand_short()} instance",
         )
     if not _binding_holds(claims, subject):
         raise ArtifactError(
@@ -1846,7 +1847,7 @@ def verify_data_token_or_public_snapshot(request: Request, share_id: str) -> Dat
             "sign_in_required",
             403,
             "live data is for signed-in readers",
-            hint="open the artifact while signed in to this Agnes instance",
+            hint=f"open the artifact while signed in to this {get_instance_brand_short()} instance",
         )
     from src.artifacts.audience import ANYONE, require_audience
 

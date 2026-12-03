@@ -43,7 +43,7 @@ from starlette.concurrency import run_in_threadpool
 from app.auth.jwt import create_access_token, SESSION_COOKIE_MAX_AGE_SECONDS
 from app.auth._common import login_error_url, safe_next_path
 from app.auth.provider_registry import require_provider
-from app.instance_config import get_allowed_domains
+from app.instance_config import get_allowed_domains, get_instance_brand_short
 
 
 logger = logging.getLogger(__name__)
@@ -165,7 +165,7 @@ def startup_warnings() -> list[str]:
         return [
             "Microsoft sign-in is enabled but auth.allowed_domain is unset. A single Entra tenant is "
             "NOT by itself an identity boundary: B2B guest accounts invited into the tenant sign in "
-            "too, and their `email` claim carries their EXTERNAL address. Agnes matches (or creates) "
+            f"too, and their `email` claim carries their EXTERNAL address. {get_instance_brand_short()} matches (or creates) "
             "an account by that address alone — possibly one that already exists from Google or "
             "password sign-in. Pin auth.allowed_domain to the domains you own."
         ]

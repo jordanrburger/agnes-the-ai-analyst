@@ -39,6 +39,7 @@ from app.api.admin_user_sessions import _SESSION_FILE_RE, _session_data_dir
 from app.auth.access import require_admin
 from app.auth.super_admin import require_transcript_access
 from app.cursor import decode_key_cursor, encode_key_cursor, raise_invalid_cursor
+from app.instance_config import get_instance_brand_short
 from services.session_pipeline.lib import parse_jsonl_text
 from services.session_processors.usage import turn_surface
 from services.session_processors.usage_lib import PROCESSOR_SURFACE, iter_message_usage
@@ -2614,7 +2615,7 @@ def _chat_transcript_not_found_detail(freshness: ChatTranscriptFreshness) -> dic
         return {
             "error": "chat_transcript_system_identity",
             "hint": (
-                "This session belongs to a system identity Agnes runs as itself "
+                f"This session belongs to a system identity {get_instance_brand_short()} runs as itself "
                 "(the semantic drafter's auto-draft turns, for one). Its sessions "
                 "are not analyst sessions and are never materialized here; the "
                 "outcome of an auto-draft is the suggestion it filed for review."

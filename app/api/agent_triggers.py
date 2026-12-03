@@ -56,6 +56,7 @@ from app.auth.human_witnessed import deny_non_human
 from app.auth.public_url import public_base_url
 from app.chat import agent_jobs
 from app.worker.registry import job_max_attempts
+from app.instance_config import get_instance_brand_short
 from src import agent_triggers as core
 from src.audit_helpers import log_safe
 from src.repositories import agent_runs_repo, agent_triggers_repo, agents_repo, jobs_repo, use_pg, users_repo
@@ -213,7 +214,7 @@ def _resolve_secret(verifier: str, supplied: str | None) -> str:
         raise _err(
             422,
             "secret_not_allowed",
-            "a secret may be supplied only for the github and linear verifiers; Agnes generates the agnes secret",
+            f"a secret may be supplied only for the github and linear verifiers; {get_instance_brand_short()} generates the agnes secret",
         )
     value = supplied.strip()
     if not core.MIN_SECRET_LEN <= len(value) <= core.MAX_SECRET_LEN:
@@ -682,7 +683,9 @@ def _lookup_persisted_job_or_503(trigger_id: str, delivery_id: str) -> dict[str,
         return _persisted_job(trigger_id, delivery_id)
     except Exception as exc:
         logger.warning("agent_trigger %s: could not look up delivery %s's job", trigger_id, delivery_id, exc_info=True)
-        raise _err(503, "delivery_in_progress", "the delivery's earlier attempt could not be checked; retry it") from exc
+        raise _err(
+            503, "delivery_in_progress", "the delivery's earlier attempt could not be checked; retry it"
+        ) from exc
 
 
 @public_router.post(

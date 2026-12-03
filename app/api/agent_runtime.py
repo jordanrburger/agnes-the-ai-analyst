@@ -134,6 +134,7 @@ from app.resource_types import ResourceType
 from app.services.agent_activity import owner_schedules
 from app.services.agent_attention_notify import resolve_if_settled, resolve_schedule_attention
 from app.worker.registry import job_max_attempts
+from app.instance_config import with_brand
 from src import transcript_parts
 from src.agent_runs import (
     ACTIVE_STATUSES,
@@ -3503,14 +3504,14 @@ _SHARED_LINK_HEADERS = {
     "X-Robots-Tag": "noindex",
 }
 
-_LINK_EXPIRED_TEXT = "This link has expired. Ask the agent or Agnes for a new one."
+_LINK_EXPIRED_TEXT = "This link has expired. Ask the agent or {brand} for a new one."
 
 _LINK_EXPIRED_HTML = (
     '<!doctype html><html lang="en"><head><meta charset="utf-8">'
     '<meta name="viewport" content="width=device-width, initial-scale=1">'
     '<meta name="robots" content="noindex"><title>Link expired</title></head>'
     "<body><h1>Link expired</h1><p>This download link has expired. "
-    "Ask the agent or Agnes for a new one.</p></body></html>"
+    "Ask the agent or {brand} for a new one.</p></body></html>"
 )
 
 
@@ -3521,8 +3522,8 @@ def _link_not_found() -> HTTPException:
 def _link_expired_response(request: Request) -> Response:
     accept = request.headers.get("accept", "")
     if "text/html" in accept:
-        return HTMLResponse(_LINK_EXPIRED_HTML, status_code=410, headers=_SHARED_LINK_HEADERS)
-    return PlainTextResponse(_LINK_EXPIRED_TEXT, status_code=410, headers=_SHARED_LINK_HEADERS)
+        return HTMLResponse(with_brand(_LINK_EXPIRED_HTML, html=True), status_code=410, headers=_SHARED_LINK_HEADERS)
+    return PlainTextResponse(with_brand(_LINK_EXPIRED_TEXT), status_code=410, headers=_SHARED_LINK_HEADERS)
 
 
 def _shared_link_owner(claims: dict) -> dict | None:

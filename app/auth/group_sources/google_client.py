@@ -9,6 +9,7 @@ from urllib.parse import quote
 
 import httpx
 import jwt
+from app.instance_config import get_instance_brand_short
 
 SCOPE = "https://www.googleapis.com/auth/admin.directory.user.readonly"
 API_HOST = "https://admin.googleapis.com"
@@ -51,7 +52,7 @@ class BoundedRequest:
 
 
 def _signing_detail(service_account: str | None, text: str) -> str:
-    account = service_account or "Agnes runs as"
+    account = service_account or f"{get_instance_brand_short()} runs as"
     detail = (
         f"The service account {account} needs the {SIGNING_ROLE} role on itself to sign its own tokens. "
         "Grant it in Google Cloud console → IAM → Service accounts → the account → Permissions."
