@@ -712,16 +712,17 @@ def _with_document_read(hit: Any, tool_name: str) -> dict | None:
 _MENTION_FIELDS = ("file_id", "corpus_id", "chunk_id", "page", "passages", "source_url", "filename", "snippet")
 
 
-def _fit_mentions(mentions: dict, budget: int) -> dict:
+def _fit_mentions(mentions: dict, budget: int, keep: int | None = None) -> dict:
     from src.artifacts.agent_access import fence_untrusted
 
     fitted = dict(mentions)
     if counted := mentions.get("counted"):
-        joined = ", ".join(counted)
-        room = int(budget * 0.15) if budget > 0 else len(joined)
-        fitted["counted"] = fence_untrusted(joined[:room])
-        if len(joined) > room:
-            fitted["counted_note"] = f"{len(counted)} words and phrases were counted; not all of them fit here."
+        whole = list(counted)
+        while budget > 0 and whole and len(json.dumps(whole, ensure_ascii=False)) > budget * 0.15:
+            whole.pop()
+        fitted["counted"] = fence_untrusted(json.dumps(whole, ensure_ascii=False))
+        if len(whole) < len(counted):
+            fitted["counted_note"] = f"{len(whole)} of {len(counted)} counted words and phrases fit here."
     if "listed" not in mentions:
         return fitted
     listed = [
@@ -733,6 +734,7 @@ def _fit_mentions(mentions: dict, budget: int) -> dict:
         for item in mentions["listed"]
     ]
     total = len(listed)
+    listed = listed[:keep]
     while budget > 0 and listed and wire_size({**fitted, "listed": listed}) > budget * 0.75:
         listed.pop()
     fitted["listed"] = listed
@@ -746,9 +748,6 @@ def _fit_mentions(mentions: dict, budget: int) -> dict:
 def compact_search_results(payload: Any, tool_name: str, *, budget: int | None = None) -> Any:
     if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
         return payload
-    if isinstance(payload.get("mentions"), dict):
-        limit = search_max_chars() if budget is None else budget
-        payload = {**payload, "mentions": _fit_mentions(payload["mentions"], limit)}
     first_document = len(payload["results"])
     if tool_name in {"knowledge_search", "collections_search"} and payload.get("source") != "local":
         hits = []
@@ -773,7 +772,17 @@ def compact_search_results(payload: Any, tool_name: str, *, budget: int | None =
             )
         return protected
 
-    return _compact_search_results(payload, tool_name, budget=budget, finalize=protect)
+    mentions = payload.get("mentions")
+    if not isinstance(mentions, dict):
+        return _compact_search_results(payload, tool_name, budget=budget, finalize=protect)
+    limit = search_max_chars() if budget is None else budget
+    keep = None
+    while True:
+        fitted = _fit_mentions(mentions, limit, keep)
+        result = _compact_search_results({**payload, "mentions": fitted}, tool_name, budget=budget, finalize=protect)
+        if "mentions" in result or not fitted.get("listed"):
+            return result
+        keep = len(fitted["listed"]) - 1
 
 
 def _compact_search_results(

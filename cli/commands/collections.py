@@ -308,7 +308,7 @@ def _echo_mentions(mentions: dict) -> None:
     if mentions.get("unread_files"):
         typer.echo(f"  {mentions['unread_files']} file(s) have no searchable text and were not counted.")
     typer.echo(KNOWLEDGE_CONTENT_NOTICE)
-    typer.echo("  Counted: " + fence_untrusted(terminal_plain(", ".join(mentions["counted"]))))
+    typer.echo("  Counted: " + fence_untrusted(terminal_plain(json_lib.dumps(mentions["counted"], ensure_ascii=False))))
     if len(listed) < documents:
         typer.echo(f"  Showing {len(listed)} of {documents} documents.")
     for item in listed:
