@@ -1011,7 +1011,9 @@ read again when the label is evaluated, outside the request's caches, so a
 revocation during the run is never covered by what the run captured. A label
 that withholds rows (a revoked approval or certification, a changed
 definition) turns the line into a `metric_lapsed` or `certified_query_lapsed`
-error line without rows. The label is taken from the line actually sent: a
+error line without rows, with the lapse in `reason`. The helper takes a direct
+line's missing input columns into the freshness it reports, so the status bar
+names them as it does after a refresh. The label is taken from the line actually sent: a
 line refused for its size carries none. A query over MCP fetches, or one with certified
 inputs asked with reader filters or parameters, answers `direct_unsupported` and
 the helper reads it through a refresh.
@@ -1024,10 +1026,17 @@ input names left out), fetches the inputs as the reader bound to the entry's
 parameters, and passes them to the query as relations. An identical input call
 of two queries of one request goes out once (the refresh's run-level sharing,
 keyed by source, credential, tool, arguments and reader); nothing is shared
-with another request or reader. After the query ran, the certification, the
-reader's admission and the binding (reader, certification, definition,
-parameters, inputs switch, connection and tool revisions) are checked again
-without any cache, and a change refuses the line instead of sending its rows.
+with another request or reader. At the last moment, after the query ran, its
+label was evaluated and its line was encoded, the certification, the reader's
+admission and the binding (reader, certification, definition, parameters,
+inputs switch, connection and tool revisions) are checked again without any
+cache, together with the checks a refresh makes before serving such a result:
+the reader's access to the tables and their policy revisions
+(`access_changed`) and the report's share generation, data mode and head
+version (`report_changed`); a change refuses the line instead of sending its
+rows. Eligibility is checked again when the query runs, so a hand-made request
+that names such a query on a report the manifest does not offer directly (MCP
+fetches, passthrough BigQuery) gets `direct_unsupported` for it.
 A refused input refuses only its own line, with the refresh's reason as the
 code (`input_needs_connection`, `input_forbidden`, `input_failed`,
 `binding_changed`, ...; a lapse answers `certified_query_lapsed` with the lapse

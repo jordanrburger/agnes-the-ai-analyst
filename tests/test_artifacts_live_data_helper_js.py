@@ -2588,6 +2588,49 @@ def test_the_status_bar_says_disconnected_and_names_missing_columns_without_a_re
     assert [m["column"] for m in result["missing"]] == ["sales.<b>amount", "sales.amount", "crm.amount"]
 
 
+_DIRECT_FETCH = r"""
+const encoder = new TextEncoder();
+context.TextDecoder = TextDecoder;
+context.fetch = async (url, init) => {
+  await new Promise(r => setImmediate(r));
+  if (url.endsWith('/token')) { return new Promise(() => {}); }
+  if (url.endsWith('/query')) {
+    const generation = JSON.parse(init.body).generation;
+    const verification = {status: 'unverified', reason: 'input_column_missing', missing_columns: {issues: ['id']}};
+    const lines = [{name: 'mrr', generation, columns: ['v'], rows: [[1]], row_count: 1, verification},
+      {done: true, generation}].map(line => encoder.encode(JSON.stringify(line) + '\n'));
+    return {ok: true, status: 200, json: async () => { throw new SyntaxError('ndjson'); }, body: {getReader: () => ({
+      read: async () => (lines.length ? {done: false, value: lines.shift()} : {done: true, value: undefined}),
+      cancel: async () => {},
+    })}};
+  }
+  return {ok: true, status: 200, json: async () => ({mode: 'viewer', direct: true, queries: [{name: 'mrr'}]})};
+};
+"""
+
+
+def test_the_status_bar_names_a_missing_input_column_of_a_direct_line():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node is needed to execute the reader chrome")
+    start = _CHROME_HARNESS.index("context.fetch = async")
+    end = _CHROME_HARNESS.index("const attrs = ")
+    script = (_CHROME_HARNESS[:start] + _DIRECT_FETCH + _CHROME_HARNESS[end:]).replace(
+        "try { await window.Agnes.data('a'); } catch (e) { /* refused */ }\n"
+        "  try { await window.Agnes.data('a'); } catch (e) { /* still refused, no second bar */ }",
+        "await window.Agnes.refresh();\n  await window.Agnes.data('mrr');\n  await new Promise(r => setTimeout(r, 20));",
+    )
+    script = script.replace("__STATUS__", json.dumps(str(STATUS_BAR))).replace("__HELPER__", json.dumps(str(HELPER)))
+    assert "Agnes.data('mrr')" in script
+    run = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=20, check=False)
+    assert run.returncode == 0, run.stderr
+    result = json.loads(run.stdout.strip().splitlines()[-1])
+    assert result["bars"] == 0
+    (named,) = result["named"]
+    assert "mrr: input column issues.id is missing in every row, so this number is not verified." in named
+    assert result["missing"] == [{"query": "mrr", "column": "issues.id"}]
+
+
 def test_bind_marks_an_element_with_its_query_and_row_key():
     """``Agnes.bind(el, name, key?)`` (Ask Agnes pick/region binding): sets
     ``data-agnes-query`` and, when given, ``data-agnes-key``, bounded like

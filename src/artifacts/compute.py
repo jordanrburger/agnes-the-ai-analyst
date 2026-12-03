@@ -212,6 +212,7 @@ class _Trace:
     resolution: Any = None
     timing: dict[str, int] = field(default_factory=dict)
     verification: dict[str, str | None] | None = None
+    deliverable: Callable[[], dict[str, Any] | None] | None = None
 
 
 def admit(reader_id: str) -> str:
@@ -508,7 +509,9 @@ class ArtifactCompute:
         if getattr(query, "over_fetches", False):
             return {"error": _direct_error(_direct_unsupported())}
         if certified_entries.reads_inputs(query):
-            if plan is not None:
+            from src.artifacts import certified_input_live
+
+            if plan is not None or not certified_input_live.direct_eligible(live, artifact, live.manifest(artifact)):
                 return {"error": _direct_error(_direct_unsupported())}
             return self._compute_inputs_entry(
                 query, artifact=artifact, viewer=viewer, http_request=http_request, trace=trace, proceed=proceed
@@ -591,6 +594,7 @@ class ArtifactCompute:
 
         live = self._live
         started = time.monotonic()
+        begun = datetime.now(UTC)
         with refresh_timing.entry():
             try:
                 prepared = certified_input_live.direct_inputs(live, artifact, query, viewer, proceed)
@@ -619,13 +623,21 @@ class ArtifactCompute:
                         **({"connection": connection} if connection else {}),
                     }
                 }
-            try:
-                failure = certified_input_live.direct_recheck(query, prepared, viewer)
-            except Exception:
-                log.warning("artifacts: could not re-check direct query %s", query.name, exc_info=True)
-                failure = certified_input_live.unverifiable()
-            if failure is not None:
-                return {"error": _input_error(failure)}
+
+            def deliverable() -> dict[str, Any] | None:
+                try:
+                    failure = certified_input_live.direct_deliverable(live, artifact, query, prepared, viewer, begun)
+                except Exception:
+                    log.warning("artifacts: could not re-check direct query %s", query.name, exc_info=True)
+                    failure = certified_input_live.unverifiable()
+                return _input_error(failure) if failure is not None else None
+
+            if trace is not None:
+                trace.deliverable = deliverable
+            else:
+                refused = deliverable()
+                if refused is not None:
+                    return {"error": refused}
             entry = {
                 "columns": list(result.columns),
                 "rows": [list(row) for row in result.rows],
@@ -774,6 +786,12 @@ class ArtifactCompute:
                     refresh_timing.count("busy_count")
                     entry = {"error": {"code": "query_slots_busy", "status": 503, "message": str(exc)}}
                 line = lines(asked_for, entry)
+                if trace.deliverable is not None and _served(line, entry):
+                    refused = trace.deliverable()
+                    if refused is not None:
+                        trace.verification = None
+                        entry = {"error": refused}
+                        line = lines(asked_for, entry)
                 if outcomes is not None:
                     outcomes[position] = "ready" if _served(line, entry) else "failed"
                 return _projected(line, context, asked_for, entry, trace, purpose, lane)
@@ -1099,8 +1117,8 @@ def _labelled(query: Any, entry: dict[str, Any], verification: dict[str, Any], t
         reason = str(verification["reason"])
         message = _LAPSE_TEXT.get(reason, "this number lapsed, so no rows are shown")
         if getattr(query, "certified", None) is not None:
-            return {"error": _direct_error(_EntryLapsed(reason, message))}
-        return {"error": _direct_error(ArtifactError("metric_lapsed", 409, message))}
+            return {"error": {**_direct_error(_EntryLapsed(reason, message)), "reason": reason}}
+        return {"error": {**_direct_error(ArtifactError("metric_lapsed", 409, message)), "reason": reason}}
     if getattr(query, "certified", None) is None and getattr(query, "metric", None) is None:
         return entry
     return {**entry, "verification": verification}

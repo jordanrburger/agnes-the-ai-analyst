@@ -856,6 +856,23 @@ def direct_recheck(query: Any, direct: Direct, viewer: Any) -> Failure | None:
     return failure
 
 
+def direct_deliverable(
+    live: Any, artifact: dict, query: Any, direct: Direct, viewer: Any, computed_at: datetime
+) -> Failure | None:
+    failure = direct_recheck(query, direct, viewer)
+    if failure is not None:
+        return failure
+    found = fetch_live.fresh(lambda: live.repo.get(artifact["id"]))
+    if found is None or _identity(found) != _identity(artifact):
+        return Failure(
+            CHANGED,
+            "report_changed",
+            "the report's sharing or version changed while these numbers were computed; open it again",
+        )
+    denied = live._denial(query, viewer, {**direct.dependencies, "computed_at": computed_at}, check_expiry=False)
+    return Failure(CHANGED, "access_changed", denied) if denied is not None else None
+
+
 def direct_verification(live: Any, query: Any, direct: Direct, result: Any, viewer: Any) -> dict[str, Any]:
     from src.artifacts import verified_metrics
 

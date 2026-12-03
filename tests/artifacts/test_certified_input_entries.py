@@ -40,7 +40,7 @@ from tests.artifacts.test_certified_entries import (  # noqa: F401
 )
 from tests.artifacts.test_fetch_live import BUNDLE, OTHER, _throttled_once, cache, registry, upstream  # noqa: F401
 from tests.artifacts.test_compute import review  # noqa: F401
-from tests.artifacts.test_filtered_runs import direct_switch  # noqa: F401
+from tests.artifacts.test_filtered_runs import _reader_host_answer, direct_switch  # noqa: F401
 from tests.artifacts.test_verified_numbers import _metric_governance_on  # noqa: F401
 
 SQL = "SELECT s.amount, i.id FROM subs s JOIN issues i ON i.id > $n"
@@ -1370,6 +1370,56 @@ def test_rows_computed_while_the_inputs_access_or_certification_moved_are_never_
     assert len(runner.calls) == 1 and "rows" not in line
     assert (line["error"].get("reason", line["error"]["code"]), line["error"]["status"]) == (code, status)
     assert meta.verification["status"] != "verified"
+
+
+def test_a_grant_revoked_while_the_label_is_evaluated_sends_no_rows(
+    live, pub, upstream, runner, review, direct_switch, monkeypatch
+):
+    reads: list = []
+    plain_read = live._read_versions
+
+    def read_versions(dependencies):
+        reads.append(dependencies)
+        if len(reads) == 2:
+            upstream.check = PassthroughOutcome(FORBIDDEN, "grant_denied", "no grant", source_id="src-gh")
+        return plain_read(dependencies)
+
+    monkeypatch.setattr(live, "_read_versions", read_versions)
+    line, meta = _open_directly(live, pub)["big"]
+    assert len(reads) == 2 and len(runner.calls) == 1
+    assert "rows" not in line and "verification" not in line
+    assert (line["error"]["code"], line["error"]["status"]) == (query_inputs.INPUT_FORBIDDEN, 403)
+    assert meta.verification == {"status": "unverified", "reason": "refused"}
+
+
+@pytest.mark.parametrize(("change", "code"), [("table_access", "access_changed"), ("share", "report_changed")])
+def test_rows_whose_table_access_or_share_changed_during_the_run_are_never_sent(
+    live, pub, repos, access, runner, review, direct_switch, monkeypatch, change, code
+):
+    plain_run = runner.run
+
+    def run(sql, **kwargs):
+        if change == "table_access":
+            access.denied.add((VIEWER["id"], "subs_tbl"))
+        else:
+            repos["pub"].rotate_share_id(pub["id"])
+        return plain_run(sql, **kwargs)
+
+    monkeypatch.setattr(runner, "run", run)
+    line, _meta = _open_directly(live, pub)["big"]
+    assert len(runner.calls) == 1 and "rows" not in line
+    assert (line["error"]["code"], line["error"]["status"]) == (code, 409)
+
+
+def test_a_hand_made_request_cannot_open_certified_inputs_the_report_does_not_offer_directly(
+    live, pub, upstream, runner, review, direct_switch, monkeypatch
+):
+    monkeypatch.setattr(live, "_reads_passthrough_bigquery", lambda _artifact: True)
+    answer = _reader_host_answer(live, pub, {"queries": ["big"], "generation": 3})
+    lines = [json.loads(text) for text in answer["body"].splitlines()]
+    assert answer["status"] == 200 and lines[0]["name"] == "big"
+    assert (lines[0]["error"]["code"], lines[0]["error"]["status"]) == ("direct_unsupported", 409)
+    assert "rows" not in lines[0] and upstream.calls == [] and runner.calls == []
 
 
 def test_inputs_are_fetched_once_per_open_for_every_query_that_reads_them_and_never_shared(

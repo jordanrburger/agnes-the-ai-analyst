@@ -1427,11 +1427,21 @@
       shown.last_error = null;
       shown.refusal = null;
       shown.run_date = null;
+      shown.missing_columns = (kept.body.verification && kept.body.verification.missing_columns) || null;
     } else {
       shown.refreshed_at = null;
       shown.last_error = kept.error.message || kept.error.code;
+      shown.missing_columns = null;
     }
     return shown;
+  }
+
+  function withMissingColumns(q, missing) {
+    if (!q || q.missing_columns === missing || (!q.missing_columns && !missing)) { return q; }
+    var listed = {};
+    for (var key in q) { if (Object.prototype.hasOwnProperty.call(q, key)) { listed[key] = q[key]; } }
+    listed.missing_columns = missing || null;
+    return listed;
   }
 
   var HOLD_POLL_MS = 5000;
@@ -2362,8 +2372,10 @@
       var failedUpdates = [];
       var earlierDay = false;
       var today = Math.floor(Date.now() / 86400000);
+      var listed = [];
       for (var i = 0; i < queries.length; i++) {
         var q = withDirect(withPrepared(queries[i]));
+        listed.push(withMissingColumns(queries[i], q.missing_columns));
         var shownAt = q.refreshed_at ? q.as_of || q.refreshed_at : null;
         if (perReader && shownAt && (oldestAsOf === null || Date.parse(shownAt) < Date.parse(oldestAsOf))) { oldestAsOf = shownAt; }
         if (perReader && !q.refreshed_at) { (q.last_error || q.refusal ? withheld : notComputed).push(q.name); }
@@ -2424,7 +2436,7 @@
            past its expiry): nothing more will load until a reload. */
         disconnected: disconnected,
         message: disconnected ? RELOAD_MESSAGE : null,
-        queries: queries,
+        queries: listed,
         prepared: (manifest && manifest.prepared) || null,
         prepared_at: preparedShown ? preparedShown.at : null,
         consent_url: (manifest && manifest.prepared && manifest.prepared.manage_url) ||
