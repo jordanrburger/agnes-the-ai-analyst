@@ -2287,7 +2287,7 @@ flock -n 9 || exit 0
 if [ ! -e scripts/ops/agnes-computers-host.sh ]; then
   exit 0
 fi
-if [ -e /etc/agnes-computers-disk ] && ! grep -q agnes-computers-disk scripts/ops/agnes-computers-host.sh; then
+if { [ -e /etc/agnes-computers-disk ] || [ -e /dev/disk/by-id/google-agnes-computers ]; } && ! grep -q agnes-computers-disk scripts/ops/agnes-computers-host.sh; then
   echo "agnes-computers-tick: this release does not know the Computers disk, so computers are not set up; upgrade the release"
   logger -t agnes-computers-tick "this release does not know the Computers disk; upgrade the release" || true
   exit 1
