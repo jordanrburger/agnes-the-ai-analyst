@@ -152,22 +152,27 @@ the draft's branch either. Any push to a draft's branch auto-reloads the
 running draft (`_reload_pushed_drafts` in `app/api/data_apps_git.py` restarts
 it on every push its commits land on), so a source-only push leaves the
 draft running with the new source against the old, now-mismatched `dist/` —
-the same half-deployed state step 3 exists to avoid, triggered by the push
+the same half-deployed state step 4 exists to avoid, triggered by the push
 itself rather than by any explicit deploy call. Instead:
-1. Before editing anything, record the branch's starting point:
-   `git rev-parse HEAD` (right after checkout, before your own commit).
-2. Keep the source change as a local commit in your own checkout only —
+1. Keep the source change as a local commit in your own checkout only —
    **never push it to the draft's branch.**
-3. Diff against that recorded SHA, not the branch ref — once you've
-   committed locally, the branch ref *is* your commit, so `git diff
-   <branch>` emits nothing. Use `git diff --binary <base-sha> HEAD`, and
-   hand the resulting patch to the user in chat, verbatim, together with
-   that base SHA and the exact reason the build can't happen here (no npm
-   registry / wrong-arch binary / etc.). **Do not write it to the draft's
-   `description`** (`data_app_set_description` replaces the whole field —
-   it would erase any summary a human already wrote there, and applying the
-   patch doesn't restore it). The base SHA lets them tell if the draft
-   branch has moved since.
+2. Diff from the draft's *remote* tip, not the local branch ref or a SHA
+   recorded earlier in the session — once you've committed locally, the
+   branch ref *is* your commit, so `git diff <branch>` emits nothing; and
+   if a follow-up edit reuses the same checkout (§2's rebase keeps prior
+   unpushed commits), a SHA recorded before only the first edit omits that
+   first edit from the next patch, which then fails to apply. The remote
+   tip is always the right base because it only moves once the human has
+   actually pushed: `git fetch origin <branch> && git diff --binary
+   origin/<branch> HEAD`. This captures every local commit cumulatively,
+   including earlier unpushed edits.
+3. Hand the resulting patch to the user in chat, verbatim, together with
+   the remote tip's SHA and the exact reason the build can't happen here
+   (no npm registry / wrong-arch binary / etc.). **Do not write it to the
+   draft's `description`** (`data_app_set_description` replaces the whole
+   field — it would erase any summary a human already wrote there, and
+   applying the patch doesn't restore it). The SHA lets them verify the
+   patch still applies to a clean checkout of the draft branch.
 4. Tell the user: apply that patch, run the real build, and push source and
    rebuilt `dist/` **together as one commit** — that single push is the only
    one that should reach the draft branch, so the auto-reload it triggers
