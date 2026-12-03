@@ -2195,6 +2195,8 @@ def test_the_owner_check_follows_the_risk_classifier_not_the_notification_allowl
         _public_approval(),
         _approval("appr-pwd", "Bash", {"command": "pwd"}),
         _approval("appr-unknown", "mcp__agnes__a_tool_added_later", {"x": 1}),
+        _mail_approval(),
+        _approval("appr-relayed", "mcp__agnes__gmail.list_labels", {}),
     ]
     notifier = ChatPushNotifier()
     live = SimpleNamespace(chat_id="s-owner")
@@ -2204,8 +2206,8 @@ def test_the_owner_check_follows_the_risk_classifier_not_the_notification_allowl
             await notifier.classify_card(live, frame)
 
     asyncio.run(run())
-    assert [frame["owner_check"] for frame in frames] == [True, True, False, False]
-    assert [frame["decidable"] for frame in frames] == [False, False, False, False]
+    assert [frame["owner_check"] for frame in frames] == [True, True, False, False, True, True]
+    assert [frame["decidable"] for frame in frames] == [False] * 6
 
     def broken(*_args, **_kwargs):
         raise RuntimeError("classifier down")

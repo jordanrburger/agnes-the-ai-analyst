@@ -163,7 +163,8 @@ keeps **Review** and **Remind me in 5 min**, like any other notification about
 something that needs you.
 
 Opening a notification does not ask for Face ID. Approving, in the app, a request
-that can send, share or delete something, or that the server did not classify,
+that can send, share or delete something, that uses a tool from another
+service, or that the server did not classify,
 asks for Face ID, Touch ID or the phone's passcode first; nothing is sent if the
 check is cancelled. On a phone
 without a passcode such a request can only be approved on the web.

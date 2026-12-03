@@ -298,6 +298,8 @@ def owner_check(frame: Any) -> bool:
         tool = frame.get("tool")
         if not isinstance(tool, str) or not tool.strip():
             return True
+        if tool.startswith("mcp__") and first_party_name(tool) is None:
+            return True
         command = frame.get("command")
         arguments = frame_arguments(frame)
         return bool(is_critical(tool, arguments, command) or opens_sharing(tool, arguments, command))
