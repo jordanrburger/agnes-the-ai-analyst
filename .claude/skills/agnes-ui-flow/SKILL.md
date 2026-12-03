@@ -203,7 +203,9 @@ of finished work. They do nothing technical: no git, no setup, no code.
   page behind a switch that is off is turned on for the captures in the local
   admin server-config editor, not left unchecked. Name
   each edited pattern under `Proposals:` with the pages that use it (the gate
-  refuses a note that leaves one out). Only the source of an existing
+  refuses a note that leaves one out); for a stylesheet several patterns
+  share, such as `patterns.css`, write the pattern and the file's name in
+  the same entry. Only the source of an existing
   pattern is open (`web/src/patterns/<Name>.tsx`, `.ts`, `.css`): its
   catalogue, guards, baselines, fixtures and stories stay closed, and no
   pattern file is added or removed. A

@@ -694,6 +694,11 @@ def note_todos(sandbox: Sandbox, mode: str, changed_at: float, changed: list[str
     return todos + ([proposal] if proposal else []), screenshots_enough
 
 
+def proposal_name(pattern_file: str) -> str:
+    name = Path(pattern_file).name
+    return name if name[:1].islower() else name.split(".")[0]
+
+
 def pattern_proposal_todo(mode: str, changed: list[str], note: str, where: str) -> Todo | None:
     if mode != PROTOTYPE:
         return None
@@ -701,8 +706,8 @@ def pattern_proposal_todo(mode: str, changed: list[str], note: str, where: str) 
     unnamed = sorted(
         {
             name
-            for name in (Path(p).name.split(".")[0] for p in changed if p.startswith(PATTERNS_PREFIX))
-            if not re.search(rf"\b{re.escape(name)}\b", proposals)
+            for name in (proposal_name(p) for p in changed if p.startswith(PATTERNS_PREFIX))
+            if not re.search(rf"(?<![\w.]){re.escape(name)}(?![\w])", proposals)
         }
     )
     if not unnamed:
@@ -710,7 +715,9 @@ def pattern_proposal_todo(mode: str, changed: list[str], note: str, where: str) 
     return Todo(
         "pattern-proposal",
         f"this prototype changes shared patterns the note does not name ({', '.join(unnamed)}): name each under "
-        f"`Proposals:` in {where} with the pages that use it and that they look and behave as before",
+        f"`Proposals:` in {where} with the pages that use it and that they look and behave as before; for a file "
+        "several patterns share (a lowercase name such as patterns.css) write the pattern you changed and that "
+        "file's name in the same entry",
     )
 
 
