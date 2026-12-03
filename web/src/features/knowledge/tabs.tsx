@@ -2,6 +2,7 @@ import { useRouter } from '@tanstack/react-router'
 import { KnowledgeHelp } from './KnowledgeHelp'
 import type { Bootstrap } from '../../bootstrap'
 import { stringifySearch } from '../../searchParams'
+import { currentBrand } from '../../brand'
 
 export type KnowledgeTabId =
   | 'all'
@@ -35,7 +36,9 @@ export type KnowledgePage =
   | 'data'
   | 'documents'
 
-const PAGE_HEADERS: Record<KnowledgePage, { title: string; subtitle: string }> = {
+const pageHeaders = (
+  brand: string,
+): Record<KnowledgePage, { title: string; subtitle: string }> => ({
   all: { title: 'All knowledge', subtitle: 'Every definition, decision and learned item.' },
   topics: { title: 'Topics', subtitle: 'One page per business idea.' },
   definitions: { title: 'Semantic layer', subtitle: 'What each metric and term means.' },
@@ -45,27 +48,28 @@ const PAGE_HEADERS: Record<KnowledgePage, { title: string; subtitle: string }> =
   },
   models: { title: 'Semantic models', subtitle: 'How tables turn into metrics.' },
   decisions: { title: 'Decisions', subtitle: 'What was agreed. Agents follow these first.' },
-  memory: { title: 'Company memory', subtitle: 'What Agnes picked up from conversations.' },
+  memory: { title: 'Company memory', subtitle: `What ${brand} picked up from conversations.` },
   review: { title: 'Needs review', subtitle: 'What is waiting on you.' },
   map: {
     title: 'Map',
     subtitle: 'People, clients, metrics and tables found in your sources, and how they connect.',
   },
-  data: { title: 'Data packages', subtitle: 'Tables Agnes can query.' },
-  documents: { title: 'Documents', subtitle: 'Folders and files Agnes reads.' },
-}
+  data: { title: 'Data packages', subtitle: `Tables ${brand} can query.` },
+  documents: { title: 'Documents', subtitle: `Folders and files ${brand} reads.` },
+})
 
 export function knowledgeHeader(page: KnowledgePage) {
   return {
-    ...PAGE_HEADERS[page],
+    ...pageHeaders(currentBrand().full)[page],
     help: <KnowledgeHelp />,
   }
 }
 
 export const KNOWLEDGE_HEADER = {
   title: 'Everything',
-  subtitle:
-    'Every topic, definition, decision and memory item, and the data and documents Agnes reads.',
+  get subtitle() {
+    return `Every topic, definition, decision and memory item, and the data and documents ${currentBrand().full} reads.`
+  },
   back: { href: KNOWLEDGE_PATH, label: 'Brain' },
   help: <KnowledgeHelp />,
 }
