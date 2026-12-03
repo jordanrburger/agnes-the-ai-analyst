@@ -1,4 +1,5 @@
 import './host'
+import { userJustActed } from './activity'
 import { createMarks, type Marks } from './marks'
 import { createReplay, type Recording, type Replay } from './recording'
 
@@ -153,7 +154,7 @@ const shimStreams = (marks: Marks) => {
       marks.add(
         'simulated',
         `The live connection is not available in the prototype; nothing is sent (${new URL(this.url, document.baseURI).pathname})`,
-        !navigator.userActivation?.isActive,
+        !userJustActed(),
       )
       if (opens) window.setTimeout(() => this.open(), 0)
     }
@@ -171,7 +172,7 @@ const shimStreams = (marks: Marks) => {
       marks.add(
         'simulated',
         'A message over the live connection was not sent; nothing was saved',
-        !navigator.userActivation?.isActive,
+        !userJustActed(),
       )
     }
   }

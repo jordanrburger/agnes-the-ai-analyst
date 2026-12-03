@@ -3,7 +3,7 @@
 Loads the reader link at each width and theme, finds the prototype document
 inside the reader's sandbox, reaches every recorded screen by clicking (an
 in-app link when the screen shows one, else the prototype's own Recorded
-screens menu), sends a chat message to see the Simulated mark, and writes
+screens menu), starts a new chat and sends a message to see the Simulated mark, and writes
 screenshots and ``summary.json`` with every console error, uncaught error and
 Content-Security-Policy violation seen.
 """
@@ -60,14 +60,18 @@ def reach(frame: Any, path: str, title: str) -> str:
         except Exception:
             pass
     open_menu(frame)
-    frame.locator("agnes-prototype-marks .panel button", has_text=title or path).first.click()
+    frame.locator(f'agnes-prototype-marks .panel button[data-path="{path}"]').first.click()
     return "menu"
 
 
 def walk(page: Any, frame: Any, out: Path, label: str, pages: list[dict[str, str]]) -> list[dict[str, Any]]:
     screens = []
     for index, screen in enumerate(pages):
-        how = reach(frame, screen["path"], screen["title"])
+        try:
+            how = reach(frame, screen["path"], screen["title"])
+        except Exception as exc:
+            screens.append({"path": screen["path"], "reached_by": f"failed: {str(exc).splitlines()[0]}", "text_chars": 0, "crashed": True, "shot": ""})
+            continue
         page.wait_for_timeout(1500)
         text = frame.evaluate(SCREEN_TEXT)
         body = frame.evaluate("() => document.body.innerText")
@@ -85,18 +89,28 @@ def walk(page: Any, frame: Any, out: Path, label: str, pages: list[dict[str, str
     return screens
 
 
-def simulate_write(page: Any, frame: Any, out: Path, label: str) -> dict[str, Any]:
-    reach(frame, "/chat?session=demo-chat-returns", "")
+def simulate_write(page: Any, frame: Any, out: Path, label: str, pages: list[dict[str, str]]) -> dict[str, Any]:
+    reach(frame, "/chats", next((p["title"] for p in pages if p["path"] == "/chats"), "/chats"))
     page.wait_for_timeout(1500)
-    box = frame.get_by_placeholder(re.compile("^Ask a question", re.I)).first
+    button = frame.get_by_role("button", name=re.compile("^New chat$")).or_(
+        frame.get_by_role("link", name=re.compile("^New chat$"))
+    ).first
+    if not button.count():
+        page.screenshot(path=str(out / f"{label}-simulated.png"))
+        return {"clicked": False, "marks": frame.evaluate(MARKS_TEXT), "simulated": False}
+    button.click()
+    page.wait_for_timeout(2500)
+    page.screenshot(path=str(out / f"{label}-new-chat.png"))
+    box = frame.get_by_placeholder(re.compile("^Ask Agnes anything", re.I)).first
     if not box.count():
-        return {"sent": False, "marks": frame.evaluate(MARKS_TEXT)}
+        return {"clicked": True, "composer": False, "marks": frame.evaluate(MARKS_TEXT), "simulated": False}
     box.click()
     box.type("Prototype write check")
     box.press("Enter")
     page.wait_for_timeout(1500)
     page.screenshot(path=str(out / f"{label}-simulated.png"))
-    return {"sent": True, "marks": frame.evaluate(MARKS_TEXT)}
+    shown = frame.evaluate(MARKS_TEXT)
+    return {"clicked": True, "marks": shown, "simulated": shown.startswith("Simulated")}
 
 
 def run(url: str, token: str | None, out: Path, widths: list[int], themes: list[str], full: str) -> dict[str, Any]:
@@ -137,7 +151,7 @@ def run(url: str, token: str | None, out: Path, widths: list[int], themes: list[
                 ]
                 chosen = pages if label == full else pages[:14]
                 screens = walk(page, frame, out, label, chosen)
-                write = simulate_write(page, frame, out, label)
+                write = simulate_write(page, frame, out, label, pages)
                 violations = frame.evaluate("() => window.__prototypeViolations || []")
                 errors = frame.evaluate("() => window.__prototypeErrors || []")
                 summary["runs"].append(
@@ -177,7 +191,7 @@ def main(argv: list[str] | None = None) -> int:
             f"{item['label']}: {len(item['screens'])} screens, empty or crashed {crashed or 'none'}, "
             f"console errors {len(item['console_errors'])}, uncaught {len(item['uncaught_errors'])}, "
             f"CSP violations {len(item['csp_violations'])}, simulated write marked "
-            f"{'Simulated' in item['simulated_write'].get('marks', '')}"
+            f"{item['simulated_write'].get('simulated')}"
         )
     return 1 if bad else 0
 

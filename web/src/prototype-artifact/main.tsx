@@ -13,6 +13,7 @@ import { ToastHost } from '../patterns/toast'
 import { createAppRouter } from '../router'
 import '../styles.css'
 import type { PrototypeHost } from './host'
+import { stayOnLinks } from './stayOnLinks'
 
 const host: PrototypeHost = window.agnesPrototype ?? { start: '/' }
 const bootstrap = { ...readBootstrap(), route: host.start }
@@ -22,6 +23,10 @@ const history = createMemoryHistory({ initialEntries: [host.start] })
 const router = createAppRouter(bootstrap, api, history)
 
 window.addEventListener('click', (event) => routeLinkClick(event, bootstrap, router.history, true))
+window.addEventListener(
+  'click',
+  stayOnLinks((href) => router.history.push(href)),
+)
 window.agnesNavigateInApp = (href: string) => navigateInApp(href)
 setAppNavigate((href) => {
   router.history.push(href)

@@ -39,6 +39,8 @@ const screenList = (recording: Recording, onPick: () => void) => {
   for (const page of recording.pages) {
     const item = element('li')
     const link = element('button', page.title || page.path)
+    link.dataset.path = page.path
+    link.title = page.path
     link.addEventListener('click', () => {
       window.agnesPrototype?.navigate?.(page.path)
       onPick()

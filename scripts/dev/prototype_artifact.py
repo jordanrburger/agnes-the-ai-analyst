@@ -384,10 +384,22 @@ def build_bundle(out: Path) -> tuple[str, str, str]:
     return replay, app, css
 
 
+def route_styles(document: str, base: str) -> str:
+    match = re.search(r'<script id="agnes-bootstrap" type="application/json">(.*?)</script>', document, re.S)
+    routes = json.loads(match.group(1).replace("<\\/", "</")).get("routes", []) if match else []
+    hrefs = dict.fromkeys(href for route in routes for href in route.get("stylesheets", []))
+    styles = []
+    for href in hrefs:
+        path = urlsplit(href).path
+        css = inline_css_urls(local_get(base, path).decode("utf-8"), base, path)
+        styles.append(f'<style data-from="{path}">{style_text(css)}</style><link rel="stylesheet" href="{href}" disabled>')
+    return "".join(styles)
+
+
 def assemble(recording: dict[str, Any], document: str, base: str, out: Path) -> str:
     replay, app, app_css = build_bundle(out)
     deferred: list[str] = []
-    placed = [f'<style data-from="prototype-app">{style_text(inline_css_urls(app_css, base, "/static/spa/"))}</style>']
+    placed = [route_styles(document, base) + f'<style data-from="prototype-app">{style_text(inline_css_urls(app_css, base, "/static/spa/"))}</style>']
 
     def link(match: re.Match[str]) -> str:
         tag = match.group(0)

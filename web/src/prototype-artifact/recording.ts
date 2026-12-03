@@ -1,3 +1,4 @@
+import { userJustActed } from './activity'
 import type { Marks } from './marks'
 
 export interface RecordedAnswer {
@@ -104,7 +105,7 @@ export const createReplay = (recording: Recording, marks: Marks): Replay => {
       return explain(502, 'not-recorded', 'This prototype cannot reach other sites.')
     }
     const recorded = find(upper, url, body)
-    const quiet = !navigator.userActivation?.isActive
+    const quiet = !userJustActed()
     if (recorded) {
       if (!READS.has(upper))
         marks.add(
