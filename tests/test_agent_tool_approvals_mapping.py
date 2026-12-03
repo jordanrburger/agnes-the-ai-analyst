@@ -56,6 +56,8 @@ class TestNativeRunnerNames:
         ("name", "expected"),
         [
             ("mcp__agnes__github.create_pr", ["tool:t_gh_pr", "source:src_gh"]),
+            ("mcp__agnes__github_create_pr", ["tool:t_gh_pr", "source:src_gh"]),
+            ("mcp__agnes__create_pr", []),
             ("mcp__agnes__report_issue", ["agnes:report_issue"]),
         ],
     )
@@ -66,15 +68,6 @@ class TestNativeRunnerNames:
         # It never raises a card in the first place; an approval for it would
         # be a key that means nothing.
         assert ta.tool_approval_keys_for_frame("mcp__agnes__catalog", "ag_1") == []
-
-    def test_the_native_runner_never_matches_on_a_bare_segment(self):
-        assert ta.tool_approval_keys_for_frame("mcp__agnes__create_pr", "ag_1") == []
-
-    def test_the_underscore_form_of_a_passthrough_name_maps_to_its_keys(self):
-        assert ta.tool_approval_keys_for_frame("mcp__agnes__github_create_pr", "ag_1") == [
-            "tool:t_gh_pr",
-            "source:src_gh",
-        ]
 
     def test_an_underscore_name_two_tools_could_mean_is_refused(self, monkeypatch):
         split = [
