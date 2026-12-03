@@ -5,6 +5,7 @@ SCRIPTS="$(cd "$(dirname "$0")" && pwd -P)"
 ROOT="$(cd "$SCRIPTS/../../../.." && pwd -P)"
 PORT="$("$SCRIPTS/port.sh")"
 RUN_DIR="$("$SCRIPTS/port.sh" --run-dir)"
+export AGNES_VERIFY_PORT="$PORT" AGNES_VERIFY_RUN_DIR="$RUN_DIR"
 PYTHON="$ROOT/.venv/bin/python"
 
 [[ -x "$PYTHON" ]] || { echo "look: FAILED $PYTHON is missing; start the instance with launch.sh first, it creates the Python environment" >&2; exit 1; }

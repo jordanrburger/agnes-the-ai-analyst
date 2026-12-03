@@ -36,7 +36,7 @@ for ROUTE in /auth/password/login /auth/bootstrap; do
 done
 if [[ "$(cat "$WORK/status")" != 200 ]]; then
   echo "bootstrap: POST $ROUTE answered $(cat "$WORK/status"): $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("detail"))' "$WORK/session.json" 2>/dev/null)" >&2
-  echo "bootstrap: a run dir reused from an earlier launch already has an admin; run cleanup.sh and launch again" >&2
+  echo "bootstrap: a run dir reused from an earlier launch already has an admin; run AGNES_VERIFY_PORT=$PORT AGNES_VERIFY_RUN_DIR=$(printf %q "$RUN_DIR") $(dirname "$0")/cleanup.sh and launch again" >&2
   exit 1
 fi
 python3 -c 'import json,sys; print("Authorization: Bearer " + json.load(open(sys.argv[1]))["access_token"])' "$WORK/session.json" >"$WORK/auth.header"

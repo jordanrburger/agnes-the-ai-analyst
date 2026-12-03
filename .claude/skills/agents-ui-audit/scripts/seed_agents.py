@@ -20,7 +20,7 @@ from src.repositories.agent_conversations_pg import AGENT_POST_KEY_PREFIX
 from src.repositories.chat_messages_pg import insert_message_on
 from app.chat.types import Surface
 
-BASE = f"http://127.0.0.1:{os.environ.get('AGNES_VERIFY_PORT', '9100')}"
+BASE = f"http://127.0.0.1:{os.environ['AGNES_VERIFY_PORT']}"
 DEV_EMAIL = "dev@localhost"
 DANA_EMAIL = "dana@example.com"
 NOW = datetime.now(UTC)

@@ -89,6 +89,17 @@ if [[ "$PINNED" == auto ]]; then
   AUTO=1
   PINNED=""
 fi
+MODE="${AGNES_VERIFY_LAUNCH_MODE:-}"
+if [[ -n "$MODE" ]]; then
+  [[ -n "$PINNED" && "$MODE" =~ ^(auto|pinned|free)$ ]] \
+    || die "AGNES_VERIFY_LAUNCH_MODE=$MODE relaunches a named instance in the mode it had: it takes auto, pinned or free, and only with AGNES_VERIFY_PORT=<port>"
+elif [[ -n "$AUTO" ]]; then
+  MODE=auto
+elif [[ -n "$PINNED" ]]; then
+  MODE=pinned
+else
+  MODE=free
+fi
 while :; do
   if [[ -n "$PINNED" ]]; then
     PORT="$("$SCRIPTS/port.sh")"
@@ -144,9 +155,9 @@ if [[ ! -s "$STATE/auth.mode" ]]; then
   if [[ -f "$STATE/pg/PG_VERSION" ]]; then echo dev; else echo "$AUTH"; fi >"$STATE/auth.mode"
 fi
 [[ "$(cat "$STATE/auth.mode")" == "$AUTH" ]] \
-  || die "$RUN_DIR was created in $(cat "$STATE/auth.mode") auth mode; run cleanup.sh before launching with AGNES_VERIFY_AUTH=$AUTH"
+  || die "$RUN_DIR was created in $(cat "$STATE/auth.mode") auth mode; run AGNES_VERIFY_PORT=$PORT AGNES_VERIFY_RUN_DIR=$(printf %q "$RUN_DIR") $SCRIPTS/cleanup.sh before launching with AGNES_VERIFY_AUTH=$AUTH"
 echo "$ROOT" >"$RUN_DIR/owner"
-if [[ -n "$AUTO" ]]; then echo auto; elif [[ -n "$PINNED" ]]; then echo pinned; else echo free; fi >"$RUN_DIR/launch-mode"
+echo "$MODE" >"$RUN_DIR/launch-mode"
 rm -f "$RUN_DIR/scenario.json"
 RECORD="$("$SCRIPTS/port.sh" --record-file)"
 mkdir -p -m 700 "$(dirname "$RECORD")"
@@ -156,7 +167,7 @@ mv -f "$RECORD.$$" "$RECORD"
 RUN_RECORD="$("$SCRIPTS/port.sh" --run-record-file)"
 echo "$RUN_DIR" >"$RUN_RECORD.$$"
 mv -f "$RUN_RECORD.$$" "$RUN_RECORD"
-if [[ -n "$AUTO" ]]; then
+if [[ "$MODE" == auto ]]; then
   AUTO_RECORD="$("$SCRIPTS/port.sh" --auto-record-file)"
   printf '%s\n%s\n' "$PORT" "$RUN_DIR" >"$AUTO_RECORD.$$"
   mv -f "$AUTO_RECORD.$$" "$AUTO_RECORD"
@@ -187,7 +198,7 @@ pg_dir_for_postgres_user() {
     || die "the postgres user cannot reach $STATE/pg; set AGNES_VERIFY_RUN_DIR under a directory it can traverse, such as /tmp"
 }
 pg_init() {
-  [[ ! -L "$STATE/pg" ]] || die "$STATE/pg is a link; run cleanup.sh"
+  [[ ! -L "$STATE/pg" ]] || die "$STATE/pg is a link; run AGNES_VERIFY_PORT=$PORT AGNES_VERIFY_RUN_DIR=$(printf %q "$RUN_DIR") $SCRIPTS/cleanup.sh"
   pg_dir_for_postgres_user
   [[ ! -d "$STATE/pg" ]] || ${PG[@]+"${PG[@]}"} find "$STATE/pg" -mindepth 1 -delete
   LC_ALL=C ${PG[@]+"${PG[@]}"} initdb -D "$STATE/pg" -U agnes --auth=trust --locale=C -E UTF8 >"$STATE/initdb.log" 2>&1 \
@@ -351,6 +362,7 @@ else
 fi
 : >"$RUN_DIR/ready"
 echo "launch: READY http://127.0.0.1:$PORT (started in ${SECONDS} s)"
+echo "launch: this instance is AGNES_VERIFY_PORT=$PORT AGNES_VERIFY_RUN_DIR=$(printf %q "$RUN_DIR"); give helpers both to name it"
 set +e
 wait "$APP_PID"
 CODE=$?

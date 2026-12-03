@@ -9,6 +9,13 @@ LIMIT="$(( ${AGNES_VERIFY_START_TIMEOUT:-180} + 420 ))"
 fail() { echo "start: FAILED $*" >&2; exit 1; }
 
 run_dir() { "$SCRIPTS/port.sh" --run-dir 2>/dev/null; }
+port_of() { "$SCRIPTS/port.sh" 2>/dev/null; }
+named() {
+  local port dir
+  port="$(port_of)" && dir="$(run_dir)" || return 1
+  AGNES_VERIFY_PORT="$port" AGNES_VERIFY_RUN_DIR="$dir" "$@"
+}
+instance() { echo "AGNES_VERIFY_PORT=$(port_of) AGNES_VERIFY_RUN_DIR=$(printf %q "$(run_dir)")"; }
 ours() {
   local dir
   dir="$(run_dir)" || return 1
@@ -29,7 +36,7 @@ launch_in_progress() {
 ready() {
   local dir
   dir="$(run_dir)" || return 1
-  ours && [[ -f "$dir/ready" ]] && "$SCRIPTS/doctor.sh" >/dev/null 2>&1
+  ours && [[ -f "$dir/ready" ]] && named "$SCRIPTS/doctor.sh" >/dev/null 2>&1
 }
 seed_wanted() {
   case "${AGNES_VERIFY_SEED:-}" in
@@ -43,14 +50,14 @@ seed_if_missing() {
   dir="$(run_dir)"
   if seed_wanted && [[ ! -f "$dir/seeded" ]]; then
     echo "start: this instance has no demo world yet; seeding it"
-    "$SCRIPTS/seed-demo.sh" >"$dir/seed.log" 2>&1 </dev/null || fail "demo world seed failed; read $dir/seed.log"
+    named "$SCRIPTS/seed-demo.sh" >"$dir/seed.log" 2>&1 </dev/null || fail "demo world seed failed; read $dir/seed.log"
     : >"$dir/seeded"
   fi
 }
 
 if ready; then
   seed_if_missing
-  echo "start: already running on http://127.0.0.1:$("$SCRIPTS/port.sh")"
+  echo "start: already running on http://127.0.0.1:$(port_of); this instance is $(instance); stop it with $(instance) $SCRIPTS/cleanup.sh"
   exit 0
 fi
 
@@ -76,7 +83,7 @@ done
 grep -E '^launch: ' "$LOG" 2>/dev/null || true
 if launched_by "$PID" && ready; then
   seed_if_missing
-  echo "start: running on http://127.0.0.1:$("$SCRIPTS/port.sh"); it keeps running after this command returns; log $LOG; stop it with $SCRIPTS/cleanup.sh"
+  echo "start: running on http://127.0.0.1:$(port_of); it keeps running after this command returns; log $LOG; this instance is $(instance); stop it with $(instance) $SCRIPTS/cleanup.sh"
   exit 0
 fi
 if kill -0 "$PID" 2>/dev/null; then

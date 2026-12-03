@@ -79,7 +79,15 @@ What the launcher does, in order:
    environment says `auto`, then the last launch) and prints every capture
    command with the exact `AGNES_VERIFY_PORT` and `AGNES_VERIFY_RUN_DIR` of
    the instance it checks, so a shell with another environment cannot send
-   the evidence elsewhere. A uvicorn left on
+   the evidence elsewhere. A helper that calls another (`cli.sh`, `look.sh`,
+   `persona.sh`, `seed-demo.sh`, `reset-demo.sh`, `start.sh`) passes it the
+   port and run dir it resolved, never lets it resolve again, and every
+   command a helper prints names the instance the same way. `launch.sh` and
+   `start.sh` print it as `AGNES_VERIFY_PORT=… AGNES_VERIFY_RUN_DIR=…` when it
+   is ready. A relaunch of a named instance keeps the mode it had with
+   `AGNES_VERIFY_LAUNCH_MODE=auto|pinned|free` (accepted only next to
+   `AGNES_VERIFY_PORT=<port>`), so an `auto` instance stays the one `auto`
+   finds. A uvicorn left on
    the port by an earlier launch of the same checkout is stopped and replaced.
    Another launch holding the run dir (`launch.lock`) is refused; never run
    cleanup for a run that is not yours.
@@ -268,8 +276,9 @@ and where the seed puts it: [`demo/routes.md`](demo/routes.md).
   `--remove-many artifacts|agents` takes them off every page; bookkeeping rows
   (soft-deleted agents, reserved share codes) stay until a reset.
 - **Reset.** `scripts/reset-demo.sh`, run in the background like `launch.sh`:
-  it stops this checkout's launch, runs `cleanup.sh`, clears the scenario and
-  launches again with the seed, so the instance equals a fresh seed (the
+  it stops the launch of the instance it resolves, runs `cleanup.sh` on that
+  instance, clears the scenario and launches it again on the same port, in
+  the same run dir and in the same launch mode, with the seed, so the instance equals a fresh seed (the
   fingerprints of a fresh launch and of a reset match) and nothing outside
   this run dir is touched. Pass `AGNES_VERIFY_AUTH=real` to reset into
   real-auth mode.

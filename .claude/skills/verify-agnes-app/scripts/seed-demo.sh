@@ -6,6 +6,7 @@ ROOT="$(cd "$SCRIPTS/../../../.." && pwd -P)"
 PORT="$("$SCRIPTS/port.sh")"
 TMP_ROOT="${TMPDIR:-/tmp}"
 RUN_DIR="$("$SCRIPTS/port.sh" --run-dir)"
+export AGNES_VERIFY_PORT="$PORT" AGNES_VERIFY_RUN_DIR="$RUN_DIR"
 STATE="$RUN_DIR/state"
 
 case "${1:-}" in

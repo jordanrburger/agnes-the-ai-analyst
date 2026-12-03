@@ -557,8 +557,8 @@ def entry_todos(root: Path, mode: str) -> list[Todo]:
         todos.append(
             Todo(
                 "instance",
-                f"start local Agnes: `{SCRIPTS}/start.sh` (it returns on `launch: READY` and leaves it running; "
-                f"then `{SCRIPTS}/doctor.sh`){sandbox_problem(sandbox)}",
+                f"start local Agnes: `{SCRIPTS}/start.sh` (it returns once the instance passed `doctor.sh`, leaves it "
+                f"running and prints it as `AGNES_VERIFY_PORT=… AGNES_VERIFY_RUN_DIR=…`){sandbox_problem(sandbox)}",
             )
         )
     if newest_capture(sandbox, BEFORE_LABEL) is None:

@@ -4,6 +4,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../../../.." && pwd -P)"
 PORT="$("$(dirname "$0")/port.sh")"
 RUN_DIR="$("$(dirname "$0")/port.sh" --run-dir)"
+export AGNES_VERIFY_PORT="$PORT" AGNES_VERIFY_RUN_DIR="$RUN_DIR"
 BASE="http://127.0.0.1:$PORT"
 CLI_HOME="$RUN_DIR/state/cli-home"
 TOKEN_FILE="$RUN_DIR/state/cli.token"
