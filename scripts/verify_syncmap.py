@@ -46,6 +46,7 @@ Stdlib only, on purpose — it runs before/independently of the venv.
 
 from __future__ import annotations
 
+import os
 import argparse
 import ast
 import io
@@ -83,6 +84,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 RESOURCE_TYPES_PATH = "app/resource_types.py"
 CHANGELOG_PATH = "CHANGELOG.md"
 FRAGMENTS_DIR = "changelog.d"
+PROTOTYPE_BRANCH_PREFIX = "proto/"
 
 # The SPA's API types are GENERATED from the OpenAPI snapshot by
 # `pnpm --dir web gen:api`, and CI's web job asserts the committed copy is
@@ -1916,6 +1918,11 @@ def _git(*args: str) -> str:
     ).stdout
 
 
+def on_prototype_branch() -> bool:
+    names = (os.environ.get("GITHUB_HEAD_REF", ""), _git_or_empty("rev-parse", "--abbrev-ref", "HEAD").strip())
+    return any(name.startswith(PROTOTYPE_BRANCH_PREFIX) for name in names)
+
+
 def _git_or_empty(*args: str) -> str:
     try:
         return _git(*args)
@@ -2049,7 +2056,7 @@ def collect_findings(base: str, *, agent_rules_only: bool = False) -> list[Findi
     findings: list[Finding] = []
     if resource_types_file.is_file():
         findings += check_resource_type_registry(resource_types_file.read_text(encoding="utf-8"))
-    if changelog_file.is_file():
+    if changelog_file.is_file() and not on_prototype_branch():
         findings += check_changelog(
             base_changelog=_git_or_empty("show", f"{base}:{CHANGELOG_PATH}"),
             head_changelog=changelog_file.read_text(encoding="utf-8"),

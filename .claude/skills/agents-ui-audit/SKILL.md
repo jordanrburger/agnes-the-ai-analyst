@@ -17,7 +17,7 @@ came out of an 18-round audit (TEAG-3063). This skill is how to hold that bar:
 
 1. **Launch** a throwaway instance with
    [`verify-agnes-app`](../verify-agnes-app/SKILL.md) in dev auth mode.
-   - Add `AGNES_VERIFY_WEB_WATCH=1` so your fixes reach the page on reload.
+   - The launcher rebuilds on edit by default, so your fixes reach the page on reload.
    - The watcher does not pick up edits to `web/src/build-plugins/*`. Restart
      it after you change one.
 2. **Match the switches** to the instance whose behaviour you are fixing,

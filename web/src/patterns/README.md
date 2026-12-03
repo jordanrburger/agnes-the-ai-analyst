@@ -17,7 +17,8 @@ every pattern has a story in the published Storybook
 2. Pick exactly one page type from the first table. The route file is data
    hooks plus that one archetype (`archetype-guard.test.ts`).
 3. Fill its slots with the patterns below. Look for the need in the tables
-   before writing any markup of your own.
+   before writing any markup of your own; a common composition already has a
+   recipe (_Recipes_ below), so start from it instead of laying one out.
 4. Nothing fits? Compose it in the feature from these patterns, or extend the
    pattern nearest to the job. A new pattern comes last, only with the
    person's approval (`.claude/rules/frontend-patterns.md` → _When nothing
@@ -26,6 +27,22 @@ every pattern has a story in the published Storybook
 5. Page-specific parts (columns, API calls, small composites) live in
    `web/src/features/<page>/` and are built from these patterns and
    `@keboola/design` components, not from native elements or page CSS.
+
+## Recipes
+
+Whole compositions built only from the patterns below (and, for chat, the Ask
+thread parts in `features/ask-dock`), each a story with scripted `play` steps
+under `Recipes/` in Storybook (`web/src/patterns/recipes/`). Copy the recipe's
+wiring into the feature; never hand-build the layout. The defects these
+recipes exist to prevent: a fixed height from `100vh` minus a magic number, a
+negative margin to reach an edge, and a floating field with no space kept
+under the content it covers.
+
+| You need                                                                                                                                    | Recipe                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| ------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A chat about the record on screen, in a side panel beside it: the thread scrolls, the composer stays at the bottom, the record stays usable | `Recipes/Chat in a side panel`: a `ViewerPage` panel whose `body` is `AskThreadView` then `ThreadEnd` (from `features/agnes-panel`, it follows a new reply) and whose `footer` is `AskComposer` (both Ask parts from `features/ask-dock`, driven by `useAskThread`), opened from the bar's `AskAgnesButton` (D73, D74); the panel docks beside the canvas and never covers it (D78). A chat docked beside a list or any other page is not allowed yet: only the workflow designer has one (D37, D93), and a second is a pattern proposal (D47) |
+| A list people search and narrow, with its empty and nothing-matches states and its state in the address                                     | `Recipes/List with a filter`: `IndexPage` `search` and `facets`, state through `useListState` and `listSearch` (`?q=`, `?f=`); the empty state offers the primary action and nothing matches offers Clear (D63); a single-list `IndexPage` still shows its toolbar over the empty state, a known gap (D24), so its `Empty` story shows today's behaviour, not the target                                                                                                                                                                       |
+| One record split into tabs                                                                                                                  | `Recipes/Detail page with tabs`: `DetailPage` with `UrlTabs` in `notes` (`?tab=`) and each section `hidden` outside its tab (D26); tabs between sibling pages stay `SectionTabs`, a form in tabs is `FormPage` `tabs`                                                                                                                                                                                                                                                                                                                          |
 
 ## Page types
 

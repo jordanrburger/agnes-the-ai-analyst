@@ -1,0 +1,24 @@
+{
+ "name": "agent-run-error",
+ "description": "Agent run: opening one run and its transcript fails with a server error",
+ "rules": [
+  {
+   "method": "GET",
+   "path": "/api/v1/agents/[^/]+/runs/[^/]+",
+   "match": "regex",
+   "status": 500,
+   "json": {
+    "detail": "Simulated failure"
+   }
+  },
+  {
+   "method": "GET",
+   "path": "/api/v1/agents/[^/]+/runs/[^/]+/transcript",
+   "match": "regex",
+   "status": 500,
+   "json": {
+    "detail": "Simulated failure"
+   }
+  }
+ ]
+}
