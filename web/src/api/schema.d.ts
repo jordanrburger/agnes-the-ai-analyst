@@ -33736,6 +33736,7 @@ export interface components {
         };
         ArtifactsPageData: {
             apps: boolean;
+            brain_available: boolean;
             confluence_import_enabled: boolean;
             default_visibility: "instance" | "public";
             edit_prompt: string;
