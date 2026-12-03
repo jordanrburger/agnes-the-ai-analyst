@@ -495,7 +495,7 @@ export function diagramModel(definition: Definition, options: DiagramOptions = {
           kindLabel: 'Person step',
           lane: 'people',
           title,
-          detail: `Waits for ${clip(answeredBy(definition, body), 48)}`,
+          detail: `${body.answer === 'none' ? 'Tells' : 'Waits for'} ${clip(answeredBy(definition, body), 48)}`,
           parent,
           openable: true,
         },
