@@ -157,9 +157,11 @@ and takes the flow.
 - Before the edits, name the files once, with one reason:
   `python3 scripts/dev/ui_flow.py skip <path>... "<why it is not visual>"`,
   or `skip --from <file with one path per line> "<why>"` for a long list.
-- After the last edit: `python3 scripts/dev/ui_flow.py skip --again`. A skip
+- After the last edit: `python3 scripts/dev/ui_flow.py skip --again <path>...`
+  with the files whose change stayed non-visual; it keeps their reason. A skip
   holds only for the content it was confirmed on, so an edit after it puts the
-  file back in the flow (`skip-stale`) until you confirm it again.
+  file back in the flow (`skip-stale`) until you confirm it again, and a file
+  whose edit turned visual is not named and takes the flow.
 - Prove the claim on a sample: open one changed screen per kind of change in
   the running app and compare it with `main` (a text diff of the page is
   enough). When the sample differs, the change is visual: drop the skip and

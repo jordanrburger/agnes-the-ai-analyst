@@ -325,7 +325,7 @@ def test_an_explicit_skip_holds_only_for_the_content_it_was_confirmed_on(sandbox
     sandbox.change_ui()
     assert flow.pre_edit_todo(sandbox.root, [UI_FILE]) is None
     assert flow.flow_paths(sandbox.root, [UI_FILE]) == [UI_FILE] and "states-missing" in sandbox.codes()
-    assert [skip.path for skip in flow.skip_requests(sandbox.root, ["--again"])] == [UI_FILE]
+    assert [skip.path for skip in flow.skip_requests(sandbox.root, ["--again", UI_FILE])] == [UI_FILE]
     sandbox.prototype()
     assert flow.pre_edit_todo(sandbox.root, [UI_FILE]) is not None
 
@@ -337,7 +337,15 @@ def test_one_skip_names_many_ui_files_and_refuses_what_is_not_one(sandbox: Sandb
     for args in ([UI_FILE, other, "brand name only"], ["--from", str(listing), "brand name only"]):
         assert [skip.path for skip in flow.skip_requests(sandbox.root, args)] == [UI_FILE, other]
     sandbox.change_ui()
-    for refused in ([UI_FILE], [UI_FILE, "README.md", "why"], ["why", UI_FILE], ["--again"]):
+    planned = "web/src/pages/Planned.tsx"
+    for refused in (
+        [UI_FILE],
+        [UI_FILE, "README.md", "why"],
+        ["why", UI_FILE],
+        [UI_FILE, planned],
+        ["--again"],
+        ["--again", other],
+    ):
         with pytest.raises(flow.GateError):
             flow.skip_requests(sandbox.root, refused)
 

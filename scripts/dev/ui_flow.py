@@ -967,7 +967,8 @@ def stop_reason(root: Path, last_hold: bool = False) -> str | None:
     )
     stale = [
         f"\n{path} changed after it was left out as non-visual, so it is back in the flow; when the change is "
-        f"still not visual, confirm that with `python3 {SCRIPT} skip --again` instead of the steps above."
+        f"still not visual, confirm that with `python3 {SCRIPT} skip --again {path}` (it takes several paths) "
+        "instead of the steps above."
         for path in stale_skips(root, changed_paths(root))
     ]
     return (
@@ -1057,17 +1058,22 @@ def skip_paths(args: list[str]) -> list[str]:
 
 
 def skip_requests(root: Path, args: list[str]) -> list[Skip]:
-    if args == ["--again"]:
+    if args[0] == "--again":
         known = skipped(root)
         stale = stale_skips(root, changed_paths(root))
-        if not stale:
-            raise GateError("no skipped file changed since its skip was confirmed")
-        return [Skip(path, content_digest(root, path), known[path].reason) for path in stale]
+        named = list(dict.fromkeys(args[1:]))
+        fresh = [path for path in named if path not in stale]
+        if not named or fresh:
+            raise GateError(
+                "skip --again takes the skipped files that changed and are still not visual; "
+                f"changed since their skip: {', '.join(stale) or 'none'}"
+            )
+        return [Skip(path, content_digest(root, path), known[path].reason) for path in named]
     reason = args[-1].strip()
     if len(args) < 2 or not reason or args[:-1] == ["--from"]:
         raise GateError('skip takes the paths, then the reason: skip <path>... "<why it is not visual>"')
-    if (root / reason).is_file():
-        raise GateError(f"the last argument is the reason the change is not visual, and {reason} is a file")
+    if is_ui_path(reason) or (root / reason).is_file():
+        raise GateError(f"the last argument is the reason the change is not visual, and {reason} is a path")
     paths = skip_paths(args[:-1])
     outside = [path for path in paths if not is_ui_path(path)]
     if not paths or outside:
@@ -1105,7 +1111,7 @@ def main(argv: list[str]) -> int:
                 "usage: ui_flow.py status|stamp|review-path|states\n"
                 '       ui_flow.py skip <path>... "<why it is not visual>"\n'
                 '       ui_flow.py skip --from <file of paths> "<why it is not visual>"\n'
-                "       ui_flow.py skip --again\n"
+                "       ui_flow.py skip --again <path>...\n"
                 '       ui_flow.py tooling "<the person\'s words>"\n'
             )
             return 2
