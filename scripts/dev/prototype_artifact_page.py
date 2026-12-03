@@ -49,7 +49,7 @@ LABELS: dict[str, dict[str, str]] = {
         "branch": "Branch",
         "expand": "Expand",
         "collapse": "Back to the document (Esc)",
-        "back": "Back to the document",
+        "back": "Back",
         "language": "Language",
         "recorded_only": "Only these screens were recorded: {screens}. Anything else shows Not recorded.",
         "recorded_all": "The whole app was recorded ({count} screens); parts it does not hold show Not recorded.",
@@ -75,7 +75,7 @@ LABELS: dict[str, dict[str, str]] = {
         "branch": "Větev",
         "expand": "Zvětšit",
         "collapse": "Zpět do dokumentu (Esc)",
-        "back": "Zpět do dokumentu",
+        "back": "Zpět",
         "language": "Jazyk",
         "recorded_only": "Nahrané jsou jen tyto obrazovky: {screens}. Cokoli jiného ukáže Nenahráno.",
         "recorded_all": "Nahraná je celá aplikace ({count} obrazovek); co nahrávka nemá, ukáže Nenahráno.",
@@ -400,7 +400,8 @@ html:has(body.agnes-prototype-page),body.agnes-prototype-page{margin:0;backgroun
 #agnes-prototype-window{display:block;margin:16px auto 48px;padding:0 16px;color:var(--pa-text)}
 #agnes-prototype-window>.pa-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;max-width:var(--pa-window-width,none);margin:0 auto 8px;font:14px/1.4 var(--pa-font);color:var(--pa-text)}
 #agnes-prototype-window>.pa-bar .pa-bar-title{font-weight:600}
-#agnes-prototype-window>.pa-bar .pa-bar-marks{flex:1 1 240px;min-width:0;display:flex}
+#agnes-prototype-window>.pa-bar .pa-bar-marks{flex:1 1 0;min-width:0;display:flex;position:relative}
+#agnes-prototype-window>.pa-bar agnes-prototype-marks{display:flex;position:relative;min-width:0;max-width:100%}
 #agnes-prototype-window>.pa-bar .pa-bar-actions{display:flex;gap:8px;flex-wrap:wrap}
 #agnes-prototype-window>.pa-bar .pa-primary{background:var(--pa-accent);color:var(--pa-on-accent);font-weight:600}
 #agnes-prototype-window>.pa-bar button.pa-primary:hover,#agnes-prototype-window>.pa-bar button.pa-primary:focus-visible{background:var(--pa-accent);color:var(--pa-on-accent);filter:brightness(1.1)}

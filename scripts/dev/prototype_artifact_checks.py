@@ -30,6 +30,36 @@ LATEST_MARK = (
     "() => document.querySelector('agnes-prototype-marks')?.shadowRoot?.querySelector('.latest')?.textContent || ''"
 )
 EDIT_MODE = "() => !!document.querySelector('#agnes-prototype-stage [data-agnes-edit]')"
+LAYOUT = """() => {
+  const stage = document.getElementById('agnes-prototype-stage')
+  let tagged = [...stage.querySelectorAll('[data-prototype-layout]')]
+  if (!tagged.length) {
+    tagged = [...stage.querySelectorAll('#agnes-spa *')].filter((el) => {
+      const box = el.getBoundingClientRect()
+      return box.width > 40 && box.height > 16 && box.top < stage.clientHeight
+    }).slice(0, 400)
+    tagged.forEach((el, index) => el.setAttribute('data-prototype-layout', String(index)))
+  }
+  return Object.fromEntries(tagged.map((el) => {
+    const box = el.getBoundingClientRect()
+    return [el.dataset.prototypeLayout, [box.left, box.top, box.width, box.height].map(Math.round)]
+  }))
+}"""
+CHROME = """() => {
+  const real = window.agnesPrototypeRealRect || ((el) => el.getBoundingClientRect())
+  const view = real(document.querySelector('#agnes-prototype-window .pa-viewport'))
+  const bar = real(document.querySelector('#agnes-prototype-window .pa-bar'))
+  const marks = document.querySelector('agnes-prototype-marks')
+  const toggle = marks?.shadowRoot?.querySelector('.toggle')
+  const expand = document.querySelector('[data-prototype-expand] [data-expand-word]')
+  return { bar_clear_of_app: bar.bottom <= view.top + 0.5,
+           marks_in_bar: !!marks && !!marks.closest('.pa-bar'),
+           chrome_in_app: !!document.querySelector('#agnes-prototype-stage agnes-prototype-marks'),
+           toggle: toggle?.textContent || '', expand: expand?.textContent || '' }
+}"""
+LAYOUT_SLACK_PX = 2
+CZECH_CHROME = ("Co je simulované", "Zvětšit")
+NOT_SENT = ("Not sent: simulated in this prototype", "Neodesláno: v prototypu simulované")
 
 
 READY = """() => {
@@ -47,13 +77,35 @@ def document_checks(page: Any, frame: Any, out: Path, label: str) -> dict[str, A
         page.wait_for_timeout(300)
         result[f"sections_{language}"] = frame.evaluate(DOCUMENT)["sections"]
         page.screenshot(path=str(out / f"{label}-document-{language}.png"))
+    czech = "cs" in languages
+    if czech:
+        frame.locator("[data-prototype-lang=cs]").click()
+        page.wait_for_timeout(300)
+        chrome_cs = frame.evaluate(CHROME)
+        result["chrome_czech"] = (
+            chrome_cs["toggle"].startswith(CZECH_CHROME[0]) and chrome_cs["expand"] == CZECH_CHROME[1]
+        )
+        frame.locator(f"[data-prototype-lang={languages[0]}]").click()
+        page.wait_for_timeout(300)
     frame.locator("#agnes-prototype-window").scroll_into_view_if_needed()
     page.wait_for_timeout(500)
     result["window"] = frame.evaluate(VIEWPORT)
+    result["chrome_window"] = frame.evaluate(CHROME)
+    window_layout = frame.evaluate(LAYOUT)
     page.screenshot(path=str(out / f"{label}-window.png"))
     frame.locator("[data-prototype-expand]").click()
-    page.wait_for_timeout(600)
+    page.wait_for_timeout(900)
     expanded = frame.evaluate(VIEWPORT)
+    result["chrome_expanded"] = frame.evaluate(CHROME)
+    expanded_layout = frame.evaluate(LAYOUT)
+    moved = [
+        key
+        for key, box in window_layout.items()
+        if key not in expanded_layout
+        or any(abs(a - b) > LAYOUT_SLACK_PX for a, b in zip(box, expanded_layout[key], strict=True))
+    ]
+    result["layout"] = {"compared": len(window_layout), "moved": len(moved), "examples": moved[:3]}
+    result["window_matches_expanded"] = bool(window_layout) and not moved
     result["expand_button"] = frame.evaluate(EXPANDED) and expanded["width"] == expanded["inner"][0]
     page.screenshot(path=str(out / f"{label}-expanded.png"))
     page.keyboard.press("Escape")
@@ -63,9 +115,14 @@ def document_checks(page: Any, frame: Any, out: Path, label: str) -> dict[str, A
     page.keyboard.press("Enter")
     page.wait_for_timeout(500)
     result["enter_expands"] = frame.evaluate(EXPANDED)
-    frame.locator("agnes-prototype-marks .back").click()
+    frame.locator("[data-prototype-expand]").click()
     page.wait_for_timeout(500)
     result["back_button_returns"] = not frame.evaluate(EXPANDED)
+    chrome_clear = all(
+        state["bar_clear_of_app"] and state["marks_in_bar"] and not state["chrome_in_app"]
+        for state in (result["chrome_window"], result["chrome_expanded"])
+    )
+    result["chrome_clear"] = chrome_clear
     result["passed"] = all(
         (
             result["document"]["title"],
@@ -76,6 +133,9 @@ def document_checks(page: Any, frame: Any, out: Path, label: str) -> dict[str, A
             result["escape_returns"],
             result["enter_expands"],
             result["back_button_returns"],
+            result["window_matches_expanded"],
+            chrome_clear,
+            result.get("chrome_czech", True),
         )
     )
     return result
@@ -125,7 +185,7 @@ NOTE_LOOK = """() => {
 }"""
 FILL = """() => {
   const stage = document.getElementById('agnes-prototype-stage')
-  const frame = stage.getBoundingClientRect()
+  const frame = { top: 0, bottom: stage.clientHeight }
   const shown = (el) => el.getClientRects().length > 0
   const views = [...stage.querySelectorAll('.split-view')].filter(shown)
   const rows = [...stage.querySelectorAll('.resolve-row, [role=option]')].filter((row) => {
@@ -136,7 +196,7 @@ FILL = """() => {
 }"""
 MISSING_SHOWN = "() => { const h = document.querySelector('agnes-prototype-missing'); return !!h && !h.hidden }"
 FOCUS_INSIDE = """() => document.hasFocus() && !!document.activeElement &&
-  document.getElementById('agnes-prototype-stage').contains(document.activeElement)"""
+  document.getElementById('agnes-prototype-window').contains(document.activeElement)"""
 NOT_RECORDED_CANDIDATES = ("/people", "/artifacts", "/library", "/home", "/chats", "/dashboard")
 FILL_SLACK_PX = 16
 
@@ -234,14 +294,16 @@ def send_check(page: Any, frame: Any, out: Path, label: str, go: Any, paths: lis
         page.screenshot(path=str(out / f"{label}-send.png"))
         toasts = frame.evaluate(TOASTS)
         stuck = "Sending" in text[-600:]
-        failed = "Failed to send" in text or "not sent" in text
+        app_failure = "Failed to send" in text
+        failed = any(words in text for words in NOT_SENT)
         return {
             "path": path,
             "stuck_sending": stuck,
             "marked_not_sent": failed,
+            "app_failure_wording": app_failure,
             "mark": frame.evaluate(LATEST_MARK),
             "success_toast": any(toast["type"] == "success" for toast in toasts),
-            "passed": failed and not stuck,
+            "passed": failed and not stuck and not app_failure,
         }
     return {"path": None, "passed": None, "why": "no recorded screen with a message box"}
 

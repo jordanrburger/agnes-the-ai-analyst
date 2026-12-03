@@ -30,13 +30,14 @@ const OPEN_LAYERS =
   'dialog, [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper]'
 
 const ENGLISH: StageLabels = {
-  back: 'Back to the document',
+  back: 'Back',
   expand: 'Expand',
   collapse: 'Back to the document (Esc)',
 }
 
 const BAR = '.pa-bar'
 const BAR_ROOM = 56
+const NARROW_SCREEN = 640
 
 const readConfig = (): DocumentConfig => {
   const text = document.getElementById(CONFIG_ID)?.textContent
@@ -165,7 +166,12 @@ export const createStage = (): Stage => {
     for (const button of document.querySelectorAll<HTMLElement>('[data-prototype-expand]')) {
       button.setAttribute('aria-expanded', String(expanded))
       for (const word of button.querySelectorAll<HTMLElement>('[data-expand-word]'))
-        word.textContent = expanded ? labels().collapse : labels().expand
+        word.textContent = expanded
+          ? window.innerWidth < NARROW_SCREEN
+            ? labels().back
+            : labels().collapse
+          : labels().expand
+      button.title = expanded ? labels().collapse : ''
     }
     listeners.forEach((listener) => listener())
   }
@@ -216,7 +222,10 @@ export const createStage = (): Stage => {
     }
   }
 
-  window.addEventListener('resize', fit)
+  window.addEventListener('resize', () => {
+    fit()
+    announce()
+  })
   window.addEventListener('keydown', (event) => {
     const frame = document.getElementById(WINDOW_ID)
     if (event.key === 'Tab' && expanded && frame) keepFocusInWindow(event, frame)
