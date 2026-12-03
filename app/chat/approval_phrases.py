@@ -443,6 +443,7 @@ PHRASES: dict[str, str] = {
     "semantic_source_sync": "Sync a semantic model source now",
     "semantic_source_update": "Change the settings of a semantic model source",
     "server_info": "Check the server status",
+    "session_rating_report": "Report that a session rating looks wrong",
     "session_ratings": "List how sensitive your sessions were rated",
     "shared_issues_list": "List the issue reports you take part in",
     "shared_knowledge_read": "Read the note {path} shared by {owner|someone}",

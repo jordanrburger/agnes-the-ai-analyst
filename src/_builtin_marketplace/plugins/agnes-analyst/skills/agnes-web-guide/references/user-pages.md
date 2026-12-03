@@ -294,7 +294,7 @@ user sees there, and when to send them.
 - `/me/activity` — the Activity center (user menu → *Your activity*; a rail row when
   `named_browse_destinations` is on and Home is off): a "Your activity" strip — active days,
   sessions, tools per session, data read, 5/10/20-day milestones, their own
-  prompt counts — over 7/30/90 days (`?days=`), then the Sessions, Token
+  prompt counts — over 7/30/90 days (`?days=`), then the Sessions, Ratings, Token
   usage, Data access and Sync activity tabs. When the admin has turned on
   `activity_leaderboard`, a "friendly competition" section ranks people by
   tokens used (then prompts, then active days) with per-team
