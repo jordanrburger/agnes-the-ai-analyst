@@ -143,7 +143,7 @@ FILL_SLACK_PX = 16
 
 def fill_check(frame: Any) -> dict[str, Any]:
     found: dict[str, Any] = frame.evaluate(FILL)
-    found["passed"] = all(gap <= FILL_SLACK_PX for gap in found["gaps"])
+    found["passed"] = all(gap <= FILL_SLACK_PX for gap in found["gaps"]) if found["gaps"] else None
     return found
 
 
@@ -214,12 +214,21 @@ def send_check(page: Any, frame: Any, out: Path, label: str, go: Any, paths: lis
     for path in paths:
         go(path)
         page.wait_for_timeout(3000)
-        box = frame.locator("#agnes-spa textarea[data-prototype-composer]").first
+        box = frame.locator("#agnes-spa textarea[data-prototype-composer]:visible").first
+        if not box.count():
+            row = frame.locator("#agnes-spa [role=option]:visible, #agnes-spa .list-row__main:visible").first
+            if row.count():
+                row.click()
+                page.wait_for_timeout(3000)
+            box = frame.locator("#agnes-spa textarea[data-prototype-composer]:visible").first
+        if frame.evaluate(MISSING_SHOWN):
+            page.screenshot(path=str(out / f"{label}-send-not-recorded.png"))
+            return {"path": path, "passed": None, "why": "the conversation opened here is not recorded"}
         if not box.count() or box.evaluate("(b) => b.disabled || b.readOnly"):
             continue
-        box.click()
-        box.type("Prototype send check")
-        box.press("Enter")
+        box.focus()
+        page.keyboard.type("Prototype send check")
+        page.keyboard.press("Enter")
         page.wait_for_timeout(3500)
         text = frame.evaluate("() => document.getElementById('agnes-spa').innerText")
         page.screenshot(path=str(out / f"{label}-send.png"))

@@ -80,8 +80,8 @@ It runs from the prototype's checkout with its local demo instance up
    navigation shell needs to draw them. Those screens are the ones `--path`
    names, the UI flow's state inventory (`states.md`, or `--states <file>`)
    and the handoff's routes (`Open:` and the paths in `Try:` or *Routes and
-   steps*). A click anywhere else in the prototype shows a **Not recorded**
-   panel with the recorded screens. `--whole-app` records the main screens of
+   steps*). A click that leads to a screen the recording cannot answer shows a
+   **Not recorded** panel with the recorded screens. `--whole-app` records the main screens of
    the whole demo world and every in-app link one click from them instead
    (`--depth`, `--limit` change that crawl). When nothing names a screen, the
    run says so and records the whole app rather than publish an empty
@@ -148,7 +148,7 @@ write ("Marked done", a toast with Undo) is replaced by a Simulated mark, and
 the app's own Undo then puts the change back, so the screen does not act out a
 save that did not happen. A chat or agent message is marked Simulated and then
 shown as not sent; the message box says in itself that nothing is sent. A
-click that leads to a screen the recording does not hold shows a **Not
+click that leads to a screen the recording cannot answer shows a **Not
 recorded** panel over the page, with Back and the recorded screens. While the
 prototype is expanded, Tab stays inside it, so Escape always returns.
 Live connections never connect, frames show nothing, images not recorded fall

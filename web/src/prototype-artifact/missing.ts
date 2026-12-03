@@ -37,6 +37,7 @@ export const createMissing = (recording: Recording): Missing => {
   const recorded = new Set([
     ...recording.pages.map((page) => page.path),
     ...Object.keys(recording.redirects),
+    ...Object.values(recording.redirects),
     recording.start,
   ])
   let here = recording.start
