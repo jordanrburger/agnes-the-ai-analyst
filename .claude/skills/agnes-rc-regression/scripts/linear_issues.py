@@ -39,6 +39,8 @@ RC_SCRIPTS = HERE.parents[4] / "scripts" / "rc"
 SUITE_PREFIX = "tests/remote/"
 QA_LABEL = "QA"
 SUITE_CHARTER = "baseline"
+FAILING = ("failed", "xfailed")
+NOT_FAILING_CLASS = "known_now_passing"
 EVIDENCE_DIRS = {"evidence", "shots"}
 UPGRADE_DOMAIN = "domain:operation"
 find_secrets = _load("scan_secrets", RC_SCRIPTS / "scan_secrets.py").find_secrets
@@ -105,11 +107,13 @@ def suite_keys(run: Path) -> dict[str, str]:
             cases = summary.parse_junit(path)
         except summary.InputError as error:
             raise SystemExit(f"{path.relative_to(run)}: unreadable junit ({type(error).__name__})") from None
-        keys.update({case.node_id: summary.group_key(case.node_id)[0] for case in cases if case.outcome == "failed"})
+        keys.update({case.node_id: summary.group_key(case.node_id)[0] for case in cases if case.outcome in FAILING})
     for path in reports:
         if path.name != "result.json":
             continue
         for found in json.loads(path.read_text()).get("findings") or []:
+            if found.get("class") == NOT_FAILING_CLASS:
+                continue
             keys[found["key"]] = found["key"]
             keys.update(dict.fromkeys(found.get("node_ids") or [], found["key"]))
     return keys
@@ -718,7 +722,7 @@ def refuse_unmarked(team: str, run: Path, ledger_rows: list[dict]) -> None:
                 problems.append(
                     f"add the line '{reporter.FINGERPRINT_PREFIX}{fp}' to the description of {row['issue']}"
                 )
-            elif found != [row["issue"]]:
+            elif len(found) > 1 or (is_open and found != [row["issue"]]):
                 problems.append(f"{row['finding']} is filed as {row['issue']} but open as {sorted(found)}: keep one open")
     if problems:
         raise SystemExit("; ".join(problems) + "; then re-run --apply")
@@ -789,6 +793,11 @@ def apply(args, rows: list[dict]) -> None:
             "the line. Then re-run."
         )
     preflight(out, rows, load_ledger(ledger))
+    moved = [
+        r["issue"] for r in load_ledger(ledger) if r.get("attach_pending") and target_state(r["issue"])[0] != meta["team"]
+    ]
+    if moved:
+        raise SystemExit(f"{moved} wait for evidence but are not in team {meta['team']}; correct filed.jsonl")
     for pending in [r for r in load_ledger(ledger) if r.get("attach_pending")]:
         archive = out / f"{pending['finding']}-evidence.zip"
         if not archive.is_file():
