@@ -5,6 +5,7 @@ import { useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../../api/client'
 import { ApiError, unwrap } from '../../../api/errors'
 import type { components } from '../../../api/schema'
+import { useBrand } from '../../../brand'
 import { ConfirmAction } from '../../../patterns/ConfirmAction'
 import type { ConnectionTone } from '../../../patterns/ConnectionCard'
 import { TrackedConnectionCard, WriteControls, valueOf, type ConnectionModule } from './shared'
@@ -25,7 +26,8 @@ type GoogleStatus = components['schemas']['GoogleSourceStatus']
 type GoogleTest = components['schemas']['GoogleTestResult']
 type AdminGroupReport = components['schemas']['AdminGroupReport']
 
-const POSTGRES_ONLY = 'Needs the full server setup (a Postgres database). Ask whoever runs Agnes.'
+const postgresOnly = (brandName: string): string =>
+  `Needs the full server setup (a Postgres database). Ask whoever runs ${brandName}.`
 const NO_VAULT =
   "The server can't store secrets yet. Ask whoever runs it to set up the secrets vault."
 
@@ -55,6 +57,7 @@ function Actions({ children }: { children: ReactNode }) {
 }
 
 function CalmCard({ id, title, about }: { id: string; title: string; about: string }) {
+  const brand = useBrand()
   return (
     <TrackedConnectionCard
       id={id}
@@ -63,7 +66,7 @@ function CalmCard({ id, title, about }: { id: string; title: string; about: stri
       about={about}
       status={{ tone: 'off', text: 'Not available on this server' }}
       defaultOpen
-      note={<p>{POSTGRES_ONLY}</p>}
+      note={<p>{postgresOnly(brand.full)}</p>}
     />
   )
 }
@@ -130,6 +133,7 @@ function ssoBody(v: SsoValues, enabled: boolean) {
 }
 
 function SsoConnection({ api }: { api: ApiClient }) {
+  const brand = useBrand()
   const queryClient = useQueryClient()
   const query = useQuery({
     queryKey: SSO_KEY,
@@ -215,7 +219,7 @@ function SsoConnection({ api }: { api: ApiClient }) {
 
   const noteLines = [
     !vaultOk &&
-      "This server can't store the client secret yet, so company sign-on can't work. Ask whoever runs Agnes to set up the secrets vault (AGNES_VAULT_KEY).",
+      `This server can't store the client secret yet, so company sign-on can't work. Ask whoever runs ${brand.full} to set up the secrets vault (AGNES_VAULT_KEY).`,
     vaultOk &&
       cfg.configured &&
       !secretSet &&
@@ -225,7 +229,7 @@ function SsoConnection({ api }: { api: ApiClient }) {
       secretSet &&
       !cfg.enabled &&
       'Next: run the test, then switch sign-in on.',
-    'This is your company\'s own login, set up here for your organisation. The "Microsoft" option under "How people sign in" in Essentials is Agnes\'s built-in Microsoft sign-in: a single Entra directory that is configured on the server itself.',
+    `This is your company's own login, set up here for your organisation. The "Microsoft" option under "How people sign in" in Essentials is ${brand.full}'s built-in Microsoft sign-in: a single Entra directory that is configured on the server itself.`,
   ].filter(Boolean) as string[]
 
   const locator =
@@ -433,7 +437,10 @@ function SsoConnection({ api }: { api: ApiClient }) {
           try {
             const r = await unwrap(api.POST('/api/admin/sso/test-config'))
             return r.ok
-              ? { ok: true, text: `Agnes reached your identity provider (${r.issuer ?? 'ok'}).` }
+              ? {
+                  ok: true,
+                  text: `${brand.full} reached your identity provider (${r.issuer ?? 'ok'}).`,
+                }
               : { ok: false, text: plain(r.error ?? 'The test failed.') }
           } catch (err) {
             return { ok: false, text: plain(err) }
@@ -446,8 +453,8 @@ function SsoConnection({ api }: { api: ApiClient }) {
 
 const OKTA_ID = 'card-group-sources-section'
 const OKTA_TITLE = 'Okta group sync'
-const OKTA_ABOUT =
-  "Copy each person's groups from Okta into Agnes, so access follows the groups you already manage. Groups are refreshed every 15 minutes. Sign-in doesn't change."
+const oktaAbout = (brandName: string): string =>
+  `Copy each person's groups from Okta into ${brandName}, so access follows the groups you already manage. Groups are refreshed every 15 minutes. Sign-in doesn't change.`
 const OKTA_KEY = ['server-config', 'okta-group-source']
 
 function withAdminGroup(
@@ -576,6 +583,7 @@ function OktaConflicts({
 }
 
 function OktaConnection({ api }: { api: ApiClient }) {
+  const brand = useBrand()
   const queryClient = useQueryClient()
   const query = useQuery({
     queryKey: OKTA_KEY,
@@ -587,7 +595,7 @@ function OktaConnection({ api }: { api: ApiClient }) {
   const [busy, setBusy] = useState(false)
 
   if (query.isError && isPostgresOnly(query.error))
-    return <CalmCard id={OKTA_ID} title={OKTA_TITLE} about={OKTA_ABOUT} />
+    return <CalmCard id={OKTA_ID} title={OKTA_TITLE} about={oktaAbout(brand.full)} />
   const s: OktaStatus | undefined = query.data
   if (!s) {
     return query.isError ? (
@@ -734,7 +742,7 @@ function OktaConnection({ api }: { api: ApiClient }) {
       id={OKTA_ID}
       ready={ready}
       title={OKTA_TITLE}
-      about={OKTA_ABOUT}
+      about={oktaAbout(brand.full)}
       status={status}
       facts={facts}
       note={

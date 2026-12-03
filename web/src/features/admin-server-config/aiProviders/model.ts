@@ -1,4 +1,5 @@
 import { ApiError } from '../../../api/errors'
+import { currentBrand } from '../../../brand'
 import type { SettingsChange, SettingItem, SettingValue } from '../../../patterns/settingsParts'
 import type { OverviewResponse, SettingsResponse } from '../api'
 import { AI_SETTINGS_REDESIGN } from '../model'
@@ -338,10 +339,11 @@ export function chatSwitchText(
   rows: ProviderRow[] | null,
 ): string {
   const when = 'This applies from chat’s next message.'
+  const brand = currentBrand().full
   if (to === 'own')
     return chatMain?.own_key_stored
-      ? `Chat’s Claude calls will go to Anthropic with the chat key. Agnes’s own AI calls stay on the main provider. ${when}`
-      : `Chat’s Claude calls will go to Anthropic with the chat key, but no chat key is stored, so Agnes won’t save this until you add one on the Chat key card. ${when}`
+      ? `Chat’s Claude calls will go to Anthropic with the chat key. ${brand}’s own AI calls stay on the main provider. ${when}`
+      : `Chat’s Claude calls will go to Anthropic with the chat key, but no chat key is stored, so ${brand} won’t save this until you add one on the Chat key card. ${when}`
   const main = rows?.find((r) => r.role === 'main')
   const chat =
     rows?.find((r) => r.role === 'chat') ??
@@ -370,5 +372,5 @@ export function chatGatewayText(name: string, rows: ProviderRow[] | null): strin
   if (current?.kind === 'gateway')
     return `Chat’s Claude calls will go to ${name} in the Anthropic format, with ${name}’s own key. The gateway address and key you set for chat are no longer used. This applies from chat’s next message.`
   const left = current ? ` Chat stops using ${current.kind_label}.` : ''
-  return `Chat’s Claude calls will go to ${name} in the Anthropic format, with ${name}’s own key. Agnes’s own AI calls and the other providers stay as they are.${left} This applies from chat’s next message.`
+  return `Chat’s Claude calls will go to ${name} in the Anthropic format, with ${name}’s own key. ${currentBrand().full}’s own AI calls and the other providers stay as they are.${left} This applies from chat’s next message.`
 }

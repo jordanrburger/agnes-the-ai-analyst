@@ -27,9 +27,10 @@ import { DATA_REQUESTS_PATH, REVIEW_GUIDE_MENU } from '../../../features/improve
 import { UnclampedSubtitle } from '../../../features/improvement/UnclampedSubtitle'
 import { ImprovementTabs, WAITING_TABS_KEY } from '../../../features/improvement/ImprovementTabs'
 import { useValidatedSearch } from '../../../useValidatedSearch'
+import { useBrand } from '../../../brand'
 
-const SUBTITLE =
-  'Data that is not in Agnes, reported by agents when they could not answer without it. One request per missing thing.'
+const subtitle = (brand: string) =>
+  `Data that is not in ${brand}, reported by agents when they could not answer without it. One request per missing thing.`
 
 const RESOLVED_WORDS: Record<DataRequestResolution['resolution'], string> = {
   added: 'Marked as added.',
@@ -61,6 +62,7 @@ export const Route = createFileRoute('/admin/improvement/data-requests')({
 })
 
 function DataRequestsRoute() {
+  const brand = useBrand()
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => improvementApi(api), [api])
   const navigate = Route.useNavigate()
@@ -136,7 +138,7 @@ function DataRequestsRoute() {
     <IndexPage
       header={{
         title: 'Improvement',
-        subtitle: <UnclampedSubtitle text={SUBTITLE} />,
+        subtitle: <UnclampedSubtitle text={subtitle(brand.full)} />,
         menu: REVIEW_GUIDE_MENU,
       }}
       tabs={<ImprovementTabs api={api} bootstrap={bootstrap} path={DATA_REQUESTS_PATH} />}
@@ -157,7 +159,7 @@ function DataRequestsRoute() {
             empty={
               <StateView
                 state="empty"
-                message="No data request is waiting. Agents file one when they cannot answer because the data is not in Agnes."
+                message={`No data request is waiting. Agents file one when they cannot answer because the data is not in ${brand.full}.`}
               />
             }
             body={{

@@ -17,6 +17,7 @@ import { toast } from '../../patterns/toast'
 import { PEOPLE_KEY } from '../people/api'
 import { ADMIN_DIRECTORY_KEY, directoryFailure } from './api'
 import { scimApi, scimSourceKey } from './scimSources'
+import { useBrand } from '../../brand'
 
 const RANK_PATTERN = /^[1-9]\d{0,2}$/
 
@@ -92,6 +93,7 @@ export function ScimSourcePanel({
   onClose: () => void
   onRemove: (name: string, people: number) => void
 }) {
+  const brand = useBrand()
   const queryClient = useQueryClient()
   const [issuedUntil, setIssuedUntil] = useState<string | null>(null)
   const [confirming, setConfirming] = useState<{
@@ -240,7 +242,7 @@ export function ScimSourcePanel({
                       The new token expires <Timestamp value={issuedUntil} />.
                     </>
                   ) : (
-                    'A token lasts 365 days. Agnes does not show when an earlier token was issued or last used.'
+                    `A token lasts 365 days. ${brand.full} does not show when an earlier token was issued or last used.`
                   )}
                 </p>
               </Body>

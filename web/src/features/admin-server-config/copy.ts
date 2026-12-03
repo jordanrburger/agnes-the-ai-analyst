@@ -4,6 +4,7 @@ import type {
   SettingValue,
   UploadRule,
 } from '../../patterns/settingsParts'
+import { currentBrand } from '../../brand'
 
 const text = (v: SettingValue): string => (typeof v === 'string' ? v.trim() : '')
 const empty = (v: SettingValue): boolean =>
@@ -11,13 +12,13 @@ const empty = (v: SettingValue): boolean =>
 
 const BUILT_IN_MODEL = 'claude-haiku-5-5'
 
-export const AI_AREA_ABOUT =
-  'The AI services Agnes uses, the models for its own work and for chat, and their keys.'
+export const aiAreaAbout = (brandName: string) =>
+  `The AI services ${brandName} uses, the models for its own work and for chat, and their keys.`
 
-export const OWN_WORK_MODEL = {
-  label: 'Model for Agnes’s own work',
-  help: 'The model for Agnes’s own work: summaries, analysis and checks. Faster models cost less; stronger ones handle harder questions. Chat has its own model, below.',
-}
+export const ownWorkModel = (brandName: string) => ({
+  label: `Model for ${brandName}’s own work`,
+  help: `The model for ${brandName}’s own work: summaries, analysis and checks. Faster models cost less; stronger ones handle harder questions. Chat has its own model, below.`,
+})
 
 export const OPTION_LABELS: Record<string, string> = {
   anthropic: 'Anthropic',
@@ -115,18 +116,18 @@ export function answers(query: string): string[] {
   return QUESTIONS.find(([pattern]) => pattern.test(q))?.[1] ?? []
 }
 
-export const CARD_COPY: Record<string, { title?: string; about: string }> = {
+export const cardCopy = (brandName: string): Record<string, { title?: string; about: string }> => ({
   'cfg-s-data_source:BigQuery': {
     title: 'BigQuery connection',
-    about: 'Google Cloud project and service account key, and a test that Agnes can read it.',
+    about: `Google Cloud project and service account key, and a test that ${brandName} can read it.`,
   },
   'cfg-s-data_source:Keboola': {
     title: 'Keboola connection',
-    about: 'Keboola address and storage token, and a test that Agnes can read your project.',
+    about: `Keboola address and storage token, and a test that ${brandName} can read your project.`,
   },
   'cfg-s-data_source:Data source': {
     title: 'Data source keys',
-    about: 'The keys Agnes uses to reach your data source.',
+    about: `The keys ${brandName} uses to reach your data source.`,
   },
   'cfg-s-artifacts': {
     title: 'Artifact checks',
@@ -137,19 +138,19 @@ export const CARD_COPY: Record<string, { title?: string; about: string }> = {
     about:
       'Chat uses its own Anthropic key, separate from the main AI key. Add it and test it here.',
   },
-  'slack-secrets-section': { title: 'Slack', about: 'Lets people ask Agnes from Slack.' },
+  'slack-secrets-section': { title: 'Slack', about: `Lets people ask ${brandName} from Slack.` },
   'support-secrets-section': {
     title: 'Support mirror',
-    about: 'Connects Agnes to your support desk.',
+    about: `Connects ${brandName} to your support desk.`,
   },
-  'jira-secrets-section': { title: 'Jira', about: 'Keeps Jira issues in Agnes up to date.' },
+  'jira-secrets-section': { title: 'Jira', about: `Keeps Jira issues in ${brandName} up to date.` },
   'artifacts-usage-telemetry-section': {
     title: 'Usage reporting',
     about: 'Sends artifact usage to your own collector.',
   },
   'artifacts-store-credentials-section': {
     title: 'File storage',
-    about: 'Where Agnes keeps artifacts and uploaded files.',
+    about: `Where ${brandName} keeps artifacts and uploaded files.`,
   },
   'otlp-export-section': {
     title: 'Monitoring',
@@ -174,9 +175,9 @@ export const CARD_COPY: Record<string, { title?: string; about: string }> = {
   },
   'processes-section': {
     title: 'Restart processes',
-    about: 'See what is running and restart parts of Agnes.',
+    about: `See what is running and restart parts of ${brandName}.`,
   },
-}
+})
 
 const MODEL_FAMILIES: [RegExp, string][] = [
   [/opus/i, '$$$ · Most capable. Best for hard questions; costs the most.'],
@@ -360,7 +361,7 @@ export function consequence(change: SettingsChange): string | undefined {
         ? `Session transcripts older than ${v} days are deleted for good, including ones that exist now. Web chats stay in their owners' chat history.`
         : undefined
     case 'server.public_url':
-      return 'Every link Agnes generates uses this address: Slack links, MCP connect links, embedded artifacts and app links. A wrong value breaks all of them.'
+      return `Every link ${currentBrand().full} generates uses this address: Slack links, MCP connect links, embedded artifacts and app links. A wrong value breaks all of them.`
     case 'instance.custom_scripts':
       return 'This code runs on every page for every person, including the sign-in page. Broken code can break the app for everyone.'
     case 'instance.logo_svg':

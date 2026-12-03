@@ -2,6 +2,7 @@ import { WhereFiltersEditor } from './WhereFiltersEditor'
 import { Button } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
+import { currentBrand } from '../../brand'
 import {
   ConfirmAction,
   KindTile,
@@ -57,8 +58,8 @@ export interface EditPanelProps {
   onAddToPackage: () => void
 }
 
-const SCHEDULE_HELP =
-  'How often Agnes refreshes the local copy. every 15m, every 6h, daily 03:00, cron 0 5 7 * * (UTC).'
+const scheduleHelp = (brandName: string): string =>
+  `How often ${brandName} refreshes the local copy. every 15m, every 6h, daily 03:00, cron 0 5 7 * * (UTC).`
 const SERVER_ONLY_HELP =
   'Keep the parquet server-side and queryable via agnes query --remote, but skip it in agnes pull. Only applies to synced tables; cleared automatically when switching to Live.'
 const FILTER_HELP =
@@ -186,7 +187,7 @@ function bqFields(
       name: 'sync_schedule',
       label: 'Sync schedule (optional)',
       placeholder: 'every 6h',
-      help: SCHEDULE_HELP,
+      help: scheduleHelp(currentBrand().full),
       visibleWhen: synced,
     },
     {

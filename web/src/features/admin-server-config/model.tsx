@@ -28,16 +28,17 @@ import type {
   SaveResponse,
   SettingsResponse,
 } from './api'
+import { currentBrand } from '../../brand'
 import { isChatSetting, placeChatSetting } from './aiProviders/chatModels'
 import {
   ALIAS_OPTIONS,
-  CARD_COPY,
+  cardCopy,
   DOMAIN,
   EMPTY_LABELS,
   EXAMPLES,
   GROUP_LISTS,
   OPTION_LABELS,
-  OWN_WORK_MODEL,
+  ownWorkModel,
   SHOWS_IN,
   TOOL_GROUP_OTHER,
   TOOL_LISTS,
@@ -258,7 +259,7 @@ export function toItems(data: SettingsResponse): SettingItem[] {
     }
     if (item.control === 'upload' && UPLOADS[s.key]) item.upload = UPLOADS[s.key]
     if (!listed) return item
-    if (s.key === 'ai.model') return { ...item, ...OWN_WORK_MODEL }
+    if (s.key === 'ai.model') return { ...item, ...ownWorkModel(currentBrand().full) }
     return placeChatSetting(item)
   })
   const byKey = new Map(items.map((i) => [i.key, i]))
@@ -558,6 +559,7 @@ export function searchIndex(data: SettingsResponse, overview?: OverviewResponse)
   const items = [...toItems(data), ...storedIssueItems(data)].filter(
     (i) => !listed || chatModels || !isChatSetting(i.key),
   )
+  const cards = cardCopy(currentBrand().full)
   return [
     ...items.map((i) => ({
       id: i.key,
@@ -578,7 +580,7 @@ export function searchIndex(data: SettingsResponse, overview?: OverviewResponse)
     ...data.cards
       .filter((c) => c.group !== 'Not active')
       .map((c) => {
-        const copy = CARD_COPY[`${c.card_id}:${c.group}`] ?? CARD_COPY[c.card_id]
+        const copy = cards[`${c.card_id}:${c.group}`] ?? cards[c.card_id]
         return {
           id: `card:${c.card_id}`,
           title: copy?.title ?? c.title,
@@ -619,6 +621,6 @@ export function savedMessage(
   if (!restart) return saved
   const applies = pluralWord(count, 'It applies', 'Some apply')
   return result.restart_targets.length
-    ? `${saved} ${applies} after Agnes restarts.`
+    ? `${saved} ${applies} after ${currentBrand().full} restarts.`
     : `${saved} ${applies} only after whoever runs the server restarts it.`
 }

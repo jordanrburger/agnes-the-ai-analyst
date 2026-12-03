@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../../api/client'
 import { ApiError, unwrap } from '../../../api/errors'
+import { currentBrand, useBrand } from '../../../brand'
 import type { ConnectionTone } from '../../../patterns/ConnectionCard'
 import { AppLink, settingAnchor } from '../../../patterns/settingsParts'
 import { Timestamp } from '../../../patterns/Timestamp'
@@ -263,7 +264,7 @@ function slackService(api: ApiClient): ServiceSpec {
   return {
     cardId: 'slack-secrets-section',
     title: 'Slack bot',
-    about: "Lets the Agnes bot post and read in your company's Slack.",
+    about: `Lets the ${currentBrand().full} bot post and read in your company's Slack.`,
     queryKey: 'slack-secrets',
     what: 'Slack settings',
     envLocks: true,
@@ -314,7 +315,7 @@ function jiraService(api: ApiClient): ServiceSpec {
   return {
     cardId: 'jira-secrets-section',
     title: 'Jira',
-    about: 'Lets Agnes read issues from your Jira and check its updates.',
+    about: `Lets ${currentBrand().full} read issues from your Jira and check its updates.`,
     queryKey: 'jira-secrets',
     what: 'Jira settings',
     envLocks: false,
@@ -359,8 +360,7 @@ function teamsService(api: ApiClient): ServiceSpec {
   return {
     cardId: 'teams-secrets-section',
     title: 'Microsoft Teams bot',
-    about:
-      'Connects your Microsoft Teams bot to Agnes. People chat with the bot in a 1:1 Teams chat once they have linked their Teams account.',
+    about: `Connects your Microsoft Teams bot to ${currentBrand().full}. People chat with the bot in a 1:1 Teams chat once they have linked their Teams account.`,
     queryKey: 'teams-secrets',
     what: 'Teams settings',
     envLocks: false,
@@ -400,6 +400,7 @@ function keyError(err: unknown): Error {
 }
 
 function GoogleChatCard({ api }: { api: ApiClient }) {
+  const brand = useBrand()
   const queryClient = useQueryClient()
   const queryKey = ['server-config', 'google-chat']
   const state = useQuery({ queryKey, queryFn: () => unwrap(api.GET('/api/admin/google-chat')) })
@@ -425,7 +426,7 @@ function GoogleChatCard({ api }: { api: ApiClient }) {
       ready={has_key && usable}
       config={fingerprint(has_key, usable, client_email, key_id)}
       title="Google Chat"
-      about="Sends people direct messages in Google Chat as your organization's Agnes Chat app. Replies are not read."
+      about={`Sends people direct messages in Google Chat as your organization's ${brand.full} Chat app. Replies are not read.`}
       status={status}
       note={
         <p>
