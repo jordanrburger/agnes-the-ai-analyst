@@ -150,9 +150,9 @@ def _chat_kind(config: Mapping[str, Any]) -> str:
 
 
 def chat_engine(chat: Mapping[str, Any]) -> ChatEngine:
-    from app.chat.config import _raw_str
+    from app.chat.config import _resolve_chat_harness
 
-    return "copilot" if _raw_str(dict(chat), "harness", "claude-code") == "copilot" else "claude-code"
+    return "copilot" if _resolve_chat_harness(chat) == "copilot" else "claude-code"
 
 
 def read_signals(
@@ -402,15 +402,14 @@ def claude_model_refusal(model: str | None) -> str | None:
 
 
 def chat_models(config: Mapping[str, Any], signals: ProviderSignals) -> ChatModels:
-    from app.chat.copilot_policy import ROUTING_DEFAULTS, SUPPORTED_MODELS
+    from app.chat.copilot_policy import CLAUDE_MODELS
     from app.chat.copilot_providers import WIRE_BY_KIND, chat_model_block, provider_models
     from connectors.llm.providers import named_providers
 
     if not signals.chat_copilot:
         return ChatModels(engine=signals.engine, sets_models=False, options=[])
     chat_label = _kind_label(_chat_kind(config))
-    claude = [policy.model for policy in ROUTING_DEFAULTS.values() if policy.model in SUPPORTED_MODELS]
-    claude += sorted(SUPPORTED_MODELS - set(claude))
+    claude = list(CLAUDE_MODELS)
     no_claude = None if signals.claude else _no_claude()
     options = [
         ChatModelOption(
