@@ -253,20 +253,12 @@ def _always(_arguments: dict) -> bool:
     return True
 
 
-def _private_artifact(arguments: dict) -> bool:
-    visibility = arguments.get("visibility")
-    if visibility is None or (isinstance(visibility, str) and not visibility.strip()):
-        visibility = _default_visibility()
-    return isinstance(visibility, str) and visibility.strip().casefold() == "private"
-
-
 def _personal_note(arguments: dict) -> bool:
     scope = arguments.get("scope")
     return scope is None or scope == "personal"
 
 
 NOTIFICATION_DECIDABLE: dict[str, tuple[str, Callable[[dict], bool]]] = {
-    "artifact_create": ("Create an artifact", _private_artifact),
     "artifact_follow_add": ("Follow an artifact", _always),
     "artifact_follow_remove": ("Stop following an artifact", _always),
     "data_app_create_draft": ("Create a data app draft", _always),
@@ -276,7 +268,6 @@ NOTIFICATION_DECIDABLE: dict[str, tuple[str, Callable[[dict], bool]]] = {
     "notification_mark_unread": ("Mark a notification as unread", _always),
     "remember": ("Remember a note", _personal_note),
 }
-NOTIFICATION_TARGETS = {"artifact_create": "title"}
 
 
 def decidable_from_notification(frame: Any) -> bool:
@@ -393,7 +384,6 @@ __all__ = [
     "LEVELS",
     "LIMIT_SWITCH",
     "NOTIFICATION_DECIDABLE",
-    "NOTIFICATION_TARGETS",
     "SWITCH",
     "bare_name",
     "capped",

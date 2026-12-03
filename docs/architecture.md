@@ -1063,14 +1063,14 @@ answering cards and the first-answer rule work with the switch off.
    fixed `deadline`, the Inbox row's `expires_at`, in epoch seconds); other phones
    get the chat payload as before. A phone that also registered `approval_actions_v1`
    gets, for an approval, the body `card_summary`, written by the server from known
-   fields only (`approval_summary`: a fixed phrase per allowlisted tool, plus an
-   artifact's title cut to 60 characters and scrubbed; else the tool's name; never the
-   card's reason, headline or other agent-written text, which only the app shows) and,
+   fields only (`approval_summary`: a fixed phrase per allowlisted tool, else the
+   tool's name; never an argument, the card's reason, headline or other agent-written
+   text, which only the app shows) and,
    when the ledger row has `decide` true, category `AGNES_APPROVAL` with
    `actions: "decide"`. `decide` is computed in the chat process before the card fans
    out, from the full arguments, with `approval_level.decidable_from_notification`: a
    positive allowlist (`NOTIFICATION_DECIDABLE`) of first-party tools whose effect stays
-   inside Agnes and can be undone (a private artifact, a data app draft, a personal
+   inside Agnes and can be undone (a data app draft, a personal
    note, following, snoozing, marking a notification read), each with an argument
    check, and then `is_critical` and `opens_sharing` both false, independent of the
    `approval_levels` switch. Any other tool, a third-party MCP tool, an unknown name, a

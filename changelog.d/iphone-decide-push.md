@@ -1,7 +1,7 @@
 ### Added
 - **A few approvals can be answered from the iPhone notification without opening the app.** Only
-  requests on the server's allowlist of reversible actions inside the product (creating a private
-  artifact or a data app draft, remembering a personal note, following, snoozing, marking a
+  requests on the server's allowlist of reversible actions inside the product (creating a data app
+  draft, remembering a personal note, following, snoozing, marking a
   notification read), classified from the full request whether or not approval levels are switched
   on, get the `AGNES_APPROVAL` category and `actions: "decide"`, so an app that registered the
   `approval_actions_v1` capability offers Approve, Deny and Review. Every other approval and every

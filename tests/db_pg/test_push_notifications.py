@@ -18,6 +18,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
 from app.auth.jwt import create_access_token
+from app.chat.approval_level import NOTIFICATION_DECIDABLE
 from app.chat.push_notify import ChatPushNotifier
 from app.chat.types import SessionState, Surface
 from src.push import apns, presence
@@ -2092,9 +2093,9 @@ def _approval(request_id: str, tool: str, arguments: dict, **extra) -> dict:
 def _safe_approval() -> dict:
     return _approval(
         "appr-safe",
-        "mcp__agnes__artifact_create",
-        {"title": "Q3 plan", "visibility": "private"},
-        preview={"kind": "action", "headline": "Create hunter2"},
+        "mcp__agnes__remember",
+        {"content": "Q3 plan is due Friday"},
+        preview={"kind": "action", "headline": "Remember hunter2"},
     )
 
 
@@ -2158,10 +2159,11 @@ def test_only_an_allowlisted_reversible_agnes_action_can_be_decided_from_the_not
     assert approval_level.enabled() is False
     decidable = approval_level.decidable_from_notification
     assert decidable(_safe_approval()) is True
-    assert decidable(_approval("appr-note", "mcp__agnes__remember", {"content": "x"})) is True
+    assert decidable(_approval("appr-read", "mcp__agnes__notification_mark_read", {"id": "n1"})) is True
     refused = [
         _mail_approval(),
         _public_approval(),
+        _approval("appr-private", "mcp__agnes__artifact_create", {"title": "Q3", "visibility": "private"}),
         _approval("appr-files", "mcp__files__Write", {"file_path": "a", "content": "x"}),
         _approval("appr-patch", "mcp__files__apply_patch", {"patch": "x"}),
         _approval("appr-wallet", "mcp__agnes__wallet_paid_fetch", {"url": "https://example.com"}),
@@ -2173,7 +2175,7 @@ def test_only_an_allowlisted_reversible_agnes_action_can_be_decided_from_the_not
         _approval("appr-write", "Write", {"file_path": "a.txt", "content": "x"}),
         _approval("appr-unknown", "mcp__agnes__a_tool_added_later", {}),
         {"type": "question_request", "request_id": "q-1"},
-        {**_safe_approval(), "arguments": None, "command": "artifact_create(cut"},
+        {**_safe_approval(), "arguments": None, "command": "remember(cut"},
         {**_safe_approval(), "tool": ""},
     ]
     assert [frame["request_id"] for frame in refused if decidable(frame)] == []
@@ -2206,7 +2208,7 @@ def test_a_phone_that_can_decide_gets_approve_and_deny_only_for_an_allowlisted_a
 
     safe = sent[(TOKEN_A, "appr-safe")]
     assert safe["aps"]["category"] == "AGNES_APPROVAL" and safe["actions"] == "decide"
-    assert "Q3 plan" in safe["aps"]["alert"]["body"]
+    assert safe["aps"]["alert"]["body"] == NOTIFICATION_DECIDABLE["remember"][0]
     for request_id in ("appr-mail", "appr-public", "appr-shell", "q-1"):
         other = sent[(TOKEN_A, request_id)]
         assert other["aps"]["category"] == "AGNES_NEEDS_YOU" and "actions" not in other
@@ -2244,21 +2246,19 @@ def test_a_parked_card_restored_after_a_restart_keeps_its_approve_actions(pg_onl
     assert _run(row)["status"] == "sent"
     body = json.loads(apns_calls.calls[0].content)
     assert body["aps"]["category"] == "AGNES_APPROVAL" and body["actions"] == "decide"
-    assert "Q3 plan" in body["aps"]["alert"]["body"]
+    assert body["aps"]["alert"]["body"] == NOTIFICATION_DECIDABLE["remember"][0]
 
 
 def test_the_notification_body_carries_no_agent_written_text():
     from app.chat.push_notify import approval_summary
 
-    leaky_title = "Q3 Authorization: Bearer sk-live-abcdef123456"
     frames = [
         _approval("a-1", "mcp__agnes__webhook_call", {"url": "x"}, preview={"headline": "hunter2"}),
         _approval("a-2", "mcp__outlook__send_mail", {"body": "hunter2"}),
-        _approval("a-3", "mcp__agnes__artifact_create", {"title": leaky_title, "visibility": "private"}),
-        _approval("a-4", "mcp__agnes__artifact_create", {"title": "x" * 500}),
-        _approval("a-5", "mcp__agnes__artifact_create", {"title": "Q3 sk-live-abcdef123456", "visibility": "private"}),
+        _approval("a-3", "mcp__agnes__artifact_create", {"title": "Set password to hunter2", "visibility": "public"}),
+        _approval("a-4", "mcp__agnes__remember", {"content": "sk-live-abcdef123456"}),
     ]
     for frame in frames:
         summary = approval_summary(frame) or ""
         assert summary and len(summary) <= 120
-        assert "hunter2" not in summary and "sk-live-abcdef123456" not in summary
+        assert "hunter2" not in summary and "password" not in summary and "sk-live-abcdef123456" not in summary

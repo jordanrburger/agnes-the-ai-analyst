@@ -31,7 +31,6 @@ logger = logging.getLogger(__name__)
 CARD_FRAME_KINDS = {"approval_request": KIND_APPROVAL, "question_request": KIND_QUESTION}
 RESOLVED_FRAME_TYPES = frozenset({"approval_resolved", "question_resolved"})
 SUMMARY_MAX_CHARS = 120
-TARGET_MAX_CHARS = 60
 _KEY_LIKE = re.compile(r"(?=[\w\-]*\d)(?=[\w\-]*[A-Za-z])[\w\-]{16,}")
 
 
@@ -57,14 +56,10 @@ def approval_summary(frame: dict) -> str | None:
     tool = frame.get("tool")
     own = _own_tool(tool)
     entry = approval_level.NOTIFICATION_DECIDABLE.get(own) if own else None
-    if entry is None:
-        words = " ".join(approval_level.bare_name(tool).replace("_", " ").replace("-", " ").split())
-        return _safe_text(f"{words[:1].upper()}{words[1:]}", SUMMARY_MAX_CHARS) or None
-    key = approval_level.NOTIFICATION_TARGETS.get(own or "")
-    arguments = approval_level.frame_arguments(frame) if key else None
-    target = _safe_text(arguments.get(key), TARGET_MAX_CHARS) if arguments else ""
-    label = f"{entry[0]} \u201c{target}\u201d" if target else entry[0]
-    return clip(label, SUMMARY_MAX_CHARS)
+    if entry is not None:
+        return entry[0]
+    words = " ".join(approval_level.bare_name(tool).replace("_", " ").replace("-", " ").split())
+    return _safe_text(f"{words[:1].upper()}{words[1:]}", SUMMARY_MAX_CHARS) or None
 
 
 def interactive_emails(live: LiveSession) -> set[str]:
