@@ -85,6 +85,11 @@ def priority_of(finding: dict, plain: dict) -> str:
     return "low"
 
 
+def is_suite_node(node: str) -> bool:
+    path = node.split("::", 1)[0]
+    return path.startswith(SUITE_PREFIX) and (HERE.parents[4] / path).is_file()
+
+
 def keys_of(finding: dict) -> list[str]:
     keys = []
     key = finding.get("key")
@@ -94,7 +99,8 @@ def keys_of(finding: dict) -> list[str]:
         key = key.strip()
         is_node = "::" in key
         if SUITE_PREFIX in key or (
-            is_node and (domains.normalize(key) != SUITE_PREFIX + key or group_key(key)[0] != key)
+            is_node
+            and (not is_suite_node(SUITE_PREFIX + key) or domains.normalize(key) != SUITE_PREFIX + key or group_key(key)[0] != key)
         ):
             raise SystemExit(f"{finding['id']}: key is not a key of result.json; put node ids in tests")
         keys.append(key)
@@ -104,9 +110,9 @@ def keys_of(finding: dict) -> list[str]:
     if not isinstance(tests, list) or not all(isinstance(t, str) and t.strip() for t in tests):
         raise SystemExit(f"{finding['id']}: tests must be a list of test node ids")
     nodes = [domains.normalize(test) for test in tests]
-    outside = [node for node in nodes if not node.startswith(SUITE_PREFIX)]
+    outside = [node for node in nodes if not is_suite_node(node)]
     if outside:
-        raise SystemExit(f"{finding['id']}: {shown(outside)} is not under {SUITE_PREFIX}")
+        raise SystemExit(f"{finding['id']}: {shown(outside)} names no test file under {SUITE_PREFIX}")
     keys += [group_key(node.removeprefix(SUITE_PREFIX))[0] for node in nodes]
     return list(dict.fromkeys(keys))
 
@@ -649,8 +655,8 @@ def refuse_duplicates(team: str, rows: list[dict]) -> None:
     for fp, members in owners.items():
         if len(set(members.values())) > 1:
             problems.append(
-                f"{sorted(members)} are the same failure: merge them in merge.json, map them to the same issue "
-                "or close one as resolved"
+                f"{sorted(members)} are the same failure: merge them in merge.json, map them to the same issue, "
+                "or list the tests of one in the tests of the other and close it as resolved"
             )
         found = open_matches(team, fp)
         if len(found) > 1:
@@ -670,6 +676,22 @@ def refuse_duplicates(team: str, rows: list[dict]) -> None:
                 problems.append(
                     f"{sorted(members)}: add the line '{reporter.FINGERPRINT_PREFIX}{fp}' to the description of {target}"
                 )
+    if problems:
+        raise SystemExit("; ".join(problems) + "; then re-run --apply")
+
+
+def refuse_unmarked(team: str, run: Path, ledger_rows: list[dict]) -> None:
+    known = findings(run)
+    problems = []
+    for row in ledger_rows:
+        marks = {fp for m in members_of(row) if m in known for key in keys_of(known[m]) for fp in [reporter.fingerprint(key)]}
+        if not marks or target_state(row["issue"]) != (team, True):
+            continue
+        problems += [
+            f"add the line '{reporter.FINGERPRINT_PREFIX}{fp}' to the description of {row['issue']}"
+            for fp in sorted(marks)
+            if row["issue"] not in open_matches(team, fp)
+        ]
     if problems:
         raise SystemExit("; ".join(problems) + "; then re-run --apply")
 
@@ -749,6 +771,7 @@ def apply(args, rows: list[dict]) -> None:
         attach(out, pending["issue"], str(archive))
         record(ledger, pending, pending["issue"], confirmed=True, attach_pending=False)
         print(f"{pending['finding']}: attachment completed on {pending['issue']}")
+    refuse_unmarked(meta["team"], Path(args.run_dir), load_ledger(ledger))
     refuse_stale_matches(meta["team"], rows)
     refuse_duplicates(meta["team"], rows)
     for row in rows:

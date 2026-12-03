@@ -117,7 +117,7 @@ member findings and whether its evidence zip still has to be attached
 finishes pending attachments first. When a run dies between sending and
 confirming, the next `--apply` stops and names the finding: check Linear, then
 either set `"issue"` and `"confirmed": true` on that line or delete it. Seed
-the ledger with a child filed by hand earlier in the run, one line each:
+the ledger with a child filed by hand earlier in the run, one line each, with the finding's `rc-fingerprint` lines (step 4) in its description:
 `{"finding": "C4-001", "members": ["C4-001"], "action": "create", "issue": "TEAG-895", "priority": "high", "confirmed": true, "attach_pending": false}`.
 A finding with no plain-language text, alone or in a merge group, is listed
 and not filed, and `--apply` refuses to run until the text is written; a
@@ -158,7 +158,8 @@ be classified and blocks `--apply` like any other missing text. An attachment up
 times out after Linear stored it is uploaded again on the next run, which
 leaves a second copy of the same zip on the issue. A finding triage marked
 `status: duplicate` is filed only as a comment on its mapped issue; one that
-duplicates another finding of this run is closed as `resolved` instead, and
+duplicates another finding of this run is closed as `resolved` instead (a suite
+finding first passes its `tests` or `key` to the finding that stays), and
 `--apply` refuses a `duplicate` with no open issue to comment on, and counts
 as confirmed for `--confirmed-only` when it was reproduced twice. A merge
 group missing plain text blocks `--apply` only when the run selects it. Each child carries: a header naming the
