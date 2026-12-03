@@ -28,7 +28,7 @@ export function MarkFinalDialog({
   const brainOffered = targets.some((t) => t.brainAvailable)
   const [brain, setBrain] = useState(true)
   const [description, setDescription] = useState(single?.summary ?? '')
-  const title = single ? `Mark “${single.title}” as Final` : `Mark ${targets.length} as Final`
+  const title = single ? `Mark “${single.title}” as final` : `Mark ${targets.length} as final`
   return (
     <DialogShell
       open
@@ -49,7 +49,7 @@ export function MarkFinalDialog({
               onConfirm(brainOffered ? { brain: anyCanAdd && brain, description } : null)
             }
           >
-            {pending ? 'Marking…' : 'Mark as Final'}
+            {pending ? 'Marking…' : 'Mark as final'}
           </Button>
         </>
       }

@@ -780,7 +780,7 @@ describe('ArtifactsFiltersPage', () => {
     await user.click(within(bar).getByRole('button', { name: 'Mark as final' }))
     expect(patched).toEqual([])
     const dialog = await screen.findByRole('dialog')
-    await user.click(within(dialog).getByRole('button', { name: 'Mark as Final' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Mark as final' }))
     await waitFor(() => expect(patched.sort()).toEqual(['/api/artifacts/e1', '/api/artifacts/e2']))
     expect(await screen.findByText(/1 artifact left as it was/)).toBeInTheDocument()
   })
@@ -1626,7 +1626,7 @@ describe('ArtifactsFiltersPage', () => {
     await user.click(await screen.findByRole('menuitem', { name: 'Mark as final' }))
     expect(patches).toEqual([])
     const dialog = await screen.findByRole('dialog')
-    await user.click(within(dialog).getByRole('button', { name: 'Mark as Final' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Mark as final' }))
     await waitFor(() => expect(patches).toEqual([{ status: 'final' }]))
   })
 

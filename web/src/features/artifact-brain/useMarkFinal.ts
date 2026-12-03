@@ -25,7 +25,7 @@ async function patchFinal(
     params: { path: { artifact_id: id } },
     body: { status: 'final', ...extra },
   })
-  if (error || !response.ok) throw new Error(errorText(error, 'It couldn’t be marked as Final.'))
+  if (error || !response.ok) throw new Error(errorText(error, 'It couldn’t be marked as final.'))
   return data?.brain ?? null
 }
 
@@ -83,20 +83,20 @@ export function useMarkFinal(
     if (done.length > 0) options.onDone?.(done.map((r) => r.id))
     if (single) {
       const only = results[0]
-      if (!only || only.failed) return only?.reason ?? 'It couldn’t be marked as Final.'
-      toast.success(brainMessage(only.brain?.message, 'Marked as Final.'))
+      if (!only || only.failed) return only?.reason ?? 'It couldn’t be marked as final.'
+      toast.success(brainMessage(only.brain?.message, 'Marked as final.'))
       return null
     }
     const description =
       [
-        failed > 0 ? `${pluralize(failed, 'artifact')} could not be marked as Final` : '',
+        failed > 0 ? `${pluralize(failed, 'artifact')} could not be marked as final` : '',
         options.note?.() ?? '',
       ]
         .filter(Boolean)
         .join('. ') || undefined
-    if (done.length === 0) return 'None of them could be marked as Final.'
+    if (done.length === 0) return 'None of them could be marked as final.'
     if (choice?.brain) toast.success(summarizeBulk(done.map((r) => r.brain)), { description })
-    else toast.success(`${pluralize(done.length, 'artifact')} marked as Final`, { description })
+    else toast.success(`${pluralize(done.length, 'artifact')} marked as final`, { description })
     return null
   }
 

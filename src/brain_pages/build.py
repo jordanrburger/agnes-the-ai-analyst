@@ -634,7 +634,9 @@ class PageBuilder:
                 continue
             self._overview(space_id, title)
             extra = members_for(audience, self.sharing)[: max(0, MAX_SPACE_MEMBERS - len(members))]
-            self.out.curate_space(space_id, [*members, *extra])
+            self.out.curate_space(
+                space_id, [*members, *extra], audience, frozenset(member_id for member_id, _ in extra)
+            )
 
     def _drop_space(self, row: dict) -> None:
         artifact_id = str(row["artifact_id"])

@@ -720,7 +720,7 @@ State lives in four `artifacts` columns from revision `261203_artifact_brain`: `
 - `in_brain` on `GET /api/artifacts`, MCP `artifact_list` and `agnes artifact list --in-brain|--not-in-brain` filters; Brain Artifacts rank above equal matches.
 - `POST /api/admin/brain-artifacts/backfill` (`{limit 1..100, dry_run}`, admin only; `agnes admin brain-artifacts backfill`) adds Final artifacts that have a summary and no Brain decision, oldest first, and reports `added`, `skipped_no_description` and `remaining`.
 - Audit events `artifact.brain.add` and `artifact.brain.remove`.
-- The Brain page lists a Brain Artifact in a "Brain Artifacts" group only when everyone who reads that Brain can open it (`src/brain_pages/brain_artifacts.py`).
+- The Brain page lists a Brain Artifact in a "Brain Artifacts" group only when everyone who reads that Brain can open it (`src/brain_pages/brain_artifacts.py`). The Brain identity cannot itself read an artifact shared with Everyone or with a domain's groups, so `Spaces.curate` and `Spaces.curation` (`brain_admission` in `src/artifacts/spaces.py`) accept such a member into a Brain Space only when the actor is the Brain identity, the Space has origin `brain` and belongs to that audience, and `covers()` holds again at write time; every other actor, Space and member keeps the read check, and readers still see each member locked or hidden by their own level.
 
 **Removing is always allowed; adding is limited.** A group the caller cannot
 share into — one an Admin or a previous owner added, that the owner is not a
