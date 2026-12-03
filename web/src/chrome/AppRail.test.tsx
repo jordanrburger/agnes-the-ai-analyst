@@ -113,7 +113,7 @@ describe('AppRail in admin mode', () => {
       if (fromDashboard) {
         await screen.findByRole('navigation', { name: 'Primary' })
         expect(attempts).toBe(0)
-        await act(() => router.navigate({ to: '/inbox?from=admin' }))
+        act(() => router.history.push('/inbox?from=admin'))
       }
 
       await screen.findByRole('navigation', { name: 'Admin' })
@@ -124,8 +124,10 @@ describe('AppRail in admin mode', () => {
       if (!fromDashboard) expect(within(access()).getByText('1')).toBeVisible()
       fireEvent.click(retry)
       expect(await within(access()).findByText('2')).toBeVisible()
-      await act(() => router.navigate({ to: '/dashboard' }))
-      await act(() => router.navigate({ to: '/admin/users' }))
+      act(() => router.history.push('/dashboard'))
+      await screen.findByRole('navigation', { name: 'Primary' })
+      act(() => router.history.push('/admin/users'))
+      await screen.findByRole('navigation', { name: 'Admin' })
       expect(await within(access()).findByText('2')).toBeVisible()
       expect(attempts).toBe(2)
       await act(() => queryClient.invalidateQueries({ queryKey: ['improvement'] }))
