@@ -13513,6 +13513,10 @@ class ChatManager:
             with contextlib.suppress(inbound.InboundPublishFailed):
                 await inbound.publish_pending_wake(chat_id)
             return
+        try:
+            await self.renew_conversation_segment(chat_id)
+        except Exception:
+            logger.warning("segment renewal before pending dispatch failed for %s", chat_id, exc_info=True)
         for row in rows:
             if self._shutting_down:
                 return
