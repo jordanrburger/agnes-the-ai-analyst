@@ -87,9 +87,14 @@ export const UserMessage = ({
             ) : (
               <ChatNotice tone="info">Stopped</ChatNotice>
             ))}
-          {message.waiting && !message.stopConfirmed && !failed && (
-            <ChatNotice tone="info">Waiting</ChatNotice>
-          )}
+          {message.waiting &&
+            !message.stopConfirmed &&
+            !failed &&
+            (next ? (
+              <ChatInlineNotice tone="waiting">Waiting</ChatInlineNotice>
+            ) : (
+              <ChatNotice tone="info">Waiting</ChatNotice>
+            ))}
           {blocks.rewritten && <OriginalText text={text} />}
           {message.steering && (
             <ChatNotice
