@@ -1932,7 +1932,7 @@ class LiveDataService:
             if "rows" not in entry:
                 return encoded + b"\n"
             pieces = [encoded[:-1] + b',"rows":[']
-            size = len(pieces[0]) + 3
+            size = len(pieces[0]) + 2
             self.assert_result_bytes(size)
             rows = entry["rows"]
             for start in range(0, len(rows), DIRECT_ROWS_PER_CHUNK):

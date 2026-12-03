@@ -3941,3 +3941,12 @@ def test_a_large_direct_result_is_encoded_in_bounded_chunks_and_still_size_check
     monkeypatch.setitem(live.limits, "max_result_bytes", 4096)
     refused = json.loads(live.direct_line("big", 1, entry))
     assert refused["error"]["code"] == "result_too_large" and "rows" not in refused
+
+
+def test_the_direct_size_limit_counts_exactly_the_encoded_result(live, monkeypatch):
+    entry = {"columns": ["v"], "rows": [[1]], "row_count": 1, "truncated": False}
+    exact = len(json.dumps({"name": "a", "generation": 1, **entry}, separators=(",", ":")).encode("utf-8"))
+    monkeypatch.setitem(live.limits, "max_result_bytes", exact)
+    assert json.loads(live.direct_line("a", 1, entry))["rows"] == [[1]]
+    monkeypatch.setitem(live.limits, "max_result_bytes", exact - 1)
+    assert json.loads(live.direct_line("a", 1, entry))["error"]["code"] == "result_too_large"
