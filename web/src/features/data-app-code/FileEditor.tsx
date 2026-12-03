@@ -1,4 +1,5 @@
 import { Button } from '@keboola/design'
+import { CatchBoundary } from '@tanstack/react-router'
 import { FolderIcon } from '@keboola/design/icons'
 import { lazy, Suspense, useEffect, useRef, useState, type RefObject } from 'react'
 import {
@@ -20,6 +21,11 @@ import type { CodeSession } from './useCodeSession'
 
 const CodeEditor = lazy(() =>
   import('@keboola/design/editors').then((module) => ({ default: module.CodeEditor })),
+)
+
+const editorResetKey = () => 'code-editor'
+const EditorLoadFailed = () => (
+  <StateView state="failed" message="The editor could not load." size="inline" />
 )
 
 function useEditorSelection(
@@ -225,28 +231,30 @@ function EditorBody({ session }: { session: CodeSession }) {
   const canCompare = status === 'M'
   const text = session.buffers[openPath] ?? toLf(opened.text ?? '')
   return (
-    <Suspense fallback={<StateView state="loading" message="Loading editor…" size="inline" />}>
-      <CodeEditor
-        key={`${openPath}:${session.editorVersion}`}
-        value={text}
-        previousValue={
-          session.showDiff && canCompare && baseFile.data
-            ? toLf(baseFile.data.text ?? '')
-            : undefined
-        }
-        mode={languageFor(openPath)}
-        {...(session.editable
-          ? {
-              readOnly: false as const,
-              onChange: (next: string) => session.edit(openPath, next),
-              inputLocked: session.saving,
-            }
-          : { readOnly: true as const })}
-        ariaLabel={`Code of ${openPath}`}
-        withLineNumbers
-        withLineWrapping={false}
-        withCollapseUnchanged
-      />
-    </Suspense>
+    <CatchBoundary getResetKey={editorResetKey} errorComponent={EditorLoadFailed}>
+      <Suspense fallback={<StateView state="loading" message="Loading editor…" size="inline" />}>
+        <CodeEditor
+          key={`${openPath}:${session.editorVersion}`}
+          value={text}
+          previousValue={
+            session.showDiff && canCompare && baseFile.data
+              ? toLf(baseFile.data.text ?? '')
+              : undefined
+          }
+          mode={languageFor(openPath)}
+          {...(session.editable
+            ? {
+                readOnly: false as const,
+                onChange: (next: string) => session.edit(openPath, next),
+                inputLocked: session.saving,
+              }
+            : { readOnly: true as const })}
+          ariaLabel={`Code of ${openPath}`}
+          withLineNumbers
+          withLineWrapping={false}
+          withCollapseUnchanged
+        />
+      </Suspense>
+    </CatchBoundary>
   )
 }
