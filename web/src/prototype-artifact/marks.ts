@@ -133,8 +133,8 @@ export const createMarks = (recording: Recording): Marks => {
     open = next
     showMarks()
     if (open) keepInScreen()
-    if (open) panel.querySelector('button')?.focus()
-    else toggleButton.focus()
+    if (open) panel.querySelector('button')?.focus({ preventScroll: true })
+    else toggleButton.focus({ preventScroll: true })
   }
 
   panel.append(

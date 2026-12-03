@@ -111,7 +111,7 @@ export const createMissing = (recording: Recording): Missing => {
     place()
     host.hidden = false
     shelter(true)
-    back.focus()
+    back.focus({ preventScroll: true })
   }
 
   const coveredHere = () => [...recorded].some((page) => covers(page, here))
