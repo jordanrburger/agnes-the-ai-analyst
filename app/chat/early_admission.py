@@ -58,13 +58,16 @@ class AdmissionTiming:
         self.client_msg_id = client_msg_id
         self.started_ns = started_ns if started_ns is not None else time.monotonic_ns()
         self.points: list[tuple[str, int]] = []
+        self.points_dropped = 0
         self.lock = threading.Lock()
 
     def mark(self, stage: str) -> None:
         point = (stage, time.monotonic_ns())
         with self.lock:
-            if len(self.points) < 64:
+            if len(self.points) < 96:
                 self.points.append(point)
+            else:
+                self.points_dropped += 1
 
     def emit(self, kind: str) -> None:
         ended_ns = time.monotonic_ns()
@@ -74,6 +77,7 @@ class AdmissionTiming:
             return
         with self.lock:
             points = list(self.points)
+            points_dropped = self.points_dropped
         logger.info(
             "chat_timing_v1 %s",
             json.dumps(
@@ -86,6 +90,7 @@ class AdmissionTiming:
                     else None,
                     "origin_ns": self.started_ns,
                     "elapsed_ms": round((ended_ns - self.started_ns) / 1_000_000, 3),
+                    "points_dropped": points_dropped,
                     "points_ms": [(stage, round((at - self.started_ns) / 1_000_000, 3)) for stage, at in points],
                 },
                 separators=(",", ":"),
