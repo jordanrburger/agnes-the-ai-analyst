@@ -6,6 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from src.observability.brain_step import Step, brain_step
 from src.corporate_memory.scope import MemoryReader
 
 logger = logging.getLogger(__name__)
@@ -217,6 +218,19 @@ def _audit(settled: Settled, proposal: dict[str, Any]) -> None:
     audit_decision(settled.proposal_id, approve=settled.outcome == APPROVED, proposal=proposal, item_id=settled.item_id)
 
 
+_LABELLED_OUTCOMES = frozenset({"held", "skipped", "error"})
+
+
+def _judge_step(result: Settled, *args: Any, **kwargs: Any) -> Step:
+    return Step(
+        decision=result.outcome,
+        reason=(result.reason or None) if result.outcome in _LABELLED_OUTCOMES else None,
+        subject_ids=[result.proposal_id, result.item_id or ""],
+        counts={"trimmed": int(result.trimmed)},
+    )
+
+
+@brain_step("judge", _judge_step)
 def settle(proposal_id: str, judging: Judging | None = None) -> Settled:
     from src.corporate_memory.ai_judge import judge
     from src.corporate_memory.review import ReviewError, decide, evidence_withdrawn

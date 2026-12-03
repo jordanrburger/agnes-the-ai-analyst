@@ -1203,7 +1203,7 @@ all. Ask your assistant to build the form and to summarise the answers.
 
 Type `@` in a comment or reply on the review page and pick a name to
 **mention** that person. They get an email and a notice in {{ brand }} with a
-link to your comment; if they have a personal artifact agent, that notice can
+link to your comment; if they have Artifact updates, that notice can
 come from their agent instead (see [Agents](/documentation/agents)). You can only mention people who can read that comment:
 if comments are visible to everyone who can open the artifact, that is
 everyone with access; otherwise only Editors and the person who started the
@@ -1992,6 +1992,16 @@ that shows one row — or call `Agnes.bind(element, name, key)` from the
 document's script. A Chart.js or ECharts chart names the clicked bar by
 itself; a hand-drawn SVG needs the key on each bar's group.
 
+**Checking a number on screen.** KPI cards and tables built from the
+report components also say which result, row and column each number comes
+from. When you **Pick** such a number, {{ brand }} reads that cell again
+itself, as you, and says whether the number on screen matches it
+(*verified*) or not (*mismatch*); a number whose source it cannot read for
+you stays unverified. In your own markup, add the column with
+`Agnes.bind(element, name, key, {field: "revenue", key_field: "region"})`.
+An agent checking a report can do the same for every number on the page with
+a render that asks for a trace.
+
 ### Numbers from your connected tools
 
 When your admin has turned this on, a report can also take its numbers from
@@ -2369,8 +2379,8 @@ artifact someone shared with you, **Watch this artifact** says "Watching" or
 URL of yours when a version is published, someone comments or reads, the
 artifact is about to expire, a measured visit ends, or a certified query it uses
 is certified again (off unless you pick **Certified query certified again**). Enter the receiver URL, pick the events and select
-**Add webhook**; **Send test** tries the URL first. When the personal artifact
-agent is on, the form is for URLs only, because that agent already follows your
+**Add webhook**; **Send test** tries the URL first. When Artifact updates
+are on, the form is for URLs only, because that agent already follows your
 own artifacts; webhooks that point to your agent from before stay listed and can
 be removed. A receiver that needs its own key takes the same optional **Auth
 header** (name and value) as a channel: it is stored encrypted and never shown
@@ -2704,7 +2714,7 @@ copies any of the four. In the command line the Knowledge map is
 ## Following and presenting
 
 - {{ brand }} can **follow** artifacts for you, once your administrator has
-  switched the personal artifact agent on for you (it can be limited to some
+  switched Artifact updates on for you (it can be limited to some
   groups). You follow an artifact by creating
   or publishing it, commenting or replying on it, being mentioned in it or
   having it shared with you; just opening one follows it for 14 days. In your
@@ -2715,8 +2725,8 @@ copies any of the four. In the command line the Knowledge map is
   follow it by hand. Turn automatic following off for yourself with
   `agnes artifact follow settings --auto-follow off`; read what you follow with
   `agnes artifact follow list` and the changes with `agnes artifact events`.
-- Once you follow something, {{ brand }} gives you a **personal agent** (see
-  [Agents](/documentation/agents)). It reads the changes on what you follow and
+- Once you follow something, {{ brand }} turns on **Artifact updates** for you (see
+  [Agents](/documentation/agents#artifact-updates)). It reads the changes on what you follow and
   sends you a message in {{ brand }} only when one matters to you; an
   important one also reaches Slack or Telegram if you have linked them, and
   Google Chat where your instance has set it up. A
@@ -2726,10 +2736,10 @@ copies any of the four. In the command line the Knowledge map is
   read only what you can read and can never change an artifact. Pause it with
   `agnes artifact follow settings --pause` and resume with `--resume`; its
   settings also show when it paused itself because this month's allowance for
-  it was used up. See what it did with `agnes personal-agent runs`.
+  it was used up. See what it did with `agnes artifact updates runs`.
   Once a day it also sends a digest of what it parked and how many changes it
   left alone; read it in your conversation with the agent or at
-  [Your artifact agent](/me/personal-agent), where you can also report a
+  [Artifact updates](/me/artifact-updates), where you can also report a
   change it should have told you about. A digest posted in the conversation is
   checked for access when it is posted and stays there afterwards.
 - **Watch** an artifact someone shared with you — the *Watch* toggle on its

@@ -774,7 +774,9 @@ def test_ws_stream_acks_a_persisted_submit_with_its_client_msg_id(
         frame = _receive_delivery_frame(ws)
         rows = repo.list_messages(chat_id)
         assert [(row.role, row.content, row.sender_email) for row in rows] == [("user", "hello", sender)]
-        assert frame == {"type": "user_message_ack", "client_msg_id": expected_id, "message_id": rows[0].id}
+        persisted = repo.get_message_by_client_msg_id(chat_id, expected_id)
+        turn = {"turn_id": persisted.turn_id} if persisted is not None and persisted.turn_id else {}
+        assert frame == {"type": "user_message_ack", "client_msg_id": expected_id, "message_id": rows[0].id, **turn}
         ws.send_json({"type": "user_msg", "text": "hello", "client_msg_id": expected_id})
         for _ in range(8):
             duplicate = _receive_delivery_frame(ws)
@@ -2350,10 +2352,10 @@ def test_create_session_refuses_context_without_a_profile(api_client: TestClient
     assert r.json()["detail"]["kind"] == "profile_context_unexpected"
 
 
-def test_create_session_refuses_a_malformed_builder_context(api_client: TestClient, logged_in_user):
+def test_create_session_refuses_a_malformed_profile_context(api_client: TestClient, logged_in_user):
     r = api_client.post(
         "/api/chat/sessions",
-        json={"surface": "web", "profile": "agent-builder", "profile_context": {"config": {}}},
+        json={"surface": "web", "profile": "workflow-designer", "profile_context": {"config": {}}},
     )
     assert r.status_code == 400
     assert r.json()["detail"]["kind"] == "profile_context_invalid"
@@ -2365,7 +2367,7 @@ def test_create_session_hands_the_rendered_context_to_the_manager(api_client: Te
     monkeypatch.setattr(chat_mod, "render_profile_context", lambda profile, ctx, user: "## Session context\nagent a1")
     r = api_client.post(
         "/api/chat/sessions",
-        json={"surface": "web", "profile": "agent-builder", "profile_context": {"agent_id": "a1"}},
+        json={"surface": "web", "profile": "workflow-designer", "profile_context": {"artifact_id": "a1"}},
     )
     assert r.status_code == 201, r.text
     mgr = api_client.app.state.chat_manager

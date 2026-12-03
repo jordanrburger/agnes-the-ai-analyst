@@ -5431,7 +5431,7 @@ CATALOG: dict[str, AuditEvent] = {
     "chief_of_staff.merged": AuditEvent(
         "chief_of_staff.merged",
         "mutation",
-        "The server merged a person's separate personal agent (or artifact agent) into their Default agent; params hold "
+        "The server merged a person's separate older agent into their Default agent; params hold "
         "the retired agent id and the counts of what moved, never any content.",
     ),
     "chief_of_staff.about.update": AuditEvent(
@@ -5442,32 +5442,32 @@ CATALOG: dict[str, AuditEvent] = {
     "personal_agent.settings.update": AuditEvent(
         "personal_agent.settings.update",
         "mutation",
-        "A user changed their personal artifact agent settings (automatic following, digest time, time zone).",
+        "A user changed their Artifact updates settings (automatic following, digest time, time zone).",
     ),
     "personal_agent.missed.report": AuditEvent(
         "personal_agent.missed.report",
         "mutation",
-        "A user reported a change their personal artifact agent judged unimportant as one it should have told them about.",
+        "A user reported a change their Artifact updates judged unimportant as one it should have told them about.",
     ),
     "personal_agent.rule.set": AuditEvent(
         "personal_agent.rule.set",
         "mutation",
-        "A user's chat turn proposed a standing rule for their personal artifact agent; it takes effect only when the user confirms it (the rule text is not recorded).",
+        "A user's chat turn proposed a standing rule for their Artifact updates; it takes effect only when the user confirms it (the rule text is not recorded).",
     ),
     "personal_agent.rule.remove": AuditEvent(
         "personal_agent.rule.remove",
         "mutation",
-        "A user's chat turn proposed removing a standing rule of their personal artifact agent; it takes effect only when the user confirms it.",
+        "A user's chat turn proposed removing a standing rule of their Artifact updates; it takes effect only when the user confirms it.",
     ),
     "personal_agent.rule.confirm": AuditEvent(
         "personal_agent.rule.confirm",
         "mutation",
-        "A user confirmed a proposed standing rule or removal for their personal artifact agent with their own credential.",
+        "A user confirmed a proposed standing rule or removal for their Artifact updates with their own credential.",
     ),
     "personal_agent.rule.reject": AuditEvent(
         "personal_agent.rule.reject",
         "mutation",
-        "A user rejected a proposed standing rule or removal for their personal artifact agent.",
+        "A user rejected a proposed standing rule or removal for their Artifact updates.",
     ),
     "artifact.watch.list_all": AuditEvent(
         "artifact.watch.list_all", "read", "An admin listed every user's watches on an artifact (support)."
@@ -6718,6 +6718,21 @@ CATALOG: dict[str, AuditEvent] = {
         "brain_score.run.cancel",
         "mutation",
         "An admin cancelled a Brain Score run.",
+    ),
+    "brain_score.run.test_data_delete": AuditEvent(
+        "brain_score.run.test_data_delete",
+        "mutation",
+        "An admin deleted the hidden test data a Brain Score run's story wrote.",
+    ),
+    "brain_score_story.set": AuditEvent(
+        "brain_score_story.set",
+        "mutation",
+        "An admin set or replaced the story of a Brain Score set.",
+    ),
+    "brain_score_story.remove": AuditEvent(
+        "brain_score_story.remove",
+        "mutation",
+        "An admin removed the story of a Brain Score set.",
     ),
     "brain_score.run.read": AuditEvent(
         "brain_score.run.read",

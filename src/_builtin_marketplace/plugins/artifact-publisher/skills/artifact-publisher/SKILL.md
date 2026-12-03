@@ -789,6 +789,13 @@ the screenshots and read the findings.
   screen size can fail where another loaded. `live_data` is the page's own
   account of itself: it catches data that did not load, it never proves the
   numbers are right.
+- To check the numbers themselves, render with `trace=true` (optionally
+  `selector` for one part of the page). Each viewport's `trace` lists every
+  visible bound number with what the screen showed and the server's own
+  reading of that cell for you: quote the counts of `verified`, `mismatch`
+  and `unverified`, and every `mismatch` with its query, field and key. Only
+  `verified` is evidence; `unstable` means the data moved during the capture,
+  so render again.
 - A screenshot does not guarantee quality. It is one browser at a few sizes:
   say what you saw, never that the page "looks right" everywhere.
 

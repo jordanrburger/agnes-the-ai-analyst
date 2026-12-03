@@ -73,6 +73,7 @@ import {
   useStartOverSend,
   useWorkflowBridge,
   withoutPendingClear,
+  withPrefill,
 } from './useWorkflowBridge'
 import { CLEAR_COMMAND, type StartOverState } from './workflowPropose'
 import { cannotContinue } from './useWorkflowSession'
@@ -83,12 +84,7 @@ import { useVoiceFrames } from './useVoiceFrames'
 import { useVoiceRefresh } from './useVoiceRefresh'
 import { VoiceCallBar } from './VoiceCallBar'
 import { callTarget } from './voiceAgent'
-import {
-  agentPageMenu,
-  ARTIFACT_WATCHING_LABEL,
-  openAgentRunDetails,
-  personalAgentSettingsHref,
-} from './agentPage'
+import { agentPageMenu, openAgentRunDetails } from './agentPage'
 import { useTopicFirstShowRun } from './useTopicFirstShowRun'
 import {
   afterNextPaint,
@@ -136,7 +132,7 @@ import {
   targetFrom,
 } from './artifactTarget'
 import { intentOf, type DiscussSearch } from './discussLink'
-import { chatErrorCopy } from './errorCopy'
+import { chatErrorCopy, openEngineSetup } from './errorCopy'
 import { acceptBody, type ComposerSeed } from './nextActions'
 import { findMainConversation, useAgentLink } from './useAgentLink'
 import { useAgentPick, type AgentPick } from './useAgentPick'
@@ -247,7 +243,6 @@ import { ConversationHistory } from './ConversationHistory'
 import { guardOn, type Bootstrap } from '../../bootstrap'
 import { waitingOn } from './waitingOn'
 import { ChatLoading } from './ChatLoading'
-import { builderRetired } from '../agents-list/model'
 import {
   computerHintFor,
   rememberComputerHint,
@@ -539,7 +534,6 @@ export const ChatPage = ({
       (!lookupThread ||
         (!rail.isPending && (railRow !== undefined || !topicsOn || !topic.isPending))))
   const newestFirst = threadKind === 'main' || threadKind === 'topic'
-  const personal = railRow?.is_personal_agent === true
   const patchTopic = useMutation({
     mutationFn: (body: { title?: string; closed?: boolean }) =>
       client.patchTopic(chatId ?? '', body),
@@ -969,7 +963,12 @@ export const ChatPage = ({
   const replyTo = useCallback(
     (target: BubbleTarget) => {
       flushSync(() =>
-        setReply({ turnId: target.turnId, text: clipExcerpt(target.text), author: agent.label }),
+        setReply({
+          turnId: target.turnId,
+          text: clipExcerpt(target.text),
+          author: target.own ? 'yourself' : agent.label,
+          ...(target.own ? { own: true } : {}),
+        }),
       )
       textareaRef.current?.focus()
     },
@@ -1779,11 +1778,12 @@ export const ChatPage = ({
     ready: !session.loading,
     take: workflowBridge.takeAsk,
     prefill: (text) => {
-      setDraft(text)
+      const next = withPrefill(draft.value, text)
+      setDraft(next)
       requestAnimationFrame(() => {
         const box = textareaRef.current
         box?.focus()
-        box?.setSelectionRange(text.length, text.length)
+        box?.setSelectionRange(next.length, next.length)
       })
     },
     send: (text) => sendToDesigner(text),
@@ -1913,14 +1913,6 @@ export const ChatPage = ({
           label: 'Copy transcript',
           onSelect: () => void copyTranscript(client, chatId, title, agent.label, newestFirst),
         },
-        ...(personal && !panelInParent && !builderRetired()
-          ? [
-              {
-                label: ARTIFACT_WATCHING_LABEL,
-                href: personalAgentSettingsHref(railRow?.agent_id),
-              },
-            ]
-          : []),
         ...pageMenu.map((item, i) => (i === 0 ? { ...item, separator: true } : item)),
         ...topicMenuTail(topicMenu),
       ]
@@ -1994,6 +1986,8 @@ export const ChatPage = ({
       history={history}
       api={api}
       canMentionPeople={admin}
+      canMentionAgents={discuss.subject === null && !isArtifactBound(row)}
+      selfAgentId={agentId ?? landingAgent?.id ?? embeddedIdentity?.id ?? null}
       brand={brand}
       chatId={chatId}
       sessions={sessions.data ?? []}
@@ -2557,6 +2551,7 @@ export const ChatPage = ({
               </div>
             ) : (
               <Transcript
+                onSetupEngine={admin ? openEngineSetup : null}
                 onContinueTopic={
                   canContinueTopic ? (turnId) => continueTopic.mutate(turnId) : undefined
                 }

@@ -19,6 +19,7 @@ import sqlalchemy as sa
 from sqlalchemy import Engine, delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
+from src.brain_testing.visibility import visible
 from src.db_transient import is_transient_db_error
 from src.ingest.embeddings import builtin_dimension
 from src.models.session_facets import SessionFacet
@@ -296,6 +297,7 @@ class SessionTopicsPgRepository:
             )
             .where(e.embedding_version == embedding_version)
             .where(e.embedding_model == embedding_model)
+            .where(visible(e.__table__))
             .where(a.run_id.is_(None) | (a.assigned_at < e.embedded_at))
             .order_by(e.source, e.thread_id)
         )
@@ -353,7 +355,7 @@ class SessionTopicsPgRepository:
 
         a = SessionTopicAssignment
         e = SessionFacetEmbedding
-        orphan = ~sa.exists().where((e.source == a.source) & (e.thread_id == a.thread_id))
+        orphan = ~sa.exists().where((e.source == a.source) & (e.thread_id == a.thread_id) & visible(e.__table__))
         stmt = delete(a.__table__).where(a.run_id == run_id).where(orphan)
         with self._engine.begin() as conn:
             return int(conn.execute(stmt).rowcount or 0)
@@ -483,6 +485,7 @@ class SessionTopicsPgRepository:
             )
             .where((a.run_id == run_id) & (a.topic_id == topic_id))
             .where(sa.text(not_private_sql(a.__tablename__)))
+            .where(visible(f.__table__))
             .order_by(a.distance.asc(), a.thread_id.asc())
         )
         if not spread:
@@ -501,6 +504,7 @@ class SessionTopicsPgRepository:
             .select_from(a.__table__.join(f.__table__, (a.source == f.source) & (a.thread_id == f.thread_id)))
             .where(a.run_id == run_id)
             .where(sa.text(not_private_sql(a.__tablename__)))
+            .where(visible(f.__table__))
         )
         texts: dict[int, list[str]] = {}
         with self._engine.connect() as conn:

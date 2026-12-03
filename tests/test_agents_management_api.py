@@ -834,7 +834,7 @@ def test_admin_cannot_mutate_foreign_agent(mgmt_env):
 # ---------------------------------------------------------------------------
 
 
-def test_plain_pat_rejected_on_management_api(mgmt_env):
+def test_plain_pat_rejected_on_management_api(mgmt_env, chat_setup_off):
     from src.repositories import access_token_repo
 
     token_id = str(uuid.uuid4())
@@ -956,7 +956,7 @@ def test_update_accepts_full_surface_user_pat(mgmt_env, selected_agent_id):
     assert agents_repo().get_by_id(selected_agent_id)["tone"] == "Friendly"
 
 
-def test_update_rejects_stack_surface_pat(mgmt_env, selected_agent_id):
+def test_update_rejects_stack_surface_pat(mgmt_env, selected_agent_id, chat_setup_off):
     from src.repositories import agents_repo
 
     before = agents_repo().get_by_id(selected_agent_id)["tone"]
@@ -979,7 +979,7 @@ def test_full_surface_pat_cannot_update_foreign_agent(mgmt_env, selected_agent_i
     assert response.status_code == expected
 
 
-def test_create_still_rejects_full_surface_pat(mgmt_env):
+def test_create_still_rejects_full_surface_pat(mgmt_env, chat_setup_off):
     token = _user_pat(mgmt_env, "all")
     response = mgmt_env["client"].post("/api/v1/agents", json={"name": "Blocked"}, headers=_auth(token))
     assert response.status_code == 403

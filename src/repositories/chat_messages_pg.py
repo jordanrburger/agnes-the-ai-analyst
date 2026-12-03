@@ -21,6 +21,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 from app.chat.types import ChatMessage, ConversationHead, DuplicateClientMessage
+from src.brain_testing.context import stamp_value
 
 
 class TopicClosedOnAdmission(RuntimeError):
@@ -76,13 +77,13 @@ def insert_message_on(
             "(id, session_id, role, content, tool_calls, parts, tokens_in, "
             "tokens_out, cache_read_tokens, cache_creation_tokens, "
             "llm_calls, llm_duration_ms, llm_ttfb_ms, spend_usd, "
-            "model, sender_email, turn_id, client_msg_id, sender_agent_id, sender_session_id, copied_from_message_id, created_at) "
+            "model, sender_email, turn_id, client_msg_id, sender_agent_id, sender_session_id, copied_from_message_id, created_at, test_run_id) "
             "VALUES (:id, :session_id, :role, :content, "
             "CAST(:tool_calls AS JSONB), CAST(:parts AS JSONB), "
             ":tokens_in, :tokens_out, :cache_read_tokens, :cache_creation_tokens, "
             ":llm_calls, :llm_duration_ms, :llm_ttfb_ms, :spend_usd, "
             ":model, :sender_email, :turn_id, :client_msg_id, :sender_agent_id, :sender_session_id, "
-            ":copied_from_message_id, :created_at)"
+            ":copied_from_message_id, :created_at, :test_run_id)"
         ),
         {
             "id": msg_id,
@@ -107,6 +108,7 @@ def insert_message_on(
             "sender_session_id": sender_session_id,
             "copied_from_message_id": copied_from_message_id,
             "created_at": now,
+            "test_run_id": stamp_value(),
         },
     )
     conn.execute(

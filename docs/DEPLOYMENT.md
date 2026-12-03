@@ -2540,6 +2540,10 @@ The same matcher pins `/p/*/data/refresh` and `/p/*/data/refresh/*` to the
 gateway: a per-reader refresh started with `?progressive=1` is tracked in the
 memory of the process that accepted it, and the page polls that process for
 each finished entry. A restart loses the run and the page starts a new one.
+It also pins `/p/*/data/query`, the one streaming request a per-reader report
+opens with while `artifact_live_direct` is on: its queries take the same
+per-reader query slots as a refresh, and those slots are counted in the memory
+of one process, so two tabs of one reader share them only on the gateway.
 
 ### Chat LLM credential failures (runbook)
 

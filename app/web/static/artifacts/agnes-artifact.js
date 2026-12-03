@@ -91,6 +91,11 @@
   var tokenDeadline = 0;         /* Date.now() at which the current token expires (0: unknown) */
   var retryDelay = 0;            /* the next renewal-retry backoff, ms */
   var disconnected = false;      /* a renewal was refused: only a reload helps */
+  var direct = null;
+  var directGeneration = 0;
+  var directOff = false;
+  var directSkip = Object.create(null);
+  var directResults = Object.create(null);
 
   /* The statuses `/data/token` answers when it has DECIDED: 403
      invalid_data_token / sign_in_required / password_required /
@@ -187,6 +192,7 @@
     if (error.code !== "audience_exceeded" || !error.detail || !error.detail.reason) { return; }
     disclosureEpoch += 1;
     preparedShown = null;
+    directResults = Object.create(null);
     resetCache();
     fetchedAt = {};
     if (pass) { pass.delivered = Object.create(null); }
@@ -346,7 +352,7 @@
     return out;
   }
 
-  function send(url, method, payload, started) {
+  function send(url, method, payload, started, stream) {
     var init = {
       method: method,
       headers: headers(url),
@@ -360,6 +366,11 @@
     var epoch = disclosureEpoch;
     var answered = started ? started.then(null, function () { return fetch(url, init); }) : fetch(url, init);
     return answered.then(function (response) {
+      if (stream && response.ok) {
+        var gone = refusedSince(epoch);
+        if (gone) { throw gone; }
+        return response;
+      }
       return response.json().catch(function () { return {}; }).then(function (body) {
         if (!response.ok) {
           var error = new Error(errorText(body, "http_" + response.status));
@@ -391,9 +402,10 @@
       : Promise.resolve();
     return ready.then(function () {
       if (disconnected) { throw disconnectedError(); }
-      return send(url, method, payload, options && options.started).catch(function (error) {
+      var stream = !!(options && options.stream);
+      return send(url, method, payload, options && options.started, stream).catch(function (error) {
         if (!token || disconnected || error.status !== 403 || error.code !== "invalid_data_token") { return locked(error); }
-        return renew().then(function () { return send(url, method, payload).catch(locked); }, function () { throw error; });
+        return renew().then(function () { return send(url, method, payload, null, stream).catch(locked); }, function () { throw error; });
       });
     });
   }
@@ -703,7 +715,232 @@
   }
 
   function refreshOnOpen() {
-    if (dueOnOpen()) { Agnes.refresh().catch(function () {}); }
+    if (directWanted() || dueOnOpen()) { Agnes.refresh().catch(function () {}); }
+  }
+
+  function directWanted() {
+    return !directOff && !!token && !disconnected && !!manifest && manifest.mode === "viewer" &&
+      manifest.direct === true && !manifest.held;
+  }
+
+  function directSkipped() {
+    for (var name in directSkip) {
+      if (Object.prototype.hasOwnProperty.call(directSkip, name)) { return true; }
+    }
+    return false;
+  }
+
+  function directFallback(error) {
+    if (!error) { return false; }
+    return (error.status === 404 && error.code === "direct_unavailable") ||
+      (error.status === 429 && error.code === "direct_open_busy") || (!error.status && !error.code);
+  }
+
+  function directError(failure) {
+    var detail = { error: failure.code, message: failure.message || failure.code, hint: failure.hint || null };
+    var error = new Error(errorText(detail, failure.code));
+    error.status = Number(failure.status) || 500;
+    error.code = failure.code;
+    error.detail = detail;
+    return error;
+  }
+
+  function directBody(line) {
+    return {
+      columns: Array.isArray(line.columns) ? line.columns : [],
+      rows: Array.isArray(line.rows) ? line.rows : [],
+      row_count: typeof line.row_count === "number" ? line.row_count : null,
+      truncated: !!line.truncated,
+      refreshed_at: line.refreshed_at || null,
+      stale_seconds: 0,
+      last_error: null,
+      generation: line.generation
+    };
+  }
+
+  function directKept(kept) {
+    if (kept.error) { return { promise: Promise.reject(directError(kept.error)), at: kept.at }; }
+    return { promise: Promise.resolve(copyBody(kept.body)), at: kept.at };
+  }
+
+  function directKeep(stream, name, kept, always) {
+    var slot = stream.pending[name];
+    delete stream.pending[name];
+    kept.at = Date.now();
+    kept.epoch = stream.epoch;
+    var current = stream === direct && stream.epoch === disclosureEpoch;
+    if (current) {
+      directResults[name] = kept;
+      delete preparedRows[name];
+      entryGeneration[name] = (entryGeneration[name] || 0) + 1;
+      delete cache[name];
+      delete rowReads[name];
+    }
+    if (slot) { slot.resolve(current || always ? kept : null); }
+  }
+
+  function directRelease(stream) {
+    Object.keys(stream.pending).forEach(function (name) {
+      var slot = stream.pending[name];
+      delete stream.pending[name];
+      slot.resolve(null);
+    });
+  }
+
+  function directLine(stream, text) {
+    var line = JSON.parse(text);
+    if (!line || typeof line !== "object" || line.generation !== stream.generation) { return; }
+    if (line.done === true) { stream.done = true; return; }
+    var name = line.name;
+    if (typeof name !== "string" || !stream.pending[name]) { return; }
+    if (line.error && line.error.code === "direct_unsupported") {
+      directSkip[name] = true;
+      var slot = stream.pending[name];
+      delete stream.pending[name];
+      slot.resolve(null);
+      return;
+    }
+    directKeep(stream, name, line.error && typeof line.error.code === "string" ? { error: line.error } : { body: directBody(line) });
+    if (stream === direct) { announce("progress", [name]); }
+  }
+
+  function directFailRest(stream, failure, always) {
+    Object.keys(stream.pending).forEach(function (name) { directKeep(stream, name, { error: failure }, always); });
+  }
+
+  function directRead(stream, response) {
+    var reader = response && response.body && typeof response.body.getReader === "function" ? response.body.getReader() : null;
+    var broken = { code: "live_data_stream_broken", status: 502, message: "the numbers stopped arriving; refresh the report to try again" };
+    if (!reader || typeof TextDecoder !== "function") { directFailRest(stream, broken); return Promise.resolve(); }
+    stream.reader = reader;
+    var decoder = new TextDecoder();
+    var buffered = "";
+    var received = false;
+    function pump() {
+      return reader.read().then(function (chunk) {
+        if (chunk.value && chunk.value.length) { received = true; }
+        if (stream !== direct || stream.epoch !== disclosureEpoch) {
+          reader.cancel().catch(function () {});
+          directRelease(stream);
+          return null;
+        }
+        buffered += chunk.done ? decoder.decode() : decoder.decode(chunk.value, { stream: true });
+        var at = buffered.indexOf("\n");
+        while (at >= 0) {
+          var text = buffered.slice(0, at);
+          buffered = buffered.slice(at + 1);
+          if (text.trim()) { directLine(stream, text); }
+          at = buffered.indexOf("\n");
+        }
+        if (!chunk.done) { return pump(); }
+        if (buffered.trim()) { directLine(stream, buffered); }
+        if (!stream.done) { stream.failed = broken; }
+        directFailRest(stream, broken);
+        return null;
+      });
+    }
+    return pump().then(null, function (error) {
+      if (!received && stream === direct) { throw error; }
+      stream.failed = broken;
+      directFailRest(stream, broken);
+    });
+  }
+
+  function directStart() {
+    var names = [];
+    ((manifest && manifest.queries) || []).forEach(function (query) {
+      if (query && typeof query.name === "string" && !directSkip[query.name]) { names.push(query.name); }
+    });
+    directGeneration += 1;
+    var stream = {
+      generation: directGeneration, epoch: disclosureEpoch, names: names, pending: Object.create(null),
+      done: false, failed: null, reader: null
+    };
+    names.forEach(function (name) {
+      var slot = {};
+      slot.promise = new Promise(function (resolve) { slot.resolve = resolve; });
+      stream.pending[name] = slot;
+    });
+    var previous = direct;
+    direct = stream;
+    if (previous && previous.reader) { previous.reader.cancel().catch(function () {}); }
+    return stream;
+  }
+
+  function refreshDirect() {
+    var stream = directStart();
+    var started = Date.now();
+    var run = call("/query", { method: "POST", body: { queries: stream.names, generation: stream.generation }, stream: true })
+      .then(function (response) { return directRead(stream, response); })
+      .then(function () {
+        lastRefreshMs = Date.now() - started;
+        if (stream === direct && directSkipped()) {
+          refreshing = null;
+          return Agnes.refresh();
+        }
+        announce();
+        return {
+          status: stream.failed ? "failed" : "done",
+          error: stream.failed ? stream.failed.code : null,
+          refreshed: !stream.failed,
+          generation: stream.generation
+        };
+      }, function (error) {
+        if (stream === direct && directFallback(error)) {
+          directOff = true;
+          refreshing = null;
+          var legacy = Agnes.refresh();
+          directRelease(stream);
+          return legacy;
+        }
+        if (stream === direct) { directResults = Object.create(null); }
+        directFailRest(stream, { code: error.code || "refresh_failed", status: error.status || 500, message: error.message }, true);
+        throw error;
+      });
+    refreshing = run;
+    var settle = function () {
+      if (refreshing === run) { refreshing = null; }
+      refreshState();
+    };
+    run.then(settle, settle);
+    refreshState();
+    return run;
+  }
+
+  function directReadOnce(name) {
+    if (!directWanted() || directSkip[name]) { return null; }
+    var kept = directResults[name];
+    if (kept && kept.epoch === disclosureEpoch) { return directKept(kept); }
+    if (!direct || direct.epoch !== disclosureEpoch) { Agnes.refresh().catch(function () {}); }
+    var prepared = preparedRead(name);
+    if (prepared) { return prepared; }
+    var stream = direct;
+    var slot = stream && stream.epoch === disclosureEpoch ? stream.pending[name] : null;
+    if (!slot) { return null; }
+    return { promise: slot.promise.then(function (kept) { return kept ? directKept(kept).promise : readOnce(name).promise; }), at: 0 };
+  }
+
+  function withDirect(q) {
+    if (!q || !directWanted()) { return q; }
+    var kept = Object.prototype.hasOwnProperty.call(directResults, q.name) ? directResults[q.name] : null;
+    if (!kept || kept.epoch !== disclosureEpoch) { return q; }
+    var shown = {};
+    for (var key in q) { if (Object.prototype.hasOwnProperty.call(q, key)) { shown[key] = q[key]; } }
+    if (kept.body) {
+      shown.refreshed_at = kept.body.refreshed_at;
+      shown.last_attempt_at = kept.body.refreshed_at;
+      shown.as_of = null;
+      shown.row_count = kept.body.row_count;
+      shown.truncated = kept.body.truncated;
+      shown.stale_seconds = 0;
+      shown.last_error = null;
+      shown.refusal = null;
+      shown.run_date = null;
+    } else {
+      shown.refreshed_at = null;
+      shown.last_error = kept.error.message || kept.error.code;
+    }
+    return shown;
   }
 
   var HOLD_POLL_MS = 5000;
@@ -935,6 +1172,8 @@
 
   function readOnce(name) {
     dropExpiredPrepared();
+    var viaDirect = directReadOnce(name);
+    if (viaDirect) { return viaDirect; }
     if (delivering && delivering[name]) { return seedRead(delivering[name], name); }
     var seed = takeSeed(name);
     if (seed && delivering) { delivering[name] = seed; }
@@ -1251,6 +1490,171 @@
   }
 
   var bindingSignature = "";
+  var TRACE_FORMATS = { number: true, percent: true, currency: true, text: true };
+  var TRACE_RESULT = /^[A-Za-z0-9_-]{1,64}$/;
+  var TRACE_TEXT = 200;
+  var TRACE_SELECTOR = 300;
+  var TRACE_DEFAULT_ELEMENTS = 500;
+  var TRACE_MAX_ELEMENTS = 2000;
+
+  function markAttr(el, name, value) {
+    if (value) { el.setAttribute(name, value); } else { el.removeAttribute(name); }
+  }
+
+  function boundName(value) {
+    if (typeof value !== "string" || !value.trim()) { return ""; }
+    return value.trim().length <= 200 ? value.trim() : "";
+  }
+
+  function cssIdent(value) {
+    if (window.CSS && typeof window.CSS.escape === "function") { return window.CSS.escape(value); }
+    return String(value).replace(/^(\d)|[^A-Za-z0-9_\-\u00a0-\uffff]/g, function (match, digit) {
+      return "\\" + (digit || match).charCodeAt(0).toString(16) + " ";
+    });
+  }
+
+  function selectorOf(el) {
+    var parts = [];
+    var node = el;
+    while (node && node.nodeType === 1) {
+      if (node.id) { parts.unshift("#" + cssIdent(node.id)); break; }
+      var tag = String(node.tagName || "").toLowerCase();
+      var parent = node.parentElement;
+      if (!parent) { parts.unshift(tag); break; }
+      var index = 1;
+      for (var sib = node.previousElementSibling; sib; sib = sib.previousElementSibling) {
+        if (sib.tagName === node.tagName) { index += 1; }
+      }
+      parts.unshift(tag + ":nth-of-type(" + index + ")");
+      node = parent;
+    }
+    var selector = parts.join(" > ");
+    return selector.length <= TRACE_SELECTOR ? selector : "";
+  }
+
+  function shownOnScreen(el) {
+    if (typeof el.getClientRects === "function" && el.getClientRects().length === 0) { return false; }
+    if (typeof window.getComputedStyle !== "function") { return true; }
+    var own = window.getComputedStyle(el);
+    if (own.visibility === "hidden" || own.visibility === "collapse") { return false; }
+    for (var node = el; node && node.nodeType === 1; node = node.parentElement) {
+      var style = window.getComputedStyle(node);
+      if (style.display === "none" || parseFloat(style.opacity) === 0) { return false; }
+    }
+    return true;
+  }
+
+  function numberSeparators() {
+    var found = ",.";
+    try {
+      new Intl.NumberFormat().formatToParts(12345.6).forEach(function (part) {
+        if (part.type === "group") { found = part.value + found.charAt(1); }
+        if (part.type === "decimal") { found = found.charAt(0) + part.value; }
+      });
+    } catch (err) { return ",."; }
+    return found;
+  }
+
+  function nearAttr(el, root, name) {
+    var holder = typeof el.closest === "function" ? el.closest("[" + name + "]") : null;
+    if (!holder || !(holder === root || (typeof root.contains === "function" && root.contains(holder)))) { return null; }
+    return { el: holder, value: holder.getAttribute(name) };
+  }
+
+  function typedKey(found) {
+    if (!found) { return null; }
+    var type = found.el.getAttribute("data-agnes-key-type");
+    var text = String(found.value);
+    if (type === "number" && text.trim() !== "" && isFinite(Number(text))) { return Number(text); }
+    if (type === "boolean" && (text === "true" || text === "false")) { return text === "true"; }
+    return text.slice(0, 200);
+  }
+
+  function shownText(el) {
+    var text = typeof el.innerText === "string" ? el.innerText : el.textContent;
+    return String(text || "").replace(/\s+/g, " ").trim().slice(0, TRACE_TEXT);
+  }
+
+  function traceRow(found) {
+    return found && /^[0-9]{1,7}$/.test(String(found.value)) ? Number(found.value) : null;
+  }
+
+  function traceEntry(el) {
+    var root = typeof el.closest === "function" ? el.closest("[data-agnes-query],[data-agnes-dataset]") : null;
+    if (!root) { return null; }
+    var dataset = root.getAttribute("data-agnes-dataset");
+    var query = String((dataset !== null ? dataset : root.getAttribute("data-agnes-query")) || "").trim().slice(0, 64);
+    var field = boundName(el.getAttribute("data-agnes-column"));
+    if (!query || !field) { return null; }
+    var keyField = nearAttr(el, root, "data-agnes-key-field");
+    var format = nearAttr(el, root, "data-agnes-format");
+    var source = nearAttr(el, root, "data-agnes-source");
+    var result = nearAttr(el, root, "data-agnes-result");
+    var sourceName = dataset !== null ? "static" : source && source.value === "component" ? "component" : "author";
+    return {
+      selector: selectorOf(el),
+      query: query,
+      result: sourceName !== "static" && result && TRACE_RESULT.test(result.value) ? result.value : null,
+      key_field: keyField ? boundName(keyField.value) || null : null,
+      key: typedKey(nearAttr(el, root, "data-agnes-key")),
+      field: field,
+      format: format && TRACE_FORMATS[format.value] === true ? format.value : null,
+      text: shownText(el),
+      source: sourceName,
+      separators: numberSeparators(),
+      row: traceRow(nearAttr(el, root, "data-agnes-row"))
+    };
+  }
+
+  function traceElements(options) {
+    var limit = Math.floor(Number(options.max_elements));
+    limit = limit > 0 ? Math.min(limit, TRACE_MAX_ELEMENTS) : TRACE_DEFAULT_ELEMENTS;
+    if (options.element) {
+      var single = options.element.nodeType === 1 ? traceEntry(options.element) : null;
+      return { generation: requestLog.generation, scope_found: !!single, elements: single ? [single] : [], hidden: 0, untraced: 0, total: single ? 1 : 0, truncated: false };
+    }
+    var scopes = [document];
+    if (typeof options.selector === "string" && options.selector) {
+      var found = [];
+      try { found = Array.prototype.slice.call(document.querySelectorAll(options.selector)); } catch (err) { found = []; }
+      scopes = found.filter(function (s) {
+        return !found.some(function (other) { return other !== s && typeof other.contains === "function" && other.contains(s); });
+      });
+      if (!scopes.length) { return { generation: requestLog.generation, scope_found: false, elements: [], hidden: 0, untraced: 0, total: 0, truncated: false }; }
+    }
+    var within = function (selector) {
+      var out = [];
+      scopes.forEach(function (scope) {
+        if (scope !== document && typeof scope.matches === "function" && scope.matches(selector)) { out.push(scope); }
+        Array.prototype.slice.call(scope.querySelectorAll(selector)).forEach(function (el) { out.push(el); });
+      });
+      return out;
+    };
+    var cells = within("[data-agnes-column]");
+    var elements = [];
+    var hidden = 0;
+    var total = 0;
+    cells.forEach(function (el) {
+      var entry = traceEntry(el);
+      if (!entry) { return; }
+      if (!shownOnScreen(el)) { hidden += 1; return; }
+      total += 1;
+      if (elements.length < limit) { elements.push(entry); }
+    });
+    var untraced = 0;
+    within("[data-agnes-query]").forEach(function (el) {
+      if (!el.querySelector("[data-agnes-column]") && !el.hasAttribute("data-agnes-column") && shownOnScreen(el)) { untraced += 1; }
+    });
+    return {
+      generation: requestLog.generation,
+      scope_found: true,
+      elements: elements,
+      hidden: hidden,
+      untraced: untraced,
+      total: total,
+      truncated: total > elements.length
+    };
+  }
 
   function openRequests() {
     var open = 0;
@@ -1362,7 +1766,7 @@
           }
           cache[name] = body;
           fetchedAt[name] = at || Date.now();
-          return body;
+          return copyBody(body);
         });
     },
 
@@ -1379,7 +1783,7 @@
       }).then(function (result) {
         var late = refusedSince(epoch);
         if (late) { throw late; }
-        return result;
+        return copyBody(result);
       });
     },
 
@@ -1396,7 +1800,7 @@
           forgetSeed(name);
           return Agnes.data(name).then(function (fresh) { return (fresh && fresh.verification) || null; });
         }
-        return current;
+        return copyBody(current);
       });
     },
 
@@ -1416,6 +1820,7 @@
          `refresh_required` share ONE refresh (in `viewer` mode each would
          otherwise run the whole query bundle against the warehouse). */
       if (refreshing) { return refreshing; }
+      if (directWanted() && !directSkipped()) { return refreshDirect(); }
       pass = {
         progressive: false, cold: Object.create(null), done: Object.create(null), delivered: Object.create(null),
         epoch: disclosureEpoch
@@ -1471,7 +1876,7 @@
       var earlierDay = false;
       var today = Math.floor(Date.now() / 86400000);
       for (var i = 0; i < queries.length; i++) {
-        var q = withPrepared(queries[i]);
+        var q = withDirect(withPrepared(queries[i]));
         var shownAt = q.refreshed_at ? q.as_of || q.refreshed_at : null;
         if (perReader && shownAt && (oldestAsOf === null || Date.parse(shownAt) < Date.parse(oldestAsOf))) { oldestAsOf = shownAt; }
         if (perReader && !q.refreshed_at) { (q.last_error || q.refusal ? withheld : notComputed).push(q.name); }
@@ -1583,19 +1988,33 @@
        as the reader, from the name. Bounded like the messages that carry
        them (64 / 200 characters); a blank name clears the binding. Returns
        `el` so it chains with `document.getElementById(...)`. */
-    bind: function (el, name, key) {
+    bind: function (el, name, key, opts) {
       if (!el || typeof el.setAttribute !== "function") { return el; }
       var query = name === undefined || name === null ? "" : String(name).trim().slice(0, 64);
       if (query) { el.setAttribute("data-agnes-query", query); } else { el.removeAttribute("data-agnes-query"); }
       /* The key is the ROW the element shows: binding without one means
          "no row" — a stale key from an earlier bind must not survive a
          rebind to another query. */
-      if (key !== undefined && key !== null && String(key).trim()) {
+      if (typeof key === "string") {
+        el.setAttribute("data-agnes-key", key.slice(0, 200));
+      } else if (key !== undefined && key !== null && String(key).trim()) {
         el.setAttribute("data-agnes-key", String(key).trim().slice(0, 200));
       } else {
         el.removeAttribute("data-agnes-key");
       }
+      var keyType = query && (typeof key === "number" && isFinite(key) || typeof key === "boolean") ? typeof key : "";
+      var options = query && opts && typeof opts === "object" ? opts : {};
+      markAttr(el, "data-agnes-key-type", keyType);
+      markAttr(el, "data-agnes-column", boundName(options.field));
+      markAttr(el, "data-agnes-key-field", boundName(options.key_field));
+      markAttr(el, "data-agnes-format", TRACE_FORMATS[options.format] === true ? options.format : "");
+      markAttr(el, "data-agnes-result", typeof options.result === "string" && TRACE_RESULT.test(options.result) ? options.result : "");
+      el.removeAttribute("data-agnes-source");
       return el;
+    },
+
+    trace: function (options) {
+      return traceElements(options || {});
     },
 
     formResponses: function () { return formResponses; },
@@ -2154,7 +2573,11 @@
       announce();
       document.dispatchEvent(new CustomEvent("agnes:data", { detail: Agnes.freshness() }));
       autoRefresh();
-      if (dueOnOpen()) { window.setTimeout(refreshOnOpen, 0); }
+      if (directWanted()) {
+        refreshOnOpen();
+      } else if (dueOnOpen()) {
+        window.setTimeout(refreshOnOpen, 0);
+      }
       if (screenAsked) { screenSoon(); }
     }, function (error) {
       manifestSettled = true;

@@ -24,7 +24,7 @@ have not made before.
 | `artifact_working_copy_publish` | `agnes artifact working-copy publish ID --expected-revision N [--overwrite] [--working-copy-id ID]` | `POST /api/artifacts/{id}/working-copy/publish` | only on the person's request; `working_copy_stale` means a newer version exists |
 | `artifact_working_copy_discard` | `agnes artifact working-copy discard ID` | `DELETE /api/artifacts/{id}/working-copy` | only on the person's request |
 | `artifact_working_copy_restore` | `agnes artifact working-copy restore ID --revision R --expected-revision N` | `POST /api/artifacts/{id}/working-copy/restore` | the person who holds the copy |
-| `artifact_render` | `agnes render ID [--version N] [--viewport desktop --viewport phone] [--out DIR]` or `agnes render URL --url` | `POST /api/render-jobs` then `GET /api/render-jobs/{id}` | readers of the artifact; a URL only within the instance's sandbox egress rules; only while rendering is turned on |
+| `artifact_render` | `agnes render ID [--version N] [--viewport desktop --viewport phone] [--trace [--selector CSS]] [--out DIR]` or `agnes render URL --url` | `POST /api/render-jobs` then `GET /api/render-jobs/{id}` | readers of the artifact; a URL only within the instance's sandbox egress rules; only while rendering is turned on |
 | `artifact_list` | `agnes artifact list [QUERY]` | `GET /api/artifacts` | anyone |
 | `artifact_versions` | `agnes artifact versions ID` / `show ID --version N` | `GET /api/artifacts/{id}/versions[/{n}]` | readers |
 | `artifact_diff` | `agnes artifact diff ID A..B [--format unified\|json\|html]` | `GET /api/artifacts/{id}/diff/{a}..{b}?fmt=` | readers |
@@ -333,12 +333,12 @@ How to use them: the `artifact-live-data` skill.
 | `artifact_recent_remove` | `agnes artifact recent remove ID` | `POST /api/me/recent-artifacts/remove` |
 | `artifact_recent_clear` | `agnes artifact recent clear` | `DELETE /api/me/recent-artifacts` |
 | `artifact_recent_settings` | `agnes artifact recent retention [--days N \| --reset]` | `GET`/`PUT /api/me/recent-artifacts/settings` |
-| `personal_agent_settings` | `agnes artifact follow settings` | `GET /api/me/personal-agent/settings` |
-| `personal_agent_settings_update` | `agnes artifact follow settings [--auto-follow on\|off] [--digest-time HH:MM\|default] [--timezone TZ\|default] [--pause\|--resume]` | `PATCH /api/me/personal-agent/settings` |
-| `personal_agent_status` | `agnes personal-agent runs` | `GET /api/me/personal-agent` |
-| `personal_agent_rules` | `agnes personal-agent rules` | `GET /api/me/personal-agent/rules` |
-| `personal_agent_rule_set` | — (proposes only, in the person's own chat turn, after approval; the person applies it with `agnes personal-agent rules confirm ID`) | `POST /api/me/personal-agent/rules` |
-| `personal_agent_rule_remove` | — (proposes only, in the person's own chat turn, after approval; the person applies it with `agnes personal-agent rules confirm ID`) | `DELETE /api/me/personal-agent/rules/{id}` |
+| `personal_agent_settings` | `agnes artifact follow settings` | `GET /api/me/artifact-updates/settings` |
+| `personal_agent_settings_update` | `agnes artifact follow settings [--auto-follow on\|off] [--digest-time HH:MM\|default] [--timezone TZ\|default] [--pause\|--resume]` | `PATCH /api/me/artifact-updates/settings` |
+| `personal_agent_status` | `agnes artifact updates runs` | `GET /api/me/artifact-updates` |
+| `personal_agent_rules` | `agnes artifact updates rules` | `GET /api/me/artifact-updates/rules` |
+| `personal_agent_rule_set` | — (proposes only, in the person's own chat turn, after approval; the person applies it with `agnes artifact updates rules confirm ID`) | `POST /api/me/artifact-updates/rules` |
+| `personal_agent_rule_remove` | — (proposes only, in the person's own chat turn, after approval; the person applies it with `agnes artifact updates rules confirm ID`) | `DELETE /api/me/artifact-updates/rules/{id}` |
 
 Reads and webhooks are for the owner and Editors; watches and channels
 belong to the person who creates them. Details: `notifications.md`.

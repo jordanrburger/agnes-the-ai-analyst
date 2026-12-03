@@ -1760,7 +1760,6 @@ flowchart LR
   e_apiStandingInstructions -->|"standing_instructions and their revisions [SQL]"| e_appState
   e_apiStandingInstructions -->|"Capture context of the executing turn [in-process or Redis]"| e_coordination
   e_apiStandingInstructions -->|"One record per extraction call [in-process]"| e_apiLlmObservability
-  e_apiBuilders -->|"Applies an agent patch through the agent validators [in-process]"| e_apiAgentsApi
   e_apiBuilders -->|"Clamps proposed example questions to the package API's limits [in-process]"| e_apiStackApi
   e_apiBuilders -->|"Reads a candidate table's RBAC-checked columns for the semantic-model builder…"| e_apiCatalog
   e_apiBuilders -->|"Records product events [in-process]"| e_apiProductEvents
@@ -1981,12 +1980,13 @@ flowchart LR
   e_apiRender -->|"Builds the render image and runs one render job [HTTP]"| e_appsRunner
   e_apiRender -->|"Render jobs, findings and screenshots [SQL]"| e_appState
   e_apiRender -->|"Stores single-use render grants [in-process or Redis]"| e_coordination
+  e_apiRender -->|"Reads each traced number's stored result again under the caller's current…"| e_apiArtifactsLiveData
   e_apiArtifactsReader -->|"Redeems a render grant and holds a render-bound asset token only while the job…"| e_apiRender
   e_apiRender -->|"Takes one artifact preview screenshot at a time and asks for a recycle after a…"| e_appsRunner
   e_apiArtifactsReader -->|"Redeems an identity-less preview grant; preview-bound data and asset tokens…"| e_apiRender
   e_apiArtifactsService -->|"Queues a preview after a live publish or head pin, and cancels previews and…"| e_apiRender
   e_apiArtifactsReader -->|"Audience, secrets and the design kit; renders a working-copy preview with the…"| e_apiArtifactsService
-  e_apiArtifactsReader -->|"Serves live data and queues a refresh [in-process]"| e_apiArtifactsLiveData
+  e_apiArtifactsReader -->|"Serves live data, queues a refresh and streams a per-reader open in one…"| e_apiArtifactsLiveData
   e_apiArtifactsReader -->|"Similar sections: Nearby at section level under the reader's list filters…"| e_apiArtifacts
   e_apiArtifactsReader -->|"Reads current curation and bounded hierarchy snapshots using reader-host…"| e_apiArtifactKnowledgeSpaces
   e_apiArtifactsReader -->|"Resolves the PAT a CLI or agent reader presents; checks PAT expiry and session…"| e_apiPatResolver
@@ -3166,6 +3166,7 @@ flowchart LR
   e_wkArtifactsJobs["Artifacts maintenance jobs<br/>[Component in role: worker: Python]"]
   e_wkBrainScore["Brain Score runs<br/>[Component in role: worker: Python]"]
   e_wkBrainPages["Brain pages<br/>[Component in role: worker]"]
+  e_wkBrainTesting["Brain test cleanup<br/>[Component in role: worker]"]
   e_appsRunner["apps-runner<br/>[Container in Agnes: Python]"]
   e_coordination["Coordination backend<br/>[Container in Agnes: in-process #124; Redis]"]
   e_appState[("App state<br/>[Container in Agnes: PostgreSQL #124; DuckDB]")]
@@ -3224,6 +3225,7 @@ flowchart LR
   e_wkRuntime -->|"ontology-auto-proposal [in-process]"| e_wkOntologyProposal
   e_wkRuntime -->|"graph-record-reconcile [in-process]"| e_wkGraphRecords
   e_wkRuntime -->|"brain-pages-sync, brain-pages-settle and brain-pages-audit [in-process]"| e_wkBrainPages
+  e_wkRuntime -->|"brain-test-cleanup [in-process]"| e_wkBrainTesting
   e_wkRuntime -->|"brain-score-run, claimed only by a process that runs chat [in-process]"| e_wkBrainScore
   e_wkRuntime -->|"artifacts blob delete, reconcile, summarize, code-review, usage, visit-closing…"| e_wkArtifactsJobs
   e_wkRuntime -->|"knowledge-repository-index [in-process]"| e_wkKnowledgeRepositoryIndex
@@ -3310,7 +3312,7 @@ flowchart LR
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_apiAppFactory,e_apiConfig,e_apiTelemetry,e_apiEgressSafety,e_apiAuthProviders,e_apiPeople,e_apiCatalog,e_apiManifest,e_apiJiraConnector,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiSharepointAccess,e_apiBrainScore,e_apiStandingInstructions,e_apiWorkflows,e_apiArtifactsService,e_apiArtifactsSharing,e_apiArtifactsLiveData,e_apiArtifactsPreparedNumbers,e_apiDataAppTables,e_apiInstanceAdmin,e_apiOnboarding,e_apiLlmObservability,e_apiOpsExport,e_apiIssues,e_apiPushDevices,e_apiNotify,e_apiWalletApi,e_apiWalletPayments,e_apiWalletAccess,e_apiVoice,e_gwAgentSessions,e_gwChatManager,e_gwAgentRuns,e_wkRuntime,e_wkProductJobs,e_wkPersonalAgent,e_wkWorkflowWatcher,e_wkDeliveries,e_wkPush,e_wkProductEventsJobs,e_wkOpsExport,e_wkOrchestrator,e_wkMirror,e_wkCrawler,e_wkSpPermissions,e_wkSpFreshness,e_wkDocumentSources,e_wkFacts,e_wkLlmClient,e_wkMonitoring,e_wkMemoryCapture,e_wkMemoryChecks,e_wkSessionAnalysis,e_wkSessionCollector,e_wkOntologyProposal,e_wkGraphRecords,e_wkKnowledgePackaging,e_wkMarketplaceSync,e_wkKnowledgeRepositoryIndex,e_wkArtifactsJobs,e_wkBrainScore,e_wkBrainPages component
+  class e_apiAppFactory,e_apiConfig,e_apiTelemetry,e_apiEgressSafety,e_apiAuthProviders,e_apiPeople,e_apiCatalog,e_apiManifest,e_apiJiraConnector,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiSharepointAccess,e_apiBrainScore,e_apiStandingInstructions,e_apiWorkflows,e_apiArtifactsService,e_apiArtifactsSharing,e_apiArtifactsLiveData,e_apiArtifactsPreparedNumbers,e_apiDataAppTables,e_apiInstanceAdmin,e_apiOnboarding,e_apiLlmObservability,e_apiOpsExport,e_apiIssues,e_apiPushDevices,e_apiNotify,e_apiWalletApi,e_apiWalletPayments,e_apiWalletAccess,e_apiVoice,e_gwAgentSessions,e_gwChatManager,e_gwAgentRuns,e_wkRuntime,e_wkProductJobs,e_wkPersonalAgent,e_wkWorkflowWatcher,e_wkDeliveries,e_wkPush,e_wkProductEventsJobs,e_wkOpsExport,e_wkOrchestrator,e_wkMirror,e_wkCrawler,e_wkSpPermissions,e_wkSpFreshness,e_wkDocumentSources,e_wkFacts,e_wkLlmClient,e_wkMonitoring,e_wkMemoryCapture,e_wkMemoryChecks,e_wkSessionAnalysis,e_wkSessionCollector,e_wkOntologyProposal,e_wkGraphRecords,e_wkKnowledgePackaging,e_wkMarketplaceSync,e_wkKnowledgeRepositoryIndex,e_wkArtifactsJobs,e_wkBrainScore,e_wkBrainPages,e_wkBrainTesting component
   class e_appState datastore
   class e_keboola,e_anthropic,e_vertex,e_llmGateway,e_slack,e_googleChat,e_telegram,e_apns,e_smtpRelay,e_webhookReceivers,e_supportTracker,e_usageReceiver,e_evmChain,e_x402Network external
   class e_appsRunner,e_coordination infra
@@ -3692,6 +3694,7 @@ flowchart LR
         e_wkArtifactsJobs["Artifacts maintenance jobs<br/>[Component: Python]"]
         e_wkBrainScore["Brain Score runs<br/>[Component: Python]"]
         e_wkBrainPages["Brain pages<br/>[Component]"]
+        e_wkBrainTesting["Brain test cleanup<br/>[Component]"]
       end
     end
   end
@@ -3722,6 +3725,7 @@ flowchart LR
   e_wkRuntime -->|"ontology-auto-proposal [in-process]"| e_wkOntologyProposal
   e_wkRuntime -->|"graph-record-reconcile [in-process]"| e_wkGraphRecords
   e_wkRuntime -->|"brain-pages-sync, brain-pages-settle and brain-pages-audit [in-process]"| e_wkBrainPages
+  e_wkRuntime -->|"brain-test-cleanup [in-process]"| e_wkBrainTesting
   e_wkRuntime -->|"brain-score-run, claimed only by a process that runs chat [in-process]"| e_wkBrainScore
   e_wkRuntime -->|"artifacts blob delete, reconcile, summarize, code-review, usage, visit-closing…"| e_wkArtifactsJobs
   e_wkRuntime -->|"knowledge-repository-index [in-process]"| e_wkKnowledgeRepositoryIndex
@@ -3775,6 +3779,7 @@ flowchart LR
   e_wkBrainPages -->|"Records item_report and explicit_capture signals for classified comments on a…"| e_wkMemoryCapture
   e_wkBrainPages -->|"Subject assignment, page writing and sentence checking, comment classification…"| e_wkLlmClient
   e_wkBrainPages -->|"Subjects, item assignments, restructure history, per-sentence sources, comment…"| e_appState
+  e_wkBrainTesting -->|"Deletes the rows a Brain Score run tagged and marks its test data deleted [SQL]"| e_appState
   e_wkArtifactsJobs -->|"Deletes and lists artifact objects [in-process]"| e_apiArtifactsBlobStore
   e_wkArtifactsJobs -->|"Reads version content and records review state [in-process]"| e_apiArtifactsService
   e_wkArtifactsJobs -->|"Summary and code-review prompts [in-process]"| e_wkLlmClient
@@ -3791,7 +3796,7 @@ flowchart LR
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_apiEgressSafety,e_apiRepoFactory,e_apiQuery,e_apiManifest,e_apiSemanticEngine,e_apiKnowledgeApi,e_apiDecisions,e_apiKnowledgeRepository,e_apiMonitoring,e_apiAgentsApi,e_apiBroker,e_apiAgentAuthority,e_apiArtifacts,e_apiArtifactsService,e_apiArtifactsLiveData,e_apiArtifactsBlobStore,e_apiSearchModelClient,e_apiMarketplaceApi,e_apiMarketplaceServer,e_apiBuiltinMarketplace,e_apiInstanceAdmin,e_apiUsage,e_apiSessionTelemetry,e_apiSessionPipeline,e_apiNotify,e_gwChatManager,e_gwToolRuntime,e_wkRuntime,e_wkDeliveries,e_wkAnonymize,e_wkLlmClient,e_wkMonitoring,e_wkMemoryCapture,e_wkMemoryChecks,e_wkSessionAnalysis,e_wkSessionCollector,e_wkCapabilityEvidence,e_wkOntologyProposal,e_wkGraphRecords,e_wkKnowledgePackaging,e_wkMarketplaceSync,e_wkKnowledgeRepositoryIndex,e_wkArtifactsJobs,e_wkBrainScore,e_wkBrainPages component
+  class e_apiEgressSafety,e_apiRepoFactory,e_apiQuery,e_apiManifest,e_apiSemanticEngine,e_apiKnowledgeApi,e_apiDecisions,e_apiKnowledgeRepository,e_apiMonitoring,e_apiAgentsApi,e_apiBroker,e_apiAgentAuthority,e_apiArtifacts,e_apiArtifactsService,e_apiArtifactsLiveData,e_apiArtifactsBlobStore,e_apiSearchModelClient,e_apiMarketplaceApi,e_apiMarketplaceServer,e_apiBuiltinMarketplace,e_apiInstanceAdmin,e_apiUsage,e_apiSessionTelemetry,e_apiSessionPipeline,e_apiNotify,e_gwChatManager,e_gwToolRuntime,e_wkRuntime,e_wkDeliveries,e_wkAnonymize,e_wkLlmClient,e_wkMonitoring,e_wkMemoryCapture,e_wkMemoryChecks,e_wkSessionAnalysis,e_wkSessionCollector,e_wkCapabilityEvidence,e_wkOntologyProposal,e_wkGraphRecords,e_wkKnowledgePackaging,e_wkMarketplaceSync,e_wkKnowledgeRepositoryIndex,e_wkArtifactsJobs,e_wkBrainScore,e_wkBrainPages,e_wkBrainTesting component
   class e_appState,e_stateDisk datastore
   class e_anthropic,e_sensitivityProvider,e_marketplaceRepos,e_webhookReceivers,e_otlpCollector external
   class e_coordination infra

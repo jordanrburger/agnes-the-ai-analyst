@@ -371,8 +371,7 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Show each waiting proposal's check result on Brain › Learned and offer Approve there only on verified ones; Review stops leading with Approve on failed or unchecked proposals. Off: one-click Approve on every waiting proposal. See [`feature-flags.md`](feature-flags.md) | — | `features.learned_check_results` | `false` | `get_learned_check_results_enabled()` |
 | Let people edit their watch channels: Edit on My watches, and a new receiver URL for a URL channel through the API, CLI and MCP (the channel keeps its id, watches and signing secret). Off: no Edit, and a new URL answers `409 watch_channel_edit_disabled`. See [`feature-flags.md`](feature-flags.md) | — | `features.watch_channel_edit` | `false` | `get_watch_channel_edit_enabled()` |
 | Show an agent you have not talked to yet its greeting and suggested first prompts instead of an empty page. Off: the empty page. See [`feature-flags.md`](feature-flags.md) | — | `features.agent_first_prompts` | `false` | `get_agent_first_prompts_enabled()` |
-| Show the Agents page as one flat list: Agnes first with her own conversation, then your agents by their newest message or finished run, with a last-message preview, an unread dot and mark as unread, rename and delete in a row menu. Off: the grouped list with views and filters. See [`feature-flags.md`](feature-flags.md) | — | `features.simple_agents_list` | `false` | `get_simple_agents_list_enabled()` |
-| Retire the agent builder, together with `agent_chat_setup` (no effect while that is off): + creates a New agent that asks for its job and names itself after it, the agent panel edits the name, schedules and data, templates and the builder are gone (the rest is changed by asking the agent); old builder links open the agent's chat. Off: the agent builder as before. See [`feature-flags.md`](feature-flags.md) | — | `features.agent_builder_retired` | `false` | `get_agent_builder_retired()` |
+| Show the Agents page as one flat list: Agnes first with her own conversation, then your agents by their newest message or finished run, with a last-message preview, an unread dot and mark as unread, rename and delete in a row menu. Off: the grouped list with views and filters. See [`feature-flags.md`](feature-flags.md) | — | `features.simple_agents_list` | `true` (since 2026-12-02) | `get_simple_agents_list_enabled()` |
 | Expose the Agnes features pages — what Agnes can do and what is new, reached from the Help menu — and their API (`/api/agnes-features*`). **Off by default.** Off: the pages and the API answer 404 and the Help menu keeps pointing at the documentation and the changelog | — | `features.agnes_features` | `false` | `get_agnes_features_enabled()` |
 | Expose agent profiles (`/agents` builder, `/api/v1/agents*` management + runtime API, `agnes agent`/`agnes chat` CLI). `false` hides the nav/palette entries, redirects `/agents` home, and 403s the API with `agent_profiles_disabled`; internal mechanisms (default-agent seeding, chat attribution, broker agent policy) keep running and data survives re-enabling. Deliberately not writable via the `/admin/server-config` editor — set the env var (or hand-edit the static `instance.yaml`) and restart | `AGNES_AGENT_PROFILES_ENABLED` | `agent_profiles.enabled` | `true` | `get_agent_profiles_enabled()` |
 | Answer the public inbound agent-trigger endpoint (`POST /api/v1/triggers/{trigger_id}/fire`), which starts an unattended agent run from a signed webhook without any session credential. **Off by default** for that reason; while off every fire URL answers `404`, and owners can still create and manage triggers. Needs the Postgres app-state backend and `AGNES_VAULT_KEY`. See [`agents.md`](agents.md) → *Inbound triggers* | `AGNES_AGENT_INBOUND_TRIGGERS_ENABLED` | `agents.inbound_triggers.enabled` | `false` | `get_agent_inbound_triggers_enabled()` |
@@ -819,6 +818,8 @@ which carries Chromium; URL renders follow `chat.docker_egress_mode` and
 | `render.timeout_seconds` | `60` | Hard limit for one render, browser start included (10 to 110). |
 | `render.capture_reserve_seconds` | `10` | Seconds of that limit kept for each viewport still to capture while an artifact's live data loads (3 to 30). The wait for live data ends early enough to leave them; queries still running then report `timed_out`. |
 | `render.retention_minutes` | `60` | How long results and screenshots stay readable to their caller. |
+| `render.trace_max_elements` | `500` | Most bound numbers a render's trace lists per viewport (1 to 2000); the rest are counted and the trace is `truncated`. |
+| `render.trace_max_bytes` | `262144` | Largest stored trace of one viewport, in bytes (16 384 to 1 048 576); numbers past it are left out and the trace is `truncated`. |
 | `render.browser_memory_mb` | `1024` | Memory limit of one browser container, in MiB (256 to 8192). |
 | `render.browser_cpus` | `1.0` | CPUs of one browser container (0.25 to 8). |
 | `render.browser_pids` | `512` | Process limit of one browser container (64 to 4096). |
@@ -1384,7 +1385,7 @@ Both are **operator-owned**. No environment variable overrides them and no API
 writes them: the `access` section is not an editable server-config section, so
 `POST /api/admin/server-config` and `agnes admin config apply` refuse it
 (`422 switch_locked`), and the switch is listed as locked in the feature
-switches of Instance settings and in [`feature-flags.md`](feature-flags.md). An
+switches of Instance settings and in the registry, `app/switches.py`. An
 admin can therefore neither turn super admin mode on after preparing the role
 nor turn it off. Edit the file on
 disk: on a fleet VM that is `/data/state/instance.yaml`, the file on the data
@@ -1474,6 +1475,7 @@ that touches one of them when it comes from a chat credential.
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|
 | What a chat does for one category of admin change: `allow`, `ask` or `deny` | `chat_admin_policy.<category>` | `allow` for `data_apps`, `tables`, `jobs_routine`, `knowledge`, `semantic`; `ask` for the other nine | `src.chat_admin_policy.policy_for()` |
+| Whether a chat's reads from untrusted sources are recorded and hold its admin changes (the trust lists below apply only while this is on) | `chat_admin_trust.enabled` | `false` | `app.chat.outside_observer.outside_content_checks_on()` (switch `chat_admin_outside_content`) |
 | MCP sources whose results a chat may read without the conversation becoming untrusted | `chat_admin_trust.trusted_connectors` | `[]` | `app.instance_config.chat_admin_trust()` |
 | MCP sources that read mail | `chat_admin_trust.mail_connectors` | `[]` | same |
 | Sender domains whose mail is trusted | `chat_admin_trust.trusted_email_domains` | the sign-in domains (`auth.allowed_domain`) | same |

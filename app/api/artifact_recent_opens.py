@@ -360,7 +360,7 @@ def list_recent_artifacts(
     minute after your last open); one you can no
     longer open carries only ``title_seen``, the title it had when you opened
     it. Pass ``next_cursor`` back as ``cursor`` for the next page. Your own
-    personal artifact agent sees only the items within its reach. The sign-in of
+    Artifact updates sees only the items within its reach. The sign-in of
     ``agnes auth login`` and of the iPhone app reads this list with the surface
     it has, and changes nothing in it. Answers ``404 recent_artifacts_disabled``
     while the feature is off.

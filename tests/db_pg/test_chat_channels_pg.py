@@ -686,9 +686,12 @@ def test_ticket_scopes_other_than_the_data_and_llm_ones_are_refused_for_a_seat(w
     assert channel_turns.gate_broker_ticket({"session_id": seat.seat_id, "scope": "llm"}) is None
 
 
-def test_channel_routes_answer_a_typed_501_on_a_duckdb_instance(state_backend, seeded_app_both, channels_on):
+def test_channel_routes_answer_a_typed_501_on_a_duckdb_instance(
+    state_backend, seeded_app_both, channels_on, monkeypatch
+):
     if state_backend != "duckdb":
         pytest.skip("only the frozen DuckDB backend refuses")
+    monkeypatch.setattr("app.chat.agent_conversations.conversations_enabled", lambda: True)
     response = seeded_app_both["client"].get("/api/v1/chat-channels", headers=_auth(seeded_app_both["admin_token"]))
     assert response.status_code == 501
     assert response.json()["error"] == "requires_postgres_backend"

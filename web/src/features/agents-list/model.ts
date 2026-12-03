@@ -1,6 +1,4 @@
 import type { components } from '../../api/schema'
-import { builderRetiredIn } from './retired'
-import { readBootstrap } from '../../bootstrap'
 import { avatarStateFor, type AgentAvatarState } from '../../patterns/AgentAvatar'
 import type { Facet, IndexGroup } from '../../patterns'
 import { SHARING_DECLINED, SHARING_PENDING } from '../../patterns/sharing'
@@ -165,17 +163,13 @@ export const AGENT_FACETS: Facet<AgentIndexRow>[] = [
   },
 ]
 
-export type AgentView = 'all' | 'scheduled' | 'needs_you' | 'templates'
+export type AgentView = 'all' | 'scheduled' | 'needs_you'
 
 export const AGENT_VIEWS: readonly { value: AgentView; label: string }[] = [
   { value: 'all', label: 'All' },
   { value: 'needs_you', label: 'Needs you' },
   { value: 'scheduled', label: 'Scheduled' },
-  { value: 'templates', label: 'Templates' },
 ]
-
-export const agentTabs = (templates: boolean) =>
-  templates ? AGENT_VIEWS : AGENT_VIEWS.filter((v) => v.value !== 'templates')
 
 export function toAgentView(v: string | undefined): AgentView | undefined {
   if (v === 'attention') return 'needs_you'
@@ -185,7 +179,6 @@ export function toAgentView(v: string | undefined): AgentView | undefined {
 export function inView(a: AgentIndexRow, view: AgentView, scheduled: ReadonlySet<string>): boolean {
   if (view === 'scheduled') return scheduled.has(a.id)
   if (view === 'needs_you') return needsYou(a)
-  if (view === 'templates') return false
   return true
 }
 
@@ -312,28 +305,16 @@ function statusGroup(a: AgentIndexRow): (typeof STATUS_GROUPS)[number][0] {
   return 'rest'
 }
 
-export function builderRetired(): boolean {
-  try {
-    return builderRetiredIn(readBootstrap().switches)
-  } catch {
-    return false
-  }
-}
-
 export function settingsHref(
   a: Pick<AgentIndexRow, 'id'>,
   section?: string,
   extra: Record<string, string> = {},
 ): string {
-  if (builderRetired()) {
-    const kept = new URLSearchParams({
-      open: a.id,
-      ...(extra.schedule ? { schedule: extra.schedule } : {}),
-    })
-    return `/agents?${kept.toString()}`
-  }
-  const query = new URLSearchParams({ open: a.id, ...(section ? { section } : {}), ...extra })
-  return `/agents/build?${query.toString()}`
+  const kept = new URLSearchParams({
+    open: a.id,
+    ...(extra.schedule ? { edit: extra.schedule } : {}),
+  })
+  return `/agents?${kept.toString()}`
 }
 
 export function chatHref(a: AgentIndexRow): string | null {
@@ -387,8 +368,6 @@ export function copyMadeWords(copy: DuplicatedAgent): { text: string; leftOut: b
     parts.length > 0
       ? `Left out: ${naturalList(parts)}.`
       : `Left out: ${howMany(copy.dropped_items)} attached ${pluralWord(copy.dropped_items, 'item')} you can’t access.`
-  const fix = builderRetired()
-    ? 'Add your own data with Add in its Works with.'
-    : 'Attach your own data in Edit agent.'
+  const fix = 'Add your own data with Add in its Works with.'
   return { text: `${made} ${left} ${fix}`, leftOut: true }
 }

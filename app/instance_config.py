@@ -290,6 +290,12 @@ def normalize_renamed_feature_keys(layer: Any) -> Any:
     return {**layer, "features": features}
 
 
+def config_revision() -> tuple[int, tuple[int, int, int, int] | None]:
+    load_instance_config()
+    with _instance_config_lock:
+        return (_reset_generation, _overlay_cache_fingerprint)
+
+
 def _load_instance_config(*, strict: bool = False) -> dict:
     from app.secrets import _state_dir
 
@@ -1373,14 +1379,6 @@ def get_agent_first_prompts_enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("agent_first_prompts"))
-
-
-def get_agent_builder_retired() -> bool:
-    from app.switches import switch_value
-
-    from src.agent_chat_setup.switch import available
-
-    return bool(switch_value("agent_builder_retired")) and available()
 
 
 def get_simple_agents_list_enabled() -> bool:

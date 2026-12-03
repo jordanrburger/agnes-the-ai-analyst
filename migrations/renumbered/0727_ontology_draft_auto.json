@@ -1,6 +1,9 @@
 {
   "apply": [
-    "0727_chat_scoring_binding"
+    "0727_chat_scoring_binding",
+    "0728_brain_test_data",
+    "0729_brain_test_held",
+    "0730_brain_score_stories"
   ],
-  "stamp": "0728_ontology_draft_auto"
+  "stamp": "0731_ontology_draft_auto"
 }

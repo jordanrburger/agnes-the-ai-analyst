@@ -160,7 +160,7 @@ def test_agent_credential_refused_on_reads(env):
 
     agent_user = {"id": OWNER_ID, "email": "analyst@test.com", "pat_kind": "agent_pat"}
     env["c"].app.dependency_overrides[get_current_user] = lambda: agent_user
-    for path in ("/api/me/artifact-follows", "/api/me/artifact-events", "/api/me/personal-agent/settings"):
+    for path in ("/api/me/artifact-follows", "/api/me/artifact-events", "/api/me/artifact-updates/settings"):
         r = env["c"].get(path)
         assert r.status_code == 403, path
         assert r.json()["detail"]["error"] == "follow_requires_user_credential"
@@ -168,7 +168,7 @@ def test_agent_credential_refused_on_reads(env):
 
 def test_feature_off_answers_409(env, switch):
     switch["on"] = False
-    for path in ("/api/me/artifact-follows", "/api/me/artifact-events", "/api/me/personal-agent/settings"):
+    for path in ("/api/me/artifact-follows", "/api/me/artifact-events", "/api/me/artifact-updates/settings"):
         r = env["c"].get(path, headers=env["reader"])
         assert r.status_code == 409, path
         assert r.json()["detail"]["error"] == "personal_artifact_agent_disabled"
@@ -183,7 +183,7 @@ def test_person_outside_the_audience_answers_409_not_available(env, monkeypatch)
     setting_overrides(monkeypatch)["include_groups"] = ["Pilot"]
     pub = _create(env)
 
-    for path in ("/api/me/artifact-follows", "/api/me/artifact-events", "/api/me/personal-agent"):
+    for path in ("/api/me/artifact-follows", "/api/me/artifact-events", "/api/me/artifact-updates"):
         r = env["c"].get(path, headers=env["reader"])
         assert r.status_code == 409, path
         assert r.json()["detail"]["error"] == "personal_artifact_agent_not_available"
@@ -219,23 +219,23 @@ def test_missed_report_only_for_own_events(env, pg_engine):
     )
     c = env["c"]
 
-    stranger = c.post("/api/me/personal-agent/missed", json={"event_id": mine}, headers=env["owner"])
-    unknown = c.post("/api/me/personal-agent/missed", json={"event_id": "evt_nope"}, headers=env["reader"])
+    stranger = c.post("/api/me/artifact-updates/missed", json={"event_id": mine}, headers=env["owner"])
+    unknown = c.post("/api/me/artifact-updates/missed", json={"event_id": "evt_nope"}, headers=env["reader"])
     assert (stranger.status_code, unknown.status_code) == (404, 404)
-    assert c.get("/api/me/personal-agent", headers=env["reader"]).json()["missed_reports"] == 0
+    assert c.get("/api/me/artifact-updates", headers=env["reader"]).json()["missed_reports"] == 0
 
-    first = c.post("/api/me/personal-agent/missed", json={"event_id": mine}, headers=env["reader"])
-    again = c.post("/api/me/personal-agent/missed", json={"event_id": mine}, headers=env["reader"])
+    first = c.post("/api/me/artifact-updates/missed", json={"event_id": mine}, headers=env["reader"])
+    again = c.post("/api/me/artifact-updates/missed", json={"event_id": mine}, headers=env["reader"])
     assert (first.status_code, first.json()["already_reported"]) == (201, False)
     assert again.json()["already_reported"] is True
-    assert c.get("/api/me/personal-agent", headers=env["reader"]).json()["missed_reports"] == 1
+    assert c.get("/api/me/artifact-updates", headers=env["reader"]).json()["missed_reports"] == 1
 
 
 def test_digest_schedule_inherits_the_instance_default_until_set_and_resets_with_null(env, monkeypatch):
     from tests.db_pg._personal_agent_wake_util import setting_overrides
 
     setting_overrides(monkeypatch).update(default_digest_time="07:15", default_timezone="Europe/Prague")
-    c, path = env["c"], "/api/me/personal-agent/settings"
+    c, path = env["c"], "/api/me/artifact-updates/settings"
 
     inherited = c.get(path, headers=env["reader"]).json()
     assert (inherited["digest_local_time"], inherited["digest_local_time_source"]) == ("07:15", "instance_default")

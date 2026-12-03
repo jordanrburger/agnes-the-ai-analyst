@@ -136,10 +136,10 @@ export const outcomeCopy = (state: NoteState, note: UserNote, noUndo: boolean): 
     case 'checking':
       return 'Checking this note…'
     case 'saved':
-      if (noUndo) return replaces ? 'Updated.' : 'Saved.'
+      if (noUndo) return replaces ? 'Note updated.' : 'Note saved.'
       return replaces
-        ? 'Updated. Applies from your next conversation.'
-        : 'Saved. Applies from your next conversation.'
+        ? 'Note updated. Applies from your next conversation.'
+        : 'Note saved. Applies from your next conversation.'
     case 'dismissed':
       return 'Dismissed.'
     case 'removed':

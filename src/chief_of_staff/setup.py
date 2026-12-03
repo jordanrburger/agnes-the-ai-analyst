@@ -11,7 +11,7 @@ log = logging.getLogger(__name__)
 
 GUIDE_PATH = Path(__file__).with_name("setup_guide.md")
 CONNECTIONS_PAGE = "/settings/connections"
-SETTINGS_PAGE = "/me/personal-agent"
+SETTINGS_PAGE = "/me/artifact-updates"
 BRIEF_PROMPT = (
     "Write this morning's brief for me. Read my_settings_get for my priorities and tone. From the tools you have, "
     "collect what changed since yesterday's brief in my connected sources (calendar, mail, Slack, Linear, Asana, "

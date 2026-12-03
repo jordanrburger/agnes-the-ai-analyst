@@ -31,8 +31,9 @@ _PREVIEW_MARKUP = re.compile(r"(?m)^\s*(?:#{1,6}|>|[-*+]|\d+\.)\s+|\*\*|__|`+|~~
 
 def conversations_enabled() -> bool:
     from app.switches import switch_value
+    from src.repositories import use_pg
 
-    return bool(switch_value("agent_conversations"))
+    return bool(switch_value("agent_conversations")) and bool(use_pg())
 
 
 def require_conversations_enabled(user: Any = Depends(get_current_user)) -> None:

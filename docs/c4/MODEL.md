@@ -1198,7 +1198,6 @@ Creates a ready, selected-scope agent and its lasting conversation from the orig
 - Used by:
   - ← `clientApp` Client application — Signed trigger webhooks [HTTPS + HMAC]
   - ← `apiConversationalAgents` Conversational agent creation — Reuses canonical creation and scope validation without granting template credentials or schedules [in-process]
-  - ← `apiBuilders` Builder assistants — Applies an agent patch through the agent validators [in-process]
   - ← `apiChatClient` Chat browser client — Runnable agents and agent memories [HTTPS]
   - ← `cliAgents` Agents, chat and wallet commands — Agent profiles, triggers, memories and schedules [HTTPS]
   - ← `spaAdminData` Admin pages for data, sources, agents and tokens — Agent inventory, token revocation and deletion [HTTPS]
@@ -1223,11 +1222,10 @@ A person's lasting preferences for one agent, behind the standing_instructions s
 
 *Component · FastAPI*
 
-One LLM turn per request for the agent, skill, data-package, MCP-source and semantic-model builders on a shared core: conversation in, config patch out. Model output is untrusted and passes each builder's own sanitizer before anything is applied; only the agent builder writes, through update_agent, and the others return the patch to the page.
+One LLM turn per request for the skill, data-package, MCP-source and semantic-model builders on a shared core: conversation in, config patch out. Model output is untrusted and passes each builder's own sanitizer before anything is applied, and each builder returns the patch to the page.
 
 - Uses:
   - → `wkLlmClient` LLM extraction client — Builder turn on the configured provider [in-process]
-  - → `apiAgentsApi` Agent profiles API — Applies an agent patch through the agent validators [in-process]
   - → `apiStackApi` Stack and library API — Clamps proposed example questions to the package API's limits [in-process]
   - → `apiCatalog` Catalog and table metadata API — Reads a candidate table's RBAC-checked columns for the semantic-model builder [in-process]
   - → `apiProductEvents` Product events — Records product events [in-process]
@@ -1383,12 +1381,13 @@ Versioned HTML or Markdown Pages inherit their parent artifact's permissions; di
 
 *Component · FastAPI, Python*
 
-/api/render-jobs and the artifact_render MCP tool, behind artifact_content_and_design_separation: queues a render of a URL or one artifact version at up to three viewports in Postgres (render_jobs, render_evidence), claims queued jobs under an advisory lock up to render.max_concurrent and runs each on a thread through the apps-runner (a busy runner puts the job back in the queue), then stores per-viewport findings and PNG screenshots bound to the target, version hash, viewport and config. A URL follows the instance's sandbox egress policy and carries no credentials; an artifact version opens through single-use render grants that the reader host checks again against the caller's current access, for an agent or shared session its re-resolved authority intersected with its queued-time scope. The opened page gets a read-only live-data token bound to the running job and the caller's authority (an agent never reads viewer-mode rows); the browser waits within the job deadline for the page's Agnes.settled() signal and the job reports live_data per viewport, counting data that did not load as a finding. Results are readable by the same caller only and deleted after render.retention_minutes. Also the preview service, behind artifact_static_previews and render.previews.enabled: a Postgres queue (artifact_previews) of head versions without an author or version picture, filled after each live publish and by render-sweep, worked one row at a time under an expiring lease by one thread per process, which skips viewer data, MCP fetches, passwords and trashed artifacts, opens the version with an identity-less single-use preview grant, keeps only a loaded, non-blank screenshot, stores it as a 1200x630 JPEG and records it as cover source rendered after re-checking every condition in one transaction. Also app screenshots, behind data_app_screenshots: a Postgres queue (data_app_screenshots) filled after a succeeded prod deployment and by render-sweep, worked by its own thread under the same one-browser-job rule, which opens the app's own subdomain with a job-bound grant cookie as a neutral viewer and stores the picture in the artifacts object store under data-app-screenshots/ after re-checking eligibility and data authority in one transaction. Postgres-only.
+/api/render-jobs and the artifact_render MCP tool, behind artifact_content_and_design_separation: queues a render of a URL or one artifact version at up to three viewports in Postgres (render_jobs, render_evidence), claims queued jobs under an advisory lock up to render.max_concurrent and runs each on a thread through the apps-runner (a busy runner puts the job back in the queue), then stores per-viewport findings and PNG screenshots bound to the target, version hash, viewport and config. A URL follows the instance's sandbox egress policy and carries no credentials; an artifact version opens through single-use render grants that the reader host checks again against the caller's current access, for an agent or shared session its re-resolved authority intersected with its queued-time scope. The opened page gets a read-only live-data token bound to the running job and the caller's authority (an agent never reads viewer-mode rows); the browser waits within the job deadline for the page's Agnes.settled() signal and the job reports live_data per viewport, counting data that did not load as a finding. With trace, the browser also lists the page's visible numbers bound to live data just before the screenshot; the job keeps only that list, and every read of the job resolves each number's raw value again under the reader's current access. Results are readable by the same caller only and deleted after render.retention_minutes. Also the preview service, behind artifact_static_previews and render.previews.enabled: a Postgres queue (artifact_previews) of head versions without an author or version picture, filled after each live publish and by render-sweep, worked one row at a time under an expiring lease by one thread per process, which skips viewer data, MCP fetches, passwords and trashed artifacts, opens the version with an identity-less single-use preview grant, keeps only a loaded, non-blank screenshot, stores it as a 1200x630 JPEG and records it as cover source rendered after re-checking every condition in one transaction. Also app screenshots, behind data_app_screenshots: a Postgres queue (data_app_screenshots) filled after a succeeded prod deployment and by render-sweep, worked by its own thread under the same one-browser-job rule, which opens the app's own subdomain with a job-bound grant cookie as a neutral viewer and stores the picture in the artifacts object store under data-app-screenshots/ after re-checking eligibility and data authority in one transaction. Postgres-only.
 
 - Uses:
   - → `appsRunner` apps-runner — Builds the render image and runs one render job [HTTP]
   - → `appState` App state — Render jobs, findings and screenshots [SQL]
   - → `coordination` Coordination backend — Stores single-use render grants [in-process or Redis]
+  - → `apiArtifactsLiveData` Artifacts live data — Reads each traced number's stored result again under the caller's current access whenever a render job with a trace is read [in-process]
   - → `appsRunner` apps-runner — Takes one artifact preview screenshot at a time and asks for a recycle after a problem [HTTP]
   - → `appsRunner` apps-runner — Takes one app screenshot at a time with a job-bound grant cookie and a ready marker [HTTP]
   - → `objectStore` Object store — Stores and deletes app screenshots under data-app-screenshots/ in the artifacts object store [S3]
@@ -1472,7 +1471,7 @@ The artifacts.host side, reached only through ArtifactsHostMiddleware: renders /
   - → `apiRender` Render service — Redeems a render grant and holds a render-bound asset token only while the job runs [in-process]
   - → `apiRender` Render service — Redeems an identity-less preview grant; preview-bound data and asset tokens hold only while the preview lease does [in-process]
   - → `apiArtifactsService` Artifacts service — Audience, secrets and the design kit; renders a working-copy preview with the one Markdown render function that publishing uses, including the pinned design system's colours and bundled fonts [in-process]
-  - → `apiArtifactsLiveData` Artifacts live data — Serves live data and queues a refresh [in-process]
+  - → `apiArtifactsLiveData` Artifacts live data — Serves live data, queues a refresh and streams a per-reader open in one request [in-process]
   - → `apiArtifacts` Artifacts API — Similar sections: Nearby at section level under the reader's list filters [in-process]
   - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Reads current curation and bounded hierarchy snapshots using reader-host authority; locked member metadata never grants body or descendant access [in-process]
   - → `apiPatResolver` Caller resolution — Resolves the PAT a CLI or agent reader presents; checks PAT expiry and session revocation [in-process]
@@ -1546,7 +1545,7 @@ Direct-grant diffs, the audience rule that keeps a service-account-backed artifa
 
 *Component · Python, DuckDB*
 
-Runs an artifact version's queries.json through the same catalog query path as POST /api/query: shared mode as the artifact's service account into one fenced stored snapshot, viewer mode as the reader into a per-reader cache re-checked on every serve. Viewer-mode queries over MCP tool fetches run the fetches as the reader and their SQL in an isolated child, cached per reader, day and connection. A certified query entry runs the newest certification, or the definition its author locked. An authorization failure drops the previous rows, and so does a result over the row cap, which is an error rather than partial rows. Each query records how long the run behind its result and its latest attempt took.
+Runs an artifact version's queries.json through the same catalog query path as POST /api/query: shared mode as the artifact's service account into one fenced stored snapshot, viewer mode as the reader into a per-reader cache re-checked on every serve, or, behind artifact_live_direct, as the reader straight into one streamed answer that keeps nothing on the server and shares the reader's query slots with the refresh. Viewer-mode queries over MCP tool fetches run the fetches as the reader and their SQL in an isolated child, cached per reader, day and connection. A certified query entry runs the newest certification, or the definition its author locked. An authorization failure drops the previous rows, and so does a result over the row cap, which is an error rather than partial rows. Each query records how long the run behind its result and its latest attempt took.
 
 - Uses:
   - → `apiQuery` Query API — run_catalog_query with RBAC, policies and engine caps [in-process]
@@ -1564,7 +1563,8 @@ Runs an artifact version's queries.json through the same catalog query path as P
   - → `apiNotify` Notifications and operator mirrors — Tells the owner when a committed shared refresh turns a query over its row cap [in-process]
 - Used by:
   - ← `apiArtifacts` Artifacts API — Reads data manifests and snapshots; queues a shared refresh; summarises a version's freshness for the viewer, and per query with timing for agents [in-process]
-  - ← `apiArtifactsReader` Artifacts reader host — Serves live data and queues a refresh [in-process]
+  - ← `apiRender` Render service — Reads each traced number's stored result again under the caller's current access whenever a render job with a trace is read [in-process]
+  - ← `apiArtifactsReader` Artifacts reader host — Serves live data, queues a refresh and streams a per-reader open in one request [in-process]
   - ← `apiArtifactsService` Artifacts service — Validates a version's queries.json at publish; runs new or changed shared-mode queries once against the row cap before writing [in-process]
   - ← `apiArtifactsPreparedNumbers` Prepared numbers — Runs a reader's refresh for a preparation through a private result cache; re-checks kept results with the serve-time checks [in-process]
   - ← `gwArtifactChat` Ask Agnes in artifacts — Reads the selected queries' results to ground a selection [in-process]
@@ -2685,6 +2685,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `wkOntologyProposal` Ontology auto proposal — ontology-auto-proposal [in-process]
   - → `wkGraphRecords` Record Route sweep — graph-record-reconcile [in-process]
   - → `wkBrainPages` Brain pages — brain-pages-sync, brain-pages-settle and brain-pages-audit [in-process]
+  - → `wkBrainTesting` Brain test cleanup — brain-test-cleanup [in-process]
   - → `wkBrainScore` Brain Score runs — brain-score-run, claimed only by a process that runs chat [in-process]
   - → `wkArtifactsJobs` Artifacts maintenance jobs — artifacts blob delete, reconcile, summarize, code-review, usage, visit-closing and thumbnail-fill jobs [in-process]
   - → `wkKnowledgeRepositoryIndex` Personal Knowledge Repository index — knowledge-repository-index [in-process]
@@ -3456,6 +3457,17 @@ Behind the brain_pages switch: the brain-pages-sync job (every five minutes; pay
 - Used by:
   - ← `wkRuntime` Job runtime — brain-pages-sync, brain-pages-settle and brain-pages-audit [in-process]
 
+##### Brain test cleanup — `wkBrainTesting`
+
+*Component*
+
+The brain-test-cleanup job (daily) deletes the hidden test data of every Brain Score run past its 7-day retention: each row tagged with the run, in every table the Brain loop writes, children first; the run's brain_test_data row stays, marked deleted. Every reader of the Brain skips such rows unless that run is bound (src/brain_testing), so a test on a real instance is seen only by admins. Postgres-only.
+
+- Uses:
+  - → `appState` App state — Deletes the rows a Brain Score run tagged and marks its test data deleted [SQL]
+- Used by:
+  - ← `wkRuntime` Job runtime — brain-test-cleanup [in-process]
+
 ### Optional document OCR runner — `documentOcrRunner`
 
 *Container · Python, Docling.rs, ONNX Runtime*
@@ -3997,6 +4009,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `wkKnowledgePackaging` Knowledge packaging and digests — Corpus chunks and files, file corpora and knowledge_digests [SQL]
   - ← `wkMarketplaceSync` Marketplace sync — marketplace_registry rows and sync state [SQL]
   - ← `wkBrainPages` Brain pages — Subjects, item assignments, restructure history, per-sentence sources, comment links and audit findings; reads memory items and proposals [SQL]
+  - ← `wkBrainTesting` Brain test cleanup — Deletes the rows a Brain Score run tagged and marks its test data deleted [SQL]
   - ← `wkArtifactsJobs` Artifacts maintenance jobs — Blob-deletion outbox, reserved versions, counters, usage records, the search index and its heading sections, closing silent visits and their pending engagement webhooks, card thumbnail copies [SQL]
   - ← `wkBrainScore` Brain Score runs — Runs, attempts, grades, reserved cost and diagnoses; reads sets, questions and Expected answers [SQL]
   - ← `cliAdminData` Admin commands for data, access and the instance — Break-glass grants, metric import and database repair on the server host [SQL]

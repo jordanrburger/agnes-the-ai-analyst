@@ -687,12 +687,12 @@
     },
     {
       "id": "agents.personal_agent_instructions",
-      "title": "Standing instructions of your personal artifact agent",
+      "title": "Standing instructions for Artifact updates",
       "current": "missing",
       "intent": "native",
       "sources": {
         "routes": [
-          "me.personal-agent"
+          "me.artifact-updates"
         ],
         "switches": [
           "personal_artifact_agent",
@@ -703,23 +703,23 @@
           "web/src/features/personal-agent/standing.ts"
         ]
       },
-      "evidence": "The web lists them on /me/personal-agent; the desktop marks the personal agent in the rail but offers no Details sheet for it"
+      "evidence": "The web lists them on /me/artifact-updates; the desktop marks the personal agent in the rail but offers no Details sheet for it"
     },
     {
       "id": "agents.personal_agent_settings",
-      "title": "Your artifact agent page",
+      "title": "Artifact updates page",
       "current": "browser",
       "intent": "browser",
       "sources": {
         "routes": [
-          "me.personal-agent"
+          "me.artifact-updates"
         ],
         "switches": [
           "personal_artifact_agent",
           "personal_agent_digest"
         ],
         "cli": [
-          "personal-agent"
+          "artifact"
         ],
         "vocabulary": [
           "menu.your_artifact_agent",
@@ -741,7 +741,7 @@
         ],
         "paths": [
           "web/src/routes/agents/build.tsx",
-          "web/src/features/agent-builder/"
+          "web/src/features/agent-settings/"
         ],
         "vocabulary": [
           "agents.new",

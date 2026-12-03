@@ -17,6 +17,7 @@ import {
 } from './model'
 
 const PROBE_MS = 3000
+const SCREEN_ASPECT = { aspectRatio: '8 / 5' }
 const PROBE_TRIES = 40
 
 const OWNER_SCREEN = 'owner'
@@ -252,11 +253,8 @@ export function ComputerScreen({
           src={src}
           title={shown ? `Screen of ${screenName(shown.display)}` : `Screen of ${computer.name}`}
           sandbox="allow-scripts allow-same-origin"
-          className={
-            full
-              ? 'tw:min-h-0 tw:w-full tw:flex-1 tw:border-0'
-              : 'tw:aspect-video tw:w-full tw:border-0'
-          }
+          className={full ? 'tw:min-h-0 tw:w-full tw:flex-1 tw:border-0' : 'tw:w-full tw:border-0'}
+          style={full ? undefined : SCREEN_ASPECT}
         />
       )}
     </div>

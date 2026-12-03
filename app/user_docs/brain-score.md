@@ -19,7 +19,7 @@ A set holds **questions**, the **people** they are asked as, and an **expected a
 
 Write a question the way a person would ask it: "What is the monthly salary cost of Jan's team?"
 
-Write the expected answer the way you would explain it to a colleague: the figure, where it comes from, and what would be wrong. For example: "386,500 CZK a month: base salaries of Jan's six reports, without bonuses. Adding bonuses gives 441,200, which is wrong." You pick no answer type and fill in no fields.
+Write the expected answer the way you would explain it to a colleague: the figure, where it comes from, and what would be wrong. For example: "386,500 CZK a month: base salaries of Jan's six reports, without bonuses. Adding bonuses gives 441,200, which is wrong." You pick no answer type and fill in no fields. A table pasted in Markdown is read cell by cell: every number becomes one check, named by its row and column and dated by its month, week or year column, and only the text around the table is read for anything else. A column named in thousands or millions (for example `arpa_k_usd`) is counted in whole units, so 70.317 there means 70,317 USD. A table with a column that mixes figures and words ("not reported") is read whole by the model instead. A figure like 70.317 counts as a decimal when the answer uses a dot for decimals elsewhere; when nothing shows which it is, saving says so.
 
 When you save, {{ brand }} says back in one sentence what it will check, for example "We'll check that the answer says 386,500 CZK and doesn't add bonuses." If that is not what you meant, fix the text and save again.
 
@@ -41,7 +41,7 @@ You can read a person's expected answers and answers only while you may view as 
 
 ## Run it
 
-Choose **Run**. {{ brand }} first prices the run: how many answers it will ask, an estimate of the cost, and the amount it will stop at. Nothing starts until you confirm, and the instance pays for the run.
+Choose **Run**. {{ brand }} first prices the run: how many answers it will ask, an estimate of the cost, and the amount it will stop at. **Stops at** starts at the instance's default and can be changed for this run, from $0.01 to $10,000; a warning says when it is below the estimate. Nothing starts until you confirm, and the instance pays for the run.
 
 A run leaves a person out, and says why, when:
 
@@ -118,6 +118,35 @@ Version 1 of the pages leaves three things to the command line: comparing any tw
 Answers and expected answers stay hidden unless you may view as that person; the command says so and shows `content hidden`. Answers are kept as long as the instance keeps chats; once a conversation is removed, its transcript is gone.
 
 **MCP.** Three read-only tools, `brain_score_sets_list`, `brain_score_run_show` and `brain_score_compare`, list sets and show and compare runs. Starting, stopping and writing sets stay with people.
+
+## A story before the questions
+
+A set can carry a **story**: a few chats in order, each said by one of the set's people, with Brain steps between them. A Brain step runs the Brain over the chats before it, the way it learns from real conversations, up to the step you name: `analyse`, `capture`, `propose`, `judge`, `store` (the default) or `page`. Checks after a step say what should be true then, for example that a fact was stored, held for people, or sent to someone to decide. Everything a story writes is hidden from everyone but admins and is deleted 7 days after the run.
+
+Stories are written from the command line:
+
+```bash
+agnes brain-score story set SET --file story.yaml
+agnes brain-score story show SET
+agnes brain-score story remove SET
+```
+
+A story file lists `steps`; each is a `chat` (`persona`, by name, and its `messages`) or a `brain` step (`to`), with optional `checks`:
+
+```yaml
+steps:
+  - chat:
+      persona: Jana
+      messages:
+        - {role: user, content: "Hardware warranty is 24 months, not 12."}
+    checks:
+      - proposal: update
+  - brain: {to: store}
+    checks:
+      - stored: {contains: "24 months"}
+```
+
+This version stores the story; runs start playing it in a later release. `agnes brain-score runs purge-test-data RUN` deletes a run's hidden test data at once.
 
 ## Tips
 

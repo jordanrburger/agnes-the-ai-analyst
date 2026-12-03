@@ -881,12 +881,12 @@ _COHORT: dict[str, tuple[str, str]] = {
         "collaborative_session_questions",
     ),
     "/api/me/artifact-events": ("artifact events", "artifact_events"),
-    "/api/me/personal-agent/settings": ("artifact follow settings", "personal_agent_settings"),
-    "/api/me/personal-agent": ("personal-agent runs", "personal_agent_status"),
-    "/api/me/personal-agent/rules": ("personal-agent rules", "personal_agent_rules"),
-    "/api/me/personal-agent/digests": ("personal-agent digests", "personal_agent_digests"),
-    "/api/me/personal-agent/digests/{digest_id}": ("personal-agent digests", "personal_agent_digests"),
-    "/api/me/personal-agent/missed": ("personal-agent missed", "personal_agent_report_missed"),
+    "/api/me/artifact-updates/settings": ("artifact follow settings", "personal_agent_settings"),
+    "/api/me/artifact-updates": ("artifact updates runs", "personal_agent_status"),
+    "/api/me/artifact-updates/rules": ("artifact updates rules", "personal_agent_rules"),
+    "/api/me/artifact-updates/digests": ("artifact updates digests", "personal_agent_digests"),
+    "/api/me/artifact-updates/digests/{digest_id}": ("artifact updates digests", "personal_agent_digests"),
+    "/api/me/artifact-updates/missed": ("artifact updates missed", "personal_agent_report_missed"),
     "/api/me/knowledge-repository/lease": ("knowledge-repo lease status", "knowledge_repository_lease"),
     "/api/me/knowledge-repository/lease/renew": ("knowledge-repo lease renew", "knowledge_repository_lease"),
     # Artifacts GC (Task 8, spec §6, §18) — REST, CLI (`agnes admin artifacts gc`, Task 9) and MCP
@@ -1654,21 +1654,6 @@ _ENTITY_BUILDER_TURN_REASON = (
     "POST /api/store/entities, which has its own coverage."
 )
 
-_AGENTS_BUILDER_TURN_REASON = (
-    "one turn of the /agents builder's CONVERSATION — web-UI-only by nature. "
-    "It is not an operation on an agent; it is the page asking a model to "
-    "translate a sentence into a patch for the panel the owner is looking at, "
-    "and it only makes sense with that panel in front of you. Its inputs are "
-    "the page's own transient state (the transcript so far, the candidate "
-    "lists the picker is offering, the unsaved working copy), which a CLI "
-    "invocation would have to invent, and its output is a patch the caller is "
-    "expected to review before saving — `apply=false` is what the page sends. "
-    "Everything it can write is already writable through "
-    "`PATCH /api/agents/{id}`, which carries the same exemption above, so no "
-    "capability is reachable here and nowhere else. Retired with the rest of "
-    "`/api/agents` by the agent-core consolidation (remediation Track C)."
-)
-
 _SHARE_REQUESTS_ADMIN_REASON = (
     "Track C6 agent-sharing approval queue — web-only. The underlying write "
     "is the exact same `resource_grants` row `PUT /api/sharing/{resource_type}/"
@@ -2019,20 +2004,20 @@ _EXEMPT: dict[str, str] = {
         "only a running unattended agent session that holds a task may pause it, so it is MCP-only (`task_wait`), "
         "like the other task tools the run itself calls"
     ),
-    "/api/me/personal-agent/rules/{rule_id}": (
+    "/api/me/artifact-updates/rules/{rule_id}": (
         "proposing the removal of a standing rule is refused unless the request carries the person's own open chat "
         "turn with their personal agent, so no CLI call or token can do it; the MCP tool `personal_agent_rule_remove` "
         "is the only way in, behind interactive approval, and it only proposes - the person applies it with "
-        "`agnes personal-agent rules confirm`"
+        "`agnes artifact updates rules confirm`"
     ),
-    "/api/me/personal-agent/rules/{rule_id}/confirmation": (
+    "/api/me/artifact-updates/rules/{rule_id}/confirmation": (
         "confirming a proposed standing rule or removal is the person's own decision and is refused to an agent "
-        "session and to any credential that carries one, so it is CLI-reachable (`agnes personal-agent rules "
+        "session and to any credential that carries one, so it is CLI-reachable (`agnes artifact updates rules "
         "confirm`) and never an MCP tool: a tool an agent can call would let it approve its own proposal"
     ),
-    "/api/me/personal-agent/rules/{rule_id}/rejection": (
+    "/api/me/artifact-updates/rules/{rule_id}/rejection": (
         "rejecting a proposed standing rule or removal is the person's own decision and is refused to an agent "
-        "session and to any credential that carries one, so it is CLI-reachable (`agnes personal-agent rules "
+        "session and to any credential that carries one, so it is CLI-reachable (`agnes artifact updates rules "
         "reject`) and never an MCP tool, on the same reasoning as confirm"
     ),
     "/api/decisions/{decision_id}/supersession": (
@@ -3304,7 +3289,7 @@ _EXEMPT: dict[str, str] = {
     "/api/page-data/memory-review": "values one SPA page reads to draw itself (D55: they left the per-route bootstrap) - presentation state of the web page, not data an agent or the CLI reads",
     "/api/page-data/artifacts": "values one SPA page reads to draw itself (D55: they left the per-route bootstrap) - presentation state of the web page, not data an agent or the CLI reads",
     "/api/page-data/chat": "values one SPA page reads to draw itself (D55: they left the per-route bootstrap) - presentation state of the web page, not data an agent or the CLI reads",
-    "/api/page-data/personal-agent": "values one SPA page reads to draw itself (D55: they left the per-route bootstrap) - presentation state of the web page, not data an agent or the CLI reads",
+    "/api/page-data/artifact-updates": "values one SPA page reads to draw itself (D55: they left the per-route bootstrap) - presentation state of the web page, not data an agent or the CLI reads",
     "/api/page-data/home": "values one SPA page reads to draw itself (D55: they left the per-route bootstrap) - presentation state of the web page, not data an agent or the CLI reads",
     "/api/page-data/refusal": "the refusal page client navigation draws, the same one a document load renders (D52) - presentation state of the web page, not data an agent or the CLI reads",
     "/api/me/home/layout": "caller's own saved Home arrangement, synced across their devices - a web-only preference of the Home page, not data an agent reads or changes",
@@ -3523,11 +3508,6 @@ _EXEMPT: dict[str, str] = {
         "as the caller (`oid`/`tid`) — auth-linkage reconnaissance a "
         "prompt-injected chat session has no analyst-tooling reason to hold"
     ),
-    # `/api/agents/{agent_id}/builder/turn` is NOT here: it sits with the other
-    # four builder-turn routes further down, as `_AGENTS_BUILDER_TURN_REASON`.
-    # It used to be in both places — an inline prose entry here and the
-    # constant there — and a dict keeps the LAST value, so this one was dead
-    # text that read like the live justification.
     "/api/me/profile": (
         "web-page-only read backing the /me/profile SPA migration — every "
         "field is already CLI-reachable on its own (`agnes whoami` for the "
@@ -3947,10 +3927,6 @@ _EXEMPT: dict[str, str] = {
         "tool surface"
     ),
     "/api/collections/{collection_id}/files/{file_id}/move": _LIBRARY_MOVE_REASON,
-    "/api/agents/{agent_id}/builder/turn": _AGENTS_BUILDER_TURN_REASON,
-    # The engine-backed half of the same builder: parses the session reply the
-    # page already holds, writes nothing — web-page-only for the same reason.
-    "/api/agents/{agent_id}/builder/engine-reply": _AGENTS_BUILDER_TURN_REASON,
     "/api/store/entities/builder/turn": _ENTITY_BUILDER_TURN_REASON,
     "/api/store/entities/builder/preview-agent": _ENTITY_PREVIEW_AGENT_REASON,
     "/api/admin/data-packages/builder/turn": _PACKAGE_BUILDER_TURN_REASON,
@@ -6342,6 +6318,14 @@ _EXEMPT: dict[str, str] = {
         "Brain Score authoring; CLI surface `agnes brain-score sets show` and `agnes brain-score sets rename`. No"
         " MCP tool: authoring and persona choice stay with people (spec §7). The read-only list is "
         "the MCP tool brain_score_sets_list."
+    ),
+    "/api/admin/brain-score/sets/{set_id}/story": (
+        "Brain Score authoring; CLI surface `agnes brain-score story show|set|remove`. No MCP tool: authoring and "
+        "persona choice stay with people (spec §7)."
+    ),
+    "/api/admin/brain-score/runs/{run_id}/test-data": (
+        "Deleting a run's hidden test data is an admin cleanup action; CLI surface `agnes brain-score runs "
+        "purge-test-data`. No MCP tool: an agent never curates test runs."
     ),
     "/api/admin/brain-score/sets/{set_id}/archive": (
         "Brain Score authoring; CLI surface `agnes brain-score sets archive`. No MCP tool: authoring and persona "

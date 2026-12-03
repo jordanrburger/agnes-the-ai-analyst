@@ -348,6 +348,19 @@ _COMPUTER_RUNNER_RETRY_DELAYS = (2.0, 5.0, 10.0)
 _PREWARM_COOLDOWN_SECONDS = 30.0
 _PREWARM_STARTUP_SECONDS = 60.0
 _PREWARM_IDLE_SECONDS = 60.0
+HAND_WARM_SECONDS = 30 * 60.0
+HAND_WARM_POLL_SECONDS = 15.0
+
+
+def _hand_waiting_sessions() -> set[str]:
+    from src.computers.config import enabled
+
+    if not enabled():
+        return set()
+    from src.repositories import computers_repo
+
+    return computers_repo().hand_waiting_sessions(HAND_WARM_SECONDS)
+
 
 _ARTIFACT_STATE_RECHECK_S = 0.25
 
@@ -1974,6 +1987,8 @@ class ChatManager:
         self._config = config
         self._live: dict[str, LiveSession] = {}
         self._computer_spawns: set[str] = set()
+        self._hand_warm_cache: frozenset[str] = frozenset()
+        self._hand_warm_read_at = -HAND_WARM_POLL_SECONDS
         self._idle_task: asyncio.Task | None = None
         #: Set by :meth:`shutdown` before it snapshots the live sessions —
         #: see :class:`ChatShuttingDown`. Never cleared: a manager whose
@@ -3665,34 +3680,6 @@ class ChatManager:
                     # as two different facts.
                     session_ids=tuple(sorted(active_ids)),
                 )
-        from app.chat.profile_context import profile_subject_is_exclusive
-
-        if profile and profile_subject_id and profile_subject_is_exclusive(profile):
-            # One live builder conversation per draft. Two tabs on the same
-            # one each create a session, both leave the rail, and the lookup
-            # hands back only the newest — so the older transcript was
-            # reachable from nowhere (Devin Review, #2736). Releasing before
-            # the insert hands it back to the archive, where its owner can
-            # still read it, and leaves exactly one conversation current.
-            # Best-effort: a failure here must not refuse a conversation.
-            #
-            # Gated on `profile_subject_is_exclusive`: `release_profile_
-            # subject` archives EVERY session carrying this subject with no
-            # user/profile filter, which is only safe for a subject with one
-            # owner and one live conversation about it (the agent builder's
-            # draft). A profile like `artifact-discuss`, whose subject (the
-            # artifact) many different users hold their own conversation
-            # about, must never call it — that would archive a stranger's
-            # transcript the moment another reader opened Discuss on the same
-            # artifact.
-            try:
-                self._repo.release_profile_subject(profile_subject_id)
-            except Exception:
-                logger.warning(
-                    "chat: could not release the earlier builder conversations of %s",
-                    profile_subject_id,
-                    exc_info=True,
-                )
         created = self._repo.create_session(
             user_email=user_email,
             surface=surface,
@@ -4205,11 +4192,27 @@ class ChatManager:
     def list_live(self) -> list[LiveSession]:
         return list(self._live.values())
 
+    async def _hand_warm_sessions(self) -> frozenset[str]:
+        now = time.monotonic()
+        if now - self._hand_warm_read_at < HAND_WARM_POLL_SECONDS:
+            return self._hand_warm_cache
+        try:
+            sessions = frozenset(await asyncio.to_thread(_hand_waiting_sessions))
+        except Exception:
+            logger.warning("hand requests: the conversations waiting for a hand could not be read", exc_info=True)
+            sessions = frozenset()
+        self._hand_warm_cache = sessions
+        self._hand_warm_read_at = now
+        return sessions
+
+    async def _hand_warm(self, chat_id: str) -> bool:
+        return chat_id in await self._hand_warm_sessions()
+
     async def release_idle_on_computer(self, computer_id: str) -> None:
         for chat_id, live in list(self._live.items()):
             if self._live_computer_id(live) != computer_id or live.state == SessionState.DEAD:
                 continue
-            if live.turn_in_flight:
+            if live.turn_in_flight or await self._hand_warm(chat_id):
                 continue
             try:
                 if live.state == SessionState.ACTIVE:
@@ -5873,7 +5876,7 @@ class ChatManager:
     def _admin_state_for_attach(self, live: LiveSession) -> list[dict]:
         from app.auth.admin_gate import chat_admin_writes_on
         from app.chat import admin_changes
-        from src.repositories import chat_admin_changes_repo, chat_outside_content_repo
+        from src.repositories import chat_admin_changes_repo
 
         if not chat_admin_writes_on():
             return []
@@ -5897,7 +5900,7 @@ class ChatManager:
                 frames.append(self._admin_change_frame(row, now))
             elif state in ("executed", "failed", "declined", "expired"):
                 frames.append(self._admin_change_frame(row, now))
-        marks = chat_outside_content_repo().uncleared(live.chat_id)
+        marks = self._outside_content_marks(live)
         if marks:
             frames.append(self._outside_content_frame(marks))
         return frames
@@ -5930,8 +5933,11 @@ class ChatManager:
             await self._broadcast(live, frame, only_to=live.user_email)
 
     def _outside_content_marks(self, live: LiveSession) -> list[dict]:
+        from app.chat.outside_observer import outside_content_checks_on
         from src.repositories import chat_outside_content_repo
 
+        if not outside_content_checks_on():
+            return []
         return chat_outside_content_repo().uncleared(live.chat_id)
 
     async def _deliver_outside_content(self, live: LiveSession) -> None:
@@ -6379,6 +6385,12 @@ class ChatManager:
         # window elapses — the existing detach-linger/reaper machinery is
         # unchanged, only the sleep duration's canonical knob is renamed.
         await asyncio.sleep(self._config.idle_grace_seconds)
+        if await self._hand_warm(live.chat_id):
+            while await self._hand_warm(live.chat_id) and not live.sinks and live.state == SessionState.ACTIVE:
+                await asyncio.sleep(HAND_WARM_POLL_SECONDS)
+            await asyncio.sleep(self._config.idle_grace_seconds)
+            if not await self._wait_for_bound_turns(live):
+                return
         if live.sinks or live.state != SessionState.ACTIVE:
             return  # a sink came back, or state already changed
         await self._pause_live(live)
@@ -9686,6 +9698,7 @@ class ChatManager:
         message_id: str,
         client_msg_id: str | None,
         sender_agent: dict | None = None,
+        turn_id: str | None = None,
     ) -> None:
         """Show a persisted user message to every socket attached to the session,
         so a second tab sees the question beside the answer it is about to get.
@@ -9699,6 +9712,8 @@ class ChatManager:
             frame["client_msg_id"] = client_msg_id
         if sender_agent:
             frame["sender_agent"] = sender_agent
+        if turn_id:
+            frame["turn_id"] = turn_id
         await self._broadcast(live, frame, offload_stamp=True)
 
     @staticmethod
@@ -15388,6 +15403,7 @@ class ChatManager:
 
         to_pause: list[str] = []
         to_kill: list[tuple[str, str]] = []
+        hand_warm = await self._hand_warm_sessions()
 
         for chat_id, live in list(self._live.items()):
             if live.state == SessionState.DEAD and live.cancel_teardown_pending:
@@ -15427,7 +15443,11 @@ class ChatManager:
                 to_kill.append((chat_id, "max_session_seconds"))
                 continue
             # Idle TTL: last_activity recency check.
-            if not live._resume_lock.locked() and (now - live.last_activity).total_seconds() > idle_cutoff:
+            if (
+                not live._resume_lock.locked()
+                and chat_id not in hand_warm
+                and (now - live.last_activity).total_seconds() > idle_cutoff
+            ):
                 if self._config.on_detach != "pause":
                     # Same exemption as the pause branch below, extended to
                     # kill mode (#2834 / TEAG-215): idle_ttl_seconds and
@@ -15480,6 +15500,7 @@ class ChatManager:
                 and live.state in (SessionState.ACTIVE, SessionState.IDLE)
                 and not live.turn_in_flight
                 and not live._resume_lock.locked()
+                and chat_id not in hand_warm
                 and (datetime.now(UTC) - live.last_activity).total_seconds() > idle_cutoff
             ):
                 try:

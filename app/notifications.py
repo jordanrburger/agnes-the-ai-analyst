@@ -55,8 +55,8 @@ _REASONS: dict[str, str] = {
     "collaborative_session_message": "Another member's session wrote to your member session",
     "collaborative_session_question": "The session asked you about a use of your harness",
     "artifact_watch": "You watch this artifact",
-    "personal_agent_message": "Your artifact agent wrote this",
-    "personal_agent_budget": "Your artifact agent ran out of budget",
+    "personal_agent_message": "From Artifact updates",
+    "personal_agent_budget": "Artifact updates ran out of budget",
     "report_action_outcome": "You ran this report action",
     "artifact_row_cap": "You own this artifact",
     "artifact_expiry": "You own or edit this artifact",
@@ -518,6 +518,18 @@ def publish_notification(
     work that can come back after it was done; one that is still open is
     updated in place and keeps its read state.
     """
+    from src.brain_testing.holdback import hold, holding
+
+    if holding():
+        hold(
+            "notification",
+            name=_optional_str(payload.get("kind")),
+            recipient=user,
+            title=clip_text(payload.get("title"), INBOX_TITLE_MAX),
+            target_type=_optional_str(payload.get("target_type")),
+            target_id=_optional_str(payload.get("target_id")),
+        )
+        return
     if inbox and not record_in_inbox(user, payload, reopen=reopen, quiet_repeat=quiet_repeat):
         return  # already in their inbox: a repeat must not toast twice
     try:

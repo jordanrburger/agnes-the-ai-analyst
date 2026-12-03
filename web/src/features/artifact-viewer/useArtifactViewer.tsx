@@ -103,6 +103,7 @@ import { Contents, pagesQuery, useSpaceTrail, type SpaceSearch } from './content
 import { SpaceHome, useSpaceHome } from './spaceHome'
 import { clearLocal, recordKey } from '../artifact-editor/localStore'
 import { humanError } from '../../api/errorMessages'
+import { reportContentScroll } from '../../chrome/hideOnScroll'
 import {
   holdRestore,
   keepsRestore,
@@ -756,7 +757,7 @@ export function useArtifactViewer(
     if (!openEditor.isPending) mutateEditor({ inPlace: true, caret })
   }
   const reopenToEdit = () => setSettings('lifecycle')
-  const saveStatus = useArtifactSave(api, id)
+  const saveStatus = useArtifactSave(api, id, 'Status saved.')
   const [editAsked] = useState(editParam)
   const editHandled = useRef(false)
   useEffect(() => {
@@ -1599,6 +1600,7 @@ export function useArtifactViewer(
         const y = Number(msg.y)
         scrolled.current = Number.isFinite(y) && y > 0 ? y : 0
         scrollFeed.set(scrolled.current)
+        reportContentScroll(scrolled.current)
         const reported = typeof msg.page === 'string' ? msg.page : 'home'
         if (reported !== scrollPlaceRef.current.page) return
         if (msg.settled !== true && keepsRestore(restoring.current, scrolled.current, Date.now()))
