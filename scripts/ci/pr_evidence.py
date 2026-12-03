@@ -23,7 +23,7 @@ NOT_UI = re.compile(r"^[\s`*_]*not a ui change[\s`*_.]*$", re.MULTILINE | re.IGN
 LINK = re.compile(r"\]\([^)]*\)|https?://\S+")
 SHA = re.compile(r"(?<![0-9a-f])[0-9a-f]{7,40}(?![0-9a-f])")
 HEADING_WORDS = re.compile(r"[^a-z ]+")
-ENTRY_BREAK = re.compile(r"\n\s*\n|\n(?=\s*(?:[-*+]|\d+[.)])\s)")
+ENTRY_BREAK = re.compile(r"\n[ \t]*\n(?=\S)|\n(?=[ \t]*(?:[-*+]|\d+[.)])\s)")
 LISTED_PATHS = 3
 
 NOT_NEEDED = "not needed"

@@ -66,6 +66,9 @@ BODY_FLAGS = frozenset({"--body", "-b"})
 BODY_FILE_FLAGS = frozenset({"--body-file", "-F"})
 FILL_FLAGS = frozenset({"--fill", "--fill-first", "--fill-verbose", "-f"})
 HEAD_FLAGS = frozenset({"--head", "-H"})
+CURRENT_BRANCH_HEAD = re.compile(
+    r"""(?:--head|-H)[=\s]+["']?\$\((?:git branch --show-current|git rev-parse --abbrev-ref HEAD)\)["']?"""
+)
 SINGLE_QUOTE = "'"
 HEREDOC = re.compile(r"^\$\(cat <<-?\s*['\"]?(\w+)['\"]?\n(.*?)\n\s*\1\s*\)$", re.DOTALL)
 OPEN_STATE = "OPEN"
@@ -751,7 +754,12 @@ def evidence_report(root: Path, rev: str, found: Match, cwd: Path) -> str:
     note = ""
     if found.trigger == "gh pr create":
         body, note = create_body(found.args, cwd / found.directory, found.command)
-        head = create_head(found.args)
+        head = None if CURRENT_BRANCH_HEAD.search(found.command) else create_head(found.args)
+        if head and _literal(head) is None:
+            return (
+                "\n\npre-push gate: `--head` is a shell expression the gate does not evaluate, so the evidence check "
+                "did not run; name the branch or use the current one."
+            )
         if head:
             selected = _local_commit(root, f"{LOCAL_BRANCH_PREFIX}{head}")
             if selected is None:

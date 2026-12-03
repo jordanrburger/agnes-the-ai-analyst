@@ -52,6 +52,8 @@ def test_surfaces_come_from_paths_and_from_the_changelog_text():
             STALE,
         ),
         (f"## How it was checked\n\n`agnes ask` on {HEAD[:12]} printed the answer.\n", [], PRESENT),
+        (f"## Validation\n\n- The endpoint returned HTTP 200.\n\n  Revision: {HEAD[:10]}.\n", [], PRESENT),
+        (f"## Validation\n\nCI status pending on {HEAD[:10]}.\n", [], NO_RESULT),
     ],
 )
 def test_description_is_judged_against_the_last_commit(body, since, status):

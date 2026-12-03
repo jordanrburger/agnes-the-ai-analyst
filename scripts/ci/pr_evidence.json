@@ -127,8 +127,7 @@
     "answered",
     "replied",
     "came back",
-    "reported",
-    "status"
+    "reported"
   ],
   "lookup_timeout_seconds": 20
 }
