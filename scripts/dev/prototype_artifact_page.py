@@ -71,6 +71,7 @@ LABELS: dict[str, dict[str, str]] = {
 }
 
 SECTION_KEYS = ("changed", "where", "simulated")
+HEADING_ORDER = ("simulated", "where", "changed")
 HANDOFF_SECTIONS = {
     "Intended behaviour": "changed",
     "Routes and steps": "where",
@@ -114,7 +115,7 @@ def split_sections(text: str) -> dict[str, list[str]]:
         heading = re.match(r"^#{1,3}\s+(.*)$", line)
         if heading:
             name = heading.group(1).strip().lower()
-            current = next((key for key in SECTION_KEYS if any(word in name for word in KEY_WORDS[key])), current)
+            current = next((key for key in HEADING_ORDER if any(word in name for word in KEY_WORDS[key])), current)
             continue
         if line.strip():
             sections.setdefault(current, []).append(line)
@@ -122,7 +123,7 @@ def split_sections(text: str) -> dict[str, list[str]]:
 
 
 KEY_WORDS = {
-    "changed": ("changed", "change", "what", "změn", "intended"),
+    "changed": ("changed", "change", "změn", "intended", "behaviour"),
     "where": ("where", "click", "look", "kam", "route", "step", "kde"),
     "simulated": ("simulat", "mock", "simul"),
 }
