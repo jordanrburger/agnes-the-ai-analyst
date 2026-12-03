@@ -58,7 +58,8 @@ const shown = (layer: Element) =>
 const TABBABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
 
-const visible = (element: Element) => element.getClientRects().length > 0
+const visible = (element: Element) =>
+  element.getClientRects().length > 0 && !element.closest('[inert]')
 
 const tabbable = (root: ParentNode) =>
   [...root.querySelectorAll<HTMLElement>(TABBABLE)].filter(visible)
