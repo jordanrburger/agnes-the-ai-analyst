@@ -126,9 +126,9 @@ def _stack_denial(
         if not internal_table_available(table_id) and is_switch_gated(table_id):
             return TableDenial(
                 "internal_unavailable",
-                f"Table '{table_id}' is not available on this instance: it lists everyone's sessions and "
-                f"needs the `usage_visible_to_everyone` switch turned on. Your own sessions are in "
-                f"'agnes_sessions'.",
+                f"Table '{table_id}' is not available on this instance: it lists everyone's usage and "
+                f"needs the `usage_visible_to_everyone` switch turned on. Your own rows are in "
+                f"'{table_id.removesuffix('_everyone')}'.",
                 table_id,
             )
 

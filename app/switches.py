@@ -4822,14 +4822,16 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Adds `agnes_sessions_everyone` to the agnes-usage package: every signed-in person reads everyone's "
-            "sessions there (one row per session: who, when it started and ended, active time, message and tool "
-            "counts, main model and tokens), except the sessions their owner marked private, on `agnes query`, the "
-            "MCP `query` tool, `/api/query`, its dry run, the table sample and the catalog. `agnes_sessions`, "
-            "`agnes_telemetry`, `agnes_turns`, `agnes_llm_calls`, the audit log, issue reports, extraction and "
-            "ingest runs and every transcript stay each person's own, and chat agents, channels and service "
-            "accounts do not get the table. Who sees it at all is still the agnes-usage package grant. "
-            "Off: the table is hidden and a query on it is refused."
+            "Adds `agnes_sessions_everyone` and `agnes_telemetry_everyone` to the agnes-usage package: every "
+            "signed-in person reads everyone's sessions (one row per session: who, when it started and ended, "
+            "active time, message and tool counts, main model and tokens) and their tool, skill, sub-agent, MCP "
+            "and slash-command events (without working directories or friction tags), except what comes from "
+            "sessions their owner marked private, on `agnes query`, the MCP `query` tool, `/api/query`, its dry "
+            "run, the table sample and the catalog. `agnes_sessions`, `agnes_telemetry`, `agnes_turns`, "
+            "`agnes_llm_calls`, the audit log, issue reports, extraction and ingest runs and every transcript stay "
+            "each person's own, and chat agents, channels and service accounts do not get the tables. Who sees "
+            "them at all is still the agnes-usage package grant. "
+            "Off: the tables are hidden and a query on them is refused."
             " Config: whether everyone reads everyone's sessions is the organization's privacy choice."
         ),
     ),

@@ -292,6 +292,57 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
         },
     ),
     InternalTable(
+        registry_id="agnes_telemetry_everyone",
+        source_table="usage_events",
+        time_column="occurred_at",
+        filter_column="user_id",
+        filter_kind="user_id",
+        display_name="Agnes telemetry events of everyone",
+        description=(
+            "Everyone's tool, skill, sub-agent, MCP and slash-command events on this instance, one row per event: "
+            "who, when, which item and whether it failed. Events from sessions their owner marked private are "
+            "left out, except your own. Filter on `occurred_at` (for example the last 7 days). Available only "
+            "while the `usage_visible_to_everyone` switch is on; `agnes_telemetry` stays your own events. "
+            "Server-side only; query with `agnes query`."
+        ),
+        legacy_username_column="username",
+        private_rows=(
+            "EXISTS (SELECT 1 FROM private_client_sessions WHERE private_client_sessions.client_session_id IN "
+            "(usage_events.session_id, "
+            "regexp_replace(regexp_replace(usage_events.session_file, '^.*/', ''), '[.]jsonl$', '')))"
+        ),
+        columns=(
+            "occurred_at",
+            "user_id",
+            "username",
+            "session_id",
+            "event_type",
+            "tool_name",
+            "skill_name",
+            "subagent_type",
+            "command_name",
+            "is_error",
+            "source",
+            "ref_id",
+            "model",
+        ),
+        column_descriptions={
+            "occurred_at": "Event timestamp. Filter on this to keep a query within the row limit.",
+            "user_id": "Who ran the session (users.id). Group and join on this.",
+            "username": "Display identity (full email). Prefer user_id for joins and filters.",
+            "session_id": "UUID of the originating session; joins to agnes_sessions_everyone.session_id.",
+            "event_type": "Kind of event: tool_use, slash_command, subagent, mcp_call, chat.message, …",
+            "tool_name": "Tool invoked, when event_type is a tool use.",
+            "skill_name": "Skill invoked, when applicable.",
+            "subagent_type": "Sub-agent type, when the event is a Task dispatch.",
+            "command_name": "Slash command, when applicable.",
+            "is_error": "True when the invocation returned an error.",
+            "source": "Where the invoked item came from: curated | flea | builtin | server.",
+            "ref_id": "Marketplace/item reference for the invoked tool or skill, when known.",
+            "model": "Model active at the time of the event, when known.",
+        },
+    ),
+    InternalTable(
         registry_id="agnes_audit",
         source_table="audit_log",
         time_column="timestamp",
@@ -703,7 +754,7 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
 
 INTERNAL_TABLES_BY_ID: dict[str, InternalTable] = {t.registry_id: t for t in INTERNAL_TABLES}
 
-SHARED_USAGE_TABLE_IDS: frozenset[str] = frozenset({"agnes_sessions_everyone"})
+SHARED_USAGE_TABLE_IDS: frozenset[str] = frozenset({"agnes_sessions_everyone", "agnes_telemetry_everyone"})
 
 
 def is_internal_table(table_id: str) -> bool:

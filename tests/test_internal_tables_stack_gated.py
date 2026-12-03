@@ -373,7 +373,61 @@ def test_usage_switch_keeps_agnes_sessions_and_the_audit_log_to_their_owner(gate
     }
 
 
-def test_everyone_sessions_table_is_absent_while_the_switch_is_off(gated):
+def test_usage_switch_shares_everyones_telemetry_without_working_directories(gated, usage_visible_to_everyone):
+    conn = get_system_db()
+    try:
+        _grant_usage_package(conn, ANALYST_ID)
+        for event_id, session_id, username, user_id in (
+            ("e-an-1", "s-an-1", "analyst", ANALYST_ID),
+            ("e-vi-1", "s-vi-1", "viewer", VIEWER_ID),
+        ):
+            conn.execute(
+                "INSERT INTO usage_events (id, session_id, session_file, username, user_id, event_type, skill_name, "
+                "source, cwd, friction_tags, occurred_at, processor_version) "
+                "VALUES (?, ?, ?, ?, ?, 'skill', 'report', 'curated', '/home/x/private', '[\"retry\"]', now(), 1)",
+                [event_id, session_id, f"{username}/{session_id}.jsonl", username, user_id],
+            )
+    finally:
+        conn.close()
+    headers = _auth(gated["analyst_token"])
+
+    def query(sql):
+        return gated["client"].post("/api/query", json={"sql": sql}, headers=headers)
+
+    everyone = query("SELECT * FROM agnes_telemetry_everyone ORDER BY user_id")
+    sample = gated["client"].get("/api/v2/sample/agnes_telemetry_everyone?n=10", headers=headers)
+    own = query("SELECT user_id, cwd FROM agnes_telemetry")
+
+    assert everyone.status_code == 200, everyone.text
+    columns = everyone.json()["columns"]
+    assert sorted(columns) == sorted(
+        [
+            "occurred_at",
+            "user_id",
+            "username",
+            "session_id",
+            "event_type",
+            "tool_name",
+            "skill_name",
+            "subagent_type",
+            "command_name",
+            "is_error",
+            "source",
+            "ref_id",
+            "model",
+        ]
+    )
+    assert [r[columns.index("user_id")] for r in everyone.json()["rows"]] == [ANALYST_ID, VIEWER_ID]
+    assert everyone.json()["row_scope"]["policied_tables"] == ["agnes_telemetry_everyone"]
+    assert {r["user_id"] for r in sample.json()["rows"]} == {ANALYST_ID, VIEWER_ID}
+    assert not {"cwd", "friction_tags", "session_file"} & set(sample.json()["rows"][0])
+    for column in ("cwd", "friction_tags", "session_file"):
+        assert query(f"SELECT {column} FROM agnes_telemetry_everyone").status_code == 400
+    assert own.json()["rows"] == [[ANALYST_ID, "/home/x/private"]]
+
+
+@pytest.mark.parametrize("table_id", ["agnes_sessions_everyone", "agnes_telemetry_everyone"])
+def test_everyone_tables_are_absent_while_the_switch_is_off(gated, table_id):
     from app.services.package_overview import named_package_tables
 
     conn = get_system_db()
@@ -381,14 +435,14 @@ def test_everyone_sessions_table_is_absent_while_the_switch_is_off(gated):
         package_id = _grant_usage_package(conn, ANALYST_ID)
     finally:
         conn.close()
-    sql = {"sql": "SELECT COUNT(*) FROM agnes_sessions_everyone"}
+    sql = {"sql": f"SELECT COUNT(*) FROM {table_id}"}
 
     analyst = gated["client"].post("/api/query", json=sql, headers=_auth(gated["analyst_token"]))
     admin = gated["client"].post("/api/query", json=sql, headers=_auth(gated["admin_token"]))
 
-    assert "agnes_sessions_everyone" not in _catalog_ids(gated, gated["analyst_token"])
-    assert "agnes_sessions_everyone" not in _catalog_ids(gated, gated["admin_token"])
-    assert "agnes_sessions_everyone" not in {t["id"] for t in named_package_tables(package_id)}
+    assert table_id not in _catalog_ids(gated, gated["analyst_token"])
+    assert table_id not in _catalog_ids(gated, gated["admin_token"])
+    assert table_id not in {t["id"] for t in named_package_tables(package_id)}
     assert "agnes_sessions" in {t["id"] for t in named_package_tables(package_id)}
     assert analyst.status_code == 403, analyst.text
     assert "usage_visible_to_everyone" in analyst.json()["detail"]
@@ -426,16 +480,25 @@ def test_an_admin_reads_the_everyone_table_only_through_its_column_list(gated, u
         {"id": "scheduler", "email": "scheduler@system.local"},
     ],
 )
-def test_usage_switch_does_not_reach_principals_or_service_identities(gated, usage_visible_to_everyone, caller):
+@pytest.mark.parametrize("table_id", ["agnes_sessions_everyone", "agnes_telemetry_everyone"])
+def test_usage_switch_does_not_reach_principals_or_service_identities(
+    gated, usage_visible_to_everyone, caller, table_id
+):
     from app.api.query import internal_rows_shared
     from app.auth.session_principal import AgentPrincipal
     from src.rbac import can_access_table
 
     if caller == "principal":
-        caller = AgentPrincipal(session_id="chat_1", agent_id="agent-restricted", owner_user_id=ANALYST_ID, owner_email="analyst@example.com", intersection={"table": frozenset()})
-        assert can_access_table(caller, "agnes_sessions_everyone") is False
+        caller = AgentPrincipal(
+            session_id="chat_1",
+            agent_id="agent-restricted",
+            owner_user_id=ANALYST_ID,
+            owner_email="analyst@example.com",
+            intersection={"table": frozenset({table_id})},
+        )
+        assert can_access_table(caller, table_id) is False
 
-    assert internal_rows_shared(caller, "agnes_sessions_everyone", None) is False
+    assert internal_rows_shared(caller, table_id, None) is False
 
 
 # ---------------------------------------------------------------------------

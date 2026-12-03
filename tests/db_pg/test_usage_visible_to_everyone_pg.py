@@ -55,19 +55,28 @@ def switch_on(seeded_app_both, state_backend, monkeypatch):
 def test_usage_switch_shares_other_peoples_sessions_except_private_ones(switch_on):
     from src.db_pg import get_engine
 
+    sessions = [
+        {"f": f"{ANALYST_ID}/s-an-1.jsonl", "s": "s-an-1", "u": "analyst@test.com", "uid": ANALYST_ID},
+        {"f": f"{ANALYST_ID}/s-an-hid.jsonl", "s": "s-an-hid", "u": "analyst@test.com", "uid": ANALYST_ID},
+        {"f": f"{OTHER_ID}/s-co-1.jsonl", "s": "s-co-1", "u": "colleague@test.com", "uid": OTHER_ID},
+        {"f": f"{OTHER_ID}/s-co-hid.jsonl", "s": "s-co-hid", "u": "colleague@test.com", "uid": OTHER_ID},
+        {"f": "telemetry/s-co-file.jsonl", "s": "s-co-renamed", "u": "colleague@test.com", "uid": OTHER_ID},
+    ]
     with get_engine().begin() as conn:
         conn.execute(
             sa.text(
                 "INSERT INTO usage_session_summary (session_file, session_id, username, user_id, processor_version) "
                 "VALUES (:f, :s, :u, :uid, 1)"
             ),
-            [
-                {"f": f"{ANALYST_ID}/s-an-1.jsonl", "s": "s-an-1", "u": "analyst@test.com", "uid": ANALYST_ID},
-                {"f": f"{ANALYST_ID}/s-an-hid.jsonl", "s": "s-an-hid", "u": "analyst@test.com", "uid": ANALYST_ID},
-                {"f": f"{OTHER_ID}/s-co-1.jsonl", "s": "s-co-1", "u": "colleague@test.com", "uid": OTHER_ID},
-                {"f": f"{OTHER_ID}/s-co-hid.jsonl", "s": "s-co-hid", "u": "colleague@test.com", "uid": OTHER_ID},
-                {"f": "telemetry/s-co-file.jsonl", "s": "s-co-renamed", "u": "colleague@test.com", "uid": OTHER_ID},
-            ],
+            sessions,
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO usage_events (id, session_id, session_file, username, user_id, event_type, skill_name, "
+                "source, cwd, occurred_at, processor_version) "
+                "VALUES ('e-' || :s, :s, :f, :u, :uid, 'skill', 'report', 'curated', '/home/x', now(), 1)"
+            ),
+            sessions,
         )
         conn.execute(
             sa.text(
@@ -95,6 +104,14 @@ def test_usage_switch_shares_other_peoples_sessions_except_private_ones(switch_o
     admin_all = switch_on["client"].post(
         "/api/query", json={"sql": "SELECT COUNT(*) FROM agnes_sessions"}, headers=admin_headers
     )
+    events = switch_on["client"].post(
+        "/api/query",
+        json={"sql": "SELECT session_id FROM agnes_telemetry_everyone ORDER BY session_id"},
+        headers=headers,
+    )
+    own_events = switch_on["client"].post(
+        "/api/query", json={"sql": "SELECT COUNT(*) FROM agnes_telemetry"}, headers=headers
+    )
 
     assert query.status_code == 200, query.text
     assert [r[0] for r in query.json()["rows"]] == ["s-an-1", "s-an-hid", "s-co-1"]
@@ -105,6 +122,10 @@ def test_usage_switch_shares_other_peoples_sessions_except_private_ones(switch_o
     assert own.json()["rows"][0][0] == 2
     assert admin_everyone.json()["rows"][0][0] == 2
     assert admin_all.json()["rows"][0][0] == 5
+    assert events.status_code == 200, events.text
+    assert [r[0] for r in events.json()["rows"]] == ["s-an-1", "s-an-hid", "s-co-1"]
+    assert events.json()["row_scope"]["policied_tables"] == ["agnes_telemetry_everyone"]
+    assert own_events.json()["rows"][0][0] == 2
 
 
 def test_usage_switch_keeps_telemetry_turns_and_llm_calls_to_their_owner(switch_on):
