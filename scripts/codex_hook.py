@@ -23,6 +23,7 @@ PR_COMMAND_PATTERN = r"\b(?:git\s+push|gh\s+pr\s+(?:create|ready|merge))\b"
 VENV_PYTHON = os.path.join(".venv", "bin", "python")
 RULES_DIR = os.path.join(".claude", "rules")
 UI_GATE_SCRIPT = os.path.join("scripts", "dev", "ui_review_gate.py")
+AUTH_FAILURE_SCRIPT = os.path.join("scripts", "dev", "auth_failure_hook.py")
 STATE_DIR = Path(tempfile.gettempdir()) / "agnes-codex-rules"
 _EVENTS = ("post-tool-use", "pre-tool-use", "stop", "subagent-stop")
 MAX_FEEDBACK_CHARS = 8000
@@ -265,6 +266,33 @@ def ui_gate(root: str, event: str, payload: dict) -> str:
     return json.dumps(decision) + "\n" if decision else ""
 
 
+def auth_failure_context(payload: dict, root: str) -> str | None:
+    spec = importlib.util.spec_from_file_location("auth_failure_hook", os.path.join(root, AUTH_FAILURE_SCRIPT))
+    if spec is None or spec.loader is None:
+        return None
+    module = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(module)
+        context = module.context_for(payload)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+    return context if isinstance(context, str) and context else None
+
+
+def post_shell_output(pr_output: str, auth_context: str | None) -> str:
+    if not auth_context:
+        return pr_output
+    contexts = [auth_context]
+    try:
+        prior = json.loads(pr_output)["hookSpecificOutput"]["additionalContext"] if pr_output.strip() else None
+    except (ValueError, KeyError, TypeError):
+        prior = None
+    if isinstance(prior, str) and prior:
+        contexts.append(prior)
+    combined = _SEPARATOR.join(contexts)
+    return json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": combined}}) + "\n"
+
+
 def main(argv: list[str]) -> int:
     if len(argv) != 2 or argv[1] not in _EVENTS:
         sys.stderr.write("usage: codex_hook.py post-tool-use|pre-tool-use|stop|subagent-stop < hook-input.json\n")
@@ -283,7 +311,7 @@ def main(argv: list[str]) -> int:
         return 0
     if argv[1] == "post-tool-use" and payload.get("tool_name") == "Bash":
         ui_gate(root, "post-shell", payload)
-        sys.stdout.write(pr_next_step_output(payload, root))
+        sys.stdout.write(post_shell_output(pr_next_step_output(payload, root), auth_failure_context(payload, root)))
         return 0
     if argv[1] == "post-tool-use":
         code, message = post_tool_use(payload, root)

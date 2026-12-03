@@ -22,7 +22,9 @@ def _load(name: str, rel: str):
 sync = _load("sync_codex_kit", "scripts/dev/sync_codex_kit.py")
 codex_hook = _load("codex_hook", "scripts/codex_hook.py")
 
-HOOK_EVENTS_NOT_PORTED: dict[str, str] = {}
+HOOK_EVENTS_NOT_PORTED: dict[str, str] = {
+    "PostToolUseFailure": "Codex has no failure event; its PostToolUse also fires after a shell command that exits non-zero",
+}
 HOOK_TOOLS_NOT_PORTED: dict[str, str] = {
     "MultiEdit": "Codex has no MultiEdit tool; its edits arrive as Edit or Write",
     "Read": "Codex reads files through shell commands, which the Bash matcher covers",
