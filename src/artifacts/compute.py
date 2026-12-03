@@ -152,14 +152,16 @@ class ComputeContext:
         )
 
     @classmethod
-    def in_process(cls, artifact: dict, user: Any, *, origin: SessionOrigin | PersonOrigin) -> ComputeContext:
+    def in_process(
+        cls, artifact: dict, user: Any, *, origin: SessionOrigin | PersonOrigin, level: str | None = None
+    ) -> ComputeContext:
         if not isinstance(origin, (SessionOrigin, PersonOrigin)):
             raise TypeError("an in-process caller states a session or a person origin")
         version = artifact.get("head_version")
         return cls(
             artifact=artifact,
             user=user,
-            level=None,
+            level=level,
             claims={"ver": version},
             current_version=version,
             origin=origin,
@@ -178,7 +180,7 @@ class ComputeContext:
 
         if self.surface == READER_HOST:
             return reader_view(row)
-        if self.surface == AGENT_API:
+        if self.surface == AGENT_API or self.level is not None:
             return as_seen_at(row, self.level)
         return row
 

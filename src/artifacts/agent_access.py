@@ -740,7 +740,7 @@ def _context(artifact: dict, viewer: dict, level: str, origin: Any, head: Any = 
 
     if isinstance(origin, HttpOrigin):
         return ComputeContext.for_agent(artifact, viewer, level=level, request=origin.request, current_version=head)
-    return ComputeContext.in_process(artifact, viewer, origin=origin)
+    return ComputeContext.in_process(artifact, viewer, origin=origin, level=level)
 
 
 def _admitted(core: Any, context: Any) -> Any:

@@ -1239,7 +1239,9 @@ person-session rule checks there.
 chat session on a report the core can compute
 (`agent_access.py::chat_query`, the same eligibility as the agent read) computes
 each selected query once with `compute_one(..., purpose="chat")` and
-`ComputeContext.in_process(..., origin=SessionOrigin(session_id))`, after the
+`ComputeContext.in_process(..., origin=SessionOrigin(session_id), level=level)`
+(the stated level makes a certified-input query's delivery re-check the version
+the reader is served, `as_seen_at` at that level, as `for_agent` does), after the
 existing target, level, audience-parity and bound-version hold checks, and only
 when the viewer is the conversation's only reader (`audience.readers_of` of the
 viewer and the session's readers, agent owners included, is exactly the viewer;
@@ -1248,8 +1250,9 @@ never the kept result. The same
 answer feeds the grounding rows and the picked cell's verdict (`number_trace.locate`
 then `answer`); the ledger is never read on this path, and a refusal or failed
 computation drops the query and refuses the cell instead of falling back to a kept
-result. The cell is placed only by its key or a single row (a frame result id and
-a row position are ignored), and a query readers can filter or run with their own
+result. The cell is placed only by its key or a single row (a frame result id is
+ignored, and an unkeyed cell recorded at a row other than the first stays
+`ambiguous`, `row_not_bound`), and a query readers can filter or run with their own
 values stays `ambiguous` (`variant_not_bound`), because the binding carries no
 filters, and so does a cell on a page of another version than the one computed
 (`version_not_served`). `purpose="chat"` asks both holds read-only, so a frame message requests no

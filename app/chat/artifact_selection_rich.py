@@ -558,6 +558,8 @@ def _fresh_cell(binding: CellBinding, query: Any, line: Any, version: int) -> di
         return answer(binding, "not_found", "static_data", observed_by=READER_BROWSER)
     if (getattr(line.meta, "definition", None) or {}).get("version") != version:
         return answer(binding, "ambiguous", "version_not_served", observed_by=READER_BROWSER)
+    if binding.key_field is None and binding.row not in (None, 0):
+        return answer(binding, "ambiguous", "row_not_bound", observed_by=READER_BROWSER)
     if query.parameters or (query.metric is not None and (query.reader_filters or query.reader_time_range)):
         return answer(binding, "ambiguous", "variant_not_bound", observed_by=READER_BROWSER)
     state, reason, raw = locate(
