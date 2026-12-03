@@ -358,9 +358,11 @@ not keep growing.
 **Never rename or renumber a revision.** `release.yml` builds a `:dev-<slug>`
 image on every branch push and that image migrates its database at boot, so any
 pushed id may already be applied somewhere. Merging `main` into a branch never
-conflicts in `migrations/`. If a conflict does appear under
-`migrations/versions/`, two revisions share one id: `git merge --abort` and ask
-a person, because a database may already carry that id.
+conflicts under `migrations/versions/`. A branch older than the dated ids can
+conflict on `migrations/HEAD`: delete that file, `main` no longer has it. If a
+conflict does appear under `migrations/versions/`, two revisions share one id:
+`git merge --abort` and ask a person, because a database may already carry that
+id.
 
 **Legacy ids.** Revisions up to `0723_artifact_query_timing` are numbered
 `NNNN_name`; they stay as they are, with their `migrations/renumbered/*.json`
@@ -417,6 +419,12 @@ original can run it as well.
 
 `IF NOT EXISTS` accepts an object of any shape, so use it only when both bodies
 build the same thing. If they differ, add a new revision that converges them.
+
+**No downgrade back across that merge.** Once a database holds both ids, a
+downgrade to a build that has only the copy runs the `main` revision's
+`downgrade()`, which drops the objects, while the copy stays stamped and never
+creates them again. Roll forward instead; if the older build is required,
+restore the database backup taken before the upgrade.
 
 **An instance on a side branch cannot run a plain `main` image** until `main`
 holds every revision the instance ran. The boot refuses and names the unknown
