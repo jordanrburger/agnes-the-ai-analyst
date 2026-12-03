@@ -404,10 +404,12 @@ RULES: tuple[Rule, ...] = (
             and s.base_ref == s.default_branch
             and s.base_changed_at is not None
             and s.base_changed_at > s.pushed_at
-            and bool(s.required_pending)
+            and not any(c.name in REQUIRED_CHECKS for c in s.checks)
         ),
         "Retargeted to {default} after your last push, and a base change starts no CI. Push to start it: "
-        "git fetch origin && git merge origin/{default}, resolve, git push (merge, never rebase). Devin reviews "
+        "git fetch origin && git merge origin/{default}, resolve, git push (merge, never rebase). If the merge "
+        "leaves the head unchanged, push an empty commit instead: git commit --allow-empty -m 'Start CI after "
+        "retarget' && git push. Devin reviews "
         "this PR again after the retarget, so expect one more round of findings. Arm auto-merge only when this "
         "command says so after that push.",
     ),
@@ -522,7 +524,8 @@ RULES: tuple[Rule, ...] = (
         "Devin will not review {head}: the diff is over its size limit, and retrying or reopening the same diff "
         "changes nothing. Split PR #{n} into PRs that each pass CI and Devin and can merge on their own "
         "(CONTRIBUTING.md, 'Keep a PR small enough for Devin'), check the 'Devin Review' status of every part, "
-        "then close this one. Cut along the branch's first-parent history so each part is an ancestor of the part "
+        "then close this one. If you already made the diff smaller by changing the base and this status is from "
+        "before that change, push a commit: Devin may not run again on the unchanged one. Cut along the branch's first-parent history so each part is an ancestor of the part "
         "above it (git merge-base --is-ancestor <lower head> <upper head>), or the stack does not shrink the diff; "
         "put every migration in the bottom part and open every part ready for review, since Devin does not review "
         "a draft. Do not ask for a manual approval instead. If no split builds on its own, tell the human you work "
@@ -600,7 +603,8 @@ RULES: tuple[Rule, ...] = (
         "Stacked on {parent} ({base}). CI does not run on a PR whose base is not {default}; verify with the "
         "impacted lane locally. Follow {parent} with this command: its verdict is this PR's deadline. When it "
         "merges, GitHub retargets this PR to {default}, which starts no CI: git fetch origin && git merge "
-        "origin/{default}, resolve, git push, then run this command again. Devin reviews it again after the "
+        "origin/{default}, resolve, git push (an empty commit if the merge changes nothing), then run this "
+        "command again. Devin reviews it again after the "
         "retarget. Never rebase this PR while another is stacked on it, and arm auto-merge only after that push.",
     ),
     Rule(

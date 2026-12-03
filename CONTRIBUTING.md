@@ -645,7 +645,7 @@ a large branch.
   arm auto-merge or queue a stacked part: it would merge into the part below.
 - When the part below merges, GitHub retargets the next one to `main`. A base
   change starts no CI, so push: `git fetch origin && git merge origin/main`,
-  resolve, `git push`. Devin reviews the part again after the retarget, on the
+  resolve, `git push`; if the merge changes nothing, push an empty commit. Devin reviews the part again after the retarget, on the
   unchanged commit and after that push: plan one more round of findings per
   part. Arm auto-merge only after the retarget and that push.
 - Each part passes CI by itself, carries its own migrations in order and ends

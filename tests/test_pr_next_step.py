@@ -179,6 +179,12 @@ STATE_CASES = [
     ({"base_ref": "feature-parent", "parent_pr": 7, "checks": ()}, 90, State.STACKED, Verdict.WAIT),
     ({"base_changed_at": _at(10), "checks": ()}, 30, State.RETARGETED_NO_CI, Verdict.ACT),
     (
+        {"base_changed_at": _at(10), "checks": (Check("test", "FAILURE", _at(12), _at(20)),)},
+        30,
+        State.CI_FAILED,
+        Verdict.ACT,
+    ),
+    (
         {"base_ref": "feature-parent", "threads": (_devin_thread(resolved=False),)},
         30,
         State.DEVIN_FINDINGS_OPEN,
