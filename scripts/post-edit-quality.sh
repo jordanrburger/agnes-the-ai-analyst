@@ -46,6 +46,7 @@ case "$FILE_PATH" in
     # skipped eslint and prettier.
     */web/src/*.ts|web/src/*.ts|*/web/src/*.tsx|web/src/*.tsx) KIND=ts ;;
     */web/gates/*.ts|web/gates/*.ts|*/web/*.ts|web/*.ts) KIND=ts ;;
+    */web/*|web/*) KIND=web ;;
     *) exit 0 ;;
 esac
 [ -f "$FILE_PATH" ] || exit 0
@@ -132,7 +133,9 @@ if [ "$KIND" = "ui" ]; then
     exit 0
 fi
 
-if [ "$KIND" = "ts" ]; then
+web_tool() { (cd web && "./node_modules/.bin/$1" "${@:2}"); }
+
+if [ "$KIND" = "ts" ] || [ "$KIND" = "web" ]; then
     # The toolchain lives in web/, not in the venv, and it is not installed on a
     # checkout that has only ever run the Python side. Say how to enable it
     # rather than failing an edit over a missing optional dependency.
@@ -140,17 +143,43 @@ if [ "$KIND" = "ts" ]; then
         echo "post-edit: web/node_modules missing — run 'pnpm --dir web install' to lint TypeScript on edit" >&2
         exit 0
     fi
-    REL="${FILE_PATH#"$PWD"/}"
-    REL="${REL#web/}"
-    if ! pnpm --dir web exec eslint --fix --max-warnings=0 "$REL"; then
+    REL="$(python3 -c 'import os,sys; print(os.path.relpath(os.path.realpath(sys.argv[1]), os.path.realpath(sys.argv[2])))' "$FILE_PATH" "$PWD")"
+    case "$REL" in
+        web/*) REL="${REL#web/}" ;;
+        *) exit 0 ;;
+    esac
+    if ! command -v node >/dev/null 2>&1 && command -v fnm >/dev/null 2>&1; then
+        eval "$(fnm env --shell bash)" >/dev/null 2>&1 || true
+    fi
+    if ! command -v node >/dev/null 2>&1; then
+        echo "post-edit: node not found on PATH; skipped the web checks for $FILE_PATH" >&2
+        exit 0
+    fi
+fi
+
+if [ "$KIND" = "web" ]; then
+    if ! FMT_OUT="$(web_tool oxfmt --no-error-on-unmatched-pattern "$REL" 2>&1)"; then
+        printf '%s\n' "$FMT_OUT" | tail -15 >&2
+        echo "post-edit: oxfmt could not format $FILE_PATH" >&2
+        exit 2
+    fi
+    exit 0
+fi
+
+if [ "$KIND" = "ts" ]; then
+    if ! web_tool eslint --fix --max-warnings=0 "$REL"; then
         echo "post-edit: eslint found unresolved issues in $FILE_PATH" >&2
         FAILED=1
     fi
-    if ! pnpm --dir web exec oxlint --fix --quiet "$REL"; then
+    if ! web_tool oxlint --fix --quiet "$REL"; then
         echo "post-edit: oxlint found unresolved issues in $FILE_PATH" >&2
         FAILED=1
     fi
-    pnpm --dir web exec oxfmt "$REL" >/dev/null || true
+    if ! FMT_OUT="$(web_tool oxfmt --no-error-on-unmatched-pattern "$REL" 2>&1)"; then
+        printf '%s\n' "$FMT_OUT" | tail -15 >&2
+        echo "post-edit: oxfmt could not format $FILE_PATH" >&2
+        FAILED=1
+    fi
     case "$REL" in
         src/*.ts|src/*.tsx)
             set +e
@@ -167,7 +196,7 @@ if [ "$KIND" = "ts" ]; then
     esac
     # Advisory, like mypy: tsc has no single-file mode that still sees the
     # project's types, so this is the whole project, trimmed to the first hits.
-    pnpm --dir web exec tsc --noEmit 2>&1 | head -10 || true
+    web_tool tsc --noEmit 2>&1 | head -10 || true
     # Advisory nudge toward the archetype patterns: a route file that grew its
     # own table or page-header markup instead of composing web/src/patterns/
     # is exactly what the archetype guard test catches, but this nudge is

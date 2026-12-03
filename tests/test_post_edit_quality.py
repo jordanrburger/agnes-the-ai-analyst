@@ -207,3 +207,24 @@ def test_ruff_format_failure_blocks(tmp_path, repo_with_worktree):
     result = run_hook_for(str(target), _sealed_env(tmp_path, worktree), cwd=worktree)
     assert result.returncode == 2
     assert "ruff format failed" in result.stderr
+
+
+@pytest.mark.parametrize(("oxfmt_exit", "hook_exit"), [(0, 0), (2, 2)])
+def test_web_file_is_formatted_by_pinned_oxfmt(tmp_path, repo_with_worktree, oxfmt_exit, hook_exit):
+    _, worktree = repo_with_worktree
+    log = tmp_path / "oxfmt.log"
+    oxfmt = worktree / "web" / "node_modules" / ".bin" / "oxfmt"
+    oxfmt.parent.mkdir(parents=True)
+    oxfmt.write_text(f'#!/bin/sh\necho "$PWD $@" >> "{log}"\nexit {oxfmt_exit}\n', encoding="utf-8")
+    oxfmt.chmod(0o755)
+    target = worktree / "web" / "src" / "theme.css"
+    target.parent.mkdir(parents=True)
+    target.write_text("a{color:red}\n", encoding="utf-8")
+    env = _sealed_env(tmp_path, worktree)
+    node = tmp_path / "sealed-bin" / "node"
+    node.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    node.chmod(0o755)
+    result = run_hook_for(str(target), env, cwd=worktree)
+    assert result.returncode == hook_exit, result.stderr
+    web_dir = os.path.realpath(worktree / "web")
+    assert log.read_text(encoding="utf-8").split() == [web_dir, "--no-error-on-unmatched-pattern", "src/theme.css"]
