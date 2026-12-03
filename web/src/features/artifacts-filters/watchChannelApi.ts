@@ -58,11 +58,11 @@ export const surfaceLabels = (brand: string): Record<Surface, string> => ({
   google_chat: 'Google Chat',
 })
 
-export const surfaceReady = (brand: string): Record<PushSurface, string> => ({
-  telegram: `A message from the ${brand} bot.`,
-  slack: `A direct message from the ${brand} app.`,
-  google_chat: `A direct message from the ${brand} Chat app.`,
-})
+export const SURFACE_READY: Record<PushSurface, string> = {
+  telegram: 'A message from the Agnes bot.',
+  slack: 'A direct message from the Agnes app.',
+  google_chat: 'A direct message from the Agnes Chat app.',
+}
 
 export const SURFACE_NOT_LINKED: Record<PushSurface, { text: string; href: string | null }> = {
   telegram: { text: 'Connect Telegram in Settings', href: '/settings/notifications' },

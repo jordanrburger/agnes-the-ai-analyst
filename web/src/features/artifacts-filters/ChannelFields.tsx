@@ -11,7 +11,7 @@ import {
   SURFACE_NOT_CONFIGURED,
   SURFACE_NOT_LINKED,
   surfaceNotReachable,
-  surfaceReady,
+  SURFACE_READY,
   pushSurfaces,
   surfaceState,
   type ChannelKind,
@@ -312,7 +312,7 @@ function SurfaceNote({
 }) {
   const brand = useBrand()
   if (surface === 'google_chat' && !offered) return <>{GOOGLE_CHAT_OFF}</>
-  if (state === 'ready') return <>{surfaceReady(brand.full)[surface]}</>
+  if (state === 'ready') return <>{SURFACE_READY[surface]}</>
   if (state === 'not_linked') {
     const hint = SURFACE_NOT_LINKED[surface]
     return hint.href ? <AppLink href={hint.href}>{hint.text}</AppLink> : <>{hint.text}</>

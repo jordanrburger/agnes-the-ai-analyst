@@ -264,7 +264,7 @@ function slackService(api: ApiClient): ServiceSpec {
   return {
     cardId: 'slack-secrets-section',
     title: 'Slack bot',
-    about: `Lets the ${currentBrand().full} bot post and read in your company's Slack.`,
+    about: "Lets the Agnes bot post and read in your company's Slack.",
     queryKey: 'slack-secrets',
     what: 'Slack settings',
     envLocks: true,

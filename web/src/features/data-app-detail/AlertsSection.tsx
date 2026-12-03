@@ -361,8 +361,8 @@ export function AlertsSection({ api, app }: { api: ApiClient; app: DataAppDetail
           </Button>
         </form>
         <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-          Invite the {brand.full} bot to the channel first. Nothing is posted when you add it; Send
-          test checks it.
+          Invite the Agnes bot to the channel first. Nothing is posted when you add it; Send test
+          checks it.
         </p>
       </div>
 
