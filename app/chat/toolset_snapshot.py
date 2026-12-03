@@ -13,6 +13,7 @@ logger = logging.getLogger(__name__)
 
 TOOLSET_KV_PREFIX = "chat:toolset:"
 TOOLSET_KV_TTL_SEC = 30 * 24 * 3600
+SCOPE_STAMP = "scope_fingerprint"
 
 
 def toolset_surface(surface: Any) -> str:
@@ -40,22 +41,44 @@ def recall(chat_id: str) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
+def _scope_of(agent: dict[str, Any] | None) -> str | None:
+    if not agent:
+        return None
+    try:
+        from app.chat.agent_profile import scope_fingerprint
+
+        return scope_fingerprint(agent)
+    except Exception:
+        logger.warning("tool snapshot: could not read the scope of agent %s", agent.get("id"), exc_info=True)
+        return None
+
+
+def _recall_current(chat_id: str, agent: dict[str, Any] | None) -> dict[str, Any] | None:
+    recalled = recall(chat_id)
+    if recalled is None:
+        return None
+    taken_under = recalled.pop(SCOPE_STAMP, None)
+    if agent and taken_under != _scope_of(agent):
+        return None
+    return recalled
+
+
 def snapshot_for_chat(
     chat_id: str, agent: dict[str, Any] | None, caller_user_id: str | None, surface: Any
 ) -> dict[str, Any] | None:
-    recalled = recall(chat_id)
+    recalled = _recall_current(chat_id, agent)
     if recalled is not None:
         return recalled
     if not agent:
         return None
     snapshot = run_start_toolset(agent, caller_user_id, toolset_surface(surface))
     if snapshot is not None:
-        remember(chat_id, snapshot)
+        remember(chat_id, {**snapshot, SCOPE_STAMP: _scope_of(agent)})
     return snapshot
 
 
 def snapshot_for_session(session: Any, agent: dict[str, Any] | None) -> dict[str, Any] | None:
-    recalled = recall(session.id)
+    recalled = _recall_current(session.id, agent)
     if recalled is not None:
         return recalled
     if not agent:

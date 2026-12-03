@@ -1739,3 +1739,138 @@ def test_delete_other_persons_topic_404(world, topics_on):
     topic = _new_topic(agent_conversation_repo(), world.agent_id, title="mine")
     r = _delete(world, topic.id, token=world.owner_token)
     assert r.status_code == 404
+
+
+@pytest.fixture
+def live_main(pg_engine_at_head, monkeypatch, tmp_path):
+    monkeypatch.setenv("DATABASE_URL", str(pg_engine_at_head.url))
+    from src import db_pg
+
+    db_pg.dispose()
+    from app.chat.config import ChatConfig
+    from app.chat.manager import ChatManager
+    from app.chat.persistence import ChatRepository
+    from app.chat.workdir import WorkdirManager
+    from app.coordination.factory import reset_coordination_for_tests
+    from src.duckdb_conn import _open_duckdb
+    from tests.chat_fakes import FakeProvider
+
+    reset_coordination_for_tests()
+    repo = ChatRepository(_open_duckdb(":memory:"))
+    bundled = tmp_path / "bundled"
+    bundled.mkdir()
+    (bundled / "CLAUDE.md").write_text("d")
+    workdir_mgr = WorkdirManager(
+        data_dir=tmp_path / "data",
+        repo=repo,
+        bundled_template_dir=bundled,
+        server_url="https://example",
+        agnes_version="0.55.0",
+        get_marketplace_sha=lambda: "sha-1",
+        get_template_status=lambda: None,
+    )
+    provider = FakeProvider()
+    mgr = ChatManager(
+        provider=provider,
+        workdir_mgr=workdir_mgr,
+        repo=repo,
+        config=ChatConfig(enabled=True, concurrency_per_user=5, provider="docker"),
+    )
+    yield SimpleNamespace(engine=pg_engine_at_head, mgr=mgr, provider=provider)
+    reset_coordination_for_tests()
+    db_pg.dispose()
+
+
+def test_a_connection_attached_after_the_main_conversation_started_reaches_it_at_the_next_message(live_main):
+    import asyncio
+
+    from app.api.agents_builder_shared import _sync_builder_scope
+    from src.db import SYSTEM_ADMIN_GROUP
+    from src.repositories import (
+        agent_conversation_repo,
+        agents_repo,
+        mcp_sources_repo,
+        user_group_members_repo,
+        user_groups_repo,
+        users_repo,
+    )
+    from app.chat import toolset_snapshot
+    from tests.chat_fakes import FakeWS, _wait_until
+
+    users_repo().create(id="owner1", email=OWNER, name="owner1")
+    admins = user_groups_repo().get_by_name(SYSTEM_ADMIN_GROUP) or user_groups_repo().create(
+        name=SYSTEM_ADMIN_GROUP, description="admins", created_by="test"
+    )
+    user_group_members_repo().add_member("owner1", admins["id"], source="system_seed")
+    mcp_sources_repo().upsert(
+        id="src_tracker", name="Tracker", transport="stdio", command="/bin/true", args=[], scope="shared"
+    )
+    agent_id = str(uuid.uuid4())
+    agents_repo().create(
+        id=agent_id,
+        owner_user_id="owner1",
+        name="Fresh",
+        slug="fresh",
+        system_prompt="You help.",
+        plugins_mode="selected",
+        connections_mode="selected",
+        tables_mode="selected",
+        memory_mode="selected",
+    )
+    session, _ = agent_conversation_repo().ensure_main(user_email=OWNER, agent_id=agent_id)
+    mgr, provider = live_main.mgr, live_main.provider
+
+    def connections_at_each_spawn():
+        return [
+            json.loads(row["effective_scope"])["connections"]
+            for row in agents_repo().list_scope_snapshots(session.id)
+        ]
+
+    def renewals():
+        with live_main.engine.connect() as conn:
+            return [
+                json.loads(row) if isinstance(row, str) else row
+                for row in conn.execute(
+                    sa.text("SELECT params FROM audit_log WHERE action = 'chat.session_segment_renewed'")
+                ).scalars()
+            ]
+
+    async def say(text):
+        await mgr.send_user_message(session.id, text, sender_email=OWNER)
+        live = mgr._live[session.id]
+        live.handle.emit({"type": "assistant_message", "content": "ok"})
+        live.handle.emit({"type": "done"})
+        assert await _wait_until(lambda: not live.turn_in_flight)
+
+    async def run():
+        ws = FakeWS()
+        attach = asyncio.create_task(mgr.attach(session.id, ws))
+        await _wait_until(lambda: any(e.sink is ws for e in getattr(mgr._live.get(session.id), "sinks", [])))
+        first = mgr._live[session.id].handle
+        assert connections_at_each_spawn() == [[]]
+        noted_at_start = toolset_snapshot.recall(session.id)["tools_checked_at"]
+
+        await say("anything new?")
+        assert len(provider.spawned) == 1 and not first.killed
+
+        _sync_builder_scope(agent_id, [], [], "owner1", connections=["src_tracker"])
+        await say("search your tools for the tracker")
+
+        assert first.killed and len(provider.spawned) == 2
+        assert mgr._live[session.id].handle is provider.spawned[1]
+        assert any(e.sink is ws for e in mgr._live[session.id].sinks)
+        assert connections_at_each_spawn() == [[], ["src_tracker"]]
+        assert [r.get("reason") for r in renewals()] == ["tool_set"]
+        noted_after_attach = toolset_snapshot.recall(session.id)["tools_checked_at"]
+        assert noted_after_attach != noted_at_start
+
+        await say("and again")
+        assert len(provider.spawned) == 2
+        assert toolset_snapshot.recall(session.id)["tools_checked_at"] == noted_after_attach
+
+        await mgr.kill(session.id, reason="test_done")
+        for handle in provider.spawned:
+            handle.emit_eof()
+        await asyncio.wait({attach}, timeout=5)
+
+    asyncio.run(run())

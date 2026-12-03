@@ -33,6 +33,7 @@ and swallowed.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
@@ -1406,6 +1407,13 @@ def compute_effective_scope(agent_row: dict, scope_items: list[dict]) -> dict:
             )
             effective[scope_key] = []
     return effective
+
+
+def scope_fingerprint(agent_row: dict) -> str:
+    from src.repositories import agents_repo
+
+    scope = compute_effective_scope(agent_row, agents_repo().get_scope(agent_row["id"]))
+    return hashlib.sha256(json.dumps(scope, sort_keys=True).encode()).hexdigest()[:16]
 
 
 def _is_default_all_scope(agent_row: dict) -> bool:

@@ -602,11 +602,18 @@ def _acquire_claim_in_thread(state: _ClaimAcquireState, key: str, chat_id: str, 
     return accept
 
 
-def _current_tool_fingerprint() -> str | None:
+def _current_tool_fingerprint(agent_id: str | None = None) -> str | None:
     try:
         from app.api.mcp.foundation_tools import feature_tool_fingerprint
 
-        return feature_tool_fingerprint()
+        features = feature_tool_fingerprint()
+        if not agent_id:
+            return features
+        from app.chat.agent_profile import scope_fingerprint
+        from src.repositories import agents_repo
+
+        agent = agents_repo().get_by_id(agent_id, include_managed=True) or {"id": agent_id}
+        return f"{features}:{scope_fingerprint(agent)}"
     except Exception:
         logger.warning("tool-set fingerprint unavailable", exc_info=True)
         return None
@@ -3927,7 +3934,7 @@ class ChatManager:
                     time_due = (datetime.now(UTC) - started).total_seconds() > seconds_cap
             tools_due = False
             if live is not None:
-                current_tools = _current_tool_fingerprint()
+                current_tools = await asyncio.to_thread(_current_tool_fingerprint, session.agent_id)
                 tools_due = (
                     current_tools is not None
                     and live.tool_set_fingerprint != current_tools
@@ -5755,7 +5762,9 @@ class ChatManager:
                 agent_profile.record_snapshot, session.id, copy.deepcopy(agent_row), session.user_email
             )
         early_admission.mark_startup("tool_fingerprint_begin")
-        tool_fingerprint = await self._run_workspace_preparation(session, _current_tool_fingerprint)
+        tool_fingerprint = await self._run_workspace_preparation(
+            session, lambda: _current_tool_fingerprint(session.agent_id), threaded=True
+        )
         early_admission.mark_startup("tool_fingerprint_done")
         handle = await self._spawn_runner(session, session_dir, refresh_standing=False)
         import time as _t
@@ -7250,7 +7259,7 @@ class ChatManager:
                 session_dir = await self._run_workspace_preparation(
                     session, lambda: self._prepare_user_session_dir(prepared_session)
                 )
-        tool_fingerprint = _current_tool_fingerprint()
+        tool_fingerprint = await asyncio.to_thread(_current_tool_fingerprint, session.agent_id)
         try:
             new_handle = await self._spawn_runner(session, session_dir)
         except Exception:
@@ -10008,7 +10017,7 @@ class ChatManager:
             if self._shutting_down:
                 return
             try:
-                tool_fingerprint = _current_tool_fingerprint()
+                tool_fingerprint = await asyncio.to_thread(_current_tool_fingerprint, session.agent_id)
                 new_handle = await self._spawn_runner(session, session_dir)
             except Exception:
                 # Same gap, other cause: the respawn raised, so nothing
@@ -10238,7 +10247,7 @@ class ChatManager:
                 await live.handle.kill()
             except Exception:
                 logger.exception("_respawn_native_runner_for_profile_change: kill old handle failed")
-        tool_fingerprint = _current_tool_fingerprint()
+        tool_fingerprint = await asyncio.to_thread(_current_tool_fingerprint, session.agent_id)
         new_handle = await self._spawn_runner(session, session_dir)
         await self._install_runner(live, new_handle, fresh_runner=True)
         live.tool_set_fingerprint = tool_fingerprint
