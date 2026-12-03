@@ -1382,6 +1382,24 @@ def _hide_source_address(text: str, source: dict[str, Any], label: str) -> str:
     return text
 
 
+def _agent_credential_remedy(source_id: str) -> str:
+    return (
+        "The agent sends it instead of the usual sign-in for this source, so reconnecting a sign-in will not fix it. "
+        f"The agent's owner removes it with `agnes agent credential remove <agent> --mcp-source {source_id}`, "
+        "after which the agent's calls use the source's usual credential, or replaces it with "
+        f"`agnes agent credential set <agent> --mcp-source {source_id}`."
+    )
+
+
+def _agent_credential_sent(source: dict[str, Any], agent_id: str | None) -> bool:
+    if not agent_id or not source.get("id"):
+        return False
+    try:
+        return _agent_holds_mcp_credential(agent_id, source["id"])
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _failure_reason(diag: Any, source_id: str) -> str:
     detail = f": {diag.message}" if diag.message else ""
     outcome = diag.outcome
@@ -1393,11 +1411,7 @@ def _failure_reason(diag: Any, source_id: str) -> str:
     if diag.agent_credential:
         return (
             f"the agent's own credential for this source was rejected (HTTP {diag.http_status}). "
-            "The agent uses it instead of its owner's sign-in, so reconnecting your sign-in will not fix it. "
-            "The agent's owner removes it with "
-            f"`agnes agent credential remove <agent> --mcp-source {source_id}`, after which the agent uses "
-            "the owner's sign-in, or replaces it with "
-            f"`agnes agent credential set <agent> --mcp-source {source_id}`."
+            f"{_agent_credential_remedy(source_id)}"
         )
     if diag.personal_credential and diag.fresh_credential_refused:
         return (
@@ -1449,7 +1463,7 @@ def connection_error_text(
     return text
 
 
-def _slack_connection_remedy(source: dict[str, Any], error: str) -> str | None:
+def _slack_connection_remedy(source: dict[str, Any], error: str, agent_id: str | None = None) -> str | None:
     from app.services.slack_mcp import is_slack_source
 
     if not is_slack_source(source):
@@ -1462,6 +1476,8 @@ def _slack_connection_remedy(source: dict[str, Any], error: str) -> str | None:
     if codes & {"channel_not_found", "not_in_channel", "no_permission", "team_access_not_granted"}:
         return "Slack could not open that conversation. Check the link and your access in Slack."
     if codes & {"invalid_auth", "missing_authorization_header", "not_authed", "token_expired", "token_revoked"}:
+        if _agent_credential_sent(source, agent_id):
+            return f"Slack rejected the agent's own credential. {_agent_credential_remedy(source['id'])}"
         if uses_personal_login(source):
             return f"Slack rejected your sign-in. Reconnect Slack at {reconnect_href(source['id'])}."
         return "Slack rejected the connection's credential. Ask your administrator to check the Slack connection."
@@ -1481,14 +1497,20 @@ def upstream_failure_text(exc: BaseException, source: dict[str, Any], *, is_admi
 
 
 def tool_error_text(
-    source: dict[str, Any], tool_name: str, text: str, *, is_admin: bool, scrubbed: str | None = None
+    source: dict[str, Any],
+    tool_name: str,
+    text: str,
+    *,
+    is_admin: bool,
+    scrubbed: str | None = None,
+    agent_id: str | None = None,
 ) -> str:
     from connectors.mcp.client import TOOL_ERROR_TEXT_LIMIT
     from src.redaction import scrub
 
     label = source_label(source)
     detail = scrub(scrubbed if scrubbed is not None else text, (), limit=TOOL_ERROR_TEXT_LIMIT)
-    remedy = _slack_connection_remedy(source, detail)
+    remedy = _slack_connection_remedy(source, detail, agent_id)
     if remedy:
         return remedy
     if not is_admin:

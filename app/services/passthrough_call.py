@@ -519,7 +519,7 @@ async def _call_passthrough(
         if ctx.reader_only or getattr(result, "resource_text", ""):
             shaped = await _off_loop(ctx, _shape, result, pii_fields, source, tool, authority.is_admin)
         else:
-            shaped = _shape(result, pii_fields, source, tool, authority.is_admin)
+            shaped = _shape(result, pii_fields, source, tool, authority.is_admin, plan.forwarded_agent_id)
     _audit_call(ctx, tool_id, tool, source, plan, result, images)
     text, data, error_detail = shaped
     if ctx.reader_only and pii_fields and result.data is None and not result.is_error:
@@ -571,6 +571,7 @@ def _shape(
     source: dict[str, Any],
     tool: dict[str, Any],
     is_admin: bool,
+    agent_id: str | None = None,
 ) -> tuple[str, Any, str | None]:
     if not result.is_error:
         text, data = passthrough_text(result, pii_fields)
@@ -580,7 +581,9 @@ def _shape(
     if pii_fields:
         text = _pii_safe_error_text(result, pii_fields)
         scrubbed = text
-    detail = tool_error_text(source, tool["original_name"], text, is_admin=is_admin, scrubbed=scrubbed)
+    detail = tool_error_text(
+        source, tool["original_name"], text, is_admin=is_admin, scrubbed=scrubbed, agent_id=agent_id
+    )
     return (detail if is_slack_source(source) else text), data, detail
 
 

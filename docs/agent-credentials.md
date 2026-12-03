@@ -72,8 +72,11 @@ OAuth after the agent's credential was stored. When the upstream refuses it (HTT
 message that names the agent's own credential, not the owner's sign-in, and
 gives the command that removes it (`agnes agent credential remove <agent>
 --mcp-source <source id>`) or replaces it (`agnes agent credential set`):
-reconnecting the owner's sign-in cannot help while the agent's credential
-exists. Once it is removed, the next call uses the owner's sign-in.
+reconnecting a sign-in cannot help while the agent's credential exists. This
+holds for an error Slack returns inside a tool result too. Once the credential
+is removed, the next call uses the source's usual credential: the owner's
+sign-in on a source where each person signs in, the shared credential
+otherwise.
 
 This applies wherever the agent's calls are forwarded: the REST passthrough
 (`POST /api/mcp/passthrough/tools/{tool_id}/call`, which the chat

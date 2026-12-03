@@ -1180,7 +1180,7 @@ async def _observe_failure(
     if pinned is None and (probe.http_status in (401, 403) or mcp_source_health.is_auth_failure(exc)):
         holder = await asyncio.to_thread(_credential_holder, source, caller_user_id, caller_agent_id)
         personal, agent_held = holder is not None, holder == "agent"
-        if personal and (probe.http_status or mcp_source_health.http_status_of(exc)) == 401:
+        if personal and not agent_held and (probe.http_status or mcp_source_health.http_status_of(exc)) == 401:
             fresh_refused = await asyncio.to_thread(
                 _reject_stored_oauth_sign_in,
                 source,

@@ -396,6 +396,7 @@ async def _forward_with_gates(
                 error_body,
                 is_admin=call.caller_is_admin,
                 scrubbed=error_scrubbed,
+                agent_id=call.caller_agent_id,
             )
         )
     from app.api.mcp_policy import passthrough_text

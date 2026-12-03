@@ -136,7 +136,7 @@ def test_a_401_on_an_agent_credential_names_it_instead_of_the_owners_sign_in(sta
     from dataclasses import replace
     from datetime import datetime, timezone
 
-    from app.api.mcp_policy import connection_error_text, upstream_failure_text
+    from app.api.mcp_policy import connection_error_text, tool_error_text, upstream_failure_text
     from app.services.passthrough_call import UNAVAILABLE, _failure
     from app.services.slack_mcp import SLACK_ENDPOINT
 
@@ -158,6 +158,7 @@ def test_a_401_on_an_agent_credential_names_it_instead_of_the_owners_sign_in(sta
     texts = [
         connection_error_text({"id": "src_stub", "name": "stub"}, exc.mcp_diagnosis, (False, None), is_admin=False),
         upstream_failure_text(slack_refusal, slack, is_admin=False),
+        tool_error_text(slack, "probe", "invalid_auth", is_admin=False, agent_id="agent-1"),
     ]
     for text in texts:
         assert "agnes agent credential remove <agent> --mcp-source src_stub" in text
