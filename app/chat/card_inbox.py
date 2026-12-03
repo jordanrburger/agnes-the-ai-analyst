@@ -29,6 +29,9 @@ GRACE_S = 5
 # also shows in their Inbox. Answering in the chat inside this window keeps it
 # out of the Inbox entirely; leaving the chat shows it after LEAVE_GRACE_S.
 IN_CHAT_INBOX_DELAY_S = 5 * 60
+# The wait never runs into the card's own expiry: it still reaches the Inbox
+# with this long left to answer (a default 5-minute approval shows after 4).
+INBOX_ANSWER_WINDOW_S = 60
 # A page reload or a network blip drops the chat socket for a moment; only a
 # person still away after this long has left the chat.
 LEAVE_GRACE_S = 10
@@ -95,6 +98,12 @@ def _deadline(frame: dict) -> int:
     if isinstance(timeout, (int, float)) and not isinstance(timeout, bool) and timeout > 0:
         return int(timeout)
     return FALLBACK_TTL_S
+
+
+def _inbox_wait(lifetime: int, watching: bool) -> int:
+    if not watching:
+        return GRACE_S
+    return max(GRACE_S, min(IN_CHAT_INBOX_DELAY_S, lifetime - INBOX_ANSWER_WINDOW_S))
 
 
 def _agent_name(user_id: str, chat_id: str) -> tuple[str, str | None]:
@@ -244,13 +253,14 @@ class ChatCardInbox:
         key = card_target_id(live.chat_id, kind, str(request_id))
         if key in self._open or key in self._closed:
             return
+        lifetime = _deadline(frame)
         card = PendingCard(
             chat_id=live.chat_id,
             kind=kind,
             request_id=str(request_id),
             recipient_email=recipient,
-            visible_after=now + timedelta(seconds=IN_CHAT_INBOX_DELAY_S if _watching(live, recipient) else GRACE_S),
-            expires_at=now + timedelta(seconds=_deadline(frame)),
+            visible_after=now + timedelta(seconds=_inbox_wait(lifetime, _watching(live, recipient))),
+            expires_at=now + timedelta(seconds=lifetime),
         )
         self._open.add(key, card.expires_at)
         self._cards.setdefault(live.chat_id, {})[key] = card

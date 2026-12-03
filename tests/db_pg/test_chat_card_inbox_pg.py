@@ -136,6 +136,17 @@ def test_a_card_raised_while_the_person_is_in_the_chat_waits_the_in_chat_delay_b
     assert item["kind"] == "chat_approval"
 
 
+@pytest.mark.parametrize(("timeout", "expected"), [(300, 240), (90, 30), (40, 5)])
+def test_a_watched_card_reaches_the_inbox_before_it_expires(env, timeout, expected):
+    live = _live(_session(), sinks=_watched_by(ANALYST))
+    live.frame["timeout_seconds"] = timeout
+    inbox = ChatCardInbox()
+    _drive(inbox, lambda: inbox.card_pending(live, live.frame, ANALYST))
+    assert expected - 2 < _wait_seconds() <= expected + 2
+    [row] = _rows()
+    assert row["visible_after"] < row["expires_at"]
+
+
 def test_someone_else_watching_does_not_delay_the_card_for_the_person_it_asks(env):
     live = _live(_session(), sinks=_watched_by("admin@test.com"))
     inbox = ChatCardInbox()
