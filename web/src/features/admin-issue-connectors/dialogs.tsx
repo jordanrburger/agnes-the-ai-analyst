@@ -71,6 +71,8 @@ function DomainsField({
     >
       <Textarea
         id="icn-domains"
+        state={error ? 'error' : 'default'}
+        aria-invalid={error ? true : undefined}
         value={value}
         minRows={3}
         placeholder="example.com"
@@ -219,6 +221,8 @@ export function CreateConnectorDialog({
       <Field id="icn-name" label="Name" error={problems.at('name')}>
         <TextInput
           id="icn-name"
+          state={problems.at('name') ? 'error' : 'default'}
+          aria-invalid={problems.at('name') ? true : undefined}
           value={name}
           maxLength={80}
           autoComplete="off"
@@ -336,6 +340,8 @@ function NumberField({
     >
       <TextInput
         id={id}
+        state={invalid ? 'error' : 'default'}
+        aria-invalid={invalid ? true : undefined}
         inputMode="numeric"
         autoComplete="off"
         value={value}
@@ -348,6 +354,7 @@ function NumberField({
 export function EditConnectorDialog({
   connector,
   triage,
+  activateHint,
   busy,
   problems,
   resumed,
@@ -358,6 +365,7 @@ export function EditConnectorDialog({
 }: {
   connector: IssueConnector | null
   triage: boolean
+  activateHint: string
   busy: boolean
   problems: PlacedErrors
   resumed: boolean
@@ -442,9 +450,17 @@ export function EditConnectorDialog({
                 {pausedReason(connector)} New reports it files are refused until you resume filing.
               </Note>
             )}
+            {connector && !connector.service_account_active && (
+              <Note tone="warn" heading="Its service account is deactivated">
+                It can’t file reports, post comments or read its feed until the account is active
+                again. {activateHint}
+              </Note>
+            )}
             <Field id="icn-edit-name" label="Name" error={problems.at('name')}>
               <TextInput
                 id="icn-edit-name"
+                state={problems.at('name') ? 'error' : 'default'}
+                aria-invalid={problems.at('name') ? true : undefined}
                 value={draft.name}
                 maxLength={80}
                 autoComplete="off"

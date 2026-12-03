@@ -166,7 +166,7 @@ function AdminIssueConnectorsRoute() {
           },
           nothingFound: 'No Issue Connector matches this search.',
           failed:
-            'Couldn’t load the Issue Connectors. Try again, and if it keeps failing, check that the server is running.',
+            'Couldn’t load the Issue Connectors. Try again; if it keeps failing, the server log says why.',
         },
       }}
     >
@@ -183,6 +183,7 @@ function AdminIssueConnectorsRoute() {
       <EditConnectorDialog
         connector={editing}
         triage={bootstrap.issue_triage === true}
+        activateHint={activateHint}
         busy={save.isPending}
         problems={connectorProblems(save.error)}
         onEdit={() => {
