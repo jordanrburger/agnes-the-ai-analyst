@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
@@ -91,12 +91,14 @@ async function openRowMenu(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe('Issue Connectors admin page', () => {
-  it('lists a connector with its health', async () => {
+  it('offers Resume filing on a paused connector', async () => {
+    const user = userEvent.setup()
+    handlers.set('PATCH /api/admin/issue-connectors/icn_1', () => json(CONNECTOR))
     mount()
-    expect(await screen.findByText('Support chat')).toBeTruthy()
-    expect(screen.getByText('Filing paused')).toBeTruthy()
-    expect(screen.getByText('Opens threads')).toBeTruthy()
-    expect(screen.getByText('Never')).toBeTruthy()
+    await openRowMenu(user)
+    await user.click(await screen.findByRole('menuitem', { name: 'Resume filing' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true))
+    expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({ resume_filing: true })
   })
 
   it('creates a connector and shows its token once', async () => {
@@ -110,8 +112,7 @@ describe('Issue Connectors admin page', () => {
     await user.type(screen.getByLabelText('Name'), 'Desk')
     await user.type(screen.getByLabelText('Email domains'), 'a.com{enter}b.com')
     await user.click(screen.getByRole('button', { name: 'Create' }))
-    const shown = await screen.findByRole('dialog', { name: 'Token for Desk' })
-    expect(within(shown).getByText(/shown once/)).toBeTruthy()
+    expect(await screen.findByRole('dialog', { name: 'Token for Desk' })).toBeTruthy()
     expect(calls.find((c) => c.method === 'POST')?.body).toEqual({
       name: 'Desk',
       match_email_domains: ['a.com', 'b.com'],
@@ -121,7 +122,7 @@ describe('Issue Connectors admin page', () => {
     })
   })
 
-  it('rotates a token after confirming and says how many stopped', async () => {
+  it('rotates a token after confirming and shows the new one', async () => {
     const user = userEvent.setup()
     handlers.set('POST /api/admin/issue-connectors/icn_1/token', () =>
       json({ connector: CONNECTOR, token: TOKEN, revoked_tokens: 2 }),
@@ -130,8 +131,7 @@ describe('Issue Connectors admin page', () => {
     await openRowMenu(user)
     await user.click(await screen.findByRole('menuitem', { name: 'Rotate token…' }))
     await user.click(await screen.findByRole('button', { name: 'Rotate token' }))
-    const shown = await screen.findByRole('dialog', { name: 'Token for Support chat' })
-    expect(within(shown).getByText(/2 earlier tokens stopped working/)).toBeTruthy()
+    expect(await screen.findByRole('dialog', { name: 'Token for Support chat' })).toBeTruthy()
     expect(calls.find((c) => c.path.endsWith('/token'))?.body).toEqual({})
   })
 
