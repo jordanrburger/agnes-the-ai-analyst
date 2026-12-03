@@ -524,6 +524,12 @@ def _semantic(
         outcome.rows.append(row)
 
 
+def _rescue_may_help(search: Future[list[dict[str, Any]]] | None, offset: int) -> bool:
+    if search is None:
+        return False
+    return not search.done() or offset < len(_found_words(search, 0) or [])
+
+
 def _word_matches(
     repo: Any,
     uid: str,
@@ -532,10 +538,10 @@ def _word_matches(
     limit: int,
     offset: int,
     list_kwargs: dict[str, Any],
-    words: list[str],
     until: float,
     outcome: SearchOutcome,
 ) -> tuple[list[dict[str, Any]], int]:
+    words = _found_words(outcome.word_search, max(_remaining_ms(until), 0)) or []
     page_ids = words[offset : offset + limit]
     if not page_ids:
         return [], len(words)
@@ -601,10 +607,10 @@ def search(
     except Exception:
         log.exception("artifacts: semantic search failed")
     try:
-        words = _found_words(outcome.word_search, max(_remaining_ms(deadline), RESCUE_RESERVE_MS)) or []
         grace = max(_remaining_ms(deadline), FALLBACK_FLOOR_MS)
         until = time.monotonic() + grace / 1000
-        with _timed(outcome, "fallback"), bounded_statements(grace - (RESCUE_RESERVE_MS if words else 0)):
+        reserve = RESCUE_RESERVE_MS if _rescue_may_help(outcome.word_search, offset) else 0
+        with _timed(outcome, "fallback"), bounded_statements(grace - reserve):
             rows, total = repo.list_view(uid, q=q, sort="relevance", limit=limit, offset=offset, **list_kwargs)
     except sa.exc.TimeoutError:
         log.info("artifacts: search fallback cut: no pooled connection within the search deadline")
@@ -615,7 +621,6 @@ def search(
             limit=limit,
             offset=offset,
             list_kwargs=list_kwargs,
-            words=words,
             until=until,
             outcome=outcome,
         )
@@ -631,7 +636,6 @@ def search(
             limit=limit,
             offset=offset,
             list_kwargs=list_kwargs,
-            words=words,
             until=until,
             outcome=outcome,
         )
