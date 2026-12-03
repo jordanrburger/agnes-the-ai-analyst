@@ -539,7 +539,6 @@ _QUERY_STOP_TOKENS = frozenset(
     {
         "a",
         "about",
-        "all",
         "an",
         "and",
         "any",
@@ -550,8 +549,6 @@ _QUERY_STOP_TOKENS = frozenset(
         "by",
         "can",
         "do",
-        "each",
-        "every",
         "does",
         "file",
         "find",
@@ -568,8 +565,6 @@ _QUERY_STOP_TOKENS = frozenset(
         "it",
         "its",
         "me",
-        "many",
-        "much",
         "my",
         "of",
         "on",
@@ -596,6 +591,15 @@ _QUERY_STOP_TOKENS = frozenset(
         "with",
         "you",
         "your",
+    }
+)
+
+_QUANTIFIER_TOKENS = frozenset(
+    {
+        "all",
+        "each",
+        "every",
+        "many",
         "každá",
         "každé",
         "každý",
@@ -610,6 +614,7 @@ _QUERY_STOP_TOKENS = frozenset(
         "všichni",
     }
 )
+_QUERY_STOP_TOKENS |= _QUANTIFIER_TOKENS
 
 #: Filename tokens too generic to identify a file. An extension is shared by
 #: every file of that type, so matching on it returns the whole corpus as
@@ -657,7 +662,8 @@ def _content_terms(query: str) -> set[str]:
     (``corpus_chunks_repo().search_by_filename``) could possibly match
     anything.
     """
-    return {t for t in _tokenize(query) if t not in _FILENAME_STOP_TOKENS and t not in _QUERY_STOP_TOKENS}
+    dropped = _FILENAME_STOP_TOKENS | (_QUERY_STOP_TOKENS - _QUANTIFIER_TOKENS)
+    return {t for t in _tokenize(query) if t not in dropped}
 
 
 def _rank_by_filename(
