@@ -447,7 +447,7 @@ def route_styles(document: str, base: str) -> str:
         path = urlsplit(href).path
         css = inline_css_urls(local_get(base, path).decode("utf-8"), base, path)
         styles.append(
-            f'<style data-from="{path}">{style_text(css)}</style><link rel="stylesheet" href="{href}" disabled>'
+            f'<style data-from="{path}">{style_text(restage_css(css))}</style><link rel="stylesheet" href="{href}" disabled>'
         )
     return "".join(styles)
 
@@ -461,7 +461,6 @@ class Page:
 
 
 def staged(html: str, page: Page, branch: str, recorded_at: str) -> str:
-    html = re.sub(r"<title>.*?</title>", "", html, count=1, flags=re.S)
     html = html.replace(
         "</head>", document_head(page.title, page.swatches, page.description, page.start) + "</head>", 1
     )
@@ -491,7 +490,7 @@ def assemble(recording: dict[str, Any], document: str, base: str, out: Path, pag
     deferred: list[str] = []
     placed = [
         route_styles(document, base)
-        + f'<style data-from="prototype-app">{style_text(inline_css_urls(app_css, base, "/static/spa/"))}</style>'
+        + f'<style data-from="prototype-app">{style_text(restage_css(inline_css_urls(app_css, base, "/static/spa/")))}</style>'
     ]
 
     def link(match: re.Match[str]) -> str:
@@ -507,7 +506,7 @@ def assemble(recording: dict[str, Any], document: str, base: str, out: Path, pag
             if path.startswith("/static/spa/"):
                 return placed.pop() if placed else ""
             css = inline_css_urls(local_get(base, path).decode("utf-8"), base, path)
-            return f'<style data-from="{path}">{style_text(css)}</style>'
+            return f'<style data-from="{path}">{style_text(restage_css(css))}</style>'
         if rel.group(1) == "icon":
             return f'<link rel="icon" href="{data_url(base, path)}">'
         return ""
@@ -536,7 +535,10 @@ def assemble(recording: dict[str, Any], document: str, base: str, out: Path, pag
         except Exception:
             return f"{match.group(1)}data:,{match.group(3)}"
 
-    bare = without_element(without_element(document, '<div class="devsw" data-devsw>'), '<div class="identity-watch"')
+    untitled = re.sub(r"<title>.*?</title>", "", document, count=1, flags=re.S)
+    bare = restaged_styles(
+        without_element(without_element(untitled, '<div class="devsw" data-devsw>'), '<div class="identity-watch"')
+    )
     html = re.sub(r"<link\b[^>]*>", link, bare)
     html = re.sub(
         r"(<script(?![^>]*\b(?:src|type)=)[^>]*>)(.+?)(</script>)",
@@ -558,7 +560,7 @@ def assemble(recording: dict[str, Any], document: str, base: str, out: Path, pag
     html = re.sub(r"(<head[^>]*>)", lambda m: m.group(1) + head, html, count=1)
     if placed:
         html = html.replace("</head>", placed.pop() + "</head>", 1)
-    html = restaged_styles(html.replace("</body>", "".join(deferred) + "</body>", 1))
+    html = html.replace("</body>", "".join(deferred) + "</body>", 1)
     return staged(html, page, str(recording.get("branch", "")), str(recording.get("recordedAt", "")))
 
 

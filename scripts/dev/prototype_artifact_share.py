@@ -168,6 +168,13 @@ def text_of(row: dict[str, Any]) -> str:
     return ""
 
 
+MARKER = re.compile(r"<<<(?:END_)?UNTRUSTED_ARTIFACT_CONTENT [0-9a-f]+>>>")
+
+
+def plain(text: str) -> str:
+    return MARKER.sub("", text).strip()
+
+
 def classify(text: str) -> str:
     found = OUTSIDE_UI.search(text)
     return f"skip: asks for something outside the prototype UI ({found.group(0)!r})" if found else "ui change request"
@@ -184,10 +191,10 @@ def list_comments(profile: str) -> list[dict[str, str]]:
         listed.append(
             {
                 "id": str(row.get("id") or row.get("thread_id")),
-                "author": str(row.get("author_name") or row.get("author_email") or row.get("author") or ""),
+                "author": plain(str(row.get("author_name") or row.get("author_email") or row.get("author") or "")),
                 "quote": str(row.get("quote") or row.get("quoted_text") or ""),
                 "text": text,
-                "verdict": classify(f"{row.get('title') or ''} {text}"),
+                "verdict": classify(plain(f"{row.get('title') or ''} {text}")),
             }
         )
     return listed
