@@ -98,14 +98,15 @@ table for the visibility half, and forks in two for the row half:
   `agnes_turns`) = unchanged and independent of the grant: a non-admin sees
   only their own rows, an admin on a full-surface credential sees the
   unscoped table. There is no "grantee sees everyone" tier — granting the
-  package never widens row scope. Everyone's sessions live in a separate
-  table, `agnes_sessions_everyone`, which exists only while the
-  `usage_visible_to_everyone` rollout switch is on: every signed-in person
-  reads every session there except the ones another person marked private,
-  while `agnes_sessions` keeps its own-rows scope (never `agnes_telemetry`,
-  `agnes_turns`, `agnes_llm_calls`, `agnes_audit` or the issue tables);
-  principals get 403 on it and service accounts and system identities read
-  only their own sessions in it ([`feature-flags.md`](feature-flags.md)).
+  package never widens row scope. Everyone's usage lives in two separate
+  tables, `agnes_sessions_everyone` and `agnes_telemetry_everyone`, which
+  exist only while the `usage_visible_to_everyone` rollout switch is on:
+  every signed-in person reads every session and event there except those
+  of a session another person marked private, while `agnes_sessions` and
+  `agnes_telemetry` keep their own-rows scope (never `agnes_turns`,
+  `agnes_llm_calls`, `agnes_audit` or the issue tables); principals get 403
+  on them and service accounts and system identities read only their own
+  rows in them ([`feature-flags.md`](feature-flags.md)).
 - **Sensitive sessions.** While the `session_sensitivity` switch is on, a rated
   session (analyst sessions and chats) is read by people other than its
   participants only under its decision: `normal` up to its checked part, by

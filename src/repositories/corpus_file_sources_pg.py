@@ -329,6 +329,18 @@ class CorpusFileSourcesPgRepository:
             )
         return [dict(r) for r in rows]
 
+    def latest_indexed_changes(self, corpus_ids: list[str]) -> dict[str, str]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT corpus_id, MAX(updated_at) FROM corpus_files "
+                    "WHERE corpus_id = ANY(:ids) AND processing_status = 'indexed' AND parent_file_id IS NULL "
+                    "GROUP BY corpus_id"
+                ),
+                {"ids": corpus_ids},
+            ).all()
+        return {corpus_id: str(changed) for corpus_id, changed in rows}
+
     def anchor_documents(self, corpus_id: str) -> None:
         with self._engine.begin() as conn:
             conn.execute(

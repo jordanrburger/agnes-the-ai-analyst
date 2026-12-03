@@ -1528,7 +1528,7 @@ the very hole this closes.
 
 **A denial with a change.** An `approval_decision` frame with `decision:
 "deny"` may carry `change`, what the person wants instead (up to 4 000
-characters; the WebSocket keeps it only with the `quick_choices` rollout on).
+characters).
 The gate puts it in the deny reason the agent reads: for a plan the agent
 revises the plan, for any other call the agent is told the call was not
 performed and to change it the way the person asked. Both harnesses pass it
@@ -1541,7 +1541,7 @@ says (`runner._DENIAL_PROMPT`, appended on `claude-code` and part of the
 Copilot system message) that a denial naming what the user asked for instead
 carries the person's own words from the card, and the workspace CLAUDE.md's
 "if it is declined, stop" rule makes the same exception. In the web chat the
-plan card's **Change the plan** box and, with `quick_choices` on, the
+plan card's **Change the plan** box and the
 **Something else** box under an ordinary approval card send it.
 
 The gate is armed on every surface. Whether a given request can be

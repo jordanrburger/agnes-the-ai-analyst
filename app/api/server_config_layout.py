@@ -3750,32 +3750,14 @@ FIELDS: dict[str, _Field] = {
         "help": "While Home in one column is on, only members of these groups get it; everyone else keeps "
         "the classic Home. Empty means everyone.",
     },
-    "features.home_numbers_guided_add": {
-        "label": "Guided number adding on Home",
-        "area": "look",
-        "group": "Optional pages",
-        "tier": "advanced",
-        "help": "Keeps Your numbers on Home with nothing pinned, explains in plain words what a person "
-        "can do when there is nothing to pick, and lets them describe a number to track inside the "
-        "Add numbers dialog.",
-        "control": "toggle",
-    },
-    "features.home_usage_numbers": {
-        "label": "Usage numbers on Home",
-        "area": "look",
-        "group": "Optional pages",
-        "tier": "advanced",
-        "help": "Lets people pin counted usage figures to Home, such as questions asked and agent "
-        "runs finished, without building an artifact. Admins can also pin instance-wide ones.",
-        "control": "toggle",
-    },
     "features.home_semantic_metric_numbers": {
         "label": "Metrics on Home",
         "area": "look",
         "group": "Optional pages",
         "tier": "advanced",
         "help": "Lets people pin the metrics defined in the semantic layer to Home as live numbers, "
-        "each computed with the person's own access. Needs Home and Artifacts on.",
+        "each computed with the person's own access. On by default; every view of a pinned metric runs "
+        "its SQL, so turn it off where those warehouse queries cost too much. Needs Home and Artifacts on.",
         "control": "toggle",
     },
     "features.new_look": {
@@ -5666,17 +5648,6 @@ FIELDS: dict[str, _Field] = {
         "Agent runs still cannot do any of it for themselves. On by default.",
         "control": "toggle",
     },
-    "features.quick_choices": {
-        "label": "Answer chat cards with the keyboard",
-        "area": "chat",
-        "group": "Chat",
-        "tier": "advanced",
-        "help": "A question or approval card in chat takes the keyboard while it is open: number keys choose, Enter "
-        "continues and Esc skips the question or denies the action. The agent also asks only when the answer "
-        "changes the result, offers at most three described options, and keeps plans to five steps with a time "
-        "estimate. A saved workspace prompt is unaffected. On by default.",
-        "control": "toggle",
-    },
     "features.semantic_drafter_access": {
         "label": "Show tables the auto-draft sweep cannot read",
         "area": "knowledge",
@@ -7319,13 +7290,14 @@ FIELDS: dict[str, _Field] = {
         "Needs service accounts for automations.",
     },
     "features.usage_visible_to_everyone": {
-        "label": "Everyone sees everyone's sessions",
+        "label": "Everyone sees everyone's usage",
         "area": "access",
         "group": "Access policies",
         "tier": "advanced",
-        "help": "Adds a table of everyone's sessions (agnes_sessions_everyone: when each started and ended, "
-        "activity counts, model and tokens) for everyone who can open the Agnes Usage tables, except sessions "
-        "marked private. Their own sessions table, tool use, per-turn tokens, LLM costs, the audit log, issue "
+        "help": "Adds two tables for everyone who can open the Agnes Usage tables, leaving out sessions marked "
+        "private: everyone's sessions (agnes_sessions_everyone: when each started and ended, activity counts, "
+        "model and tokens) and their tool, skill and sub-agent events (agnes_telemetry_everyone, without working "
+        "directories). Their own sessions and telemetry tables, per-turn tokens, LLM costs, the audit log, issue "
         "reports and conversations stay private.",
         "control": "toggle",
     },

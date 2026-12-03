@@ -115,7 +115,7 @@ EXCLUDED_FROM_SWEEP = {
     "semantic_dataset_links": "a semantic import while it is on writes projections under the tables the stored links point to",
     "chat_data_overview": "a chat session prepared while it is on keeps the overview files in its workspace",
     "company_decisions": "a chat session prepared while it is on keeps the decisions in its rule files",
-    "usage_visible_to_everyone": "decides whether agnes_sessions_everyone exists, which the RBAC tests assert",
+    "usage_visible_to_everyone": "decides whether agnes_sessions_everyone and agnes_telemetry_everyone exist, which the RBAC tests assert",
     "voice_say_voice_follow_agent": "changes the voice of the opening lines of real phone calls",
     "voice_transcription_language_hint": "changes the Gemini Live setup of every voice call, and an unverified field could break them",
     "inprocess_llm_runtime": "changes the client every server-side LLM call runs through while the other tests make them",
@@ -496,17 +496,8 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "home_focus_layout"),
         surface_needs_on=("home_dashboard",),
     ),
-    "home_numbers_guided_add": SweptFlag(
-        ("features", "home_numbers_guided_add"),
-        surface_needs_on=("home_dashboard",),
-    ),
     "home_semantic_metric_numbers": SweptFlag(
         ("features", "home_semantic_metric_numbers"),
-        surface_needs_on=("home_dashboard", "artifacts"),
-    ),
-    "home_usage_numbers": SweptFlag(
-        ("features", "home_usage_numbers"),
-        (StatusProbe("analyst_a", "/api/me/home/usage/my_questions", (404,), (200, 501)),),
         surface_needs_on=("home_dashboard", "artifacts"),
     ),
     "knowledge_repository": SweptFlag(
@@ -631,7 +622,6 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "data_request_source_hints": SweptFlag(("features", "data_request_source_hints")),
     "table_retirement": SweptFlag(("features", "table_retirement")),
-    "quick_choices": SweptFlag(("features", "quick_choices")),
     "answer_card": SweptFlag(("features", "answer_card")),
     "chat_views": SweptFlag(("features", "chat_views")),
     "simple_agents_list": SweptFlag(("features", "simple_agents_list")),

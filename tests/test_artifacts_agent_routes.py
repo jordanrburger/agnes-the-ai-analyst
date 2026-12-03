@@ -263,6 +263,29 @@ def test_data_query_as_caller_viewer_mode(
     assert fake_live.session_checks == ["viewer1"]
 
 
+def test_data_query_stored_only_read_never_runs_the_query(
+    client: TestClient,  # noqa: F811
+    monkeypatch,
+    fake_repo,  # noqa: F811
+    other_user_headers,  # noqa: F811
+    public_pub,
+):
+    fake_repo._pubs[public_pub["id"]]["data_mode"] = "viewer"
+    fake_live = _FakeLive(None)
+    holds: list[dict] = []
+    monkeypatch.setattr("src.artifacts.code_review.viewer_hold", lambda *a, **k: holds.append(k))
+    monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: fake_live)
+
+    r = client.get(
+        f"/api/artifacts/{public_pub['id']}/data/some_query", params={"compute": "false"}, headers=other_user_headers
+    )
+
+    assert r.status_code == 404, r.text
+    assert r.json()["detail"]["error"] == "no_snapshot"
+    assert fake_live.calls == [{"name": "some_query", "viewer_id": "viewer1"}]
+    assert holds == [{"schedule": False}]
+
+
 def test_data_query_refuses_held_version(
     client: TestClient,  # noqa: F811
     monkeypatch,

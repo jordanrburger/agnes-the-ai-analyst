@@ -69,9 +69,10 @@ function renderTiles(onTrack = vi.fn(), api: Client = client()) {
 describe('Add a number', () => {
   it('shows each number’s current value and which ones are already on Home', async () => {
     renderTiles()
-    await userEvent.click(await screen.findByRole('button', { name: 'Add a number' }))
-    expect(await screen.findByText('€1,200')).toBeInTheDocument()
-    expect(await screen.findByText('87')).toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('button', { name: /^Add a number/ }))
+    const dialog = within(await screen.findByRole('dialog'))
+    expect(await dialog.findByText('€1,200')).toBeInTheDocument()
+    expect(await dialog.findByText('87')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /^Revenue MTD/, pressed: true })).toBeInTheDocument()
     expect(
       screen.getByRole('button', { name: /^Open receivables/, pressed: false }),
@@ -80,13 +81,15 @@ describe('Add a number', () => {
   })
 
   it('asks Agnes to track what was searched for', async () => {
-    const onTrack = renderTiles()
-    await userEvent.click(await screen.findByRole('button', { name: 'Add a number' }))
+    renderTiles()
+    await userEvent.click(await screen.findByRole('button', { name: /^Add a number/ }))
     await userEvent.type(screen.getByRole('searchbox'), 'churn rate')
     await userEvent.click(
       await screen.findByRole('button', { name: /Ask Agnes to track “churn rate”/ }),
     )
-    expect(onTrack).toHaveBeenCalledWith('Build a live number for my Home that tracks churn rate')
+    expect(await screen.findByLabelText('What number do you want to follow?')).toHaveValue(
+      'churn rate',
+    )
   })
 
   it('unpins a number that is already on Home from the same list', async () => {
@@ -121,11 +124,13 @@ describe('Add a number', () => {
         available: true,
       },
     ]
-    const onTrack = renderTiles(vi.fn(), client(pinned))
+    renderTiles(vi.fn(), client(pinned))
     await userEvent.click(await screen.findByRole('button', { name: /^Add a number/ }))
     expect(await screen.findByRole('dialog')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: /^Ask Agnes to track a number/ }))
-    expect(onTrack).toHaveBeenCalledWith('Build a live number for my Home that tracks ')
+    expect(await screen.findByLabelText('What number do you want to follow?')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Done' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Add numbers' }))
     expect(await screen.findByRole('dialog')).toBeInTheDocument()
   })
@@ -133,7 +138,7 @@ describe('Add a number', () => {
   it('pins a number from its card and keeps the dialog open to pick more', async () => {
     const api = client()
     renderTiles(vi.fn(), api)
-    await userEvent.click(await screen.findByRole('button', { name: 'Add a number' }))
+    await userEvent.click(await screen.findByRole('button', { name: /^Add a number/ }))
     await userEvent.click(
       await screen.findByRole('button', { name: /^Open receivables/, pressed: false }),
     )
@@ -192,6 +197,7 @@ describe('a number that fails in Add a number', () => {
   it('tries a silent data source again', async () => {
     const tileData = vi
       .fn()
+      .mockRejectedValueOnce(new ApiError('Gateway Timeout', 504))
       .mockRejectedValueOnce(new ApiError('Gateway Timeout', 504))
       .mockResolvedValue({ columns: ['value'], rows: [[3]], refreshed_at: null })
     renderTiles(vi.fn(), failing(tileData))
@@ -289,7 +295,7 @@ describe('guided number suggestions', () => {
   const guided = (canChat: boolean, list = offers) => {
     const api = {
       ...client(),
-      features: { artifacts: true, agents: true, guidedAdd: true },
+      features: { artifacts: true, agents: true },
       candidates: vi.fn().mockResolvedValue({ candidates: list, usage: [] }),
       tileData: vi.fn().mockImplementation((_id: string, name: string) =>
         Promise.resolve({
@@ -347,7 +353,7 @@ describe('guided suggestions past the first batch', () => {
     ]
     const api = {
       ...client(),
-      features: { artifacts: true, agents: true, guidedAdd: true },
+      features: { artifacts: true, agents: true },
       candidates: vi.fn().mockResolvedValue({ candidates, usage: [] }),
       tileData: vi.fn().mockImplementation((_id: string, name: string) =>
         Promise.resolve({

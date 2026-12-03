@@ -6,13 +6,11 @@ import { ApprovalDecisionView } from './ApprovalDecisionView'
 import type { ApprovalChoice, DecisionCard } from './model'
 import { QuestionDecisionView } from './QuestionDecisionView'
 import { handFocusOn } from './quickFocus'
-import { useLookNext } from '../../patterns'
 
 export interface DecisionHandlers {
   brand: string
   client: ChatApi
   memory: boolean
-  quickChoices?: boolean
   focusComposer?: () => void
   onApproval: (requestId: string, decision: ApprovalChoice, change?: string) => void
   onAdminChange?: (requestId: string, decision: 'run' | 'decline', digest: string) => void
@@ -27,8 +25,6 @@ export const DecisionView = ({
   card: DecisionCard
   handlers: DecisionHandlers
 }) => {
-  const next = useLookNext()
-  const quickQuestion = handlers.quickChoices === true || next
   const ref = useRef<HTMLDivElement | null>(null)
   const waiting = card.decision === null
   useEffect(() => {
@@ -36,10 +32,9 @@ export const DecisionView = ({
     announceScroll(ref.current)
     ref.current.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
   }, [waiting])
-  const settle = (quick = handlers.quickChoices === true) => {
+  const settle = () => {
     const own = ref.current
-    if (quick && own?.contains(document.activeElement))
-      handFocusOn(own, () => handlers.focusComposer?.())
+    if (own?.contains(document.activeElement)) handFocusOn(own, () => handlers.focusComposer?.())
   }
   return (
     <div ref={ref} data-decision-id={card.requestId} className="tailwindcss-preflight">
@@ -54,7 +49,7 @@ export const DecisionView = ({
         <ApprovalDecisionView
           card={card}
           brand={handlers.brand}
-          quick={handlers.quickChoices === true}
+          quick
           onDecide={(decision, change) => {
             settle()
             handlers.onApproval(card.requestId, decision, change)
@@ -64,13 +59,13 @@ export const DecisionView = ({
         <QuestionDecisionView
           card={card}
           brand={handlers.brand}
-          quick={quickQuestion}
+          quick
           onAnswer={(answers) => {
-            settle(quickQuestion)
+            settle()
             handlers.onAnswer(card.requestId, answers)
           }}
           onDismiss={() => {
-            settle(quickQuestion)
+            settle()
             handlers.onDismiss(card.requestId)
           }}
         />

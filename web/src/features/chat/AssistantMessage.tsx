@@ -341,7 +341,7 @@ export const AssistantMessage = ({
         })
         .filter(Boolean)
         .join('\n\n')
-  const cantHelp = decisionHandlers.quickChoices && !live ? message.sources?.cant_help : undefined
+  const cantHelp = live ? undefined : message.sources?.cant_help
   const suggestions =
     suggest && cantHelp && actions.length > 0 ? (
       <CantHelpCard

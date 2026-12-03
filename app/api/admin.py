@@ -12460,7 +12460,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "The LLM stage of the extraction pipeline — turn ingested documents into "
                 "knowledge-graph facts (connectors/sharepoint/facts_extraction.py). Runs "
-                "after a successful crawl, over the documents that crawl just indexed."
+                "after a SharePoint crawl, and every 10 minutes for shared Collections with new documents."
             ),
             "fields": {
                 "enabled": {
@@ -13608,14 +13608,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "the approval level where approval levels are on. ON by default. Takes effect on the next request."
             ),
         },
-        "quick_choices": {
-            "kind": "bool",
-            "default": _flag_default("features", "quick_choices", True),
-            "hint": (
-                "Quick choices: chat question and approval cards take the keyboard while open (number keys choose, "
-                "Enter continues, Esc skips or denies). ON by default. Takes effect on the next page load."
-            ),
-        },
         "semantic_drafter_access": {
             "kind": "bool",
             "default": _flag_default("features", "semantic_drafter_access", False),
@@ -13769,30 +13761,13 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "ignored. Read on every page load."
             ),
         },
-        "home_numbers_guided_add": {
-            "kind": "bool",
-            "default": _flag_default("features", "home_numbers_guided_add", True),
-            "hint": (
-                "A guided way to add a number on Home: Your numbers stays visible with nothing "
-                "pinned, the Add numbers dialog speaks plainly when there is nothing to pick, and "
-                "asking Agnes to track a number happens inside the dialog. Needs Home on."
-            ),
-        },
-        "home_usage_numbers": {
-            "kind": "bool",
-            "default": _flag_default("features", "home_usage_numbers", True),
-            "hint": (
-                "Usage numbers on Home: the Add numbers dialog offers counted usage figures "
-                "(questions asked, agent runs finished, active people) that need no artifact. "
-                "Admins can also pin the instance-wide ones. Needs Home on."
-            ),
-        },
         "home_semantic_metric_numbers": {
             "kind": "bool",
-            "default": _flag_default("features", "home_semantic_metric_numbers", False),
+            "default": _flag_default("features", "home_semantic_metric_numbers", True),
             "hint": (
                 "Metrics on Home: the Add numbers dialog lists the semantic-layer metrics a person "
                 "may read, and a pinned one shows as a live number computed with their access. "
+                "ON by default; turn it off where pinned metrics run too many paid warehouse queries. "
                 "Needs Home and Artifacts on and a Postgres-backed instance."
             ),
         },
@@ -13951,10 +13926,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "usage_visible_to_everyone", False),
             "hint": (
-                "Adds the agnes_sessions_everyone table: every signed-in person who holds the agnes-usage package "
-                "reads everyone's sessions there, except sessions their owner marked private. agnes_sessions, "
-                "telemetry events, turns, LLM calls, the audit log, issue reports and transcripts stay each "
-                "person's own. OFF by default. Takes effect on the next query."
+                "Adds the agnes_sessions_everyone and agnes_telemetry_everyone tables: every signed-in person who "
+                "holds the agnes-usage package reads everyone's sessions and tool, skill and sub-agent events there, "
+                "without working directories, except what comes from sessions their owner marked private. "
+                "agnes_sessions, agnes_telemetry, turns, LLM calls, the audit log, issue reports and transcripts "
+                "stay each person's own. OFF by default. Takes effect on the next query."
             ),
         },
         "memory_check_backfill": {
@@ -16590,6 +16566,17 @@ async def get_server_config_history(
 
 
 _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
+    ("features", "home_usage_numbers"): (
+        "it is ignored; usage numbers are offered on Home wherever Home is on. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "home_numbers_guided_add"): (
+        "it is ignored; Home always guides adding a number. Send null to remove a leftover value."
+    ),
+    ("features", "quick_choices"): (
+        "it is ignored; chat question and approval cards always take the keyboard and the agent always offers "
+        "short described choices. Send null to remove a leftover value."
+    ),
     ("features", "agent_first_prompts"): (
         "it is ignored; an agent you have not talked to yet opens with its greeting and suggested first prompts. "
         "Send null to remove a leftover value."

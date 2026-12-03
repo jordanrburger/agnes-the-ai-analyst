@@ -169,10 +169,6 @@ def test_feedback_on_the_frozen_backend_never_vouches_for_a_turn(client: TestCli
 
 
 def test_feedback_upserts_and_audits(client: TestClient, fake_repo: _RecordingRepo, monkeypatch):
-    from app import switches
-
-    real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: name == "quick_choices" or real(name))
     audits: list[dict] = []
     monkeypatch.setattr("app.api.chat.write_audit", lambda **kw: audits.append(kw))
     chat_id = _create_session(client)
@@ -212,23 +208,6 @@ def test_feedback_upserts_and_audits(client: TestClient, fake_repo: _RecordingRe
         "reasons": ["wrong_number", "misread_question"],
     }
     assert "wrong number" not in json.dumps(row)
-
-
-def test_feedback_reasons_are_dropped_while_the_switch_is_off(
-    client: TestClient, fake_repo: _RecordingRepo, monkeypatch
-):
-    from app import switches
-
-    real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: name != "quick_choices" and real(name))
-    chat_id = _create_session(client)
-    r = client.post(
-        f"/api/chat/sessions/{chat_id}/feedback",
-        json={"turn_id": "t1", "verdict": "down", "reasons": ["wrong_number"]},
-    )
-    assert r.status_code == 200, r.text
-    assert r.json()["reasons"] == []
-    assert fake_repo.calls[0]["reasons"] == []
 
 
 def test_feedback_upsert_without_a_comment(client: TestClient, fake_repo: _RecordingRepo):

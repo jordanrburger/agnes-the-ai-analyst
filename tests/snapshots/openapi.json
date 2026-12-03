@@ -46187,10 +46187,6 @@
             "title": "Question Offers",
             "type": "boolean"
           },
-          "quick_choices": {
-            "title": "Quick Choices",
-            "type": "boolean"
-          },
           "stream_block_sealing": {
             "title": "Stream Block Sealing",
             "type": "boolean"
@@ -46216,7 +46212,6 @@
           "voice",
           "stream_block_sealing",
           "merge_follow_ups",
-          "quick_choices",
           "message_max_chars"
         ],
         "title": "ChatPageData",
@@ -90954,10 +90949,6 @@
             "title": "Focus",
             "type": "boolean"
           },
-          "guided_add": {
-            "title": "Guided Add",
-            "type": "boolean"
-          },
           "monitored_indicators": {
             "default": false,
             "title": "Monitored Indicators",
@@ -90966,8 +90957,7 @@
         },
         "required": [
           "artifacts",
-          "agents",
-          "guided_add"
+          "agents"
         ],
         "title": "HomePageData",
         "type": "object"
@@ -177511,7 +177501,7 @@
             "type": "array"
           },
           "usage": {
-            "description": "Counted usage numbers the caller may pin; empty while the `home_usage_numbers` switch is off.",
+            "description": "Counted usage numbers the caller may pin; empty while Home is off.",
             "items": {
               "$ref": "#/components/schemas/UsageCandidate"
             },
@@ -260520,7 +260510,7 @@
     },
     "/api/artifacts/{artifact_id}/data/{name}": {
       "get": {
-        "description": "One published query's current result, as the CALLER would see it.\n\nDeclared after ``/data``/``/data/refresh`` so a literal path segment is\nnever mistaken for a query ``name``. Mirrors the reader host's\n``/data/{name}`` gate: a ``shared`` artifact answers only while its\nbacking account's audience still covers the current sharing (``409\naudience_exceeded``); a ``viewer``-mode query answers as the caller's own\nheld/cached result, and a held security check refuses with ``409``\n(``src/artifacts/code_review.py::hold_error``) before anything runs. A\n``viewer``-mode caller's FIRST read (no cached result for them yet)\ncomputes that caller's own rows on the spot rather than answering ``404``\n\u2014 it runs the artifact's queries as the caller, subject to the same\nrefresh cooldown and daily refresh cap a manual refresh is (``409`` once\nthe daily cap is exhausted). ``artifact.data_mode == \"none\"`` is ``409\ndata_disabled``; an unknown query ``name`` is ``404 no_such_query``; a\nknown query with genuinely no result (after the compute-on-read above has\nhad its chance) is ``404 no_snapshot``. The result's ``error`` field\ncarries a failed or entitlement-denied query's message \u2014 such a query\nstill answers ``200`` with its rows emptied out, which without ``error``\nwould read indistinguishably from \"the query ran and found nothing\".",
+        "description": "One published query's current result, as the CALLER would see it.\n\nDeclared after ``/data``/``/data/refresh`` so a literal path segment is\nnever mistaken for a query ``name``. Mirrors the reader host's\n``/data/{name}`` gate: a ``shared`` artifact answers only while its\nbacking account's audience still covers the current sharing (``409\naudience_exceeded``); a ``viewer``-mode query answers as the caller's own\nheld/cached result, and a held security check refuses with ``409``\n(``src/artifacts/code_review.py::hold_error``) before anything runs. A\n``viewer``-mode caller's FIRST read (no cached result for them yet)\ncomputes that caller's own rows on the spot rather than answering ``404``\n\u2014 it runs the artifact's queries as the caller, subject to the same\nrefresh cooldown and daily refresh cap a manual refresh is (``409`` once\nthe daily cap is exhausted); ``compute=false`` reads only a stored result,\nruns nothing and requests no security review (a query needing a\nconnection the caller lacks still answers with that error, as by default). ``artifact.data_mode == \"none\"`` is ``409\ndata_disabled``; an unknown query ``name`` is ``404 no_such_query``; a\nknown query with genuinely no result (after the compute-on-read above has\nhad its chance) is ``404 no_snapshot``. The result's ``error`` field\ncarries a failed or entitlement-denied query's message \u2014 such a query\nstill answers ``200`` with its rows emptied out, which without ``error``\nwould read indistinguishably from \"the query ran and found nothing\".",
         "operationId": "get_data_query_api_artifacts__artifact_id__data__name__get",
         "parameters": [
           {
@@ -260530,6 +260520,18 @@
             "schema": {
               "title": "Name",
               "type": "string"
+            }
+          },
+          {
+            "description": "False answers only from a result already stored for the caller and never runs the query: a viewer-mode query with none answers `404 no_snapshot`, except one that needs a connection the caller has not made, which answers as a normal read does (200 with the connection error and no rows).",
+            "in": "query",
+            "name": "compute",
+            "required": false,
+            "schema": {
+              "default": true,
+              "description": "False answers only from a result already stored for the caller and never runs the query: a viewer-mode query with none answers `404 no_snapshot`, except one that needs a connection the caller has not made, which answers as a normal read does (200 with the connection error and no rows).",
+              "title": "Compute",
+              "type": "boolean"
             }
           },
           {

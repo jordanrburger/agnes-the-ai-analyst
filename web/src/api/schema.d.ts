@@ -35957,7 +35957,6 @@ export interface components {
             message_max_chars: number;
             pin_to_home: boolean;
             question_offers: boolean;
-            quick_choices: boolean;
             stream_block_sealing: boolean;
             user_memory: components["schemas"]["ComposerMemory"];
             voice: components["schemas"]["VoiceState"];
@@ -42491,7 +42490,6 @@ export interface components {
             agents: boolean;
             artifacts: boolean;
             focus: boolean;
-            guided_add: boolean;
             monitored_indicators: boolean;
         };
         HomePin: {
@@ -95937,7 +95935,9 @@ export interface operations {
     };
     get_data_query_api_artifacts__artifact_id__data__name__get: {
         parameters: {
-            query?: never;
+            query?: {
+                compute?: boolean;
+            };
             header?: {
                 authorization?: string | null;
             };

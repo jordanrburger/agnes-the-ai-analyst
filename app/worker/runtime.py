@@ -586,7 +586,7 @@ def _maybe_continue_facts_extraction(job: dict, result: dict | None) -> None:
     again here so a malformed payload can never turn an already-persisted
     success into a worker crash.
     """
-    if job.get("kind") != "sharepoint-facts-extraction":
+    if job.get("kind") != "sharepoint-facts-extraction" or (job.get("payload_json") or {}).get("sweep"):
         return
     try:
         from connectors.sharepoint.facts_extraction import maybe_continue_pass

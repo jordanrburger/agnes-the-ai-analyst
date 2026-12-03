@@ -15,6 +15,13 @@ export const candidateTileQuery = (client: Client, candidate: TileCandidate, ena
   retry: false,
 })
 
+export const storedCandidateQuery = (client: Client, candidate: TileCandidate) => ({
+  queryKey: ['home-dashboard', 'tile-stored', candidate.artifact_id, candidate.query_name],
+  queryFn: () => client.tileData(candidate.artifact_id, candidate.query_name, false),
+  staleTime: 60_000,
+  retry: false,
+})
+
 export const usageTileKey = (key: string) => ['home-dashboard', 'usage', key]
 
 export const metricTileKey = (metricId: string) => ['home-dashboard', 'metric', metricId]

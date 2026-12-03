@@ -592,34 +592,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="quick_choices",
-        purpose="rollout",
-        issue=6795,
-        introduced="2026-11-07",
-        default_on_since="2026-12-02",
-        config_keys=("features", "quick_choices"),
-        env_var="",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "A chat question or approval card that needs the person takes the keyboard while it is open: number "
-            "keys choose an option or decide (1 allow, 2 deny; where an approval offers Allow for this chat, 2 "
-            "allows this exact action again in this chat and 3 denies; never while approval levels decide), Enter "
-            "continues, Esc is the safe answer (skip the question, deny the action), and after the last choice focus "
-            "goes to the next open card or back to the message box. The card does not take focus from a message box "
-            "that already holds text. A thumbs-down opens a What was wrong? card: reasons ticked by number, a "
-            "comment, an option to report the answer to the admins, and Send and fix the answer, which asks the "
-            "agent to redo it. The workspace prompt gets a section on when to ask (only when the reading changes the "
-            "result), offering at most 3 described options with the best first, and plans of at most 5 steps with a "
-            "time estimate. When the agent can't help it says why as `cant_help:` in its sources block, and the web "
-            "chat shows a Can't help card with its two next steps on keys 1 and 2. Off: the cards and the prompt "
-            "behave as before."
-        ),
-    ),
-    Switch(
         name="semantic_drafter_access",
         purpose="rollout",
         issue=6583,
@@ -969,48 +941,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="home_usage_numbers",
-        purpose="rollout",
-        introduced="2026-11-03",
-        default_on_since="2026-12-02",
-        issue=5313,
-        config_keys=("features", "home_usage_numbers"),
-        env_var="",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Usage numbers on Home: the Add numbers dialog offers counted usage figures (questions "
-            "asked and agent runs finished, over the last 30 days against the 30 before) that need no "
-            "artifact. Everyone can pin their own; admins can also pin the instance-wide ones and "
-            "active people. Off: the dialog shows artifact numbers only and a usage tile already "
-            "pinned shows as unavailable. Needs home_dashboard on and a Postgres-backed instance."
-        ),
-    ),
-    Switch(
-        name="home_numbers_guided_add",
-        purpose="rollout",
-        introduced="2026-11-05",
-        default_on_since="2026-12-02",
-        issue=5313,
-        config_keys=("features", "home_numbers_guided_add"),
-        env_var="",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "A guided way to add a number on Home: with nothing pinned, Your numbers stays on Home "
-            "with its Add a number button instead of a Start here card, the Add numbers dialog says "
-            "in plain words what a person can do when there is nothing to pick, and asking Agnes to "
-            "track a number is typed inside the dialog and opens a chat that is already working on "
-            "it. Off: the dialog and Start here behave as before. Hides UI only."
-        ),
-    ),
-    Switch(
         name="home_focus_layout",
         purpose="rollout",
         introduced="2026-11-16",
@@ -1032,22 +962,22 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="home_semantic_metric_numbers",
-        purpose="rollout",
-        introduced="2026-11-05",
-        issue=5313,
+        purpose="kill",
         config_keys=("features", "home_semantic_metric_numbers"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
         description=(
             "Metrics on Home: the Add numbers dialog lists the semantic-layer metrics the "
             "person may read, and a pinned one shows as a live number computed from the metric's own SQL "
-            "with the person's access, table access policies included. Off: the dialog shows no metrics "
-            "and a metric already pinned shows as unavailable. Needs home_dashboard on and a "
-            "Postgres-backed instance."
+            "with the person's access, table access policies included. On by default; a kill switch "
+            "because every view of a pinned metric runs its SQL, a paid query on an instance that reads "
+            "BigQuery or Databricks remotely. Off: the dialog shows no metrics, a metric already pinned "
+            "shows as unavailable and a monitored indicator that follows a metric pinned to Home is "
+            "refused. Needs home_dashboard on and a Postgres-backed instance."
         ),
     ),
     Switch(
@@ -3130,13 +3060,14 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Deprecated: the ontology is no longer an input of ingestion (crawl, conversion, chunking and "
-            "embedding never read it); this stage stays only until the ontology search map "
-            "(features.ontology_query_map) replaces it, and no new feature builds on it. "
+            "Reads indexed documents into the knowledge graph. Every 10 minutes runs are queued for "
+            "Collections shared with a group that have new or changed documents, none while two such runs wait "
+            "or run, including everything already there when this is turned on. Collections fed by SharePoint "
+            "are read after their crawl instead; private and managed document Collections are not read "
+            "by themselves. "
             "The LLM stage of the built-in extraction pipeline "
-            "(connectors/sharepoint/facts_extraction.py) — after a successful crawl, read "
-            "each newly ingested prose document and turn it into evidence-carrying graph "
-            "facts, shipped through the same POST /api/graph/ingest contract an external "
+            "(connectors/sharepoint/facts_extraction.py): turn each new or changed prose document "
+            "into evidence-carrying graph facts, shipped through the same POST /api/graph/ingest contract an external "
             "producer would use. A COST switch, which is why it is off by default and "
             "separate from `sharepoint.enabled`: this is the only stage that spends model "
             "tokens per document — a live 187-document pass measured $0.0542/document on the "
@@ -4822,15 +4753,17 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Adds `agnes_sessions_everyone` to the agnes-usage package: every signed-in person reads everyone's "
-            "sessions there (one row per session: who, when it started and ended, active time, message and tool "
-            "counts, main model and tokens), except the sessions their owner marked private, on `agnes query`, the "
-            "MCP `query` tool, `/api/query`, its dry run, the table sample and the catalog. `agnes_sessions`, "
-            "`agnes_telemetry`, `agnes_turns`, `agnes_llm_calls`, the audit log, issue reports, extraction and "
-            "ingest runs and every transcript stay each person's own, and chat agents, channels and service "
-            "accounts do not get the table. Who sees it at all is still the agnes-usage package grant. "
-            "Off: the table is hidden and a query on it is refused."
-            " Config: whether everyone reads everyone's sessions is the organization's privacy choice."
+            "Adds `agnes_sessions_everyone` and `agnes_telemetry_everyone` to the agnes-usage package: every "
+            "signed-in person reads everyone's sessions (one row per session: who, when it started and ended, "
+            "active time, message and tool counts, main model and tokens) and their tool, skill, sub-agent, MCP "
+            "and slash-command events (without working directories or friction tags), except what comes from "
+            "sessions their owner marked private, on `agnes query`, the MCP `query` tool, `/api/query`, its dry "
+            "run, the table sample and the catalog. `agnes_sessions`, `agnes_telemetry`, `agnes_turns`, "
+            "`agnes_llm_calls`, the audit log, issue reports, extraction and ingest runs and every transcript stay "
+            "each person's own, and chat agents, channels and service accounts do not get the tables. Who sees "
+            "them at all is still the agnes-usage package grant. "
+            "Off: the tables are hidden and a query on them is refused."
+            " Config: whether everyone reads everyone's sessions and telemetry is the organization's privacy choice."
         ),
     ),
     Switch(
