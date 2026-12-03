@@ -8,16 +8,19 @@ const PendingSchema = z.array(
     afterMessageId: z.string().nullable(),
     unsent: z.boolean(),
     admission: z.boolean().optional(),
+    at: z.number().optional(),
   }),
 )
 
 export type PendingSubmit = z.infer<typeof PendingSchema>[number]
 
+export const RESUME_WITHIN_MS = 24 * 60 * 60 * 1000
+
 const key = (chatId: string) => `agnes-chat-pending:${chatId}`
 
 export const readPending = (chatId: string): PendingSubmit[] => {
   try {
-    const raw = sessionStorage.getItem(key(chatId))
+    const raw = localStorage.getItem(key(chatId))
     if (!raw) return []
     const parsed = PendingSchema.safeParse(JSON.parse(raw))
     return parsed.success ? parsed.data : []
@@ -28,12 +31,15 @@ export const readPending = (chatId: string): PendingSubmit[] => {
 
 export const writePending = (chatId: string, submits: readonly PendingSubmit[]) => {
   try {
-    if (submits.length > 0) sessionStorage.setItem(key(chatId), JSON.stringify(submits))
-    else sessionStorage.removeItem(key(chatId))
+    if (submits.length > 0) localStorage.setItem(key(chatId), JSON.stringify(submits))
+    else localStorage.removeItem(key(chatId))
   } catch {
     return
   }
 }
+
+export const resumable = (submit: PendingSubmit, now: number) =>
+  !submit.unsent && submit.at !== undefined && now - submit.at < RESUME_WITHIN_MS
 
 export const updatePending = (
   chatId: string,

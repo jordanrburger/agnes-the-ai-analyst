@@ -56,11 +56,18 @@ import {
   type NoticeTone,
   type TranscriptState,
 } from './model'
-import { readPending, settleAgainstRows, updatePending, writePending } from './pendingSubmits'
+import {
+  readPending,
+  resumable,
+  settleAgainstRows,
+  updatePending,
+  writePending,
+} from './pendingSubmits'
 import { NO_EXTRAS, redirectToSignIn, stashDraftForSignIn, type SignInExtras } from './signIn'
 import {
   createChatStream,
   isRuntimeReadyFrame,
+  OUTBOX_DEADLINE_MS,
   type ChatStream,
   type OpenSocket,
   type PreparedConnection,
@@ -78,6 +85,7 @@ import {
 import { uploadsApi, type UploadsApi } from './uploadsApi'
 import {
   STOP_COPY,
+  STILL_WAITING_COPY,
   stopEntries,
   TURN_OUTCOME_COPY,
   turnStateReconcileAction,
@@ -437,6 +445,9 @@ export const useChatSession = ({
   const olderLoaded = useRef(false)
   const prewarmed = useRef(new Map<string, number>())
   const ownLine = useRef<string | null>(null)
+  const answerWait = useRef<{ timer: ReturnType<typeof setTimeout> | null } | null>(null)
+  const resendRef = useRef<(clientMsgId: string) => string>(() => '')
+  const resumeQueue = useRef(new Set<string>())
   const mounted = useRef(true)
   const historyRequest = useRef(0)
   const opening = useRef<string | null>(null)
@@ -728,16 +739,19 @@ export const useChatSession = ({
         const rows = await live.current.client.after(id, first.afterMessageId)
         if (live.current.chatId !== id) return
         const rest = settleAgainstRows(stored, rows, live.current.viewerEmail)
+        const now = Date.now()
+        const resume = new Set(rest.filter((s) => resumable(s, now)).map((s) => s.id))
         writePending(
           id,
-          rest.map((s) => ({ ...s, unsent: true })),
+          rest.map((s) => (resume.has(s.id) ? s : { ...s, unsent: true })),
         )
         if (rest.length === 0) return
         dispatch({
           type: 'restoreUnsent',
           submits: rest.map((s) => ({ clientMsgId: s.id, text: s.text })),
         })
-        if (rest.some((s) => !s.unsent)) {
+        for (const clientMsgId of resume) resumeQueue.current.add(clientMsgId)
+        if (rest.some((s) => !s.unsent && !resume.has(s.id))) {
           notice({ tone: 'warn', text: undeliveredCopy(live.current.brand) })
         }
       } catch (error: unknown) {
@@ -841,6 +855,38 @@ export const useChatSession = ({
     giveBack(clientMsgId)
   }
 
+  const settleAnswerWait = () => {
+    const wait = answerWait.current
+    if (!wait) return
+    if (wait.timer !== null) clearTimeout(wait.timer)
+    answerWait.current = null
+    if (ownLine.current === STILL_WAITING_COPY) ownLine.current = null
+    setLine((prev) => (prev?.text === STILL_WAITING_COPY ? null : prev))
+  }
+
+  const awaitAnswer = () => {
+    if (answerWait.current) {
+      if (answerWait.current.timer === null)
+        setLine((previous) => previous ?? { text: STILL_WAITING_COPY, tone: 'info' })
+      return
+    }
+    const wait: { timer: ReturnType<typeof setTimeout> | null } = { timer: null }
+    const arm = () => {
+      wait.timer = setTimeout(() => {
+        if (answerWait.current !== wait) return
+        if (!navigator.onLine || document.hidden) {
+          arm()
+          return
+        }
+        wait.timer = null
+        ownLine.current = STILL_WAITING_COPY
+        setLine({ text: STILL_WAITING_COPY, tone: 'info' })
+      }, OUTBOX_DEADLINE_MS)
+    }
+    answerWait.current = wait
+    arm()
+  }
+
   const [{ stream, watcher }] = useState(() => {
     const holder: { stream: ChatStream | null } = { stream: null }
     const noteStops = (entries: StopEntry[]) => holder.stream?.noteStops(entries)
@@ -853,6 +899,11 @@ export const useChatSession = ({
       renderedAssistantId: () => lastAnswerId(live.current.state),
       reconcile: (id) => handlers.current.reconcile(id),
       onState: (turnState) => {
+        if (turnState === 'possibly_running' || turnState === 'uncertain') {
+          awaitAnswer()
+          return
+        }
+        settleAnswerWait()
         if (turnState === 'running') {
           ownLine.current = null
           if (!live.current.state.turnInFlight) dispatch({ type: 'turn', inFlight: true })
@@ -948,7 +999,12 @@ export const useChatSession = ({
         setPhase(status.phase)
         const next =
           preparationExpired.current && status.phase === 'starting' ? null : lineFor(status)
-        if (next !== undefined) setLine(next)
+        if (next !== undefined)
+          setLine((previous) =>
+            previous?.text === STILL_WAITING_COPY && (next === null || next.origin === 'startup')
+              ? previous
+              : next,
+          )
       },
       onAdmitting: (clientMsgId) => {
         const id = live.current.chatId
@@ -1013,6 +1069,7 @@ export const useChatSession = ({
         if (preparationTimer.current !== null) clearTimeout(preparationTimer.current)
         preparationTimer.current = null
         watcher.stop()
+        settleAnswerWait()
         if (
           recheck.current &&
           id &&
@@ -1259,6 +1316,8 @@ export const useChatSession = ({
     if (versionClaim.current) releaseNewVersion(versionClaim.current)
     stream.close()
     watcher.stop()
+    settleAnswerWait()
+    resumeQueue.current.clear()
     fingerprint.current = ''
     adminLoaded.current = null
     recheck.current = false
@@ -1509,6 +1568,7 @@ export const useChatSession = ({
           text,
           afterMessageId: lastPersistedId(live.current.state),
           unsent: false,
+          at: Date.now(),
         },
       ])
       await stream.send(clientMsgId, text, extras.artifacts, {
@@ -1599,7 +1659,19 @@ export const useChatSession = ({
 
   useEffect(() => {
     sendRef.current = send
+    resendRef.current = resend
   })
+
+  useEffect(() => {
+    const queue = resumeQueue.current
+    if (queue.size === 0) return
+    for (const item of state.items) {
+      const id = item.kind === 'message' ? item.message.clientMsgId : undefined
+      if (!id || !queue.has(id)) continue
+      queue.delete(id)
+      resendRef.current(id)
+    }
+  }, [state])
 
   const sendFromCard = useCallback(
     (text: string) => send(text, EMPTY_TAKEN, EMPTY_CONTEXT, undefined, true),

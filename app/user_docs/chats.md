@@ -345,7 +345,7 @@ waits in the conversation you wrote it for. Each conversation keeps its own
 unsent text: switching conversations shows the text you left in that one, and
 what you typed in a new chat you did not send is waiting in the message box the
 next time you start a new chat. Only the text is kept this way, not files you
-attached. Unsent text is also kept if you reload the page in the same browser tab,
+attached. Unsent text is also kept if you reload the page or reopen it in the same browser,
 until the message has actually gone out; opening a link that starts the chat
 with a question puts that question in the box instead.
 
@@ -377,8 +377,12 @@ returns, so you never need to reload. A message you send while the connection
 is down shows as Sending and goes out by itself once the connection is back, however
 long the outage, a server restart or your computer's sleep lasts; you can keep
 typing meanwhile, and Stop takes the message back. Only if the server answers but
-the agent cannot be started for two minutes is it marked as not sent with Retry. A question the server has
-already accepted is not sent again during reconnect. A connection problem after
+the agent cannot be started for two minutes is it marked as not sent with Retry. If you
+reload the page or close the tab while a message is waiting, it goes out by itself
+the next time you open the conversation in this browser, within a day. If a question
+the server has accepted gets no answer for two minutes, one quiet line says the page
+is still waiting and that your message is saved; it goes away when the answer starts.
+A question the server has already accepted is not sent again during reconnect. A connection problem after
 an answer finishes does not mark that completed answer as failed; its saved
 content and answer actions remain available. Only a conversation that was
 removed or is no longer shared with you says so.

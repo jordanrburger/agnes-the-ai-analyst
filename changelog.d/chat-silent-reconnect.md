@@ -8,5 +8,8 @@
   when you come back to the tab or your network returns. A message you send
   while the connection is down waits and goes out by itself once it is back,
   and the message box stays usable meanwhile; only when the server answers but
-  the agent cannot be started for two minutes is it marked as not sent, with Retry. Only a conversation that is really
+  the agent cannot be started for two minutes is it marked as not sent, with Retry.
+  A message that was still waiting when you reloaded or closed the tab goes out by
+  itself the next time you open the conversation, and a question that gets no
+  answer for two minutes shows one quiet "Still waiting for the agent" line. Only a conversation that is really
   gone or no longer yours says so.
