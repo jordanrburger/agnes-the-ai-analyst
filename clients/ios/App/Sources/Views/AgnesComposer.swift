@@ -52,7 +52,14 @@ final class AgnesComposerModel {
   static let titleLength = 60
 
   var text = "" {
-    didSet { if text != oldValue { uncertain = false } }
+    didSet {
+      guard text != oldValue else { return }
+      if sending {
+        text = oldValue
+        return
+      }
+      uncertain = false
+    }
   }
   var attached: AgnesContext?
   private(set) var sending = false
@@ -193,7 +200,7 @@ struct AgnesComposerSheet: View {
             .disabled(model.sending)
             .padding(12)
             .background(RoundedRectangle(cornerRadius: 12).fill(Paper.surface))
-          if let accessory { accessory.content($model.text) }
+          if let accessory, !model.sending { accessory.content($model.text) }
         }
         if let notice = model.notice {
           Text(notice)

@@ -878,6 +878,10 @@ extension AgnesAPI: HomeBackend {
     try await send("GET", "/api/me/home/pins", query: [URLQueryItem(name: "with_values", value: "true")])
   }
 
+  func metricValue(_ metricID: String) async throws -> JSONValue {
+    try await send("GET", "/api/me/home/metrics/\(metricID.split(separator: "/").map { Self.segment(String($0)) }.joined(separator: "/"))")
+  }
+
   func dayFeed(_ kind: DayKind, timeZone: String) async throws -> JSONValue {
     try await send("GET", "/api/me/home/day/\(kind.rawValue)", query: [URLQueryItem(name: "tz", value: timeZone)])
   }

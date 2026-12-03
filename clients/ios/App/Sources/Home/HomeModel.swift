@@ -7,6 +7,7 @@ protocol HomeBackend: Sendable {
   func monitoringBrief() async throws -> JSONValue
   func recordDeliveries(_ findings: [FindingLine]) async throws
   func homePins() async throws -> JSONValue
+  func metricValue(_ metricID: String) async throws -> JSONValue
   func dayFeed(_ kind: DayKind, timeZone: String) async throws -> JSONValue
   func dayBrief(_ kind: DayKind, id: String, timeZone: String) async throws -> JSONValue
 }
@@ -127,7 +128,9 @@ final class HomeModel {
     }
     if result.numbers.isEmpty {
       do {
-        let pins = WatchedNumbers.fromPins(try await backend.homePins())
+        let listed = try await backend.homePins()
+        let live = try await metricValues(listed)
+        let pins = WatchedNumbers.fromPins(listed, liveValues: live)
         if !pins.isEmpty || monitoringOff {
           result.numbers = pins
           result.origin = .pins
@@ -155,6 +158,35 @@ final class HomeModel {
     deliverVisible()
   }
 
+  func metricValues(_ listed: JSONValue) async throws -> [String: JSONValue] {
+    let wanted = WatchedNumbers.shownPins(listed).compactMap { pin -> (String, String)? in
+      guard pin["kind"]?.stringValue == "metric", pin["last_value"]?.isNull ?? true,
+        let id = nonEmptyText(pin["id"]), let metric = nonEmptyText(pin["query_name"])
+      else { return nil }
+      return (id, metric)
+    }
+    guard !wanted.isEmpty else { return [:] }
+    let backend = backend
+    return try await withThrowingTaskGroup(of: (String, JSONValue?).self) { group in
+      for (id, metric) in wanted {
+        group.addTask {
+          do {
+            return (id, try await backend.metricValue(metric))
+          } catch APIError.unauthorized {
+            throw APIError.unauthorized
+          } catch {
+            return (id, nil)
+          }
+        }
+      }
+      var values: [String: JSONValue] = [:]
+      for try await (id, value) in group {
+        if let value { values[id] = value }
+      }
+      return values
+    }
+  }
+
   func loadDay(_ kind: DayKind) async {
     let key = kind.rawValue
     let serial = begin(key)
@@ -162,6 +194,17 @@ final class HomeModel {
     do {
       let feed = DayFeed.decode(try await backend.dayFeed(kind, timeZone: timeZone))
       guard accepts(key, serial) else { return }
+      if feed.state == .error {
+        let message = feed.message ?? PhoneText.dayFailed(kind)
+        update(kind) { section in
+          if section.value?.state == .ready {
+            section.load = .failed(message)
+          } else {
+            section = HomeSection(value: feed, loadedAt: now(), load: .ready)
+          }
+        }
+        return
+      }
       update(kind) { $0 = HomeSection(value: feed, loadedAt: now(), load: .ready) }
       store()
     } catch APIError.unauthorized {

@@ -36,6 +36,18 @@ actor FakeHomeBackend: HomeBackend {
     return try pins.get()
   }
 
+  var metrics: [String: JSONValue] = [:]
+  private(set) var metricReads: [String] = []
+
+  func setMetric(_ id: String, _ value: JSONValue) { metrics[id] = value }
+  func setFeed(_ value: JSONValue) { feed = value }
+
+  func metricValue(_ metricID: String) async throws -> JSONValue {
+    metricReads.append(metricID)
+    guard let value = metrics[metricID] else { throw APIError.server(status: 404, code: "metric_gone", message: nil) }
+    return value
+  }
+
   func dayFeed(_ kind: DayKind, timeZone: String) async throws -> JSONValue {
     if holdsFeed, kind == .meetings {
       holdsFeed = false
@@ -188,6 +200,87 @@ final class HomeTests: XCTestCase {
     XCTAssertEqual(reads, 2)
   }
 
+  private static func pin(_ id: String, kind: String, query: String, position: Int, value: JSONValue? = nil) -> JSONValue {
+    var pin: [String: JSONValue] = [
+      "id": .string(id), "kind": .string(kind), "available": .bool(true), "position": .number(Double(position)),
+      "query_name": .string(query), "artifact_id": .string(""),
+    ]
+    if let value { pin["last_value"] = value }
+    return .object(pin)
+  }
+
+  func testAMetricPinGetsItsValueFromTheMetricRouteAndAFailedOneStaysUnavailable() async {
+    let backend = FakeHomeBackend()
+    await backend.setBrief(.failure(.server(status: 404, code: "monitored_indicators_disabled", message: nil)))
+    await backend.setPins(
+      .success(
+        .object([
+          "pins": .array([
+            Self.pin("p1", kind: "metric", query: "sales.revenue", position: 0),
+            Self.pin("p2", kind: "metric", query: "sales.gone", position: 1),
+          ])
+        ])))
+    await backend.setMetric(
+      "sales.revenue", .object(["columns": .array([.string("value")]), "rows": .array([.array([.number(7)])])]))
+    let home = makeHome(backend, cache: temporaryCache(), account: Account.signedIn(session))
+
+    await home.loadNumbers()
+
+    XCTAssertEqual(home.numbers.value?.numbers.map(\.value), [7, nil])
+    XCTAssertEqual(home.numbers.value?.numbers.map(\.status), [.ready, .unavailable])
+    let reads = await backend.metricReads
+    XCTAssertEqual(Set(reads), ["sales.revenue", "sales.gone"])
+  }
+
+  func testAPinWithoutAValueColumnShowsTheFirstNumericColumnInServerOrder() {
+    let result = JSONValue.object([
+      "columns": .array([.object(["name": .string("revenue")]), .object(["name": .string("orders")])]),
+      "rows": .array([.object(["orders": .number(42), "revenue": .number(12000)])]),
+    ])
+    let numbers = WatchedNumbers.fromPins(
+      .object(["pins": .array([Self.pin("p1", kind: "artifact", query: "q", position: 0, value: result)])]))
+    XCTAssertEqual(numbers.first?.value, 12000)
+  }
+
+  func testAFollowedIndicatorWithoutAnObservationShowsNoValueYetAndKeepsPinsAway() async {
+    let backend = FakeHomeBackend()
+    await backend.setBrief(
+      .success(
+        .object([
+          "data": .array([
+            .object(["name": .string("New set"), "indicators": .array([.object(["id": .string("i1"), "name": .string("Churn")])])])
+          ]),
+          "findings": .array([]),
+        ])))
+    let home = makeHome(backend, cache: temporaryCache(), account: Account.signedIn(session))
+
+    await home.loadNumbers()
+
+    XCTAssertEqual(home.numbers.value?.origin, .monitoring)
+    XCTAssertEqual(home.numbers.value?.numbers.map(\.status), [.pending])
+    let reads = await backend.pinReads
+    XCTAssertEqual(reads, 0)
+  }
+
+  func testAnUpstreamErrorKeepsTheLastGoodTodayListAndItsCache() async {
+    let backend = FakeHomeBackend()
+    let cache = temporaryCache()
+    let account = Account.signedIn(session)
+    await backend.setFeed(
+      .object(["state": .string("ready"), "items": .array([.object(["id": .string("m1"), "title": .string("Standup")])])]))
+    let home = makeHome(backend, cache: cache, account: account)
+    await home.loadDay(.meetings)
+    XCTAssertEqual(home.meetings.value?.items.map(\.id), ["m1"])
+
+    await backend.setFeed(.object(["state": .string("error"), "message": .string("down")]))
+    await home.loadDay(.meetings)
+
+    XCTAssertEqual(home.meetings.value?.items.map(\.id), ["m1"])
+    XCTAssertEqual(home.meetings.load, .failed("down"))
+    XCTAssertTrue(home.meetings.isStale)
+    XCTAssertEqual(cache.load(account)?.meetings?.items.map(\.id), ["m1"])
+  }
+
   func testNoPercentageIsComputedFromAMissingOrZeroPrevious() {
     XCTAssertNil(NumberChange.of(value: 10, previous: nil, unit: nil))
     XCTAssertNil(NumberChange.of(value: nil, previous: 5, unit: nil))
@@ -330,6 +423,24 @@ final class HomeTests: XCTestCase {
     XCTAssertEqual(creates, 2)
   }
 
+  func testTextArrivingWhileAskIsSendingIsRejectedSoNothingIsLostAfterTheSnapshot() async {
+    let backend = HeldAskBackend()
+    let model = AgnesComposerModel(attached: nil)
+    let typed = "Show December sales"
+    model.text = typed
+
+    let sending = Task { await model.start(backend: backend, stillCurrent: { true }) }
+    while await !backend.isHolding { await Task.yield() }
+    XCTAssertTrue(model.sending)
+    model.text = typed + " Break them down by region"
+    XCTAssertEqual(model.text, typed)
+
+    await backend.release()
+    let outcome = await sending.value
+    XCTAssertEqual(outcome, .opened(AgentRoute(slug: "agnes", name: "Agnes", threadID: "s-new")))
+    XCTAssertEqual(model.message, typed)
+  }
+
   func testASavedArtifactGivesItsCanonicalReaderLink() {
     XCTAssertEqual(
       AgnesContext.savedLink(readerURL: "https://reader.example.com/p/Ab12Cd34", shareID: "Ab12Cd34")?.absoluteString,
@@ -374,6 +485,28 @@ final class HomeTests: XCTestCase {
     await home.loadDay(.tasks)
     XCTAssertTrue(home.meetings.isStale)
     XCTAssertFalse(home.tasks.isStale)
+  }
+}
+
+actor HeldAskBackend: AskBackend {
+  private(set) var creates = 0
+  private var held: CheckedContinuation<Void, Never>?
+
+  var isHolding: Bool { held != nil }
+
+  func release() {
+    held?.resume()
+    held = nil
+  }
+
+  func agents() async throws -> [AgentSummary] {
+    [AgentSummary(id: "a1", slug: "agnes", name: "Agnes", role: nil, initials: "A", isDefault: true, mine: false)]
+  }
+
+  func createTopic(agentSlug: String, title: String) async throws -> AgentThreadRow {
+    creates += 1
+    await withCheckedContinuation { held = $0 }
+    return AgentThreadRow.decode(.object(["session_id": .string("s-new"), "title": .string(title)]))!
   }
 }
 

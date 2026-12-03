@@ -286,6 +286,7 @@ enum PhoneText {
   static let done = "Done"
   static let noMonitored = "Nothing monitored yet. Pin numbers to Home on the web to see them here."
   static let numberUnavailable = "No value right now"
+  static let numberNotYet = "No value yet"
   static let numberStale = "Out of date"
   static let percentPoints = "pts"
   static let newFinding = "New finding"

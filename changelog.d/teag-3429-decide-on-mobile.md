@@ -37,9 +37,10 @@
   sign-out. Apps and More move to Home's menu.
 - **Face ID moves from opening a notification to approving a risky request.**
   Opening a needs-you notification on the iPhone no longer asks for Face ID.
-  Approving in the app takes one tap only for the product's own actions that do
-  not send, share, delete or spend; shell commands, file changes, tools from
-  other services and anything unclassified ask for Face ID first. Approval cards
+  Approving in the app takes one tap only for the product's own read-only
+  actions and the reversible personal actions that can be approved from the
+  notification; everything else, including shell commands, file changes, tools
+  from other services and anything unclassified, asks for Face ID first. Approval cards
   carry `owner_check` for this, separate from `decidable`, which only governs
   the notification.
 - **Answers to messages sent from the iPhone fit one phone screen.** The number

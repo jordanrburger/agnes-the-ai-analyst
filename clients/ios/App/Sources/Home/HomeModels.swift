@@ -5,6 +5,7 @@ enum NumberStatus: String, Codable, Equatable, Sendable {
   case ready
   case stale
   case unavailable
+  case pending
 }
 
 struct WatchedNumber: Codable, Equatable, Identifiable, Sendable {
@@ -52,9 +53,15 @@ struct WatchedNumbers: Codable, Equatable, Sendable {
       let observations = result?["observations"]?.arrayValue ?? []
       let outdated = evaluation?["outdated"]?.boolValue == true || evaluation?["data_stale"]?.boolValue == true
       for indicator in set["indicators"]?.arrayValue ?? [] {
-        guard numbers.count < maxNumbers, let indicatorID = nonEmptyText(indicator["id"]),
-          let observation = observations.first(where: { $0["indicator_id"]?.stringValue == indicatorID })
-        else { continue }
+        guard numbers.count < maxNumbers, let indicatorID = nonEmptyText(indicator["id"]) else { continue }
+        guard let observation = observations.first(where: { $0["indicator_id"]?.stringValue == indicatorID }) else {
+          numbers.append(
+            WatchedNumber(
+              id: indicatorID, name: nonEmptyText(indicator["name"]) ?? PhoneText.untitled, status: .pending,
+              value: nil, previous: nil, unit: nil, period: nil, source: sourceLabel(indicator["source"]),
+              refreshedAt: nil))
+          continue
+        }
         var status = NumberStatus(rawValue: observation["status"]?.stringValue ?? "") ?? .unavailable
         if status == .ready, outdated { status = .stale }
         numbers.append(
@@ -97,53 +104,70 @@ struct WatchedNumbers: Codable, Equatable, Sendable {
     }
   }
 
-  static func fromPins(_ value: JSONValue) -> [WatchedNumber] {
+  static func shownPins(_ value: JSONValue) -> [JSONValue] {
     let pins = (value["pins"]?.arrayValue ?? []).filter { $0["available"]?.boolValue == true }
       .sorted { ($0["position"]?.intValue ?? 0) < ($1["position"]?.intValue ?? 0) }
-    return pins.prefix(maxNumbers).compactMap { pin in
+    return Array(pins.prefix(maxNumbers))
+  }
+
+  static func fromPins(_ value: JSONValue, liveValues: [String: JSONValue] = [:]) -> [WatchedNumber] {
+    shownPins(value).compactMap { pin in
       guard let id = nonEmptyText(pin["id"]) else { return nil }
       let name =
         nonEmptyText(pin["query_description"]) ?? nonEmptyText(pin["artifact_title"])
         ?? nonEmptyText(pin["query_name"]) ?? PhoneText.untitled
       let source = nonEmptyText(pin["artifact_title"])
-      guard let result = pin["last_value"].flatMap({ $0.isNull ? nil : $0 }), nonEmptyText(result["error"]) == nil
+      guard let result = liveValues[id] ?? pin["last_value"].flatMap({ $0.isNull ? nil : $0 }),
+        nonEmptyText(result["error"]) == nil
       else {
         return WatchedNumber(
           id: id, name: name, status: .unavailable, value: nil, previous: nil, unit: nil, period: nil, source: source,
           refreshedAt: nil)
       }
       let rows = rowsOf(result)
-      let series = rows.count > 1 && rows.allSatisfy { $0["period"] != nil }
+      let series = rows.count > 1 && rows.allSatisfy { $0.cell("period") != nil }
       let current = series ? rows.last : rows.first
       let value = current.flatMap(valueOf)
-      let previous = series ? valueOf(rows[rows.count - 2]) : current.flatMap { number($0["previous"]) }
+      let previous = series ? valueOf(rows[rows.count - 2]) : current.flatMap { number($0.cell("previous")) }
       let stale = (result["stale_seconds"]?.doubleValue ?? 0) > staleAfter
       return WatchedNumber(
         id: id, name: name, status: value == nil ? .unavailable : (stale ? .stale : .ready), value: value,
-        previous: previous, unit: current.flatMap { nonEmptyText($0["unit"]) },
-        period: series ? current.flatMap { text($0["period"]) } : nil, source: source,
+        previous: previous, unit: current.flatMap { nonEmptyText($0.cell("unit")) },
+        period: series ? current.flatMap { text($0.cell("period")) } : nil, source: source,
         refreshedAt: nonEmptyText(result["refreshed_at"]))
     }
   }
 
-  static func rowsOf(_ result: JSONValue) -> [[String: JSONValue]] {
+  struct Row {
+    let cells: [(name: String, value: JSONValue)]
+
+    func cell(_ name: String) -> JSONValue? {
+      cells.first { $0.name == name }?.value
+    }
+  }
+
+  static func rowsOf(_ result: JSONValue) -> [Row] {
     let names = (result["columns"]?.arrayValue ?? []).map { column -> String in
       column.stringValue ?? column["name"]?.stringValue ?? ""
     }
     return (result["rows"]?.arrayValue ?? []).map { row in
       if let cells = row.arrayValue {
-        var named: [String: JSONValue] = [:]
-        for (index, name) in names.enumerated() where index < cells.count && !name.isEmpty { named[name] = cells[index] }
-        return named
+        return Row(
+          cells: names.enumerated().compactMap { index, name in
+            index < cells.count && !name.isEmpty ? (name, cells[index]) : nil
+          })
       }
-      return row.objectValue ?? [:]
+      let object = row.objectValue ?? [:]
+      let listed = names.filter { object[$0] != nil }
+      let rest = object.keys.filter { !listed.contains($0) }.sorted()
+      return Row(cells: (listed + rest).map { ($0, object[$0]!) })
     }
   }
 
-  static func valueOf(_ row: [String: JSONValue]) -> Double? {
-    if let named = number(row["value"]) { return named }
-    for key in row.keys.sorted() where !["previous", "target", "period"].contains(key) {
-      if let found = number(row[key]) { return found }
+  static func valueOf(_ row: Row) -> Double? {
+    if let named = number(row.cell("value")) { return named }
+    for (name, value) in row.cells where !["previous", "target", "period"].contains(name) {
+      if let found = number(value) { return found }
     }
     return nil
   }

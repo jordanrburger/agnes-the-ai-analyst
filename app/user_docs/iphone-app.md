@@ -163,10 +163,13 @@ keeps **Review** and **Remind me in 5 min**, like any other notification about
 something that needs you.
 
 Opening a notification does not ask for Face ID. Approving in the app takes one
-tap only for {{ brand }}'s own actions that do not send, share, delete or spend
-anything. Everything else - a shell command, a change to files, a tool from
-another service, or a request the server could not classify - asks for Face ID,
-Touch ID or the phone's passcode first; nothing is sent if the
+tap only for {{ brand }}'s own actions that only read, and for the few reversible
+personal actions that can also be approved from the notification (remembering a
+personal note, following or unfollowing, snoozing a finding, marking a
+notification read). Everything else - anything that sends, shares, deletes or
+spends, a shell command, a change to files, a tool from another service, or a
+request the server could not classify - asks for Face ID, Touch ID or the
+phone's passcode first; nothing is sent if the
 check is cancelled. On a phone
 without a passcode such a request can only be approved on the web.
 

@@ -287,6 +287,9 @@ struct HomeView: View {
         case .error:
           DayLine(kind: kind, text: feed.message ?? PhoneText.dayFailed(kind))
         }
+        if case .failed(let message) = section.load, feed.state == .ready {
+          DayLine(kind: kind, text: message)
+        }
         if section.isStale, let at = section.loadedAt, let when = RelativeStamp.text(date: at) {
           Text(PhoneText.lastLoaded(when))
             .font(.caption)
@@ -334,7 +337,7 @@ struct WatchedNumberRow: View {
             .font(.headline.monospacedDigit())
             .foregroundStyle(number.status == .stale ? Paper.textMuted : Paper.text)
         } else {
-          Text(PhoneText.numberUnavailable)
+          Text(number.status == .pending ? PhoneText.numberNotYet : PhoneText.numberUnavailable)
             .font(.subheadline)
             .foregroundStyle(Paper.textMuted)
         }

@@ -292,10 +292,13 @@ def decidable_from_notification(frame: Any) -> bool:
 
 
 _OWNER_CHECKED_TOOLS = frozenset({"Bash", *_FILE_TOOLS, "apply_patch"})
-_OWNER_CHECKED_NAME = re.compile(
-    r"delete|trash|purge|remove|destroy|revoke|wallet|payment|purchase|paid|^admin_|share|publish|public|visibility",
-    re.IGNORECASE,
-)
+
+
+def _declared_read_only(name: str) -> bool:
+    from src.mcp_tooling import TOOL_ANNOTATIONS
+
+    annotations = TOOL_ANNOTATIONS.get(name)
+    return bool(annotations and annotations.get("readOnlyHint") is True)
 
 
 def owner_check(frame: Any) -> bool:
@@ -307,13 +310,16 @@ def owner_check(frame: Any) -> bool:
             return True
         if tool in _OWNER_CHECKED_TOOLS or bare_name(tool) in _OWNER_CHECKED_TOOLS:
             return True
-        if tool.startswith("mcp__"):
-            name = first_party_name(tool)
-            if name is None or _OWNER_CHECKED_NAME.search(name):
-                return True
+        name = first_party_name(tool)
+        if name is None:
+            return True
         command = frame.get("command")
         arguments = frame_arguments(frame)
-        return bool(is_critical(tool, arguments, command) or opens_sharing(tool, arguments, command))
+        if is_critical(tool, arguments, command) or opens_sharing(tool, arguments, command):
+            return True
+        if decidable_from_notification(frame):
+            return False
+        return not _declared_read_only(name)
     except Exception:
         logger.warning("approval level: owner-check classification failed; asking for the owner", exc_info=True)
         return True

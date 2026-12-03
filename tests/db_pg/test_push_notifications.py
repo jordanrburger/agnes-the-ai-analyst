@@ -2187,22 +2187,41 @@ def test_only_an_allowlisted_reversible_agnes_action_can_be_decided_from_the_not
     assert decidable(_safe_approval()) is False
 
 
-def test_the_owner_check_follows_the_risk_classifier_not_the_notification_allowlist(monkeypatch):
-    from app.chat import approval_level
+def test_the_owner_check_is_skipped_only_for_allowlisted_or_declared_read_only_first_party_tools(monkeypatch):
+    from mcp.server.mcpserver import MCPServer
 
-    frames = [
-        _approval("appr-gmail", "mcp__gmail__send_message", {"to": "someone@example.com"}),
-        _public_approval(),
-        _approval("appr-pwd", "Bash", {"command": "pwd"}),
-        _approval("appr-unknown", "mcp__agnes__a_tool_added_later", {"x": 1}),
-        _mail_approval(),
-        _approval("appr-relayed", "mcp__agnes__gmail.list_labels", {}),
-        _approval("appr-app-delete", "mcp__agnes__data_app_delete", {"app": "x"}),
-        _approval("appr-rm", "Bash", {"command": "rm report.csv"}),
-        _approval("appr-paid", "mcp__agnes__wallet_paid_fetch", {"url": "https://example.com"}),
-        _approval("appr-write", "Write", {"file_path": "a.txt", "content": "x"}),
-        _safe_approval(),
+    from app.chat import approval_level
+    from src.mcp_tooling import TOOL_ANNOTATIONS, progressive_tool
+
+    monkeypatch.setattr("src.mcp_tooling.TOOL_ANNOTATIONS", dict(TOOL_ANNOTATIONS))
+
+    async def owner_check_probe_reader() -> dict:
+        """Read something."""
+        return {}
+
+    progressive_tool(MCPServer("owner-check"), {})(read_only=True)(owner_check_probe_reader)
+
+    cases = [
+        (_approval("appr-gmail", "mcp__gmail__send_message", {"to": "someone@example.com"}), True, False),
+        (_public_approval(), True, False),
+        (_approval("appr-pwd", "Bash", {"command": "pwd"}), True, False),
+        (_approval("appr-rm", "Bash", {"command": "rm report.csv"}), True, False),
+        (_approval("appr-write", "Write", {"file_path": "a.txt", "content": "x"}), True, False),
+        (_mail_approval(), True, False),
+        (_approval("appr-relayed", "mcp__agnes__gmail.list_labels", {}), True, False),
+        (_approval("appr-app-delete", "mcp__agnes__data_app_delete", {"app": "x"}), True, False),
+        (
+            _approval("appr-webhook", "mcp__agnes__artifact_webhook_test", {"artifact_id": "a", "webhook_id": "w"}),
+            True,
+            False,
+        ),
+        (_approval("appr-paid", "mcp__agnes__wallet_paid_fetch", {"url": "https://example.com"}), True, False),
+        (_approval("appr-unknown", "mcp__agnes__a_tool_added_later", {"x": 1}), True, False),
+        (_approval("appr-reader", "mcp__agnes__owner_check_probe_reader", {}), False, False),
+        (_approval("appr-unfollow", "mcp__agnes__artifact_follow_remove", {"artifact_id": "a"}), False, True),
+        (_safe_approval(), False, True),
     ]
+    frames = [frame for frame, _owner, _decidable in cases]
     notifier = ChatPushNotifier()
     live = SimpleNamespace(chat_id="s-owner")
 
@@ -2211,20 +2230,8 @@ def test_the_owner_check_follows_the_risk_classifier_not_the_notification_allowl
             await notifier.classify_card(live, frame)
 
     asyncio.run(run())
-    assert [frame["owner_check"] for frame in frames] == [
-        True,
-        True,
-        True,
-        False,
-        True,
-        True,
-        True,
-        True,
-        True,
-        True,
-        False,
-    ]
-    assert [frame["decidable"] for frame in frames] == [False] * 10 + [True]
+    assert {f["request_id"]: f["owner_check"] for f in frames} == {f["request_id"]: o for f, o, _ in cases}
+    assert {f["request_id"]: f["decidable"] for f in frames} == {f["request_id"]: d for f, _, d in cases}
 
     def broken(*_args, **_kwargs):
         raise RuntimeError("classifier down")
