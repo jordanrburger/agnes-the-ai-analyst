@@ -398,6 +398,7 @@ def test_ontology_builder_cannot_sample_a_managed_document(tmp_path, monkeypatch
         result.raise_for_status()
         assert result.json()["node_types"]["team"] == {"description": "Edited meanwhile"}
         assert result.json()["skipped_relationships"] == {}
+        assert result.json()["example_links"] == {}
         assert "protected text" not in result.text
     assert client.put(endpoint, json=stale_edit, headers=headers).status_code == 409
     latest = client.get(endpoint, headers=headers).json()

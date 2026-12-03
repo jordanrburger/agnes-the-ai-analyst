@@ -736,7 +736,7 @@ function ReviewQueue({
   const found = { suggested: shownSuggestions, review: shownWaiting, done: shownDone }[current]
   const left = current === 'done' ? 0 : Math.max(found.length - limit, 0)
   const searching = search.term.trim() !== ''
-  const nothingFound = searching && found.length === 0 && shownDone.length === 0
+  const nothingFound = searching && found.length === 0
 
   const doneList = (initialCount: number) => (
     <CollapsibleList
@@ -772,7 +772,7 @@ function ReviewQueue({
       {nothingFound ? (
         <StateView
           state="nothing_found"
-          message="No type matches. Clear the search to see every type."
+          message="No type matches in this list. Clear the search to see every type."
           action={
             <StepButton kind="secondary" label="Clear search" onClick={() => search.setTerm('')} />
           }
