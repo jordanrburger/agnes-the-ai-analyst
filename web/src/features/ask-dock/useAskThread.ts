@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { ServerFrame } from '../../api/chatFrames'
 import type { ApiClient } from '../../api/client'
 import { humanError } from '../../api/errorMessages'
+import { currentBrand } from '../../brand'
 import { browserSocket, chatApi, type ChatApi } from '../chat/api'
 import type { ApprovalCard, ApprovalChoice, CreatedSession, HistoryMessage } from '../chat/model'
 import {
@@ -134,7 +135,7 @@ const SERVER_WORDED = /^(companion|agent)_access$/
 function failureOf(message: string, kind: string): Pick<AskAnswer, 'error' | 'retryable'> {
   const worded = SERVER_WORDED.test(kind) && message
   return {
-    error: worded ? message : chatErrorCopy('Agnes', message, kind),
+    error: worded ? message : chatErrorCopy(currentBrand().full, message, kind),
     retryable: !worded && chatErrorRetryable(kind),
   }
 }
@@ -242,8 +243,8 @@ export function useAskThread(
             ...finished(blocks.question, '', id, last.turn_id ?? null, blocks.quote),
             status: 'failed',
             error: finishedTurn
-              ? 'Agnes didn’t answer this. Try again.'
-              : 'Agnes is still working on this. Reload the page in a minute to see the answer.',
+              ? `${currentBrand().full} didn’t answer this. Try again.`
+              : `${currentBrand().full} is still working on this. Reload the page in a minute to see the answer.`,
             retryable: finishedTurn,
           })
           return
@@ -321,7 +322,7 @@ export function useAskThread(
       quote: shown?.quote ?? (typeof exact === 'string' && exact ? exact : null),
       text: '',
       status: 'starting',
-      note: 'Getting Agnes ready',
+      note: `Getting ${currentBrand().full} ready`,
       chatId: session.current?.id ?? null,
       turnId: null,
       error: null,
@@ -448,9 +449,10 @@ export function useAskThread(
         onFullRefresh: () => undefined,
         onStatus: (status) => {
           if (status.phase === 'failed')
-            now()?.fail(status.message ?? 'The connection to Agnes dropped.')
+            now()?.fail(status.message ?? `The connection to ${currentBrand().full} dropped.`)
         },
-        onUndelivered: () => now()?.fail('Agnes didn’t get your question. Try again.'),
+        onUndelivered: () =>
+          now()?.fail(`${currentBrand().full} didn’t get your question. Try again.`),
         onAdmitting: () => now()?.patch({ status: 'working', note: 'Thinking' }),
         onSendFailure: (copy) => now()?.fail(copy),
         onStopCopy: () => undefined,
@@ -470,7 +472,7 @@ export function useAskThread(
       if (round.current !== mine) return
     }
     const sent = await live.send(msgId, question, [], context ?? {})
-    if (!sent) fail('Agnes didn’t get your question. Try again.')
+    if (!sent) fail(`${currentBrand().full} didn’t get your question. Try again.`)
   }
   const stop = () => {
     stopped.current = round.current

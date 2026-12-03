@@ -2,6 +2,7 @@ import { Button } from '@keboola/design'
 import { Fragment, useState, type ReactNode } from 'react'
 import { AppLink, StateView } from '../../patterns'
 import { pluralize } from '../../patterns/pluralize'
+import { useBrand } from '../../brand'
 import { AnswerMarkdown } from '../chat/AnswerMarkdown'
 import { ApprovalDecisionView } from '../chat/ApprovalDecisionView'
 import type { BlockComponents } from '../chat/SealedBlock'
@@ -99,12 +100,13 @@ export function AskAnswerBody({
   answer: AskAnswer
   components?: BlockComponents
 }) {
+  const brand = useBrand()
   if (answer.status === 'failed')
     return (
       <StateView
         state="failed"
         size="inline"
-        message={answer.error ?? 'Agnes couldn’t answer that.'}
+        message={answer.error ?? `${brand.full} couldn’t answer that.`}
         action={
           answer === thread.answer && answer.retryable !== false && thread.canRetry ? (
             <Button variant="secondary" size="small" onClick={thread.retry}>

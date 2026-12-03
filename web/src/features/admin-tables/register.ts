@@ -1,4 +1,5 @@
 import type { components } from '../../api/schema'
+import { currentBrand } from '../../brand'
 import type { AdminTablesClient } from './api'
 import { SCHEDULE_REQUIRED } from './editForm'
 import { filtersProblem } from './whereFilters'
@@ -146,8 +147,9 @@ export const SOURCES: Record<RegisterSource, SourceSpec> = {
 }
 
 export const REFRESH_HINTS: Record<RefreshMode, string> = {
-  on_change:
-    'Agnes checks Keboola Storage on every sync cycle and downloads only when the table changed.',
+  get on_change() {
+    return `${currentBrand().full} checks Keboola Storage on every sync cycle and downloads only when the table changed.`
+  },
   scheduled: 'Downloaded whenever the schedule below says it is due, whether or not it changed.',
   manual: 'Never on the sweep. Use Sync now, the API, or a Keboola flow trigger.',
 }

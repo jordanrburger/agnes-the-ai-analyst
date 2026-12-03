@@ -5,13 +5,15 @@ import type { ApiClient } from '../../api/client'
 import { placeErrors } from '../../api/errorMessages'
 import { unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
+import { useBrand } from '../../brand'
 import { DialogShell } from '../../patterns/DialogShell'
 
 type CreateAppBody = components['schemas']['CreateDataAppRequest']
 
 export type NewAppKind = 'hosted' | 'linked'
 
-export const NEW_APP_HINT = 'Agnes hosts it for you. Build it with Agnes, or push your own code.'
+export const newAppHint = (brandName: string) =>
+  `${brandName} hosts it for you. Build it with ${brandName}, or push your own code.`
 export const LINK_APP_HINT =
   'Lists an app that already runs elsewhere, such as a BI report, so people find it here.'
 
@@ -48,6 +50,7 @@ export function NewAppDialog({
   onClose: () => void
   onCreated: (slug: string) => void
 }) {
+  const brand = useBrand()
   const [name, setName] = useState('')
   const [slug, setSlug] = useState('')
   const [slugEdited, setSlugEdited] = useState(false)
@@ -106,8 +109,8 @@ export function NewAppDialog({
       title={linked ? 'Link an external app' : 'New app'}
       body={
         linked
-          ? 'For something that already runs elsewhere, such as a BI report or an internal tool. Agnes lists it and controls who can find it; it hosts nothing for it.'
-          : 'Agnes hosts this app, from a small tool to a full application. It starts empty with its own git repository: build it with Agnes, or push your own code, then deploy.'
+          ? `For something that already runs elsewhere, such as a BI report or an internal tool. ${brand.full} lists it and controls who can find it; it hosts nothing for it.`
+          : `${brand.full} hosts this app, from a small tool to a full application. It starts empty with its own git repository: build it with ${brand.full}, or push your own code, then deploy.`
       }
       initialFocusId="new-app-name"
       error={server.rest}

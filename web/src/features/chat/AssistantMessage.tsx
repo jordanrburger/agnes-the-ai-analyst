@@ -88,6 +88,7 @@ import { bubbleTarget, useBubbleActions } from './bubbleActions'
 import { ReactableBubble } from './ReactableBubble'
 import { ViewHostProvider, type ViewHost } from './genui/viewContextProvider'
 import { answerPieces, viewShowsFigures } from './genui/fence'
+import { useBrand } from '../../brand'
 
 const COLLAPSE_AFTER_PX = 2500
 const OLDER_COLLAPSE_AFTER_PX = 1200
@@ -192,6 +193,7 @@ export const AssistantMessage = ({
   viewAsk?: ViewAsk
   exchangeAt?: (toolUseId: string) => ReactNode
 }) => {
+  const brand = useBrand()
   const next = useLookNext()
   const body = useRef<HTMLDivElement>(null)
   const [bodyEmpty, setBodyEmpty] = useState(false)
@@ -202,7 +204,7 @@ export const AssistantMessage = ({
   const arrivedLive = live || message.arrivedLive === true
   const viewSend = viewAsk?.send
   const viewFocus = viewAsk?.focus
-  const viewBlocked = live ? 'Wait for Agnes to finish this answer' : viewAsk?.blockedReason
+  const viewBlocked = live ? `Wait for ${brand.full} to finish this answer` : viewAsk?.blockedReason
   const viewHost = useMemo<ViewHost>(
     () => ({
       chatId: chatId ?? null,

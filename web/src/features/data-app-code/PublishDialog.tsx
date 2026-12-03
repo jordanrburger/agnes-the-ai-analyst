@@ -5,11 +5,12 @@ import { humanError } from '../../api/errorMessages'
 import type { PublishResult } from './api'
 import { describeCommitError } from './uploads'
 import type { CodeSession } from './useCodeSession'
+import { useBrand } from '../../brand'
 
-function blockedReason(session: CodeSession, changed: number): string | null {
+function blockedReason(session: CodeSession, changed: number, brand: string): string | null {
   if (session.behind) return 'Update the draft from live first'
   if (session.dirty) return 'Save or discard your unsaved edits first'
-  if (session.locked) return 'Wait until Agnes finishes'
+  if (session.locked) return `Wait until ${brand} finishes`
   if (changed === 0) return 'Nothing to publish: the draft is the same as live'
   return null
 }
@@ -21,11 +22,14 @@ export function PublishControl({
   session: CodeSession
   onPublished: (result: PublishResult) => void
 }) {
+  const brand = useBrand()
   const [open, setOpen] = useState(false)
   const changes = session.changes.data
   if (!session.isDraft || !session.canEdit) return null
   const changed = changes?.files.length ?? 0
-  const reason = changes ? blockedReason(session, changed) : 'Checking what changed in the draft'
+  const reason = changes
+    ? blockedReason(session, changed, brand.full)
+    : 'Checking what changed in the draft'
   const undeployed = changes?.undeployed_main ?? []
   return (
     <>

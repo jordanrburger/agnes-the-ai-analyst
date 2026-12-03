@@ -5,12 +5,14 @@ import { ApiError } from '../../api/errors'
 import { PageSkeleton, StateView } from '../../patterns'
 import { agnesFeaturesApi } from '../../features/agnes-features/api'
 import { Landing } from '../../features/agnes-features/Landing'
+import { useBrand } from '../../brand'
 
 export const Route = createFileRoute('/features/')({
   component: FeaturesOverviewRoute,
 })
 
 function FeaturesOverviewRoute() {
+  const brand = useBrand()
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => agnesFeaturesApi(api), [api])
   const overview = useQuery({
@@ -19,16 +21,21 @@ function FeaturesOverviewRoute() {
   })
 
   useEffect(() => {
-    document.title = `Agnes features — ${bootstrap.instance.brand}`
-  }, [bootstrap.instance.brand])
+    document.title = `${brand.full} features — ${bootstrap.instance.brand}`
+  }, [brand.full, bootstrap.instance.brand])
 
-  if (overview.isPending) return <PageSkeleton kind="detail" label="Loading Agnes features…" />
+  if (overview.isPending)
+    return <PageSkeleton kind="detail" label={`Loading ${brand.full} features…`} />
   if (overview.isError) {
     const missing = overview.error instanceof ApiError && overview.error.status === 404
     return (
       <StateView
         state={missing ? 'not_found' : 'failed'}
-        message={missing ? 'Agnes features are not available.' : 'Failed to load Agnes features.'}
+        message={
+          missing
+            ? `${brand.full} features are not available.`
+            : `Failed to load ${brand.full} features.`
+        }
       />
     )
   }

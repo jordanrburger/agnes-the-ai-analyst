@@ -11,6 +11,7 @@ import { toast } from '../../patterns/toast'
 import { PEOPLE_KEY } from '../people/api'
 import { ADMIN_DIRECTORY_KEY, identityFailure } from './api'
 import { DirectoryPersonPicker } from './DirectoryPersonPicker'
+import { useBrand } from '../../brand'
 import {
   addAlias,
   linkAccount,
@@ -118,6 +119,7 @@ export function PersonDialog({
   userId?: string | null
   onClose: () => void
 }) {
+  const brand = useBrand()
   const refresh = useRefresh()
   const aliasId = useId()
   const accountId = useId()
@@ -252,7 +254,7 @@ export function PersonDialog({
         )}
       </FormGroup>
       <FormGroup state={accountError ? 'error' : 'default'}>
-        <Label htmlFor={linkedUser ? undefined : accountId}>Agnes account</Label>
+        <Label htmlFor={linkedUser ? undefined : accountId}>{`${brand.full} account`}</Label>
         {linkedUser ? (
           <div className="tw:flex tw:items-center tw:justify-between tw:gap-2">
             <span className="tw:min-w-0 tw:break-all tw:text-sm">{`Linked to account ${linkedUser}`}</span>
@@ -273,7 +275,7 @@ export function PersonDialog({
               <AdminPersonPicker
                 api={api}
                 id={accountId}
-                label="Agnes account"
+                label={`${brand.full} account`}
                 placeholder="Search accounts by name or email"
                 value={account}
                 onChange={setAccount}

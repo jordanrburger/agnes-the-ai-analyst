@@ -2,6 +2,7 @@ import type { components } from '../../api/schema'
 import { formatAbsolute } from '../../patterns/timeFormat'
 import type { DataSource, SpScope } from './types'
 import { pluralize } from '../../patterns/pluralize'
+import { currentBrand } from '../../brand'
 
 export type ConnectionAccessStatus = components['schemas']['ConnectionAccessStatus']
 export type ConsentCheckReport = components['schemas']['ConsentCheckReport']
@@ -253,6 +254,7 @@ export function documentPermissionRows(body: ConnectionAccessStatus): DocPermiss
       value: 'No Permission Walk yet — use Read permissions now.',
     })
   const e = body.entries as typeof body.entries & Record<string, unknown>
+  const brand = currentBrand().full
   rows.push({
     key: 'ignored',
     label: 'Ignored permission entries',
@@ -261,7 +263,7 @@ export function documentPermissionRows(body: ConnectionAccessStatus): DocPermiss
   rows.push({
     key: 'org-links',
     label: 'Redeemed organization links',
-    value: `${e.redeemed_link_items} item(s) in SharePoint, ${e.redeemed_link_files} document(s) in Agnes, ${e.redeemed_link_redeemers} redeemer(s) — they grant nothing in Agnes`,
+    value: `${e.redeemed_link_items} item(s) in SharePoint, ${e.redeemed_link_files} document(s) in ${brand}, ${e.redeemed_link_redeemers} redeemer(s) — they grant nothing in ${brand}`,
   })
   rows.push({ key: 'site-groups', label: 'Site groups', value: countsText(body.site_groups) })
   const levels = body.sites.filter((s) => (s.levels_without_open_items ?? []).length > 0)
@@ -269,7 +271,7 @@ export function documentPermissionRows(body: ConnectionAccessStatus): DocPermiss
     key: 'levels',
     label: 'Custom levels without “Open Items”',
     value: levels.length
-      ? `${levels.map((s) => `${s.web_url}: ${(s.levels_without_open_items ?? []).join(', ')}`).join('; ')} — not hidden: SharePoint may report such a level as read, and Agnes may then let its holders read the content. Discuss how the level is used with the tenant's IT before switching to the Document model.`
+      ? `${levels.map((s) => `${s.web_url}: ${(s.levels_without_open_items ?? []).join(', ')}`).join('; ')} — not hidden: SharePoint may report such a level as read, and ${brand} may then let its holders read the content. Discuss how the level is used with the tenant's IT before switching to the Document model.`
       : 'none',
     tone: levels.length ? 'warn' : undefined,
   })

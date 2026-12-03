@@ -14,6 +14,7 @@ import { humanError } from '../../api/errorMessages'
 import type { CodeFileChange } from './api'
 import { CompareSelect } from './CompareSelect'
 import type { CodeSession } from './useCodeSession'
+import { useBrand } from '../../brand'
 
 const STATUS_WORD: Record<CodeFileChange['status'], string> = {
   A: 'Added',
@@ -39,6 +40,7 @@ export function ChangesView({
   isDraft: boolean
   onOpenFile: (path: string) => void
 }) {
+  const brand = useBrand()
   const [reverting, setReverting] = useState<string | null>(null)
   const changes = session.reviewRange ? session.rangeChanges : session.viewChanges
   if (changes.isPending)
@@ -62,7 +64,7 @@ export function ChangesView({
     compare.ref === mineSlug
   const defaultCompare = compare.ref === ''
   const since = session.reviewRange
-    ? "in Agnes's last turn"
+    ? `in ${brand.full}'s last turn`
     : viewing.kind === 'mine' && defaultCompare
       ? isDraft
         ? 'since the draft started'
@@ -137,7 +139,7 @@ export function ChangesView({
             id: commit.sha,
             tone: 'unpublished',
             title: commit.message,
-            context: commit.agent ? 'Agnes' : commit.author_name,
+            context: commit.agent ? brand.full : commit.author_name,
             detail: <Timestamp value={commit.at} />,
           }))}
         />

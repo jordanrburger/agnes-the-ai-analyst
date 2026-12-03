@@ -11,6 +11,7 @@ import { proposalPath } from '../improvement/paths'
 import type { KnowledgeMemoryRow } from './memoryGroups'
 import type { ApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
+import { currentBrand } from '../../brand'
 import { decisionPath } from '../decisions/types'
 import { decideRequestPath } from '../decisions/requests'
 import { useKnowledgeData } from './needsYou'
@@ -60,7 +61,9 @@ export const REVIEW_GROUPS: { id: ReviewGroup; label: string; hint: string }[] =
 
 export const HELD_GROUP = {
   label: HELD_FOR_PEOPLE,
-  hint: 'Agnes decides new knowledge on its own and left these to a person',
+  get hint() {
+    return `${currentBrand().full} decides new knowledge on its own and left these to a person`
+  },
 }
 
 export function useReviewItems() {

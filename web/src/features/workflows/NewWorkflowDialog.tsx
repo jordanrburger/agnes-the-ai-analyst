@@ -19,6 +19,7 @@ import { LIST_KEY, TEMPLATE_KEY, TEMPLATES_KEY } from './keys'
 import { workflowPage } from './paths'
 import { missingText, newDraft, templateFacts, type NewDraft } from './templateGallery'
 import type { WorkflowTemplate } from './types'
+import { currentBrand } from '../../brand'
 
 function TemplateDetail({
   client,
@@ -81,7 +82,9 @@ const COPY = {
     title: 'New service workflow',
     label: 'What should it do, and when?',
     placeholder: 'Every night at 2:00, run the sync job of the Sales app',
-    help: 'Start opens an empty service workflow in the diagram, and the designer adds the app job from this. It runs as Agnes, and nothing runs until an admin activates it.',
+    get help() {
+      return `Start opens an empty service workflow in the diagram, and the designer adds the app job from this. It runs as ${currentBrand().full}, and nothing runs until an admin activates it.`
+    },
     missing: 'Describe what it should do.',
   },
 }

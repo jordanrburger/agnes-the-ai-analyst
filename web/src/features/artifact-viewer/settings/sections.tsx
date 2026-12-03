@@ -24,6 +24,7 @@ import {
 } from './model'
 import { humanError } from '../../../api/errorMessages'
 import { pluralize } from '../../../patterns/pluralize'
+import { useBrand } from '../../../brand'
 
 interface SaveProps {
   api: ApiClient
@@ -314,8 +315,8 @@ export function LifecycleSection({
   )
 }
 
-const OPENS_IN: { value: string; label: string }[] = [
-  { value: 'viewer', label: 'Inside Agnes' },
+const opensIn = (brand: string): { value: string; label: string }[] => [
+  { value: 'viewer', label: `Inside ${brand}` },
   { value: 'full_page', label: 'Full page' },
 ]
 
@@ -353,6 +354,7 @@ function ReaderMenuPreview() {
 }
 
 export function ReadersSection({ api, id, a, ctx }: SaveProps & { ctx: SettingsContext }) {
+  const brand = useBrand()
   const save = useArtifactSave(api, id, 'Reader view saved.')
   const [saving, setSaving] = useState(false)
   const apply = async (body: Record<string, unknown>, onSaved?: () => void) => {
@@ -386,10 +388,10 @@ export function ReadersSection({ api, id, a, ctx }: SaveProps & { ctx: SettingsC
       <SettingGroup>
         <SelectRow
           label="Opens in"
-          description="Full page shows it without the Agnes sidebar, for apps and mockups that need the whole window. People can still comment, share and go back to Artifacts. Applies the next time someone opens it."
+          description={`Full page shows it without the ${brand.full} sidebar, for apps and mockups that need the whole window. People can still comment, share and go back to Artifacts. Applies the next time someone opens it.`}
           layout="stacked"
           value={a.open_as === 'full_page' ? 'full_page' : 'viewer'}
-          items={OPENS_IN}
+          items={opensIn(brand.full)}
           save={(next) => apply({ open_as: next }, () => openedAs(id, next))}
         />
         <SelectRow
@@ -485,12 +487,12 @@ export function ChatSection({
   if (!ctx.chat_switch) return null
   return (
     <SidePanelSection
-      title="Ask Agnes"
-      description="A companion chat beside the document. Turning it on adds “Ask Agnes” to the reader menu and to this page."
+      title={`Ask ${brand}`}
+      description={`A companion chat beside the document. Turning it on adds “Ask ${brand}” to the reader menu and to this page.`}
     >
       <SettingGroup>
         <SwitchRow
-          label="Ask Agnes on this document"
+          label={`Ask ${brand} on this document`}
           description="Readers can ask questions about the document, side by side with it."
           checked={a.chat_enabled === true}
           save={(chat_enabled) => save({ chat_enabled })}

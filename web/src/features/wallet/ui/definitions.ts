@@ -18,12 +18,12 @@ export interface MetricDefinition {
   anchor: string
 }
 
-export const BASIS_TEXT: Record<MetricBasis, string> = {
+export const basisText = (brand: string): Record<MetricBasis, string> => ({
   reservation: 'Dated by when the purchase was reserved, UTC.',
   chain: 'Dated by the block that moved the money, UTC.',
   live: 'Read from the chain at the time shown.',
-  ledger: "Computed now from Agnes's ledger.",
-}
+  ledger: `Computed now from ${brand}'s ledger.`,
+})
 
 export const METRIC_DEFINITIONS: Record<MetricId, MetricDefinition> = {
   balance: {

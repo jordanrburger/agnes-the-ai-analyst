@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
+import { useBrand } from '../../brand'
 import { autopilotOn, HELD_FOR_PEOPLE } from '../improvement/autopilot'
 import { CheckMark } from '../improvement/CheckMark'
 import { proposalPath } from '../improvement/paths'
@@ -184,13 +185,14 @@ export const freshProposals = (
       !(p.conflict_item_ids ?? []).some((id) => itemIds.has(id)),
   )
 
-const HELD_LEAD =
-  'Agnes decides new knowledge on its own. These wait for a person: they name an agreed metric or term, or widen an item that is already in use.'
-const LEAD = 'Agnes learned these from conversations. Nothing changes until you approve.'
-const CHECKED_LEAD =
-  'Agnes learned these from conversations and checks each one. Approve the verified ones here. Open the others in Review to edit and re-check them, or reject them.'
-const CHECKED_LEAD_NO_REVIEW =
-  'Agnes learned these from conversations and checks each one. Approve the verified ones here. Reject the others, or wait for their checks to finish.'
+const heldLead = (brand: string) =>
+  `${brand} decides new knowledge on its own. These wait for a person: they name an agreed metric or term, or widen an item that is already in use.`
+const lead = (brand: string) =>
+  `${brand} learned these from conversations. Nothing changes until you approve.`
+const checkedLead = (brand: string) =>
+  `${brand} learned these from conversations and checks each one. Approve the verified ones here. Open the others in Review to edit and re-check them, or reject them.`
+const checkedLeadNoReview = (brand: string) =>
+  `${brand} learned these from conversations and checks each one. Approve the verified ones here. Reject the others, or wait for their checks to finish.`
 
 function ReviewActs({ review, proposal }: { review: CuratorReview; proposal: ProposalSummary }) {
   const approve = !review.checks || approvableHere(proposal)
@@ -231,6 +233,7 @@ export function NewToReview({
   review: CuratorReview
   itemIds: ReadonlySet<string>
 }) {
+  const brand = useBrand()
   const fresh = freshProposals(review.pending, itemIds)
   const held = autopilotOn()
   if (fresh.length === 0) return null
@@ -241,12 +244,12 @@ export function NewToReview({
       </h2>
       <p className="knowledge-review__lead">
         {held
-          ? HELD_LEAD
+          ? heldLead(brand.full)
           : !review.checks
-            ? LEAD
+            ? lead(brand.full)
             : review.canOpenReview
-              ? CHECKED_LEAD
-              : CHECKED_LEAD_NO_REVIEW}
+              ? checkedLead(brand.full)
+              : checkedLeadNoReview(brand.full)}
       </p>
       <ul className="topic-rows">
         {fresh.map((p) => (

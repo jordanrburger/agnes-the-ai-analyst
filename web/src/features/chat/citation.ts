@@ -1,5 +1,6 @@
 import type { components } from '../../api/schema'
 import { isCitationKind, safeHref, type CitationKind } from './sources'
+import { currentBrand } from '../../brand'
 
 export type Citation = components['schemas']['Citation']
 export type CitationTerm = components['schemas']['CitationTerm']
@@ -40,8 +41,8 @@ export const withReturn = (href: string | null | undefined, chatId: string | nul
   return `${safe}${safe.includes('?') ? '&' : '?'}from_chat=${encodeURIComponent(chatId)}`
 }
 
-export const USED_BUT_UNLISTED =
-  "Agnes read this, but it isn't in your catalog, so there's no description to show."
+export const usedButUnlistedText = (): string =>
+  `${currentBrand().full} read this, but it isn't in your catalog, so there's no description to show.`
 
 export const missingTitle = (kind: string): string => {
   if (kind === 'metric') return "This metric isn't defined here"
@@ -60,9 +61,9 @@ export const refsLabel = (citation: Citation): string => {
 }
 
 export const verdictCopy = (verified: boolean | null): string | null => {
-  if (verified === true) return 'Agnes looked at this to answer.'
+  if (verified === true) return `${currentBrand().full} looked at this to answer.`
   if (verified === false) {
-    return 'The answer mentions this, but Agnes did not look at it.'
+    return `The answer mentions this, but ${currentBrand().full} did not look at it.`
   }
   return null
 }

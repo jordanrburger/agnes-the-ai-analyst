@@ -8,6 +8,7 @@ import { knowledgeStatus } from './KnowledgeStatus'
 import { useRouter } from '@tanstack/react-router'
 import type { Bootstrap } from '../../bootstrap'
 import { learnedChecksOn } from './learnedChecks'
+import { useBrand } from '../../brand'
 
 type Concept = 'topic' | 'trust' | 'status' | 'review' | 'applies'
 
@@ -104,17 +105,24 @@ function TopicScene() {
   )
 }
 
-const LADDER = [
-  { kind: 'flag', tone: 'collection', label: 'Decisions', note: 'What people agreed' },
-  { kind: 'metric', tone: undefined, label: 'Semantic layer', note: 'What a number or word means' },
-  { kind: 'memory', tone: undefined, label: 'Company memory', note: 'What Agnes picked up' },
-  { kind: 'doc', tone: undefined, label: 'Documents', note: 'What files say' },
-] as const
+const ladder = (brand: string) =>
+  [
+    { kind: 'flag', tone: 'collection', label: 'Decisions', note: 'What people agreed' },
+    {
+      kind: 'metric',
+      tone: undefined,
+      label: 'Semantic layer',
+      note: 'What a number or word means',
+    },
+    { kind: 'memory', tone: undefined, label: 'Company memory', note: `What ${brand} picked up` },
+    { kind: 'doc', tone: undefined, label: 'Documents', note: 'What files say' },
+  ] as const
 
 function TrustScene() {
+  const brand = useBrand()
   return (
     <ol className="brain-scene brain-scene--ladder">
-      {LADDER.map((step, i) => (
+      {ladder(brand.full).map((step, i) => (
         <li
           key={step.label}
           className="brain-scene__in"
@@ -227,13 +235,12 @@ interface Step {
   link?: { href: string; label: string }
 }
 
-const STEPS: readonly Step[] = [
+const allSteps = (brand: string): readonly Step[] => [
   {
     value: 'topic',
     title: 'One topic, one business idea',
     description: 'Semantic layer, decisions, company memory, data.',
-    explain:
-      'A topic gathers one idea in one place: what it means, what people agreed, what Agnes learned and the data behind it.',
+    explain: `A topic gathers one idea in one place: what it means, what people agreed, what ${brand} learned and the data behind it.`,
     glyph: 'library',
     tag: 'Topic',
     scene: <TopicScene />,
@@ -243,8 +250,7 @@ const STEPS: readonly Step[] = [
     value: 'trust',
     title: 'What agents follow first',
     description: 'Decisions first, documents last.',
-    explain:
-      'When sources disagree, agents follow decisions first, then definitions, then what Agnes learned, then documents.',
+    explain: `When sources disagree, agents follow decisions first, then definitions, then what ${brand} learned, then documents.`,
     glyph: 'flag',
     tag: 'Order of trust',
     scene: <TrustScene />,
@@ -284,9 +290,9 @@ const STEPS: readonly Step[] = [
   },
 ]
 
-const stepsFor = (checks: boolean): readonly Step[] =>
+const stepsFor = (checks: boolean, brand: string): readonly Step[] =>
   checks
-    ? STEPS.map((s) =>
+    ? allSteps(brand).map((s) =>
         s.value === 'applies'
           ? {
               ...s,
@@ -299,15 +305,16 @@ const stepsFor = (checks: boolean): readonly Step[] =>
             ? { ...s, scene: <StatusScene checks /> }
             : s,
       )
-    : STEPS
+    : allSteps(brand)
 
 export function KnowledgeHelp({ labelled = false }: { labelled?: boolean }) {
+  const brand = useBrand()
   const [open, setOpen] = useState(false)
   const [picked, setPicked] = useState<Concept>('topic')
   const narrow = useNarrow()
   const router = useRouter({ warn: false }) as ReturnType<typeof useRouter> | undefined
   const bootstrap = (router?.options.context as { bootstrap?: Bootstrap } | undefined)?.bootstrap
-  const steps = stepsFor(learnedChecksOn(bootstrap))
+  const steps = stepsFor(learnedChecksOn(bootstrap), brand.full)
   const step = steps.find((s) => s.value === picked) ?? steps[0]!
   const stage = (
     <section aria-label={step.title} className="brain-stage" data-concept={step.value}>
