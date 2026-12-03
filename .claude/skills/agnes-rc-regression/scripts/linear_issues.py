@@ -606,17 +606,18 @@ def open_matches(team: str, fp: str) -> list[str]:
 TARGET_QUERY = "query($id: String!) { issue(id: $id) { archivedAt team { key } state { type } } }"
 
 
-def is_open(team: str, issue: str) -> bool:
+def target_state(issue: str) -> tuple[str, bool]:
     answer = json.loads(linear("api", TARGET_QUERY, "--variables-json", json.dumps({"id": issue})))
     node = (answer.get("data") or {}).get("issue")
     if answer.get("errors") or not node:
         raise RuntimeError(f"linear api gave no issue {issue}")
-    return node["team"]["key"] == team and not node["archivedAt"] and node["state"]["type"] not in reporter.CLOSED_STATE_TYPES
+    is_open = not node["archivedAt"] and node["state"]["type"] not in reporter.CLOSED_STATE_TYPES
+    return node["team"]["key"], is_open
 
 
 def refuse_stale_matches(team: str, rows: list[dict]) -> None:
     targets = {row["target"]: row["finding"] for row in rows if row["action"] == "comment"}
-    closed = [f"{finding} is mapped to {issue}" for issue, finding in targets.items() if not is_open(team, issue)]
+    closed = [f"{finding} is mapped to {issue}" for issue, finding in targets.items() if target_state(issue) != (team, True)]
     if closed:
         raise SystemExit(
             f"{closed}: the issue is closed or not in team {team}. Wrong team: correct the issue. Closed: map it as "
@@ -627,10 +628,10 @@ def refuse_stale_matches(team: str, rows: list[dict]) -> None:
         f"{member} continues {issue}"
         for row in rows
         for member, issue in row["closed_matches"].items()
-        if is_open(team, issue)
+        if target_state(issue) != (team, False)
     ]
     if reopened:
-        raise SystemExit(f"{reopened}: the issue is open again; refresh its match_state, then re-run --apply")
+        raise SystemExit(f"{reopened}: the issue is open again or not in team {team}; refresh its mapping, then re-run --apply")
 
 
 def refuse_duplicates(team: str, rows: list[dict]) -> None:
