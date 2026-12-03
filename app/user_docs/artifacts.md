@@ -1922,6 +1922,11 @@ reads inputs from MCP tools works in a report that uses each reader's own
 access: {{ brand }} fetches those rows with the reader's own sign-in, and a reader
 who is not signed in to the source sees a link to connect instead of numbers.
 Such a query cannot be used with shared data.
+On a report that opens all its numbers in one request (your admin's faster
+live-data opening), such a query is fetched in that request too and nothing is
+kept for the reader on the server: an input that fails shows that query's
+problem instead of the reader's earlier numbers, and these numbers show no
+verification chip there yet.
 When a column the query reads is missing in every row the source returned to a
 reader, that reader still sees the number, but it is *Not verified* and the
 report names the column, for example `sales.amount`. Another reader with a full

@@ -950,8 +950,9 @@ entries get that run-time check, as before. Any server configuration save in any
 turning the switch off and on included, empties the kept query sets.
 
 **Direct open of a per-reader report.** With `artifact_live_direct` on, the
-manifest of a `viewer` report whose queries read no MCP fetches and no
-certified inputs carries `direct: true`, and the helper opens it with one
+manifest of a `viewer` report whose queries read no MCP fetches carries
+`direct: true` (a report whose certified inputs sit next to passthrough
+BigQuery tables is left out too), and the helper opens it with one
 request, `POST /p/{share}/data/query` with `{queries: [names], generation}`,
 instead of a snapshot read per query, a progressive refresh and its polling.
 The route takes the data token (`_DATA`, never the anonymous public-snapshot
@@ -986,8 +987,37 @@ ends; an answer nobody takes for the query timeout stops it the same way. The an
 (`X-Accel-Buffering: no`): one line per query in the order they finish,
 `{name, generation, columns, rows, row_count, truncated, refreshed_at, ms}` or
 `{name, generation, error: {code, status, message}}`, then
-`{done: true, generation}`. A query over MCP fetches or with certified inputs
-answers `direct_unsupported` and the helper reads it through a refresh. With the
+`{done: true, generation}`. A query over MCP fetches, or one with certified
+inputs asked with reader filters or parameters, answers `direct_unsupported` and
+the helper reads it through a refresh.
+
+A certified query entry with MCP inputs runs in the same request. Inside the
+query slot it already holds, the core makes the checks a refresh makes before
+it fetches (the certification and its lapses, the inputs switch, a person's
+own sign-in, each input's admission and the tables and remote rule with the
+input names left out), fetches the inputs as the reader bound to the entry's
+parameters, and passes them to the query as relations. An identical input call
+of two queries of one request goes out once (the refresh's run-level sharing,
+keyed by source, credential, tool, arguments and reader); nothing is shared
+with another request or reader. After the query ran, the certification, the
+reader's admission and the binding (reader, certification, definition,
+parameters, inputs switch, connection and tool revisions) are checked again
+without any cache, and a change refuses the line instead of sending its rows.
+A refused input refuses only its own line, with the refresh's reason as the
+code (`input_needs_connection`, `input_forbidden`, `input_failed`,
+`binding_changed`, ...; a lapse answers `certified_query_lapsed` with the lapse
+in `reason`), and the other queries still answer; the view-as and
+person-session rules still refuse the whole request. Nothing is written for
+the reader: no `artcert:` entry, row key or lease. The difference to a refresh
+is that a transient input failure answers its failure instead of carrying
+earlier rows forward, because there are no earlier rows on the server. The
+verification label the core keeps for such a line comes from the same
+evaluator the chip of a refresh uses, fed with the run's own evidence; it is
+not sent to the page yet, because the evaluator of metrics and of certified
+entries without inputs still needs a stored result. With the switch off, a
+report with certified inputs refreshes exactly as before.
+
+With the
 switch off, or for a report that is not per-reader, the route answers
 `404 direct_unavailable`. The helper keeps the results in page memory for the
 rest of the visit, ignores lines of another generation, falls back to the

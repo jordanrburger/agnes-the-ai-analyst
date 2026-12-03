@@ -190,7 +190,7 @@ class ComputeMeta:
     computed_at: str
     timing: dict[str, int]
     definition: dict[str, Any]
-    verification: dict[str, str]
+    verification: dict[str, str | None]
 
 
 @dataclass(frozen=True)
@@ -210,6 +210,7 @@ class _Trace:
     sql: str | None = None
     resolution: Any = None
     timing: dict[str, int] = field(default_factory=dict)
+    verification: dict[str, str | None] | None = None
 
 
 def admit(reader_id: str) -> str:
@@ -502,10 +503,17 @@ class ArtifactCompute:
         http_request: Any = None,
         plan: Any = None,
         trace: _Trace | None = None,
+        proceed: Callable[[], bool] | None = None,
     ) -> dict[str, Any]:
         live = self._live
-        if getattr(query, "over_fetches", False) or certified_entries.reads_inputs(query):
+        if getattr(query, "over_fetches", False):
             return {"error": _direct_error(_direct_unsupported())}
+        if certified_entries.reads_inputs(query):
+            if plan is not None:
+                return {"error": _direct_error(_direct_unsupported())}
+            return self._compute_inputs_entry(
+                query, artifact=artifact, viewer=viewer, http_request=http_request, trace=trace, proceed=proceed
+            )
         started = time.monotonic()
         begun = datetime.now(UTC)
         ran = plan.query if plan is not None else query
@@ -556,6 +564,66 @@ class ArtifactCompute:
             "refreshed_at": datetime.now(UTC).isoformat(),
             "ms": int(round((time.monotonic() - started) * 1000)),
             **({"filters": echo} if echo is not None else {}),
+        }
+
+    def _compute_inputs_entry(
+        self,
+        query: Any,
+        *,
+        artifact: dict,
+        viewer: dict,
+        http_request: Any,
+        trace: _Trace | None,
+        proceed: Callable[[], bool] | None,
+    ) -> dict[str, Any]:
+        from src.artifacts import certified_input_live
+
+        live = self._live
+        started = time.monotonic()
+        with refresh_timing.entry():
+            try:
+                prepared = certified_input_live.direct_inputs(live, artifact, query, viewer, proceed)
+            except Exception:
+                log.warning("artifacts: the inputs of direct query %s could not be prepared", query.name, exc_info=True)
+                prepared = certified_input_live.unverifiable()
+            if not isinstance(prepared, certified_input_live.Direct):
+                return {"error": _input_error(prepared)}
+            if trace is not None:
+                trace.sql, trace.resolution = prepared.sql, prepared.resolution
+            try:
+                with refresh_timing.runner():
+                    result = live._run(
+                        query, viewer, http_request=http_request, sql=prepared.sql, inputs=prepared.fetched.relations
+                    )
+            except Exception as exc:
+                from src.source_access.refusals import refused_connection
+
+                log.warning(
+                    "artifacts: direct query %s of %s failed: %s", query.name, artifact["id"], error_text.raw_text(exc)
+                )
+                connection = refused_connection(exc)
+                return {
+                    "error": {
+                        **_direct_error(exc, live._error_text(exc)),
+                        **({"connection": connection} if connection else {}),
+                    }
+                }
+            try:
+                failure = certified_input_live.direct_recheck(query, prepared, viewer)
+            except Exception:
+                log.warning("artifacts: could not re-check direct query %s", query.name, exc_info=True)
+                failure = certified_input_live.unverifiable()
+            if failure is not None:
+                return {"error": _input_error(failure)}
+            if trace is not None:
+                trace.verification = _input_verification(live, query, prepared, result, viewer)
+        return {
+            "columns": list(result.columns),
+            "rows": [list(row) for row in result.rows],
+            "row_count": len(result.rows),
+            "truncated": bool(result.truncated),
+            "refreshed_at": datetime.now(UTC).isoformat(),
+            "ms": int(round((time.monotonic() - started) * 1000)),
         }
 
     def _compute_withheld(
@@ -683,6 +751,7 @@ class ArtifactCompute:
                                 http_request=http_request,
                                 plan=asked_for.plan,
                                 trace=trace,
+                                proceed=proceeding,
                             )
                         except Exception:
                             log.exception("artifacts: direct query %s failed unexpectedly", query.name)
@@ -702,8 +771,16 @@ class ArtifactCompute:
                 if line is None:
                     room.release()
 
+        def proceeding() -> bool:
+            return not cancelled.is_set()
+
         workers = max(1, min(len(items), per_reader))
-        with certified_entries.run_scope(), live.remote_gate_batch(), refresh_scope(viewer):
+        with (
+            certified_entries.run_scope(),
+            live.remote_gate_batch(),
+            refresh_scope(viewer),
+            _input_dispatch(items),
+        ):
             pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="artifact-direct-query")
             try:
                 queued = refresh_timing.clock()
@@ -991,12 +1068,14 @@ def _certified_ref(query: Any, resolution: Any) -> dict[str, Any] | None:
     return None
 
 
-def _verification(query: Any, plan: Any, trace: _Trace, entry: dict[str, Any]) -> dict[str, str]:
+def _verification(query: Any, plan: Any, trace: _Trace, entry: dict[str, Any]) -> dict[str, str | None]:
     error = entry.get("error")
     if isinstance(error, dict) and error.get("code") in _LAPSED_CODES:
-        return {"status": "lapsed", "reason": str(error["code"])}
+        return {"status": "lapsed", "reason": str(error.get("reason") or error["code"])}
     if error is not None:
         return {"status": "unverified", "reason": "refused"}
+    if trace.verification is not None:
+        return dict(trace.verification)
     if getattr(query, "certified", None) is None and getattr(query, "metric", None) is None:
         return {"status": "unverified", "reason": "not_certified"}
     if plan is not None:
@@ -1004,6 +1083,62 @@ def _verification(query: Any, plan: Any, trace: _Trace, entry: dict[str, Any]) -
     if trace.resolution is None:
         return {"status": "unverified", "reason": "not_computed"}
     return {"status": "verified", "reason": "certified_definition"}
+
+
+def _input_dispatch(items: list[DirectItem]) -> Any:
+    import contextlib
+
+    from src.artifacts import run_dispatch
+
+    if not any(item.plan is None and certified_entries.reads_inputs(item.query) for item in items):
+        return contextlib.nullcontext()
+    return run_dispatch.shared_dispatch()
+
+
+def _input_verification(live: Any, query: Any, prepared: Any, result: Any, viewer: dict) -> dict[str, str | None]:
+    from src.artifacts import certified_input_live
+
+    try:
+        shown = certified_input_live.direct_verification(live, query, prepared, result, viewer)
+    except Exception:
+        log.warning("artifacts: could not evaluate the verification of direct query %s", query.name, exc_info=True)
+        return {"status": "unverified", "reason": "provenance_unknown"}
+    return {"status": str(shown["status"]), "reason": shown.get("reason")}
+
+
+_INPUT_STATUSES = {
+    "forbidden": 403,
+    "needs_connection": 403,
+    "changed": 409,
+    "lapsed": 409,
+    "invalid": 422,
+    "too_large": 413,
+    "budget_exhausted": 429,
+    "throttled": 429,
+    "unavailable": 503,
+    "busy": 503,
+    "deadline": 504,
+}
+
+
+def _input_error(failure: Any) -> dict[str, Any]:
+    from src.artifacts.certified_input_live import LAPSED
+    from src.artifacts.fetch_live import NEEDS_CONNECTION
+
+    status = _INPUT_STATUSES.get(failure.kind, 502)
+    if failure.kind == LAPSED:
+        return {
+            "code": "certified_query_lapsed",
+            "status": status,
+            "message": failure.message,
+            "reason": failure.reason,
+        }
+    return {
+        "code": failure.reason,
+        "status": status,
+        "message": failure.message,
+        **({"connection": failure.source} if failure.kind == NEEDS_CONNECTION and failure.source else {}),
+    }
 
 
 def _ms(seconds: float) -> int:

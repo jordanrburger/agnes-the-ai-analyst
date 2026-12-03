@@ -3827,17 +3827,6 @@ def test_w8_a_cancelled_open_stops_waiting_for_a_query_slot(svc, repos, live, ru
     assert outs == [[]] and runner.calls == []
 
 
-def test_w9_a_certified_query_with_inputs_is_left_to_the_refresh(svc, repos, live, runner, monkeypatch):
-    from src.artifacts import certified_entries
-
-    pub = _artifact(svc, repos, mode="viewer")
-    monkeypatch.setattr(certified_entries, "reads_inputs", lambda query: query.name == "revenue")
-    lines = {line["name"]: line for line in _direct(live, pub)}
-    assert lines["revenue"]["error"]["code"] == "direct_unsupported"
-    assert lines["regions"]["rows"] == [[1]]
-    assert [call["sql"] for call in runner.calls] == ["SELECT 2 AS n FROM orders"]
-
-
 def test_w10_a_direct_open_keeps_nothing_on_the_server(svc, repos, live, runner, store, cache):
     pub = _artifact(svc, repos, mode="viewer")
     objects = set(store.objects)

@@ -20,6 +20,7 @@ CORE_PRIVATE = frozenset(
         "_compute_charge",
         "_compute_executable",
         "_compute_entry",
+        "_compute_inputs_entry",
         "_compute_withheld",
         "_compute_line",
         "_compute_run_all",
