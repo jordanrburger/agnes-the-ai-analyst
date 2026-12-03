@@ -2511,7 +2511,13 @@ document order: comments on the whole page first, then passage comments in the
 order their highlights appear, then comments whose passage isn't on the version
 you're reading. Newest first and oldest first are the other choices. Clicking a
 highlight in the artifact scrolls the panel to its comment, and **Reply** works
-on resolved and dismissed comments too. **Settings…** opens one
+on resolved and dismissed comments too. Under every comment and every reply you
+can give a Reaction: thumbs up, thumbs down or a heart. You give one Reaction
+per comment; click it again to take it back, or click another to switch. Rest
+the pointer on a count to see who reacted. Anyone who may reply can react, on
+open and resolved comments alike, but never to their own comment, where the
+counts only show. Nobody is notified of a Reaction, and deleting a comment
+removes its Reactions. **Settings…** opens one
 sheet for who sees it, comment rules, lifecycle, readers, Ask {{ brand }},
 live data, who opened it and notifications; each change applies as soon as
 you make it, with no Save button.
