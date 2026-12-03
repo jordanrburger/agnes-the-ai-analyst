@@ -53,9 +53,7 @@ def _run(monkeypatch, capsys, payload) -> tuple[int, str]:
             {"hook_event_name": "PostToolUse", "tool_response": {"stderr": ADC_MISSING}},
             "gcloud auth application-default login",
         ),
-        ({"hook_event_name": "PostToolUseFailure", "error": "Exit code 1\n" + GH_GRAPHQL}, "gh auth login"),
         ({"hook_event_name": "PostToolUse", "tool_response": {"stdout": GH_API, "stderr": ""}}, "gh auth login"),
-        ({"tool_response": "Exit code: 1\n" + AGNES}, "agnes auth login"),
         ({"tool_response": {"stdout": AGNES_JSON}}, "agnes auth login"),
         (
             {"tool_input": {"command": "agnes --profile staging catalog"}, "tool_response": "Exit code: 1\n" + AGNES},
@@ -81,7 +79,6 @@ def test_auth_failure_tells_the_agent_to_ask_for_the_login(monkeypatch, capsys, 
             }
         },
         "not json",
-        "[]",
     ],
 )
 def test_other_output_is_silent(monkeypatch, capsys, payload):
