@@ -763,12 +763,16 @@ def main(argv: list[str] | None = None) -> int:
         return run(args, working_folder(args.out, args.command, scope))
 
 
+def reaches_server(args: argparse.Namespace) -> bool:
+    return args.command in REMOTE_COMMANDS or (args.command == "build" and args.design_system != "none")
+
+
 def run(args: argparse.Namespace, out: Path) -> int:
     out.mkdir(parents=True, exist_ok=True)
     recording_path, document_path, html_path = out / "recording.json", out / "document.html", out / "prototype.html"
     times: dict[str, float] = {}
     try:
-        if args.command in REMOTE_COMMANDS:
+        if reaches_server(args):
             guard_profile(args.profile)
         if args.command == "comments":
             show_comments(args.profile)
