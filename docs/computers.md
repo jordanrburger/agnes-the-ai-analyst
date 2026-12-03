@@ -65,6 +65,15 @@ The Incus state stays in `/var/lib/incus` on the boot disk. Never move it under 
 
 **Before turning computers on for an auto-upgrading host**, check that its installed script has this (`grep -c agnes-computers-disk /opt/agnes/scripts/ops/agnes-computers-host.sh` is above 0). A tick runs the installed script first and refreshes it afterwards, so an older one would still make the pool on the boot disk. With manual upgrades the cron line refuses a release whose script does not know the disk; upgrade the release.
 
+**Upgrading a host with a Computers disk from a release without this** (`agnes-auto-upgrade.sh` run by hand or by cron also starts the old script first):
+
+1. Turn the Computers switch off. The old script then does nothing.
+2. Upgrade the release.
+3. Run the check above. Go on only if it prints more than 0.
+4. Turn the switch on.
+
+If the old script already made a pool on the boot disk, the homes on the Computers disk are still there. Make sure the VM's release has this change, copy what was saved meanwhile in the new homes, then replace the VM: the new one brings the computers back from the disk, and the boot-disk pool goes with the old VM.
+
 While there is no pool `agnes` and `/dev/disk/by-id/google-agnes-computers` is attached, the script looks at what is on the disk:
 
 | On the disk | What happens |
@@ -79,7 +88,8 @@ Before Incus is installed, or before it is first used for a pool, the script wri
 
 Cases that need an operator; the log names each:
 
-- A full Computers disk. The log says how much is free. Mount it (`mount -o subvolid=5 /dev/disk/by-id/google-agnes-computers /mnt`), delete what is not needed, for example in `agnes-set-aside`, and unmount it. The next tick goes on.
+- A bridge of your own called `incusbr0`. Incus answers `Network not found` and the setup stops. Rename or remove that bridge before turning computers on.
+- A full Computers disk. It can also keep computers from starting when no recovery runs, and then the host script logs nothing; free space. During a recovery the log says how much is free. Mount it (`mount -o subvolid=5 /dev/disk/by-id/google-agnes-computers /mnt`), delete what is not needed, for example in `agnes-set-aside`, and unmount it. The next tick goes on.
 - A stray file or folder in `containers`, `virtual-machines` or `custom` on the disk. Incus refuses the whole disk because of it (`Project ""`). The log names it; move it away.
 - A pool creation cut off before Incus wrote its folders. The disk holds no computers yet. Check that first. Then delete a pool left `Pending` or `Errored` (`incus storage delete agnes`), clear the disk (`wipefs -a /dev/disk/by-id/google-agnes-computers`) and create the pool by hand (`incus storage create agnes btrfs source=/dev/disk/by-id/google-agnes-computers`). The tick does not do it, because a cleared disk still holds other bytes and is not blank to it.
 - An import Incus refuses. Nothing is imported partly on purpose, and the sidecar stays down, because it would create an empty home for a computer whose volume is missing.
