@@ -1040,7 +1040,13 @@ fetches, passthrough BigQuery) gets `direct_unsupported` for it.
 A refused input refuses only its own line, with the refresh's reason as the
 code (`input_needs_connection`, `input_forbidden`, `input_failed`,
 `binding_changed`, ...; a lapse answers `certified_query_lapsed` with the lapse
-in `reason`), and the other queries still answer; the view-as and
+in `reason`), and the other queries still answer. A refusal a refresh shows
+as a notice (a connection to make, no access, the source unavailable, the
+daily limit) also carries the refresh's `refusal` object, with the source id
+and connect link for a missing or rejected connection, which the helper puts
+on that query in its freshness so the status bar offers the same reconnect
+link. A reader who leaves while the inputs are fetched starts no SQL for that
+query once the fetch returns; the view-as and
 person-session rules still refuse the whole request. Nothing is written for
 the reader: no `artcert:` entry, row key or lease. The difference to a refresh
 is that a transient input failure answers its failure instead of carrying

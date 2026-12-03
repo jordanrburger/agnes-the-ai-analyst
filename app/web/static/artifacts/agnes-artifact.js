@@ -1432,15 +1432,16 @@
       shown.refreshed_at = null;
       shown.last_error = kept.error.message || kept.error.code;
       shown.missing_columns = null;
+      shown.refusal = kept.error.refusal || null;
     }
     return shown;
   }
 
-  function withMissingColumns(q, missing) {
-    if (!q || q.missing_columns === missing || (!q.missing_columns && !missing)) { return q; }
+  function withDirectNotices(q, shown) {
     var listed = {};
     for (var key in q) { if (Object.prototype.hasOwnProperty.call(q, key)) { listed[key] = q[key]; } }
-    listed.missing_columns = missing || null;
+    listed.missing_columns = shown.missing_columns || null;
+    listed.refusal = shown.refusal || null;
     return listed;
   }
 
@@ -2374,8 +2375,9 @@
       var today = Math.floor(Date.now() / 86400000);
       var listed = [];
       for (var i = 0; i < queries.length; i++) {
-        var q = withDirect(withPrepared(queries[i]));
-        listed.push(withMissingColumns(queries[i], q.missing_columns));
+        var base = withPrepared(queries[i]);
+        var q = withDirect(base);
+        listed.push(q === base ? queries[i] : withDirectNotices(queries[i], q));
         var shownAt = q.refreshed_at ? q.as_of || q.refreshed_at : null;
         if (perReader && shownAt && (oldestAsOf === null || Date.parse(shownAt) < Date.parse(oldestAsOf))) { oldestAsOf = shownAt; }
         if (perReader && !q.refreshed_at) { (q.last_error || q.refusal ? withheld : notComputed).push(q.name); }

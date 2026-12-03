@@ -605,6 +605,8 @@ class ArtifactCompute:
                 return {"error": _input_error(prepared)}
             if trace is not None:
                 trace.sql, trace.resolution = prepared.sql, prepared.resolution
+            if proceed is not None and not proceed():
+                raise _ViewerQueryCancelled()
             try:
                 with refresh_timing.runner():
                     result = live._run(
@@ -775,6 +777,8 @@ class ArtifactCompute:
                                 trace=trace,
                                 proceed=proceeding,
                             )
+                        except _ViewerQueryCancelled:
+                            raise
                         except Exception:
                             log.exception("artifacts: direct query %s failed unexpectedly", query.name)
                             entry = {"error": _direct_failed()}
@@ -1178,7 +1182,7 @@ _INPUT_STATUSES = {
 
 def _input_error(failure: Any) -> dict[str, Any]:
     from src.artifacts.certified_input_live import LAPSED
-    from src.artifacts.fetch_live import NEEDS_CONNECTION
+    from src.artifacts.fetch_live import NEEDS_CONNECTION, REFUSAL_KINDS, refusal_of
 
     status = _INPUT_STATUSES.get(failure.kind, 502)
     if failure.kind == LAPSED:
@@ -1193,6 +1197,11 @@ def _input_error(failure: Any) -> dict[str, Any]:
         "status": status,
         "message": failure.message,
         **({"connection": failure.source} if failure.kind == NEEDS_CONNECTION and failure.source else {}),
+        **(
+            {"refusal": refusal_of(failure.kind, failure.source, failure.source_id)}
+            if failure.kind in REFUSAL_KINDS
+            else {}
+        ),
     }
 
 
