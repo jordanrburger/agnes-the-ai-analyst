@@ -13,8 +13,9 @@ reach the filing script only as findings: write each confirmed one to
 `$RUN/baseline/` and its plain-language text in
 `$RUN/triage/plain/findings_plain.json` like every other finding, before filing. The format follows
 the earlier QA epics (label `QA`: TEAG-590, TEAG-687, TEAG-762, TEAG-894);
-list them with `linear issue list --team TEAG --all-states --label QA` and
-read the newest one before filing, and match it where it has moved on.
+list them with `linear issue list --team TEAG --all-states --all-assignees --limit all --label QA` (children
+carry `QA` too: take the ones without a parent issue) and
+read the most recently created one before filing, and match it where it has moved on.
 
 ## The parent
 
@@ -33,8 +34,9 @@ read the newest one before filing, and match it where it has moved on.
   issue links per class), the clusters (one PR each) and the issues already
   tracked elsewhere. Rewrite only the current run's section as children land;
   a total line above the sections sums them.
-- Attach a `Prompt` document (`linear document create --issue <parent>`):
-  copy the Prompt of the previous QA epic and change only the epic link and
+- Attach a `Prompt` document (`linear document create --issue <parent>`), also to
+  a parent the daily run created without one, before filing children:
+  copy the Prompt of the most recent QA epic that has one and change only the epic link and
   title, the candidate build and commit (`git log <commit>..origin/main`), and
   what Urgent means for this release. A second run of the same day adds its
   build and commit to that Prompt instead of replacing them.
@@ -65,9 +67,9 @@ rest after triage. Tell the operator about every Urgent child at once.
 ## Before filing: duplicates and merges
 
 1. Map every finding to existing TEAG issues: first the children of every
-   parent labelled `QA`, including the one this run files into (an earlier run
+   top-level issue (parent) labelled `QA`, including the one this run files into (an earlier run
    of the same day may have filed the same defect there) (`linear issue list --team TEAG --all-states
-   --label QA`, then each parent's sub-issues, open and closed), then anything
+   --all-assignees --limit all --label QA`, then each parent's sub-issues, open and closed), then anything
    else (read the issue, not just its title), into
    `$RUN/triage/linear_map.jsonl`: `{finding, match, match_state, relation,
    why}` with relation `duplicate`, `incomplete-fix`, `related` or null. A
@@ -84,6 +86,16 @@ rest after triage. Tell the operator about every Urgent child at once.
    (first id leads), from the clusters in `triage.md`. Keep a regression out
    of a group of non-regressions, so its Urgent fix can be cherry-picked
    alone.
+
+4. A finding of the deterministic suite names its tests in `tests`
+   (or its `key`, `findings.md`). Its issue ends with the `rc-fingerprint` lines the daily
+   run's reporter (`scripts/rc/linear_report.py`) writes and looks for, so the
+   next run comments on that issue instead of filing it again. `--apply` looks
+   the fingerprints up in Linear and refuses to file a finding that is already
+   open, or two findings of one run that are the same failure; map or merge
+   them. Two runs that file at the same moment are not serialized. When the issue a suite finding duplicates has
+   no such line, add the line to its description; `--apply` stops and names the
+   line and the issue.
 
 ## Filing
 
@@ -105,7 +117,7 @@ member findings and whether its evidence zip still has to be attached
 finishes pending attachments first. When a run dies between sending and
 confirming, the next `--apply` stops and names the finding: check Linear, then
 either set `"issue"` and `"confirmed": true` on that line or delete it. Seed
-the ledger with a child filed by hand earlier in the run, one line each:
+the ledger with a child filed by hand earlier in the run, one line each, with the finding's `rc-fingerprint` lines (step 4) in its description:
 `{"finding": "C4-001", "members": ["C4-001"], "action": "create", "issue": "TEAG-895", "priority": "high", "confirmed": true, "attach_pending": false}`.
 A finding with no plain-language text, alone or in a merge group, is listed
 and not filed, and `--apply` refuses to run until the text is written; a
@@ -122,11 +134,11 @@ from the evidence or reported, never marked done.
 S=.claude/skills/agnes-rc-regression/scripts
 M=$RUN/triage/linear_meta.json
 # during the run: only confirmed Urgent and High findings
-python3 -I $S/linear_issues.py --run-dir $RUN --meta $M --priority urgent --priority high --confirmed-only
-python3 -I $S/linear_issues.py --run-dir $RUN --meta $M --priority urgent --priority high --confirmed-only --apply
+.venv/bin/python -I $S/linear_issues.py --run-dir $RUN --meta $M --priority urgent --priority high --confirmed-only
+.venv/bin/python -I $S/linear_issues.py --run-dir $RUN --meta $M --priority urgent --priority high --confirmed-only --apply
 # after triage: everything not yet filed
-python3 -I $S/linear_issues.py --run-dir $RUN --meta $M
-python3 -I $S/linear_issues.py --run-dir $RUN --meta $M --apply
+.venv/bin/python -I $S/linear_issues.py --run-dir $RUN --meta $M
+.venv/bin/python -I $S/linear_issues.py --run-dir $RUN --meta $M --apply
 ```
 
 Review the printed plan and a few rendered bodies before `--apply`. Before any
@@ -146,7 +158,8 @@ be classified and blocks `--apply` like any other missing text. An attachment up
 times out after Linear stored it is uploaded again on the next run, which
 leaves a second copy of the same zip on the issue. A finding triage marked
 `status: duplicate` is filed only as a comment on its mapped issue; one that
-duplicates another finding of this run is closed as `resolved` instead, and
+duplicates another finding of this run is closed as `resolved` instead (a suite
+finding first passes its `tests` or `key` to the finding that stays), and
 `--apply` refuses a `duplicate` with no open issue to comment on, and counts
 as confirmed for `--confirmed-only` when it was reproduced twice. A merge
 group missing plain text blocks `--apply` only when the run selects it. Each child carries: a header naming the
@@ -155,8 +168,10 @@ finding, candidate, baseline, parent and release; a summary; a fact table
 result, surface and route, persona, charter); steps, expected and actual; the
 suspected `file:line` at the RC commit, the classification and a suggested
 fix; related issues; the evidence zip in Resources; and a pointer to the
-parent's Prompt. Labels: `Bug`, `Fix` and `Web app` for UI findings or
-`Platform` for the rest. Children are filed unassigned; whoever takes one
+parent's Prompt. Labels: `Bug`, `Fix`, `QA`, `Web app` for UI findings or
+`Platform` for the rest, and one `domain:*` label: the finding's `domain`, else
+the domain of its first test (or its `key`) in `tests/remote/domains.yaml`, else the fallback
+`domain:shared`. A merged issue takes the domain of its first finding. Children are filed unassigned; whoever takes one
 assigns it to themselves.
 
 Afterwards rewrite this run's section of the parent's description with the

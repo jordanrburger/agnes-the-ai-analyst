@@ -32,7 +32,7 @@ def finding_view(finding: dict, source: str, overrides: dict[str, dict]) -> dict
     view = {k: merged.get(k) for k in FINDING_FIELDS}
     view["pr"] = pr_ref(view["pr"])
     view["source"] = source
-    for extra in ("status", "lead_note"):
+    for extra in ("status", "lead_note", "domain"):
         if merged.get(extra):
             view[extra] = merged[extra]
     return view
