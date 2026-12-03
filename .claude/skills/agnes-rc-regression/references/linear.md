@@ -13,7 +13,8 @@ reach the filing script only as findings: write each confirmed one to
 `$RUN/baseline/` and its plain-language text in
 `$RUN/triage/plain/findings_plain.json` like every other finding, before filing. The format follows
 the earlier QA epics (label `QA`: TEAG-590, TEAG-687, TEAG-762, TEAG-894);
-list them with `linear issue list --team TEAG --all-states --label QA` and
+list them with `linear issue list --team TEAG --all-states --label QA` (children
+carry `QA` too: take the ones without a parent issue) and
 read the newest one before filing, and match it where it has moved on.
 
 ## The parent
@@ -33,7 +34,8 @@ read the newest one before filing, and match it where it has moved on.
   issue links per class), the clusters (one PR each) and the issues already
   tracked elsewhere. Rewrite only the current run's section as children land;
   a total line above the sections sums them.
-- Attach a `Prompt` document (`linear document create --issue <parent>`):
+- Attach a `Prompt` document (`linear document create --issue <parent>`), also to
+  a parent the daily run created without one, before filing children:
   copy the Prompt of the previous QA epic and change only the epic link and
   title, the candidate build and commit (`git log <commit>..origin/main`), and
   what Urgent means for this release. A second run of the same day adds its
@@ -86,11 +88,12 @@ rest after triage. Tell the operator about every Urgent child at once.
    alone.
 
 4. A finding of the deterministic suite names its tests in `tests`
-   (`findings.md`). Its issue ends with the `rc-fingerprint` lines the daily
+   (or its `key`, `findings.md`). Its issue ends with the `rc-fingerprint` lines the daily
    run's reporter (`scripts/rc/linear_report.py`) writes and looks for, so the
    next run comments on that issue instead of filing it again. `--apply` looks
    the fingerprints up in Linear and refuses to file a finding that is already
-   open; map it as a `duplicate`. When the issue a suite finding duplicates has
+   open, or two findings of one run that are the same failure; map or merge
+   them. Two runs that file at the same moment are not serialized. When the issue a suite finding duplicates has
    no such line, add the line to its description.
 
 ## Filing
@@ -165,7 +168,7 @@ suspected `file:line` at the RC commit, the classification and a suggested
 fix; related issues; the evidence zip in Resources; and a pointer to the
 parent's Prompt. Labels: `Bug`, `Fix`, `QA`, `Web app` for UI findings or
 `Platform` for the rest, and one `domain:*` label: the finding's `domain`, else
-the domain of its first test in `tests/remote/domains.yaml`, else the fallback
+the domain of its first test (or its `key`) in `tests/remote/domains.yaml`, else the fallback
 `domain:shared`. A merged issue takes the domain of its first finding. Children are filed unassigned; whoever takes one
 assigns it to themselves.
 

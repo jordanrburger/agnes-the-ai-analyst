@@ -38,9 +38,12 @@ classify_regression = _load("build_report", HERE.with_name("build_report.py")).c
 RC_SCRIPTS = HERE.parents[4] / "scripts" / "rc"
 SUITE_PREFIX = "tests/remote/"
 QA_LABEL = "QA"
+SUITE_CHARTER = "baseline"
+UPGRADE_DOMAIN = "domain:operation"
 find_secrets = _load("scan_secrets", RC_SCRIPTS / "scan_secrets.py").find_secrets
 domains = _load("rc_domains", RC_SCRIPTS / "domains.py")
 reporter = _load("rc_linear_report", RC_SCRIPTS / "linear_report.py")
+domain_for_key = reporter.with_upgrade_domain(domains.domain_for, UPGRADE_DOMAIN)
 group_key = _load("rc_summarize_junit", RC_SCRIPTS / "summarize_junit.py").group_key
 
 
@@ -82,15 +85,29 @@ def priority_of(finding: dict, plain: dict) -> str:
     return "low"
 
 
-def tests_of(finding: dict) -> list[str]:
-    tests = finding.get("tests") or []
+def keys_of(finding: dict) -> list[str]:
+    key = finding.get("key")
+    if key is not None:
+        if not isinstance(key, str) or not key.strip():
+            raise SystemExit(f"{finding['id']}: key must be a finding key of result.json")
+        return [key.strip()]
+    tests = finding.get("tests")
+    if tests is None:
+        tests = []
     if not isinstance(tests, list) or not all(isinstance(t, str) and t.strip() for t in tests):
         raise SystemExit(f"{finding['id']}: tests must be a list of test node ids")
-    return [t.strip().removeprefix(SUITE_PREFIX) for t in tests]
+    nodes = [domains.normalize(test) for test in tests]
+    outside = [node for node in nodes if not node.startswith(SUITE_PREFIX)]
+    if outside:
+        raise SystemExit(f"{finding['id']}: {shown(outside)} is not under {SUITE_PREFIX}")
+    return [group_key(node.removeprefix(SUITE_PREFIX))[0] for node in nodes]
 
 
 def fingerprints_of(finding: dict) -> list[str]:
-    return list(dict.fromkeys(reporter.fingerprint(group_key(test)[0]) for test in tests_of(finding)))
+    keys = keys_of(finding)
+    if finding["charter"] == SUITE_CHARTER and not keys:
+        raise SystemExit(f"{finding['id']}: a finding of the deterministic suite needs tests (or key) to be filed")
+    return list(dict.fromkeys(reporter.fingerprint(key) for key in keys))
 
 
 def domain_of(finding: dict) -> str:
@@ -100,9 +117,9 @@ def domain_of(finding: dict) -> str:
         if label not in known:
             raise SystemExit(f"{finding['id']}: domain {shown(label)} is not one of {sorted(known)}")
         return label
-    tests = tests_of(finding)
-    if tests:
-        return domains.domain_for(tests[0])[0]
+    keys = keys_of(finding)
+    if keys:
+        return domain_for_key(keys[0])[0]
     return domains.load_domains().fallback
 
 
@@ -350,7 +367,6 @@ def filed_members(ledger_rows: list[dict]) -> dict[str, str]:
 
 
 def merged_row(run, out, meta, group, members, all_findings, plain_all, mapping) -> dict:
-    first = all_findings[members[0]]
     rel_paths = [p for fid in members for p in evidence_paths(run, all_findings[fid])]
     name = "+".join(members)
     archive = build_zip(run, out, name, rel_paths)
@@ -386,6 +402,7 @@ def merged_row(run, out, meta, group, members, all_findings, plain_all, mapping)
         ]
     )
     (out / f"{name}.md").write_text(with_fingerprints(body + "\n", [all_findings[fid] for fid in members]))
+    labels, *_ = [labels_of(all_findings[fid]) for fid in members]
     rank = min(PRIORITY[priority_of(all_findings[f], plain_all[f])] for f in members)
     return {
         "finding": name,
@@ -394,8 +411,8 @@ def merged_row(run, out, meta, group, members, all_findings, plain_all, mapping)
         "target": None,
         "title": f"{', '.join(members)}: {group['title']}",
         "priority": next(k for k, v in PRIORITY.items() if v == rank),
-        "labels": labels_of(first),
-        "fingerprints": list(dict.fromkeys(fp for fid in members for fp in fingerprints_of(all_findings[fid]))),
+        "labels": labels,
+        "fingerprints": {fid: fingerprints_of(all_findings[fid]) for fid in members},
         "body": str(out / f"{name}.md"),
         "zip": str(archive) if archive else None,
     }
@@ -514,7 +531,7 @@ def plan(args) -> list[dict]:
                 "title": title,
                 "priority": priority_of(finding, plain or {}),
                 "labels": labels_of(finding),
-                "fingerprints": fingerprints_of(finding),
+                "fingerprints": {} if reuse else {fid: fingerprints_of(finding)},
                 "body": str(out / f"{fid}.md"),
                 "zip": str(archive) if archive else None,
             }
@@ -563,18 +580,22 @@ def open_matches(team: str, fp: str) -> list[str]:
     return [issue.identifier for issue in reporter.issues_marked_with(data["issues"]["nodes"], fp) if not issue.closed]
 
 
-def refuse_open_fingerprints(team: str, rows: list[dict]) -> None:
-    hits = []
+def refuse_duplicates(team: str, rows: list[dict]) -> None:
+    owners: dict[str, dict[str, str]] = {}
     for row in rows:
-        if row["action"] != "create":
-            continue
-        for fp in row["fingerprints"]:
-            hits += [f"{row['finding']} is already open as {issue}" for issue in open_matches(team, fp)]
-    if hits:
-        raise SystemExit(
-            "; ".join(dict.fromkeys(hits)) + ": map it as a duplicate in linear_map.jsonl (and take it out of "
-            "merge.json), then re-run --apply"
-        )
+        for member, marks in row["fingerprints"].items():
+            for fp in marks:
+                owners.setdefault(fp, {})[member] = row["finding"]
+    problems = []
+    for fp, members in owners.items():
+        if len(set(members.values())) > 1:
+            problems.append(f"{sorted(members)} are the same failure: merge them in merge.json or close one as resolved")
+        for issue in open_matches(team, fp):
+            problems.append(
+                f"{sorted(members)} already open as {issue}: map each as a duplicate in linear_map.jsonl"
+            )
+    if problems:
+        raise SystemExit("; ".join(problems) + "; then re-run --apply")
 
 
 def record(ledger: Path, row: dict, issue: str, confirmed: bool, attach_pending: bool) -> None:
@@ -642,7 +663,6 @@ def apply(args, rows: list[dict]) -> None:
             "the line. Then re-run."
         )
     preflight(out, rows, load_ledger(ledger))
-    refuse_open_fingerprints(meta["team"], rows)
     for pending in [r for r in load_ledger(ledger) if r.get("attach_pending")]:
         archive = out / f"{pending['finding']}-evidence.zip"
         if not archive.is_file():
@@ -653,6 +673,7 @@ def apply(args, rows: list[dict]) -> None:
         attach(out, pending["issue"], str(archive))
         record(ledger, pending, pending["issue"], confirmed=True, attach_pending=False)
         print(f"{pending['finding']}: attachment completed on {pending['issue']}")
+    refuse_duplicates(meta["team"], rows)
     for row in rows:
         if row["action"] == "create":
             argv = ["issue", "create", "--team", meta["team"], "--no-use-default-template", "-t", row["title"], "--description-file", row["body"]]
