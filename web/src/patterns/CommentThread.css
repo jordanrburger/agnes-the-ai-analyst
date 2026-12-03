@@ -139,31 +139,30 @@
   bottom: calc(var(--comment-composer-clearance, 0px) + 12px);
 }
 
-.comment-thread__reactions {
+.comment-reactions {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-1);
   margin-left: calc(var(--space-2) * -1);
 }
 
-.comment-thread .comment-thread__reaction {
-  gap: var(--space-1);
-  font-variant-numeric: tabular-nums;
+.comment-reactions__add {
+  opacity: 0;
+  transition: opacity 120ms ease;
 }
 
-.comment-thread__reaction-icon {
-  display: inline-flex;
+.comment-thread:is(:hover, :focus-within) > .comment-reactions .comment-reactions__add,
+.comment-thread__reply:is(:hover, :focus-within) > .comment-reactions .comment-reactions__add,
+.comment-reactions-host:is(:hover, :focus-within) .comment-reactions__add {
+  opacity: 1;
 }
 
-.comment-thread .comment-thread__reaction[aria-pressed='true'] {
-  color: var(--ds-state-selected-ink);
-  background: var(--ds-state-selected-bg);
+@media (hover: none) {
+  .comment-reactions__add {
+    opacity: 1;
+  }
 }
 
-.comment-thread[data-active] .comment-thread__reaction[aria-pressed='true'] {
-  background: var(--ds-surface);
-}
-
-.comment-thread__reaction[aria-pressed='true'] .comment-thread__reaction-icon svg {
-  fill: currentColor;
+.comment-reactions__item[aria-disabled='true'] {
+  cursor: default;
 }

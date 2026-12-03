@@ -14,6 +14,7 @@ import { StateView } from '../../patterns/StateView'
 import { toast } from '../../patterns/toast'
 import { KEYS, type ArtifactDetailApi, type CommentFilter, type CommentStatus } from './api'
 import { CommentCard } from './CommentCard'
+import { useCommentReactions } from './commentReactions'
 import { AddImageButton, useCommentImages } from './CommentImageDrop'
 import {
   COMMENT_BODY_MAX,
@@ -75,6 +76,15 @@ export function CommentsSection({
   const list = useQuery({
     queryKey: KEYS.comments(artifactId, filter),
     queryFn: () => client.comments(artifactId, filter),
+  })
+  const reactionsOf = useCommentReactions({
+    queryKey: ['artifact-detail', artifactId, 'comments'],
+    send: (change) =>
+      client.reactToComment(artifactId, change.threadId, {
+        comment_id: change.commentId,
+        reaction: change.reaction,
+      }),
+    mayReact: list.data?.may_comment === true,
   })
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: ['artifact-detail', artifactId, 'comments'] })
@@ -198,6 +208,7 @@ export function CommentsSection({
                     key={row.id}
                     row={row}
                     canModerate={data.may_moderate}
+                    reactions={reactionsOf(row, row.id)}
                     foldUrl={foldUrl}
                     reviewUrl={reviewUrl}
                     liveVersions={liveVersions}

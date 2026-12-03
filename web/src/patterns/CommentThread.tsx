@@ -1,4 +1,4 @@
-import { Avatar, Button, Tooltip, TooltipProvider } from '@keboola/design'
+import { Avatar, Toggle, Tooltip, TooltipProvider } from '@keboola/design'
 import type { MouseEvent, ReactNode } from 'react'
 import { OverflowMenu, type OverflowMenuItem } from './OverflowMenu'
 import './CommentThread.css'
@@ -88,57 +88,44 @@ function whoReacted(reaction: CommentReaction): string {
   return `${reaction.label}: ${rest > 0 ? `${shown} and ${rest} more` : shown}`
 }
 
-function Reactions({ reactions }: { reactions: CommentReactions }) {
+export const COMMENT_REACTIONS_HOST = 'comment-reactions-host'
+
+export function CommentReactionsBar({ reactions }: { reactions: CommentReactions }) {
   const { onToggle, readOnlyReason } = reactions
   const items = onToggle ? reactions.items : reactions.items.filter((r) => r.count > 0)
   if (items.length === 0) return null
   return (
     <TooltipProvider>
-      <div className="comment-thread__reactions" role="group" aria-label="Reactions">
-        {items.map((reaction) => {
-          const content = (
-            <>
-              <span className="comment-thread__reaction-icon" aria-hidden>
-                {reaction.icon}
-              </span>
-              {reaction.count > 0 && <span>{reaction.count}</span>}
-            </>
-          )
-          if (!onToggle)
-            return (
-              <Button
-                key={reaction.key}
-                type="button"
-                variant="invisible"
-                size="small"
-                className="comment-thread__reaction"
-                aria-label={whoReacted(reaction)}
-                disabledReason={[whoReacted(reaction), readOnlyReason].filter(Boolean).join('. ')}
-              >
-                {content}
-              </Button>
-            )
-          return (
-            <Tooltip
-              key={reaction.key}
-              tooltip={whoReacted(reaction)}
-              placement="top"
-              triggerAsChild
+      <div className="comment-reactions" role="group" aria-label="Reactions">
+        {items.map((reaction) => (
+          <Tooltip
+            key={reaction.key}
+            tooltip={
+              onToggle
+                ? whoReacted(reaction)
+                : [whoReacted(reaction), readOnlyReason].filter(Boolean).join('. ')
+            }
+            placement="top"
+            triggerAsChild
+          >
+            <Toggle
+              variant="ghost"
+              size="small"
+              className={
+                reaction.count === 0 && !reaction.mine
+                  ? 'comment-reactions__item comment-reactions__add'
+                  : 'comment-reactions__item'
+              }
+              pressed={reaction.mine}
+              aria-label={whoReacted(reaction)}
+              aria-disabled={onToggle ? undefined : true}
+              onPressedChange={() => onToggle?.(reaction.key)}
+              icon={reaction.icon}
             >
-              <Button
-                type="button"
-                variant="invisible"
-                size="small"
-                className="comment-thread__reaction"
-                aria-pressed={reaction.mine}
-                aria-label={whoReacted(reaction)}
-                onClick={() => onToggle(reaction.key)}
-              >
-                {content}
-              </Button>
-            </Tooltip>
-          )
-        })}
+              {reaction.count > 0 ? reaction.count : null}
+            </Toggle>
+          </Tooltip>
+        ))}
       </div>
     </TooltipProvider>
   )
@@ -194,7 +181,7 @@ export function CommentThread({
           <div className="comment-thread__quote">{quote}</div>
         ))}
       <div className="comment-thread__body">{body}</div>
-      {reactions && <Reactions reactions={reactions} />}
+      {reactions && <CommentReactionsBar reactions={reactions} />}
       {status && <div className="comment-thread__status">{status}</div>}
       {replies.length > 0 && (
         <ol className="comment-thread__replies">
@@ -202,7 +189,7 @@ export function CommentThread({
             <li key={r.id} className="comment-thread__reply">
               <Byline person={r.author} when={r.when} size={16} />
               <div className="comment-thread__body">{r.body}</div>
-              {r.reactions && <Reactions reactions={r.reactions} />}
+              {r.reactions && <CommentReactionsBar reactions={r.reactions} />}
             </li>
           ))}
         </ol>
