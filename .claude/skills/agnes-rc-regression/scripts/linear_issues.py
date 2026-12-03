@@ -110,7 +110,7 @@ def suite_keys(run: Path) -> dict[str, str]:
             raise SystemExit(f"{path.relative_to(run)}: unreadable junit ({type(error).__name__})") from None
         keys.update({case.node_id: summary.group_key(case.node_id)[0] for case in cases if case.outcome in FAILING})
     for path in reports:
-        if path.name != "result.json":
+        if path.name != "result.json" or is_baseline_instance(path.relative_to(root)):
             continue
         for found in json.loads(path.read_text()).get("findings") or []:
             if found.get("class") == NOT_FAILING_CLASS:
@@ -610,28 +610,35 @@ def linear(*argv: str) -> str:
 
 
 OPEN_MATCHES_QUERY = """
-query($key: String!, $text: String!, $closed: [String!]!, $first: Int!) {
-  issues(first: $first, filter: {
+query($key: String!, $text: String!, $closed: [String!]!, $first: Int!, $after: String) {
+  issues(first: $first, after: $after, filter: {
     team: {key: {eq: $key}}, description: {contains: $text}, state: {type: {nin: $closed}}
   }) {
     nodes { id identifier url createdAt archivedAt description state { type } comments(first: 1) { nodes { body } } }
+    pageInfo { hasNextPage endCursor }
   }
 }
 """
 
 
 def open_matches(team: str, fp: str) -> list[str]:
-    variables = {
+    variables: dict = {
         "key": team,
         "text": reporter.FINGERPRINT_PREFIX + fp,
         "closed": list(reporter.CLOSED_STATE_TYPES),
         "first": reporter.PAGE_SIZE,
     }
-    answer = json.loads(linear("api", OPEN_MATCHES_QUERY, "--variables-json", json.dumps(variables)))
-    data = answer.get("data") or {}
-    if answer.get("errors") or "issues" not in data:
-        raise RuntimeError("linear api gave no issues for the fingerprint lookup")
-    return [issue.identifier for issue in reporter.issues_marked_with(data["issues"]["nodes"], fp) if not issue.closed]
+    nodes: list[dict] = []
+    page = {"hasNextPage": True, "endCursor": None}
+    while page["hasNextPage"]:
+        variables["after"] = page["endCursor"]
+        answer = json.loads(linear("api", OPEN_MATCHES_QUERY, "--variables-json", json.dumps(variables)))
+        issues = (answer.get("data") or {}).get("issues")
+        if answer.get("errors") or not issues:
+            raise RuntimeError("linear api gave no issues for the fingerprint lookup")
+        nodes += issues["nodes"]
+        page = issues["pageInfo"]
+    return [issue.identifier for issue in reporter.issues_marked_with(nodes, fp) if not issue.closed]
 
 
 TARGET_QUERY = "query($id: String!) { issue(id: $id) { archivedAt team { key } state { type } } }"
@@ -723,7 +730,7 @@ def refuse_unmarked(team: str, run: Path, ledger_rows: list[dict]) -> None:
                 problems.append(
                     f"add the line '{reporter.FINGERPRINT_PREFIX}{fp}' to the description of {row['issue']}"
                 )
-            elif len(found) > 1 or ((is_open or row.get("attach_pending")) and found != [row["issue"]]):
+            elif len(found) > 1 or (row.get("attach_pending") and found != [row["issue"]]):
                 problems.append(f"{row['finding']} is filed as {row['issue']} but open as {sorted(found)}: keep one open")
     if problems:
         raise SystemExit("; ".join(problems) + "; then re-run --apply")
@@ -794,11 +801,15 @@ def apply(args, rows: list[dict]) -> None:
             "the line. Then re-run."
         )
     preflight(out, rows, load_ledger(ledger))
-    moved = [
-        r["issue"] for r in load_ledger(ledger) if r.get("attach_pending") and target_state(r["issue"])[0] != meta["team"]
+    unfit = [
+        r["issue"]
+        for r in load_ledger(ledger)
+        if r.get("attach_pending") and target_state(r["issue"]) != (meta["team"], True)
     ]
-    if moved:
-        raise SystemExit(f"{moved} wait for evidence but are not in team {meta['team']}; correct filed.jsonl")
+    if unfit:
+        raise SystemExit(
+            f"{unfit} wait for evidence but are closed or not in team {meta['team']}; correct the issue in filed.jsonl"
+        )
     refuse_unmarked(
         meta["team"], Path(args.run_dir), [r for r in load_ledger(ledger) if r.get("attach_pending")]
     )
