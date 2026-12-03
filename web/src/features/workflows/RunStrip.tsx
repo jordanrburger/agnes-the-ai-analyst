@@ -86,8 +86,10 @@ export function runOutcome(
   const went = run.state === 'succeeded' ? WENT_ON : ''
   for (const step of [...(steps ?? [])].reverse()) {
     const approval = step.approval
-    if (approval && approval.outcome !== 'approved')
-      return `${rejectedAt(whereOf(step, titles), approval.reason)}${went}`
+    if (approval && approval.outcome !== 'approved') {
+      const where = whereOf(step, titles)
+      return `${rejectedAt(where, where ? null : approval.reason)}${went}`
+    }
   }
   return run.state === 'rejected' ? rejectedAt(null, run.failure_reason) : null
 }
@@ -105,7 +107,7 @@ export function answeredNotOk(
     if (!NOT_OK.has(answer.verdict.toLowerCase())) return null
     const said = answer.verdict.toLowerCase() === 'reject' ? 'Rejected' : answer.verdict
     const where = whereOf(step, titles)
-    const text = said === 'Rejected' ? rejectedAt(where, answer.note) : null
+    const text = said === 'Rejected' ? rejectedAt(where, where ? null : answer.note) : null
     return `${text ?? `${said}${where ? ` at ${where}` : ''}`}${WENT_ON}`
   }
   return null

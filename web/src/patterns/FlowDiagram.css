@@ -77,6 +77,10 @@
 }
 
 .flow-diagram__zoom button {
+  box-sizing: border-box;
+  width: 32px;
+  height: 32px;
+  flex: none;
   border: 1px solid var(--ds-border-strong);
   background: var(--ds-surface);
 }
@@ -93,6 +97,10 @@
 
 .flow-diagram__zoom .flow-diagram__minimap {
   position: static;
+  box-sizing: border-box;
+  flex: none;
+  width: 120px;
+  height: 64px;
   margin: 8px 0 0;
   overflow: hidden;
   border: 1px solid var(--ds-border-strong);
@@ -788,6 +796,13 @@ a.flow-diagram__node:focus-visible {
   box-shadow: 0 0 0 4px color-mix(in oklab, var(--ds-accent-warn-ink) 16%, transparent);
 }
 
+.flow-diagram__chip[data-state='rejected'] {
+  --chip-ink: var(--ds-text-primary);
+  --chip-line: var(--ds-text-secondary);
+  --chip-fill: var(--ds-surface-dim);
+  border-width: 2px;
+}
+
 .flow-diagram__chip[data-state='pending'] {
   --chip-ink: var(--ds-text-muted);
   border-style: dashed;
@@ -915,6 +930,12 @@ a.flow-diagram__node:focus-visible {
 
 .flow-diagram__state[data-state='needs'] .flow-diagram__state-swatch {
   border-color: var(--ds-accent-warn-ink);
+}
+
+.flow-diagram__state[data-state='rejected'] .flow-diagram__state-swatch {
+  border-width: 2px;
+  border-color: var(--ds-text-secondary);
+  background: var(--ds-surface-dim);
 }
 
 .flow-diagram__state[data-state='pending'] .flow-diagram__state-swatch {

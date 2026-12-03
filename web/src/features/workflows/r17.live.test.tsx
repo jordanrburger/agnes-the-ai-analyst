@@ -113,10 +113,10 @@ describe('parallel groups in lanes', () => {
 })
 
 describe('Fit in lane modes', () => {
-  it('zooms out to the floor and starts at the left past the label column', () => {
+  it('fits the height at a readable zoom and starts at the left past the label column', () => {
     const bounds = { x: 4, y: 0, width: 4000, height: 300 }
     const view = laneFit(bounds, 1000, 300)
-    expect(view.zoom).toBe(0.5)
+    expect(view.zoom).toBe(0.85)
     expect(view.x).toBeGreaterThan(0)
     expect(view.x + bounds.x * view.zoom).toBeLessThanOrEqual(16)
   })
@@ -164,7 +164,7 @@ describe('a rejected approval', () => {
       { state: 'succeeded' } as WorkflowRun,
       [{ ...refused, state: 'succeeded' }] as never,
     )
-    expect(line).toMatch(/^Rejected at .+: Too vague, the run went on$/)
+    expect(line).toMatch(/^Rejected at [^:]+, the run went on$/)
   })
 
   it('treats a person step answered Reject like a refusal that was handled', () => {
