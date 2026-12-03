@@ -69,11 +69,13 @@ def manifest() -> dict[str, Any]:
     }
 
 
-def rows_page(entity: str, after_at: str | None, after_key: str | None, limit: int) -> dict[str, Any]:
+def rows_page(
+    entity: str, after_at: str | None, after_key: str | None, limit: int, ids: Sequence[str] | None = None
+) -> dict[str, Any]:
     spec = root(entity)
-    rows = _repo().export_roots(
-        spec, after_at, after_key, max(1, min(limit, spec.page_size, MAX_ROWS)), strict=_strict()
-    )
+    wanted = [str(value) for value in ids][:MAX_ROOT_IDS] if ids is not None else None
+    size = MAX_ROOT_IDS if wanted is not None else max(1, min(limit, spec.page_size, MAX_ROWS))
+    rows = _repo().export_roots(spec, after_at, after_key, size, strict=_strict(), ids=wanted)
     cursors = [(row.pop("_mirror_cursor"), str(row[spec.key])) for row in rows]
     encoder = Encoder(_repo())
     encoded = encoder.encode(rows, spec.refs)

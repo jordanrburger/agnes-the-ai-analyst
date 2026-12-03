@@ -80,6 +80,9 @@ class SourceClient:
             },
         )
 
+    def rows_by_ids(self, entity: str, ids: Sequence[str]) -> dict[str, Any]:
+        return self._get("/rows", {"entity": entity, "ids": json.dumps(list(ids))})
+
     def eligible(self, entity: str, after: str | None, limit: int) -> dict[str, Any]:
         return self._get("/eligible", {"entity": entity, "after": after, "limit": limit})
 

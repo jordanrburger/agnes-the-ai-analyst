@@ -66,6 +66,7 @@ every copy the source no longer lists.
 - The target's own sessions and knowledge stay beside the copies.
 - The source wins on copies: when a copied item changes on the source, the
   source's version replaces any change made on the target.
+- A copied source gap cannot be merged with another gap on the target.
 - `agnes admin mirror reset` deletes every copy and copies everything again.
   People and groups the mirror created stay.
 

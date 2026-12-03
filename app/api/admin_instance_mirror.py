@@ -203,12 +203,16 @@ def mirror_rows(
     after_at: str | None = Query(default=None, max_length=64),
     after_key: str | None = Query(default=None, max_length=256),
     limit: int = Query(default=200, ge=1, le=export.MAX_ROWS),
+    ids: str | None = Query(default=None, max_length=8192),
     user: dict = Depends(export_access),
 ) -> Response:
     """One keyset page of settled, eligible root rows of `entity`, ordered by
     their change time and id, with references resolved to instance-neutral
-    values (emails, group names, agent owner and slug, domain slugs)."""
-    body = export.rows_page(_entity(entity), after_at, after_key, limit)
+    values (emails, group names, agent owner and slug, domain slugs). With
+    `ids` (a JSON list of at most 50), exactly those rows that are settled and
+    eligible, for the target's daily backfill."""
+    wanted = _ids(ids, "ids") if ids is not None else None
+    body = export.rows_page(_entity(entity), after_at, after_key, limit, wanted)
     _audit(user, entity, "rows", len(body["rows"]))
     return _encoded(body)
 

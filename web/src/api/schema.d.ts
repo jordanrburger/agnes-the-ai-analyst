@@ -113220,6 +113220,7 @@ export interface operations {
                 after_at?: string | null;
                 after_key?: string | null;
                 limit?: number;
+                ids?: string | null;
             };
             header?: {
                 authorization?: string | null;

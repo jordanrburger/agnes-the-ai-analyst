@@ -22,7 +22,10 @@ paying to analyse it again. Admin guide: `app/user_docs/instance-mirror.md`
   every page, maps references and upserts the page in one transaction. A daily
   reconcile pages through `/eligible` and deletes copies the source no longer
   lists (for every kind, also one no longer in `entities`), and the evidence rows
-  of copied proposals whose session became private. A reset deletes copies only
+  of copied proposals whose session became private; for the selected kinds it
+  also backfills, by id, rows the source lists that the target lacks (a session
+  rated or made public after the cursor passed it) and re-copies roots whose
+  eligible child rows are missing. A reset deletes copies only
   after the source answered; a reset or reconcile that finds a run in progress
   waits and retries. Selecting checks or open questions in `entities` brings
   the kinds they link to.
@@ -63,7 +66,8 @@ Never copied: chats with `private_since`, `memory_off` or a Brain Score run;
 telemetry sessions with a `private_client_sessions` row or `owner_source =
 'client'`; sessions whose effective sensitivity decision is not `normal` or that
 were purged; while the source rates sessions (`session_analysis.sensitivity`),
-telemetry sessions not rated yet; memory items with `private_source_at`; Brain Score test rows
+telemetry sessions not rated yet; memory items with `private_source_at`; open questions and their placements
+whose wording no eligible signal carries any more; Brain Score test rows
 (`test_run_id`); signals and proposal evidence from a session that is not
 eligible; rows that are themselves copies. A session is copied once it is
 settled: telemetry when the facets ledger matches its revision and owner, chat

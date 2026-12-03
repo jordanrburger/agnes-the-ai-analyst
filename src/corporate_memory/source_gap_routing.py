@@ -299,6 +299,8 @@ def merge_gaps(gap_ids: list[str], *, actor_id: str, mark_target: dict[str, Any]
     rows = {row["id"]: row for row in (_open_gap(gap_id) for gap_id in dict.fromkeys(gap_ids))}
     if len(rows) < 2:
         raise SourceGapError("nothing_to_merge", 422)
+    if any(row.get("mirrored_from") for row in rows.values()):
+        raise SourceGapError("copied_gap", 409)
     ordered = sorted(
         rows.values(), key=lambda r: (-int(r.get("support_distinct_users") or 0), r.get("created_at"), r["id"])
     )

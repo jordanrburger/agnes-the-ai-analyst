@@ -97,6 +97,14 @@ def thread_eligible(source: str, thread: str) -> str:
     )
 
 
+def _asked_by_eligible_signal(key: str) -> str:
+    folded = "lower(regexp_replace(btrim(qs.subject), '\\s+', ' ', 'g'))"
+    return (
+        f"exists (select 1 from memory_signals qs where {folded} = {key} and qs.{MARKER} is null "
+        f"and qs.test_run_id is null and qs.withdrawn_at is null and {thread_eligible('qs.source', 'qs.thread_id')})"
+    )
+
+
 def _session_children(source: str, thread: str) -> tuple[Child, ...]:
     on = f"c.source = '{source}' and c.thread_id = {thread}"
     return (
@@ -752,7 +760,7 @@ MEMORY_OPEN_QUESTIONS = Root(
         "decision_id",
     ),
     source="memory_open_questions t",
-    keep=f"t.{MARKER} is null and t.test_run_id is null",
+    keep=f"t.{MARKER} is null and t.test_run_id is null and {_asked_by_eligible_signal('t.question_key')}",
     cursor="t.decided_at",
     refs={"decided_by": USER},
     part=2,
@@ -790,7 +798,7 @@ MEMORY_OPEN_QUESTION_GROUPS = Root(
     key="question_key",
     columns=("question_key", "group_id", "split", "domain_id", "updated_by", "updated_at"),
     source="memory_open_question_groups t",
-    keep=f"t.{MARKER} is null and t.test_run_id is null",
+    keep=f"t.{MARKER} is null and t.test_run_id is null and {_asked_by_eligible_signal('t.question_key')}",
     cursor="t.updated_at",
     refs={"group_id": GROUP, "domain_id": DOMAIN, "updated_by": USER},
     part=2,

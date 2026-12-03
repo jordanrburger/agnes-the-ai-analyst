@@ -73,12 +73,22 @@ class InstanceMirrorPgRepository:
             return int(conn.execute(sa.text(sql), {"mirror_strict": strict}).scalar() or 0)
 
     def export_roots(
-        self, root: Root, after_at: str | None, after_key: str | None, limit: int, *, strict: bool
+        self,
+        root: Root,
+        after_at: str | None,
+        after_key: str | None,
+        limit: int,
+        *,
+        strict: bool,
+        ids: Sequence[str] | None = None,
     ) -> list[dict[str, Any]]:
         where = [root.keep]
         if root.settled:
             where.append(root.settled)
         params: dict[str, Any] = {"limit": limit, "mirror_strict": strict}
+        if ids is not None:
+            where.append(f"cast(t.{quote_ident(root.key)} as text) = any(:ids)")
+            params["ids"] = list(ids)
         if after_at is not None:
             where.append(
                 f"({root.cursor}, cast(t.{quote_ident(root.key)} as text)) > (cast(:after_at as timestamptz), :after_key)"
@@ -641,3 +651,18 @@ class InstanceMirrorPgRepository:
                 if held:
                     conn.execute(sa.text("select pg_advisory_unlock(hashtext(:key))"), {"key": name})
                     conn.commit()
+
+    @_every_run
+    def child_ids(self, root: Root, child: Child, root_ids: Sequence[str]) -> set[str]:
+        if len(child.key) != 1 or not root_ids:
+            return set()
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    f"select cast(c.{quote_ident(child.key[0])} as text) as id from {quote_ident(child.table)} c "
+                    f"join {quote_ident(root.table)} t on {child.join} "
+                    f"where cast(t.{quote_ident(root.key)} as text) = any(:ids) and t.{MARKER} is not null"
+                ),
+                {"ids": list(root_ids)},
+            )
+            return {str(row.id) for row in rows}

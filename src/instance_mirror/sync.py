@@ -23,6 +23,7 @@ ROOT_BATCH = 50
 CHILD_PAGE = 2000
 ELIGIBLE_PAGE = 2000
 DELETE_BATCH = 500
+BACKFILL_LIMIT = 5000
 SYNC = "sync"
 RECONCILE = "reconcile"
 RESET = "reset"
@@ -141,21 +142,7 @@ class Mirror:
             rows = page.get("rows") or []
             if not rows:
                 break
-            self.resolver.learn(page.get("refs") or {})
-            decoded, unmapped = self.resolver.decode(rows, root.refs, root.required)
-            children = self._children(root, decoded, stats)
-            written = self.repo.write_page(root, decoded, children, self.source_id)
-            if root.table == "client_sessions":
-                _project([str(row[root.key]) for row in decoded])
-            stats["pages"] += 1
-            stats["rows"] += len(rows)
-            stats["unmapped"] += unmapped
-            stats["written"] += written["written"]
-            stats["refused"] += written["refused"]
-            for name, counts in written["children"].items():
-                bucket = stats["children"].setdefault(name, {"written": 0, "refused": 0, "unmapped": 0})
-                bucket["written"] += counts["written"]
-                bucket["refused"] += counts["refused"]
+            self._land(root, page, stats)
             nxt = page.get("next")
             if not nxt:
                 break
@@ -165,6 +152,34 @@ class Mirror:
                 break
         stats["caught_up"] = not self.out_of_time()
         return stats
+
+    def _land(self, root: Root, page: Mapping[str, Any], stats: dict[str, Any]) -> None:
+        rows = page.get("rows") or []
+        self.resolver.learn(page.get("refs") or {})
+        decoded, unmapped = self.resolver.decode(rows, root.refs, root.required)
+        children = self._children(root, decoded, stats)
+        written = self.repo.write_page(root, decoded, children, self.source_id)
+        if root.table == "client_sessions":
+            _project([str(row[root.key]) for row in decoded])
+        stats["pages"] += 1
+        stats["rows"] += len(rows)
+        stats["unmapped"] += unmapped
+        stats["written"] += written["written"]
+        stats["refused"] += written["refused"]
+        for name, counts in written["children"].items():
+            bucket = stats["children"].setdefault(name, {"written": 0, "refused": 0, "unmapped": 0})
+            bucket["written"] += counts["written"]
+            bucket["refused"] += counts["refused"]
+
+    def refresh(self, root: Root, ids: Sequence[str]) -> int:
+        stats: dict[str, Any] = {"pages": 0, "rows": 0, "written": 0, "refused": 0, "unmapped": 0, "children": {}}
+        for chunk in _chunks(list(ids), ROOT_BATCH):
+            if self.out_of_time():
+                break
+            page = self.client.rows_by_ids(root.name, chunk)
+            if page.get("rows"):
+                self._land(root, page, stats)
+        return int(stats["written"])
 
     def _children(
         self, root: Root, decoded: Sequence[Mapping[str, Any]], stats: dict[str, Any]
@@ -196,7 +211,7 @@ class Mirror:
             out[child.name] = decoded_rows
         return out
 
-    def reconcile_root(self, root: Root) -> dict[str, int]:
+    def reconcile_root(self, root: Root, *, backfill: bool = True) -> dict[str, int]:
         eligible: set[str] = set()
         after: str | None = None
         while True:
@@ -217,13 +232,25 @@ class Mirror:
             cursor = ids[-1]
         deleted = sum(self.repo.delete_roots(root, chunk) for chunk in _chunks(gone, DELETE_BATCH))
         trimmed = 0
+        stale: set[str] = set()
         for child in root.children:
             if not child.where or len(child.key) != 1:
                 continue
             for chunk in _chunks(marked, ROOT_BATCH):
-                keep = self.client.eligible_children(root.name, child.name, chunk).get("ids") or []
-                trimmed += self.repo.delete_children_except(root, child, chunk, [str(v) for v in keep])
-        return {"eligible": len(eligible), "deleted": deleted, "children_deleted": trimmed}
+                keep = {str(v) for v in self.client.eligible_children(root.name, child.name, chunk).get("ids") or []}
+                trimmed += self.repo.delete_children_except(root, child, chunk, sorted(keep))
+                if keep - self.repo.child_ids(root, child, chunk):
+                    stale.update(chunk)
+        missing = sorted(eligible - set(marked))[:BACKFILL_LIMIT] if backfill else []
+        backfilled = self.refresh(root, missing) if missing else 0
+        refreshed = self.refresh(root, sorted(stale)) if stale and backfill else 0
+        return {
+            "eligible": len(eligible),
+            "deleted": deleted,
+            "children_deleted": trimmed,
+            "backfilled": backfilled,
+            "refreshed": refreshed,
+        }
 
 
 def _roots(entities: Sequence[str]) -> list[Root]:
@@ -292,7 +319,7 @@ def _run(
             due = reconcile if reconcile is not None else reconcile_due(repo, datetime.now(UTC))
             if due and not reset and not report.get("partial"):
                 reconcile_run = repo.start_run(RECONCILE, trigger)
-                outcome = {root.name: mirror.reconcile_root(root) for root in ROOTS}
+                outcome = {root.name: mirror.reconcile_root(root, backfill=root in roots) for root in ROOTS}
                 repo.finish_run(reconcile_run, "succeeded", {"entities": outcome}, None)
                 report["reconcile"] = outcome
         repo.finish_run(run_id, "succeeded", report, None)

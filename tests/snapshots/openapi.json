@@ -288577,7 +288577,7 @@
     },
     "/api/instance-mirror/rows": {
       "get": {
-        "description": "One keyset page of settled, eligible root rows of `entity`, ordered by\ntheir change time and id, with references resolved to instance-neutral\nvalues (emails, group names, agent owner and slug, domain slugs).",
+        "description": "One keyset page of settled, eligible root rows of `entity`, ordered by\ntheir change time and id, with references resolved to instance-neutral\nvalues (emails, group names, agent owner and slug, domain slugs). With\n`ids` (a JSON list of at most 50), exactly those rows that are settled and\neligible, for the target's daily backfill.",
         "operationId": "mirror_rows_api_instance_mirror_rows_get",
         "parameters": [
           {
@@ -288634,6 +288634,23 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "ids",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 8192,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Ids"
             }
           },
           {
