@@ -217,6 +217,8 @@ answer arrives, and the steps are not listed afterwards. When the work ended
 on a step that failed, or a step came back with a warning about a definition,
 a line with the reason or warning stays. If a step needed a connection you
 don't have yet, a line says which one and links to where you can connect it.
+On the Copilot engine, a new conversation can take a few extra seconds to load
+your connected tools. It uses the connections you already approved.
 Sources, questions and requests for permission show as before.
 
 In Slack, Teams and other places where a reply arrives as one message,

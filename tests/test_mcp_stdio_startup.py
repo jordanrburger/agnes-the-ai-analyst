@@ -59,6 +59,48 @@ def test_initialize_answers_quickly(tmp_path):
 BOUND_SECONDS = 4.0
 
 
+def test_copilot_can_initialize_after_its_discovery_probe(tmp_path, monkeypatch):
+    from app.chat.runner import _agnes_mcp_servers
+
+    monkeypatch.setenv("AGNES_HARNESS", "copilot")
+    monkeypatch.setenv("AGNES_SERVER", "http://127.0.0.1:9/agnes-api")
+    server = _agnes_mcp_servers()["agnes"]
+    env = {**os.environ, "AGNES_CONFIG_DIR": str(tmp_path), "PYTHONPATH": str(REPO)}
+    env.pop("AGNES_HARNESS")
+    client = {"name": "copilot", "version": "1"}
+    requests = [
+        {
+            "id": 1,
+            "method": "server/discover",
+            "params": {
+                "_meta": {
+                    "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                    "io.modelcontextprotocol/clientInfo": client,
+                    "io.modelcontextprotocol/clientCapabilities": {},
+                }
+            },
+        },
+        {
+            "id": 2,
+            "method": "initialize",
+            "params": {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": client},
+        },
+    ]
+    result = subprocess.run(
+        [sys.executable, "-m", "cli.main", *server["args"]],
+        cwd=REPO,
+        env={**env, **server["env"]},
+        input="".join(json.dumps({"jsonrpc": "2.0", **request}) + "\n" for request in requests),
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=True,
+    )
+    responses = {message["id"]: message for message in map(json.loads, result.stdout.splitlines())}
+    assert responses[1]["error"]["code"] == -32601
+    assert responses[2]["result"]["protocolVersion"] == "2025-11-25"
+
+
 def _config_with(tmp_path, monkeypatch, body):
     monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))
     if body is not None:

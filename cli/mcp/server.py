@@ -3734,6 +3734,17 @@ def install_client_record(server: MCPServer) -> None:
     server.__dict__[_CLIENT_RECORD_INSTALLED_ATTR] = True
 
 
+async def _run_handshake_stdio(server: MCPServer) -> None:
+    from mcp.server.runner import serve_loop
+    from mcp.server.stdio import stdio_server
+
+    lowlevel = server._lowlevel_server
+    async with stdio_server() as (reader, writer), lowlevel.lifespan(lowlevel) as state:
+        await serve_loop(
+            lowlevel, reader, writer, lifespan_state=state, init_options=lowlevel.create_initialization_options()
+        )
+
+
 def run() -> None:
     """Entry point — start the MCP server (stdio transport).
 
@@ -3782,7 +3793,10 @@ def run() -> None:
         step_data.register(mcp)
     else:
         install_client_record(mcp)
-    mcp.run()
+    if os.environ.get("AGNES_HARNESS") == "copilot":
+        asyncio.run(_run_handshake_stdio(mcp))
+    else:
+        mcp.run()
 
 
 if __name__ == "__main__":

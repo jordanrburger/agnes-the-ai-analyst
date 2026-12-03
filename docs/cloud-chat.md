@@ -670,6 +670,13 @@ the `X-Agnes-Mcp-Surface` request header that the server reads on a native
 `agnes-foundation`, so approvals, audit, step labels and turn records see the
 same `mcp__agnes-foundation__<tool>` name on both harnesses.
 
+The internal `agnes` stdio server uses the MCP initialize handshake in a
+Copilot sandbox. Copilot probes for the newer protocol before sending
+`initialize`. If loading the source catalog outlasts the probe, Copilot
+sends the handshake on the same connection. Using the handshake protocol
+for this subprocess lets both requests finish on that connection and
+preserves the source instructions loaded at startup.
+
 ### Marketplace plugins in a chat session
 
 A plugin in the user's stack reaches their chat session whole — skills, agents,
