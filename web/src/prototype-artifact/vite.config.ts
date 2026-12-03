@@ -1,3 +1,5 @@
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig, type UserConfig } from 'vite'
 import react from '@vitejs/plugin-react'
@@ -9,7 +11,7 @@ import { leaveInPlace } from './leaveInPlace'
 
 const webRoot = fileURLToPath(new URL('../..', import.meta.url))
 const here = (file: string) => fileURLToPath(new URL(file, import.meta.url))
-const outDir = process.env.PROTOTYPE_ARTIFACT_OUT ?? here('../../.prototype-artifact')
+const outDir = process.env.PROTOTYPE_ARTIFACT_OUT ?? join(tmpdir(), 'agnes-prototype-artifact')
 
 const replayConfig: UserConfig = {
   root: webRoot,

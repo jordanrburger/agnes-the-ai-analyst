@@ -18,6 +18,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -542,7 +543,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--states", type=Path, help="a UI-flow states.md whose paths are recorded too")
     parser.add_argument("--depth", type=int, default=1, help="how many clicks deep to follow in-app links")
     parser.add_argument("--limit", type=int, default=70, help="at most this many screens")
-    parser.add_argument("--out", type=Path, default=WEB / ".prototype-artifact")
+    parser.add_argument("--out", type=Path, default=Path(tempfile.gettempdir()) / "agnes-prototype-artifact")
     parser.add_argument("--title", help="artifact title (default: Prototype: <branch>)")
     parser.add_argument("--profile", default="dev", help="agnes CLI profile to publish with (never the production one)")
     args = parser.parse_args(argv)
