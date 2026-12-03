@@ -53,6 +53,7 @@ _VALIDATION_STUB_CONTEXT = {
     "short_answers": {"enabled": False},
     "texting_style": {"enabled": False},
     "data_app_agent_access": {"enabled": True},
+    "mention_count": {"enabled": True},
     "answer_card": {"enabled": True},
     "artifacts": {"enabled": True},
     "quick_choices": {"enabled": True},

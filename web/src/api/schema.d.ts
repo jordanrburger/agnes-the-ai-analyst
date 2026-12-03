@@ -104754,6 +104754,7 @@ export interface operations {
                 path_prefix?: string | null;
                 format?: string[] | null;
                 body_only?: boolean;
+                count_mentions?: string[] | null;
             };
             header?: {
                 authorization?: string | null;

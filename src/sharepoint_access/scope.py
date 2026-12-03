@@ -82,6 +82,10 @@ class Sql:
 _TRUE = Sql("TRUE")
 
 
+def raise_search_work_mem(conn: Any) -> None:
+    conn.execute(_RAISE_WORK_MEM, {"rs_work_mem": SEARCH_WORK_MEM})
+
+
 def merge_params(*parts: Sql) -> dict[str, Any]:
     merged: dict[str, Any] = {}
     for part in parts:
@@ -789,7 +793,7 @@ class ReadScope:
 
     def tune_search_connection(self, conn: Any) -> None:
         if self.sp_enforced:
-            conn.execute(_RAISE_WORK_MEM, {"rs_work_mem": SEARCH_WORK_MEM})
+            raise_search_work_mem(conn)
 
     def _readable_collection_filter(self, column: str) -> Sql:
         readable = self._unwidened_collection_ids
