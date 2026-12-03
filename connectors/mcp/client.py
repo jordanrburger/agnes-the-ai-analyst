@@ -1109,21 +1109,21 @@ class _Probe:
                 self.secrets.append(credential)
 
 
-def _personal_credential(
+def _credential_holder(
     source: Dict[str, Any], caller_user_id: Optional[str], caller_agent_id: Optional[str]
-) -> Tuple[bool, bool]:
+) -> Optional[str]:
     from src.agent_credentials import AgentCredentialUnavailable
 
     try:
         origin = credential_origin(source, caller_user_id=caller_user_id, caller_agent_id=caller_agent_id)
     except AgentCredentialUnavailable:
-        return True, True
+        return "agent"
     except Exception:  # noqa: BLE001
-        return False, False
+        return None
     if origin in ("user", "agent"):
-        return True, origin == "agent"
+        return origin
     per_user = (source.get("scope") or "shared").lower() == "per_user"
-    return origin == "none" and (per_user or (source.get("auth_method") or "").lower() == "oauth"), False
+    return "user" if origin == "none" and (per_user or (source.get("auth_method") or "").lower() == "oauth") else None
 
 
 _REJECT_AFTER_FRESH_TOKEN = timedelta(minutes=2)
@@ -1178,7 +1178,8 @@ async def _observe_failure(
     agent_held = False
     fresh_refused = False
     if pinned is None and (probe.http_status in (401, 403) or mcp_source_health.is_auth_failure(exc)):
-        personal, agent_held = await asyncio.to_thread(_personal_credential, source, caller_user_id, caller_agent_id)
+        holder = await asyncio.to_thread(_credential_holder, source, caller_user_id, caller_agent_id)
+        personal, agent_held = holder is not None, holder == "agent"
         if personal and (probe.http_status or mcp_source_health.http_status_of(exc)) == 401:
             fresh_refused = await asyncio.to_thread(
                 _reject_stored_oauth_sign_in,

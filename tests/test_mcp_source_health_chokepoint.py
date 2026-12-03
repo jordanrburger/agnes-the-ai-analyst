@@ -137,6 +137,7 @@ def test_a_401_on_an_agent_credential_names_it_instead_of_the_owners_sign_in(sta
     from datetime import datetime, timezone
 
     from app.api.mcp_policy import connection_error_text, upstream_failure_text
+    from app.services.passthrough_call import UNAVAILABLE, _failure
     from app.services.slack_mcp import SLACK_ENDPOINT
 
     class Tokens:
@@ -150,8 +151,6 @@ def test_a_401_on_an_agent_credential_names_it_instead_of_the_owners_sign_in(sta
         source = _source(f"{base}/status401", auth_method=auth_method, scope="per_user")
         exc = _fails(source, caller_user_id="owner1", caller_agent_id="agent-1")
     assert exc.mcp_diagnosis.agent_credential is True
-    from app.services.passthrough_call import UNAVAILABLE, _failure
-
     assert _failure(exc)[0] == UNAVAILABLE
     slack = {"id": "src_stub", "name": "Slack", "url": SLACK_ENDPOINT, "auth_method": auth_method, "scope": "per_user"}
     slack_refusal = Exception()
