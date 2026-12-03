@@ -334,7 +334,7 @@ def test_one_skip_names_many_ui_files_and_refuses_what_is_not_one(sandbox: Sandb
     other = "web/src/pages/Other.tsx"
     listing = tmp_path / "paths.txt"
     listing.write_text(f"{UI_FILE}\n\n{other}\n")
-    for args in ([UI_FILE, other, "brand name only"], ["--from", str(listing), "brand name only"]):
+    for args in ([UI_FILE, other, f"{UI_FILE} only reads the brand"], ["--from", str(listing), "brand name only"]):
         assert [skip.path for skip in flow.skip_requests(sandbox.root, args)] == [UI_FILE, other]
     sandbox.change_ui()
     planned = "web/src/pages/Planned.tsx"

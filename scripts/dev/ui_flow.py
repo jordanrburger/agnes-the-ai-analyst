@@ -1072,7 +1072,7 @@ def skip_requests(root: Path, args: list[str]) -> list[Skip]:
     reason = args[-1].strip()
     if len(args) < 2 or not reason or args[:-1] == ["--from"]:
         raise GateError('skip takes the paths, then the reason: skip <path>... "<why it is not visual>"')
-    if is_ui_path(reason) or (root / reason).is_file():
+    if len(reason.split()) == 1 and (is_ui_path(reason) or (root / reason).is_file()):
         raise GateError(f"the last argument is the reason the change is not visual, and {reason} is a path")
     paths = skip_paths(args[:-1])
     outside = [path for path in paths if not is_ui_path(path)]
