@@ -303,11 +303,7 @@ def document_head(title: str, swatches: dict[str, str], description: Description
         f"<title>{html.escape(title)}</title>"
         f'<script type="application/json" id="{CONFIG_ID}">{payload}</script>'
         f'<style data-from="prototype-document">{PAGE_CSS}'
-        + (
-            f"@media (prefers-color-scheme: light){{:root{{{tokens}}}}}"
-            if tokens
-            else ""
-        )
+        + (f"@media (prefers-color-scheme: light){{:root{{{tokens}}}}}" if tokens else "")
         + "</style>"
     )
 

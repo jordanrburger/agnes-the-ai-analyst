@@ -16,6 +16,7 @@ import argparse
 import json
 import re
 import sys
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -79,6 +80,10 @@ def reach(frame: Any, path: str, title: str) -> str:
     return "menu"
 
 
+def reach_path(frame: Any, path: str) -> str:
+    return reach(frame, path, path)
+
+
 def walk(page: Any, frame: Any, out: Path, label: str, pages: list[dict[str, str]]) -> list[dict[str, Any]]:
     screens = []
     for index, screen in enumerate(pages):
@@ -140,6 +145,14 @@ def simulate_write(page: Any, frame: Any, out: Path, label: str, pages: list[dic
     return {"clicked": True, "marks": shown, "simulated": shown.startswith("Simulated")}
 
 
+def guarded(check: Any, fallback: dict[str, Any]) -> dict[str, Any]:
+    try:
+        result: dict[str, Any] = check()
+        return result
+    except Exception as problem:
+        return {**fallback, "error": str(problem).splitlines()[0]}
+
+
 def collect_errors(into: list[str]) -> Any:
     def keep(message: Any) -> None:
         where = message.location.get("url", "")
@@ -184,8 +197,11 @@ def run(url: str, token: str | None, out: Path, widths: list[int], themes: list[
                 around = document_checks(page, frame, out, label)
                 expand(page, frame)
                 screens = walk(page, frame, out, label, chosen)
-                edit_mode = edit_mode_check(page, frame)
-                success = simulated_success_check(page, frame, out, label, lambda path, f=frame: reach(f, path, path))
+                edit_mode = guarded(partial(edit_mode_check, page, frame), {"edit_field_in_prototype": None})
+                success = guarded(
+                    partial(simulated_success_check, page, frame, out, label, partial(reach_path, frame)),
+                    {"passed": None},
+                )
                 write = simulate_write(page, frame, out, label, pages)
                 violations = frame.evaluate("() => window.__prototypeViolations || []")
                 errors = frame.evaluate("() => window.__prototypeErrors || []")

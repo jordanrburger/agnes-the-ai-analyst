@@ -89,12 +89,26 @@ def expand(page: Any, frame: Any) -> None:
         page.wait_for_timeout(600)
 
 
+IN_VIEW_TEXT = """() => {
+  const fits = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.top > 80 && r.bottom < innerHeight - 80 }
+  const target = [...document.querySelectorAll('#agnes-spa h1, #agnes-spa h2, #agnes-spa p, #agnes-spa span')]
+    .find((el) => el.textContent.trim().length > 3 && !el.closest('a, button') && fits(el))
+  if (target) target.setAttribute('data-prototype-check', 'text')
+  return !!target
+}"""
+
+
 def edit_mode_check(page: Any, frame: Any) -> dict[str, Any]:
-    target = frame.locator("#agnes-spa h1, #agnes-spa h2, #agnes-spa p").first
-    if target.count():
-        target.click()
+    clicked = False
+    if frame.evaluate(IN_VIEW_TEXT):
+        try:
+            frame.locator('[data-prototype-check="text"]').first.click(timeout=5000)
+            clicked = True
+        except Exception:
+            clicked = False
         page.wait_for_timeout(600)
     return {
+        "clicked_text": clicked,
         "stage_contenteditable": frame.evaluate(
             "() => document.getElementById('agnes-prototype-stage').getAttribute('contenteditable')"
         ),
