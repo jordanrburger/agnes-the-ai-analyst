@@ -449,6 +449,8 @@ export function useAskThread(
         onStatus: (status) => {
           if (status.phase === 'failed')
             now()?.fail(status.message ?? 'The connection to Agnes dropped.')
+          else if (status.phase === 'idle' && isBusy(latest.current))
+            now()?.fail('The connection to Agnes dropped before the answer came back. Try again.')
         },
         onUndelivered: () => now()?.fail('Agnes didn’t get your question. Try again.'),
         onAdmitting: () => now()?.patch({ status: 'working', note: 'Thinking' }),
