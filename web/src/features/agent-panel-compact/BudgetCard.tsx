@@ -1,4 +1,4 @@
-import { Button, UsageBar } from '@keboola/design'
+import { Button, ButtonInline, UsageBar } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { placeErrors } from '../../api/errorMessages'
@@ -173,7 +173,10 @@ export function BudgetCard({
         form={draft.form}
         creating={draft.kind === 'create'}
         errors={errors}
-        onChange={(next) => setDraft({ kind: draft.kind, form: next })}
+        onChange={(next) => {
+          if (local || failure) clear()
+          setDraft({ kind: draft.kind, form: next })
+        }}
       />
       <div className="agent-panel-compact__actions">
         <Button variant="primary" size="small" disabled={busy} onClick={submit}>
@@ -204,19 +207,17 @@ export function BudgetCard({
         <>
           <p className="agent-panel__quiet">{mandateExpiry(standing)}</p>
           <div className="agent-panel-compact__actions">
-            <Button
-              variant="secondary"
-              size="small"
+            <ButtonInline
+              color="link"
               disabled={busy}
               onClick={() =>
                 open({ kind: 'edit', form: { ...editFormOf(standing), period: 'none' } })
               }
             >
               Edit
-            </Button>
-            <Button
-              variant="danger"
-              size="small"
+            </ButtonInline>
+            <ButtonInline
+              color="danger"
               disabled={busy}
               onClick={() => {
                 clear()
@@ -224,7 +225,7 @@ export function BudgetCard({
               }}
             >
               Revoke
-            </Button>
+            </ButtonInline>
           </div>
         </>
       ) : null}
@@ -244,14 +245,13 @@ export function BudgetCard({
               No spending budget yet. This agent can buy nothing until you set one.
             </p>
           )}
-          <div className="agent-panel-compact__actions">
-            <Button
-              variant="secondary"
-              size="small"
+          <div className="sched-list__more">
+            <ButtonInline
+              color="link"
               onClick={() => open({ kind: 'create', form: blankBudget(Date.now()) })}
             >
               {shared ? 'Use my own spending budget' : 'Set a spending budget'}
-            </Button>
+            </ButtonInline>
           </div>
         </>
       ) : null}
