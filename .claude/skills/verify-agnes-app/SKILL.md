@@ -56,8 +56,15 @@ What the launcher does, in order:
    listens on it or on its Postgres port and no other checkout owns its run
    dir. Every helper (`doctor.sh`, `cli.sh`, `cleanup.sh`, `port.sh`, ...)
    then finds the same port for this checkout without being told.
-   `AGNES_VERIFY_PORT=<n>` or `auto` (the derived port) pins it and refuses a
-   taken port instead; pass the same value to every helper. A uvicorn left on
+   `AGNES_VERIFY_PORT=auto` keeps off `9100` (for a second instance beside the
+   Browser pane's): it takes this checkout's last port unless that is `9100`,
+   else the derived one, else the next free one, and helpers given `auto` find
+   the port it took. `AGNES_VERIFY_PORT=<n>` pins it and refuses a taken port
+   instead; pass the same value to every helper. Each launch records its port
+   and run dir in `$TMPDIR/agnes-verify-checkouts/<key>.port` and `.run`
+   (`port.sh --launched` prints both); the UI flow gate reads that record
+   first, so it finds this checkout's running instance whatever
+   `AGNES_VERIFY_PORT` its own environment holds. A uvicorn left on
    the port by an earlier launch of the same checkout is stopped and replaced.
    Another launch holding the run dir (`launch.lock`) is refused; never run
    cleanup for a run that is not yours.
@@ -285,7 +292,7 @@ and where the seed puts it: [`demo/routes.md`](demo/routes.md).
 Act on the `launch: FAILED` line without asking the user, then launch again:
 
 - **Port taken** (`port N is taken by pid ...`): only with a pinned
-  `AGNES_VERIFY_PORT`. Unset it, or, for the Browser pane, launch from the
+  `AGNES_VERIFY_PORT=<n>`. Unset it, or, for the Browser pane, launch from the
   shell instead; the launcher then picks a free port by itself.
 - **Run dir in use by another launch**: another session owns it. Unset
   `AGNES_VERIFY_PORT` so this checkout gets its own port. A run dir held by a

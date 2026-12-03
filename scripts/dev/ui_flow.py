@@ -229,17 +229,39 @@ def protected_in(root: Path, mode: str, paths: list[str], ui_work: bool) -> list
     return [p for p in paths if p.startswith(PROTECTED_PREFIXES) and not p.startswith(SHARED_UI_PREFIXES)]
 
 
-def sandbox_of(root: Path) -> Sandbox:
+def port_script(root: Path, *args: str) -> tuple[list[str], str | None]:
     try:
         result = subprocess.run(
-            [str(root / SCRIPTS / "port.sh")], capture_output=True, text=True, check=False, timeout=10
+            [str(root / SCRIPTS / "port.sh"), *args], capture_output=True, text=True, check=False, timeout=10
         )
     except (OSError, subprocess.SubprocessError) as error:
-        return Sandbox(None, None, f"{SCRIPTS}/port.sh could not run: {error}")
-    text = result.stdout.strip()
-    if result.returncode != 0 or not text.isdigit():
+        return [], f"{SCRIPTS}/port.sh could not run: {error}"
+    lines = result.stdout.strip().splitlines()
+    if result.returncode != 0 or not lines or not lines[0].strip().isdigit():
         output = (result.stderr or result.stdout).strip().splitlines()
-        return Sandbox(None, None, f"{SCRIPTS}/port.sh exited {result.returncode}: {output[-1] if output else ''}")
+        return [], f"{SCRIPTS}/port.sh exited {result.returncode}: {output[-1] if output else ''}"
+    return [line.strip() for line in lines], None
+
+
+def launched_sandbox(root: Path) -> Sandbox | None:
+    lines, problem = port_script(root, "--launched")
+    if problem is not None or len(lines) < 2 or not lines[1]:
+        return None
+    run_dir = Path(lines[1])
+    if not (is_own_directory(run_dir) and (run_dir / "owner").is_file() and launched_from(run_dir, root)):
+        return None
+    sandbox = Sandbox(int(lines[0]), run_dir, None, branch_slug(branch_of(root)), branch_created_at(root))
+    return sandbox if instance_is_up(sandbox) else None
+
+
+def sandbox_of(root: Path) -> Sandbox:
+    launched = launched_sandbox(root)
+    if launched is not None:
+        return launched
+    lines, problem = port_script(root)
+    if problem is not None:
+        return Sandbox(None, None, problem)
+    text = lines[0]
     explicit = os.environ.get("AGNES_VERIFY_RUN_DIR")
     run_dir = Path(explicit) if explicit else Path(tempfile.gettempdir()) / f"agnes-verify-{text}"
     owned = run_dir if is_own_directory(run_dir) and launched_from(run_dir, root) else None

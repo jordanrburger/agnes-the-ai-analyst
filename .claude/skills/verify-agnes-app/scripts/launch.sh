@@ -53,6 +53,7 @@ choose_port() {
   recorded="$(env -u AGNES_VERIFY_PORT "$SCRIPTS/port.sh")"
   derived="$("$SCRIPTS/port.sh" --derived)"
   for candidate in $recorded 9100 "$derived"; do
+    [[ -z "$AUTO" || "$candidate" != 9100 ]] || continue
     if port_free_for_us "$candidate"; then echo "$candidate"; return 0; fi
   done
   for step in $(seq 1 79); do
@@ -79,6 +80,11 @@ stop_left_watch() {
 source "$SCRIPTS/run-lock.sh"
 TRIED=""
 PINNED="${AGNES_VERIFY_PORT:-}"
+AUTO=""
+if [[ "$PINNED" == auto ]]; then
+  AUTO=1
+  PINNED=""
+fi
 while :; do
   if [[ -n "$PINNED" ]]; then
     PORT="$("$SCRIPTS/port.sh")"
@@ -107,7 +113,11 @@ while :; do
   exec 9>&-
   TRIED="$TRIED $PORT"
 done
-[[ -n "$PINNED" || "$PORT" == 9100 ]] || echo "launch: port 9100 is held by another instance or checkout; this checkout uses port $PORT (helpers find it without AGNES_VERIFY_PORT)"
+if [[ -n "$AUTO" ]]; then
+  echo "launch: AGNES_VERIFY_PORT=auto; this checkout uses port $PORT (helpers and the UI flow gate find it from the launch record)"
+elif [[ -z "$PINNED" && "$PORT" != 9100 ]]; then
+  echo "launch: port 9100 is held by another instance or checkout; this checkout uses port $PORT (helpers find it without AGNES_VERIFY_PORT)"
+fi
 PG_PORT="${AGNES_VERIFY_PG_PORT:-$((PORT + 46000))}"
 DB_URL="postgresql+psycopg://agnes@127.0.0.1:$PG_PORT/agnes"
 mkdir -p "$STATE"
@@ -138,6 +148,9 @@ mkdir -p -m 700 "$(dirname "$RECORD")"
 owned_dir "$(dirname "$RECORD")"
 echo "$PORT" >"$RECORD.$$"
 mv -f "$RECORD.$$" "$RECORD"
+RUN_RECORD="$("$SCRIPTS/port.sh" --run-record-file)"
+echo "$RUN_DIR" >"$RUN_RECORD.$$"
+mv -f "$RUN_RECORD.$$" "$RUN_RECORD"
 
 if own_orphan "$PORT"; then
   ORPHAN="$(listener_of "$PORT")"
