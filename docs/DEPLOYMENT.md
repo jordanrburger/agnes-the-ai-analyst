@@ -1257,9 +1257,11 @@ bge-m3 and about 0.5 GB for bge-small, in each of the worker (topic clustering,
 the backfill) and the API process (Collections search). On a CPU bge-m3 embeds about 0.6
 chunks per second and bge-small about 9 (900-character chunks, one machine); a
 model server set under `search.embeddings` replaces the built-in model for
-artifacts and collections, and their text goes to that server. Notes, session
-analysis and corporate memory always use the built-in model, so their text stays
-on the instance; the worker and the API process still load that model on demand.
+artifacts and collections, and their text and search queries go to that server.
+With a bge-m3 model so do the Brain's open knowledge questions, source gaps and
+the memory items compared with them. Notes, session analysis and company memory search
+always use the built-in model; the worker and the API process still load that
+model on demand.
 
 Chunks indexed before an instance had the extra have no vector. The
 `corpus-chunks-embed` job fills them in, with no re-ingest. The scheduler

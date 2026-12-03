@@ -10,7 +10,7 @@ APPLIED = "keboola_gpu_applied"
 SWITCH = "keboola_gpu_search"
 NOT_SWITCHED_ON = "Not switched on for this instance. Ask whoever runs your server."
 NOT_SET_UP = "Not set up on this instance. Ask whoever runs your server."
-STILL_IN_USE = "Still in use: text of documents and artifacts is sent to it. Choose a built-in model to stop."
+STILL_IN_USE = "Still in use: text of documents, artifacts and searches is sent to it. Choose a built-in model to stop."
 _PRESET_NAMES = {
     "embeddings": {
         "url": "embeddings_url",

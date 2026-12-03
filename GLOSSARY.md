@@ -960,7 +960,7 @@ Artifact search that ranks by meaning: the current version of each Artifact and 
 _Avoid_: Vector search, AI search, smart search
 
 **Keboola GPU**:
-The choice of search model that uses a model service from Keboola for Semantic search and Collections. Whoever runs the server switches it on and writes its addresses and models into the instance configuration; choosing it copies them into the search settings, and the admin adds only the access key. Text of documents and artifacts is sent to the service. Not a built-in model, which runs inside the instance.
+The choice of search model that uses a model service from Keboola for Semantic search and Collections. Whoever runs the server switches it on and writes its addresses and models into the instance configuration; choosing it copies them into the search settings, and the admin adds only the access key. The service receives the text of documents and artifacts, search queries and the text found for them, and the Brain's open knowledge questions, source gaps and the memory items compared with them. Not a built-in model, which runs inside the instance.
 _Avoid_: Hosted model, GPU model, managed embeddings
 
 **Access end date**:
