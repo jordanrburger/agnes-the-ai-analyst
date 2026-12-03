@@ -10,7 +10,7 @@ import {
   type ConnectorWithToken,
   type IssueConnector,
 } from '../../features/admin-issue-connectors/api'
-import { CONNECTOR_COLUMNS, pausedReason } from '../../features/admin-issue-connectors/columns'
+import { connectorColumns, pausedReason } from '../../features/admin-issue-connectors/columns'
 import {
   CreateConnectorDialog,
   EditConnectorDialog,
@@ -29,6 +29,10 @@ export const Route = createFileRoute('/admin/issues_/connectors')({
 function AdminIssueConnectorsRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const accountsV2 = bootstrap.flags?.guards.service_accounts_v2 === true
+  const activateHint = accountsV2
+    ? 'Activate it from Open service account in the row’s menu.'
+    : 'Activate it in People, under Service accounts.'
+  const columns = useMemo(() => connectorColumns(activateHint), [activateHint])
   const client = useMemo(() => issueConnectorsApi(api), [api])
   const queryClient = useQueryClient()
   const { term, setTerm } = useUrlSearchTerm()
@@ -118,7 +122,7 @@ function AdminIssueConnectorsRoute() {
         searchText: (row) => [row.name, ...row.match_email_domains],
       }}
       body={{
-        columns: CONNECTOR_COLUMNS,
+        columns,
         rowKey: (row) => row.id,
         pinnedActions: true,
         onRowActivate: openEdit,
@@ -129,9 +133,7 @@ function AdminIssueConnectorsRoute() {
             {
               label: 'Rotate token…',
               disabled: !row.service_account_active,
-              disabledReason: accountsV2
-                ? 'Its service account is deactivated, so a new token would not work. Activate it from Open service account first.'
-                : 'Its service account is deactivated, so a new token would not work. Activate it in People, under Service accounts, first.',
+              disabledReason: `Its service account is deactivated, so a new token would not work. ${activateHint}`,
               onSelect: () => openRotate(row),
             },
             ...(row.filing_paused_at

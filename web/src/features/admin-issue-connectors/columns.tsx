@@ -22,11 +22,11 @@ export function pausedReason(row: IssueConnector): string {
   return row.filing_paused_reason ? sentence(row.filing_paused_reason) : 'Filing was paused.'
 }
 
-function connectorProblem(row: IssueConnector) {
+function connectorProblem(row: IssueConnector, activateHint: string) {
   if (!row.service_account_active)
     return {
       mark: <StatusMark tone="unavailable" label="Service account deactivated" quiet />,
-      reason: undefined,
+      reason: activateHint,
     }
   if (!row.enabled)
     return { mark: <StatusMark tone="unavailable" label="Turned off" quiet />, reason: undefined }
@@ -62,11 +62,19 @@ function domainWords(row: IssueConnector): string {
   const domains = row.match_email_domains
   if (domains.length === 0) return 'No email domains: every poster is an external reporter'
   if (domains.length <= DOMAINS_SHOWN) return domains.join(', ')
-  return `${domains.slice(0, DOMAINS_SHOWN).join(', ')} and ${pluralize(domains.length - DOMAINS_SHOWN, 'more domain')}`
+  return `${domains.slice(0, DOMAINS_SHOWN).join(', ')} and ${pluralize(domains.length - DOMAINS_SHOWN, 'more domain')}, all listed in Edit`
 }
 
-function NameCell({ row, shown }: { row: IssueConnector; shown: ReadonlySet<string> }) {
-  const problem = connectorProblem(row)
+function NameCell({
+  row,
+  shown,
+  activateHint,
+}: {
+  row: IssueConnector
+  shown: ReadonlySet<string>
+  activateHint: string
+}) {
+  const problem = connectorProblem(row, activateHint)
   const lines = [
     problem && (
       <span key="status">
@@ -101,11 +109,11 @@ function NameCell({ row, shown }: { row: IssueConnector; shown: ReadonlySet<stri
   )
 }
 
-export const CONNECTOR_COLUMNS: Column<IssueConnector>[] = [
+export const connectorColumns = (activateHint: string): Column<IssueConnector>[] => [
   {
     id: 'name',
     header: 'Issue Connector',
-    cell: (row, shown) => <NameCell row={row} shown={shown} />,
+    cell: (row, shown) => <NameCell row={row} shown={shown} activateHint={activateHint} />,
   },
   {
     id: 'feed',
