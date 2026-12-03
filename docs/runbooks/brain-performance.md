@@ -18,7 +18,10 @@ a subject, a definition, a Brain Score set, a memory domain), and loads each
 `--runs` times in headless Chromium: the first load cold, the rest warm. Then it
 calls each API endpoint those pages used on its own, `--api-repeats` times.
 It needs the Python Playwright browser once: `.venv/bin/playwright install
-chromium --only-shell`. A run takes a few minutes and sends one request at a
+chromium --only-shell`, or `.venv/bin/playwright install chromium` for
+`--headed`, which opens a visible window and closes it at the end. Prod load
+times swing by 2x within minutes, so judge medians of at least five loads
+(`--runs 5`), not one run. A run takes a few minutes and sends one request at a
 time, so it is safe against production.
 
 It writes `<timestamp>.json` (every load, every API call with start, duration,

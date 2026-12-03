@@ -333,6 +333,7 @@ def main() -> int:
     parser.add_argument("--runs", type=int, default=3, help="loads per page; the first is cold")
     parser.add_argument("--api-repeats", type=int, default=3)
     parser.add_argument("--settle-ms", type=int, default=750)
+    parser.add_argument("--headed", action="store_true", help="open a visible browser window instead of headless")
     parser.add_argument("--out", type=pathlib.Path, required=True, help="folder for <timestamp>.json and .md")
     parser.add_argument("--previous", type=pathlib.Path, help="earlier JSON to compare against")
     args = parser.parse_args()
@@ -344,7 +345,7 @@ def main() -> int:
     cookie = {"name": "access_token", "value": token, "domain": host, "path": "/", "secure": True, "httpOnly": True}
     pages_out: list[dict[str, Any]] = []
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch()
+        browser = playwright.chromium.launch(headless=not args.headed)
         scout = browser.new_context()
         scout.add_cookies([cookie])
         paths = discover(scout, origin, args.start, args.settle_ms) + args.page
@@ -390,6 +391,7 @@ def main() -> int:
             "server": origin,
             "measured_at": stamp,
             "runs": args.runs,
+            "headed": args.headed,
             "server_version": server_version(origin, token),
             "client_git_sha": subprocess.run(
                 ["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True, check=False
