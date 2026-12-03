@@ -301,6 +301,7 @@ _ARTIFACT_REFS: tuple[Ref, ...] = (
     *_moves("artifact_assets", "created_by"),
     *_moves("artifact_comment_mentions", "mentioned_by_user_id", "mentioned_user_id"),
     *_not_refs("artifact_comment_mentions", "email_sent_at"),
+    *_moves("artifact_comment_reactions", "user_id"),
     *_moves("artifact_comment_replies", "author_user_id"),
     *_moves("artifact_comment_threads", "author_user_id", "status_by"),
     *_moves("artifact_data_snapshots", "refreshed_by"),

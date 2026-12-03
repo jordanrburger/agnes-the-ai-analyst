@@ -5955,6 +5955,18 @@ comment <id> --thread T --body B`, MCP `artifact_comment_reply`. The web
 panel and the review page render bodies without HTML parsing, because a
 comment is another person's text.
 
+Reactions: `PUT /api/artifacts/{id}/comments/{thread_id}/reactions`
+`{comment_id, reaction}` sets the caller's one Reaction (`up`, `down`,
+`heart`, or `null` to take it back) on the thread's opening comment or a
+reply, through `ArtifactsService.react`: the reply authority
+(`_require_comment_authority`, a visible thread, not in the trash), a person
+only (an agent principal or a guest is refused), never on their own comment.
+Every thread and reply the main-origin API returns carries
+`reactions: {counts, names, mine}`. Stored in `artifact_comment_reactions`
+(primary key `(target_id, user_id)`, cascading from the thread and the reply,
+a CHECK on the value set). No notification, no webhook event, no CLI or MCP
+write; the review page on the reader host does not show them yet.
+
 **Links work everywhere.** Every `agnes artifact …` command and every
 single-artifact `artifact_*` MCP tool accepts an artifact id, a share id, a
 reader link (`https://<reader host>/p/<share_id>[/…]`) or the detail-page URL
@@ -5980,8 +5992,9 @@ the existence non-leak holds.
 
 **Audit.** `artifact.comment.create` (thread id, kind, version, size —
 never the body, quote or title), `artifact.comment.reply`,
-`artifact.comment.status` (thread id, new status, version) and
-`artifact.comment.delete`. Reading comments is `artifact.read`; the
+`artifact.comment.status` (thread id, new status, version),
+`artifact.comment.delete` and `artifact.comment.react` (thread id, comment
+id, the Reaction). Reading comments is `artifact.read`; the
 reader-host list is `exempt:noise`. Rows written before 0130 under
 `artifact.comment.resolve` and `artifact.feedback.*` are kept and
 classified as their successors through `LEGACY_ALIASES`.

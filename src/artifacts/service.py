@@ -155,6 +155,7 @@ from src.models.artifacts import (
     ARTIFACT_AUDIENCES,
     ARTIFACT_CONTENT_KINDS,
     ARTIFACT_VISIBILITIES,
+    COMMENT_REACTIONS,
     COMMENT_STATUSES,
     HEAD_MODES,
 )
@@ -4304,7 +4305,7 @@ class ArtifactsService:
             )
             counts = self.comments.counts(artifact_id, page_id=scope_page, exclude_page_ids=excluded, **author)
         return {
-            "data": self._with_author_names(rows),
+            "data": self._with_author_names(rows, viewer=self._comment_author_id(actor)),
             "scope": scope,
             "counts": counts,
             "may_comment": open_for_you,
@@ -4373,7 +4374,36 @@ class ArtifactsService:
         artifact = self._require(artifact_id)
         thread = self._require_thread(artifact_id, thread_id)
         self._require_thread_visible(actor, artifact, thread)
-        return self._with_author_names([thread])[0]
+        return self._with_author_names([thread], viewer=self._comment_author_id(actor))[0]
+
+    def react(self, *, actor: Any, artifact_id: str, thread_id: str, comment_id: str, reaction: str | None) -> dict:
+        """Set the caller's one reaction on a thread's opening comment or one
+        of its replies, or take it back with ``None``. Whoever may reply may
+        react, never to their own comment; answers the whole thread."""
+        if reaction is not None:
+            _one_of("reaction", reaction, COMMENT_REACTIONS)
+        artifact = self._require(artifact_id)
+        self._refuse_if_trashed(artifact)
+        self._require_comment_authority(actor, artifact)
+        user_id = None if guest_of(actor) is not None else self._comment_author_id(actor)
+        if not user_id:
+            raise InsufficientLevel("a reaction needs a signed-in person")
+        thread = self._require_thread(artifact_id, thread_id)
+        self._require_thread_visible(actor, artifact, thread)
+        if comment_id == thread_id:
+            target: dict | None = thread
+        else:
+            target = next((r for r in thread.get("replies") or [] if r.get("id") == comment_id), None)
+        if target is None:
+            raise NotFound("no such comment")
+        if target.get("author_user_id") == user_id:
+            raise InsufficientLevel("you cannot react to your own comment")
+        try:
+            self.comments.set_reaction(thread_id=thread_id, target_id=comment_id, user_id=user_id, reaction=reaction)
+        except KeyError as exc:
+            raise NotFound("no such comment") from exc
+        updated = self._require_thread(artifact_id, thread_id)
+        return self._with_author_names([updated], viewer=user_id)[0]
 
     def reply(
         self, *, actor: Any, artifact_id: str, thread_id: str, body: str, mentions: list[str] | None = None
@@ -4552,7 +4582,7 @@ class ArtifactsService:
             actor=actor,
             attributes={"agnes.comment.action": f"status.{status}"},
         )
-        return self._with_author_names([updated])[0]
+        return self._with_author_names([updated], viewer=self._comment_author_id(actor))[0]
 
     def delete_thread(self, *, actor: Any, artifact_id: str, thread_id: str) -> None:
         """Delete a thread and its replies (cascade) — an Editor, or the
@@ -4577,12 +4607,13 @@ class ArtifactsService:
         self.notify_changed(artifact_id, "comment", comment_author=thread.get("author_user_id"))
 
     @staticmethod
-    def _with_author_names(threads: list[dict]) -> list[dict]:
+    def _with_author_names(threads: list[dict], *, viewer: str | None = None) -> list[dict]:
         """Stamp ``author_name`` on every thread and reply — the author's
         current display name, "former guest" for a row written by a guest
         before guest invitations were retired. One lookup per distinct user,
         and a lookup failure labels the row "a reader" rather than failing
-        the list."""
+        the list. Also turns each comment's reactions into counts, the names
+        of who reacted and ``viewer``'s own reaction."""
         cache: dict[str, str] = {}
         guest_names = guest_labels(
             row.get("author_guest_id") for thread in threads for row in [thread, *(thread.get("replies") or [])]
@@ -4610,6 +4641,15 @@ class ArtifactsService:
         def labelled(row: dict) -> None:
             if "mentions" in row:
                 row["mentions"] = [{"user_id": m["user_id"], "name": name(m["user_id"])} for m in row["mentions"]]
+            raw = row.get("reactions")
+            if isinstance(raw, dict) and "counts" in raw:
+                return
+            by_reaction = raw if isinstance(raw, dict) else {}
+            row["reactions"] = {
+                "counts": {r: len(by_reaction.get(r) or []) for r in COMMENT_REACTIONS},
+                "names": {r: [name(u) for u in by_reaction.get(r) or []] for r in COMMENT_REACTIONS},
+                "mine": next((r for r in COMMENT_REACTIONS if viewer and viewer in (by_reaction.get(r) or [])), None),
+            }
 
         for thread in threads:
             if "id" in thread:

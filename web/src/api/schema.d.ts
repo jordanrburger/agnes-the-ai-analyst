@@ -10687,6 +10687,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/{artifact_id}/comments/{thread_id}/reactions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["set_comment_reaction_api_artifacts__artifact_id__comments__thread_id__reactions_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/{artifact_id}/comments/{thread_id}/replies": {
         parameters: {
             query?: never;
@@ -31776,6 +31792,15 @@ export interface components {
             name?: string | null;
             user_id: string;
         };
+        ArtifactCommentReactions: {
+            counts: {
+                [key: string]: number;
+            };
+            mine?: ("up" | "down" | "heart") | null;
+            names: {
+                [key: string]: string[];
+            };
+        };
         ArtifactCommentReply: {
             artifact_title?: string | null;
             author_name?: string | null;
@@ -31787,6 +31812,8 @@ export interface components {
             imported_created_at?: string | null;
             imported_original_id?: string | null;
             mentions?: components["schemas"]["ArtifactCommentMention"][] | null;
+            mine?: boolean | null;
+            reactions?: components["schemas"]["ArtifactCommentReactions"] | null;
             thread_id?: string | null;
             url?: string | null;
         };
@@ -31810,6 +31837,7 @@ export interface components {
             origin?: string | null;
             page_canonical_id?: string | null;
             page_id?: string | null;
+            reactions?: components["schemas"]["ArtifactCommentReactions"] | null;
             replies?: components["schemas"]["ArtifactCommentReply"][] | null;
             selector?: {
                 [key: string]: unknown;
@@ -49550,6 +49578,10 @@ export interface components {
             emoji?: string | null;
             excerpt: string;
             turn_id: string;
+        };
+        ReactionSet: {
+            comment_id: string;
+            reaction: ("up" | "down" | "heart") | null;
         };
         ReadingOut: {
             label: string;
@@ -95365,6 +95397,54 @@ export interface operations {
                 content?: never;
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_comment_reaction_api_artifacts__artifact_id__comments__thread_id__reactions_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                thread_id: string;
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReactionSet"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactCommentThread"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
