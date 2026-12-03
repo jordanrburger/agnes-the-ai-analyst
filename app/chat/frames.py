@@ -340,6 +340,7 @@ class ApprovalRequestFrame(_TurnStamped):
     allow_session: bool | None = None
     always_asks: bool | None = None
     decidable: bool | None = None
+    owner_check: bool | None = None
     preview: dict[str, JsonValue] | None = None
 
 

@@ -31,8 +31,8 @@ when you are away from your computer. It does a few things well:
 - lists the apps you can open and opens them in Safari.
 
 The tab bar has three tabs: **Home**, **Team** (your agents and their
-conversations) and **Artifacts**. **Apps** and **More** open from the menu at
-the top left of **Home**.
+conversations) and **Artifacts**. **Apps** and **More** open from the
+**Apps and more** menu on **Home**.
 
 On the open iPhone Duo, and on a large iPhone held sideways, **Home**, **Needs
 you**, **Team** and **Artifacts** show their list beside what you chose. An artifact
@@ -159,7 +159,8 @@ does not try again. **Already answered — open to check** means someone answere
 first, on the web or another device, and your answer was not used. **No longer
 waiting** means the request ended before your answer arrived. An approval that
 can send, share or delete something, or that the server could not classify,
-has only **Review**.
+keeps **Review** and **Remind me in 5 min**, like any other notification about
+something that needs you.
 
 Opening a notification does not ask for Face ID. Approving, in the app, a request
 that can send, share or delete something, or that the server did not classify,
@@ -193,7 +194,7 @@ Each part loads on its own, and a part this server does not offer is left out.
 
 - **Needs you** shows up to three items waiting on you, each with its title,
   first line and age. Tap one to open it where you handle it. **Show all**
-  opens the full **Needs you** list; **Home** at its top left brings you back.
+  opens the full **Needs you** list; its **Home** button brings you back.
 - **Monitored indicators** shows up to four of the numbers you follow, with their
   value, the change since the previous value, their period, the metric, app,
   artifact query or usage number they come from and how old they are. A number that is out of date or has no value
@@ -214,22 +215,22 @@ account only, so without a connection it shows those values with
 separately. Signing out, signing in again as someone else
 or a sign-in the server no longer accepts removes them.
 
-The menu at the top left of **Home** opens **Apps** and **More**.
+The **Apps and more** menu on **Home** opens **Apps** and **More**.
 
 ## Asking {{ brand }}
 
-The round {{ brand }} button at the bottom of **Home**, **Team** and
+The round **Ask {{ brand }}** button on **Home**, **Team** and
 **Artifacts** opens a short message box. Write your question and press
 **Send**: the app starts a new topic with {{ brand }}, your default agent,
 sends the message there and opens it in **Team**. Nothing is created until you
-press **Send**. In an artifact the button is at the top right instead, and the
+press **Send**. In an artifact, **Ask {{ brand }}** in the artifact's toolbar does the same, and the
 message carries the artifact's link so {{ brand }} knows what you are reading;
 remove the link before sending if you do not want it. An artifact saved on the
 phone carries its link even without a connection. If the connection drops while
-the topic is being started, the app does not start a second one: pressing
-**Send** again first looks for the topic that may already have been created
-and continues there, and when it cannot check, it asks you to check **Team**
-before sending again; your text stays in the box. When topics are turned
+the topic is being started, the app does not try again on its own: it asks you
+to check **Team**, where the topic shows if it was created, before sending
+again, and your text stays in the box. A message you type or dictate after
+**Send** stays in the conversation's message box and is not sent with it. When topics are turned
 off on this server, the box says that a new conversation cannot be started
 from there.
 
@@ -622,7 +623,7 @@ without a box to write in.
 
 ## Opening apps
 
-**Apps**, in the menu at the top left of **Home**, lists the apps you can open, with the same **All**, **Mine**
+**Apps**, in the **Apps and more** menu on **Home**, lists the apps you can open, with the same **All**, **Mine**
 and **Shared with me** choice and a **Search apps** box. Choosing an app opens
 it in Safari. The first time, Safari may ask you to sign in to this server:
 the app's sign-in is not shared with Safari, so you sign in there once, the
@@ -637,7 +638,7 @@ for this server.
 
 ## More
 
-**More**, in the menu at the top left of **Home**, shows the account you are signed in with and this
+**More**, in the **Apps and more** menu on **Home**, shows the account you are signed in with and this
 server's address. **Open {{ brand }} in Safari** opens the server's home
 page; the rows under **On the web** open Settings, your Inbox, your Library,
 Knowledge, Workflows, Channels, the Documentation and What's new in Safari

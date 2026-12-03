@@ -688,6 +688,18 @@
             "default": null,
             "title": "Id"
           },
+          "owner_check": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Owner Check"
+          },
           "parked": {
             "anyOf": [
               {

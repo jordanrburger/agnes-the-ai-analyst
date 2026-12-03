@@ -69,6 +69,13 @@ struct HomeView: View {
       .listStyle(.insetGrouped)
       .scrollContentBackground(.hidden)
       .background(Paper.canvas)
+      .onGeometryChange(for: CGRect.self) { proxy in
+        let frame = proxy.frame(in: .global)
+        let insets = proxy.safeAreaInsets
+        return CGRect(
+          x: frame.minX, y: frame.minY + insets.top, width: frame.width,
+          height: max(0, frame.height - insets.top - insets.bottom))
+      } action: { home?.setViewport($0) }
       .navigationTitle(PhoneText.homeTitle)
       .refreshable { await refresh() }
       .task(id: app.loginRevision) {
@@ -219,8 +226,8 @@ struct HomeView: View {
           ForEach(value.findings) { finding in
             FindingRow(finding: finding)
               .listRowBackground(Paper.surface)
-              .onAppear { home.findingVisible(finding, true) }
-              .onDisappear { home.findingVisible(finding, false) }
+              .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { home.findingFrame(finding, $0) }
+              .onDisappear { home.findingFrame(finding, nil) }
           }
         } else if case .failed(let message) = section.load {
           LoadFailure(message: message) { Task { await home.loadNumbers() } }

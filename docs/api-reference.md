@@ -12781,9 +12781,11 @@ notification: `kind` `inbox`, `notification_id`, `notification_generation`, `del
 `deadline` when the item has one. A phone that also registered `approval_actions_v1` gets, for an approval, a body naming the action,
 written by the server from known fields only (a fixed phrase for an allowlisted tool, else the tool's
 name; never an argument, the card's reason or any other text the agent wrote; at most 120 characters) and, only for
-a request on the server's allowlist of reversible actions inside Agnes, category `AGNES_APPROVAL` and `"actions": "decide"`; it answers
+a request on the server's allowlist of reversible actions inside the instance, category `AGNES_APPROVAL` and `"actions": "decide"`; it answers
 with `POST /api/v1/sessions/{session_id}/approvals/{request_id}`. Every other approval and every question keeps
-`AGNES_NEEDS_YOU`. When that item is read, handled or deleted it gets a background push with `kind`
+`AGNES_NEEDS_YOU`. The chat stream's `approval_request` frame carries `decidable` (this notification
+allowlist) and `owner_check`: true when the request can send, share or delete something or could not be
+classified, false otherwise; clients ask the device owner before approving when it is true or missing. When that item is read, handled or deleted it gets a background push with `kind`
 `retract`, `notification_id` and `notification_generation`. Beyond `push.inbox_burst_limit` per minute a phone gets
 one alert of `kind` `inbox_summary`, with a count and no `notification_id`. Audit actions `push.device.register` (environment, whether
 it rebound, binding generation) and `push.device.remove`. CLI: `agnes push-devices

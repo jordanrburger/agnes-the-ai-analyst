@@ -1,4 +1,5 @@
 import AgnesCore
+import CoreGraphics
 import Foundation
 import Observation
 
@@ -53,7 +54,8 @@ final class HomeModel {
   @ObservationIgnored private var serials: [String: Int] = [:]
   @ObservationIgnored private var delivered: Set<String> = []
   @ObservationIgnored private var delivering: Set<String> = []
-  @ObservationIgnored private var visibleFindings: Set<String> = []
+  @ObservationIgnored private var findingFrames: [String: CGRect] = [:]
+  @ObservationIgnored private var viewport: CGRect?
   @ObservationIgnored private var unobscured = false
   @ObservationIgnored private(set) var retired = false
 
@@ -97,7 +99,8 @@ final class HomeModel {
 
   func retire() {
     retired = true
-    visibleFindings = []
+    findingFrames = [:]
+    viewport = nil
     unobscured = false
   }
 
@@ -189,13 +192,20 @@ final class HomeModel {
       for: account)
   }
 
-  func findingVisible(_ finding: FindingLine, _ visible: Bool) {
-    if visible {
-      visibleFindings.insert(finding.id)
-    } else {
-      visibleFindings.remove(finding.id)
-    }
+  func findingFrame(_ finding: FindingLine, _ frame: CGRect?) {
+    findingFrames[finding.id] = frame
     deliverVisible()
+  }
+
+  func setViewport(_ rect: CGRect?) {
+    viewport = rect
+    deliverVisible()
+  }
+
+  static func onScreen(_ frame: CGRect?, in viewport: CGRect?) -> Bool {
+    guard let frame, let viewport, frame.height > 0 else { return false }
+    let shared = frame.intersection(viewport)
+    return !shared.isNull && shared.height >= frame.height / 2
   }
 
   func setUnobscured(_ value: Bool) {
@@ -207,7 +217,7 @@ final class HomeModel {
   func deliverVisible() -> Task<Void, Never>? {
     guard live, unobscured else { return nil }
     let due = (numbers.value?.findings ?? []).filter { finding in
-      visibleFindings.contains(finding.id) && !delivered.contains(finding.deliveryKey)
+      Self.onScreen(findingFrames[finding.id], in: viewport) && !delivered.contains(finding.deliveryKey)
         && !delivering.contains(finding.deliveryKey)
     }
     guard !due.isEmpty else { return nil }

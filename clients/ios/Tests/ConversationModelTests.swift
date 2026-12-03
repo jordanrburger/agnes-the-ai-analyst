@@ -624,6 +624,34 @@ final class ConversationModelTests: XCTestCase {
     XCTAssertFalse(model.canSend)
   }
 
+  func testAQueuedAskMessageIsSentAloneAndLaterTypingStaysInTheDraft() async {
+    let server = refusingServer(frames: [#"{"type":"ready","turn_in_flight":false}"#], closeCode: 1006)
+    let model = model(server)
+    let asked = "first question"
+    let typed = "typed after Send"
+    model.sendWhenReady(asked)
+    XCTAssertEqual(model.queuedMessage, asked)
+    XCTAssertEqual(model.draft, "")
+    model.draft = typed
+
+    model.activate()
+    let sent = await eventually { model.queuedMessage == nil }
+    XCTAssertTrue(sent)
+    XCTAssertEqual(model.items.last(where: { $0.kind == .user })?.text, asked)
+    XCTAssertEqual(model.draft, typed)
+    model.suspend()
+  }
+
+  func testAQueuedAskMessageLeftUnsentBecomesTheDraft() {
+    let model = model(FakeServer())
+    let asked = "first question"
+    model.sendWhenReady(asked)
+    model.activate()
+    model.suspend()
+    XCTAssertNil(model.queuedMessage)
+    XCTAssertTrue(model.draft.hasSuffix(asked))
+  }
+
   func testAnOrdinaryDropStillReconnects() async {
     let server = refusingServer(frames: [#"{"type":"ready","turn_in_flight":false}"#], closeCode: 1006)
     let model = model(server)
@@ -678,36 +706,41 @@ final class ConversationModelTests: XCTestCase {
     XCTAssertNil(model.items.card(requestID: "r1")?.notice)
   }
 
-  func testAServerDecidableApprovalIsOneTapAndOthersAskAndSettleTheGate() async {
-    var asked = 0
+  func testOwnerCheckFalseIsOneTapWhileTrueOrMissingAsksAndTheNotificationFlagDoesNotDecide() async {
+    var asked: [String] = []
     var settled: [String] = []
     let model = ConversationModel(
       sessionID: "s1", readTarget: .main(agentSlug: "analyst"), api: FakeServer(), onUnauthorized: {},
       onRead: { _, _ in },
       approvalGate: ApprovalGate(
-        check: { _ in
-          asked += 1
+        check: { requestID in
+          asked.append(requestID)
           return .refused
         }, settled: { settled.append($0) }))
     model.handle(
-      frame(#"{"type":"approval_request","request_id":"r1","tool":"Bash","command":"ls","decidable":true,"seq":1}"#))
-    model.handle(frame(#"{"type":"approval_request","request_id":"r2","tool":"Bash","command":"ls","seq":2}"#))
+      frame(#"{"type":"approval_request","request_id":"r1","tool":"Bash","command":"pwd","owner_check":false,"seq":1}"#))
+    model.handle(
+      frame(#"{"type":"approval_request","request_id":"r2","tool":"Bash","command":"ls","owner_check":true,"seq":2}"#))
+    model.handle(frame(#"{"type":"approval_request","request_id":"r3","tool":"Bash","command":"ls","seq":3}"#))
+    model.handle(
+      frame(#"{"type":"approval_request","request_id":"r4","tool":"Bash","command":"ls","decidable":true,"seq":4}"#))
     guard case .approval(let safe)? = model.items.card(requestID: "r1")?.kind,
-      case .approval(let risky)? = model.items.card(requestID: "r2")?.kind
-    else { return XCTFail("expected two approval cards") }
-    XCTAssertTrue(safe.decidable)
-    XCTAssertFalse(risky.decidable)
+      case .approval(let missing)? = model.items.card(requestID: "r3")?.kind
+    else { return XCTFail("expected approval cards") }
+    XCTAssertFalse(safe.ownerCheck)
+    XCTAssertTrue(missing.ownerCheck)
 
     model.answerApproval(requestID: "r1", decision: .allow)
     for _ in 0..<20 { await Task.yield() }
-    XCTAssertEqual(asked, 0)
+    XCTAssertEqual(asked, [])
     XCTAssertEqual(model.items.card(requestID: "r1")?.notice, Vocabulary.chatCardNotSent)
 
-    model.answerApproval(requestID: "r2", decision: .allow)
-    let checked = await eventually { asked == 1 }
+    for id in ["r2", "r3", "r4"] { model.answerApproval(requestID: id, decision: .allow) }
+    let checked = await eventually { asked.count == 3 }
     XCTAssertTrue(checked)
+    XCTAssertEqual(Set(asked), ["r2", "r3", "r4"])
 
-    model.handle(frame(#"{"type":"approval_resolved","request_id":"r2","decision":"deny","seq":3}"#))
+    model.handle(frame(#"{"type":"approval_resolved","request_id":"r2","decision":"deny","seq":5}"#))
     XCTAssertEqual(settled, ["r2"])
   }
 }

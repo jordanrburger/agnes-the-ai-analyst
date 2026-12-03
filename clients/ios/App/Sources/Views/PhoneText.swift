@@ -307,8 +307,6 @@ enum PhoneText {
   static let agnesRemoveArtifact = "Remove the artifact link"
   static let agnesUnavailable =
     "New conversations can’t be started from here on this server. Open Team to talk to an agent."
-  static let agnesUncertain =
-    "It is not clear whether the conversation was started. Press Send again to check first, so nothing is sent twice."
   static let agnesCheckTeam = "Check Team before sending again."
   static let agnesNoDefaultAgent = "This server has no default agent to ask. Open Team to choose an agent."
 

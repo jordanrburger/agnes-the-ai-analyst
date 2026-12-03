@@ -86,6 +86,10 @@ def _enqueue(email: str, intent: PushIntent) -> None:
     enqueue_push_for_email(email, intent)
 
 
+def _classify(frame: dict) -> tuple[bool, bool]:
+    return approval_level.decidable_from_notification(frame), approval_level.owner_check(frame)
+
+
 class ChatPushNotifier:
     def __init__(self) -> None:
         self._tasks: set[asyncio.Task] = set()
@@ -147,14 +151,16 @@ class ChatPushNotifier:
         if frame.get("type") != "approval_request":
             return
         frame["decidable"] = False
+        frame["owner_check"] = True
         if not frame.get("request_id"):
             return
         try:
-            decidable = await asyncio.to_thread(approval_level.decidable_from_notification, frame)
+            decidable, owner_check = await asyncio.to_thread(_classify, frame)
         except Exception:
             logger.warning("approval classification failed for session %s", live.chat_id, exc_info=True)
             return
-        frame["decidable"] = decidable is True
+        frame["owner_check"] = owner_check is not False
+        frame["decidable"] = decidable is True and not frame["owner_check"]
 
     def cards_if_recipient_absent(self, live: LiveSession, recipient: str | None) -> None:
         for frame in [*live.pending_approvals.values(), *live.pending_questions.values()]:

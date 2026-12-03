@@ -8,7 +8,7 @@
   `approval_actions_v1` capability offers **Approve** and **Deny** (the phone must
   be unlocked). Every other approval and every question opens the app as before.
   The answer goes to the server the notification came from, and a failed or late
-  answer shows **Open Agnes to check** without retrying. On such an app the
+  answer asks you to open the app and check, without retrying. On such an app the
   approval notification names the action in a line the server writes itself,
   never the agent's reason or a title. Approval cards carry `decidable`, and the
   card in the app shows the agent, the tool, what will happen and why.
@@ -16,8 +16,8 @@
   and a toolbar button in the reader, opens a short message box that starts a
   new topic with your default agent on **Send**; from an artifact, even one
   saved for offline reading, it carries the artifact's reader link. If the
-  connection drops while the topic is being started, sending again checks for
-  it first instead of starting a second one.
+  connection drops while the topic is being started, the app asks you to check
+  Team instead of starting a second one.
 - **Dictate messages in Czech or English in the iPhone app.** A microphone next
   to the message box and in the Ask box turns speech into text as you talk,
   keeps what you typed, and never sends on its own or answers an approval or
@@ -37,8 +37,9 @@
   sign-out. Apps and More move to Home's menu.
 - **Face ID moves from opening a notification to approving a risky request.**
   Opening a needs-you notification on the iPhone no longer asks for Face ID;
-  approving, in the app, a request the server did not mark as safe to answer
-  from the phone does.
+  approving, in the app, a request that can send, share or delete something, or
+  that the server could not classify, does. Approval cards carry `owner_check`
+  for this, separate from `decidable`, which only governs the notification.
 - **Answers to messages sent from the iPhone fit one phone screen.** The number
   or verdict comes first in one or two sentences, with at most one chart, a
   table cut to its top three rows, at most three suggested actions, and the

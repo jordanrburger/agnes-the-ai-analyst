@@ -85,6 +85,7 @@ export interface components {
             decidable?: boolean | null;
             durable?: boolean | null;
             id?: string | null;
+            owner_check?: boolean | null;
             parked?: boolean | null;
             plan?: string | null;
             preview?: {

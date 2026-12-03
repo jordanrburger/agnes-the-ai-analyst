@@ -35,7 +35,6 @@ struct AgnesContext: Equatable {
 protocol AskBackend: Sendable {
   func agents() async throws -> [AgentSummary]
   func createTopic(agentSlug: String, title: String) async throws -> AgentThreadRow
-  func threads(agentSlug: String, pageSize: Int, maxPages: Int) async throws -> [AgentThreadRow]
 }
 
 extension AgnesAPI: AskBackend {}
@@ -47,28 +46,16 @@ enum AskOutcome: Equatable {
   case dropped
 }
 
-struct UncertainTopic: Equatable {
-  let agentSlug: String
-  let agentName: String
-  let title: String
-  let at: Date
-
-  func reusable(_ row: AgentThreadRow) -> Bool {
-    !row.isMain && !row.isClosed && row.title == title && (row.messageCount ?? 0) == 0 && row.lastMessageAt == nil
-  }
-}
-
 @MainActor
 @Observable
 final class AgnesComposerModel {
   static let titleLength = 60
-  static let lookupPage = 50
 
   var text = ""
   var attached: AgnesContext?
   private(set) var sending = false
   private(set) var notice: String?
-  private(set) var uncertain: UncertainTopic?
+  private(set) var uncertain = false
 
   init(attached: AgnesContext?) {
     self.attached = attached
@@ -98,33 +85,16 @@ final class AgnesComposerModel {
     }
   }
 
-  func start(backend: any AskBackend, stillCurrent: () -> Bool, now: Date = Date()) async -> AskOutcome {
+  func start(backend: any AskBackend, stillCurrent: () -> Bool) async -> AskOutcome {
     guard canSend else { return .dropped }
     sending = true
     notice = nil
     defer { sending = false }
     do {
-      if let pending = uncertain {
-        let rows: [AgentThreadRow]
-        do {
-          rows = try await backend.threads(agentSlug: pending.agentSlug, pageSize: Self.lookupPage, maxPages: 1)
-        } catch APIError.unauthorized {
-          return .unauthorized
-        } catch {
-          return say(PhoneText.agnesCheckTeam)
-        }
-        guard stillCurrent() else { return .dropped }
-        if let found = rows.first(where: pending.reusable) {
-          uncertain = nil
-          return .opened(AgentRoute(slug: pending.agentSlug, name: pending.agentName, threadID: found.sessionID))
-        }
-        uncertain = nil
-        return try await create(backend, slug: pending.agentSlug, name: pending.agentName, stillCurrent, now)
-      }
       let agents = try await backend.agents()
       guard stillCurrent() else { return .dropped }
       guard let agent = agents.first(where: \.isDefault) else { return say(PhoneText.agnesNoDefaultAgent) }
-      return try await create(backend, slug: agent.slug, name: agent.name, stillCurrent, now)
+      return try await create(backend, slug: agent.slug, name: agent.name, stillCurrent)
     } catch APIError.unauthorized {
       return .unauthorized
     } catch APIError.topicsDisabled, APIError.conversationsDisabled, APIError.agentsDisabled {
@@ -137,16 +107,17 @@ final class AgnesComposerModel {
   }
 
   private func create(
-    _ backend: any AskBackend, slug: String, name: String, _ stillCurrent: () -> Bool, _ now: Date
+    _ backend: any AskBackend, slug: String, name: String, _ stillCurrent: () -> Bool
   ) async throws -> AskOutcome {
     let title = Self.title(text)
     let topic: AgentThreadRow
     do {
       topic = try await backend.createTopic(agentSlug: slug, title: title)
     } catch let apiError as APIError where Self.uncertain(apiError) {
-      uncertain = UncertainTopic(agentSlug: slug, agentName: name, title: title, at: now)
-      return say(PhoneText.agnesUncertain)
+      uncertain = true
+      return say(PhoneText.agnesCheckTeam)
     }
+    uncertain = false
     guard stillCurrent() else { return .dropped }
     return .opened(AgentRoute(slug: slug, name: name, threadID: topic.sessionID))
   }

@@ -126,7 +126,6 @@ final class AppModel {
   @ObservationIgnored private(set) var pendingTap: PendingTap?
   @ObservationIgnored private var tapSerial = 0
   @ObservationIgnored private var reportedDeliveries: Set<String> = []
-  @ObservationIgnored private var decidable: Set<String> = []
   @ObservationIgnored private let deviceCheck: any DeviceOwnerChecking
   @ObservationIgnored private let pushInbox: (AgnesAPI) -> any PushInboxBackend
   @ObservationIgnored private let seenStore: NeedsYouSeenStore
@@ -1089,7 +1088,6 @@ final class AppModel {
 
   func presentAlert(_ payload: PushPayload) -> Bool {
     guard let target = push.target(for: payload), let account = account(for: target) else { return false }
-    noteDecidable(payload, target: target)
     if account.origin == session?.origin {
       Task { await refreshNeedsYou(for: account) }
       return payload.sessionID == nil || payload.sessionID != visibleSessionID
@@ -1122,7 +1120,6 @@ final class AppModel {
     guard let target = push.target(for: payload), let account = account(for: target),
       tap.credential == nil || tap.credential == target.credential
     else { return }
-    noteDecidable(payload, target: target)
     addingServer = false
     dismissSheets()
     if account.origin != session?.origin { show(account) }
@@ -1147,36 +1144,14 @@ final class AppModel {
     guard resumeIfLocked(), let target = push.target(for: payload), let account = account(for: target) else {
       return nil
     }
-    noteDecidable(payload, target: target)
     return ApprovalDestination(origin: account.origin, account: account.credential, token: account.session.token)
   }
 
-  private func noteDecidable(_ payload: PushPayload, target: PushRegistrar.Target) {
-    guard payload.decidable, let sessionID = payload.sessionID, let requestID = payload.requestID else { return }
-    decidable.insert(
-      Self.decidableKey(origin: target.origin, account: target.credential, sessionID: sessionID, requestID: requestID))
-  }
-
-  private static func decidableKey(origin: String, account: String, sessionID: String, requestID: String) -> String {
-    [origin, account, sessionID, requestID].joined(separator: "\n")
-  }
-
   func approvalGate(for api: AgnesAPI, sessionID: String) -> ApprovalGate {
-    let account = account(of: api)
-    func key(_ requestID: String) -> String? {
-      account.map {
-        Self.decidableKey(origin: $0.origin, account: $0.credential, sessionID: sessionID, requestID: requestID)
-      }
-    }
-    return ApprovalGate(
-      check: { [weak self] requestID in
-        guard let self else { return .refused }
-        if let key = key(requestID), self.decidable.contains(key) { return .allowed }
-        return await self.deviceCheck.check(reason: PhoneText.approveCheckReason)
-      },
-      settled: { [weak self] requestID in
-        if let key = key(requestID) { self?.decidable.remove(key) }
-      })
+    ApprovalGate(check: { [weak self] _ in
+      guard let self else { return .refused }
+      return await self.deviceCheck.check(reason: PhoneText.approveCheckReason)
+    })
   }
 
   private func holds(_ target: PushRegistrar.Target, for payload: PushPayload) -> Bool {

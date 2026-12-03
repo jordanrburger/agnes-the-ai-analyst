@@ -291,6 +291,21 @@ def decidable_from_notification(frame: Any) -> bool:
         return False
 
 
+def owner_check(frame: Any) -> bool:
+    try:
+        if not isinstance(frame, dict) or frame.get("type") != "approval_request":
+            return True
+        tool = frame.get("tool")
+        if not isinstance(tool, str) or not tool.strip():
+            return True
+        command = frame.get("command")
+        arguments = frame_arguments(frame)
+        return bool(is_critical(tool, arguments, command) or opens_sharing(tool, arguments, command))
+    except Exception:
+        logger.warning("approval level: owner-check classification failed; asking for the owner", exc_info=True)
+        return True
+
+
 def _user_id(user_email: str | None) -> str | None:
     if not user_email:
         return None
@@ -388,6 +403,7 @@ __all__ = [
     "bare_name",
     "capped",
     "decidable_from_notification",
+    "owner_check",
     "effective_level",
     "enabled",
     "first_party_name",

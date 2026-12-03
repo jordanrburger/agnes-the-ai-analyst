@@ -197,21 +197,25 @@ final class HomeTests: XCTestCase {
     XCTAssertEqual(NumberChange.of(value: 120, previous: 100, unit: nil), .percent(20))
   }
 
-  func testFindingsAreRecordedOnlyWhileVisibleOnAnUnobscuredHomeAndAgainForANewRevision() async {
+  func testFindingsAreRecordedOnlyInsideTheViewportOfAnUnobscuredHomeAndAgainForANewRevision() async {
     let backend = FakeHomeBackend()
     await backend.setBrief(.success(Self.brief(findings: [("f1", 3), ("f2", 1)])))
     let home = makeHome(backend, cache: temporaryCache(), account: Account.signedIn(session))
+    let viewport = CGRect(x: 0, y: 100, width: 390, height: 600)
 
     await home.loadNumbers()
     let first = home.numbers.value!.findings[0]
-    home.findingVisible(first, true)
+    let second = home.numbers.value!.findings[1]
+    home.setViewport(viewport)
+    home.findingFrame(first, CGRect(x: 0, y: 300, width: 390, height: 44))
+    home.findingFrame(second, CGRect(x: 0, y: 900, width: 390, height: 44))
     await home.pendingDelivery?.value
     var recorded = await backend.deliveries
     XCTAssertEqual(recorded, [])
 
     home.setUnobscured(true)
     await home.pendingDelivery?.value
-    home.findingVisible(first, true)
+    home.findingFrame(first, CGRect(x: 0, y: 310, width: 390, height: 44))
     await home.pendingDelivery?.value
     recorded = await backend.deliveries
     XCTAssertEqual(recorded, [["f1:3"]])
@@ -222,8 +226,13 @@ final class HomeTests: XCTestCase {
     recorded = await backend.deliveries
     XCTAssertEqual(recorded, [["f1:3"], ["f1:4"]])
 
+    home.findingFrame(second, CGRect(x: 0, y: 680, width: 390, height: 44))
+    await home.pendingDelivery?.value
+    recorded = await backend.deliveries
+    XCTAssertEqual(recorded, [["f1:3"], ["f1:4"]])
+
     home.setUnobscured(false)
-    home.findingVisible(home.numbers.value!.findings[1], true)
+    home.findingFrame(second, CGRect(x: 0, y: 400, width: 390, height: 44))
     await home.pendingDelivery?.value
     recorded = await backend.deliveries
     XCTAssertEqual(recorded, [["f1:3"], ["f1:4"]])
@@ -282,34 +291,16 @@ final class HomeTests: XCTestCase {
     XCTAssertNil(cache.load(a))
   }
 
-  func testAnUncertainTopicIsReusedInsteadOfCreatedAgain() async {
+  func testAnUncertainTopicCreationIsNeverRetriedAndKeepsTheText() async {
     let backend = FakeAskBackend()
     let model = AgnesComposerModel(attached: nil)
     let typed = "How did sales do?"
     model.text = typed
 
-    let first = await model.start(backend: backend, stillCurrent: { true })
-    guard case .notice = first else { return XCTFail("expected an uncertain outcome") }
-    XCTAssertNotNil(model.uncertain)
-    XCTAssertEqual(model.text, typed)
+    let outcome = await model.start(backend: backend, stillCurrent: { true })
 
-    let second = await model.start(backend: backend, stillCurrent: { true })
-    XCTAssertEqual(second, .opened(AgentRoute(slug: "agnes", name: "Agnes", threadID: "s-landed")))
-    let creates = await backend.creates
-    XCTAssertEqual(creates, 1)
-  }
-
-  func testALookupThatFailsAsksToCheckTeamAndKeepsTheText() async {
-    let backend = FakeAskBackend()
-    await backend.failLookup()
-    let model = AgnesComposerModel(attached: nil)
-    let typed = "How did sales do?"
-    model.text = typed
-    _ = await model.start(backend: backend, stillCurrent: { true })
-
-    let second = await model.start(backend: backend, stillCurrent: { true })
-    guard case .notice = second else { return XCTFail("expected a notice") }
-    XCTAssertNotNil(model.uncertain)
+    guard case .notice = outcome else { return XCTFail("expected a notice") }
+    XCTAssertTrue(model.uncertain)
     XCTAssertEqual(model.text, typed)
     let creates = await backend.creates
     XCTAssertEqual(creates, 1)
@@ -364,9 +355,6 @@ final class HomeTests: XCTestCase {
 
 actor FakeAskBackend: AskBackend {
   private(set) var creates = 0
-  private var lookupFails = false
-
-  func failLookup() { lookupFails = true }
 
   func agents() async throws -> [AgentSummary] {
     [AgentSummary(id: "a1", slug: "agnes", name: "Agnes", role: nil, initials: "A", isDefault: true, mine: false)]
@@ -375,21 +363,5 @@ actor FakeAskBackend: AskBackend {
   func createTopic(agentSlug: String, title: String) async throws -> AgentThreadRow {
     creates += 1
     throw APIError.transport("timed out")
-  }
-
-  func threads(agentSlug: String, pageSize: Int, maxPages: Int) async throws -> [AgentThreadRow] {
-    if lookupFails { throw APIError.transport("offline") }
-    return [
-      AgentThreadRow.decode(.object(["session_id": .string("s-main"), "kind": .string("main")])),
-      AgentThreadRow.decode(
-        .object([
-          "session_id": .string("s-old"), "title": .string("How did sales do?"), "message_count": .number(4),
-          "last_message_at": .string("2026-12-03T08:00:00Z"),
-        ])),
-      AgentThreadRow.decode(
-        .object([
-          "session_id": .string("s-landed"), "title": .string("How did sales do?"), "message_count": .number(0),
-        ])),
-    ].compactMap { $0 }
   }
 }

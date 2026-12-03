@@ -2187,6 +2187,36 @@ def test_only_an_allowlisted_reversible_agnes_action_can_be_decided_from_the_not
     assert decidable(_safe_approval()) is False
 
 
+def test_the_owner_check_follows_the_risk_classifier_not_the_notification_allowlist(monkeypatch):
+    from app.chat import approval_level
+
+    frames = [
+        _approval("appr-gmail", "mcp__gmail__send_message", {"to": "someone@example.com"}),
+        _public_approval(),
+        _approval("appr-pwd", "Bash", {"command": "pwd"}),
+        _approval("appr-unknown", "mcp__agnes__a_tool_added_later", {"x": 1}),
+    ]
+    notifier = ChatPushNotifier()
+    live = SimpleNamespace(chat_id="s-owner")
+
+    async def run() -> None:
+        for frame in frames:
+            await notifier.classify_card(live, frame)
+
+    asyncio.run(run())
+    assert [frame["owner_check"] for frame in frames] == [True, True, False, False]
+    assert [frame["decidable"] for frame in frames] == [False, False, False, False]
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("classifier down")
+
+    monkeypatch.setattr(approval_level, "is_critical", broken)
+    failed = _approval("appr-pwd-2", "Bash", {"command": "pwd"})
+    asyncio.run(notifier.classify_card(live, failed))
+    assert failed["owner_check"] is True
+    assert failed["decidable"] is False
+
+
 def test_a_phone_that_can_decide_gets_approve_and_deny_only_for_an_allowlisted_approval(pg_only, store_key, apns_calls):
     from src.repositories import chat_session_repo
 
