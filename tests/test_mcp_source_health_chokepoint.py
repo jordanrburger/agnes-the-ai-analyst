@@ -136,7 +136,12 @@ def test_a_401_on_an_agent_credential_names_it_instead_of_the_owners_sign_in(sta
     from dataclasses import replace
     from datetime import datetime, timezone
 
-    from app.api.mcp_policy import connection_error_text, tool_error_text, upstream_failure_text
+    from app.api.mcp_policy import (
+        agent_credential_refused,
+        connection_error_text,
+        tool_error_text,
+        upstream_failure_text,
+    )
     from app.services.passthrough_call import UNAVAILABLE, _failure
     from app.services.slack_mcp import SLACK_ENDPOINT
 
@@ -156,13 +161,22 @@ def test_a_401_on_an_agent_credential_names_it_instead_of_the_owners_sign_in(sta
     slack_refusal = Exception()
     slack_refusal.mcp_diagnosis = replace(exc.mcp_diagnosis, message="invalid_auth")
     texts = [
-        connection_error_text({"id": "src_stub", "name": "stub"}, exc.mcp_diagnosis, (False, None), is_admin=False),
+        connection_error_text(source, exc.mcp_diagnosis, (False, None), is_admin=False),
         upstream_failure_text(slack_refusal, slack, is_admin=False),
-        tool_error_text(slack, "probe", "invalid_auth", is_admin=False, agent_id="agent-1"),
+        tool_error_text(
+            slack,
+            "probe",
+            "invalid_auth",
+            is_admin=False,
+            agent_credential=asyncio.run(agent_credential_refused(slack, "agent-1", True)),
+        ),
     ]
     for text in texts:
         assert "agnes agent credential remove <agent> --mcp-source src_stub" in text
+        assert ("agnes agent credential set" in text) is (auth_method != "oauth")
         assert "/settings/connections" not in text
+    shared = connection_error_text(source, exc.mcp_diagnosis, (False, None), is_admin=False, owner_view=False)
+    assert "agnes agent credential" not in shared and "/settings/connections" not in shared
 
 
 def test_a_json_rpc_error_is_an_endpoint_error_whose_message_is_not_stored(status, monkeypatch):

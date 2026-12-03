@@ -20,6 +20,7 @@ from app.api.mcp_policy import (
     ReaderSignInRequired,
     SignInUnavailable,
     SourceUrlRefused,
+    agent_credential_refused,
     caller_authority,
     credential_read_refusal,
     enforce_agent_tool_arguments,
@@ -493,7 +494,9 @@ async def _call_passthrough(
         return PassthroughOutcome(
             kind,
             reason,
-            upstream_failure_text(exc, source, is_admin=authority.is_admin),
+            upstream_failure_text(
+                exc, source, is_admin=authority.is_admin, owner_view=not authority.driven_by_non_owner
+            ),
             retry_after=retry_after,
             source_id=source_id,
             tool=tool,
@@ -515,11 +518,15 @@ async def _call_passthrough(
             tool=tool,
         )
 
+    owner_view = not authority.driven_by_non_owner
+    agent_refused = await agent_credential_refused(source, plan.forwarded_agent_id, bool(result.is_error))
     with mcp_call_timings.step("normalize_ms"):
         if ctx.reader_only or getattr(result, "resource_text", ""):
-            shaped = await _off_loop(ctx, _shape, result, pii_fields, source, tool, authority.is_admin)
+            shaped = await _off_loop(
+                ctx, _shape, result, pii_fields, source, tool, authority.is_admin, agent_refused, owner_view
+            )
         else:
-            shaped = _shape(result, pii_fields, source, tool, authority.is_admin, plan.forwarded_agent_id)
+            shaped = _shape(result, pii_fields, source, tool, authority.is_admin, agent_refused, owner_view)
     _audit_call(ctx, tool_id, tool, source, plan, result, images)
     text, data, error_detail = shaped
     if ctx.reader_only and pii_fields and result.data is None and not result.is_error:
@@ -571,7 +578,8 @@ def _shape(
     source: dict[str, Any],
     tool: dict[str, Any],
     is_admin: bool,
-    agent_id: str | None = None,
+    agent_credential: bool = False,
+    owner_view: bool = True,
 ) -> tuple[str, Any, str | None]:
     if not result.is_error:
         text, data = passthrough_text(result, pii_fields)
@@ -582,7 +590,13 @@ def _shape(
         text = _pii_safe_error_text(result, pii_fields)
         scrubbed = text
     detail = tool_error_text(
-        source, tool["original_name"], text, is_admin=is_admin, scrubbed=scrubbed, agent_id=agent_id
+        source,
+        tool["original_name"],
+        text,
+        is_admin=is_admin,
+        scrubbed=scrubbed,
+        agent_credential=agent_credential,
+        owner_view=owner_view,
     )
     return (detail if is_slack_source(source) else text), data, detail
 
