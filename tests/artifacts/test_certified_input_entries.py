@@ -1343,6 +1343,9 @@ def test_a_refused_input_refuses_only_its_query_with_the_refresh_reason_and_runs
         return
     legacy = live.refresh_viewer(pub, viewer=VIEWER)["results"]["big"]
     assert error.get("reason", error["code"]) == legacy["reason"]
+    if refusal == "needs_connection":
+        stored = live.snapshot(pub, "big", viewer=VIEWER)["refusal"]
+        assert error["refusal"] == stored and stored["source_id"] == "src-gh" and stored["connect_url"]
 
 
 @pytest.mark.parametrize(
@@ -1435,6 +1438,18 @@ def test_admin_reach_removed_during_the_run_is_read_fresh_before_the_rows_are_se
     line, _meta = _open_directly(live, pub)["big"]
     assert primed == [(True, True)] and "rows" not in line
     assert (line["error"]["code"], line["error"]["status"]) == ("access_changed", 409)
+
+
+def test_a_reader_who_leaves_while_the_last_input_page_is_fetched_starts_no_sql(
+    live, pub, upstream, runner, review, direct_switch
+):
+    import threading
+
+    left = threading.Event()
+    upstream.on_call = left.set
+    lines = _open_directly(live, pub, cancel=left)
+    assert len(upstream.calls) == 1 and left.is_set()
+    assert runner.calls == [] and "rows" not in lines.get("big", ({}, None))[0]
 
 
 def test_a_hand_made_request_cannot_open_certified_inputs_the_report_does_not_offer_directly(

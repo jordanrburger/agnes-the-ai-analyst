@@ -808,7 +808,7 @@ def test_a_capped_certified_entry_shows_the_same_timing_in_both_views_after_its_
     assert [snapshot[k] for k in timing] == [entry[k] for k in timing]
 
 
-def _open_directly(live, pub, viewer=VIEWER, names=("big",)) -> dict:
+def _open_directly(live, pub, viewer=VIEWER, names=("big",), cancel=None) -> dict:
     from types import SimpleNamespace
 
     from app.artifacts.reader_auth import DataContext
@@ -833,7 +833,9 @@ def _open_directly(live, pub, viewer=VIEWER, names=("big",)) -> dict:
         line = json.loads(item.wire)
         lines[line["name"]] = (line, item.meta)
 
-    run = compute.ArtifactCompute(live).compute(context, list(names), generation=1, purpose="open", emit=collect)
+    run = compute.ArtifactCompute(live).compute(
+        context, list(names), generation=1, purpose="open", emit=collect, cancel=cancel
+    )
     run.start()
     run.producer.join(30)
     return lines
