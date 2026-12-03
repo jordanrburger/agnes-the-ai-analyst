@@ -70,6 +70,10 @@ class RubricBody(BaseModel):
         default=None,
         description="The group behind the default responder. Empty: the system Admin group.",
     )
+    coordinators_description: str | None = Field(
+        default=None,
+        description="What the coordinators take on purpose, beyond reports nobody else takes; triage reads it.",
+    )
     enabled: bool = Field(default=False, description="Whether new reports wait for triage.")
 
 
@@ -78,6 +82,7 @@ class RubricView(BaseModel):
 
     responders: list[ResponderBody]
     coordinators_group_id: str | None
+    coordinators_description: str | None
     default_group_id: str | None
     enabled: bool
     enabled_at: datetime | None
@@ -95,6 +100,7 @@ def _view(row: dict[str, Any] | None) -> RubricView:
     return RubricView(
         responders=[ResponderBody(**r.as_dict()) for r in rubric.responders],
         coordinators_group_id=rubric.coordinators_group_id,
+        coordinators_description=rubric.coordinators_description,
         default_group_id=default_group_id(rubric),
         enabled=rubric.enabled,
         enabled_at=rubric.enabled_at,
@@ -125,13 +131,14 @@ async def put_rubric(body: RubricBody, user: dict = Depends(require_admin)) -> R
     def _save() -> dict[str, Any]:
         repo = issue_triage_repo()
         try:
-            responders, coordinators = validate_rubric(raw)
+            responders, coordinators, description = validate_rubric(raw)
         except RubricError as e:
             status = 409 if e.code == "coordinators_empty" else 400
             raise HTTPException(status_code=status, detail={"error": e.code, "message": str(e)}) from e
         return repo.save_rubric(
             responders=[r.as_dict() for r in responders],
             coordinators_group_id=coordinators,
+            coordinators_description=description,
             enabled=body.enabled,
             updated_by=user.get("id"),
         )

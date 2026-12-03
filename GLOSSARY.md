@@ -3126,7 +3126,7 @@ Who answers a given kind of issue report: one of the instance's groups, or the s
 _Avoid_: Assignee (that is a person, a responder is a group or the tracker), owner, queue
 
 **Rubric**:
-The instance's list of issue responders, each with a description of what it takes, together with the coordinators group behind the default responder. While a rubric is on, new reports wait for triage before anything is sent to the support tracker.
+The instance's list of issue responders, each with a description of what it takes, together with the coordinators group behind the default responder and, optionally, a description of what the coordinators take on purpose. While a rubric is on, new reports wait for triage before anything is sent to the support tracker.
 _Avoid_: Routing rules, triage config
 
 **Default Responder**:

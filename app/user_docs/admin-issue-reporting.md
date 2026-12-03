@@ -118,7 +118,10 @@ answer each report before it reaches its responder, and
 ## Setting up triage
 
 **The coordinators** are a group with people in it: a rubric that is on can't
-be saved while that group is empty.
+be saved while that group is empty. To have them take a kind of report on
+purpose, such as a request only an admin can carry out, describe it in
+`coordinators_description` instead of adding a "Does not take" line to every
+team.
 
 **Each responder team** is an existing group plus a name and a description,
 all triage reads about it. Write the description for a stranger:
@@ -132,6 +135,7 @@ An example rubric:
 {
   "enabled": true,
   "coordinators_group_id": "<id of your coordinators group>",
+  "coordinators_description": "Requests only an admin can carry out, such as moving a data app to another owner.",
   "responders": [
     {
       "id": "finance-data",

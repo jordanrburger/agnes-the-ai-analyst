@@ -6978,12 +6978,14 @@ a convenience.
 
 `GET /api/admin/issue-triage/rubric` (admin) answers the issue triage rubric:
 `responders` (`id`, `name`, `description`, `kind` of `group` or
-`support_tracker`, `group_id`), `coordinators_group_id`, the resolved
+`support_tracker`, `group_id`), `coordinators_group_id`,
+`coordinators_description`, the resolved
 `default_group_id` (the coordinators group, or the system `Admin` group),
 `enabled`, `enabled_at`, `updated_at`, `updated_by`. `PUT` (admin) replaces
-it with `{responders, coordinators_group_id?, enabled}`: `400 invalid_rubric`
-or `400 unknown_group` for a malformed responder or a group that does not
-exist, `409 coordinators_empty` when the group behind the default responder
+it with `{responders, coordinators_group_id?, coordinators_description?,
+enabled}`: `400 invalid_rubric` or `400 unknown_group` for a malformed
+responder, a coordinators description over 2,000 characters or a group that
+does not exist, `409 coordinators_empty` when the group behind the default responder
 has no active members. Both answer `404` while the `issue_triage` switch is
 off. CLI: `agnes admin issue rubric show|set`. No MCP tool: the rubric decides
 which reports leave the instance. See `docs/issue-reporting.md` (Triage).
