@@ -20,11 +20,18 @@ class ClaudeEnterpriseNotes:
     def description(self, table_id: str, text: str | None) -> str | None:
         if not self.usage_tables:
             return text
+        from src.repositories import use_pg
+
         account = "claude_account" if table_id in SESSION_TABLES else "agnes_sessions.claude_account"
+        sessions = (
+            f"sessions with {account} = 'enterprise_org'"
+            if use_pg()
+            else "sessions run on the company's Claude Enterprise organization"
+        )
         return _appended(
             text,
-            f"Claude Code tokens of sessions with {account} = 'enterprise_org' are also in "
-            f"{', '.join(self.usage_tables)} (product = 'claude_code'); do not add the two.",
+            f"Claude Code tokens of {sessions} are also in {', '.join(self.usage_tables)} "
+            "(product = 'claude_code') for the days it holds; do not add the two.",
         )
 
     def column(self, column: str, text: str) -> str:
@@ -32,7 +39,9 @@ class ClaudeEnterpriseNotes:
             return text
         return _appended(
             text,
-            f"Joins email of {', '.join(self.tables)} on lower(username) = lower(email); their user_id is a different id.",
+            f"Matches email of {', '.join(self.tables)} on lower(username) = lower(email); query each side "
+            "separately, as one SELECT cannot join a built-in table with a registered one; "
+            "their user_id is a different id.",
         )
 
 
