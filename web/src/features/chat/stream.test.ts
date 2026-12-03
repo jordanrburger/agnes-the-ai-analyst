@@ -656,6 +656,30 @@ describe('chat stream: connect and send', () => {
     expect(t.deps.onUndelivered).toHaveBeenCalledWith([{ clientMsgId: 'm1', text: 'hello' }], false)
   })
 
+  it('drops a held message silently when its conversation is closed', async () => {
+    const t = await connected()
+    vi.mocked(t.deps.mintTicket).mockRejectedValue(new ApiError('Internal Server Error', 500))
+    t.drop(CLOSE.normal)
+    const sent = t.stream.send('m1', 'old chat')
+    await vi.advanceTimersByTimeAsync(10_000)
+    t.stream.close()
+    expect(await sent).toBe(false)
+    expect(t.deps.onUndelivered).not.toHaveBeenCalled()
+  })
+
+  it('stops holding a message once the conversation is refused as gone', async () => {
+    const t = await connected()
+    vi.mocked(t.deps.mintTicket).mockRejectedValue(new ApiError('Not Found', 404))
+    t.drop(CLOSE.normal)
+    const sent = t.stream.send('m1', 'to nowhere')
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(await sent).toBe(false)
+    const minted = vi.mocked(t.deps.mintTicket).mock.calls.length
+    await vi.advanceTimersByTimeAsync(OUTBOX_DEADLINE_MS * 2)
+    expect(t.deps.mintTicket).toHaveBeenCalledTimes(minted)
+    expect(t.statuses.at(-1)).toEqual({ phase: 'failed', message: CONVERSATION_GONE_COPY })
+  })
+
   it('withdraws a held message on Stop without asking the server to cancel', async () => {
     const t = await connected()
     vi.mocked(t.deps.mintTicket).mockRejectedValue(new ApiError('Internal Server Error', 500))

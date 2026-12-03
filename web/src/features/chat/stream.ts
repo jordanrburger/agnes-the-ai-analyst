@@ -231,6 +231,7 @@ export const createChatStream = (deps: StreamDeps) => {
   let idleRound = 0
   let dormant = false
   let outage = false
+  let refused = false
   const waiting = new Set<string>()
   const nudges = new Set<() => void>()
   let reopening: Promise<boolean> | null = null
@@ -366,6 +367,7 @@ export const createChatStream = (deps: StreamDeps) => {
   const giveUp = (copy: string) => stopTrying('failed', copy)
 
   const refuse = (error: unknown) => {
+    refused = true
     if (errorStatus(error) === 404) {
       giveUp(CONVERSATION_GONE_COPY)
       return
@@ -576,6 +578,7 @@ export const createChatStream = (deps: StreamDeps) => {
         holdForPluginCheck()
         return
       case 'rejected':
+        refused = true
         stopTrying('closed')
         return
       case 'shutting_down':
@@ -1023,6 +1026,7 @@ export const createChatStream = (deps: StreamDeps) => {
     }
     attempts = 0
     startFailures = 0
+    refused = false
     chatId = id
     if (readOnly || revoked) return
     status('connecting')
@@ -1077,7 +1081,7 @@ export const createChatStream = (deps: StreamDeps) => {
   }
 
   const ensureReady = async (): Promise<Live | string | null> => {
-    if (!chatId || preparation || readOnly || revoked) return null
+    if (!chatId || preparation || readOnly || revoked || refused) return null
     const id = chatId
     if (!live && !reopening) {
       attempts = 0
@@ -1334,6 +1338,7 @@ export const createChatStream = (deps: StreamDeps) => {
     clearStop()
     clearStopPoll()
     chatId = null
+    for (const clientMsgId of waiting) pending.delete(clientMsgId)
     teardown()
     nudgeWaiting()
   }
