@@ -47,6 +47,8 @@ ALLOWED = {
     ("src/artifacts/agent_access.py", "_context", "for_agent"): 1,
     ("src/artifacts/agent_access.py", "_context", "in_process"): 1,
     ("src/artifacts/agent_access.py", "_fresh_read", "compute_one"): 1,
+    ("src/artifacts/agent_access.py", "_origin_request", "HttpOrigin"): 2,
+    ("src/artifacts/agent_access.py", "_origin_request", "SessionOrigin"): 2,
     ("src/artifacts/agent_access.py", "_require_policy", "HttpOrigin"): 2,
     ("src/artifacts/agent_access.py", "_require_policy", "PersonOrigin"): 2,
     ("src/artifacts/agent_access.py", "_require_policy", "SessionOrigin"): 2,
