@@ -71,11 +71,13 @@ def next_step(report: mq.Report, release_cut: bool = False) -> str:
     pr = report.pr
     if release_cut:
         return (
-            "This is a release cut, which does not follow the steps for other PRs (`docs/RELEASING.md`). A cut of an "
-            "untagged version that conflicts with `main` is closed and `daily-cut.yml` re-dispatched, never resolved "
-            "by hand; a released back-merge is resolved instead. Otherwise, once the cause is understood and its "
-            f"required checks are green, it goes back in with `gh pr merge {pr} --merge --match-head-commit "
-            f"<approved sha>`, never by armed auto-merge. `python3 scripts/dev/pr_next_step.py {pr}` gives the step."
+            "This is a release cut: the steps for other PRs do not apply (`docs/RELEASING.md`). On a conflict, a cut "
+            "of an untagged version is closed and `daily-cut.yml` re-dispatched, never resolved by hand; a back-merge "
+            "of a released version is never closed: merge `main` into its branch, resolve there, and have a person "
+            "approve it (*Cutting on a release branch*). After failed checks, queue it again only once an "
+            "`ejection-retest` started after this removal has passed on its head, or with the one-use `queue-retry` "
+            "label when a PR queued ahead caused it. A cut goes back in with "
+            f"`gh pr merge {pr} --merge --match-head-commit <approved sha>`, never by armed auto-merge."
         )
     if verb == "fix" and report.state == "queued":
         return (
