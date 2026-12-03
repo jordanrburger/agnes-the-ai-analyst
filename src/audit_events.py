@@ -3053,6 +3053,12 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An ontology draft was filled with a proposal drafted from a sample of documents.",
     ),
+    "ontology_draft.suggestion_accept": AuditEvent(
+        "ontology_draft.suggestion_accept", "mutation", "A suggested type was added to an ontology draft."
+    ),
+    "ontology_draft.suggestion_dismiss": AuditEvent(
+        "ontology_draft.suggestion_dismiss", "mutation", "A suggested type was dismissed from an ontology draft."
+    ),
     "data_package.builder_turn": AuditEvent(
         "data_package.builder_turn", "mutation", "An admin exchanged one turn with the data-package builder assistant."
     ),
@@ -6712,6 +6718,21 @@ CATALOG: dict[str, AuditEvent] = {
         "brain_score.run.cancel",
         "mutation",
         "An admin cancelled a Brain Score run.",
+    ),
+    "brain_score.run.test_data_delete": AuditEvent(
+        "brain_score.run.test_data_delete",
+        "mutation",
+        "An admin deleted the hidden test data a Brain Score run's story wrote.",
+    ),
+    "brain_score_story.set": AuditEvent(
+        "brain_score_story.set",
+        "mutation",
+        "An admin set or replaced the story of a Brain Score set.",
+    ),
+    "brain_score_story.remove": AuditEvent(
+        "brain_score_story.remove",
+        "mutation",
+        "An admin removed the story of a Brain Score set.",
     ),
     "brain_score.run.read": AuditEvent(
         "brain_score.run.read",

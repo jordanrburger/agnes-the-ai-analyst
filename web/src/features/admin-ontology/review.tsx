@@ -1,6 +1,7 @@
 import { Button, Checkbox, FormGroup, Label, Textarea, TextInput } from '@keboola/design'
 import { useId, useState } from 'react'
 import { humanError } from '../../api/errorMessages'
+import { ApiError } from '../../api/errors'
 import {
   ChoiceList,
   ConfirmAction,
@@ -14,7 +15,7 @@ import type { FormPageSection } from '../../patterns/FormPage'
 import { pluralize } from '../../patterns/pluralize'
 import { matchesAllTerms, QUICK_FILTER_THRESHOLD } from '../../patterns/quickFilter'
 import { toast } from '../../patterns/toast'
-import { edgeTypes, nodeTypes, type Draft, type DraftUpdate } from './api'
+import { edgeTypes, nodeTypes, type Draft, type DraftUpdate, type Suggestion } from './api'
 import type { StepDeps } from './deps'
 import {
   ACCEPTED_KEY,
@@ -417,6 +418,131 @@ function AddTypes({ deps, onAdded }: { deps: StepDeps; onAdded: () => void }) {
   )
 }
 
+function suggestionText(suggestion: Suggestion): string {
+  const spec = suggestion.spec as Record<string, unknown>
+  const example = exampleOf(spec)
+  return [
+    typeDescription(spec),
+    suggestion.kind === 'relationship'
+      ? `Connects ${String(spec.src || '?')} → ${String(spec.dst || '?')}.`
+      : synonymsOf(spec).length
+        ? `Also called ${synonymsOf(spec).join(', ')}.`
+        : '',
+    example ? `“${example.quote}” (${example.document})` : '',
+  ]
+    .filter(Boolean)
+    .join(' ')
+}
+
+function SuggestionList({ deps, search }: { deps: StepDeps; search: TypeSearch }) {
+  const [busy, setBusy] = useState<string | null>(null)
+  const [dismissing, setDismissing] = useState<Suggestion | null>(null)
+  const decide = async (suggestion: Suggestion, accept: boolean) => {
+    setBusy(suggestion.id)
+    const send = accept ? deps.client.acceptSuggestion : deps.client.dismissSuggestion
+    try {
+      await deps.adopt(await send(deps.draft.id, suggestion.id))
+      toast(accept ? `Added ${suggestion.name}` : `Dismissed ${suggestion.name}`, 'success')
+    } catch (failure) {
+      toast(humanError(failure), 'error')
+      if (failure instanceof ApiError && failure.status === 409) {
+        await reported(deps.client.getDraft(deps.draft.id).then(deps.adopt))
+      }
+    } finally {
+      setBusy(null)
+      setDismissing(null)
+    }
+  }
+  const all = deps.draft.suggestions ?? []
+  const shown = all.filter((suggestion) =>
+    matchesAllTerms(
+      [suggestion.name, KIND_WORD[suggestion.kind], suggestionText(suggestion)],
+      search.term,
+    ),
+  )
+  const list = (
+    <TextRows
+      label="Suggested types"
+      rows={shown.map((suggestion) => ({
+        key: suggestion.id,
+        title: `${suggestion.name} · ${KIND_WORD[suggestion.kind]}`,
+        body: suggestionText(suggestion),
+        action: (
+          <div className="tw:flex tw:gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              aria-label={`Dismiss ${suggestion.name}`}
+              disabled={busy !== null}
+              disabledReason={busy !== null ? 'Saving your last choice' : undefined}
+              onClick={() => setDismissing(suggestion)}
+            >
+              Dismiss
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              aria-label={`Add ${suggestion.name}`}
+              disabled={busy !== null}
+              disabledReason={busy !== null ? 'Saving your last choice' : undefined}
+              onClick={() => void decide(suggestion, true)}
+            >
+              Add
+            </Button>
+          </div>
+        ),
+      }))}
+    />
+  )
+  return (
+    <>
+      {(all.length > QUICK_FILTER_THRESHOLD || search.term.trim()) && (
+        <ListSearch
+          count={all.length}
+          noun={{ one: 'suggestion', other: 'suggestions' }}
+          value={search.term}
+          onChange={search.setTerm}
+        />
+      )}
+      {shown.length === 0 ? (
+        <StateView
+          state="nothing_found"
+          message="No suggested type matches. Clear the search to see every one."
+          action={
+            <StepButton kind="secondary" label="Clear search" onClick={() => search.setTerm('')} />
+          }
+        />
+      ) : (
+        list
+      )}
+      {dismissing && (
+        <ConfirmAction
+          open
+          title={`Dismiss ${dismissing.name}`}
+          body={`${dismissing.name} is removed from this list and its name is not suggested again. You can still add a type with this name by hand.`}
+          confirmLabel="Dismiss"
+          busy={busy !== null}
+          onCancel={() => setDismissing(null)}
+          onConfirm={() => void decide(dismissing, false)}
+        />
+      )}
+    </>
+  )
+}
+
+function suggestionSections(deps: StepDeps, search: TypeSearch): FormPageSection[] {
+  if (!deps.draft.suggestions?.length) return []
+  return [
+    {
+      id: 'review-suggestions',
+      title: 'Suggested types',
+      description:
+        'Types the ontology does not have yet, found in your documents. Add the ones you want and edit them below. A dismissed type is not suggested again.',
+      body: () => <SuggestionList deps={deps} search={search} />,
+    },
+  ]
+}
+
 export function unreviewedCount(draft: Draft): number {
   return [...Object.values(nodeTypes(draft)), ...Object.values(edgeTypes(draft))].filter(
     (spec) => !isAccepted(spec ?? {}),
@@ -428,7 +554,11 @@ export interface TypeSearch {
   setTerm: (term: string) => void
 }
 
-export function reviewSections(deps: StepDeps, search: TypeSearch): FormPageSection[] {
+export function reviewSections(
+  deps: StepDeps,
+  search: TypeSearch,
+  suggestionSearch: TypeSearch,
+): FormPageSection[] {
   const card = (kind: TypeKind, name: string, spec: Record<string, unknown>): FormPageSection => ({
     id: `type-${kind}-${name}`,
     title: name,
@@ -445,6 +575,7 @@ export function reviewSections(deps: StepDeps, search: TypeSearch): FormPageSect
   const shownRelationships = relationships.filter(matches)
   const nothingFound = total > 0 && shownEntities.length + shownRelationships.length === 0
   return [
+    ...suggestionSections(deps, suggestionSearch),
     {
       id: 'review-types',
       title: '4. Review: keep only what your questions need',

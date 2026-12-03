@@ -175,6 +175,19 @@ def _validate(payload: dict) -> dict[str, Any]:
         if not time.time() - 5 <= float(deadline_at) <= time.time() + timeout_s + 60:
             raise HTTPException(status_code=400, detail="bad_render_deadline")
     scheme = str(payload.get("color_scheme") or "light")
+    trace = payload.get("trace") is True
+    selector = payload.get("trace_selector")
+    if selector is not None and (not isinstance(selector, str) or len(selector) > 300):
+        raise HTTPException(status_code=400, detail="bad_render_trace")
+    trace_spec = (
+        {
+            "trace": True,
+            "trace_max_elements": int(_bounded(payload, "trace_max_elements", 1, 2000, 500)),
+            **({"trace_selector": selector} if selector else {}),
+        }
+        if trace
+        else {}
+    )
     return {
         "job": job,
         "hosts": clean_hosts,
@@ -195,6 +208,7 @@ def _validate(payload: dict) -> dict[str, Any]:
             "deadline_s": max(1, timeout_s - 5),
             "capture_reserve_s": reserve_s,
             "live_data": payload.get("live_data") is True,
+            **trace_spec,
             **({"deadline_at": float(deadline_at)} if deadline_at is not None else {}),
         },
     }

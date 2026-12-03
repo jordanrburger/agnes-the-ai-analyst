@@ -323,7 +323,7 @@ class CorpusChunksPgRepository:
         with self._engine.connect() as conn:
             return [dict(row) for row in conn.execute(sql, {**files.params, **chunks.params, **params}).mappings()]
 
-    def list_text_for_file(self, file_id: str) -> list[str]:
+    def list_text_for_file(self, file_id: str, limit: int | None = None) -> list[str]:
         """Chunk texts for one file in ordinal order — nothing else.
 
         The whole-file text a preview pages over needs only this column;
@@ -332,8 +332,8 @@ class CorpusChunksPgRepository:
         """
         with self._engine.connect() as conn:
             rows = conn.execute(
-                sa.text("SELECT text FROM corpus_chunks WHERE file_id = :file_id ORDER BY ordinal"),
-                {"file_id": file_id},
+                sa.text("SELECT text FROM corpus_chunks WHERE file_id = :file_id ORDER BY ordinal LIMIT :limit"),
+                {"file_id": file_id, "limit": limit},
             ).all()
         return [r[0] for r in rows]
 

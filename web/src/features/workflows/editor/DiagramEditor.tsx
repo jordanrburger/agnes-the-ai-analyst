@@ -687,20 +687,24 @@ export function useDiagramEditor({
         boundNames={boundNames}
       />
     ) : null
-    body = stacked ? (
-      <div className="tw:flex tw:flex-col tw:gap-4">
-        <div className="tw:min-w-0">{diagram}</div>
-        {panel ? (
-          <div ref={panelBox} className="tw:min-w-0">
-            {panel}
-          </div>
-        ) : null}
-      </div>
-    ) : (
-      <PaneHostContext.Provider value={host}>
-        <div ref={setPaneHost} className="tw:relative tw:min-w-0 tw:overflow-clip">
-          {diagram}
-          {paneHost ? panel : null}
+    body = (
+      <PaneHostContext.Provider value={stacked ? null : host}>
+        <div
+          ref={stacked ? undefined : setPaneHost}
+          className={
+            stacked ? 'tw:flex tw:flex-col tw:gap-4' : 'tw:relative tw:min-w-0 tw:overflow-clip'
+          }
+        >
+          <div className="tw:min-w-0">{diagram}</div>
+          {stacked ? (
+            panel ? (
+              <div ref={panelBox} className="tw:min-w-0">
+                {panel}
+              </div>
+            ) : null
+          ) : paneHost ? (
+            panel
+          ) : null}
         </div>
       </PaneHostContext.Provider>
     )

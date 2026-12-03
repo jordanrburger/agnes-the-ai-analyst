@@ -1726,6 +1726,8 @@ Admin only. `transcript_access`, `audit_log_access` and `full_data_access` are l
 - /api/admin/brain-score/personas/{persona_id}
 - /api/admin/brain-score/people
 - /api/admin/brain-score/definitions
+- /api/admin/brain-score/sets/{set_id}/story
+- /api/admin/brain-score/runs/{run_id}/test-data
 
 Admin only. Admins write Brain Score sets: questions, each with a plain-words
 expected answer per persona (a real person whose access a run uses). The server
@@ -1767,10 +1769,31 @@ holds it, and nothing is saved.
   Should use picker. With metric governance on, `approved_only` is true and only
   approved metrics and certified queries are listed; with it off, every readable
   metric is. `exact=true` keeps only those named exactly `q`.
+- `GET /sets/{set_id}/story` returns the set's story (404 `story_not_found`
+  when it has none): its ordered steps, each a `chat` (the persona, its
+  `messages` as `{role, content}`) or a `brain` step (`to`), with its `checks`,
+  plus the story's `digest`. `PUT /sets/{set_id}/story` `{steps}` replaces it:
+  a step is `{"chat": {"persona", "messages"}}` (persona by id or label, one of
+  the set's) or `{"brain": {"to"?}}` (`analyse`, `capture`, `propose`, `judge`,
+  `store` or `page`, default `store`), with optional `checks`, each one of
+  `proposal` (`none|create|update|conflict`), `held` (`{reason?}`), `stored`
+  and `page` (`{contains}`), `support` (`{people}`), `decision_request`
+  (`{to}`) or `card` (`{persona, kind?}`). A story starts with a chat, never
+  has two brain steps in a row, and gets a brain step at the end when it ends
+  on a chat; an invalid one answers 422 `invalid_story` at the path of the
+  first problem. `DELETE /sets/{set_id}/story` removes it. An archived set
+  refuses with 409 `set_archived`.
+- `DELETE /runs/{run_id}/test-data` deletes, at once, the hidden test data a
+  run's story wrote, and answers 204, also when it was already deleted; 404
+  `test_data_not_found` when the run wrote none.
+  Without it, the daily `brain-test-cleanup` job deletes it 7 days after the
+  run.
 
 CLI: `agnes brain-score sets list|show|create|rename|archive|unarchive|pin`,
 `questions add|edit|remove|reorder` (`--expected`, `--per-person`,
-`--asked-as`, `--should-use`, `--repeats`) and `personas add|remove`. A set is
+`--asked-as`, `--should-use`, `--repeats`), `personas add|remove`,
+`story show|set|remove` (`set --file` takes YAML or JSON) and
+`runs purge-test-data`. A set is
 named by id or exact title. `sets show` names on stderr each person whose
 answers are hidden from you; a switched-off server prints a readable error and
 exits 1. Text output ends with `source: server`, `--json` labels `origin: server`.
@@ -4673,6 +4696,8 @@ materializes it — conversation and import never apply on their own.
 - /api/admin/ontology/drafts/{draft_id}/import
 - /api/admin/ontology/drafts/{draft_id}/propose
 - /api/admin/ontology/drafts/{draft_id}/save
+- /api/admin/ontology/drafts/{draft_id}/suggestions/{suggestion_id}/accept
+- /api/admin/ontology/drafts/{draft_id}/suggestions/{suggestion_id}/dismiss
 - /api/admin/ontology/dry-run
 
 `POST/GET /drafts` create and list drafts; `GET/PUT/DELETE /drafts/{id}` read,
@@ -4687,6 +4712,14 @@ LLM and returns proposed facts/edges plus a **not-captured** block; it is a
 typed `501` when no LLM provider is configured. Admin-only authoring with no
 analyst CLI/MCP analogue (the ontology is consumed as a semantic model, which
 has its own surface).
+
+With `features.ontology_auto_proposal` on, the hourly `ontology-auto-proposal`
+job fills an empty draft, or adds `suggestions` (`id`, `kind`, `name`, `spec`)
+to a draft that has types. `POST …/suggestions/{suggestion_id}/accept` adds that
+type to the draft and answers `409` when a type with its name exists or a
+relationship's entity types are missing; `POST …/dismiss` drops it, and its name
+is not suggested again. `POST …/propose` and `POST /dry-run` answer
+`429 spend_cap_reached` once the daily extraction spend cap is reached.
 
 ### `/api/admin/contributed-skills` — Contributed skill management
 
@@ -8434,8 +8467,8 @@ Once a day an instance computes its operating aggregates (and, unless `ops_expor
 
 Rollout switch `artifact_content_and_design_separation`; Postgres only. See [`architecture.md` → Render service](architecture.md#render-service).
 
-- /api/render-jobs — `POST {url? | artifact_id?, version?, viewports?, wait_ms?, color_scheme?, full_page?}` (any signed-in person or agent) queues one render, `202` with the job. Exactly one of `url` (http or https, no credentials in it) or `artifact_id` (id or share id; `version` defaults to the greatest live version number, whatever version readers are pinned to); `version` with `url` is `422 invalid_render_target`. A caller admitted by a public link keeps that access to the job only while the share id it used is still the artifact's current one. `viewports`: `desktop`, `tablet`, `phone` or `WIDTHxHEIGHT`, at most 3, default desktop and phone. `wait_ms` 0 to 30 000 (default 15 000), `color_scheme` `light` or `dark`. A URL follows the instance's sandbox egress policy (`chat.docker_egress_mode`, `chat.docker_egress_allow_hosts`): `403 render_url_not_allowed` when sandbox egress is off, `403 render_host_not_allowed` for a host outside the allowlist, an internal name, a private or loopback address or a metadata endpoint. An artifact the caller cannot read is `404 artifact_not_found`; a version that is not live `404 version_not_found`; no reader host `409 render_reader_unavailable`. A credential other than a person, an agent or a shared chat session is `403 render_principal_not_supported`. Switch off `404 render_disabled`; DuckDB app state the standard `501` for a Postgres-only feature; a full queue `429 render_queue_full`; too many of the caller's own jobs `429 render_caller_busy`. CLI `agnes render`; MCP `artifact_render`. Audited as `render.request`.
-- /api/render-jobs/{job_id} — `GET` the caller's own job: `{id, status: queued|running|done|failed|cancelled, outcome: rendered|errors_found|null, error, target {kind, url | artifact_id, version, version_sha256}, config, viewports: [{label, width, height, final_url, http_status, ready, timed_out, console_errors, page_errors, failed_requests, horizontal_overflow, text_chars, screenshot {url, sha256, bytes}}], created_at, started_at, finished_at, expires_at, notice}`. `failed` with `error` means the render did not run; `done` with `errors_found` means the page had findings (console errors, uncaught exceptions, failed requests, an HTTP error, a timeout, a page that was not ready, a skipped viewport or horizontal overflow). Another caller's job, an expired one, or an artifact the caller can no longer read is `404 render_not_found` / `404 artifact_not_found`. Readable while the switch is off until `expires_at`.
+- /api/render-jobs — `POST {url? | artifact_id?, version?, viewports?, wait_ms?, color_scheme?, full_page?, trace?, selector?}` (any signed-in person or agent) queues one render, `202` with the job. Exactly one of `url` (http or https, no credentials in it) or `artifact_id` (id or share id; `version` defaults to the greatest live version number, whatever version readers are pinned to); `version` with `url` is `422 invalid_render_target`. A caller admitted by a public link keeps that access to the job only while the share id it used is still the artifact's current one. `viewports`: `desktop`, `tablet`, `phone` or `WIDTHxHEIGHT`, at most 3, default desktop and phone. `wait_ms` 0 to 30 000 (default 15 000), `color_scheme` `light` or `dark`. `trace: true` also lists each visible number bound to live data per viewport (an artifact only; with `url` `422 invalid_render_target`), `selector` (at most 300 characters, only with `trace`, else `422 invalid_trace_selector`) narrows it to one CSS selector. A URL follows the instance's sandbox egress policy (`chat.docker_egress_mode`, `chat.docker_egress_allow_hosts`): `403 render_url_not_allowed` when sandbox egress is off, `403 render_host_not_allowed` for a host outside the allowlist, an internal name, a private or loopback address or a metadata endpoint. An artifact the caller cannot read is `404 artifact_not_found`; a version that is not live `404 version_not_found`; no reader host `409 render_reader_unavailable`. A credential other than a person, an agent or a shared chat session is `403 render_principal_not_supported`. Switch off `404 render_disabled`; DuckDB app state the standard `501` for a Postgres-only feature; a full queue `429 render_queue_full`; too many of the caller's own jobs `429 render_caller_busy`. CLI `agnes render`; MCP `artifact_render`. Audited as `render.request`.
+- /api/render-jobs/{job_id} — `GET` the caller's own job: `{id, status: queued|running|done|failed|cancelled, outcome: rendered|errors_found|null, error, target {kind, url | artifact_id, version, version_sha256}, config, viewports: [{label, width, height, final_url, http_status, ready, timed_out, console_errors, page_errors, failed_requests, horizontal_overflow, text_chars, live_data, trace?, screenshot {url, sha256, bytes}}], created_at, started_at, finished_at, expires_at, notice}`. `failed` with `error` means the render did not run; `done` with `errors_found` means the page had findings (console errors, uncaught exceptions, failed requests, an HTTP error, a timeout, a page that was not ready, a skipped viewport or horizontal overflow). Another caller's job, an expired one, or an artifact the caller can no longer read is `404 render_not_found` / `404 artifact_not_found`. Readable while the switch is off until `expires_at`. A `trace` (`{state: collected|unstable|unobservable, reason, generation_at_trace, generation_at_screenshot, total, hidden, untraced, dropped, truncated, verified, mismatch, unverified, elements: [{selector, query, result, key_field, key, field, format, source, text, separators, observed_by, state: resolved|ambiguous|incomplete|expired|refused|not_found, reason, value, verdict: verified|mismatch|unverified}]}`, plus a job-level `trace_summary {verified, mismatch, unverified}`) is read by the render browser outside the page's scripts and stores no raw values: every `GET` by the person who asked reads each number's cell again with the authority the render read with, checked against their current access. See [`artifacts.md` → Live data](artifacts.md#live-data), *Number trace*.
 - /api/render-jobs/{job_id}/screenshots/{idx} — `GET` one PNG screenshot of the caller's own job (`image/png`, `cache-control: private, no-store`). Same ownership and access checks as the job. Audited as `render.evidence.read`.
 
 ### `/api/artifact-starters` — Artifact starters
@@ -9772,56 +9805,6 @@ field ever being non-empty.
   visibility into another of the caller's own chats (no file copy); `409` when
   that chat already has a different file of the same name
 
-### `/api/agents/{agent_id}/builder/turn` — Agent-builder assistant
-
-The `/api/agents` CRUD this section used to document is gone: `/api/v1/agents*`
-absorbed every operation it served and the router was deleted (remediation
-Track C, Task C1.2). One route survives under this prefix — the builder's
-conversational turn.
-
-`POST /api/agents/{agent_id}/builder/turn` (owner only) runs one turn of the
-builder's assistant: it takes the owner's message plus the transcript so far
-and the caller's own plugin candidates, and asks the configured LLM for a
-configuration patch. When the patch is applied it goes through the same
-`PUT /api/v1/agents/{agent_id}` path a hand edit uses — so the
-builder-declaration → enforced-scope derivation is identical either way.
-
-The model's proposal is filtered before anything is written: unknown fields,
-knowledge/plugin ids outside the caller's own candidate lists, and tones
-outside the four the UI offers are dropped, and neither `status` nor the
-`*_mode` scope columns are writable from a conversation.
-
-Returns `{reply, patch, agent, suggestions}`. Two optional request fields
-serve the builder page's unsaved working copy: `apply` (default `true`) writes
-the patch as described above — pass `false` to get the sanitized patch back
-**without** writing, in which case `agent` is `null`; and `config`, the
-caller's unsaved copy, narrowed to the patchable keys and used only to build
-the prompt. With no AI credential configured the endpoint answers
-`503 builder_llm_unavailable` and the form stays fully usable by hand.
-
-`POST /api/agents/{agent_id}/builder/engine-reply` (owner only) is the
-engine-backed builder's half of the same contract. The `/agents` page
-prefers a real chat session on the turn engine (`POST /api/chat/sessions`
-with `profile: "agent-builder"` and a `profile_context` of
-`{agent_id, config, plugin_candidates}`, opened as the owner on the owner's
-default agent — never as the agent being edited); the assistant's reply
-streams over the ordinary WebSocket. The assistant hands its configuration
-over through the `agent_builder_propose` MCP tool (its one output channel —
-the tool posts `{patch}` here under the caller's own credential), or, as the
-fallback the profile allows, by ending the reply with a fenced
-`builder_patch` block. The page posts each tool call's argument and each final
-reply here as `{patch?, text?, config, plugin_candidates}` and the server does
-the parsing: `patch` wins over a trailer in `text`, `next_actions` and the
-engine's `sources` trailer are stripped, the same sanitizer as the turn
-endpoint runs (with `plugin_candidates` omitted — the tool has no picker to
-consult — plugin ids pass through for the page's own call to gate), and the
-answer is the same `{reply, patch, agent, suggestions, slots, engine}`
-envelope with `engine: "engine"` and `agent` always `null` — there is no
-`apply` on this path; Save is the only write. When the session cannot be
-opened (chat disabled, no chat grant), the page falls back to `builder/turn`.
-
-- /api/agents/{agent_id}/builder/turn
-- /api/agents/{agent_id}/builder/engine-reply
 ### `/api/sharing` — Owner-initiated sharing of Library items
 
 The owner-scoped counterpart to `/api/access` (which is admin-only): the creator
@@ -14278,7 +14261,7 @@ an admin who reads every referenced table with no row filter or column mask),
 the dry run binds over a copy with the same columns and types and is refused
 over the 1,000,000-row cap as a real run is. On Postgres that copy holds no
 rows when every column's type can be told without them, so the dry run costs
-a count of the readable rows; a table with a non-NULL `numeric` or array value
+a count of the readable rows its filter keeps; a table with a non-NULL `numeric` or array value
 (`agnes_llm_calls`, `agnes_issues`) and every DuckDB copy hold the same rows as
 a real run's. The `200` body is
 `QueryDryRunResponse`, not `QueryResponse`: `dry_run: true`; `engine`

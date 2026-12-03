@@ -26,6 +26,7 @@ const vm = require('node:vm');
 const SOURCE = require('node:fs').readFileSync(__SOURCE__, 'utf8');
 const COMPONENTS = require('node:fs').readFileSync(__COMPONENTS__, 'utf8');
 const SCENARIO = __SCENARIO__;
+const TRACE_DOM = __TRACE_DOM__;
 
 const calls = [];
 const events = [];
@@ -44,13 +45,31 @@ const fetch = async (url, init) => {
   const path = bare.replace('/p/sh1/data', '') || '/';
   const key = init.method + ' ' + path;
   calls.push({key, query: query || null, at: clock, auth: init.headers.Authorization || null, credentials: init.credentials,
-    runtime: init.headers['X-Agnes-Runtime'] || null});
+    runtime: init.headers['X-Agnes-Runtime'] || null, body: init.body || null});
   await new Promise(r => setImmediate(r));   // stay async, like the network
   let [status, body] = answer(key);
   if (status === 'defer') { [status, body] = await body; }
   if (status === 'network') { throw new TypeError('Failed to fetch'); }
+  if (status === 'stream') { return streamed(body); }
   return {ok: status >= 200 && status < 300, status, json: async () => body};
 };
+
+const cancelledReads = [];
+function streamed(chunks) {
+  const queue = chunks.slice();
+  const encoder = new TextEncoder();
+  return {ok: true, status: 200, json: async () => { throw new SyntaxError('ndjson'); }, body: {getReader: () => ({
+    read: async () => {
+      await new Promise(r => setImmediate(r));
+      while (queue.length && queue[0] && queue[0].wait) { await queue.shift().wait; }
+      if (!queue.length) { return {done: true, value: undefined}; }
+      const item = queue.shift();
+      if (item === 'BREAK') { throw new TypeError('network error'); }
+      return {done: false, value: encoder.encode(typeof item === 'string' ? item : JSON.stringify(item) + '\n')};
+    },
+    cancel: async () => { cancelledReads.push(clock); },
+  })}};
+}
 
 // A manual clock: timers carry a due time, runNext() jumps to the earliest.
 let clock = 1000000;
@@ -85,7 +104,8 @@ const count = key => calls.filter(c => c.key === key).length;
 const MANIFEST = [200, {mode: 'viewer', queries: [{name: 'a'}, {name: 'b'}], refresh_min_interval_s: 60}];
 
 function load(extra) {
-  const context = {window, document, fetch, CustomEvent, Promise, Date: FakeDate, Math, Number, Object, Error, encodeURIComponent, ...extra};
+  const context = {window, document, fetch, CustomEvent, Promise, Date: FakeDate, Math, Number, Object, Error, encodeURIComponent,
+    TextDecoder, ...extra};
   window.window = window;
   window.document = document;
   vm.runInNewContext(SOURCE, context);
@@ -356,6 +376,117 @@ const scenarios = {
     ]);
     const again = (await Agnes.data('a')).rows;
     return {outcomes, again};
+  },
+
+  async direct_open_streams_every_query_in_one_request() {
+    const manifest = [200, {...MANIFEST[1], direct: true}];
+    let release = null;
+    const held = new Promise(r => { release = r; });
+    routes = {'GET /': [manifest], 'POST /query': [['stream', [
+      {name: 'b', generation: 1, columns: ['v'], rows: [['b']], row_count: 1, truncated: false, refreshed_at: '2026-12-03T08:00:00+00:00'},
+      {wait: held},
+      {name: 'a', generation: 7, columns: ['v'], rows: [['stale']], row_count: 1, truncated: false},
+      {name: 'a', generation: 1, columns: ['v'], rows: [['a']], row_count: 1, truncated: false, refreshed_at: '2026-12-03T08:00:01+00:00'},
+      {done: true, generation: 1}]]]};
+    const Agnes = load();
+    const order = [];
+    const got = {};
+    let summary = null;
+    await settle();
+    ['a', 'b'].forEach(name => Agnes.data(name).then(r => { order.push(name); got[name] = r.rows; }));
+    Agnes.refresh().then(s => { summary = s; });
+    await settle();
+    const beforeLast = {order: order.slice(), refreshing: Agnes.freshness().refreshing};
+    release();
+    await settle();
+    const again = (await Agnes.data('a')).rows;
+    const post = calls.find(c => c.key === 'POST /query');
+    return {beforeLast, order, got, again, summary: summary && summary.status, body: JSON.parse(post.body),
+      posts: count('POST /query'), snapshots: count('GET /a') + count('GET /b'),
+      refreshes: count('POST /refresh') + calls.filter(c => c.key.startsWith('GET /refresh')).length,
+      notComputed: Agnes.freshness().not_computed, refreshedAt: Agnes.freshness().refreshed_at};
+  },
+
+  async direct_open_falls_back_only_when_unavailable() {
+    const outcomes = {};
+    for (const [label, answerOf] of [
+      ['unavailable', [404, {error: 'direct_unavailable'}]],
+      ['network', ['network', null]],
+      ['other404', [404, {error: 'not_found'}]],
+      ['held', [409, {error: 'code_review_flagged', message: 'flagged'}]],
+      ['busy', [429, {error: 'direct_open_busy'}]],
+      ['brokenBeforeBytes', ['stream', ['BREAK']]],
+      ['brokenAfterBytes', ['stream', [{name: 'a', generation: 1, columns: ['v'], rows: [['a']], row_count: 1}, 'BREAK']]],
+    ]) {
+      calls.length = 0;
+      delete window.Agnes;
+      routes = {'GET /': [[200, {...MANIFEST[1], direct: true}]], 'POST /query': [answerOf],
+        'GET /a': [[409, {error: 'refresh_required'}]], 'GET /b': [[409, {error: 'refresh_required'}]],
+        'POST /refresh': [[200, {refreshed: true, generation: 0, omitted: [], refused: {},
+          snapshots: {a: {columns: ['v'], rows: [['legacy']]}, b: {columns: ['v'], rows: [['legacy']]}}}]]};
+      const Agnes = load();
+      await settle();
+      const a = await Agnes.data('a').then(r => r.rows[0][0], e => e.code);
+      await settle();
+      outcomes[label] = {a, refreshes: count('POST /refresh'), posts: count('POST /query')};
+    }
+    return outcomes;
+  },
+
+  async direct_open_without_done_fails_the_rest_and_a_refusal_clears_kept_rows() {
+    routes = {'GET /': [[200, {...MANIFEST[1], direct: true}]], 'POST /query': [
+      ['stream', [{name: 'a', generation: 1, columns: ['v'], rows: [['a']], row_count: 1, truncated: false}]],
+      [409, {error: 'code_review_flagged', message: 'flagged'}]]};
+    const Agnes = load();
+    await settle();
+    const first = await Promise.all(['a', 'b'].map(n => Agnes.data(n).then(r => r.rows[0][0], e => e.code)));
+    const failedRefresh = await Agnes.refresh().then(s => s.status, e => e.code);
+    const afterRefusal = await Agnes.data('a').then(r => r.rows[0][0], e => e.code);
+    return {first, failedRefresh, afterRefusal, posts: count('POST /query'), refreshes: count('POST /refresh')};
+  },
+
+  async direct_open_hands_an_unsupported_query_to_the_refresh() {
+    routes = {'GET /': [[200, {...MANIFEST[1], direct: true}]], 'POST /query': [['stream', [
+      {name: 'a', generation: 1, error: {code: 'direct_unsupported', status: 409, message: 'refresh it'}},
+      {name: 'b', generation: 1, columns: ['v'], rows: [['b']], row_count: 1, truncated: false},
+      {done: true, generation: 1}]]],
+      'GET /a': [[409, {error: 'refresh_required'}]],
+      'POST /refresh': [[200, {refreshed: true, generation: 0, omitted: [], refused: {},
+        snapshots: {a: {columns: ['v'], rows: [['legacy']]}}}]]};
+    const Agnes = load();
+    await settle();
+    const rows = await Promise.all(['a', 'b'].map(n => Agnes.data(n).then(r => r.rows[0][0], e => e.code)));
+    return {rows, posts: count('POST /query'), refreshes: count('POST /refresh')};
+  },
+
+  async without_the_direct_flag_the_page_keeps_the_refresh() {
+    routes = {'GET /': [MANIFEST], 'GET /a': [[200, {columns: ['v'], rows: [['snap']]}]]};
+    const Agnes = load();
+    await settle();
+    const a = (await Agnes.data('a')).rows[0][0];
+    return {a, posts: count('POST /query'), reads: count('GET /a')};
+  },
+
+  async direct_open_shows_prepared_rows_while_the_stream_runs() {
+    attrs['data-prepared'] = '1';
+    let release = null;
+    const held = new Promise(r => { release = r; });
+    routes = {'GET /': [[200, {...MANIFEST[1], direct: true, prepared: {available: true, consent: true, state: 'active'}}]],
+      'GET /p/sh1/prepared': [[200, {prepared_at: '2026-12-02T06:12:00Z', expires_at: new Date(clock + 3600000).toISOString(),
+        snapshots: {a: {columns: ['v'], rows: [['prepared']], refreshed_at: '2026-12-02T06:12:00Z'}}, refused: {}}]],
+      'POST /query': [['stream', [{wait: held},
+        {name: 'a', generation: 1, columns: ['v'], rows: [['fresh']], row_count: 1},
+        {name: 'b', generation: 1, columns: ['v'], rows: [['b']], row_count: 1},
+        {done: true, generation: 1}]]]};
+    const Agnes = load();
+    let progressed = [];
+    Agnes.onData((freshness, reason, names) => { if (reason === 'progress') { progressed = progressed.concat(names); } });
+    await settle();
+    const before = await Agnes.data('a').then(r => r.rows[0][0], e => e.code);
+    release();
+    await settle();
+    const after = await Agnes.data('a').then(r => r.rows[0][0], e => e.code);
+    return {before, after, progressed, posts: count('POST /query'), reads: count('GET /a')};
   },
 
   async parallel_cold_panels() {
@@ -1304,6 +1435,205 @@ Object.assign(scenarios, {
     const state = window.Agnes.settled();
     return {settled: state.settled, manifest: state.manifest, queries: state.queries.map(q => [q.name, q.state, q.reason])};
   },
+
+  async filtered_cards_mark_the_result_they_drew() {
+    const run = (key, rows, id, month) => [200, {run_key: key, status: 'ready', columns: ['value'], rows, result_id: id,
+      filters: {params: {from: month + '-01', to: month + '-28'}}}];
+    routes = {
+      'GET /': [[200, {mode: 'shared', queries: [{name: 'a', parameters: [{name: 'from', type: 'date'}, {name: 'to', type: 'date'}]}]}]],
+      'GET /a': [[200, {columns: ['value'], rows: [[5]], result_id: 's1'}]],
+      'POST /a/runs': [run('k1', [[7]], 'r1', '2026-08'), run('k2', [[9]], 'r2', '2026-09')],
+      'POST /token': [[200, {token: 'tok1', expires_in: 900}]],
+    };
+    const defined = loadComponents();
+    await settle();
+    const make = () => {
+      const kpi = new defined['agnes-kpi']();
+      kpi.setAttribute('query', 'a');
+      kpi.setAttribute('value', 'value');
+      kpi.connectedCallback();
+      return kpi;
+    };
+    const find = (el, cls) => el.className === cls ? el : el.children.map(c => find(c, cls)).find(Boolean) || null;
+    const plain = make(), august = make(), september = make();
+    await settle();
+    august.applyRange({last_days: 30});
+    await settle();
+    september.applyRange({last_days: 60});
+    await settle();
+    const marks = kpi => {
+      const value = find(kpi, 'agnes-value');
+      return {query: value.attrs['data-agnes-query'], result: value.attrs['data-agnes-result'] || null,
+        field: value.attrs['data-agnes-column'], format: value.attrs['data-agnes-format'],
+        source: value.attrs['data-agnes-source'], keyField: value.attrs['data-agnes-key-field'] || null};
+    };
+    return {plain: marks(plain), august: marks(august), september: marks(september)};
+  },
+
+  async trace_lists_visible_bound_cells_without_values() {
+    routes = {'GET /': [[200, {mode: 'shared', queries: [{name: 'revenue'}]}]],
+      'GET /revenue': [[200, {columns: ['region', 'amount'], rows: [[42, 1200], ['EU', 800]], result_id: 's1'}]]};
+    const Agnes = load();
+    await settle();
+    class Node {
+      constructor(tag, attrs, text, shown) {
+        this.tagName = tag.toUpperCase(); this.attrs = attrs || {}; this.children = []; this.parentElement = null;
+        this.nodeType = 1; this.innerText = text || ''; this.shown = shown !== false; this.id = this.attrs.id || '';
+      }
+      add(child) { child.parentElement = this; this.children.push(child); return child; }
+      get previousElementSibling() {
+        const siblings = this.parentElement ? this.parentElement.children : [];
+        return siblings[siblings.indexOf(this) - 1] || null;
+      }
+      getAttribute(k) { return k in this.attrs ? String(this.attrs[k]) : null; }
+      hasAttribute(k) { return k in this.attrs; }
+      setAttribute(k, v) { this.attrs[k] = String(v); }
+      removeAttribute(k) { delete this.attrs[k]; }
+      matches(sel) {
+        return sel.split(',').some(one => one[0] === '#' ? this.id === one.slice(1) : one.trim().slice(1, -1) in this.attrs);
+      }
+      closest(sel) { for (let n = this; n; n = n.parentElement) { if (n.matches(sel)) { return n; } } return null; }
+      contains(other) { for (let n = other; n; n = n.parentElement) { if (n === this) { return true; } } return false; }
+      querySelectorAll(sel) {
+        const out = [];
+        const walk = n => n.children.forEach(c => { if (c.matches(sel)) { out.push(c); } walk(c); });
+        walk(this);
+        return out;
+      }
+      querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+      getClientRects() { let n = this; while (n) { if (!n.shown) { return []; } n = n.parentElement; } return [{}]; }
+    }
+    const body = new Node('body');
+    const root = body.add(new Node('div', {id: 'rev', 'data-agnes-query': 'revenue', 'data-agnes-result': 's1',
+      'data-agnes-key-field': 'region', 'data-agnes-source': 'component'}));
+    const table = root.add(new Node('table'));
+    const first = table.add(new Node('tr', {'data-agnes-key': '42', 'data-agnes-key-type': 'number'}));
+    const priced = first.add(new Node('td', {'data-agnes-column': 'amount', 'data-agnes-format': 'number'}, '1,200'));
+    const second = table.add(new Node('tr', {'data-agnes-key': 'EU'}, '', false));
+    second.add(new Node('td', {'data-agnes-column': 'amount', 'data-agnes-format': 'number'}, '800'));
+    const blank = table.add(new Node('tr', {'data-agnes-key': ''}, '', false));
+    const unnamed = blank.add(new Node('td', {'data-agnes-column': 'amount'}, '5'));
+    body.add(new Node('div', {'data-agnes-query': 'revenue'}, 'chart'));
+    const card = body.add(new Node('p', {}, ''));
+    Agnes.bind(card, 'revenue', null, {field: 'amount', format: 'currency', result: 'not a result id'});
+    card.innerText = '$ 1,200.00';
+    document.querySelectorAll = sel => body.querySelectorAll(sel);
+    document.querySelector = sel => body.querySelector(sel);
+    Agnes.settled();
+    const all = Agnes.trace();
+    const scoped = Agnes.trace({selector: '#rev'});
+    const capped = Agnes.trace({max_elements: 1});
+    const picked = Agnes.trace({element: priced}).elements[0];
+    const roots = Agnes.trace({selector: '[data-agnes-query]'}).total;
+    const empty = Agnes.trace({element: unnamed}).elements[0];
+    return {all, scoped: scoped.elements.length, capped: [capped.elements.length, capped.total, capped.truncated],
+      generation: all.generation === Agnes.settled().generation, picked: picked.selector, emptyKey: empty.key, roots};
+  },
+
+  async the_render_trace_skips_hidden_ancestors_and_cells_outside_the_screenshot() {
+    class Node {
+      constructor(tag, attrs, text, style, rect) {
+        this.tagName = tag.toUpperCase(); this.attrs = attrs || {}; this.children = []; this.parentElement = null;
+        this.nodeType = 1; this.innerText = text || ''; this.id = this.attrs.id || '';
+        this.style = Object.assign({display: 'block', visibility: 'visible', opacity: '1'}, style || {});
+        this.rect = rect || {left: 10, top: 10, width: 50, height: 20};
+      }
+      add(child) { child.parentElement = this; this.children.push(child); return child; }
+      get previousElementSibling() { const s = this.parentElement ? this.parentElement.children : []; return s[s.indexOf(this) - 1] || null; }
+      getAttribute(k) { return k in this.attrs ? String(this.attrs[k]) : null; }
+      hasAttribute(k) { return k in this.attrs; }
+      matches(sel) { return sel.split(',').some(one => one.trim() === '*' || one.trim().slice(1, -1) in this.attrs); }
+      closest(sel) { for (let n = this; n; n = n.parentElement) { if (n.matches(sel)) { return n; } } return null; }
+      contains(o) { for (let n = o; n; n = n.parentElement) { if (n === this) { return true; } } return false; }
+      querySelectorAll(sel) { const out = []; const walk = n => n.children.forEach(c => { if (c.matches(sel)) { out.push(c); } walk(c); }); walk(this); return out; }
+      querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+      getClientRects() { for (let n = this; n; n = n.parentElement) { if (n.style.display === 'none') { return []; } } return [this.rect]; }
+      getBoundingClientRect() { return Object.assign({}, this.rect); }
+    }
+    const body = new Node('body');
+    const cut = body.add(new Node('span', {'data-agnes-query': 'q', 'data-agnes-column': 'value', 'data-multi': ''}, '120', {overflowX: 'hidden', textOverflow: 'ellipsis'}));
+    cut.scrollWidth = 200;
+    cut.clientWidth = 50;
+    const outer = body.add(new Node('div', {'data-multi': ''}));
+    outer.add(new Node('span', {'data-multi': '', 'data-agnes-query': 'q', 'data-agnes-column': 'value'}, '7'));
+    const root = body.add(new Node('div', {id: 'k', 'data-agnes-query': 'q', 'data-agnes-source': 'component', 'data-agnes-result': 'r1'}));
+    root.add(new Node('div', {'data-agnes-column': 'value', 'data-agnes-format': 'number'}, '120'));
+    const faded = body.add(new Node('div', {}, '', {opacity: '0'}));
+    faded.add(new Node('span', {'data-agnes-query': 'q', 'data-agnes-column': 'value'}, '999'));
+    body.add(new Node('span', {'data-agnes-query': 'q', 'data-agnes-column': 'value'}, '777', {}, {left: 10, top: 5000, width: 50, height: 20}));
+    const decorated = body.add(new Node('span', {'data-agnes-query': 'q', 'data-agnes-column': 'value'}, '120'));
+    decorated.pseudo = {'::after': {content: '"e9"'}};
+    body.add(new Node('span', {'data-agnes-query': 'q', 'data-agnes-column': 'value'}, '120', {clipPath: 'inset(50%)'}));
+    const clipping = body.add(new Node('div', {}, '', {clipPath: 'inset(50%)'}));
+    clipping.add(new Node('span', {'data-agnes-query': 'q', 'data-agnes-column': 'value'}, '120'));
+    const turned = body.add(new Node('div', {}, '', {transform: 'matrix(0, 0, -0.707107, 0.707107, 0, 0)'}));
+    turned.add(new Node('span', {'data-agnes-query': 'q', 'data-agnes-column': 'value'}, '120'));
+    const suffixed = body.add(new Node('span', {'data-agnes-query': 'q', 'data-agnes-column': 'value'}, '120'));
+    suffixed.add(new Node('span', {id: 'suffix'})).pseudo = {'::after': {content: '"e9"'}};
+    const pictured = body.add(new Node('span', {'data-agnes-query': 'q', 'data-agnes-column': 'value'}, '120'));
+    pictured.add(new Node('img', {}));
+    const flat = body.add(new Node('div', {}, '', {transform: 'matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1)'}));
+    flat.add(new Node('span', {'data-agnes-query': 'q', 'data-agnes-column': 'value'}, '120'));
+    const lifted = body.add(new Node('div', {}, '', {transform: 'matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 5, 1)'}));
+    lifted.add(new Node('span', {'data-agnes-query': 'q', 'data-agnes-column': 'value'}, '120'));
+    body.add(new Node('span', {'data-agnes-query': 'q', 'data-agnes-column': 'value'}, '120', {mask: '50% 50%', maskImage: 'none'}));
+    const still = body.add(new Node('div', {'data-agnes-dataset': 'plan', 'data-agnes-source': 'static'}));
+    still.add(new Node('b', {'data-agnes-column': 'target'}, '50'));
+    const world = {
+      document: {querySelectorAll: s => body.querySelectorAll(s), querySelector: s => body.querySelector(s)},
+      window: {scrollX: 0, scrollY: 0, innerWidth: 1280, innerHeight: 800},
+      getComputedStyle: (n, pseudo) => (pseudo ? (n.pseudo || {})[pseudo] || {content: 'none'} : n.style), CSS: {escape: v => v}, Intl, options: {max_elements: 50, clip: null, selector: null}
+    };
+    const all = vm.runInNewContext('(' + TRACE_DOM + ')(options)', world);
+    world.options = {max_elements: 50, clip: null, selector: '[data-multi]'};
+    const multi = vm.runInNewContext('(' + TRACE_DOM + ')(options)', world);
+    return {all, multi: multi.elements.map(e => e.text)};
+  },
+
+  async a_keyless_table_marks_each_row_position() {
+    routes = {'GET /': [[200, {mode: 'shared', queries: [{name: 'a'}]}]],
+      'GET /a': [[200, {columns: ['country', 'sales'], rows: [['FR', 10], ['DE', 20]], result_id: 's1'}]]};
+    const defined = loadComponents();
+    await settle();
+    const table = new defined['agnes-table']();
+    table.setAttribute('query', 'a');
+    table.connectedCallback();
+    await settle();
+    const rows = [];
+    const walk = el => { if (el.tagName === 'TR' && el.children.some(c => c.tagName === 'TD')) { rows.push(el.attrs['data-agnes-row']); } el.children.forEach(walk); };
+    walk(table);
+    return rows;
+  },
+
+  async a_table_keeps_an_empty_key_apart_from_a_missing_one() {
+    routes = {'GET /': [[200, {mode: 'shared', queries: [{name: 'a'}]}]],
+      'GET /a': [[200, {columns: ['id', 'value'], rows: [['', 10], [null, 20]], result_id: 's1'}]]};
+    const defined = loadComponents();
+    await settle();
+    const table = new defined['agnes-table']();
+    table.setAttribute('query', 'a');
+    table.setAttribute('key', 'id');
+    table.connectedCallback();
+    await settle();
+    const rows = [];
+    const walk = el => { if (el.tagName === 'TR' && el.children.some(c => c.tagName === 'TD')) { rows.push(el.attrs); } el.children.forEach(walk); };
+    walk(table);
+    return rows.map(attrs => ('data-agnes-key' in attrs ? attrs['data-agnes-key'] : null));
+  },
+
+  async returned_rows_are_copies_of_the_retained_result() {
+    routes = {'GET /': [[200, {mode: 'shared', queries: [{name: 'a'}]}]],
+      'GET /a': [[200, {columns: ['value'], rows: [[120]], result_id: 's1', verification: {status: 'unverified'}}]]};
+    const Agnes = load();
+    await settle();
+    const first = await Agnes.data('a');
+    first.rows[0][0] = 999;
+    first.verification.status = 'verified';
+    const kept = await Agnes.verification('a');
+    kept.status = 'verified';
+    const again = await Agnes.verification('a');
+    return {verification: kept.status === 'verified' && again.status, reads: count('GET /a')};
+  },
 });
 
 scenarios[SCENARIO]().then(r => console.log(JSON.stringify(r)), e => { console.error(e); process.exit(1); });
@@ -1318,13 +1648,26 @@ def _run(scenario: str) -> dict:
         _HARNESS.replace("__SOURCE__", json.dumps(str(HELPER)))
         .replace("__COMPONENTS__", json.dumps(str(COMPONENTS)))
         .replace("__SCENARIO__", json.dumps(scenario))
+        .replace("__TRACE_DOM__", json.dumps(_trace_dom_js()))
     )
     run = subprocess.run([node, "-"], input=script, capture_output=True, text=True, timeout=20, check=False)
     assert run.returncode == 0, run.stderr
     return json.loads(run.stdout.strip().splitlines()[-1])
 
 
-def test_parallel_cold_panels_share_one_refresh():
+def _trace_dom_js() -> str:
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "render_driver_trace", Path(__file__).parents[1] / "services/render/render_driver.py"
+    )
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.TRACE_DOM_JS
+
+
+def test_bind_marks():
     kept = _run("refresh_on_open")
     assert kept["during"] == {"a": "old", "refreshing": True, "asked": 1}
     assert kept["oldest"] == "1969-12-31T23:58:00+00:00" and kept["due"] is True and kept["notComputed"] == ["b"]
@@ -1381,6 +1724,39 @@ def test_parallel_cold_panels_share_one_refresh():
     assert progressive["polls"] == ["after=0", "after=1", "after=1", "after=2"]
     assert (progressive["status"], progressive["run"], progressive["leaked"]) == ("done", "r1", [])
     assert progressive["progress"] == 2 and progressive["panels"] == {"a": [["a"]], "b": [["b"]]}
+
+
+def test_a_direct_open_streams_every_query_in_one_request_and_falls_back_only_when_unavailable():
+    opened = _run("direct_open_streams_every_query_in_one_request")
+    assert opened["beforeLast"] == {"order": ["b"], "refreshing": True}
+    assert (
+        opened["order"] == ["b", "a"] and opened["got"] == {"a": [["a"]], "b": [["b"]]} and opened["again"] == [["a"]]
+    )
+    assert opened["body"] == {"queries": ["a", "b"], "generation": 1} and opened["summary"] == "done"
+    assert (opened["posts"], opened["snapshots"], opened["refreshes"]) == (1, 0, 0)
+    assert opened["notComputed"] == [] and opened["refreshedAt"] == "2026-12-03T08:00:01+00:00"
+
+    fallback = _run("direct_open_falls_back_only_when_unavailable")
+    assert fallback["unavailable"] == {"a": "legacy", "refreshes": 1, "posts": 1}
+    assert fallback["network"] == {"a": "legacy", "refreshes": 1, "posts": 1}
+    assert fallback["other404"] == {"a": "not_found", "refreshes": 0, "posts": 1}
+    assert fallback["held"] == {"a": "code_review_flagged", "refreshes": 0, "posts": 1}
+    assert fallback["busy"] == {"a": "legacy", "refreshes": 1, "posts": 1}
+    assert fallback["brokenBeforeBytes"] == {"a": "legacy", "refreshes": 1, "posts": 1}
+    assert fallback["brokenAfterBytes"] == {"a": "a", "refreshes": 0, "posts": 1}
+
+    broken = _run("direct_open_without_done_fails_the_rest_and_a_refusal_clears_kept_rows")
+    assert broken["first"] == ["a", "live_data_stream_broken"]
+    assert broken["failedRefresh"] == "code_review_flagged" and broken["afterRefusal"] == "code_review_flagged"
+    assert (broken["posts"], broken["refreshes"]) == (2, 0)
+
+    unsupported = _run("direct_open_hands_an_unsupported_query_to_the_refresh")
+    assert unsupported == {"rows": ["legacy", "b"], "posts": 1, "refreshes": 1}
+
+    assert _run("without_the_direct_flag_the_page_keeps_the_refresh") == {"a": "snap", "posts": 0, "reads": 1}
+
+    prepared = _run("direct_open_shows_prepared_rows_while_the_stream_runs")
+    assert prepared == {"before": "prepared", "after": "fresh", "progressed": ["a", "b"], "posts": 1, "reads": 0}
 
 
 def test_a_query_over_its_row_cap_rejects_alone_with_its_message_and_drops_its_cached_numbers():
@@ -1669,7 +2045,7 @@ def test_bind_marks_an_element_with_its_query_and_row_key():
     result = _run("bind_marks_elements")
     assert result["chained"] is True
     assert result["chart"] == {"data-agnes-query": "revenue_by_region"}
-    assert result["card"] == {"data-agnes-query": "kpis", "data-agnes-key": "42"}
+    assert result["card"] == {"data-agnes-query": "kpis", "data-agnes-key": "42", "data-agnes-key-type": "number"}
     assert (result["plainQuery"], result["plainKey"]) == (64, 200)
     assert result["rebound"] == {}
     # A rebind to another query without a key drops the earlier key.
@@ -3487,3 +3863,84 @@ def test_a_manifest_reload_in_flight_is_pending_and_an_older_answer_never_overwr
     assert result["later"] == "failed"
     assert result["progressMarked"] is False
 
+
+def test_r2_cards_of_one_query_mark_the_result_each_one_drew():
+    result = _run("filtered_cards_mark_the_result_they_drew")
+    common = {"query": "a", "field": "value", "format": "number", "source": "component", "keyField": None}
+    assert result["plain"] == {**common, "result": "s1"}
+    assert result["august"] == {**common, "result": "r1"}
+    assert result["september"] == {**common, "result": "r2"}
+
+
+def test_trace_lists_each_visible_bound_cell_with_its_typed_key_and_never_a_value():
+    result = _run("trace_lists_visible_bound_cells_without_values")
+    trace = result["all"]
+    assert trace["elements"] == [
+        {
+            "selector": "#rev > table:nth-of-type(1) > tr:nth-of-type(1) > td:nth-of-type(1)",
+            "query": "revenue",
+            "result": "s1",
+            "key_field": "region",
+            "key": 42,
+            "field": "amount",
+            "format": "number",
+            "text": "1,200",
+            "source": "component",
+            "separators": ",.",
+            "row": None,
+        },
+        {
+            "selector": "body > p:nth-of-type(1)",
+            "query": "revenue",
+            "result": None,
+            "key_field": None,
+            "key": None,
+            "field": "amount",
+            "format": "currency",
+            "text": "$ 1,200.00",
+            "source": "author",
+            "separators": ",.",
+            "row": None,
+        },
+    ]
+    assert (trace["hidden"], trace["untraced"], trace["total"], trace["truncated"]) == (2, 1, 2, False)
+    assert result["picked"] == trace["elements"][0]["selector"] and result["emptyKey"] == ""
+    assert result["roots"] == 2
+    assert result["scoped"] == 1
+    assert result["capped"] == [1, 2, True]
+    assert result["generation"] is True
+
+
+def test_r5_author_changes_to_returned_rows_never_reach_the_retained_result():
+    result = _run("returned_rows_are_copies_of_the_retained_result")
+    assert result == {"verification": "unverified", "reads": 1}
+
+
+def test_an_empty_table_key_stays_apart_from_a_missing_one():
+    assert _run("a_table_keeps_an_empty_key_apart_from_a_missing_one") == ["", None]
+
+
+def test_the_render_trace_skips_hidden_ancestors_and_cells_outside_the_screenshot():
+    result = _run("the_render_trace_skips_hidden_ancestors_and_cells_outside_the_screenshot")
+    out = result["all"]
+    assert result["multi"] == ["120", "7"]
+    assert [(e["query"], e["text"], e["source"], e["result"], e["unverifiable"]) for e in out["elements"]] == [
+        ("q", "120", "author", None, "truncated_text"),
+        ("q", "7", "author", None, None),
+        ("q", "120", "component", "r1", None),
+        ("q", "120", "author", None, "styled_content"),
+        ("q", "120", "author", None, "obscured"),
+        ("q", "120", "author", None, "obscured"),
+        ("q", "120", "author", None, "obscured"),
+        ("q", "120", "author", None, "styled_content"),
+        ("q", "120", "author", None, "styled_content"),
+        ("q", "120", "author", None, "obscured"),
+        ("q", "120", "author", None, None),
+        ("q", "120", "author", None, None),
+        ("plan", "50", "static", None, None),
+    ]
+    assert out["hidden"] == 2 and out["elements"][2]["selector"] == "#k > div:nth-of-type(1)"
+
+
+def test_a_keyless_table_binds_each_row_to_its_position_in_the_drawn_result():
+    assert _run("a_keyless_table_marks_each_row_position") == ["0", "1"]

@@ -25,6 +25,7 @@ JINJA_PLAYBOOK = ".claude/skills/agnes-conventions/references/web-page.md"
 REVIEWER = "agnes-reviewer-ui"
 JOURNEY_BRIEF = "Journey walkthrough"
 APP_REVIEWERS = ("agnes-app-reviewer", "agnes-prototype-reviewer")
+REVIEWER_AGENTS = (REVIEWER, *APP_REVIEWERS)
 STATE_DIR = Path(tempfile.gettempdir()) / "agnes-ui-review-gate"
 BLOB_DIR = STATE_DIR / "blobs"
 CACHED = "c:"
@@ -558,6 +559,13 @@ def ui_flow():
     return module
 
 
+def is_person_prompt(payload: dict) -> bool:
+    prompt = payload.get("prompt")
+    if not isinstance(prompt, str) or payload.get("wakeupSource"):
+        return False
+    return not prompt.lstrip().startswith("<") and not any(name in prompt for name in REVIEWER_AGENTS)
+
+
 def flow_stop(root: Path, branch_name: str, session_edited_ui: bool) -> dict | None:
     flow = ui_flow()
     if not session_edited_ui:
@@ -605,9 +613,7 @@ def handle(event: str, payload: dict) -> dict | None:
     branch_name = f"branch-{branch_key(root)}"
 
     if event == "prompt":
-        prompt = payload.get("prompt")
-        typed = isinstance(prompt, str) and not prompt.lstrip().startswith("<")
-        if typed and not payload.get("wakeupSource"):
+        if is_person_prompt(payload):
             ui_flow().reset_review_rounds(root)
         return None
 

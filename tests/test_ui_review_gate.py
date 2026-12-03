@@ -250,3 +250,12 @@ def test_a_ui_change_made_from_the_shell_is_held_to_the_same_steps_as_an_edit(tm
     assert not gate.session_edited_ui("session-s3")
     event("stop", "s3")
     assert gate.session_edited_ui("session-s3")
+
+
+def test_only_a_message_a_person_typed_starts_a_new_count_of_review_rounds() -> None:
+    assert gate.is_person_prompt({"prompt": "make the greeting hideable"})
+    assert not gate.is_person_prompt({"prompt": "<task-notification>done</task-notification>"})
+    assert not gate.is_person_prompt({"prompt": "continue", "wakeupSource": "schedule"})
+    assert not gate.is_person_prompt({"prompt": "You are the agnes-app-reviewer agent. Read its file and follow it."})
+    assert not gate.is_person_prompt({"prompt": "Follow .claude/agents/agnes-reviewer-ui.md on the last commit."})
+    assert not gate.is_person_prompt({})

@@ -40,7 +40,6 @@ const PERSONAL = { ...OWNED, personal_agent: true } as unknown as AgentIndexRow
 const actions = (): AgentMenuActions => ({
   share: vi.fn(),
   changeLook: vi.fn(),
-  saveTemplate: vi.fn(),
   duplicate: vi.fn(),
   remove: vi.fn(),
 })

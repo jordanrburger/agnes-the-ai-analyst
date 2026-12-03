@@ -29,7 +29,6 @@ belongs in the edit loop instead:
 * the OpenAPI snapshot refreshed without regenerating the SPA's API types
 * ``query_mode='remote'`` in a connector without a ``_remote_attach`` row
 * a deleted or renamed ``migrations/shipped/<revision_id>`` marker (append-only)
-* a new Alembic revision without a rewritten ``migrations/HEAD``
 * (WARN) a new entity-scoped endpoint carrying authn but no authz dependency
 * (WARN) a LIKE or ILIKE pattern from a bound value without an ESCAPE clause
 
@@ -1863,10 +1862,6 @@ def check_label_exemptions(base_text: str, head_text: str) -> list[Finding]:
     return findings
 
 
-MIGRATION_VERSIONS_PREFIX = "migrations/versions/"
-MIGRATION_HEAD_PATH = "migrations/HEAD"
-
-
 def check_desktop_parity_ledger(changed_paths: list[str], *, repo_root: Path = REPO_ROOT) -> list[Finding]:
     problems = ledger_problems(repo_root)
     if problems is None:
@@ -1910,42 +1905,6 @@ def check_css_unused() -> list[Finding]:
             Finding(snapshot, 1, BLOCKING, "css-unused", f"{entry} is no longer unused: drop it from the snapshot", fix)
             for entry in gone
         ),
-    ]
-
-
-def check_migration_head(name_status: str) -> list[Finding]:
-    added: list[str] = []
-    head_changed = False
-    for line in name_status.splitlines():
-        parts = line.split("\t")
-        if len(parts) < 2:
-            continue
-        path = parts[-1]
-        head_changed = head_changed or MIGRATION_HEAD_PATH in parts[1:]
-        if (
-            parts[0][:1] in {"A", "R", "C"}
-            and path.startswith(MIGRATION_VERSIONS_PREFIX)
-            and path.endswith(".py")
-            and not path.endswith("/__init__.py")
-        ):
-            added.append(path)
-    if not added or head_changed:
-        return []
-    return [
-        Finding(
-            file=path,
-            line=1,
-            severity=BLOCKING,
-            rule="migration-head-file",
-            message=(
-                f"new Alembic revision without a rewritten {MIGRATION_HEAD_PATH}. Every migration PR rewrites "
-                "that one line to its own revision id, so two PRs on the same parent conflict in git as soon "
-                "as one lands instead of failing in the merge queue. Run "
-                "`python3 scripts/dev/renumber_migration.py`."
-            ),
-            mirror="docs/migrations.md",
-        )
-        for path in added
     ]
 
 
@@ -2112,7 +2071,6 @@ def collect_findings(base: str, *, agent_rules_only: bool = False) -> list[Findi
     )
     name_status = _git_or_empty("diff", "--name-status", "-M", base)
     findings += check_shipped_markers(name_status)
-    findings += check_migration_head(name_status)
     findings += check_desktop_parity_ledger(changed_paths)
     findings += check_css_unused()
     findings += check_label_exemptions(

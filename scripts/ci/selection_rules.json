@@ -50,7 +50,7 @@
     {
       "name": "migration chain",
       "paths": ["migrations/**"],
-      "tests": ["tests/db_pg/test_alembic_roundtrip.py"]
+      "tests": ["tests/db_pg/test_alembic_roundtrip.py", "tests/db_pg/test_alembic_head_order.py"]
     },
     {
       "name": "postgres test tree",
@@ -415,12 +415,5 @@
     "config/",
     "docker-compose",
     "Dockerfile"
-  ],
-  "renumber_lane": [
-    "tests/test_alembic_revision_ratchet.py",
-    "tests/test_alembic_revision_id_length.py",
-    "tests/test_pg_stranded_revision_classification.py",
-    "tests/db_pg/test_startup_revision_check.py",
-    "tests/db_pg/test_source_access_revision_ids.py"
   ]
 }

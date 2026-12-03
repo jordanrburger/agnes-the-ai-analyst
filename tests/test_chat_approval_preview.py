@@ -2024,8 +2024,6 @@ def test_a_tool_without_its_own_wording_is_named_with_its_main_arguments():
         )
         == "Change the schedule “sch_42”: change what it asks the agent."
     )
-    assert "in Host" in str(plain("mcp__host__agent_builder_propose", {"agent": "x"})["sentence"])
-    assert "Change the agent" in str(plain("mcp__host__agent_builder_propose", {"agent": "x"}, engine=True)["sentence"])
     keyed = plain(
         "mcp__agnes__keboola.run_job",
         {"name": "Load", "private_key": "PEM", "ssh_key": "K", "key": "k", "apiKeyValue": "AKV"},

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from src.observability.brain_step import Step, brain_step
 from src.corporate_memory.agreement import AGREEMENT_KEY
 from src.corporate_memory.scope import MemoryReader
 
@@ -370,6 +371,17 @@ def _policy_allows(conn: Connection, proposal: dict[str, Any], actor_id: str | N
     return verdict == "auto"
 
 
+def _store_step(result: dict, proposal_id: str, *args: Any, **kwargs: Any) -> Step:
+    item = result.get("item") or {}
+    return Step(
+        decision=str(kwargs.get("decision") or ""),
+        reason=str(result.get("decided_as") or "") or None,
+        subject_ids=[proposal_id, str(item.get("id") or "")],
+        counts={"revision": int(item["current_revision"])} if item.get("current_revision") is not None else {},
+    )
+
+
+@brain_step("store", _store_step)
 def decide(
     proposal_id: str,
     *,
