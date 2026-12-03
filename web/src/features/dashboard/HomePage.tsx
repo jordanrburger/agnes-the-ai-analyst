@@ -176,20 +176,19 @@ export function tasksGroup(summary: HomeSummary): DayGroup {
 
 function useNoData(client: Client, home: ReturnType<typeof useHomeSummary>, isAdmin: boolean) {
   const pins = useQuery({ queryKey: PINS_KEY, queryFn: client.pins })
-  const activity = {
-    summary: home.summary,
-    pins: pins.data?.pins,
-    needs: home.needs.total,
-    updates: home.updatesUnread,
-  }
-  const checkCatalog = !isAdmin && seesNoData({ ...activity, tables: [] })
   const tables = useQuery({
     queryKey: ['home-dashboard', 'tables'],
     queryFn: client.tables,
-    enabled: checkCatalog,
+    enabled: !isAdmin,
     staleTime: 5 * 60_000,
   })
-  return checkCatalog && seesNoData({ ...activity, tables: tables.data })
+  return seesNoData({
+    summary: home.summary,
+    pins: pins.data?.pins,
+    tables: tables.data,
+    needs: home.needs.total,
+    updates: home.updatesUnread,
+  })
 }
 
 export function daySignals(

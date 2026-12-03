@@ -20,9 +20,10 @@ export function AddTileDialog(props: Omit<ComponentProps<typeof Gallery>, 'resto
           title="Add numbers to Home"
           size="wide"
           onDismiss={props.onClose}
+          body="Pick the numbers you want to see every day. Each person sees them with their own access."
           actions={
-            <Button variant="secondary" onClick={props.onClose}>
-              Close
+            <Button variant="primary" onClick={props.onClose}>
+              Done
             </Button>
           }
         >
