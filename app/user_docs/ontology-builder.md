@@ -54,7 +54,7 @@ and why a new type costs more than a new attribute.
 
 ## Reviewing types
 
-Each type has a card with its description, an example quote from your documents,
+Each type is one line in a list. Open it to see its description, an example quote from your documents,
 **what we store about it** (its attributes) and its **allowed values**.
 
 - **Accept** marks a type as reviewed. Publishing includes every type in the

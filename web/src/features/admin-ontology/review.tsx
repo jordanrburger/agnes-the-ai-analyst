@@ -1,9 +1,10 @@
 import { Button, Checkbox, FormGroup, Label, Textarea, TextInput } from '@keboola/design'
-import { useId, useState } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import { humanError } from '../../api/errorMessages'
 import { ApiError } from '../../api/errors'
 import {
   ChoiceList,
+  CollapsibleList,
   ConfirmAction,
   DialogShell,
   ListSearch,
@@ -434,6 +435,14 @@ function suggestionText(suggestion: Suggestion): string {
     .join(' ')
 }
 
+function rowSummary(name: string, text: string, status?: ReactNode) {
+  return (
+    <span title={text ? `${name} · ${text}` : name}>
+      {name} {status} <small className="tw:text-muted-foreground">{text}</small>
+    </span>
+  )
+}
+
 function SuggestionList({ deps, search }: { deps: StepDeps; search: TypeSearch }) {
   const [busy, setBusy] = useState<string | null>(null)
   const [dismissing, setDismissing] = useState<Suggestion | null>(null)
@@ -461,17 +470,24 @@ function SuggestionList({ deps, search }: { deps: StepDeps; search: TypeSearch }
     ),
   )
   const list = (
-    <TextRows
+    <CollapsibleList
       label="Suggested types"
-      rows={shown.map((suggestion) => ({
-        key: suggestion.id,
-        title: `${suggestion.name} · ${KIND_WORD[suggestion.kind]}`,
-        body: suggestionText(suggestion),
+      initialCount={shown.length}
+      items={shown.map((suggestion) => ({
+        id: suggestion.id,
+        summary: rowSummary(
+          suggestion.name,
+          [KIND_WORD[suggestion.kind], typeDescription(suggestion.spec)]
+            .filter(Boolean)
+            .join(' · '),
+        ),
+        detail: <p>{suggestionText(suggestion)}</p>,
         action: (
-          <div className="tw:flex tw:gap-2">
+          <>
             <Button
               type="button"
               variant="secondary"
+              size="small"
               aria-label={`Dismiss ${suggestion.name}`}
               disabled={busy !== null}
               disabledReason={busy !== null ? 'Saving your last choice' : undefined}
@@ -482,6 +498,7 @@ function SuggestionList({ deps, search }: { deps: StepDeps; search: TypeSearch }
             <Button
               type="button"
               variant="secondary"
+              size="small"
               aria-label={`Add ${suggestion.name}`}
               disabled={busy !== null}
               disabledReason={busy !== null ? 'Saving your last choice' : undefined}
@@ -489,7 +506,7 @@ function SuggestionList({ deps, search }: { deps: StepDeps; search: TypeSearch }
             >
               Add
             </Button>
-          </div>
+          </>
         ),
       }))}
     />
@@ -559,13 +576,6 @@ export function reviewSections(
   search: TypeSearch,
   suggestionSearch: TypeSearch,
 ): FormPageSection[] {
-  const card = (kind: TypeKind, name: string, spec: Record<string, unknown>): FormPageSection => ({
-    id: `type-${kind}-${name}`,
-    title: name,
-    description: kind === 'entity' ? 'Entity type' : 'Relationship type',
-    badges: isAccepted(spec) ? undefined : <StatusMark tone="needs-you" label="To review" />,
-    body: () => <TypeCard deps={deps} kind={kind} name={name} />,
-  })
   const entities = Object.entries(nodeTypes(deps.draft))
   const relationships = Object.entries(edgeTypes(deps.draft))
   const total = entities.length + relationships.length
@@ -574,6 +584,22 @@ export function reviewSections(
   const shownEntities = entities.filter(matches)
   const shownRelationships = relationships.filter(matches)
   const nothingFound = total > 0 && shownEntities.length + shownRelationships.length === 0
+  const row =
+    (kind: TypeKind, group: string) =>
+    ([name, spec]: [string, Record<string, unknown>]) => ({
+      id: `type-${kind}-${name}`,
+      group,
+      summary: rowSummary(
+        name,
+        typeDescription(spec ?? {}),
+        isAccepted(spec ?? {}) ? undefined : <StatusMark tone="needs-you" label="To review" />,
+      ),
+      detail: <TypeCard deps={deps} kind={kind} name={name} />,
+    })
+  const rows = [
+    ...shownEntities.map(row('entity', 'Entity types')),
+    ...shownRelationships.map(row('relationship', 'Relationship types')),
+  ]
   return [
     ...suggestionSections(deps, suggestionSearch),
     {
@@ -610,10 +636,11 @@ export function reviewSections(
               }
             />
           )}
+          {rows.length > 0 && (
+            <CollapsibleList label="Types" initialCount={rows.length} items={rows} />
+          )}
         </>
       ),
     },
-    ...shownEntities.map(([name, spec]) => card('entity', name, spec ?? {})),
-    ...shownRelationships.map(([name, spec]) => card('relationship', name, spec ?? {})),
   ]
 }

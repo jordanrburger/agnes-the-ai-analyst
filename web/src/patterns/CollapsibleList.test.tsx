@@ -36,6 +36,14 @@ describe('CollapsibleList', () => {
     expect(screen.getByRole('button', { name: 'Show 4 more' })).toHaveFocus()
   })
 
+  it('keeps a row action outside the toggle', async () => {
+    const user = userEvent.setup()
+    const items = [{ ...ITEMS[0]!, action: <button type="button">Open</button> }]
+    render(<CollapsibleList label="Releases" items={items} />)
+    await user.click(screen.getByRole('button', { name: 'Open' }))
+    expect(screen.queryByText('Detail of item 1')).not.toBeInTheDocument()
+  })
+
   it('draws no control when every item fits', () => {
     render(<CollapsibleList label="Releases" items={ITEMS.slice(0, 2)} initialCount={3} />)
     expect(within(list()).getAllByRole('listitem')).toHaveLength(2)

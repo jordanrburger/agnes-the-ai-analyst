@@ -6,6 +6,7 @@ export interface CollapsibleListItem {
   id: string
   summary: ReactNode
   detail?: ReactNode
+  action?: ReactNode
   defaultOpen?: boolean
   group?: ReactNode
   groupKey?: string
@@ -37,6 +38,16 @@ function startsGroup(items: CollapsibleListItem[], index: number) {
   if (group === null) return false
   const previous = items[index - 1]
   return !previous || groupOf(previous) !== group
+}
+
+function SummaryRow({ action, children }: { action?: ReactNode; children: ReactNode }) {
+  if (action == null || action === false) return children
+  return (
+    <div className="collapsible-list__row">
+      {children}
+      <span className="collapsible-list__action">{action}</span>
+    </div>
+  )
 }
 
 export function CollapsibleList({
@@ -90,18 +101,22 @@ export function CollapsibleList({
             )}
             {hasDetail(item) ? (
               <Collapsible defaultOpen={item.defaultOpen}>
-                <Collapsible.Trigger className="collapsible-list__summary collapsible-list__toggle">
-                  <ChevronRight className="collapsible-list__chevron" aria-hidden />
-                  <span className="collapsible-list__summary-text">{item.summary}</span>
-                </Collapsible.Trigger>
+                <SummaryRow action={item.action}>
+                  <Collapsible.Trigger className="collapsible-list__summary collapsible-list__toggle">
+                    <ChevronRight className="collapsible-list__chevron" aria-hidden />
+                    <span className="collapsible-list__summary-text">{item.summary}</span>
+                  </Collapsible.Trigger>
+                </SummaryRow>
                 <Collapsible.Content className="collapsible-list__detail">
                   {item.detail}
                 </Collapsible.Content>
               </Collapsible>
             ) : (
-              <div className="collapsible-list__summary">
-                <span className="collapsible-list__summary-text">{item.summary}</span>
-              </div>
+              <SummaryRow action={item.action}>
+                <div className="collapsible-list__summary">
+                  <span className="collapsible-list__summary-text">{item.summary}</span>
+                </div>
+              </SummaryRow>
             )}
           </li>
         ))}

@@ -1,3 +1,4 @@
+import { Button } from '@keboola/design'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { CollapsibleList, type CollapsibleListItem } from './CollapsibleList'
 import { SectionCard } from './SectionCard'
@@ -50,6 +51,19 @@ export const AllVisible: Story = {
 export const OneStartsOpen: Story = {
   args: {
     items: RELEASES.slice(0, 3).map((item, index) => ({ ...item, defaultOpen: index === 1 })),
+  },
+}
+
+export const RowActions: Story = {
+  args: {
+    items: RELEASES.slice(0, 3).map((item) => ({
+      ...item,
+      action: (
+        <Button type="button" variant="secondary" size="small">
+          Open
+        </Button>
+      ),
+    })),
   },
 }
 
