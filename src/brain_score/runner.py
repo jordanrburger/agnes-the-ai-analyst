@@ -567,15 +567,40 @@ def _dispatch(ctx: _Run, persona_ids: list[str]) -> None:
             future.result()
 
 
+def _story_guard(ctx: _Run) -> Callable[[str | None, Decimal], tuple[str, str] | None]:
+    def guard(persona_user_id: str | None, usd: Decimal) -> tuple[str, str] | None:
+        if not switch_value(SWITCH):
+            return "incomplete", "switched_off"
+        ended = _run_ended(ctx)
+        if ended is not None:
+            return ended
+        if persona_user_id is not None:
+            binding = ScoringBinding(
+                run_id=ctx.run_id,
+                attempt_id=f"story:{ctx.run_id}",
+                initiator_user_id=str(ctx.run["started_by"]),
+                acting_user_id=persona_user_id,
+            )
+            try:
+                scoring_identity.revalidate(binding)
+            except ScoringAuthorityLost as lost:
+                return "stopped_authority", lost.reason
+        if usd and not brain_score_repo().reserve(ctx.run_id, usd):
+            return "stopped_budget", BUDGET
+        return None
+
+    return guard
+
+
 def _play_story(ctx: _Run) -> None:
     from src.brain_score import story_phase
 
     if not ctx.plan.story:
         return
-    spent = story_phase.play(ctx.run_id, ctx.plan.story, job_id=ctx.job_id)
-    if spent:
-        brain_score_repo().settle(ctx.run_id, Decimal(0), spent)
-    if _over_budget(ctx):
+    stop = story_phase.play(ctx.run_id, ctx.plan.story, job_id=ctx.job_id, guard=_story_guard(ctx))
+    if stop is not None:
+        ctx.stop.set(*stop)
+    elif _over_budget(ctx):
         _stop_at_budget(ctx)
 
 

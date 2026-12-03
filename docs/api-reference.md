@@ -1797,8 +1797,13 @@ holds it, and nothing is saved.
   detail adds `story: {checks_ok, checks_total, not_checked,
   first_failed_step, steps}`, where each step has its `outcome` and its checks
   with `ok`, `found` and, for a failed check, `step_failed` (the first loop
-  step that did not produce what the check needed). `support` and `page`
-  checks are not checked yet. Runs compare only when their stories match.
+  step that did not produce what the check needed, or `real_fact` when the
+  story's correction targets a real fact, which a test run may not change
+  until copy-on-write exists). Before each chat the run re-checks that the
+  admin may still view as its persona, and before each brain step it stops
+  on the kill switch, a cancel or the budget, as answers do. `support` and
+  `page` checks are not checked yet. Runs compare only when their stories
+  match.
 - `DELETE /runs/{run_id}/test-data` deletes, at once, the hidden test data a
   run's story wrote, and answers 204, also when it was already deleted; 404
   `test_data_not_found` when the run wrote none.

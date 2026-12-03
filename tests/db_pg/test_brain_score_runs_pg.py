@@ -665,3 +665,19 @@ def test_a_run_plays_its_story_first_and_answers_inside_the_run(scored_set, monk
     assert (detail["story"]["checks_ok"], detail["story"]["checks_total"]) == (1, 2)
     failed = [ch for step in detail["story"]["steps"] for ch in step["checks"] if ch["ok"] is False]
     assert failed[0]["check"] == {"proposal": "update"} and failed[0]["step_failed"] == "capture"
+
+
+def test_a_story_stops_at_the_budget_before_its_brain_step(scored_set, monkeypatch):
+    from src.brain_score import story_phase
+
+    _settings(monkeypatch)
+    c, h, set_id = scored_set["client"], scored_set["admin_headers"], scored_set["set_id"]
+    story = {"steps": [{"chat": {"persona": "Eva", "messages": [{"role": "user", "content": "Revenue is 1,300."}]}}]}
+    assert c.put(f"/api/admin/brain-score/sets/{set_id}/story", json=story, headers=h).status_code == 200
+    played = []
+    monkeypatch.setattr(story_phase, "_run_brain", lambda chats, stretch: played.append(stretch) or [])
+    run_id = _confirmed_run(scored_set, budget_usd=0.1)
+    run_brain_score(run_id, executor=StubExecutor(ANSWERS), judge=StubJudge(), diagnoser=StubDiagnoser())
+    run = brain_score_repo().get_run(run_id)
+    assert played == []
+    assert (run["status"], run["stop_reason"]) == ("stopped_budget", runner.BUDGET)
