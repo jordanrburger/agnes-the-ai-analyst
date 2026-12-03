@@ -876,6 +876,14 @@ def _repo_calls_on_loop(
     return found
 
 
+def _new_route_repo_calls(node: ast.AsyncFunctionDef, added_linenos: set[int]) -> list[ast.Call]:
+    if not any(_route_path(d) is not None for d in node.decorator_list):
+        return []
+    if not {node.lineno, *(d.lineno for d in node.decorator_list)} & added_linenos:
+        return []
+    return _repo_calls_on_loop(node, _local_helpers(node))
+
+
 def check_async_route_blocking_repo(added: dict[str, list[tuple[int, str]]], sources: dict[str, str]) -> list[Finding]:
     findings: list[Finding] = []
     for path, lines in added.items():
@@ -888,12 +896,7 @@ def check_async_route_blocking_repo(added: dict[str, list[tuple[int, str]]], sou
         for node in ast.walk(tree):
             if not isinstance(node, ast.AsyncFunctionDef):
                 continue
-            if not any(_route_path(d) is not None for d in node.decorator_list):
-                continue
-            signature_lines = {node.lineno, *(d.lineno for d in node.decorator_list)}
-            if not signature_lines & added_linenos:
-                continue
-            calls = _repo_calls_on_loop(node, _local_helpers(node))
+            calls = _new_route_repo_calls(node, added_linenos)
             if not calls:
                 continue
             findings.append(
@@ -911,6 +914,181 @@ def check_async_route_blocking_repo(added: dict[str, list[tuple[int, str]]], sou
                     mirror="starlette.concurrency.run_in_threadpool",
                 )
             )
+    return findings
+
+
+_LOOP_SCAN_PREFIXES = ("app/", "src/", "services/", "connectors/")
+_BLOCKING_NAMES = frozenset({"open", "get_system_db", "urlopen"})
+_BLOCKING_ATTRS = frozenset(
+    {
+        "read_text",
+        "read_bytes",
+        "write_text",
+        "write_bytes",
+        "iterdir",
+        "rglob",
+        "unlink",
+        "mkdir",
+        "stat",
+        "execute",
+        "executemany",
+        "fetchall",
+        "fetchone",
+        "fetchdf",
+        "fetch_arrow_table",
+        "commit",
+        "acquire",
+    }
+)
+_AWAITABLE_CONSUMERS = frozenset({"wait_for", "gather", "shield"})
+_BLOCKING_MODULES = frozenset({"requests", "shutil", "subprocess"})
+_BLOCKING_MODULE_CALLS = frozenset(
+    {
+        ("time", "sleep"),
+        ("duckdb", "connect"),
+        ("zipfile", "ZipFile"),
+        ("os", "walk"),
+        ("os", "listdir"),
+        ("os", "scandir"),
+        ("os", "remove"),
+        ("os", "unlink"),
+        ("os", "rename"),
+        ("os", "replace"),
+        ("os", "makedirs"),
+        ("os", "stat"),
+        ("httpx", "get"),
+        ("httpx", "post"),
+        ("httpx", "put"),
+        ("httpx", "patch"),
+        ("httpx", "delete"),
+        ("httpx", "request"),
+        ("httpx", "stream"),
+        ("httpx", "Client"),
+    }
+)
+
+
+def _blocking_call_name(call: ast.Call) -> str | None:
+    func = call.func
+    if isinstance(func, ast.Name):
+        return func.id if func.id.endswith("_repo") or func.id in _BLOCKING_NAMES else None
+    if not isinstance(func, ast.Attribute):
+        return None
+    if func.attr.endswith("_repo"):
+        return func.attr
+    if isinstance(func.value, ast.Name):
+        module = func.value.id
+        if module in _BLOCKING_MODULES or (module, func.attr) in _BLOCKING_MODULE_CALLS:
+            return f"{module}.{func.attr}"
+    if func.attr == "acquire" and _non_blocking_acquire(call):
+        return None
+    if func.attr in _BLOCKING_ATTRS:
+        return f".{func.attr}"
+    return None
+
+
+def _non_blocking_acquire(call: ast.Call) -> bool:
+    flags = [*call.args[:1], *(k.value for k in call.keywords if k.arg == "blocking")]
+    return any(isinstance(f, ast.Constant) and f.value is False for f in flags)
+
+
+def _calls_left_on_loop(node: ast.AST) -> list[ast.Call]:
+    awaited: set[int] = set()
+    found: list[ast.Call] = []
+
+    def visit(parent: ast.AST) -> None:
+        for child in ast.iter_child_nodes(parent):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+                continue
+            if isinstance(child, ast.Await) and isinstance(child.value, ast.Call):
+                awaited.add(id(child.value))
+                if _call_name(child.value) in _AWAITABLE_CONSUMERS:
+                    awaited.update(id(arg) for arg in child.value.args if _is_acquire(arg))
+            if isinstance(child, ast.AsyncWith):
+                awaited.update(id(item.context_expr) for item in child.items if _is_acquire(item.context_expr))
+            if isinstance(child, ast.Call) and id(child) not in awaited:
+                found.append(child)
+            visit(child)
+
+    visit(node)
+    return found
+
+
+def _is_acquire(node: ast.expr) -> bool:
+    return isinstance(node, ast.Call) and _call_name(node) == "acquire"
+
+
+def _blocking_via(
+    defs: dict[str, ast.FunctionDef], name: str, memo: dict[str, str | None], entered: frozenset[str] = frozenset()
+) -> str | None:
+    if name in memo:
+        return memo[name]
+    memo[name] = None
+    for call in _calls_left_on_loop(defs[name]):
+        direct = _blocking_call_name(call)
+        callee = call.func.id if isinstance(call.func, ast.Name) else None
+        if direct is None and callee in defs and callee not in entered | {name}:
+            inner = _blocking_via(defs, callee, memo, entered | {name})
+            direct = f"{callee}() -> {inner}" if inner else None
+        if direct:
+            memo[name] = direct
+            break
+    return memo[name]
+
+
+def check_async_blocking_on_added_lines(
+    added: dict[str, list[tuple[int, str]]], sources: dict[str, str]
+) -> list[Finding]:
+    findings: list[Finding] = []
+    for path, lines in added.items():
+        if not path.startswith(_LOOP_SCAN_PREFIXES) or not path.endswith(".py") or "/tests/" in path:
+            continue
+        tree = _parse(sources.get(path))
+        if tree is None:
+            continue
+        added_linenos = {lineno for lineno, _ in lines}
+        module_defs = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.AsyncFunctionDef):
+                continue
+            if _first_added_line(node.lineno, node.end_lineno, added_linenos) is None:
+                continue
+            if path.startswith("app/") and _new_route_repo_calls(node, added_linenos):
+                continue
+            defs = {**module_defs, **_local_helpers(node)}
+            memo: dict[str, str | None] = {}
+            reported: set[tuple[int, str]] = set()
+            for call in _calls_left_on_loop(node):
+                callee_end = call.func.end_lineno or call.lineno
+                line = (
+                    callee_end
+                    if callee_end in added_linenos
+                    else _first_added_line(call.lineno, callee_end, added_linenos)
+                )
+                if line is None:
+                    continue
+                name = _blocking_call_name(call)
+                if name is None and isinstance(call.func, ast.Name) and call.func.id in defs:
+                    via = _blocking_via(defs, call.func.id, memo)
+                    name = f"{call.func.id}() -> {via}" if via else None
+                if name is None or (line, name) in reported:
+                    continue
+                reported.add((line, name))
+                findings.append(
+                    Finding(
+                        file=path,
+                        line=line,
+                        severity=WARN,
+                        rule="Added line → no blocking call on the event loop",
+                        message=(
+                            f"`async def {node.name}` calls `{name}` on the event loop without `await` or a "
+                            f"thread hop; a synchronous wait there stalls every other request in the process. "
+                            f"Move it into `await asyncio.to_thread(...)` / `run_in_threadpool(...)` (the factory "
+                            f"call included), or make the function a plain `def`."
+                        ),
+                        mirror="docs/event-loop.md#how-to-offload",
+                    )
+                )
     return findings
 
 
@@ -2141,6 +2319,7 @@ def collect_findings(base: str, *, agent_rules_only: bool = False) -> list[Findi
         *check_cloud_provider_dependencies(added, sources),
         *check_new_env_reads(added, _env_name_exists_at(base), sources),
         *check_async_route_blocking_repo(added, sources),
+        *check_async_blocking_on_added_lines(added, sources),
         *check_markitdown_imports(added, sources),
         *check_stale_model_ids(added, latest_models(_read_or_empty(REPO_ROOT / LATEST_MODELS_PATH))),
         *check_cli_click_imports(added, sources),
