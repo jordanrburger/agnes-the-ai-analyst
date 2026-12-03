@@ -8966,6 +8966,41 @@
         "title": "AgentPauseState",
         "type": "object"
       },
+      "AgentPausedDetail": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "agent_owner_deactivated",
+              "agent_deleted"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "message"
+        ],
+        "title": "AgentPausedDetail",
+        "type": "object"
+      },
+      "AgentPausedError": {
+        "description": "The conversation's agent cannot answer: ``agent_owner_deactivated`` means it is paused because its owner's account is deactivated (an admin can reactivate the owner or move the agent to a new owner), ``agent_deleted`` that it was deleted.",
+        "properties": {
+          "detail": {
+            "$ref": "#/components/schemas/AgentPausedDetail"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "AgentPausedError",
+        "type": "object"
+      },
       "AgentPostBody": {
         "properties": {
           "final": {
@@ -159836,14 +159871,52 @@
       },
       "SessionRuntimeUnavailableDetail": {
         "properties": {
+          "actions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actions"
+          },
+          "cause": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cause"
+          },
           "error": {
             "enum": [
               "session_runtime_unavailable",
               "session_plugins_changed",
-              "session_awaiting_import"
+              "session_plugins_unverifiable",
+              "session_awaiting_import",
+              "agent_deleted"
             ],
             "title": "Error",
             "type": "string"
+          },
+          "fixed_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fixed By"
           },
           "message": {
             "title": "Message",
@@ -159858,7 +159931,7 @@
         "type": "object"
       },
       "SessionRuntimeUnavailableError": {
-        "description": "The conversation's runtime cannot start now; ``session_plugins_changed`` means its plugins could not be matched to the caller's current plugin access, ``session_awaiting_import`` that it predates a chat runtime change and its files are not imported yet.",
+        "description": "The conversation's runtime cannot start now; ``session_plugins_changed`` means its plugins could not be matched to the caller's current plugin access, ``session_plugins_unverifiable`` that they cannot be checked now (``cause`` says why, ``fixed_by`` who can fix it, ``actions`` lists what the user can do: ``retry``, and ``continue_without_plugins`` unless the agent is paused), ``session_awaiting_import`` that it predates a chat runtime change and its files are not imported yet. ``agent_deleted`` means the conversation's agent was deleted; the conversation stays readable.",
         "properties": {
           "detail": {
             "$ref": "#/components/schemas/SessionRuntimeUnavailableDetail"
@@ -190564,6 +190637,20 @@
           "sections"
         ],
         "title": "WhatsNewVersionModel",
+        "type": "object"
+      },
+      "WithoutPluginsSet": {
+        "description": "The conversation continues without plugins until its plugin check can run again.",
+        "properties": {
+          "without_plugins": {
+            "title": "Without Plugins",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "without_plugins"
+        ],
+        "title": "WithoutPluginsSet",
         "type": "object"
       },
       "WorkerLoad": {
@@ -270848,6 +270935,81 @@
           }
         },
         "summary": "Set Session Archived",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/api/chat/sessions/{chat_id}/continue-without-plugins": {
+      "post": {
+        "description": "Let a conversation whose plugins cannot be checked continue without plugins.\n\nThe answer to a ``session_plugins_unverifiable`` refusal: the next sandbox\nof this conversation starts with no plugins, and stays that way until its\nplugin check can run again, when the plugins come back on the next\nsandbox. Only the conversation's own user can choose it; the choice only\ntakes plugins away. Reconnect or send the message again afterwards.\nA conversation whose agent is paused because its owner's account is\ndeactivated answers 409 ``agent_owner_deactivated``: without plugins its\nnext turn is still refused, so only a retry after the fix helps. A\nconversation whose agent was deleted answers 409 ``agent_deleted``.",
+        "operationId": "continue_session_without_plugins_api_chat_sessions__chat_id__continue_without_plugins_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WithoutPluginsSet"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentPausedError"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Continue Session Without Plugins",
         "tags": [
           "chat"
         ]

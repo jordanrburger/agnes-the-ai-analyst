@@ -183,6 +183,7 @@ export interface ChatNotice {
   retry?: boolean
   reask?: boolean
   resendId?: string
+  pluginsCheck?: { withoutPlugins: boolean }
   askAgainId?: string
   action?: { label: string; run: () => void }
   cause?: 'engine' | 'awaiting_import'
