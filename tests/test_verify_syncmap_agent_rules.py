@@ -8,6 +8,7 @@ from scripts.verify_syncmap import (
     BLOCKING,
     WARN,
     Finding,
+    check_async_blocking_on_added_lines,
     check_async_route_blocking_repo,
     check_cloud_provider_dependencies,
     check_code_comments,
@@ -16,8 +17,8 @@ from scripts.verify_syncmap import (
     check_new_env_reads,
     check_raw_page_headings,
     check_stale_model_ids,
-    latest_models,
     env_names_read,
+    latest_models,
 )
 
 
@@ -425,6 +426,55 @@ def test_repo_work_evaluated_on_the_loop_before_or_without_a_thread_hop_is_refus
 def test_existing_async_route_with_an_edited_body_is_not_reported():
     added, sources = _py("app/api/things.py", _ASYNC_ROUTE, added=[3])
     assert check_async_route_blocking_repo(added, sources) == []
+
+
+_ASYNC_BODY = """\
+import asyncio
+
+
+def _load(thing_id):
+    return _read(thing_id)
+
+
+def _read(thing_id):
+    return things_repo().find(thing_id)
+
+
+async def handle(thing_id):
+    {line}
+"""
+
+
+@pytest.mark.parametrize(
+    ("line", "flagged"),
+    [
+        ("return things_repo().get(thing_id)", True),
+        ("return _load(thing_id)", True),
+        ("time.sleep(1)", True),
+        ("subprocess.run(['ls'])", True),
+        ("return await asyncio.to_thread(things_repo().get, thing_id)", True),
+        ("return await asyncio.to_thread(lambda: things_repo().get(thing_id))", False),
+        ("return await asyncio.to_thread(_load, thing_id)", False),
+        ("return await client.get(thing_id)", False),
+    ],
+)
+def test_added_blocking_call_in_async_def_warns(line: str, flagged: bool):
+    source = _ASYNC_BODY.replace("{line}", line)
+    added_line = source.splitlines().index(f"    {line}") + 1
+    added, sources = _py("src/things.py", source, added=[added_line])
+    findings = check_async_blocking_on_added_lines(added, sources)
+    assert [(f.severity, f.line) for f in findings] == ([(WARN, added_line)] if flagged else [])
+
+
+def test_blocking_call_on_an_unchanged_line_of_an_edited_async_def_is_not_reported():
+    source = _ASYNC_BODY.replace("{line}", "row = things_repo().get(thing_id)\n    return row")
+    added, sources = _py("src/things.py", source, added=[14])
+    assert check_async_blocking_on_added_lines(added, sources) == []
+
+
+def test_new_async_route_refused_by_the_blocking_guard_is_not_warned_twice():
+    added, sources = _py("app/api/things.py", _ASYNC_ROUTE)
+    assert check_async_blocking_on_added_lines(added, sources) == []
 
 
 @pytest.mark.parametrize(
