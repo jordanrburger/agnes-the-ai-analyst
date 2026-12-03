@@ -58,7 +58,13 @@ export const signInMessage = (
   sourceId: string,
   knownName?: string | null,
 ): string | null => {
-  const last = [...items].reverse().find((item) => item.kind === 'message')
+  const last = [...items]
+    .reverse()
+    .find(
+      (item) =>
+        item.kind === 'message' &&
+        (!item.message.id.startsWith(PICKED_PREFIX) || cardName(item.message, sourceId, chatId)),
+    )
   if (last?.kind !== 'message') return null
   const message = last.message
   if (message.role !== 'assistant' || message.streaming) return null

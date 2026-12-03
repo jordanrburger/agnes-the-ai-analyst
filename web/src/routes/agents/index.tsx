@@ -1491,7 +1491,7 @@ function AgentsRoute() {
         }
       : undefined
   const connectSource =
-    conversationOpen && bootstrap.user.can_chat === true && connectionMarks
+    conversationOpen && canChat && bootstrap.user.can_chat === true && connectionMarks
       ? (sourceId: string, fixHref: string) => {
           setConnectionPick((current) => ({ n: (current?.n ?? 0) + 1, sourceId, fixHref }))
           if (!agentPanel.docked) agentPanel.set(false)
