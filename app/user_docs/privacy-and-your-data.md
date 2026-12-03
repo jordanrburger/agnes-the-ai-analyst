@@ -382,7 +382,8 @@ Your admin can let everyone see everyone's sessions. Then everyone who can open
 {{ brand }}'s usage tables can list your Claude Code, Codex and web chat
 sessions: your e-mail, the exact time each session started and ended, how long
 you were active, how many messages, tool calls, skills, subagents and MCP calls
-it had, the main model and the tokens it used. So they can see when you worked.
+it had, the main model, the tokens it used and which Claude account it ran under
+(your company's, another account or none). So they can see when you worked.
 They do not see what you typed or got back, your folders, which tools or skills
 you used by name, your per-turn record or your costs; those stay yours and your
 admins'. A session you marked private with `/agnes-private` (Codex:

@@ -134,6 +134,14 @@ def test_a_positive_budget_still_refuses_once_exhausted():
         asyncio.run(_enforce(cfg, _repo(session_tokens=100)))
 
 
+@pytest.mark.parametrize("thread", ["main", "topic"])
+def test_an_agent_conversation_is_never_refused_by_the_budget(thread: str):
+    cfg = ChatConfig(enabled=True, max_session_tokens=100, daily_anthropic_spend_usd=10**6)
+    repo = _repo(session_tokens=10**6)
+    repo.get_session.return_value = MagicMock(agent_thread=thread, thread_segment_token_base=0)
+    assert asyncio.run(_enforce(cfg, repo)) == []
+
+
 # --- copy --------------------------------------------------------------------
 
 

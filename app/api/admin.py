@@ -8192,7 +8192,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
     "search": {
         "embeddings": {
             "kind": "object",
-            "hint": "The embedding model that lets search rank by meaning: artifact search (while better_search is on) and Collections. With url and model empty, the model built into the image is used. Both set: those two call that endpoint. Notes, corporate memory and session analysis always use the built-in model, so their text stays on the instance.",
+            "hint": "The embedding model that lets search rank by meaning: artifact search (while better_search is on) and Collections. With url and model empty, the model built into the image is used. Both set: those two call that endpoint, which receives their texts and search queries and, with a bge-m3 model, the Brain's open knowledge questions, source gaps and the memory items compared with them. Notes, session analysis and company memory search always use the built-in model.",
             "fields": {
                 "builtin_model": {
                     "kind": "select",
@@ -8203,7 +8203,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "and re-ranker settings below and keeps the built-in model as it is. It needs the switch "
                         "keboola_gpu_search. "
                         "The model built into the image, used when url and model are empty, by artifact search "
-                        "and Collections, and always by notes, corporate memory and session analysis. Empty: "
+                        "and Collections, and always by notes, session analysis and company memory search. Empty: "
                         "bge-small, or bge-m3 when the switch bge_m3_default is on. bge-small is English only with "
                         "384 numbers per text. bge-m3 reads many languages with 1024 numbers but runs about 10 "
                         "times slower on a CPU: set it on one instance, watch the CPU while the stored texts are "
@@ -8310,7 +8310,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "reranker": {
             "kind": "object",
-            "hint": "An optional re-ranking model that reorders the best artifact search results. Used only while better_search is on. With url and model empty, the model built into the image is used when builtin_model names one.",
+            "hint": "An optional re-ranking model that reorders the best search results. An address set here receives search queries and the text found for them. Used for artifacts only while better_search is on. With url and model empty, the model built into the image is used when builtin_model names one.",
             "fields": {
                 "builtin_model": {
                     "kind": "select",
@@ -13060,11 +13060,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "chat_merge_follow_ups_enabled": {
             "kind": "bool",
-            "default": _flag_default("features", "chat_merge_follow_ups_enabled", False),
+            "default": _flag_default("features", "chat_merge_follow_ups_enabled", True),
             "hint": (
                 "Answer follow-up messages together: a web chat message sent while the agent is answering, "
                 "agents' conversations included, shows as Waiting until the agent takes it at the next safe "
-                "point, and the agent answers the earlier and the new messages in one reply. OFF: every "
+                "point, and the agent answers the earlier and the new messages in one reply. ON by default. OFF: every "
                 "message gets its own answer, one after another."
             ),
         },
@@ -13500,15 +13500,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "rename and delete in a row menu. ON by default. Takes effect on the next page load."
             ),
         },
-        "agent_first_prompts": {
-            "kind": "bool",
-            "default": _flag_default("features", "agent_first_prompts", False),
-            "hint": (
-                "First prompts for a new agent chat: an agent with no conversation yet shows its greeting (or one "
-                "line on what it does) and suggested prompts instead of an empty page. OFF by default. Takes effect "
-                "on the next page load."
-            ),
-        },
         "chat_views": {
             "kind": "bool",
             "default": _flag_default("features", "chat_views", False),
@@ -13519,10 +13510,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "answer_card": {
             "kind": "bool",
-            "default": _flag_default("features", "answer_card", False),
+            "default": _flag_default("features", "answer_card", True),
             "hint": (
                 "Answer card: a chat answer with one headline number declares it, with its period, comparison and "
-                "filters, so the chat can show it as a card. OFF by default. Takes effect on the next chat session."
+                "filters, so the chat can show it as a card. ON by default. Takes effect on the next chat session."
             ),
         },
         "agent_chat_setup": {
@@ -13535,10 +13526,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "chat_artifact_sharing": {
             "kind": "bool",
-            "default": _flag_default("features", "chat_artifact_sharing", False),
+            "default": _flag_default("features", "chat_artifact_sharing", True),
             "hint": (
                 "Share artifacts from chat: in a person's own live chat, sharing with people and groups happens at "
-                "once, with an Undo. OFF by default. Takes effect on the next approval card."
+                "once, with an Undo. ON by default. Takes effect on the next approval card."
             ),
         },
         "approval_levels": {
@@ -13560,18 +13551,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "agent_surface_parity": {
             "kind": "bool",
-            "default": _flag_default("features", "agent_surface_parity", False),
+            "default": _flag_default("features", "agent_surface_parity", True),
             "hint": (
-                "Manage agents from the CLI and Claude too: approval level, settings changes and "
-                "connection access requests. OFF by default. Takes effect on the next request."
+                "Manage agents from the CLI and Claude too: settings changes and connection access requests, and "
+                "the approval level where approval levels are on. ON by default. Takes effect on the next request."
             ),
         },
         "quick_choices": {
             "kind": "bool",
-            "default": _flag_default("features", "quick_choices", False),
+            "default": _flag_default("features", "quick_choices", True),
             "hint": (
                 "Quick choices: chat question and approval cards take the keyboard while open (number keys choose, "
-                "Enter continues, Esc skips or denies). OFF by default. Takes effect on the next page load."
+                "Enter continues, Esc skips or denies). ON by default. Takes effect on the next page load."
             ),
         },
         "semantic_drafter_access": {
@@ -13729,7 +13720,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "home_numbers_guided_add": {
             "kind": "bool",
-            "default": _flag_default("features", "home_numbers_guided_add", False),
+            "default": _flag_default("features", "home_numbers_guided_add", True),
             "hint": (
                 "A guided way to add a number on Home: Your numbers stays visible with nothing "
                 "pinned, the Add numbers dialog speaks plainly when there is nothing to pick, and "
@@ -13738,7 +13729,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "home_usage_numbers": {
             "kind": "bool",
-            "default": _flag_default("features", "home_usage_numbers", False),
+            "default": _flag_default("features", "home_usage_numbers", True),
             "hint": (
                 "Usage numbers on Home: the Add numbers dialog offers counted usage figures "
                 "(questions asked, agent runs finished, active people) that need no artifact. "
@@ -16548,6 +16539,10 @@ async def get_server_config_history(
 
 
 _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
+    ("features", "agent_first_prompts"): (
+        "it is ignored; an agent you have not talked to yet opens with its greeting and suggested first prompts. "
+        "Send null to remove a leftover value."
+    ),
     ("features", "agent_opens_ready"): (
         "it is ignored; every new agent opens its conversation with its greeting and asks no setup questions. "
         "Send null to remove a leftover value."

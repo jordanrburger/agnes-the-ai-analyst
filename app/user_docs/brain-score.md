@@ -121,7 +121,7 @@ Answers and expected answers stay hidden unless you may view as that person; the
 
 ## A story before the questions
 
-A set can carry a **story**: a few chats in order, each said by one of the set's people, with Brain steps between them. A Brain step runs the Brain over the chats before it, the way it learns from real conversations, up to the step you name: `analyse`, `capture`, `propose`, `judge`, `store` (the default) or `page`. Checks after a step say what should be true then, for example that a fact was stored, held for people, or sent to someone to decide. Everything a story writes is hidden from everyone but admins and is deleted 7 days after the run.
+A set can carry a **story**: a few chats in order, each said by one of the set's people, with Brain steps between them. A Brain step runs the Brain over the chats before it, the way it learns from real conversations, up to the step you name: `analyse`, `capture`, `propose`, `judge` or `store` (the default). Analysis and capture always run together, and with Brain autopilot on, `propose` also judges and stores. Checks after a step say what should be true then, for example that a fact was stored, held for people, or sent to someone to decide. Everything a story writes is hidden from everyone but admins and is deleted 7 days after the run.
 
 Stories are written from the command line:
 
@@ -146,7 +146,7 @@ steps:
       - stored: {contains: "24 months"}
 ```
 
-This version stores the story; runs start playing it in a later release. `agnes brain-score runs purge-test-data RUN` deletes a run's hidden test data at once.
+A run plays the story first, then asks the questions as usual, so the answers see what the story taught. `agnes brain-score runs show RUN` adds a line with how many checks came out right and, for a check that failed, the first step of the Brain that did not do its part. While the run plays a story it cannot change a real fact, and nobody is told about it. `agnes brain-score runs purge-test-data RUN` deletes a run's hidden test data at once.
 
 ## Tips
 

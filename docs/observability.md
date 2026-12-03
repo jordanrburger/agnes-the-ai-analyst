@@ -339,7 +339,7 @@ With the `usage_visible_to_everyone` switch on (`features.usage_visible_to_every
 off by default), a further table, `agnes_sessions_everyone`, lists everyone's
 sessions to every signed-in person on any credential surface, admins included.
 It reads `usage_session_summary` through a fixed column list (who, where, when,
-activity counters, main model, tokens; no session file, upload time or processor
+activity counters, main model, tokens, Claude account; no session file, upload time or processor
 columns). Another person's sessions marked private (`private_client_sessions`,
 set by `/agnes-private` and `agnes mark-private`) are filtered out in the
 Postgres read, matched on `session_id` or the session file's name, and the
@@ -1416,6 +1416,17 @@ colour and tracebacks instead.
   is recorded, but a failure while installing the new runner or handing it
   its credentials is not. Alert on a count of these records over a short window to learn
   that users cannot start chats.
+
+For Copilot web and API conversations, a fresh sandbox startup that takes at
+least one second emits a `chat_timing_v1` record with `kind: cold_attach`,
+the surface, and elapsed times from startup. The interval from
+`workspace_lock_wait` to `workspace_lock_acquired` is time waiting for the
+user's workspace lock. From lock acquisition to `workspace_worker_begin`
+is dispatch and executor wait. Each Marketplace export records resolution
+of the permitted plugin set and its contents' fingerprint, collection of
+plugin files, and writing the packaged files. The ordered points show
+whether this work took place in the personal workspace or in the session.
+The record has no plugin names, file contents or chat text.
 
 ### Splitting traffic by environment
 

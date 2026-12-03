@@ -444,7 +444,7 @@ FIELDS: dict[str, _Field] = {
         "unit": "tokens",
         "help": "Total AI usage allowed in one conversation, counted in tokens across "
         "its whole life. Long agent runs use many tokens, so keep this "
-        "generous.",
+        "generous. An agent's conversation is never refused by it.",
     },
     "chat.rate_messages_per_hour": {
         "label": "Messages per person per hour",
@@ -5588,15 +5588,6 @@ FIELDS: dict[str, _Field] = {
         "page. Off, they show the generated face.",
         "control": "toggle",
     },
-    "features.agent_first_prompts": {
-        "label": "First prompts for a new agent chat",
-        "area": "chat",
-        "group": "Chat",
-        "tier": "advanced",
-        "help": "An agent with no conversation yet shows its greeting and suggested first prompts instead of an "
-        "empty page. Off by default.",
-        "control": "toggle",
-    },
     "features.chat_views": {
         "label": "Interactive chat answers",
         "area": "chat",
@@ -5614,7 +5605,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A chat answer with one headline number declares the number, its period, what it is compared with "
         "and the filters used, so the chat can show it as a card. An instance with its own saved workspace prompt "
-        "keeps it. Off by default.",
+        "keeps it. On by default.",
         "control": "toggle",
     },
     "features.monitored_indicators": {
@@ -5643,7 +5634,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Agents",
         "tier": "advanced",
         "help": "A person asks the chat to share an artifact with people or groups, and in their own live chat it "
-        "is shared at once with an Undo. Sharing with everyone still asks. Off by default.",
+        "is shared at once with an Undo. Sharing with everyone still asks. On by default.",
         "control": "toggle",
     },
     "features.approval_levels": {
@@ -5677,9 +5668,10 @@ FIELDS: dict[str, _Field] = {
         "area": "ai",
         "group": "Agents",
         "tier": "advanced",
-        "help": "A person lists, refuses and stops agent handoffs and sets their approval level from the CLI and "
-        "their Claude connector, not only in the web chat. Allowing a handoff stays in the web chat or with a full-surface personal token. "
-        "Agent runs still cannot do any of it for themselves. Off by default.",
+        "help": "A person lists, declines and undoes agent settings changes and sees connection requests from the "
+        "CLI and their Claude connector, not only in the web chat, and sets their approval level there where "
+        "approval levels are on. Confirming a change stays in the web chat or with a full-surface personal token. "
+        "Agent runs still cannot do any of it for themselves. On by default.",
         "control": "toggle",
     },
     "features.quick_choices": {
@@ -5690,7 +5682,7 @@ FIELDS: dict[str, _Field] = {
         "help": "A question or approval card in chat takes the keyboard while it is open: number keys choose, Enter "
         "continues and Esc skips the question or denies the action. The agent also asks only when the answer "
         "changes the result, offers at most three described options, and keeps plans to five steps with a time "
-        "estimate. A saved workspace prompt is unaffected. Off by default.",
+        "estimate. A saved workspace prompt is unaffected. On by default.",
         "control": "toggle",
     },
     "features.semantic_drafter_access": {
@@ -6999,7 +6991,7 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Artifact search",
         "tier": "advanced",
-        "help": "A built-in model reads document collections and artifacts when no model address is set below, and always reads notes, corporate memory and session analysis. Keboola GPU fills in the embedding and re-ranking model settings below from this server's setup. Changing the model re-embeds stored texts in the background; until then a text matches by words only.",
+        "help": "A built-in model reads document collections and artifacts when no model address is set below, and always reads notes, session analysis and company memory search. Keboola GPU fills in the embedding and re-ranking model settings below from this server's setup. Changing the model re-embeds stored texts in the background; until then a text matches by words only.",
         "control": "radio",
         "option_labels": {
             "bge-small": [
@@ -7012,7 +7004,7 @@ FIELDS: dict[str, _Field] = {
             ],
             "keboola-gpu": [
                 "Keboola GPU",
-                "A model service from Keboola. You add only its access key (agnes admin search-key set). Text of documents and artifacts is sent to it.",
+                "A model service run by Keboola. You add only its access key (agnes admin search-key set). Sent to it: text of documents and artifacts, search queries and the text found for them, and the Brain's open knowledge questions, source gaps and the memory items compared with them.",
             ],
         },
     },
@@ -7039,7 +7031,7 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Artifact search",
         "tier": "advanced",
-        "help": "Address of an OpenAI-compatible embeddings endpoint. Its host must be on the deployment's allowlist for AI model hosts. Empty, with the model also empty, uses the model built into the image. Set with the model, it serves artifact search and Collections; notes, corporate memory and session analysis stay on the built-in model. Removing it, or pointing it elsewhere, keeps the stored vectors while the model, its vector length and its revision stay the same.",
+        "help": "Address of an OpenAI-compatible embeddings endpoint. Its host must be on the deployment's allowlist for AI model hosts. Empty, with the model also empty, uses the model built into the image. Set with the model, it serves artifact search and Collections. Sent to it: text of documents and artifacts, search queries and, with a bge-m3 model, the Brain's open knowledge questions, source gaps and the memory items compared with them. Notes, session analysis and company memory search stay on the built-in model. Removing it, or pointing it elsewhere, keeps the stored vectors while the model, its vector length and its revision stay the same.",
     },
     "search.embeddings.model": {
         "label": "Embedding model",
@@ -7100,7 +7092,7 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Artifact search",
         "tier": "advanced",
-        "help": "Address of a rerank endpoint (vLLM or Jina shape). Its host must be on the deployment's allowlist for AI model hosts. Empty skips re-ranking.",
+        "help": "Address of a rerank endpoint (vLLM or Jina shape). Its host must be on the deployment's allowlist for AI model hosts. Sent to it: search queries and the text found for them. Empty skips re-ranking.",
     },
     "search.reranker.model": {
         "label": "Re-ranking model",
@@ -7444,6 +7436,15 @@ FIELDS: dict[str, _Field] = {
         "group": "Knowledge Graph",
         "tier": "advanced",
         "help": "Once a day at most, newly imported documents of collections shared with everyone are sent to the model. An empty ontology draft is filled, and a draft with types gets suggested ones to add or dismiss. Nothing is published, and the cost counts against the daily extraction spend cap.",
+        "control": "toggle",
+    },
+    "features.collections_mention_count": {
+        "label": "Count the documents that mention a term",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "Collections search can answer how many documents a person can read mention a word or phrase, "
+        "with up to 50 of them and one passage each. It counts mentions, not what a document is about. Off by default.",
         "control": "toggle",
     },
     "features.collections_search_index": {
@@ -7847,7 +7848,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A message sent while the agent is still answering shows as Waiting until the agent takes it "
         "at the next safe point, and the agent answers all waiting messages in one reply, unrelated tasks in "
-        "separate parts. Web chat only, agents' conversations included. Off by default: each message gets its "
+        "separate parts. Web chat only, agents' conversations included. On by default; off: each message gets its "
         "own answer.",
         "control": "toggle",
     },

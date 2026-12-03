@@ -1400,7 +1400,8 @@ chat:
   # tool call, so a busy conversation bills several hundred thousand tokens
   # per turn and a value near the model's context size trips mid-conversation.
   # A runaway-conversation guard, not the cost control (that is
-  # daily_anthropic_spend_usd). 0 disables.
+  # daily_anthropic_spend_usd). An agent's conversation is never refused by
+  # it, only renewed. 0 disables.
   max_session_tokens: 2000000
   rate_messages_per_hour: 100
   replay_stream_ttl_hours: 24

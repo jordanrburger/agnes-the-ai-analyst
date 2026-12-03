@@ -13,6 +13,7 @@ from src.brain_pages import load
 from src.brain_pages.assign import has_enough_items
 from src.brain_pages.audience import Audience, autopilot, item_in_brain, resolve_brain
 from src.brain_pages.audit import IN_SHORT, writer_findings
+from src.brain_pages.brain_artifacts import members_for
 from src.brain_pages.check import (
     CheckResult,
     apply_check,
@@ -36,7 +37,7 @@ from src.brain_pages.naming import (
     space_title,
     tag_of,
 )
-from src.brain_pages.publish import NOBODY, Publisher
+from src.brain_pages.publish import MAX_SPACE_MEMBERS, NOBODY, Publisher
 from src.brain_pages.render import render_page, space_intro_markdown
 from src.brain_pages.unsettled import STATE_KEY, as_items, assign_definitions, fallback_part, unsettled_for
 from src.brain_pages.write import Draft, WriteInput, write_page
@@ -632,7 +633,10 @@ class PageBuilder:
             if space_id is None:
                 continue
             self._overview(space_id, title)
-            self.out.curate_space(space_id, members)
+            extra = members_for(audience, self.sharing)[: max(0, MAX_SPACE_MEMBERS - len(members))]
+            self.out.curate_space(
+                space_id, [*members, *extra], audience, frozenset(member_id for member_id, _ in extra)
+            )
 
     def _drop_space(self, row: dict) -> None:
         artifact_id = str(row["artifact_id"])

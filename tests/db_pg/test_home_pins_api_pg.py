@@ -383,8 +383,12 @@ def test_usage_numbers_are_offered_by_scope(state_backend, seeded_app_both, usag
     assert c.get("/api/me/home/usage/instance_questions", headers=admin).status_code == 200
 
 
-def test_usage_numbers_are_hidden_while_their_switch_is_off(state_backend, seeded_app_both, home_on):
+def test_usage_numbers_are_hidden_while_their_switch_is_off(state_backend, seeded_app_both, home_on, monkeypatch):
+    from app import switches
+
     _skip_unless_pg(state_backend)
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name != "home_usage_numbers" and real(name))
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["admin_token"])
     assert c.get("/api/me/home/tile-candidates", headers=tok).json()["usage"] == []
     assert c.post("/api/me/home/pins/usage", json={"key": "my_questions"}, headers=tok).status_code == 404

@@ -126,6 +126,24 @@ class El {
   get textContent() { return [this.text].concat(this.children.map(c => c.textContent)).filter(Boolean).join(' | '); }
 }
 
+async function kpiChips() {
+  const defined = loadComponents();
+  await settle();
+  const kpi = new defined['agnes-kpi']();
+  kpi.setAttribute('query', 'a');
+  kpi.setAttribute('value', 'value');
+  kpi.connectedCallback();
+  await settle();
+  const chips = el => (String(el.className || '').indexOf('agnes-chip-') >= 0 ? [el.className] : [])
+    .concat(...el.children.map(chips));
+  const before = chips(kpi);
+  kpi.applyFilter('region', ['EU']);
+  await settle();
+  await runNext();
+  await settle();
+  return {before, after: chips(kpi)};
+}
+
 function loadComponents() {
   const defined = {};
   window.customElements = {define: (name, cls) => { defined[name] = cls; }};
@@ -405,6 +423,26 @@ const scenarios = {
       posts: count('POST /query'), snapshots: count('GET /a') + count('GET /b'),
       refreshes: count('POST /refresh') + calls.filter(c => c.key.startsWith('GET /refresh')).length,
       notComputed: Agnes.freshness().not_computed, refreshedAt: Agnes.freshness().refreshed_at};
+  },
+
+  async direct_open_keeps_a_connection_refusal_for_the_status_bar() {
+    const refusal = {kind: 'needs_connection', source: 'github', source_id: 'src-gh',
+      connect_url: 'https://agnes.example/settings/connections?source=src-gh'};
+    const answer = generation => ['stream', [
+      {name: 'a', generation, error: {code: 'input_needs_connection', status: 403, message: 'connect',
+        connection: 'github', refusal}},
+      {name: 'b', generation, columns: ['v'], rows: [['b']], row_count: 1},
+      {done: true, generation}]];
+    routes = {'GET /': [[200, {...MANIFEST[1], direct: true}]], 'POST /query': [answer(1), answer(2)]};
+    const Agnes = load();
+    await settle();
+    let failed = null;
+    Agnes.data('a').then(() => null, e => { failed = e.code; });
+    Agnes.refresh().catch(() => null);
+    await settle();
+    const fresh = Agnes.freshness();
+    const shown = name => fresh.queries.find(q => q.name === name).refusal || null;
+    return {a: shown('a'), b: shown('b'), refusals: fresh.refusals, failed, withheld: fresh.withheld};
   },
 
   async direct_open_falls_back_only_when_unavailable() {
@@ -1841,28 +1879,27 @@ Object.assign(scenarios, {
     return outcomes;
   },
 
-  async a_filtered_kpi_served_directly_draws_no_chip() {
+  async a_direct_kpi_draws_the_chips_its_lines_carry() {
+    const verified = {status: 'verified', reason: null, kind: 'metric', data_mode: 'viewer', result_id: null};
+    const narrowed = {...verified, status: 'verified_narrowed'};
     routes = {'GET /': [[200, {mode: 'viewer', direct: true, can_refresh: true, refresh_min_interval_s: 3600,
       queries: [{name: 'a', reader_filters: ['region']}]}]],
-      'POST /query': [['stream', [{name: 'a', generation: 1, columns: ['value'], rows: [[5]], row_count: 1}, {done: true, generation: 1}]],
+      'POST /query': [['stream', [{name: 'a', generation: 1, columns: ['value'], rows: [[5]], row_count: 1,
+        verification: verified}, {done: true, generation: 1}]],
         ['stream', [{name: 'a', generation: 2, item: 0, columns: ['value'], rows: [[2]], row_count: 1,
-          filters: {filters: {region: ['EU']}, time_range: null}}, {done: true, generation: 2}]]]};
-    const defined = loadComponents();
-    await settle();
-    const kpi = new defined['agnes-kpi']();
-    kpi.setAttribute('query', 'a');
-    kpi.setAttribute('value', 'value');
-    kpi.connectedCallback();
-    await settle();
-    const chips = el => (String(el.className || '').indexOf('agnes-chip-') >= 0 ? [el.className] : [])
-      .concat(...el.children.map(chips));
-    const before = chips(kpi);
-    kpi.applyFilter('region', ['EU']);
-    await settle();
-    await runNext();
-    await settle();
-    return {before, after: chips(kpi), posts: count('POST /query'),
-      body: JSON.parse(calls.filter(c => c.key === 'POST /query')[1].body)};
+          filters: {filters: {region: ['EU']}, time_range: null}, verification: narrowed}, {done: true, generation: 2}]]]};
+    return {...await kpiChips(), posts: count('POST /query'), legacy: count('POST /a/runs')};
+  },
+
+  async a_runs_route_kpi_draws_the_chips_its_answers_carry() {
+    const verified = {status: 'verified', reason: null, kind: 'metric', data_mode: 'viewer', result_id: 's1'};
+    const narrowed = {...verified, status: 'verified_narrowed', result_id: 'r1'};
+    routes = {'GET /': [[200, {mode: 'viewer', can_refresh: true, refresh_min_interval_s: 3600,
+      queries: [{name: 'a', reader_filters: ['region']}]}]],
+      'GET /a': [[200, {columns: ['value'], rows: [[5]], verification: verified}]],
+      'POST /a/runs': [[200, {run_key: 'k', status: 'ready', columns: ['value'], rows: [[2]],
+        filters: {filters: {region: ['EU']}, time_range: null}, verification: narrowed}]]};
+    return {...await kpiChips(), posts: count('POST /query'), legacy: count('POST /a/runs')};
   },
 
   async without_the_direct_flag_a_run_keeps_the_runs_route() {
@@ -2293,6 +2330,13 @@ def test_a_direct_open_streams_every_query_in_one_request_and_falls_back_only_wh
     prepared = _run("direct_open_shows_prepared_rows_while_the_stream_runs")
     assert prepared == {"before": "prepared", "after": "fresh", "progressed": ["a", "b"], "posts": 1, "reads": 0}
 
+    refused = _run("direct_open_keeps_a_connection_refusal_for_the_status_bar")
+    assert (refused["failed"], refused["withheld"]) == ("input_needs_connection", ["a"])
+    assert (refused["a"]["kind"], refused["a"]["source_id"], refused["b"]) == ("needs_connection", "src-gh", None)
+    assert [(r["query"], r["kind"], r["connect_url"]) for r in refused["refusals"]] == [
+        ("a", "needs_connection", refused["a"]["connect_url"])
+    ]
+
 
 def test_a_query_over_its_row_cap_rejects_alone_with_its_message_and_drops_its_cached_numbers():
     message = "query 'a' returns more than 5 rows; live data is never shown in part"
@@ -2569,6 +2613,53 @@ def test_the_status_bar_says_disconnected_and_names_missing_columns_without_a_re
     (named,) = result["named"]
     assert all(text in named for text in ("mrr: ", "sales.<b>amount", "both: ", "sales.amount", "crm.amount"))
     assert [m["column"] for m in result["missing"]] == ["sales.<b>amount", "sales.amount", "crm.amount"]
+
+    direct = _direct_missing_columns(node)
+    assert direct["bars"] == 0
+    (named,) = direct["named"]
+    assert all(text in named for text in ("mrr: ", "issues.id"))
+    assert direct["missing"] == [{"query": "mrr", "column": "issues.id"}]
+
+
+_DIRECT_FETCH = r"""
+const encoder = new TextEncoder();
+context.TextDecoder = TextDecoder;
+context.fetch = async (url, init) => {
+  await new Promise(r => setImmediate(r));
+  if (url.endsWith('/token')) { return new Promise(() => {}); }
+  if (url.endsWith('/query')) {
+    const generation = JSON.parse(init.body).generation;
+    const verification = {status: 'unverified', reason: 'input_column_missing', missing_columns: {issues: ['id']}};
+    const lines = [{name: 'mrr', generation, columns: ['v'], rows: [[1]], row_count: 1, verification},
+      {done: true, generation}].map(line => encoder.encode(JSON.stringify(line) + '\n'));
+    return {ok: true, status: 200, json: async () => { throw new SyntaxError('ndjson'); }, body: {getReader: () => ({
+      read: async () => (lines.length ? {done: false, value: lines.shift()} : {done: true, value: undefined}),
+      cancel: async () => {},
+    })}};
+  }
+  return {ok: true, status: 200, json: async () => ({mode: 'viewer', direct: true, queries: [{name: 'mrr'}]})};
+};
+"""
+
+
+def _direct_missing_columns(node: str) -> dict:
+    start = _CHROME_HARNESS.index("context.fetch = async")
+    end = _CHROME_HARNESS.index("const attrs = ")
+    script = (_CHROME_HARNESS[:start] + _DIRECT_FETCH + _CHROME_HARNESS[end:]).replace(
+        "try { await window.Agnes.data('a'); } catch (e) { /* refused */ }\n"
+        "  try { await window.Agnes.data('a'); } catch (e) { /* still refused, no second bar */ }",
+        "await window.Agnes.refresh();\n  await window.Agnes.data('mrr');\n  await new Promise(r => setTimeout(r, 20));",
+    )
+    script = script.replace("__STATUS__", json.dumps(str(STATUS_BAR))).replace("__HELPER__", json.dumps(str(HELPER)))
+    script = script.replace(
+        "appendChild(c) { this.children.push(c); return c; },",
+        "appendChild(c) { c.parentNode = this; this.children.push(c); return c; },\n"
+        "    removeChild(c) { this.children.splice(this.children.indexOf(c), 1); return c; },",
+    ).replace("insertBefore(c, ref) {", "insertBefore(c, ref) { c.parentNode = this;")
+    assert "Agnes.data('mrr')" in script and "removeChild(c)" in script
+    run = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=20, check=False)
+    assert run.returncode == 0, run.stderr
+    return json.loads(run.stdout.strip().splitlines()[-1])
 
 
 def test_bind_marks_an_element_with_its_query_and_row_key():
@@ -4530,12 +4621,12 @@ def test_a_busy_direct_run_retries_once_and_never_falls_back_to_the_runs_route()
     }
 
 
-def test_a_filtered_kpi_served_directly_draws_no_verification_chip():
-    result = _run("a_filtered_kpi_served_directly_draws_no_chip")
-    assert result["before"] == ["agnes-badge agnes-chip-unverified"]
-    assert result["after"] == []
-    assert result["posts"] == 2
-    assert result["body"]["queries"] == [{"name": "a", "filters": {"region": ["EU"]}}]
+def test_a_direct_kpi_draws_the_chip_a_refresh_and_the_runs_route_draw():
+    direct = _run("a_direct_kpi_draws_the_chips_its_lines_carry")
+    legacy = _run("a_runs_route_kpi_draws_the_chips_its_answers_carry")
+    assert direct["before"] == legacy["before"] == ["agnes-badge agnes-chip-verified"]
+    assert direct["after"] == legacy["after"] == ["agnes-badge agnes-chip-verified-narrowed"]
+    assert (direct["posts"], direct["legacy"], legacy["posts"], legacy["legacy"]) == (2, 0, 0, 1)
 
 
 def test_without_the_direct_flag_a_run_keeps_the_runs_route_and_sends_no_scope():

@@ -717,10 +717,49 @@ def test_a_direct_filtered_variant_runs_what_the_runs_route_runs_as_the_reader_a
     assert direct["user"] == VIEWER and direct["shared_identity"] is False
     assert [line["rows"] for line in lines] == [body["rows"]] and lines[0]["rows"] == [["u2", via_runs["sql"]]]
     assert lines[0]["item"] == 0 and lines[0]["filters"] == body["filters"]
-    assert not {"verification", "evidence", "sql", "result_id", "run_key"} & lines[0].keys()
+    assert not {"evidence", "sql", "result_id", "run_key"} & lines[0].keys()
+    assert (lines[0]["verification"]["status"], lines[0]["verification"]["reason"]) == (
+        body["verification"]["status"],
+        body["verification"]["reason"],
+    )
     assert outcomes == {0: "ready"} and items[0].plan.run_key == plan.run_key
     assert runs.live.cache.values == kept
     assert _hour_used(repos, pub["id"]) == 1
+
+
+_VARIANT_LABELS = {
+    "verified": ("verified", None),
+    "verified_narrowed": ("verified_narrowed", None),
+    "data_too_old": ("lapsed", "data_too_old"),
+    "provenance_unknown": ("unverified", "provenance_unknown"),
+    "invalid_time_values": ("unverified", "invalid_time_values"),
+}
+
+
+@pytest.mark.parametrize("state", sorted(_VARIANT_LABELS))
+def test_a_direct_filtered_variant_draws_the_label_the_runs_route_draws(
+    svc, repos, metrics, runs, runner, sync_states, state
+):
+    metrics["approve"](
+        max_age_s=60 if state == "data_too_old" else 3600,
+        time_column_cast="DATE" if state == "invalid_time_values" else None,
+    )
+    metrics["policies"].set_filter_policy(METRIC_ID, ["country"], False, "u1")
+    pub = _artifact(svc, repos, mode="viewer", queries=[dict(FILTERABLE)])
+    if state == "verified_narrowed":
+        runner.default = FakeResult(row_scope={"policied_tables": ["subs_tbl"]})
+    if state == "provenance_unknown":
+        sync_states.states.clear()
+    _status, body, _plan = runs.admit(
+        pub, NAME, {"country": ["CZ"]}, None, viewer=VIEWER, reader=VIEWER, requested_by="u2"
+    )
+    _items, lines, outcomes = _stream(runs, pub, [{"name": NAME, "filters": {"country": ["CZ"]}}])
+    legacy, shown = body["verification"], lines[0]["verification"]
+    assert (legacy["status"], legacy["reason"]) == (shown["status"], shown["reason"]) == _VARIANT_LABELS[state]
+    assert list(shown) == list(legacy) and shown["result_id"] is None and legacy["result_id"]
+    unlike = ("checked_at", "result_id")
+    assert {k: v for k, v in shown.items() if k not in unlike} == {k: v for k, v in legacy.items() if k not in unlike}
+    assert lines[0]["rows"] == body["rows"] and outcomes == {0: "ready"}
 
 
 def test_a_direct_parameter_variant_runs_its_bound_sql_beside_the_defaults_and_a_failing_sibling(
@@ -1051,6 +1090,11 @@ _DIRECT_GOLDEN = {
         b'{"name":"mrr_by_country","generation":7,"item":0,"columns":["n"],"row_count":1,"truncated":false,'
         b'"refreshed_at":"2026-12-03T09:00:00+00:00","ms":0,'
         b'"filters":{"filters":{"country":["CZ"]},"time_range":{"from":"2026-11-03","to":"2026-12-03"}},'
+        b'"verification":{"status":"verified","reason":null,"kind":"metric","metric_id":"revenue/mrr",'
+        b'"metric_name":"MRR","approved_by_email":"approver@example.com","certified_query_slug":null,'
+        b'"certified_query_title":null,"certified_by_email":null,"check_health":null,"last_check_at":null,'
+        b'"missing_columns":null,"data_as_of":"2026-12-03T08:55:00+00:00","expires_at":"2026-12-03T09:55:00+00:00",'
+        b'"checked_at":"2026-12-03T09:00:00+00:00","result_id":null,"data_mode":"viewer"},'
         b'"rows":[[1]]}\n'
         b'{"done":true,"generation":7}\n',
         (0, 1, 1),
@@ -1119,7 +1163,7 @@ def direct_switch(monkeypatch):
 
 @pytest.mark.parametrize("case", sorted(_DIRECT_GOLDEN))
 def test_the_reader_host_query_route_answers_exactly_as_before_the_compute_core(
-    svc, repos, metrics, runs, catalog, limits, monkeypatch, direct_switch, case
+    svc, repos, metrics, runs, catalog, sync_states, limits, monkeypatch, direct_switch, case
 ):
     from src.artifacts import code_review
     from src.artifacts.live_data import _VIEWER_QUERY_SLOTS
@@ -1132,6 +1176,7 @@ def test_the_reader_host_query_route_answers_exactly_as_before_the_compute_core(
         limits["max_result_bytes"] = 60
     if case == "filters":
         pub = _filterable_artifact(svc, repos, metrics, mode="viewer")
+        _sync_at(sync_states, datetime(2026, 12, 3, 8, 55, tzinfo=UTC))
     else:
         pub = _param_artifact(svc, repos, mode="viewer")
     live = runs.live
@@ -1186,6 +1231,16 @@ def test_the_reader_host_query_route_answers_exactly_as_before_the_compute_core(
     assert _VIEWER_QUERY_SLOTS.total_held() == 0
 
 
+def _sync_at(sync_states, as_of: datetime) -> None:
+    import os
+    from pathlib import Path
+
+    sync_states.states["subs_tbl"]["last_sync"] = as_of
+    parquet = Path(os.environ["DATA_DIR"]) / "extracts" / "local" / "data" / "subs.parquet"
+    older = (as_of - timedelta(hours=1)).timestamp()
+    os.utime(parquet, (older, older))
+
+
 def _viewer_query_limits_one_at_a_time(monkeypatch) -> None:
     import yaml
 
@@ -1216,10 +1271,12 @@ def test_a_metrics_definition_names_it_by_id_and_a_size_refusal_is_never_labelle
     core = compute.ArtifactCompute(runs.live)
     served = core.compute_one(context, NAME, purpose="check")
     assert "rows" in served.answer
-    assert served.meta.verification["status"] == "verified"
+    assert served.meta.verification == {"status": "verified", "reason": None}
+    assert (served.answer["verification"]["status"], served.answer["verification"]["result_id"]) == ("verified", None)
     certified = served.meta.definition["certified"]
     assert (certified["kind"], certified["id"]) == ("metric", METRIC_ID)
     limits["max_result_bytes"] = 60
     refused = core.compute_one(context, NAME, purpose="check")
     assert refused.answer["error"]["code"] == "result_too_large"
+    assert "verification" not in refused.answer and "rows" not in refused.answer
     assert refused.meta.verification == {"status": "unverified", "reason": "refused"}

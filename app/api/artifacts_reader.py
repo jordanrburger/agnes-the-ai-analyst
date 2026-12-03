@@ -2331,7 +2331,9 @@ def _direct_open_offered_for(artifact: dict, live: Any = None) -> bool:
 
         live = live_data_service()
     try:
-        return not _runs_with_own_sign_in(live.manifest(artifact))
+        from src.artifacts import certified_input_live
+
+        return certified_input_live.direct_eligible(live, artifact, live.manifest(artifact))
     except Exception:
         log.warning("artifacts: could not tell whether %s opens directly", artifact.get("id"), exc_info=True)
         return False

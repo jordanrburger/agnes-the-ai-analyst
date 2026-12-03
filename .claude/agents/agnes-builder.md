@@ -38,7 +38,8 @@ PR descriptions and CHANGELOG stay English.
    DuckDB module, a NEW `_REGISTRY` entry with a DuckDB backend, and a NEW
    `src/db.py` `_vN_to_v(N+1)` step are all forbidden. Write
    `src/repositories/<name>_pg.py` only, register it `PG`-only in
-   `src/repositories/__init__.py` `_REGISTRY`, add an Alembic-only revision,
+   `src/repositories/__init__.py` `_REGISTRY`, add an Alembic-only revision
+   (a red migration check: `docs/migrations.md` → *A revision on more than one branch*),
    and update `src/db_pg.py` `Base.metadata`. Reach repos via the
    `*_repo()` factory, never instantiate. See `repo-parity.md` +
    `migration.md`.

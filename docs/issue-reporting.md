@@ -506,7 +506,12 @@ agnes admin issue rubric set rubric.json
 
 `rubric.json` holds `responders` (`id`, `name`, `description`, `kind` of
 `group` or `support_tracker`, and `group_id` for a group), an optional
-`coordinators_group_id`, and `enabled`. Saving refuses a responder naming a
+`coordinators_group_id`, an optional `coordinators_description`, and
+`enabled`. Triage reads `coordinators_description` (at most 2,000 characters,
+like a responder's) on the default responder's line as what the coordinators
+also take, so an instance can send a kind of report to them on purpose, such
+as an action only an admin can run, instead of adding a "Does not take" line
+to every responder. Saving refuses a responder naming a
 group that does not exist (`400`), and a coordinators group with no active
 members (`409 coordinators_empty`), because reports nobody else takes would
 reach nobody. The new-instance doctor's `issue-triage` check warns when that
