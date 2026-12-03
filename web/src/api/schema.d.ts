@@ -34014,8 +34014,10 @@ export interface components {
         };
         BackfillResponse: {
             added: components["schemas"]["BackfilledArtifact"][];
+            failed: components["schemas"]["FailedArtifact"][];
             remaining: number;
             skipped_no_description: components["schemas"]["SkippedArtifact"][];
+            skipped_no_description_total: number;
         };
         BackfillResult: {
             job_id?: string | null;
@@ -40914,6 +40916,11 @@ export interface components {
         };
         FactsResetNoClaimsRequest: {
             dry_run: boolean;
+        };
+        FailedArtifact: {
+            error: string;
+            id: string;
+            title?: string | null;
         };
         FailureTypeRow: {
             failure_type: string | null;

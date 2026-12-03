@@ -23,7 +23,8 @@ export function MarkFinalDialog({
 }) {
   const descriptionId = useId()
   const single = targets.length === 1 ? (targets[0] ?? null) : null
-  const anyCanAdd = targets.some((t) => t.canAddToBrain)
+  const addable = targets.filter((t) => t.canAddToBrain).length
+  const anyCanAdd = addable > 0
   const [brain, setBrain] = useState(true)
   const [description, setDescription] = useState(single?.summary ?? '')
   const title = single ? `Mark “${single.title}” as Final` : `Mark ${targets.length} as Final`
@@ -59,7 +60,16 @@ export function MarkFinalDialog({
           Add to the Brain
         </Checkbox>
       ) : (
-        <p className="tw:m-0 tw:text-sm">Ask the owner to add it to the Brain.</p>
+        <p className="tw:m-0 tw:text-sm">
+          {single
+            ? 'Ask the owner to add it to the Brain.'
+            : 'Only the owners can add these to the Brain.'}
+        </p>
+      )}
+      {!single && anyCanAdd && (
+        <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+          {addable} of {targets.length} can be added to the Brain.
+        </p>
       )}
       {single && anyCanAdd && brain && (
         <FormGroup>
@@ -74,7 +84,9 @@ export function MarkFinalDialog({
           />
         </FormGroup>
       )}
-      {single && <p className="tw:m-0 tw:text-sm tw:text-neutral-500">Reaches: {single.reach}</p>}
+      {single && (
+        <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">Reaches: {single.reach}</p>
+      )}
     </DialogShell>
   )
 }

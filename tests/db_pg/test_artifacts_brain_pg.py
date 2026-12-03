@@ -156,6 +156,8 @@ def test_backfill_adds_in_batches(world):
     assert len(first["added"]) == 2
     assert first["remaining"] == 1
     assert [row["id"] for row in first["skipped_no_description"]] == [ids[3]]
+    assert first["skipped_no_description_total"] == 1
+    assert first["failed"] == []
 
     second = backfill(limit=2)
     assert len(second["added"]) == 1

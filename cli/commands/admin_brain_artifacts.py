@@ -33,4 +33,12 @@ def backfill(
         )
     for row in body["skipped_no_description"]:
         typer.echo(f"Skipped {row['id']}  {terminal_plain(row.get('title') or '')}  (no summary yet)")
+    shown = len(body["skipped_no_description"])
+    total = body.get("skipped_no_description_total", shown)
+    if total > shown:
+        typer.echo(f"... and {total - shown} more without a summary")
+    for row in body.get("failed", []):
+        typer.echo(
+            f"Failed {row['id']}  {terminal_plain(row.get('title') or '')}  ({terminal_plain(row.get('error') or '')})"
+        )
     typer.echo(f"{body['remaining']} left")

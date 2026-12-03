@@ -33541,6 +33541,13 @@
             "title": "Added",
             "type": "array"
           },
+          "failed": {
+            "items": {
+              "$ref": "#/components/schemas/FailedArtifact"
+            },
+            "title": "Failed",
+            "type": "array"
+          },
           "remaining": {
             "title": "Remaining",
             "type": "integer"
@@ -33551,11 +33558,17 @@
             },
             "title": "Skipped No Description",
             "type": "array"
+          },
+          "skipped_no_description_total": {
+            "title": "Skipped No Description Total",
+            "type": "integer"
           }
         },
         "required": [
           "added",
           "skipped_no_description",
+          "skipped_no_description_total",
+          "failed",
           "remaining"
         ],
         "title": "BackfillResponse",
@@ -80463,6 +80476,35 @@
           }
         },
         "title": "FactsResetNoClaimsRequest",
+        "type": "object"
+      },
+      "FailedArtifact": {
+        "properties": {
+          "error": {
+            "title": "Error",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "id",
+          "error"
+        ],
+        "title": "FailedArtifact",
         "type": "object"
       },
       "FailureTypeRow": {
@@ -198804,7 +198846,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.47.0"
+    "version": "2026.49.9"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -205478,7 +205520,7 @@
     },
     "/api/admin/brain-artifacts/backfill": {
       "post": {
-        "description": "Add up to `limit` Final artifacts that have a summary and no Brain decision to the Brain, oldest first; with `dry_run` nothing is written. Artifacts without a summary are listed as skipped, and `remaining` counts those with a summary still waiting.",
+        "description": "Add up to `limit` Final artifacts that have a summary and no Brain decision to the Brain, oldest first; with `dry_run` nothing is written. Artifacts without a summary are listed as skipped (the first 50, with the full count), artifacts that could not be added are listed as failed, and `remaining` counts those with a summary still waiting.",
         "operationId": "backfill_brain_artifacts_api_admin_brain_artifacts_backfill_post",
         "parameters": [
           {

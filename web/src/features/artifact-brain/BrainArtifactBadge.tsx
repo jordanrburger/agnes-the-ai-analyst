@@ -19,20 +19,42 @@ export function BrainArtifactBadge({
 }) {
   const queryClient = useQueryClient()
   const [busy, setBusy] = useState(false)
+  const refresh = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['artifact-viewer', id] }),
+      queryClient.invalidateQueries({ queryKey: ['artifacts-filters'] }),
+    ])
+  const setAdded = async (added: boolean) => {
+    const { data, error, response } = await api.PUT('/api/artifacts/{artifact_id}/brain', {
+      params: { path: { artifact_id: id } },
+      body: { added },
+    })
+    if (error || !response.ok)
+      throw new Error(
+        errorText(
+          error,
+          added ? 'It couldn’t be added to the Brain.' : 'It couldn’t be removed from the Brain.',
+        ),
+      )
+    return data
+  }
+  const undo = async () => {
+    try {
+      const data = await setAdded(true)
+      toast.success(data?.message ?? 'Added back to the Brain.')
+      await refresh()
+    } catch (e) {
+      toast.error(humanError(e))
+    }
+  }
   const remove = async () => {
     setBusy(true)
     try {
-      const { data, error, response } = await api.PUT('/api/artifacts/{artifact_id}/brain', {
-        params: { path: { artifact_id: id } },
-        body: { added: false },
+      const data = await setAdded(false)
+      toast.success(data?.message ?? 'Removed from the Brain.', {
+        action: { label: 'Undo', onClick: () => void undo() },
       })
-      if (error || !response.ok)
-        throw new Error(errorText(error, 'It couldn’t be removed from the Brain.'))
-      toast.success(data?.message ?? 'Removed from the Brain.')
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['artifact-viewer', id] }),
-        queryClient.invalidateQueries({ queryKey: ['artifacts-filters'] }),
-      ])
+      await refresh()
     } catch (e) {
       toast.error(humanError(e))
     } finally {
@@ -52,7 +74,7 @@ export function BrainArtifactBadge({
           disabled={busy}
           onClick={() => void remove()}
         >
-          Remove
+          Remove from the Brain
         </Button>
       )}
     </>

@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { createElement, useState, type ReactNode } from 'react'
+import { createElement, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import { toast } from '../../patterns/toast'
 import { KEYS as DETAIL_KEYS } from '../artifact-detail/api'
@@ -31,11 +31,15 @@ async function patchFinal(
 export function useMarkFinal(
   api: ApiClient,
   options: Options = {},
-): { open: (targets: MarkFinalTarget[]) => void; element: ReactNode } {
+): {
+  open: (targets: MarkFinalTarget[], extra?: Record<string, unknown>) => void
+  element: ReactNode
+} {
   const queryClient = useQueryClient()
   const [targets, setTargets] = useState<MarkFinalTarget[] | null>(null)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const extraBody = useRef<Record<string, unknown>>({})
 
   const refresh = async (ids: string[]) => {
     await Promise.all(
@@ -51,7 +55,7 @@ export function useMarkFinal(
     const results: { id: string; brain: BrainResult | null; failed: boolean; reason?: string }[] =
       await Promise.all(
         list.map(async (target) => {
-          const extra: Record<string, unknown> = {}
+          const extra: Record<string, unknown> = { ...extraBody.current }
           if (choice && list.some((t) => t.canAddToBrain)) {
             extra.brain = choice.brain
             if (single && choice.brain && choice.description.trim() !== '')
@@ -89,10 +93,15 @@ export function useMarkFinal(
     return null
   }
 
-  const open = (list: MarkFinalTarget[]) => {
+  const open = (list: MarkFinalTarget[], extra: Record<string, unknown> = {}) => {
     if (list.length === 0) return
+    extraBody.current = extra
     if (list.every((t) => !t.brainAvailable)) {
-      void run(list, null).then((problem) => problem && toast.error(problem))
+      void run(list, null).then((problem) => {
+        if (!problem) return
+        toast.error(problem)
+        options.onCancel?.()
+      })
       return
     }
     setError(null)

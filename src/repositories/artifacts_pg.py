@@ -2871,7 +2871,9 @@ class ArtifactsPgRepository:
             ).mappings().all()
         return [dict(r) for r in rows]
 
-    def brain_backfill_candidates(self, limit: int) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int]:
+    def brain_backfill_candidates(
+        self, limit: int, skipped_limit: int = 50
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int, int]:
         base = (
             "FROM artifacts a WHERE a.status = 'final' AND a.trashed_at IS NULL AND a.brain_state IS NULL"
         )
@@ -2888,10 +2890,19 @@ class ArtifactsPgRepository:
                 {"limit": max(0, int(limit))},
             ).mappings().all()
             without = conn.execute(
-                sa.text(f"SELECT a.id, a.title {base} AND {summary} IS NULL ORDER BY a.updated_at, a.id")
+                sa.text(
+                    f"SELECT a.id, a.title {base} AND {summary} IS NULL ORDER BY a.updated_at, a.id LIMIT :skipped"
+                ),
+                {"skipped": max(0, int(skipped_limit))},
             ).mappings().all()
+            without_total = conn.execute(sa.text(f"SELECT count(*) {base} AND {summary} IS NULL")).scalar_one()
             total = conn.execute(sa.text(f"SELECT count(*) {base} AND {summary} IS NOT NULL")).scalar_one()
-        return [dict(r) for r in with_summary], [dict(r) for r in without], max(0, int(total) - len(with_summary))
+        return (
+            [dict(r) for r in with_summary],
+            [dict(r) for r in without],
+            max(0, int(total) - len(with_summary)),
+            int(without_total),
+        )
 
     def brain_added_ids(self, artifact_ids: Collection[str]) -> set[str]:
         if not artifact_ids:

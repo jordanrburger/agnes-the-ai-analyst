@@ -362,6 +362,7 @@ export function useArtifactDetailPage(
     enabled: inlineSharing,
   })
   const settings = useSettingsSections(
+    api,
     client,
     artifactId,
     redesigned,
@@ -1674,6 +1675,7 @@ export function useArtifactDetailPage(
         ) : (
           settings.guard
         )}
+        {settings.markFinalDialog}
         {confirm && (
           <ConfirmAction
             open
