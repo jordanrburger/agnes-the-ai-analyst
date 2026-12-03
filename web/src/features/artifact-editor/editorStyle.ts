@@ -5,6 +5,7 @@ import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { parseFigure } from './diagramSvg'
 import type { EditorMode } from './frontMatter'
 import { PARAGRAPH_MARGIN, headingStyle } from './typography'
+import { currentBrand } from '../../brand'
 
 const MONO = 'var(--ds-font-mono, monospace)'
 const BORDER = '1px solid var(--ds-border)'
@@ -91,10 +92,10 @@ function caption(text: string): () => HTMLElement {
   }
 }
 
-const OPAQUE_CAPTION: Record<string, string> = {
-  html: 'HTML block, kept exactly as written. Edit it with Agnes.',
-  mermaid: 'Diagram, kept exactly as written. Edit it with Agnes.',
-}
+const opaqueCaption = (brand: string): Record<string, string> => ({
+  html: `HTML block, kept exactly as written. Edit it with ${brand}.`,
+  mermaid: `Diagram, kept exactly as written. Edit it with ${brand}.`,
+})
 
 export const editorStyleKey = new PluginKey('artifactEditorStyle')
 
@@ -137,7 +138,8 @@ export const EditorStyle = Extension.create<{ getMode: () => EditorMode }>({
                 )
               }
               if (node.type.name === 'opaqueBlock' && !isDiagram(node)) {
-                const text = OPAQUE_CAPTION[String(node.attrs.kind)] ?? OPAQUE_CAPTION.html ?? ''
+                const captions = opaqueCaption(currentBrand().full)
+                const text = captions[String(node.attrs.kind)] ?? captions.html ?? ''
                 decorations.push(
                   Decoration.widget(pos, caption(text), { side: -1, key: `op-${text}` }),
                 )

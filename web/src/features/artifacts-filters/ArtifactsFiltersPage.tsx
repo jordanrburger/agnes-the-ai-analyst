@@ -99,7 +99,7 @@ import { dataAppsApi } from '../data-apps-index/api'
 import { dataAppDetailApi } from '../data-app-detail/api'
 import {
   LINK_APP_HINT,
-  NEW_APP_HINT,
+  newAppHint,
   NewAppDialog,
   type NewAppKind,
 } from '../data-apps-index/NewAppDialog'
@@ -199,6 +199,7 @@ import {
 } from './state'
 import { ALL_ARTIFACTS_HREF } from './rememberedPlace'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
+import { useBrand } from '../../brand'
 
 const NARROW_QUERY = '(max-width: 760px)'
 const COMPACT_TABLE_MAX = 1100
@@ -375,6 +376,7 @@ export function ArtifactsFiltersPage({
   appsInAgnes = false,
   onSearch,
 }: ArtifactsFiltersPageProps) {
+  const brand = useBrand()
   const reportsOn = instanceSettings?.metric_governance === true
   const statusOn = artifactStatusOn(instanceSettings)
   const staleReport = !reportsOn && splitValues(routedSearch.kind).includes(REPORT)
@@ -1665,7 +1667,7 @@ export function ArtifactsFiltersPage({
         {canChat && (
           <Button type="button" variant="invisible" size="small" onClick={() => askAgnes(term)}>
             <Sparkles aria-hidden size={14} />
-            Ask Agnes
+            Ask {brand.full}
           </Button>
         )}
       </>
@@ -2442,7 +2444,7 @@ export function ArtifactsFiltersPage({
                   {
                     label: 'New app',
                     onClick: () => setCreatingApp('hosted' as const),
-                    hint: NEW_APP_HINT,
+                    hint: newAppHint(brand.full),
                   },
                   {
                     label: 'Link an app',

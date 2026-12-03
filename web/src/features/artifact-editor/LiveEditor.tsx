@@ -877,6 +877,7 @@ export function LiveEditor({
   const lockReason = listLock ?? serverLock?.reason ?? null
   const locked = lockReason !== null
   const brand = brandNames(bootstrap.instance).short
+  const fullBrand = brandNames(bootstrap.instance).full
   const assistantSettings = useAssistantSettings()
   const agnesPanelOn =
     !embedded &&
@@ -2143,7 +2144,7 @@ export function LiveEditor({
               onClick: () => void leaveTo(`/artifacts/edit/${encodeURIComponent(copy.id)}`),
             }}
           >
-            A new version of Agnes is available — reload when convenient.
+            A new version of {fullBrand} is available — reload when convenient.
           </Note>
         </div>
       )}

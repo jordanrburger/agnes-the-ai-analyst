@@ -2,6 +2,7 @@ import type { ApiClient } from '../../api/client'
 import { ApiError, unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
 import { STATUS_EVENTS } from '../artifact-detail/settings'
+import { currentBrand } from '../../brand'
 
 export type WatchChannel = components['schemas']['WatchChannel']
 export type WatchChannelsResponse = components['schemas']['WatchChannelsResponse']
@@ -50,18 +51,18 @@ export const DEFAULT_INSTRUCTION =
 
 export const WATCHER_ROLE = 'Keeps an eye on the artifacts I watch and tells me what changed.'
 
-export const SURFACE_LABELS: Record<Surface, string> = {
-  agnes: 'Agnes',
+export const surfaceLabels = (brand: string): Record<Surface, string> => ({
+  agnes: brand,
   telegram: 'Telegram',
   slack: 'Slack',
   google_chat: 'Google Chat',
-}
+})
 
-export const SURFACE_READY: Record<PushSurface, string> = {
-  telegram: 'A message from the Agnes bot.',
-  slack: 'A direct message from the Agnes app.',
-  google_chat: 'A direct message from the Agnes Chat app.',
-}
+export const surfaceReady = (brand: string): Record<PushSurface, string> => ({
+  telegram: `A message from the ${brand} bot.`,
+  slack: `A direct message from the ${brand} app.`,
+  google_chat: `A direct message from the ${brand} Chat app.`,
+})
 
 export const SURFACE_NOT_LINKED: Record<PushSurface, { text: string; href: string | null }> = {
   telegram: { text: 'Connect Telegram in Settings', href: '/settings/notifications' },
@@ -74,8 +75,8 @@ export const SURFACE_NOT_LINKED: Record<PushSurface, { text: string; href: strin
 
 export const GOOGLE_CHAT_OFF = 'Google Chat is turned off on this instance.'
 
-export const SURFACE_NOT_REACHABLE =
-  "Agnes can't reach you in Google Chat. Ask your admin to check the Google Chat setup."
+export const surfaceNotReachable = (brand: string) =>
+  `${brand} can't reach you in Google Chat. Ask your admin to check the Google Chat setup.`
 
 export const SURFACE_NOT_CONFIGURED: Record<PushSurface, string> = {
   telegram: "Telegram isn't set up on this instance.",
@@ -143,7 +144,9 @@ export function agentLabel(
 }
 
 export function surfaceLabel(deliverTo: string | null | undefined): string {
-  const known = Object.entries(SURFACE_LABELS).find(([key]) => key === deliverTo)
+  const known = Object.entries(surfaceLabels(currentBrand().full)).find(
+    ([key]) => key === deliverTo,
+  )
   return known ? known[1] : (deliverTo ?? '')
 }
 
@@ -329,6 +332,6 @@ export function quickPlan(
   return {
     kind: 'new',
     agentId: agent?.id ?? null,
-    summary: `${agent ? `“${agent.name}”` : 'Agnes'} leaves you a short note in your Inbox when this changes, at most one every ${QUICK_DIGEST} minutes. ${agent ? BECOMES_DEFAULT : 'It’s set up for you and used for future notifications too.'}`,
+    summary: `${agent ? `“${agent.name}”` : currentBrand().full} leaves you a short note in your Inbox when this changes, at most one every ${QUICK_DIGEST} minutes. ${agent ? BECOMES_DEFAULT : 'It’s set up for you and used for future notifications too.'}`,
   }
 }

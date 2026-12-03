@@ -1,4 +1,5 @@
 import type { components } from '../../api/schema'
+import { currentBrand } from '../../brand'
 import { IMAGE_TYPES } from './images'
 
 export type AssetItem = components['schemas']['AssetItem']
@@ -95,7 +96,9 @@ export function uploadAsset({
       if (event.lengthComputable && event.total > 0) onProgress?.(event.loaded / event.total)
     }
     request.onerror = () =>
-      reject(new AssetUploadError('Agnes could not be reached. Try again.', 'network'))
+      reject(
+        new AssetUploadError(`${currentBrand().full} could not be reached. Try again.`, 'network'),
+      )
     request.onabort = () => reject(new AssetUploadError('The upload was cancelled.', 'aborted'))
     request.onload = () => {
       if (request.status >= 200 && request.status < 300) {
