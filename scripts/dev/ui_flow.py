@@ -699,15 +699,28 @@ def proposal_name(pattern_file: str) -> str:
     return name if name[:1].islower() and name.endswith(".css") else name.split(".")[0]
 
 
+ENTRY_SUBJECT_END = re.compile(r",|:|\s[—–-]\s")
+
+
+def proposal_subjects(note: str) -> list[str]:
+    entries = (entry.strip(" -*") for line in field_block(note, "Proposals:") for entry in line.split(";"))
+    return [ENTRY_SUBJECT_END.split(entry, maxsplit=1)[0] for entry in entries]
+
+
+def subject_names(subject: str, name: str) -> bool:
+    exact = rf"(?<![\w.]){re.escape(name)}(?![\w])"
+    return bool(re.match(rf"[`*\s]*{exact}", subject) or re.search(rf"\([^)]*{exact}[^)]*\)", subject))
+
+
 def pattern_proposal_todo(mode: str, changed: list[str], note: str, where: str) -> Todo | None:
     if mode != PROTOTYPE:
         return None
-    proposals = " ".join(field_block(note, "Proposals:"))
+    subjects = proposal_subjects(note)
     unnamed = sorted(
         {
             name
             for name in (proposal_name(p) for p in changed if p.startswith(PATTERNS_PREFIX))
-            if not re.search(rf"(?<![\w.]){re.escape(name)}(?![\w])", proposals)
+            if not any(subject_names(subject, name) for subject in subjects)
         }
     )
     if not unnamed:
@@ -715,7 +728,8 @@ def pattern_proposal_todo(mode: str, changed: list[str], note: str, where: str) 
     return Todo(
         "pattern-proposal",
         f"this prototype changes shared patterns the note does not name ({', '.join(unnamed)}): name each under "
-        f"`Proposals:` in {where} with the pages that use it and that they look and behave as before; for a file "
+        f"`Proposals:` in {where}, one entry per pattern that starts with its name, then the pages that use it and "
+        "that they look and behave as before; for a file "
         "several patterns share (a lowercase name such as patterns.css) write the pattern you changed and that "
         "file's name in the same entry",
     )

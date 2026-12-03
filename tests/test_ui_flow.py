@@ -195,6 +195,13 @@ def test_a_prototype_keeps_rules_but_may_fix_a_pattern_it_names_as_a_proposal(sa
     assert flow.pattern_proposal_todo(flow.IMPLEMENTATION, [PATTERN_FILE], "Proposals: none\n", "x") is None
     lowercase = "web/src/patterns/toast.tsx"
     assert flow.pattern_proposal_todo(flow.PROTOTYPE, [lowercase], "Proposals: toast, used by Chat\n", "x") is None
+    only_mentioned = flow.pattern_proposal_todo(
+        flow.PROTOTYPE,
+        [PATTERN_FILE, lowercase],
+        "Proposals: ListRow, used by Inbox; the undo toast still works\n",
+        "x",
+    )
+    assert only_mentioned is not None and "toast" in only_mentioned.text
     shared = "web/src/patterns/patterns.css"
     by_pattern_only = flow.pattern_proposal_todo(flow.PROTOTYPE, [shared], "Proposals: Note, used by Chat\n", "x")
     assert by_pattern_only is not None and "patterns.css" in by_pattern_only.text
