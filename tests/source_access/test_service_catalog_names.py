@@ -603,21 +603,25 @@ def test_a_reserved_table_name_is_judged_by_each_engine_through_the_rewrite(
     assert _rewritten(reserved) == (reserved, {})
 
 
-def test_an_alias_that_is_another_tables_catalog_name_is_not_added(renamed_view, analyst_with_svc):
-    _register("bq.fin.other", name="svc_src", bucket="fin", source_table="other_src", connection_id="bq-service")
-    sql = f"SELECT * FROM {PATH}"
-
-    assert _rewritten(sql) == (sql, {})
-
-
 def test_an_admin_statement_is_never_rewritten(renamed_view, analyst_with_svc):
     sql = f"SELECT * FROM {PATH}"
 
     assert _rewritten(sql, admin=True) == (sql, {})
 
 
-def test_a_path_two_registered_tables_share_is_not_rewritten(renamed_view, analyst_with_svc):
-    _register("bq.ops.svc_twin", name="svc_twin", bucket="ops", source_table="svc_src", connection_id="bq-service")
+@pytest.mark.parametrize(
+    "other_table",
+    [
+        {"table_id": "bq.ops.svc_twin", "name": "svc_twin", "bucket": "ops", "source_table": "svc_src"},
+        {"table_id": "bq.fin.other", "name": "svc_src", "bucket": "fin", "source_table": "other_src"},
+    ],
+    ids=["shares_the_location", "has_the_kept_alias_as_its_catalog_name"],
+)
+def test_a_path_is_not_rewritten_when_another_registered_table_makes_it_ambiguous(
+    renamed_view, analyst_with_svc, other_table
+):
+    row = dict(other_table)
+    _register(row.pop("table_id"), connection_id="bq-service", **row)
     sql = f"SELECT * FROM {PATH}"
 
     assert _rewritten(sql) == (sql, {})
