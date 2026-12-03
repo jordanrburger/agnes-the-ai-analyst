@@ -3327,6 +3327,7 @@ def run_catalog_query(
                         "sql_preview": (request.sql or "")[:200],
                         "error": refusal.reason,
                         **refusal.audit_fields(bound=_passthrough is not None),
+                        **({"rewritten_paths": len(_rewritten_paths)} if _rewritten_paths else {}),
                         "duration_ms": int((time.monotonic() - _t0) * 1000),
                     },
                     user,

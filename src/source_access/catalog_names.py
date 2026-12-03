@@ -71,12 +71,13 @@ _AFTER_TABLE = frozenset(
         "UNION",
         "INTERSECT",
         "EXCEPT",
-        "PIVOT",
-        "UNPIVOT",
         "TABLESAMPLE",
         "FOR",
     }
 )
+_OPERATOR_AFTER_TABLE = re.compile(r"\s*(?:PIVOT\s*\(|UNPIVOT\s*(?:\(|(?:INCLUDE|EXCLUDE)\b))", re.IGNORECASE)
+_STATEMENT_START = re.compile(r"[\s(]*(?:SELECT|WITH)\b", re.IGNORECASE)
+_TABLE_ARGUMENT = re.compile(r"\b(?:TABLE|MODEL)\s+$", re.IGNORECASE)
 _NEXT_TOKEN = re.compile(r"\s*(?:(?P<word>[A-Za-z_][A-Za-z0-9_]*)|(?P<other>.))?", re.DOTALL)
 
 
@@ -410,6 +411,8 @@ def readable_catalog_names(user: Any, sql: str, *, limit: int = 10) -> dict[str,
 def _implicit_alias(masked: str, end: int, name: str, table: str) -> str:
     if name.lower() == table.lower() or _PLAIN_IDENTIFIER.fullmatch(table) is None:
         return ""
+    if _OPERATOR_AFTER_TABLE.match(masked, end):
+        return f" AS {table}"
     following = _NEXT_TOKEN.match(masked, end)
     word = following.group("word") if following else None
     other = following.group("other") if following else None
@@ -420,16 +423,18 @@ def _implicit_alias(masked: str, end: int, name: str, table: str) -> str:
     return ""
 
 
-def _names_outside(masked: str, spans: list[tuple[int, int]]) -> frozenset[str]:
-    found: set[str] = set()
-    for kind, text, start in _tokens_with_starts(masked):
-        if kind in ("word", "quoted") and not any(first <= start < last for first, last in spans):
-            found.add(text.strip("`").lower())
-    return frozenset(found)
-
-
-def _defines_cte(masked: str, name: str) -> bool:
-    return re.search(rf"\b{re.escape(name)}\s+AS\s*\(", masked, re.IGNORECASE) is not None
+def _names_outside(masked: str, spans: list[tuple[int, int]]) -> tuple[frozenset[str], frozenset[str]]:
+    tokens = _tokens_with_starts(masked)
+    every: set[str] = set()
+    bare: set[str] = set()
+    for i, (kind, text, start) in enumerate(tokens):
+        if kind not in ("word", "quoted") or any(first <= start < last for first, last in spans):
+            continue
+        name = text.strip("`").lower()
+        every.add(name)
+        if i + 1 == len(tokens) or tokens[i + 1][:2] != ("other", "."):
+            bare.add(name)
+    return frozenset(every), frozenset(bare)
 
 
 def _rewritten_paths(user: Any, sql: str, is_admin: Callable[[], bool]) -> tuple[str, dict[str, str]]:
@@ -441,24 +446,28 @@ def _rewritten_paths(user: Any, sql: str, is_admin: Callable[[], bool]) -> tuple
     if not paths or not gate_active() or is_admin():
         return sql, {}
     masked = mask_engine_sql(sql, dialect="bigquery", mask_identifiers=False)
-    in_scope = _names_outside(masked, [(start, end) for start, end, _parts in paths]) | {
-        parts[-1].lower() for _start, _end, parts in paths
-    }
+    if _STATEMENT_START.match(masked) is None:
+        return sql, {}
+    every, bare = _names_outside(masked, [(start, end) for start, end, _parts in paths])
+    in_scope = every | {parts[-1].lower() for _start, _end, parts in paths}
     job_project = _job_project()
     located = _registered_locations()
     names: dict[str, str] = {}
     rewritten = sql
     for start, end, parts in reversed(paths):
+        written = ".".join(parts)
+        if masked[start:end].replace("`", "") != written or _TABLE_ARGUMENT.search(masked[:start]):
+            return sql, {}
         location = _location(parts, job_project)
         rows = located.get(location, []) if location else []
         if len(rows) != 1 or parts[0].lower() in in_scope:
             return sql, {}
         table_id, name = str(rows[0].get("id") or ""), str(rows[0].get("name") or "")
-        if not table_id or _PLAIN_IDENTIFIER.fullmatch(name) is None or _defines_cte(masked, name):
+        if not table_id or _PLAIN_IDENTIFIER.fullmatch(name) is None or name.lower() in bare:
             return sql, {}
         if not can_access_table(user, table_id):
             return sql, {}
-        names[".".join(parts)] = name
+        names[written] = name
         rewritten = rewritten[:start] + name + _implicit_alias(masked, end, name, parts[-1]) + rewritten[end:]
     if physical_reference(rewritten) is not None:
         return sql, {}

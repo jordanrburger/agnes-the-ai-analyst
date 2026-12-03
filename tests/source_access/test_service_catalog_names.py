@@ -510,10 +510,12 @@ def _rewritten(monkeypatch, sql, *, billing="test-data-prj", admin=False):
         ("SELECT * FROM `test-data-prj`.ops.svc_src WHERE id = 1", "SELECT * FROM svc AS svc_src WHERE id = 1"),
         ("SELECT svc_src.id FROM test-data-prj.ops.svc_src", "SELECT svc_src.id FROM svc AS svc_src"),
         ("SELECT t.id FROM ops.svc_src t WHERE t.id = 1", "SELECT t.id FROM svc t WHERE t.id = 1"),
+        ("SELECT * FROM ops.svc_src pivot WHERE pivot.id = 1", "SELECT * FROM svc pivot WHERE pivot.id = 1"),
         (
-            "SELECT * FROM test-data-prj.ops.svc_src AS t JOIN svc AS u ON t.id = u.id",
-            "SELECT * FROM svc AS t JOIN svc AS u ON t.id = u.id",
+            "SELECT * FROM ops.svc_src PIVOT (SUM(x) FOR y IN ('a'))",
+            "SELECT * FROM svc AS svc_src PIVOT (SUM(x) FOR y IN ('a'))",
         ),
+        ("(SELECT id FROM ops.svc_src) UNION ALL (SELECT 1)", "(SELECT id FROM svc AS svc_src) UNION ALL (SELECT 1)"),
         ("SELECT * FROM (SELECT * FROM ops.svc_src) AS s", "SELECT * FROM (SELECT * FROM svc AS svc_src) AS s"),
         (
             "SELECT * FROM ops.svc_src -- FROM fin.hidden_v\nJOIN ops.svc_src AS b USING (id)",
@@ -549,6 +551,13 @@ def test_a_path_to_a_readable_registered_table_becomes_its_catalog_name(
         "SELECT ops.id FROM ops.svc_src",
         "WITH svc AS (SELECT 1 AS id) SELECT * FROM ops.svc_src",
         "WITH ops AS (SELECT 1 AS id) SELECT * FROM ops.svc_src",
+        "WITH `svc` AS (SELECT 1 AS id) SELECT * FROM ops.svc_src",
+        "SELECT * FROM (SELECT 1 AS id) AS svc, ops.svc_src",
+        "SELECT * FROM test-data-prj.ops.svc_src AS t JOIN svc AS u ON t.id = u.id",
+        "SELECT * FROM APPENDS(TABLE ops.svc_src, NULL, NULL)",
+        "SELECT * FROM `ops. svc_src`",
+        "SELECT * FROM ops/**/.svc_src",
+        "DELETE FROM ops.svc_src WHERE true",
     ],
 )
 def test_a_statement_is_left_untouched_unless_every_path_can_be_rewritten(
@@ -602,7 +611,7 @@ def test_a_statement_without_a_path_reads_neither_the_registry_nor_the_snapshot(
         "SELECT * FROM ops.svc_src",
         "SELECT * FROM `test-data-prj.ops.svc_src`",
         "SELECT svc_src.id FROM test-data-prj.ops.svc_src",
-        "SELECT t.id FROM ops.svc_src AS t JOIN svc AS u ON t.id = u.id",
+        "SELECT t.id FROM ops.svc_src AS t WHERE t.id = 1",
     ],
 )
 def test_query_runs_a_path_to_a_readable_registered_table_for_an_analyst(

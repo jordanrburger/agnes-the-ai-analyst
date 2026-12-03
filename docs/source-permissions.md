@@ -415,7 +415,10 @@ backtick-quoted name the rule above would still refuse afterwards. So does a
 path that could mean something else in the statement: one whose first part
 the statement also uses as a name elsewhere (an alias or a CTE, where
 `ops.items` may be a field of `ops`), and one whose catalog name the statement
-defines as a CTE. That
+also uses on its own (as a CTE, an alias, a column or a second reference to
+the table). A path given as a `TABLE` or `MODEL` argument, a path written with
+a space or a comment inside it, and a statement that does not start with
+`SELECT` or `WITH` are left as written too. That
 statement is then refused as described here. The audit row of a statement
 that ran this way records `rewritten_paths`, the number of paths replaced.
 An admin's statement is never rewritten, the `where` of a scan or estimate is
