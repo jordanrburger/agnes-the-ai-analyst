@@ -274,6 +274,7 @@ from app.worker.registry import (
     INTERACTIVE_LANE,
     JOB_KINDS,
     LIGHT_LANE,
+    PERSON_LANE,
     WORKFLOW_LANE,
     ClaimContext,
     Deferred,
@@ -375,6 +376,12 @@ def _sp_sweep_lease_seconds() -> int:
         return max(int(raw), 1)
     except ValueError:
         return _DEFAULT_SP_SWEEP_LEASE_S
+
+
+def _run_document_reader_refresh(payload: dict):
+    from src.ingest.managed_document_sync import run_document_reader_refresh
+
+    return run_document_reader_refresh(payload["connection_id"], payload["user_id"])
 
 
 def _run_data_refresh(payload: dict) -> dict | None:
@@ -549,6 +556,10 @@ def _purge_released_content(payload: dict[str, Any], content: str) -> None:
     )
     if purged and payload.get("connection_id") and payload.get("state_keys"):
         _drop_drive_state(payload["connection_id"], payload["state_keys"])
+    if not sharepoint_only:
+        from src.facts.collection_scope import drop_ledger
+
+        drop_ledger(corpus_id)
 
 
 def _maybe_enqueue_distribution_mirror() -> None:
@@ -1466,6 +1477,15 @@ def _run_webhook_deliver(payload: dict) -> None:
         raise RuntimeError(f"webhook-deliver: POST to webhook {webhook_id} failed")
 
 
+def _artifact_status_delivery_dropped(payload: dict) -> bool:
+    from src.artifacts.lifecycle import STATUS_EVENTS, status_enabled
+
+    kinds = set((payload.get("body") or {}).get("kinds") or [])
+    if not payload.get("expiry") and not STATUS_EVENTS.intersection(kinds):
+        return False
+    return not status_enabled()
+
+
 def _artifact_owner_deactivated(webhook: dict) -> bool:
     from src.artifacts.service import service as artifacts_service
 
@@ -1519,6 +1539,9 @@ def _run_artifact_webhook_deliver(payload: dict) -> Deferred | None:
 
         if held := delivery_held():
             return held
+    if _artifact_status_delivery_dropped(payload):
+        logger.info("artifact-webhook-deliver %s: Draft/Final status is turned off — dropped", webhook_id)
+        return None
     # An expiry reminder's delivery carries what it was queued for; if the
     # artifact's expiry settings changed since, it is dropped, never sent.
     expiry = payload.get("expiry")
@@ -2419,13 +2442,16 @@ def _run_sharepoint_facts_extraction(payload: dict) -> dict:
     enqueued it" rationale as ``corpus-extraction`` above.
     """
     from app.instance_config import feature_enabled
+    from src.facts.collection_scope import collection_id_of
 
-    if not feature_enabled("sharepoint", "enabled", env_var="AGNES_SHAREPOINT_ENABLED", default=False):
+    connection_id = str(payload["connection_id"])
+    if collection_id_of(connection_id) is None and not feature_enabled(
+        "sharepoint", "enabled", env_var="AGNES_SHAREPOINT_ENABLED", default=False
+    ):
         raise RuntimeError("sharepoint-facts-extraction: sharepoint.enabled is false — refusing to run")
 
     from connectors.sharepoint.facts_extraction import run_standalone_facts_extraction
 
-    connection_id = str(payload["connection_id"])
     doc_ids = payload.get("doc_ids")
     timeout_s = payload.get("timeout_s")
     partition_field = payload.get("partition") or {}
@@ -2529,6 +2555,12 @@ def _run_corporate_memory_checks(payload: dict) -> dict | Deferred:
     return run_corporate_memory_checks(payload)
 
 
+def _run_brain_score(payload: dict, claim: ClaimContext) -> dict:
+    from app.worker.kinds_brain_score import run_brain_score_job
+
+    return run_brain_score_job(payload, claim)
+
+
 def _run_corporate_memory_rechecks(payload: dict) -> dict:
     from app.worker.kinds_memory_rechecks import run_corporate_memory_rechecks
 
@@ -2575,6 +2607,12 @@ def _run_graph_record_reconcile(payload: dict) -> dict:
     from src.record_route import run_reconcile_job
 
     return run_reconcile_job(payload)
+
+
+def _run_ontology_auto_proposal(payload: dict) -> dict:
+    from src.ontology_auto import run
+
+    return run(payload)
 
 
 def _run_session_topics_fit(payload: dict) -> dict:
@@ -2667,7 +2705,7 @@ def _run_memory_use_judge(payload: dict) -> dict:
 #: are the only two with anywhere to put it (``extraction_runs.job_id``,
 #: on the run each one opens for itself), and a third consumer can add
 #: itself here without a registry shape change.
-_INJECT_JOB_ID_KINDS = frozenset({"corpus-extraction", "corpus-extraction-shard"})
+_INJECT_JOB_ID_KINDS = frozenset({"corpus-extraction", "corpus-extraction-shard", "document-source-sync"})
 
 
 def _payload_for_handler(job: dict) -> dict:
@@ -2775,6 +2813,18 @@ def _run_artifacts_expiry_reminders(payload: dict) -> dict:
     return run_expiry_reminders(payload)
 
 
+def _run_artifacts_prepare(payload: dict) -> dict:
+    from app.worker.kinds_artifact_prepare import run_prepare
+
+    return run_prepare(payload)
+
+
+def _run_artifacts_prepare_pair(payload: dict) -> Any:
+    from app.worker.kinds_artifact_prepare import run_prepare_pair
+
+    return run_prepare_pair(payload)
+
+
 def _run_capability_evidence(payload: dict) -> dict:
     from app.worker.kinds_capability_evidence import run_capability_evidence
 
@@ -2794,10 +2844,10 @@ def _run_computers_idle_sweep(payload: dict) -> dict:
 
 
 def _run_render_sweep(payload: dict) -> dict:
-    from app.render import previews
+    from app.render import app_screenshots, previews
     from app.render.service import sweep
 
-    return {**sweep(), "previews": previews.sweep()}
+    return {**sweep(), "previews": previews.sweep(), "app_screenshots": app_screenshots.sweep()}
 
 
 def _run_sharepoint_origin_classify(payload: dict):
@@ -2921,10 +2971,22 @@ def _run_memory_question_asks(payload: dict) -> dict:
     return {**run_asks(), "digest": run_owner_digest()}
 
 
+def _run_new_agent_cleanup(payload: dict) -> dict:
+    from app.services.new_agent_cleanup import remove_untouched_new_agents
+
+    return {"removed": len(remove_untouched_new_agents())}
+
+
 def _run_sharepoint_crawl_watch(payload: dict) -> dict:
     from app.services.sharepoint_crawl_watch import run_sharepoint_crawl_watch
 
     return run_sharepoint_crawl_watch(payload)
+
+
+def _run_document_source_sync(payload: dict) -> dict:
+    from src.ingest.scheduled_document_sync import run_due
+
+    return run_due(payload)
 
 
 def _run_telemetry_identity_watch(payload: dict) -> dict:
@@ -3037,6 +3099,12 @@ def _run_ops_export(payload: dict) -> dict:
         days=int(days) if days else None,
         trigger=str(payload.get("trigger") or "scheduler"),
     )
+
+
+def _run_brain_test_cleanup(payload: dict) -> dict:
+    from app.worker.kinds_brain_test_cleanup import run_brain_test_cleanup
+
+    return run_brain_test_cleanup(payload)
 
 
 def _run_extraction_runs_prune(payload: dict) -> dict:
@@ -3170,6 +3238,15 @@ def register_all_kinds() -> None:
     see the comment at that call site. Calling this function before CHAT-INIT
     has run would see a stale/no manager even on a real gateway process.
     """
+    register_kind(
+        JobKind(
+            name="document-reader-refresh",
+            handler=_run_document_reader_refresh,
+            lane=HEAVY_LANE,
+            lease_seconds=360,
+            retry_in_seconds=None,
+        )
+    )
     register_kind(
         JobKind(
             name="data-refresh",
@@ -3642,7 +3719,7 @@ def register_all_kinds() -> None:
         JobKind(
             name="artifacts-filtered-run",
             handler=_run_artifacts_filtered_run,
-            lane=LIGHT_LANE,
+            lane=PERSON_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=60,
         )
@@ -3707,6 +3784,24 @@ def register_all_kinds() -> None:
             handler=_run_artifacts_access_ends,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="artifacts-prepare",
+            handler=_run_artifacts_prepare,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="artifacts-prepare-pair",
+            handler=_run_artifacts_prepare_pair,
+            lane=LIGHT_LANE,
+            lease_seconds=900,
             retry_in_seconds=None,
         )
     )
@@ -3806,6 +3901,15 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="new-agent-cleanup",
+            handler=_run_new_agent_cleanup,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
             name="sharepoint-origin-classify",
             handler=_run_sharepoint_origin_classify,
             lane=EXTRACTION_LANE,
@@ -3898,6 +4002,15 @@ def register_all_kinds() -> None:
         JobKind(
             name="sharepoint-crawl-watch",
             handler=_run_sharepoint_crawl_watch,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="document-source-sync",
+            handler=_run_document_source_sync,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
@@ -4047,6 +4160,15 @@ def register_all_kinds() -> None:
         JobKind(
             name="extraction-runs-prune",
             handler=_run_extraction_runs_prune,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="brain-test-cleanup",
+            handler=_run_brain_test_cleanup,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
@@ -4426,6 +4548,16 @@ def register_all_kinds() -> None:
 
     register_kind(
         JobKind(
+            name="ontology-auto-proposal",
+            handler=_run_ontology_auto_proposal,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+
+    register_kind(
+        JobKind(
             name="graph-record-reconcile",
             handler=_run_graph_record_reconcile,
             lane=LIGHT_LANE,
@@ -4644,6 +4776,17 @@ def register_all_kinds() -> None:
                 lane=AGENT_LANE,
                 lease_seconds=900,
                 retry_in_seconds=600,
+            )
+        )
+        register_kind(
+            JobKind(
+                name="brain-score-run",
+                handler=_run_brain_score,
+                lane=AGENT_LANE,
+                lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
+                retry_in_seconds=None,
+                transient_retry_in_seconds=60,
+                takes_claim=True,
             )
         )
     else:

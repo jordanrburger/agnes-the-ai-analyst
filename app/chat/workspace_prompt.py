@@ -113,10 +113,14 @@ def computer_rail(
     )
     if computer_id:
         rail += (
-            " When a step needs your owner's own hands (a sign-in, a code sent to their phone, a captcha), call "
-            f"`computer_request_person` with computer_id {computer_id} and the reason, then end your turn: they take "
-            "control of the screen, and you get a message when they hand it back. While they hold the screen, the "
-            "browser tools refuse and tell you to wait."
+            " Do the task yourself. Ask your owner only for the one step you cannot do: a captcha you tried and "
+            "could not pass, a code sent to their phone, a sign-in, card or payment details. Then call "
+            f"`computer_request_person` with computer_id {computer_id} and a reason that names only that step, "
+            "leave the page open on it, and end your turn: they take control of the screen right in the "
+            "conversation, do that step, and hand it back. When the message that they handed it back arrives, "
+            "carry on with the rest of the task yourself from that page. Never hand them the whole task, and never "
+            "suggest they do it on their own device instead. While they hold the screen, the browser tools refuse "
+            "and tell you to wait."
         )
     if logins and computer_id:
         rail += (

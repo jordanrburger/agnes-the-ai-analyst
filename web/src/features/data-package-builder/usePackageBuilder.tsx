@@ -213,7 +213,7 @@ export function usePackageBuilder(
       .then(async (failed) => {
         setMessage({
           tone: failed ? 'warn' : 'neutral',
-          text: updateFailureText(failed) ?? 'Changes saved.',
+          text: updateFailureText(failed) ?? 'Package saved.',
         })
         reload.current = { submitted, keep: failed > 0 }
         await stored.refetch()

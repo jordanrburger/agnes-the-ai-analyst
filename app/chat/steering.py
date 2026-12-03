@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.chat.profiles import live_profile
 from src.human_turn import HumanTurnRefused, verified_human_turn
 from src.repositories import agents_repo, use_pg, users_repo
 
@@ -25,7 +26,7 @@ def steering_owner(repo: Any, chat_id: str, sender_email: str) -> dict[str, Any]
         or str(getattr(session.surface, "value", session.surface)) != "web"
         or getattr(session, "delegated_from", None)
         or getattr(session, "delegation_depth", 0)
-        or getattr(session, "profile", None)
+        or live_profile(session)
         or getattr(session, "channel_thread_id", None)
     ):
         raise SteeringRefused("human_owner_required")

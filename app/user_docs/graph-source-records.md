@@ -12,7 +12,8 @@ something else a claim can cite: so far, an artifact, a table, a metric, a skill
 organisational memory item or a row of an entity list.
 
 Five settings under **Knowledge Graph** in [Server configuration](/admin/server-config)
-control this:
+control this. A new instance created from the instance module starts with all of
+them on except **Add skills and organisational memory to the graph**:
 
 - **Use artifacts and tables as graph evidence** turns on the permission rule these
   claims use.

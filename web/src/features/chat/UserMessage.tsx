@@ -1,8 +1,10 @@
 import { ButtonInline, ChatNotice, MessageBubble } from '@keboola/design'
 import { ChatInlineNotice, useLookNext } from '../../patterns'
+import { ownBubbleTarget } from './bubbleActions'
 import { dayChip } from './dayContext'
 import type { ChatMessage } from './model'
 import { OriginalText } from './OriginalText'
+import { ReactableBubble } from './ReactableBubble'
 import { messageText } from './segments'
 import { SentAttachments } from './SentAttachments'
 import { userBlocks } from './userBlocks'
@@ -46,57 +48,67 @@ export const UserMessage = ({
       (blocks.askContext ? 1 : 0) +
       (blocks.view ? 1 : 0) >
     0
+  const own = !fromSomeoneElse && !message.senderAgent && !failed
+  const shown = blocks.question || [...blocks.files, ...blocks.artifacts].join(', ')
+  const target = own ? ownBubbleTarget(message.turnId, shown) : null
   return (
-    <MessageBubble
-      variant="user"
-      createdAt={message.createdAt}
-      status={message.steering ? undefined : message.status}
-      onRetry={failed ? () => onRetry(clientMsgId) : undefined}
-      author={fromSomeoneElse ? message.senderEmail : undefined}
-      collapseAfterPx={COLLAPSE_AFTER_PX}
-      quote={
-        blocks.replyTo !== null ? (
-          <span className="tw:line-clamp-2" title={blocks.replyTo}>
-            {blocks.replyTo}
-          </span>
-        ) : (
-          (blocks.quote ?? message.quote)
-        )
-      }
-      actions={
-        failed ? (
-          <ButtonInline color="link" onClick={() => onDiscard(clientMsgId)}>
-            Discard
-          </ButtonInline>
-        ) : undefined
-      }
-    >
-      <div className="tw:flex tw:flex-col tw:gap-2">
-        {chips && <SentAttachments blocks={blocks} echoArtifacts={echoArtifacts} />}
-        {blocks.question && <span className="tw:whitespace-pre-wrap">{blocks.question}</span>}
-        {message.stopConfirmed &&
-          !message.steering &&
-          (next ? (
-            <ChatInlineNotice tone="stopped">Stopped</ChatInlineNotice>
+    <ReactableBubble target={target}>
+      <MessageBubble
+        variant="user"
+        createdAt={message.createdAt}
+        status={message.steering ? undefined : message.status}
+        onRetry={failed ? () => onRetry(clientMsgId) : undefined}
+        author={fromSomeoneElse ? message.senderEmail : undefined}
+        collapseAfterPx={COLLAPSE_AFTER_PX}
+        quote={
+          blocks.replyTo !== null ? (
+            <span className="tw:line-clamp-2" title={blocks.replyTo}>
+              {blocks.replyTo}
+            </span>
           ) : (
-            <ChatNotice tone="info">Stopped</ChatNotice>
-          ))}
-        {message.waiting && !message.stopConfirmed && !failed && (
-          <ChatNotice tone="info">Waiting</ChatNotice>
-        )}
-        {blocks.rewritten && <OriginalText text={text} />}
-        {message.steering && (
-          <ChatNotice
-            tone={
-              message.steering.status === 'rejected' || message.steering.status === 'unconfirmed'
-                ? 'warn'
-                : 'info'
-            }
-          >
-            {steeringCopy(message.steering)}
-          </ChatNotice>
-        )}
-      </div>
-    </MessageBubble>
+            (blocks.quote ?? message.quote)
+          )
+        }
+        actions={
+          failed ? (
+            <ButtonInline color="link" onClick={() => onDiscard(clientMsgId)}>
+              Discard
+            </ButtonInline>
+          ) : undefined
+        }
+      >
+        <div className="tw:flex tw:flex-col tw:gap-2">
+          {chips && <SentAttachments blocks={blocks} echoArtifacts={echoArtifacts} />}
+          {blocks.question && <span className="tw:whitespace-pre-wrap">{blocks.question}</span>}
+          {message.stopConfirmed &&
+            !message.steering &&
+            (next ? (
+              <ChatInlineNotice tone="stopped">Stopped</ChatInlineNotice>
+            ) : (
+              <ChatNotice tone="info">Stopped</ChatNotice>
+            ))}
+          {message.waiting &&
+            !message.stopConfirmed &&
+            !failed &&
+            (next ? (
+              <ChatInlineNotice tone="waiting">Waiting</ChatInlineNotice>
+            ) : (
+              <ChatNotice tone="info">Waiting</ChatNotice>
+            ))}
+          {blocks.rewritten && <OriginalText text={text} />}
+          {message.steering && (
+            <ChatNotice
+              tone={
+                message.steering.status === 'rejected' || message.steering.status === 'unconfirmed'
+                  ? 'warn'
+                  : 'info'
+              }
+            >
+              {steeringCopy(message.steering)}
+            </ChatNotice>
+          )}
+        </div>
+      </MessageBubble>
+    </ReactableBubble>
   )
 }

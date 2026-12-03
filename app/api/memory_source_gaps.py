@@ -136,7 +136,8 @@ def list_memory_source_gaps(
     when none is set, one suggested from the wording of the domain and its knowledge (`domain_suggested`); a suggested domain
     is shown to admins only and reaches no curator until an admin confirms it.
     `linked_questions` names the open knowledge questions asked in the same conversations or worded alike. On an
-    open gap, `suggested_merges` names the other open gaps worded alike, for an admin to merge. Resolve a gap
+    open gap, `suggested_merges` names the other open gaps worded alike, then those close in meaning (a stored
+    bge-m3 embedding at cosine 0.75 or more), for an admin to merge. Resolve a gap
     that needs a fix (`gap_kind=fix`) with `PATCH /api/memory/proposals/{id}` `decision=approve`, and dismiss
     any gap with `decision=reject`. Admin only; `404 not_found` while curator routing (`memory_curator_routing`)
     is off.

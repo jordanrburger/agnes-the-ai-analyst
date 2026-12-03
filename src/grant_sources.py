@@ -196,19 +196,19 @@ GRANT_SOURCES: Dict[str, GrantSource] = {
     ),
     SYSTEM_PACKAGE_SEED: GrantSource(
         key=SYSTEM_PACKAGE_SEED,
-        label="Seeded by Agnes",
+        label="Seeded by the system",
         surface="Access",
         href="",
         revocable=True,
-        reason="Written once when Agnes created this system Data Package. Revoking it here sticks.",
+        reason="Written once when this instance created this system Data Package. Revoking it here sticks.",
     ),
     SYSTEM_SEED: GrantSource(
         key=SYSTEM_SEED,
-        label="Seeded by Agnes",
+        label="Seeded by the system",
         surface="Access",
         href="",
         revocable=True,
-        reason="Written once when Agnes created this system group. Revoking it here sticks.",
+        reason="Written once when this instance created this system group. Revoking it here sticks.",
     ),
     "semantic_drafter_access": GrantSource(
         key="semantic_drafter_access",

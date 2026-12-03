@@ -381,10 +381,7 @@ describe('Agents → Requests tab', () => {
     expect(screen.getAllByRole('tab')[1]).toHaveTextContent('Requests 4')
     await userEvent.click(within(row).getByRole('button', { name: /Month-end close check/ }))
     const panel = await screen.findByRole('dialog')
-    expect(within(panel).getByRole('link', { name: 'Open the template' })).toHaveAttribute(
-      'href',
-      '/agents?view=templates&tpl=e9',
-    )
+    expect(within(panel).queryByRole('link', { name: 'Open the template' })).toBeNull()
     await userEvent.click(within(panel).getByRole('button', { name: 'Approve' }))
     await waitFor(() => expect(body).toEqual({ decision: 'approve' }))
   })

@@ -223,7 +223,7 @@ def report(
 @issue_app.command("list")
 def list_issues(
     status: str = typer.Option(issue_status_filter.DEFAULT, "--status", help=issue_status_filter.HELP),
-    limit: int = typer.Option(50, "--limit", help="Max rows to show"),
+    limit: int = typer.Option(50, "--limit", min=1, help="Max rows to show"),
     search: str | None = typer.Option(
         None, "--search", help="Only reports whose title or message holds every word, or #N"
     ),
@@ -345,7 +345,7 @@ def escalate(
 @issue_app.command("assigned")
 def list_assigned(
     status: str = typer.Option(issue_status_filter.DEFAULT, "--status", help=issue_status_filter.HELP),
-    limit: int = typer.Option(100, "--limit", help="Max rows to show"),
+    limit: int = typer.Option(100, "--limit", min=1, help="Max rows to show"),
     search: str | None = typer.Option(
         None, "--search", help="Only reports whose title, message or reporter holds every word, or #N"
     ),
@@ -493,7 +493,7 @@ def mark_duplicate(
 @issue_app.command("shared")
 def list_shared(
     status: str = typer.Option(issue_status_filter.DEFAULT, "--status", help=issue_status_filter.HELP),
-    limit: int = typer.Option(50, "--limit", help="Max rows to show"),
+    limit: int = typer.Option(50, "--limit", min=1, help="Max rows to show"),
     search: str | None = typer.Option(
         None, "--search", help="Only reports whose title, message or reporter email holds every word, or #N"
     ),

@@ -7,9 +7,11 @@ export interface BubbleTarget {
   anchor: string
   text: string
   copy: string
+  own?: boolean
 }
 
 export interface BubbleActionsApi {
+  canReact: boolean
   author: string
   quick: readonly string[]
   more: readonly string[]
@@ -25,6 +27,21 @@ const BubbleActionsContext = createContext<BubbleActionsApi | null>(null)
 export const BubbleActionsProvider = BubbleActionsContext.Provider
 
 export const useBubbleActions = () => useContext(BubbleActionsContext)
+
+export const COPY_ONLY_BUBBLES: BubbleActionsApi = {
+  canReact: false,
+  author: '',
+  quick: [],
+  more: [],
+  reactionOf: () => null,
+  react: () => undefined,
+  reply: () => undefined,
+  downTurn: null,
+  clearDown: () => undefined,
+}
+
+export const canReactTo = (api: BubbleActionsApi, target: BubbleTarget) =>
+  api.canReact && target.turnId !== ''
 
 export const reactionKey = (turnId: string, anchor: string) => `${turnId} ${anchor}`
 
@@ -55,12 +72,22 @@ const CITE_LINK = new RegExp(
 export const quoteOf = (markdown: string) =>
   linkBulletSources(stripTrailerFences(markdown), []).markdown.replace(CITE_LINK, '').trim()
 
+export const ownBubbleTarget = (turnId: string | undefined, text: string): BubbleTarget | null =>
+  plainBubbleText(text)
+    ? { turnId: turnId ?? '', anchor: bubbleAnchor(text), text, copy: text, own: true }
+    : null
+
 export const bubbleTarget = (
   turnId: string | undefined,
   text: string,
   shown: string = text,
 ): BubbleTarget | null => {
   const quote = quoteOf(text)
-  if (!turnId || !plainBubbleText(quote)) return null
-  return { turnId, anchor: bubbleAnchor(text), text: quote, copy: stripTrailerFences(shown).trim() }
+  if (!plainBubbleText(quote)) return null
+  return {
+    turnId: turnId ?? '',
+    anchor: bubbleAnchor(text),
+    text: quote,
+    copy: stripTrailerFences(shown).trim(),
+  }
 }

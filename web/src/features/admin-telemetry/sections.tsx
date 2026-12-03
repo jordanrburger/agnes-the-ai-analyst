@@ -565,13 +565,13 @@ function quietSection(query: QueryLike<QuietTelemetry>): DetailSection {
     id: 'quiet',
     title: 'Telemetry gone quiet',
     meta: quiet
-      ? `Sessions uploaded in the last ${quiet.quiet_after_hours} hours, but no Claude Code or Codex telemetry arrived · ${quiet.members.length} of ${quiet.token_holders} people with a telemetry token`
+      ? `Sessions that ran in the last ${quiet.quiet_after_hours} hours were uploaded, but no Claude Code or Codex telemetry arrived · ${quiet.members.length} of ${quiet.token_holders} people with a telemetry token`
       : undefined,
     body: <QuietBody query={query} />,
     footer: (
       <>
-        Active: a Claude Code or Codex session transcript was uploaded; CLI use alone does not
-        count. Also: <code>agnes admin telemetry quiet</code>.
+        Active: a Claude Code or Codex session that ran in that time was uploaded; CLI use alone
+        does not count. Also: <code>agnes admin telemetry quiet</code>.
       </>
     ),
   }

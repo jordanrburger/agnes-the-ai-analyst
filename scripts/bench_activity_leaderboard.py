@@ -262,7 +262,7 @@ def _open(size: str, pgdata: Path | None) -> tuple[sa.Engine, Path, datetime]:
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = engine.url.render_as_string(hide_password=False)
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "heads")
 
     os.environ["DATA_DIR"] = str(pgdata.parent / "data")
     os.environ["AGNES_SESSION_DATA_DIR"] = str(pgdata.parent / "data" / "user_sessions")
@@ -723,7 +723,7 @@ def _summary_once(days: int) -> None:
 
     from app.api.me_stats import get_activity_summary
 
-    get_activity_summary(Response(), str(days), {"id": HEAVY_USER, "email": "heavy@example.com"})
+    get_activity_summary(Response(), str(days), {"id": HEAVY_USER, "email": "heavy@example.com"}, None)
 
 
 def _tokens_once(days: int) -> None:

@@ -12,6 +12,6 @@
     "redirect": "agent_builder"
   },
   "gate": {
-    "seed": "agent-builder"
+    "skip": "Never renders a page of its own: it always redirects to the agent's chat (/agents?open=\u2026)."
   }
 }

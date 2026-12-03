@@ -18,7 +18,7 @@ import {
   requestPath,
   type DecisionRequest,
 } from '../decisions/requests'
-import { newDecisionPath, type Decision } from '../decisions/types'
+import { deciderLabel, newDecisionPath, type Decision } from '../decisions/types'
 import {
   NO_AREA,
   decisionKey,
@@ -199,7 +199,7 @@ export function DecisionPanelBody({ row, ctx }: { row: Decision; ctx: DecisionPa
       : [
           {
             label: 'Decided by',
-            value: `${ctx.viewerId !== null && row.decided_by_user_id === ctx.viewerId ? 'You' : row.decided_by_name}, ${day(row.decided_at)}`,
+            value: `${deciderLabel(row, ctx.viewerId)}, ${day(row.decided_at)}`,
           },
         ]),
     row.review_by

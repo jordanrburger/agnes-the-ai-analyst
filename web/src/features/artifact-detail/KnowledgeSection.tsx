@@ -7,6 +7,7 @@ import { StateView } from '../../patterns/StateView'
 import { toast } from '../../patterns/toast'
 import { KEYS, type ArtifactDetailApi } from './api'
 import { LinkRows } from './LinkRows'
+import { artifactStatusWord } from './settings'
 import {
   MAP_HEIGHT,
   hasConnections,
@@ -175,9 +176,11 @@ export function KnowledgeSection({
           {candidates.map((row) => (
             <div key={row.id} className="tw:flex tw:items-center tw:gap-2">
               <span>{row.title}</span>
-              <Badge variant="pill" color="gray-inverse">
-                {row.status === 'final' ? 'Final' : 'Draft'}
-              </Badge>
+              {artifactStatusWord(row.status) && (
+                <Badge variant="pill" color="gray-inverse">
+                  {artifactStatusWord(row.status)}
+                </Badge>
+              )}
               <Button
                 variant="secondary"
                 size="small"

@@ -161,7 +161,7 @@ def test_embedding_stops_between_slices_when_the_collection_is_deleted(e2e_env, 
 
     corpus_id = _new_corpus("ing-gone-between-slices")
     doc = tmp_path / "long.txt"
-    doc.write_text("word " * 30000, encoding="utf-8")
+    doc.write_text(" ".join(f"word{n}" for n in range(30000)), encoding="utf-8")
     file_id = _add_file(corpus_id, "long.txt", "txt", str(doc))
 
     encoded: list[int] = []
@@ -515,7 +515,7 @@ def test_late_text_workbook_is_indexed_with_every_row_and_says_it_was_read_as_te
     assert ingest_file(file_id) == "indexed"
     detail = corpus_files_repo().get(file_id)["processing_detail"]
     assert detail["columns_read_as_text"] is True
-    assert "text" in detail["note"]
+    assert "Loaded 'note' as text because of mixed types." in detail["note"]
     parquet = (
         _get_data_dir() / "extracts" / f"collection_{corpus_id}" / "data" / f"{detail['derived_table_id']}.parquet"
     )

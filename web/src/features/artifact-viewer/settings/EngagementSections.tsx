@@ -63,7 +63,7 @@ export function AnalyticsRows({
 }) {
   const client = artifactDetailApi(api)
   const queryClient = useQueryClient()
-  const saveSetting = useArtifactSave(api, id)
+  const saveSetting = useArtifactSave(api, id, 'Analytics settings saved.')
   const save = async (body: Record<string, unknown>) => {
     await saveSetting(body)
     void queryClient.invalidateQueries({ queryKey: KEYS.reads(id) })
@@ -226,6 +226,7 @@ export function WebhookRows({
   trashed,
   agentProfiles,
   finalEvents,
+  statusEvents = true,
 }: {
   api: ApiClient
   id: string
@@ -233,6 +234,7 @@ export function WebhookRows({
   trashed: boolean
   agentProfiles: boolean
   finalEvents: boolean
+  statusEvents?: boolean
 }) {
   const client = artifactDetailApi(api)
   const queryClient = useQueryClient()
@@ -336,7 +338,7 @@ export function WebhookRows({
                 title={w.url ?? 'URL'}
                 sub={[
                   'URL',
-                  eventWords(w.events),
+                  eventWords(w.events, statusEvents),
                   w.auth_header_name ? `Auth header: ${w.auth_header_name}` : null,
                 ]
                   .filter(Boolean)
@@ -387,7 +389,7 @@ export function WebhookRows({
                 noteTone={note === 'Paused' ? 'warning' : 'danger'}
                 sub={[
                   channelSub(w, name),
-                  eventWords(w.events),
+                  eventWords(w.events, statusEvents),
                   delivery.failed ? null : delivery.text,
                 ]
                   .filter(Boolean)
@@ -430,7 +432,8 @@ export function WebhookRows({
             Nothing is sent until you add it.
           </p>
           <WebhookForm
-            finalEventsEnabled={finalEvents}
+            finalEventsEnabled={finalEvents && statusEvents}
+            statusEventsEnabled={statusEvents}
             busy={create.isPending}
             error={create.error ? humanError(create.error) : null}
             onTestUrl={(url, header) => client.testWebhookUrl(id, url, header)}
@@ -450,6 +453,7 @@ export function WebhookRows({
         artifact={{ id, title }}
         agentProfiles={agentProfiles}
         canManage
+        statusEvents={statusEvents}
         onWatched={(_channelId, _isDefault, _events, kind) => {
           toast.success(
             kind === 'url'

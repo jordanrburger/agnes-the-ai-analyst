@@ -33,7 +33,7 @@ A schedule waits until the agent's connections work. When the job needs a
 service you have not signed in to, or one you have no access to yet, the answer
 shows a card to sign in or ask for access, and the agent gets its schedule once
 you have: ask again, or pick the suggested next step. A schedule that could not
-reach its services would only spend tokens every day, so Agnes does not add one,
+reach its services would only spend tokens every day, so {{ brand }} does not add one,
 and applying its card later is refused the same way while a connection still
 does not work.
 When something you asked for cannot be given to it, such as data you cannot
@@ -105,6 +105,30 @@ When the agent adds or changes one of its schedules, the time zone it names
 applies only to that schedule: every schedule it does not change keeps its own
 time and time zone.
 
+A schedule runs when nobody is watching, so the agent checks the tools its runs will use before
+the schedule is saved. A tool that would otherwise ask you, such as reading your email or
+calendar, is approved for the agent's runs nobody watches when the schedule is saved, and the
+card lists those tools under **Will run without asking you**, with the ones that can change data
+listed apart. A run may need a read the agent did not name, so when a schedule uses a connection,
+every tool of that connection that only reads is approved with it (the card says "everything it
+can read"); tools that change data are approved only by name. When a tool can never run without you (sending an email, sending a Slack message,
+a service you are not signed in to, a tool your groups may not use), the agent tells you why and
+saves nothing until you sort it out or leave that step out. **Undo** on the card reverses
+the schedule change but keeps those approvals; a schedule that needs an approval the agent
+does not hold yet always waits for the button on its card, at any level, and one whose
+approvals the agent already holds is saved as the level says; remove them in the agent's **Unattended approvals**
+section if you no longer want them. A run nobody watches is offered only the connected tools it
+may use without asking, so it never stops on a tool you were not there to approve.
+
+A schedule that adds rows to a hosted data app's tables names that app, and the same
+rule holds: it is checked before the schedule is saved. The app has to be published, agent access to
+data apps has to be on, and you have to be able to edit the app (owner, collaborator or admin),
+otherwise the agent tells you why and saves nothing. Saving the schedule also lets the agent write to that
+app's tables, a permission that is separate from reading the app. A schedule that would add that
+permission always waits for the button on its card. The card lists it as **Can add rows
+to the tables of** the app. **Undo** keeps that permission too; remove it under **Agents that may write
+to this app's tables** in the app's Agent access.
+
 Where your admin turned it on, a schedule you ask for in the web chat with only a
 clock time ("every Monday at 9:00") uses your own time zone from your settings. If you
 never chose one, it uses the time zone of the browser you are chatting from, for that
@@ -119,7 +143,9 @@ do without asking (see [How much agents may do without asking](/documentation/ag
 - **Everything except critical:** a change is made at once with **Undo**; a change that lets the
   agent do more waits for the card. Adding or changing a routine and changing what the agent
   checks with you before acting count as that.
-- **Everything:** every change is made at once with **Undo**, routines too.
+- **Everything:** every change is made at once with **Undo**, routines too, except a schedule
+  that needs tools approved or a data app write permission the agent does not have yet: that
+  one always waits for the button on its card.
 
 Whatever you choose, deleting the agent, letting it do more without asking you (a looser approval
 level or more tools in unattended runs), sharing it with everyone and removing every limit on its
@@ -127,12 +153,12 @@ allowed actions always wait for the card. A card that changes routines is applie
 not from a terminal. Sharing an artifact from a chat with an agent someone else shared with you
 also shows a card first.
 
-Everything you can set in the agent builder you can also ask for in chat: its
+Everything you can set on an agent you can also ask for in chat: its
 status (draft or ready), instructions from an artifact, team channels, run
 limits and internet access, the runtime and answer review, triggers, the connection
 tools it may call (allowed actions), the tools it may use in unattended runs, who it is shared with, its spending budget,
 its monthly token cap, voice calls, how much it may do without asking you, pausing or resuming it,
-and making a copy, saving it as a template or deleting it. Sharing with more
+and making a copy or deleting it. Sharing with more
 people, a spending budget, a trigger, internet access, a higher limit or token cap, a change
 to allowed actions or unattended tools and deleting always wait for **Apply change**. A new trigger's
 address and secret appear once on the card after you apply it.

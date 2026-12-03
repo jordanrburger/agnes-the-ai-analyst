@@ -55,8 +55,8 @@ _REASONS: dict[str, str] = {
     "collaborative_session_message": "Another member's session wrote to your member session",
     "collaborative_session_question": "The session asked you about a use of your harness",
     "artifact_watch": "You watch this artifact",
-    "personal_agent_message": "Your artifact agent wrote this",
-    "personal_agent_budget": "Your artifact agent ran out of budget",
+    "personal_agent_message": "From Artifact updates",
+    "personal_agent_budget": "Artifact updates ran out of budget",
     "report_action_outcome": "You ran this report action",
     "artifact_row_cap": "You own this artifact",
     "artifact_expiry": "You own or edit this artifact",
@@ -136,7 +136,8 @@ _REASONS: dict[str, str] = {
     "monitoring_finding": "You pinned or follow this number",
     "chat_approval": "Your conversation is waiting for your approval",
     "chat_question": "Your conversation is waiting for your answer",
-    "data_app_signal": "An app you follow reports something that needs a person",
+    "app_notice": "An app you own or administer sent this",
+    "app_notice_needs_you": "An app you own or administer needs you",
     "agent_flag": "An agent flagged this for you or a group you are in",
 }
 NEEDS_YOU_KINDS: frozenset[str] = frozenset(
@@ -184,7 +185,7 @@ NEEDS_YOU_KINDS: frozenset[str] = frozenset(
         "monitoring_finding",
         "chat_approval",
         "chat_question",
-        "data_app_signal",
+        "app_notice_needs_you",
         "agent_flag",
     }
 )
@@ -311,6 +312,7 @@ def record_in_inbox(
     reopen: bool = False,
     visible_after: datetime | None = None,
     expires_at: datetime | None = None,
+    quiet_repeat: bool = False,
 ) -> bool:
     """Store the item; False only when the inbox already held this ``event_key``
     (a repeat of something the person already has), so the caller can skip the
@@ -326,7 +328,8 @@ def record_in_inbox(
         except RequiresPostgresBackend:
             return True
         if reopen:
-            repo.upsert_rolling(user_id=user, rearm=False, **envelope)
+            announced = repo.upsert_rolling(user_id=user, rearm=False, **envelope)
+            return bool(announced) or not quiet_repeat
         else:
             return repo.add(user_id=user, visible_after=visible_after, expires_at=expires_at, **envelope) is not False
     except Exception:
@@ -496,7 +499,9 @@ def resolve_target_notifications(
         logger.warning("notification resolve failed for %s %s:%s", kind, target_type, target_id, exc_info=True)
 
 
-def publish_notification(user: str, payload: dict, *, inbox: bool = True, reopen: bool = False) -> None:
+def publish_notification(
+    user: str, payload: dict, *, inbox: bool = True, reopen: bool = False, quiet_repeat: bool = False
+) -> None:
     """Publish a desktop/browser notification for ``user`` and keep it in their inbox.
 
     ``payload`` is an arbitrary JSON-serializable dict — the WS consumer
@@ -513,7 +518,19 @@ def publish_notification(user: str, payload: dict, *, inbox: bool = True, reopen
     work that can come back after it was done; one that is still open is
     updated in place and keeps its read state.
     """
-    if inbox and not record_in_inbox(user, payload, reopen=reopen):
+    from src.brain_testing.holdback import hold, holding
+
+    if holding():
+        hold(
+            "notification",
+            name=_optional_str(payload.get("kind")),
+            recipient=user,
+            title=clip_text(payload.get("title"), INBOX_TITLE_MAX),
+            target_type=_optional_str(payload.get("target_type")),
+            target_id=_optional_str(payload.get("target_id")),
+        )
+        return
+    if inbox and not record_in_inbox(user, payload, reopen=reopen, quiet_repeat=quiet_repeat):
         return  # already in their inbox: a repeat must not toast twice
     try:
         message = json.dumps(payload)

@@ -530,3 +530,54 @@ def test_data_commands_say_they_are_not_used_in_a_chat_sandbox(command, monkeypa
     out = _clean(result.output)
     assert "not used in a chat sandbox" in out and "agnes query" in out
     assert "import-token" not in out
+
+
+def test_setup_commands_stop_in_a_chat_sandbox_before_any_network_or_subprocess(monkeypatch):
+    import subprocess
+
+    import httpx
+
+    from cli.commands.marketplace import marketplace_app
+    from cli.main import app
+
+    def refuse(*_a, **_k):
+        raise AssertionError("no network or subprocess call in a chat sandbox")
+
+    monkeypatch.setenv("AGNES_SESSION_ID", "chat-1")
+    monkeypatch.setenv("AGNES_NO_UPDATE_CHECK", "1")
+    monkeypatch.setattr(subprocess, "run", refuse)
+    monkeypatch.setattr(subprocess, "Popen", refuse)
+    monkeypatch.setattr(httpx.Client, "send", refuse)
+    monkeypatch.setattr(httpx.AsyncClient, "send", refuse)
+    for argv, code in (
+        (["refresh-marketplace"], 0),
+        (["refresh-marketplace", "--bootstrap"], 0),
+        (["refresh-marketplace", "--check"], 0),
+        (["update"], 0),
+        (["onboard"], 0),
+        (["global", "enable"], 0),
+        (["auth", "import-token", "--token", "x.y.z"], 1),
+    ):
+        result = runner.invoke(app, argv)
+        assert result.exit_code == code, (argv, result.output)
+        out = _clean(result.output)
+        assert "not used in a chat sandbox" in out, argv
+        assert "/update-agnes-plugins" not in out and "--bootstrap" not in out, argv
+    for argv in (["update", "--json"], ["onboard", "--json"], ["global", "enable", "--json"]):
+        result = runner.invoke(app, argv)
+        assert result.exit_code == 0, (argv, result.output)
+        assert json.loads(result.stdout)["skipped"] == "chat_sandbox", argv
+
+    with (
+        patch("cli.commands.marketplace.api_post_json", return_value={}),
+        patch("cli.commands.marketplace.api_delete", return_value=None),
+    ):
+        for sandbox in (True, False):
+            if not sandbox:
+                monkeypatch.delenv("AGNES_SESSION_ID")
+            for command in ("add", "remove"):
+                result = runner.invoke(marketplace_app, [command, "eng/reviewer"])
+                assert result.exit_code == 0, result.output
+                out = _clean(result.output)
+                assert ("/update-agnes-plugins" in out) is not sandbox
+                assert ("new conversation" in out) is sandbox

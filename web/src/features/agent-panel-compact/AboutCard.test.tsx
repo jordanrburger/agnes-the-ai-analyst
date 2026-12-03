@@ -26,7 +26,40 @@ const settings = (instructions: string): AgentSettings => ({
   asksBefore: null,
 })
 
+const retiredBuilder = () => {
+  const el = document.createElement('script')
+  el.id = 'agnes-bootstrap'
+  el.type = 'application/json'
+  el.textContent = JSON.stringify({
+    user: { id: '1', email: 'dana@example.com', name: 'Dana', is_admin: false },
+    csrf_token: 'csrf-test',
+    instance: { name: 'Acme', brand: 'Agnes' },
+    route: '/agents',
+    routes: [{ path: '/agents', spa: true }],
+    switches: { plugins_destination: false, agent_chat_setup: true },
+  })
+  document.body.appendChild(el)
+  return () => el.remove()
+}
+
 describe('AboutCard', () => {
+  it('edits the name and says what the agent is for', async () => {
+    const cleanup = retiredBuilder()
+    const api = {
+      settings: () => Promise.resolve(settings('Look for new leads daily')),
+    } as unknown as CompactPanelApi
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <AboutCard agent={AGENT} api={api} />
+      </QueryClientProvider>,
+    )
+    await screen.findByText('Look for new leads daily')
+    expect(screen.getByRole('button', { name: 'Edit Name' })).toBeTruthy()
+    expect(screen.getByText('What it’s for')).toBeTruthy()
+    expect(screen.queryByRole('link', { name: 'Advanced settings' })).toBeNull()
+    cleanup()
+  })
+
   it('shows a change made from the chat in the open card without reopening it', async () => {
     let onServer = settings('Before the chat')
     const api = { settings: () => Promise.resolve(onServer) } as unknown as CompactPanelApi

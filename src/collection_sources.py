@@ -72,6 +72,7 @@ SOURCE_TYPE_LABELS: dict[str, str] = {
     "google_drive": "Google Drive",
     "onedrive": "OneDrive",
     "confluence": "Confluence",
+    "confluence_service": "Confluence",
 }
 
 #: The name a site split gives each sibling connection —
@@ -111,6 +112,20 @@ def scope_index(connections: Iterable[Any]) -> dict[str, list[tuple[dict[str, An
         if not isinstance(connection, dict):
             continue
         config = connection.get("config") or {}
+        source_type = connection.get("source_type")
+        if source_type in ("google_drive", "confluence_service"):
+            settings = config if isinstance(config, dict) else {}
+            collection_id = settings.get("collection_id")
+            if collection_id:
+                if source_type == "confluence_service":
+                    space_id = settings.get("space_id")
+                    display_path = f"Space {space_id}" if space_id else ""
+                else:
+                    display_path = str(settings.get("folder_name") or settings.get("folder_id") or "")
+                index.setdefault(collection_id, []).append(
+                    (connection, {"collection_id": collection_id, "display_path": display_path})
+                )
+            continue
         scopes = config.get("scopes") if isinstance(config, dict) else None
         for scope in scopes or []:
             if not isinstance(scope, dict):
@@ -151,7 +166,12 @@ def _read_connections(*, fail_soft: bool) -> list[dict[str, Any]]:
         return []
 
 
-def connections_for_collection(collection_id: str, connections: Iterable[Any] | None = None) -> list[dict[str, Any]]:
+def connections_for_collection(
+    collection_id: str,
+    connections: Iterable[Any] | None = None,
+    *,
+    include_acl_zones: bool = False,
+) -> list[dict[str, Any]]:
     """The distinct connections whose scopes feed ``collection_id``, in the
     connections' order (the repository lists by name) — ``[]`` for an
     ordinary collection. The FIRST entry is what
@@ -165,20 +185,30 @@ def connections_for_collection(collection_id: str, connections: Iterable[Any] | 
     which fail soft.
 
     ``connections`` lets a caller that already holds the rows (or a test)
-    skip the repository read.
+    skip the repository read. Callers requiring an exclusive destination can
+    also include SharePoint ACL zones, which have no visible source scope.
     """
     if not collection_id:
         return []
     rows = _read_connections(fail_soft=False) if connections is None else connections
-    seen: set[Any] = set()
-    out: list[dict[str, Any]] = []
-    for connection, _scope in scope_index(rows).get(collection_id, []):
-        key = connection.get("id") or id(connection)
-        if key in seen:
-            continue
-        seen.add(key)
-        out.append(connection)
-    return out
+    if include_acl_zones:
+        rows = list(rows)
+    owners = [connection for connection, _scope in scope_index(rows).get(collection_id, [])]
+    if include_acl_zones:
+        from connectors.sharepoint.drive_paths import connection_collection_ids
+
+        owners.extend(
+            row
+            for row in rows
+            if isinstance(row, dict)
+            and row.get("source_type") == "sharepoint"
+            and isinstance(row.get("config"), dict)
+            and collection_id in connection_collection_ids(row["config"])
+        )
+    unique = {}
+    for connection in owners:
+        unique.setdefault(connection.get("id") or id(connection), connection)
+    return list(unique.values())
 
 
 # ---------------------------------------------------------------------------
@@ -303,7 +333,11 @@ def _hidden_scope_ids(
         return hidden_scope_ids(reader, collection_id, members)
     except Exception:
         logger.warning("source scopes of %s hidden, the reader check failed", collection_id, exc_info=True)
-        return frozenset(str(scope.get("source_scope_id") or "") for _connection, scope in members)
+        return frozenset(
+            str(scope.get("source_scope_id") or "")
+            for connection, scope in members
+            if (connection.get("source_type") or "").strip() == "sharepoint"
+        )
 
 
 def collection_sources(reader: ReadScope | None) -> dict[str, dict[str, Any]]:

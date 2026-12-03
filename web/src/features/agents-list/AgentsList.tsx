@@ -12,13 +12,12 @@ import {
 } from '../../patterns'
 import { ListPaneHeader } from '../../patterns/ListPaneHeader'
 import { StatusMark } from '../../patterns/StatusMark'
-import { appliedCount, type Facet } from '../../patterns/facets'
+import { appliedCount } from '../../patterns/facets'
 import { PHONE_QUERY, useNarrow } from '../../patterns/useNarrow'
-import { useMotionEnv } from '../../patterns/motion/motionEnv'
 import { AgentRow, onListKeys } from './AgentRow'
 import {
   AGENT_FACETS,
-  agentTabs,
+  AGENT_VIEWS,
   GROUPINGS,
   ORDERINGS,
   isRecipient,
@@ -34,15 +33,6 @@ import {
 import { nextRunSlot, type ScheduledAgent } from './nextRun'
 import { EmptyView, NoAgentsYet } from './NoAgentsYet'
 import { NoMatches } from './NoMatches'
-import type { AgentTemplateItem } from './templateModel'
-
-export interface TemplateFilter {
-  facets: Facet<AgentTemplateItem>[]
-  rows: AgentTemplateItem[]
-  selection: FacetSelection
-  onChange: (next: FacetSelection) => void
-}
-
 function GroupTitle({ label }: { label: string }) {
   return <h2 className="agents-split__group-title">{label}</h2>
 }
@@ -97,8 +87,6 @@ export function AgentsList({
   onOpen,
   onClearSearch,
   emptyMine,
-  templatesBody,
-  templateFilter,
   mainOpen = true,
   under,
   canChat = false,
@@ -133,24 +121,19 @@ export function AgentsList({
   onOpen: (agent: AgentIndexRow) => void
   onClearSearch: () => void
   emptyMine?: ReactNode
-  templatesBody?: ReactNode
-  templateFilter?: TemplateFilter
   mainOpen?: boolean
   under?: (agent: AgentIndexRow) => ReactNode
   canChat?: boolean
 }) {
   const phone = useNarrow(PHONE_QUERY)
-  const nextLook = useMotionEnv().look
   const menu = useFacetMenu()
-  const templateMenu = useFacetMenu()
   const scheduledView = view === 'scheduled'
-  const templatesView = view === 'templates'
   const all = view === 'all'
   const shown = scheduledView
     ? [...scheduledAgents.active.map((i) => i.agent), ...scheduledAgents.paused]
     : arranged
   const focusId = shown.some((a) => a.id === openId) ? openId : shown[0]?.id
-  const pills = agentTabs(!nextLook).map((v) => ({
+  const pills = AGENT_VIEWS.map((v) => ({
     value: v.value,
     label: v.label,
     count: v.value === 'needs_you' && needsYou > 0 ? needsYou : undefined,
@@ -172,7 +155,6 @@ export function AgentsList({
   const agentRow = (agent: AgentIndexRow) => row(agent, statusEnd(agent), listsAsDraft(agent))
 
   const body = () => {
-    if (view === 'templates') return templatesBody ?? null
     if (state === 'loading') return <StateView state="loading" message="Loading your agents…" />
     if (state === 'failed')
       return (
@@ -264,19 +246,7 @@ export function AgentsList({
         phone={phone}
         actions={
           <>
-            {templatesView && templateFilter ? (
-              <FacetFilter
-                label="Filter templates"
-                facets={templateFilter.facets}
-                rows={templateFilter.rows}
-                selection={templateFilter.selection}
-                onChange={templateFilter.onChange}
-                menu={templateMenu}
-                counts
-                trigger="icon"
-              />
-            ) : null}
-            {scheduledView || templatesView ? null : (
+            {scheduledView ? null : (
               <FacetFilter
                 label="Filter agents"
                 facets={AGENT_FACETS}
@@ -288,7 +258,7 @@ export function AgentsList({
                 trigger="icon"
               />
             )}
-            {scheduledView || templatesView ? null : (
+            {scheduledView ? null : (
               <DisplayMenu
                 compact
                 ordering={{
@@ -340,23 +310,13 @@ export function AgentsList({
         }}
         fillViews
         search={{
-          label: templatesView ? 'Search templates' : 'Search agents',
-          placeholder: templatesView ? 'Search templates…' : 'Search agents…',
+          label: 'Search agents',
+          placeholder: 'Search agents…',
           value: term,
           onChange: onTerm,
         }}
       />
-      {templatesView && templateFilter && appliedCount(templateFilter.selection) > 0 ? (
-        <div className="agents-split__chips">
-          <FacetChips
-            facets={templateFilter.facets}
-            selection={templateFilter.selection}
-            onChange={templateFilter.onChange}
-            onEdit={(key) => templateMenu.openAt(key)}
-          />
-        </div>
-      ) : null}
-      {!scheduledView && !templatesView && appliedCount(selection) > 0 ? (
+      {!scheduledView && appliedCount(selection) > 0 ? (
         <div className="agents-split__chips">
           <FacetChips
             facets={AGENT_FACETS}

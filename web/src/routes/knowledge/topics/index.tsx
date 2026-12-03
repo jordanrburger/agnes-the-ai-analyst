@@ -22,6 +22,7 @@ import { NO_AREA } from '../../../features/knowledge/TopicPage'
 import { familyLine, topicFlags, topicHref, type Topic } from '../../../features/knowledge/topics'
 import { useTopics } from '../../../features/knowledge/useTopics'
 import { pluralize } from '../../../patterns/pluralize'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 interface TopicsSearch {
   q?: string
@@ -97,7 +98,7 @@ const FACETS: Facet<Topic>[] = [
 
 function TopicsRoute() {
   const { api, bootstrap } = Route.useRouteContext()
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const [selection, setSelection] = useState<FacetSelection>(() => ({
     ...(search.status ? { status: [search.status] } : {}),
     ...(search.flag ? { flag: [search.flag] } : {}),

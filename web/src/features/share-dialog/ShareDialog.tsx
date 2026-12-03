@@ -1,4 +1,5 @@
 import { Alert, AlertModal, Badge, Button, Combobox, Modal, Select } from '@keboola/design'
+import { settingsHref } from '../agents-list/model'
 import { Calendar, Link as LinkIcon, Lock, Search, User, Users, XIcon } from '@keboola/design/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -521,7 +522,9 @@ export function ShareDialog({
       setSavedAll(true)
       if (hadExtras && state.data) onSaved({ state: state.data, queued: false })
       toast(
-        cleared ? pluralWord(cleared, 'Decline cleared.', 'Declines cleared.') : 'Changes saved.',
+        cleared
+          ? pluralWord(cleared, 'Decline cleared.', 'Declines cleared.')
+          : 'Sharing settings saved.',
         'success',
       )
       if (!extra) onClose()
@@ -637,7 +640,7 @@ export function ShareDialog({
               : endChange && !hadExtras
                 ? endSavedText(endChange.name, endChange.endsAt)
                 : hadExtras
-                  ? 'Changes saved.'
+                  ? 'Sharing settings saved.'
                   : 'Access saved.'
             : savedToast(request, res.status === 202, data, added, removed, withdrawn, nameOf),
           'success',
@@ -1074,18 +1077,15 @@ export function ShareDialog({
                 <Alert variant="warning">
                   <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-x-3 tw:gap-y-2">
                     <span>
-                      Give “{request.title || 'this agent'}” a role in the builder before you share
-                      it.
+                      {`Say what “${request.title || 'this agent'}” is for in its panel before you share it.`}
                     </span>
                     <Button
                       type="button"
                       variant="secondary"
                       size="small"
-                      onClick={() =>
-                        window.location.assign(`/agents/build?open=${encodeURIComponent(id)}`)
-                      }
+                      onClick={() => window.location.assign(settingsHref({ id }))}
                     >
-                      Open builder
+                      Open the agent
                     </Button>
                   </span>
                 </Alert>

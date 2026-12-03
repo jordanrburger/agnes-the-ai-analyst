@@ -12,7 +12,11 @@ const SIGN_IN_VERB = /^(Reconnect|Connect)\s+/
 export function cardFix(item: RunCardItem, oauthSources: ReadonlySet<string>): AgentFix | null {
   const fix = item.error?.fix
   if (!fix?.href) return null
-  const base = { scheduleId: item.schedule_id ?? undefined, href: fix.href, title: fix.label }
+  const base = {
+    scheduleId: item.schedule_id ?? undefined,
+    href: fix.href,
+    title: fix.reason ?? fix.label,
+  }
   const approval = approvalTarget(fix.href)
   if (approval) return { ...base, kind: 'allow_tool', label: FIX_LABELS.allow_tool, ...approval }
   const sourceId = connectionSource(fix.href)

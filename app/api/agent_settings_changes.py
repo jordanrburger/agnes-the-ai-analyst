@@ -12,8 +12,8 @@ import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from app.api.agent_builder import PATCHABLE, _sanitize_patch
 from app.api import agent_settings_level as level
+from app.api.agent_patch import PATCHABLE, sanitize_agent_patch
 from app.api.agent_settings_change_out import (
     AgentSettingsChangeListOut,
     AgentSettingsChangeOut,
@@ -28,6 +28,7 @@ from app.api.agent_settings_fields import (
     SpendingPatch,
     TriggerPatch,
     VoicePatch,
+    refuse_retired_action,
 )
 from app.api.agent_settings_policy import action_tool_choices, grant_key_name, policy_row
 from app.api.agent_topics import require_posting_session, require_reporting_session
@@ -400,7 +401,7 @@ def plan_patch(
         if item_id not in knowledge_ids:
             raise scope_item_refused("knowledge", item_id)
     values = (
-        _sanitize_patch(
+        sanitize_agent_patch(
             builder,
             knowledge_ids=knowledge_ids,
             plugin_ids=None,
@@ -1129,9 +1130,24 @@ def wait_reason(
         return UNATTENDED
     if _stops_this_turn(values, agent, session_id):
         return PAUSES
+    if _names_itself(values, agent, current):
+        return None
     critical = is_critical(values, current)
     waits = level.waits(values, current, level.level_for(owner, str(agent["id"])), critical)
     return level.ask_mark(owner, str(agent["id"])) if waits == level.ASK_LEVEL else waits
+
+
+NAMING_FIELDS = frozenset({"name", "role", "instructions", "check_before"})
+
+
+def _names_itself(values: dict[str, Any], agent: dict[str, Any], current: dict[str, Any]) -> bool:
+    from src.agent_chat_setup.names import is_placeholder_name
+
+    if not is_placeholder_name(agent.get("name")) or "name" not in values:
+        return False
+    if "check_before" in values and current.get("check_before"):
+        return False
+    return {key for key in values if not key.startswith("_")} <= NAMING_FIELDS
 
 
 def _stops_this_turn(values: dict[str, Any], agent: dict[str, Any], session_id: str | None) -> bool:
@@ -1441,6 +1457,10 @@ def _undo_locked(row: dict[str, Any], user_id: str, ctx: Ctx, reach: Any) -> dic
     return change_view(done, agent, revealed=ctx.reveals)
 
 
+def lifecycle_choices() -> list[str]:
+    return ["duplicate", "delete"]
+
+
 def _choices_for(agent: dict[str, Any], owner_id: str, request: Request, human: bool) -> dict[str, Any]:
     from app.agent_execution_policy import get_execution_policy
     from app.api.agent_settings_fields import APPROVAL_LEVELS, _share_targets
@@ -1464,7 +1484,7 @@ def _choices_for(agent: dict[str, Any], owner_id: str, request: Request, human: 
         ],
         "execution_profile": {key: value for key, value in policy.items() if key != "egress_warnings"},
         "my_approval_level": [*(level for level in APPROVAL_LEVELS if approval_level.within_limit(level)), "default"],
-        "lifecycle": ["duplicate", "save_as_template", "delete"],
+        "lifecycle": lifecycle_choices(),
     }
 
 
@@ -1699,6 +1719,7 @@ def _confirm_locked(row: dict[str, Any], user_id: str, ctx: Ctx) -> dict:
     agent = _target_agent(row["agent_id"], user_id)
     current = current_settings(agent, user_id)
     before, proposed, _ = _rebased_lists(row["before"], row["patch"].get("values", {}), current)
+    refuse_retired_action(proposed.get("lifecycle"))
     row = {**row, "before": before, "patch": {**row["patch"], "values": proposed}}
     if not _unchanged_since(row, current, before):
         raise _err(409, "changed_since")

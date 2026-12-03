@@ -545,6 +545,18 @@ shown as locked blocks and kept exactly as written. Where focused artifact
 settings are enabled, a **Final** artifact remains editable and updates retain
 its Final status. Otherwise, reopen it as Draft before editing.
 
+## Publishing from a scheduled agent
+
+An agent whose run nobody watches, such as a schedule, cannot publish with `agnes artifact
+create` or `agnes artifact update` in a shell command: a shell command always waits for an
+approval card nobody answers. It publishes with the `artifact_create_from_file` and
+`artifact_update_from_file` tools instead. The agent writes the page to a file in its
+sandbox and passes the path, so a large report never has to fit in a tool argument; the file is
+read inside the sandbox. The tools call the same routes as the command line, so the same rules hold: an
+agent can only add versions to artifacts it can edit, an artifact starts private unless the agent
+asks for wider reach, and making it visible to everyone still waits for a person. List the tools
+when you ask for the schedule and they are approved for its unattended runs when it is saved.
+
 ## Let an agent edit content
 
 As an artifact's owner, you can explicitly let an agent edit its content.
@@ -1191,7 +1203,7 @@ all. Ask your assistant to build the form and to summarise the answers.
 
 Type `@` in a comment or reply on the review page and pick a name to
 **mention** that person. They get an email and a notice in {{ brand }} with a
-link to your comment; if they have a personal artifact agent, that notice can
+link to your comment; if they have Artifact updates, that notice can
 come from their agent instead (see [Agents](/documentation/agents)). You can only mention people who can read that comment:
 if comments are visible to everyone who can open the artifact, that is
 everyone with access; otherwise only Editors and the person who started the
@@ -1279,6 +1291,31 @@ becomes Final. The notification names the version at that moment. Saving the
 same status again does not repeat it; choose **New version** too if the receiver
 should react to later updates. This is an integration hook, not automatic
 publication to the Library or an external catalog.
+
+### When your instance does not use Draft/Final
+
+An administrator can turn off **Draft/Final status and valid-until dates**
+for the whole instance (Instance settings, Integrations, Artifacts). While it is off:
+
+- Readers see no Draft badge or bar, no expiry notice and no status or
+  **Valid until** line in the reader menu or on guest pages.
+- Authors see no status, **Valid until** or reminder settings, no **Mark as
+  final** or **Reopen** actions and no status filter in the artifacts list.
+  A Final artifact can be edited like any other.
+- Setting a status, a valid-until date or a reminder from the API, the CLI,
+  an agent or an older page is refused with `409 artifact_status_disabled`
+  and nothing is saved. The same answer comes back for a list filter on
+  Draft or Final and for a webhook or watch on **Final** or **Expiry**.
+- No expiry reminders are sent, existing expiry items in your Inbox are
+  hidden and webhooks or watches already set to **Final** or **Expiry** stay
+  silent. Reminders and messages sent before the change are not recalled.
+
+Nothing stored is deleted. When an administrator turns it back on, every
+artifact shows its saved status, date and reminders again, and an artifact
+whose date passed in the meantime gets one "expired" reminder. Moving an
+artifact to the bin and restoring it still works and, as before, brings it
+back as Draft without a date. Access end dates for people, groups or a
+public link are a separate setting and keep working.
 
 ## Changing an HTML artifact from the command line
 
@@ -1376,6 +1413,16 @@ Markdown companion exactly.
 - If the answer was lost, repeat the command with the same idempotency key. You get the first receipt
   instead of a second version.
 
+The same edit can also change the title, summary or keywords, in the same new version, with or without a text
+change. What you leave out keeps the newest version's value, also when `--from-version` names an older page.
+An empty summary or keyword list clears it; a title cannot be empty. Where automatic summaries are on, {{ brand }} may write a new summary for a version whose summary you cleared, and keywords with it if the version has none; keywords you clear while the version keeps its summary stay cleared. Changing the title needs Editor access.
+The receipt names what changed, for example `v14 from v13: 0 text changes, markup unchanged, metadata changed:
+title, keywords; the look was not checked.` Access, data, mode and design are never changed this way.
+
+```bash
+agnes artifact edit <id> --base-version 13 --title "Q4 revenue review" --keywords "revenue, emea"
+```
+
 ### Editing into a working copy
 
 When your administrator has turned on the Agnes panel, `agnes artifact edit <id> --base-version 12 --old "Q3"
@@ -1440,7 +1487,12 @@ browser on the Agnes server and gives back:
 - the errors the page logged to its console and the scripts that failed;
 - requests that failed or answered with an error;
 - whether the page finished loading or ran out of time, the address it ended
-  on, and whether it is wider than the screen.
+  on, and whether it is wider than the screen;
+- for an artifact with live data, whether its numbers loaded. The render waits
+  for the data the page shows, within its time limit, and lists each query as
+  loaded, refused, failed, still running or not asked for by the page. A render
+  whose data did not load counts as having errors, so "no errors" never hides a
+  card that says Unavailable.
 
 An artifact render is tied to the exact version and its content hash, so you
 know which version the screenshots show.
@@ -1462,6 +1514,12 @@ browser at a few sizes can miss layouts, interactions and slow content.
 - An artifact version opens with **your own** read access. When an agent
   asks, it opens with the agent's access, never more than the person it works
   for. If you lose access while a render runs, the page does not open.
+- Live data in a render reads with the same access: your own rows when the
+  artifact shows each reader their own data, and never more. An agent's render
+  shows shared data the agent may read; data that belongs to each reader is
+  reported as refused for an agent. If you sign out or revoke the token you
+  asked with while a render runs, its data stops. A render of an older version
+  whose queries differ from the current ones reports its data as refused.
 - A web address opens with **no Agnes sign-in at all**, and only where your
   instance lets agent sandboxes reach: addresses inside your network and
   cloud metadata services are always refused. When sandbox internet access is
@@ -1634,6 +1692,14 @@ When a password is set or changed on the link, pages that are already open
 stop getting live data at once, except for the owner and Editors; readers
 reload the page and enter the password to continue.
 
+To see whether each query of a report loaded and how long it took, run
+`agnes artifact data-status ARTIFACT` or ask an assistant. It lists every
+query with its state, its row count, when it last ran, how long the run
+behind the numbers shown took and how the latest attempt went, a failed one
+included. It never runs a query. Numbers each reader computes for
+themselves appear only in that person's own browser, so a personal access
+token or an assistant sees that they cannot be observed, not that nothing ran.
+
 Live data is easiest to set up with an assistant: ask it to add live
 queries to your artifact, or use the `agnes artifact data-settings` command.
 A query over a warehouse table that is queried live can be published in one
@@ -1666,6 +1732,11 @@ published anyway and the publish answer warns that the query was not checked
 data nothing is checked at publish, because every reader's rows differ. When
 a later refresh of shared data turns a query into this error, the report's
 owner gets one notification in the inbox.
+
+A report with shared data can only use tables that are in the catalog.
+Publishing one whose query reads a table that is not, such as a local copy
+nobody registered, is refused with the table named and marked "not in the
+table catalog". Ask an admin to register the table, then publish again.
 
 Per-reader data is the recommended mode, and a new report uses it unless you
 name an account for shared data that covers everyone the report is shared
@@ -1741,7 +1812,10 @@ reader's filter narrows what the entry already shows and can never widen it;
 a filter that matches nothing returns no rows. A filtered number is verified
 like any other and can be inspected in *Check numbers* while it is kept; the
 filter a reader chose is shown separately from any limit their access puts on
-the data. From the command line use `agnes artifact query <id> <name>
+the data. On a report where each reader sees their own data and that opens
+all its numbers in one request (your admin's faster live-data opening), a
+filtered number or a number for a period you picked shows no verification chip:
+it is computed for you at once and not kept, so it was not checked. From the command line use `agnes artifact query <id> <name>
 --filter region=EMEA --from 2026-01-01 --to 2026-04-01`.
 
 **A date range readers pick.** When your admin has turned on reader
@@ -1767,9 +1841,13 @@ filter: `<agnes-filter param="region">` drives the parameter of that name on
 the components listed in `for`, or with `scope="report"` on every component
 whose query declares it. Without `multiple` the reader picks one value from a
 list; with `multiple` (list parameters only) they tick several and choose
-*Apply*. The choices come from `options="EMEA,US"` or from another query of
-the report with `options-query` and `options-column`, and a search box
-appears when there are more than six. A list parameter is declared as
+*Apply*. A text parameter that holds a month can add `"format": "year_month"`,
+so only a month written `2026-01` (month 01 to 12) is accepted: a default,
+an option or a reader's choice such as `2026-13` or `2026-1` is refused with
+"must be a year and month YYYY-MM". The choices come from
+`options="EMEA,US"` or from another query of the report with
+`options-query` and `options-column`, and a search box appears when there
+are more than six. A list parameter is declared as
 `string[]` or `int[]` and goes in the SQL as `account IN ($accounts)`; order
 and repeats do not matter, and a reader can pick up to 100 values. An empty
 choice matches nothing unless the query guards for it with
@@ -1778,6 +1856,24 @@ offer *All*. The report opens on the published default, and each choice runs
 the query again with the same access, cache and hourly limit as a period.
 From the command line repeat the name for a list, `--param accounts=A
 --param accounts=B`, or send an empty list with `--param accounts=list:`.
+
+**Click a bar or a row to filter.** A bar chart or a table can set a
+parameter itself: `<agnes-chart type="bar" drill="accounts">` or
+`<agnes-table drill="accounts">` filters every other number whose query
+declares `accounts` when a reader clicks a bar or a row (`drill-for="id,id"`
+limits it to those components, `drill-column` names the column the value
+comes from). The chart or table itself keeps all its bars and rows and
+marks the picked ones; a line above it says what is selected and offers
+*Reset*, which returns to the published default. A second click on the
+picked value also clears it, and Ctrl or Cmd-click adds or removes one
+value of a list. On a chart, *Choose values* lists every bar as a button
+for keyboard and phone readers (200 at a time, then *Show more*). For a path such as account, campaign, ad
+group, add `drill-clears="campaigns"` to the account chart so picking
+another account also clears the campaign choice. Each click runs the
+affected queries again with the same access, cache and hourly limit as any
+other filter. A signed-out reader of a public snapshot sees the published
+numbers with every filter, period picker and clickable chart or table
+turned off and a note to sign in to filter them.
 
 A query can also name a certified query by its slug, with fixed parameters.
 It needs a current certification to publish. After that the report follows the
@@ -1899,6 +1995,16 @@ that shows one row — or call `Agnes.bind(element, name, key)` from the
 document's script. A Chart.js or ECharts chart names the clicked bar by
 itself; a hand-drawn SVG needs the key on each bar's group.
 
+**Checking a number on screen.** KPI cards and tables built from the
+report components also say which result, row and column each number comes
+from. When you **Pick** such a number, {{ brand }} reads that cell again
+itself, as you, and says whether the number on screen matches it
+(*verified*) or not (*mismatch*); a number whose source it cannot read for
+you stays unverified. In your own markup, add the column with
+`Agnes.bind(element, name, key, {field: "revenue", key_field: "region"})`.
+An agent checking a report can do the same for every number on the page with
+a render that asks for a trace.
+
 ### Numbers from your connected tools
 
 When your admin has turned this on, a report can also take its numbers from
@@ -1959,6 +2065,37 @@ Asking a tool page by page is not an exact snapshot: an item that changes
 while the report reads can be repeated or missed. Use these reports
 for an up-to-date view, not as a record you need to reconcile to the last
 item.
+
+### Keep my numbers ready
+
+A report where everyone sees their own numbers computes them for you when you
+open it, which can take half a minute when {{ brand }} has nothing kept for
+you, for example after it restarted. Where your administrator turned this on,
+the report's data menu offers **Keep my numbers ready**, and after a slow open
+it asks *These numbers took 34 s. Keep them ready?*
+
+When you switch it on, {{ brand }} keeps your numbers for this report encrypted
+and computes them again each working-day morning with your own sign-in, also
+while you are away. It hands them only to you, in your own browser: no
+colleague, author, admin or agent can read them. When you open the report you
+see them at once, labelled *Prepared for you today 6:12 · only you can see
+this*, and the usual refresh then replaces them with fresh numbers.
+
+- Kept numbers are valid for at most 72 hours after they were computed.
+- Morning preparation pauses when you have not opened the report for three
+  working days (weekends do not count), after three failures in a row, or when
+  the report's daily limit is used up; your next open resumes it.
+- When the author changes the report's queries, its data mode, or you sign in
+  to the tool again, nothing is prepared until you confirm: the report says
+  *This report changed. Keep your numbers ready?*
+- When your sign-in to the tool expires, the report asks you to reconnect.
+- **Stop keeping my numbers ready** deletes your kept numbers at once.
+  Disconnecting the tool on the connections page does the same for every
+  report.
+
+**Reports kept ready with this sign-in** (`/me/prepared-numbers`) lists the
+reports {{ brand }} keeps ready for you, with **Stop keeping ready** for one and **Stop for all
+reports**.
 
 ### Actions in a report
 
@@ -2238,12 +2375,15 @@ channel that has one, enter the header again or remove it. After a URL change,
 
 When a watch hands a change to your agent, the run works from titles and text other people wrote. It can read with your access and tell you about the change, but it cannot use your approvals in advance, change settings, write memory, use web access or tools of outside servers, or hand work to another agent.
 
-On your own artifact's page, the **Webhooks** section sends a signed notice to a
+On your own artifact's page, the **Webhooks** section says while closed how
+many webhooks and watches it holds ("2 webhooks", "0 webhooks"); on an
+artifact someone shared with you, **Watch this artifact** says "Watching" or
+"Not watching". The **Webhooks** section sends a signed notice to a
 URL of yours when a version is published, someone comments or reads, the
 artifact is about to expire, a measured visit ends, or a certified query it uses
 is certified again (off unless you pick **Certified query certified again**). Enter the receiver URL, pick the events and select
-**Add webhook**; **Send test** tries the URL first. When the personal artifact
-agent is on, the form is for URLs only, because that agent already follows your
+**Add webhook**; **Send test** tries the URL first. When Artifact updates
+are on, the form is for URLs only, because that agent already follows your
 own artifacts; webhooks that point to your agent from before stay listed and can
 be removed. A receiver that needs its own key takes the same optional **Auth
 header** (name and value) as a channel: it is stored encrypted and never shown
@@ -2501,7 +2641,11 @@ other words still comes up, and the part of it that matched best is named under
 the result (in `agnes artifact list`, as `section:`). The artifact's Pages are
 searched too: when the best match is on a Page, the result names that Page (in
 `agnes artifact list`, as `page:`). A search ranked this way
-shows at most 200 results. If the search model is not reachable, the search
+shows at most 200 results. By meaning it considers the passages closest to your
+question across the instance, so in a narrow view, such as your own artifacts,
+an artifact with no passage among them and none of your words may not be
+listed. An artifact edited or added moments ago can for a while be found by its
+words only. If the search model is not reachable, the search
 falls back to matching words and still answers. `agnes artifact list` says which
 way the search ran in a `search:` line above `source: server`, and `--json --envelope`
 carries it as `search_mode`, `reranked` and `partial`.
@@ -2577,7 +2721,7 @@ copies any of the four. In the command line the Knowledge map is
 ## Following and presenting
 
 - {{ brand }} can **follow** artifacts for you, once your administrator has
-  switched the personal artifact agent on for you (it can be limited to some
+  switched Artifact updates on for you (it can be limited to some
   groups). You follow an artifact by creating
   or publishing it, commenting or replying on it, being mentioned in it or
   having it shared with you; just opening one follows it for 14 days. In your
@@ -2588,8 +2732,8 @@ copies any of the four. In the command line the Knowledge map is
   follow it by hand. Turn automatic following off for yourself with
   `agnes artifact follow settings --auto-follow off`; read what you follow with
   `agnes artifact follow list` and the changes with `agnes artifact events`.
-- Once you follow something, {{ brand }} gives you a **personal agent** (see
-  [Agents](/documentation/agents)). It reads the changes on what you follow and
+- Once you follow something, {{ brand }} turns on **Artifact updates** for you (see
+  [Agents](/documentation/agents#artifact-updates)). It reads the changes on what you follow and
   sends you a message in {{ brand }} only when one matters to you; an
   important one also reaches Slack or Telegram if you have linked them, and
   Google Chat where your instance has set it up. A
@@ -2599,10 +2743,10 @@ copies any of the four. In the command line the Knowledge map is
   read only what you can read and can never change an artifact. Pause it with
   `agnes artifact follow settings --pause` and resume with `--resume`; its
   settings also show when it paused itself because this month's allowance for
-  it was used up. See what it did with `agnes personal-agent runs`.
+  it was used up. See what it did with `agnes artifact updates runs`.
   Once a day it also sends a digest of what it parked and how many changes it
   left alone; read it in your conversation with the agent or at
-  [Your artifact agent](/me/personal-agent), where you can also report a
+  [Artifact updates](/me/artifact-updates), where you can also report a
   change it should have told you about. A digest posted in the conversation is
   checked for access when it is posted and stays there afterwards.
 - **Watch** an artifact someone shared with you — the *Watch* toggle on its

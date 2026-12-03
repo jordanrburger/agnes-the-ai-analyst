@@ -6,6 +6,7 @@ import {
 } from '../../features/wallet/reconciliation/period'
 import { useWalletShell } from '../../features/wallet/shell/useWalletShell'
 import { IndexPage } from '../../patterns'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 export const Route = createFileRoute('/wallet/reconciliation')({
   validateSearch: validateReconciliationSearch,
@@ -14,7 +15,7 @@ export const Route = createFileRoute('/wallet/reconciliation')({
 
 function WalletReconciliationRoute() {
   const shell = useWalletShell('reconciliation')
-  const search = Route.useSearch({ select: validateReconciliationSearch })
+  const search = useValidatedSearch(Route)
   const navigate = useNavigate({ from: Route.fullPath })
   const period = effectivePeriod(search)
 

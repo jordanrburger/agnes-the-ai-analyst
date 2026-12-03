@@ -98,11 +98,12 @@ import { isQuickPrompt, QUICK_PROMPTS } from '../agnes-panel/quick'
 import { useTypedEdits } from './typedEdits'
 import { changedPages, draftKey } from '../artifact-editor/pages'
 import { artifactDetailApi, KEYS as DETAIL_KEYS } from '../artifact-detail/api'
-import { validUntilDate } from '../artifact-detail/settings'
+import { artifactStatusOn, validUntilDate } from '../artifact-detail/settings'
 import { Contents, pagesQuery, useSpaceTrail, type SpaceSearch } from './contents'
 import { SpaceHome, useSpaceHome } from './spaceHome'
 import { clearLocal, recordKey } from '../artifact-editor/localStore'
 import { humanError } from '../../api/errorMessages'
+import { reportContentScroll } from '../../chrome/hideOnScroll'
 import {
   holdRestore,
   keepsRestore,
@@ -149,6 +150,7 @@ import {
 } from './bridge'
 import type { DataProgress, DataStatus } from './liveData'
 import { DataMark, heldItems, liveItems, useLiveData } from './liveDataView'
+import { usePreparedNumbers } from '../prepared-numbers/viewer'
 import { useOfferDecision } from '../ownership-transfer/useOfferDecision'
 import { useRailHold } from '../agents-list/useRailHold'
 import { offerItems } from './offer'
@@ -196,6 +198,7 @@ import {
   type Publisher,
 } from '../agnes-panel/workingCopy'
 import { backTarget, stepBackOut, visitAt } from './backTarget'
+import { brandNames } from '../../brand'
 
 const EmbeddedEditor = lazy(() =>
   import('../artifact-editor/EmbeddedEditor').then((m) => ({ default: m.EmbeddedEditor })),
@@ -317,7 +320,7 @@ export function useArtifactViewer(
   bootstrap: Bootstrap,
   id: string,
   enabled = true,
-  search: SpaceSearch = {},
+  search: SpaceSearch & { q?: string } = {},
 ): ArtifactViewerState {
   const client = useMemo(() => viewerApi(api, id), [api, id])
   const narrow = useNarrow('(max-width: 767px)')
@@ -631,6 +634,7 @@ export function useArtifactViewer(
     if (at(viewer.level, 'owner') && !trashed) setSharing(true)
   }, [viewer, shareAsked, trashed])
   const recentOn = bootstrap.switches?.artifact_recently_opened === true
+  const statusOn = artifactStatusOn(bootstrap.artifacts)
   const recentlyOpenedOn = useCallback(() => recentOn, [recentOn])
   useRecordOpen(id, id, artifact.isSuccess && !trashed, detailClient.opened, recentlyOpenedOn)
 
@@ -691,7 +695,7 @@ export function useArtifactViewer(
       queryClient.invalidateQueries({ queryKey: DETAIL_KEYS.contentsPages(id) }),
     ])
 
-  const brand = bootstrap.instance.brand_short || 'Agnes'
+  const brand = brandNames(bootstrap.instance).short
   const router = useRouter()
   const historyIndex = router.history.location.state.__TSR_index
   const [entry, setEntry] = useState({ id, index: historyIndex })
@@ -753,7 +757,7 @@ export function useArtifactViewer(
     if (!openEditor.isPending) mutateEditor({ inPlace: true, caret })
   }
   const reopenToEdit = () => setSettings('lifecycle')
-  const saveStatus = useArtifactSave(api, id)
+  const saveStatus = useArtifactSave(api, id, 'Status saved.')
   const [editAsked] = useState(editParam)
   const editHandled = useRef(false)
   useEffect(() => {
@@ -1596,6 +1600,7 @@ export function useArtifactViewer(
         const y = Number(msg.y)
         scrolled.current = Number.isFinite(y) && y > 0 ? y : 0
         scrollFeed.set(scrolled.current)
+        reportContentScroll(scrolled.current)
         const reported = typeof msg.page === 'string' ? msg.page : 'home'
         if (reported !== scrollPlaceRef.current.page) return
         if (msg.settled !== true && keepsRestore(restoring.current, scrolled.current, Date.now()))
@@ -1653,6 +1658,13 @@ export function useArtifactViewer(
       postToFrame(message)
     },
   })
+  const preparedNumbers = usePreparedNumbers(
+    api,
+    id,
+    live.state,
+    bootstrap.switches?.artifact_prepared_numbers === true,
+    bootstrap.instance.brand || bootstrap.instance.name,
+  )
   const liveRef = useRef(live.controller)
   liveRef.current = live.controller
   const presenceVersion = onPage ? pageVersion : showing
@@ -2384,12 +2396,13 @@ export function useArtifactViewer(
             data={
               <DataMark
                 state={live.state}
+                prepared={preparedNumbers.mark}
                 onRefresh={() => void live.controller?.refresh()}
                 onRetry={() => void live.controller?.read()}
               />
             }
             status={
-              at(a.viewer?.level, 'manage') && !trashed
+              statusOn && at(a.viewer?.level, 'manage') && !trashed
                 ? {
                     setStatus: (next) =>
                       void saveStatus({ status: next }).catch((e: unknown) =>
@@ -2501,6 +2514,8 @@ export function useArtifactViewer(
           : []),
         ...viewerMenu(a, a.viewer, {
           brand,
+          learnedHref:
+            brain && bootstrap.flags?.guards.brain_learned === true ? '/brain/learned' : undefined,
           narrow,
           xlsxVersion: showing,
           present:
@@ -2560,7 +2575,10 @@ export function useArtifactViewer(
           rename: () => setDialog({ kind: 'rename' }),
           versions: () => setSettings('pd-versions'),
           status:
-            narrow && !pageFlags?.is_space && (a.status === 'draft' || a.status === 'final')
+            statusOn &&
+            narrow &&
+            !pageFlags?.is_space &&
+            (a.status === 'draft' || a.status === 'final')
               ? at(a.viewer?.level, 'manage')
                 ? {
                     label: a.status === 'final' ? 'Status: Final' : 'Status: Draft',
@@ -2609,6 +2627,7 @@ export function useArtifactViewer(
                 : suggestionsNotice(suggestionCount, () => setPanel(BRAIN_SUGGESTIONS_PANEL))),
               ...bannerItems({
                 draftBar:
+                  statusOn &&
                   !at(a.viewer?.level, 'manage') &&
                   a.status === 'draft' &&
                   a.viewer?.status_bars?.draft_mode === 'full'
@@ -2653,9 +2672,10 @@ export function useArtifactViewer(
                     : null,
                 onDiscardDraft: () => setDialog({ kind: 'confirm', action: 'discard' }),
                 checks: redesigned ? (spaceContext.data?.reach?.checks ?? []) : [],
-                validUntil: spaceContext.isPending
-                  ? null
-                  : validityNote(a, redesigned, a.viewer?.status_bars?.expiry_warning_days),
+                validUntil:
+                  !statusOn || spaceContext.isPending
+                    ? null
+                    : validityNote(a, redesigned, a.viewer?.status_bars?.expiry_warning_days),
                 onReviewData: at(a.viewer?.level, 'manage')
                   ? () => setSettings('pd-data')
                   : undefined,
@@ -2791,6 +2811,7 @@ export function useArtifactViewer(
             shareId={a.share_id}
             trail={trail.pending ? null : trail.steps.map((s) => s.shareId)}
             first={spaceHome.data}
+            q={search.q}
             summary={a.head_summary}
             onSettings={at(a.viewer?.level, 'manage') ? () => setSettings('pd-space') : undefined}
             staticPreviews={bootstrap.artifacts?.static_previews === true}
@@ -2861,6 +2882,7 @@ export function useArtifactViewer(
   const overlays = data ? (
     <>
       {wcTools.dialogs}
+      {preparedNumbers.dialog}
       <EmbedPlayerDialog player={player} />
       {navConfirm && (
         <ConfirmAction
@@ -3048,6 +3070,7 @@ export function useArtifactViewer(
                   viewer,
                   manage,
                   head,
+                  statusOn,
                   onShowDecisions: () => {
                     closeSheet()
                     setPanel('decisions')
@@ -3091,6 +3114,7 @@ export function useArtifactViewer(
         client={api}
         agentProfiles={bootstrap.flags?.guards.agent_profiles !== false}
         canManage={manage}
+        statusEvents={statusOn}
         artifact={{ id, title: data.title || 'Untitled artifact' }}
         onWatched={() => toast.success('Watching')}
       />

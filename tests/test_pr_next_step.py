@@ -10,6 +10,7 @@ import pytest
 import yaml
 
 from scripts.dev.pr_next_step import (
+    CI_WORKFLOW,
     DEVIN_SETTLE,
     DEVIN_STATUS_CONTEXT,
     REQUIRED_CHECKS,
@@ -178,6 +179,18 @@ STATE_CASES = [
     ({"base_ref": "integration"}, 30, State.BASE_WITHOUT_PARENT, Verdict.ESCALATE),
     ({"base_ref": "feature-parent", "parent_pr": 7, "checks": ()}, 90, State.STACKED, Verdict.WAIT),
     (
+        {"base_changed_at": _at(10), "ci_run_at": _at(2), "checks": (Check("test", "FAILURE", _at(2), _at(8)),)},
+        30,
+        State.RETARGETED_NO_CI,
+        Verdict.ACT,
+    ),
+    (
+        {"base_changed_at": _at(10), "ci_run_at": _at(12), "checks": (Check("test", "FAILURE", _at(12), _at(20)),)},
+        30,
+        State.CI_FAILED,
+        Verdict.ACT,
+    ),
+    (
         {"base_ref": "feature-parent", "threads": (_devin_thread(resolved=False),)},
         30,
         State.DEVIN_FINDINGS_OPEN,
@@ -189,19 +202,17 @@ STATE_CASES = [
         State.CI_PENDING,
         Verdict.WAIT,
     ),
+    (
+        {"auto_merge_since": _at(4), "base_changed_at": _at(100), "ci_run_at": _at(110), "checks": ()},
+        130,
+        State.CI_PENDING,
+        Verdict.WAIT,
+    ),
     ({"state": "MERGED"}, 30, State.MERGED, Verdict.DONE),
     ({"state": "CLOSED"}, 30, State.CLOSED, Verdict.DONE),
     ({"is_draft": True}, 30, State.DRAFT, Verdict.ESCALATE),
     ({"is_draft": True, "ship_intent": True}, 30, State.DRAFT_TO_SHIP, Verdict.ACT),
     ({"mergeable": "CONFLICTING"}, 30, State.CONFLICTS, Verdict.ACT),
-    ({"mergeable": "CONFLICTING", "adds_migration": True}, 30, State.MIGRATION_PARENT_TAKEN, Verdict.ACT),
-    ({"mergeable": "CONFLICTING", "adds_migration": True, "is_draft": True}, 30, State.CONFLICTS, Verdict.ACT),
-    (
-        {"last_removal": Removal("merge_conflict", _at(40)), "adds_migration": True},
-        45,
-        State.MIGRATION_PARENT_TAKEN,
-        Verdict.ACT,
-    ),
     ({"checks": (*_green(), Check("lint", "CANCELLED", _at(1), _at(5)))}, 30, State.CI_FAILED, Verdict.ACT),
     ({"last_removal": Removal("failed_checks", _at(40))}, 45, State.QUEUE_EJECTED_CHECKS, Verdict.ACT),
     ({"last_removal": Removal("merge_conflict", _at(40))}, 45, State.QUEUE_EJECTED_CONFLICT, Verdict.ACT),
@@ -223,6 +234,21 @@ STATE_CASES = [
         Verdict.ESCALATE,
     ),
     ({"devin_status": DevinStatus("ERROR", "Review failed", _at(1))}, 30, State.DEVIN_ERRORED, Verdict.ESCALATE),
+    (
+        {
+            "devin_status": DevinStatus("FAILURE", "Review skipped: diff exceeds the size limit", _at(1)),
+            "review_decision": "REVIEW_REQUIRED",
+        },
+        30,
+        State.DEVIN_TOO_LARGE,
+        Verdict.ACT,
+    ),
+    (
+        {"devin_status": DevinStatus("FAILURE", "Review skipped: diff exceeds the size limit", _at(1))},
+        30,
+        State.AUTO_MERGE_OFF,
+        Verdict.ACT,
+    ),
     (
         {
             "devin_status": DevinStatus(
@@ -441,6 +467,7 @@ def test_the_constants_still_match_the_workflows():
     assert f"github.event.context == '{DEVIN_STATUS_CONTEXT}'" in starter["jobs"]["start-bridge"]["if"]
     jobs = yaml.safe_load((REPO_ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
     assert all(name in jobs for name in REQUIRED_CHECKS)
+    assert yaml.safe_load((REPO_ROOT / ".github/workflows/ci.yml").read_text())["name"] == CI_WORKFLOW
 
 
 def test_the_skill_documents_every_state():

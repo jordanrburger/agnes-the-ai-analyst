@@ -1587,10 +1587,14 @@ def mint_session_jwt(user_email: str, chat_id: str, *, ttl_seconds: int = 3600, 
         raise ValueError(f"mint_session_jwt: user not found: {user_email!r}")
     user_id = row["id"]
 
-    now = int(time.time())
+    from app.auth.jwt import ISSUED_AT_MICROS_CLAIM
+
+    issued = time.time()
+    now = int(issued)
     payload = {
         "sub": user_id,
         "iat": now,
+        ISSUED_AT_MICROS_CLAIM: int(issued * 1_000_000),
         "exp": now + ttl_seconds,
         "scope": "chat",
         "chat_session_id": chat_id,

@@ -1,0 +1,16 @@
+{
+  "path": "/agents/settings",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Technical settings",
+    "chrome": "app",
+    "guard": "agent_profiles",
+    "admin": false
+  },
+  "gate": {
+    "skip": "Never renders a page of its own: it always redirects to the agent's chat (/agents?open=\u2026)."
+  }
+}

@@ -428,9 +428,28 @@ def test_document_mode_file_actions_refuse_an_unreadable_file(world, reader):
 def test_document_mode_file_grantee_reaches_only_the_upload(world):
     _set_read_model(world.tmp_path, "document")
     observed = _observe(world, "file_grantee")
+    expected_search_ids = {
+        "collections_search_up": {world.files.up_in},
+        "collections_search_up_name": set(),
+        "knowledge_search_up": {world.files.up_in},
+    }
     for name, obs in observed.items():
         assert not any(m in obs.text for m in SP_MARKERS), name
-        assert "upcanary" not in obs.text, name
+        if name in expected_search_ids:
+            assert obs.status == 200, name
+            assert {hit["file_id"] for hit in json.loads(obs.text)["results"]} == expected_search_ids[name], name
+        elif name == "library":
+            assert obs.status == 200
+            rows = [
+                row
+                for tab in json.loads(obs.text)["tabs"]
+                for section in tab["sections"]
+                for row in section["rows"]
+                if row["kind"] == "files"
+            ]
+            assert [row["id"] for row in rows] == [world.files.up_in]
+        else:
+            assert "upcanary" not in obs.text, name
 
 
 @pytest.mark.parametrize("reader", ("collection_reader", "stack_admin", "session_admin"))

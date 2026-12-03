@@ -87,6 +87,28 @@ def test_status_event_only_on_real_transition(env, pg_engine):
     assert events[0]["audience"] == "followers" and events[0]["actor_user_id"] == OWNER
 
 
+def test_status_events_leave_the_feed_while_the_instance_does_not_use_draft_final(env, monkeypatch):
+    from app import switches
+    from src.artifacts.events import assign_positions
+    from src.artifacts.feed import authorized_feed
+    from src.artifacts.follows import follow_manual
+    from src.repositories import users_repo
+
+    real = switches.switch_value
+    state = {"on": True}
+    monkeypatch.setattr(switches, "switch_value", lambda name: state["on"] if name == "artifact_status" else real(name))
+    pub = _artifact(env)
+    assign_positions()
+    follow_manual(READER, pub["id"])
+    env.update_settings(actor={"id": OWNER, "level": "owner"}, artifact_id=pub["id"], status="final")
+    assign_positions()
+    reader = {**users_repo().get_by_id(READER), "is_admin": False}
+
+    assert "status" in [e["kind"] for e in authorized_feed(reader, after=0, limit=50)["events"]]
+    state["on"] = False
+    assert "status" not in [e["kind"] for e in authorized_feed(reader, after=0, limit=50)["events"]]
+
+
 def test_reply_event_carries_thread_reply_and_human_actor(env, pg_engine):
     pub = _artifact(env)
     thread = env.create_comment(actor={"id": READER}, artifact_id=pub["id"], body="Is this current?")

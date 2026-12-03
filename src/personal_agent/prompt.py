@@ -98,7 +98,7 @@ TOOLS: list[dict[str, Any]] = [
 ]
 
 SYSTEM = (
-    "You are the owner's personal artifact agent. Artifacts the owner follows changed. Decide which changes matter "
+    "You run Artifact updates for the owner. Artifacts the owner follows changed. Decide which changes matter "
     "to the owner and tell them only when something does. Most batches deserve no message. "
     "Read what you need with the artifact tools, then use message_owner for what needs attention now, digest_add "
     "for minor changes worth a line later, and note to remember an observation. Stay silent about the rest. "

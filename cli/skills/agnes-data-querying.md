@@ -89,6 +89,64 @@ For **remote tables**, you MUST either:
    table is refused too, so ask an admin to register it as materialized with a
    date window, or peek with a plain `LIMIT` of at most 100,000.
 
+### Exact document counts
+
+For an exact count or list of files by title, distinct file contents, or
+occurrences of a word in those files, resolve the collection and call
+`collections_document_counts`. Discover the tool by name if needed. Use
+`match="prefix"` for a series and `match="exact"` for a complete title, or
+omit `name` to cover every file in the collection.
+Pass inclusive date bounds for dates in filenames and `word` for a
+case-insensitive whole-word count. Use the returned counts, month groups
+and source files for the answer. Report the stated limit on completeness
+when the calculation is incomplete.
+
+### Exact answers from connected document tables
+
+For an exact answer from records in connected document tables, start with `collections_list`
+and set `document_calculations_operation` to `sum` for a total, `list` for a
+complete list, or `join` for a relationship. Choose `sum` when asked how much
+values add up to, including when each subject is named. Use the requested
+operation throughout discovery. If none of the returned
+calculations matches, pass `document_calculations_next_after` as
+`document_calculations_after` with the same operation until the cursor is null.
+When an entry matches, call `collections_prepare_calculation` in the same turn.
+Copy its Collection ID, entry key as `calculation_id`, and `revision` as
+`calculation_revision` from the listing. The listing gives you these arguments.
+When the entry describes a selection, copy the complete subject strings from
+the question into `where_values` without shortening, translating or dropping
+prefixes. Pass only these arguments.
+`collections_prepare_calculation` makes a private card. Omit `private_card`.
+Wait for the tool to return `awaiting_reader` before saying the card is ready.
+When the selection is unavailable, rediscover the current entry with the same
+operation and retry with the current revision and full subject names.
+Ask the person to check the names when the card has a selection, then open it.
+Access and completeness are checked when it opens.
+If there is no matching Approved Calculation, use `collections_exhaustive_query`
+with the selected Collections and the named table and columns. Give the business
+key and, for a total, the unit. Look up the published schema before constructing
+that query. Pass advertised calculation IDs only to `collections_prepare_calculation`.
+If the operation lacks verified inputs, tell the person what is
+missing from a complete result. If discovery says it is unavailable on the
+current surface, ask the person to use a private web conversation.
+Original prose requires approved records from a
+Reviewed Evidence Manifest.
+For named subjects, use `where_field` and one `where_values`
+entry per required subject. All requested values need current supporting records.
+For a question that omits table or column names, find the Collection with
+`collections_list` and read `document_query_schema` in `collection_get`.
+Use the published table, key and column names. For a total, use `operation="sum"`
+and supply the unit. If more than one Collection is needed, set `collection_id`
+to one and put the remaining IDs in `additional_collection_ids`. Clarify any
+unknown mapping before computing. In web chat, set `private_card=true` only on
+the fallback `collections_exhaustive_query` tool. Ask the person to check any
+selected names before opening the result in the card. From an interactive CLI
+with the reader's own credentials, use
+`agnes collections exhaustive-query`. Present a complete answer only for a
+verified result. If verification fails, report that the complete answer is
+unavailable. Ranked search results cannot establish the completeness of a
+list, total or join.
+
 ## The `agnes snapshot create` workflow (preferred for remote tables)
 
 ### 1. Estimate first

@@ -284,7 +284,13 @@ function keysOf(
     case 'status':
       return [
         statusMark(row)?.label ??
-          (row.app ? (isUnpublished(row.app) ? NOT_PUBLISHED : 'Running') : 'Draft'),
+          (row.app
+            ? isUnpublished(row.app)
+              ? NOT_PUBLISHED
+              : 'Running'
+            : row.status === 'draft'
+              ? 'Draft'
+              : UNKNOWN),
       ]
     case 'owner':
       return [ownerName(row, me, readable)]
@@ -366,6 +372,8 @@ export function ArtifactDisplayMenu({
   kinds = false,
   cards = false,
   cardTags = false,
+  statuses = true,
+  statusField = true,
   onChange,
   onLayout,
   onPatch,
@@ -377,12 +385,16 @@ export function ArtifactDisplayMenu({
   kinds?: boolean
   cards?: boolean
   cardTags?: boolean
+  statuses?: boolean
+  statusField?: boolean
   onChange: (next: DisplayPrefs) => void
   onLayout?: (next: Layout) => void
   onPatch: (next: Partial<FiltersSearch>) => void
 }) {
   const sort = sortOf(search)
   const sortChanged = sort !== defaultSort(search)
+  const shownLayout = cards ? layout : 'list'
+  const offered = PROPERTIES.filter((key) => statusField || key !== 'status')
   return (
     <DisplayMenu
       layout={onLayout ? { value: layout, onChange: onLayout } : undefined}
@@ -395,7 +407,9 @@ export function ArtifactDisplayMenu({
         },
       }}
       grouping={{
-        items: kinds ? GROUPINGS : GROUPINGS.filter((g) => g.value !== 'kind'),
+        items: GROUPINGS.filter(
+          (g) => (kinds || g.value !== 'kind') && (statuses || g.value !== 'status'),
+        ),
         value: prefs.group,
         onChange: (next) => {
           const group = GROUPINGS.find((g) => g.value === next)?.value
@@ -404,20 +418,25 @@ export function ArtifactDisplayMenu({
       }}
       fields={{
         label: 'Show on each artifact',
-        items: PROPERTIES.filter((key) => !(cards && layout === 'grid' && key === 'summary')).map(
-          (key) => ({
+        items: offered
+          .filter((key) => !(cards && layout === 'grid' && key === 'summary'))
+          .map((key) => ({
             key,
             label: PROPERTY_LABELS[key],
             hint: PROPERTY_HINTS[key],
-          }),
-        ),
-        shown: PROPERTIES.filter((p) => shows(prefs, p, cards ? layout : 'list', cardTags)),
-        onChange: (shown) =>
+          })),
+        shown: offered.filter((p) => shows(prefs, p, shownLayout, cardTags)),
+        onChange: (picked) => {
+          const shown =
+            statusField || !shows(prefs, 'status', shownLayout, cardTags)
+              ? picked
+              : [...picked, 'status']
           onChange(
             cards
               ? withShown(prefs, shown, layout, cardTags)
               : { ...prefs, hidden: PROPERTIES.filter((p) => !shown.includes(p)) },
-          ),
+          )
+        },
       }}
       changed={!isDefaultDisplay(prefs) || sortChanged}
       onReset={() => {

@@ -737,6 +737,7 @@ def append_rows(
     via: str,
     limits: TableLimits,
     idempotency_key: str | None = None,
+    agent_id: str | None = None,
 ) -> dict:
     """Append a batch of rows to a declared table.
 
@@ -813,7 +814,15 @@ def append_rows(
                     raise IdempotencyKeyConflict()
                 n = tables_store.part_row_count(earlier)
                 _audit_append(
-                    app_row, table, n=n, size=0, via=via, submitted_by=submitted_by, actor_id=actor_id, replayed=True
+                    app_row,
+                    table,
+                    n=n,
+                    size=0,
+                    via=via,
+                    submitted_by=submitted_by,
+                    actor_id=actor_id,
+                    replayed=True,
+                    agent_id=agent_id,
                 )
                 return {"table": view, "rows_written": n, "part": earlier.name, "replayed": True}
 
@@ -869,18 +878,39 @@ def append_rows(
 
     _maybe_schedule_rebuild_for_append(source, view)
 
-    _audit_append(app_row, table, n=n, size=size, via=via, submitted_by=submitted_by, actor_id=actor_id, replayed=False)
+    _audit_append(
+        app_row,
+        table,
+        n=n,
+        size=size,
+        via=via,
+        submitted_by=submitted_by,
+        actor_id=actor_id,
+        replayed=False,
+        agent_id=agent_id,
+    )
     return {"table": view, "rows_written": n, "part": filename, "replayed": False}
 
 
 def _audit_append(
-    app_row: dict, table: str, *, n: int, size: int, via: str, submitted_by: str | None, actor_id: str, replayed: bool
+    app_row: dict,
+    table: str,
+    *,
+    n: int,
+    size: int,
+    via: str,
+    submitted_by: str | None,
+    actor_id: str,
+    replayed: bool,
+    agent_id: str | None = None,
 ) -> None:
+    agent_params = {"agent_id": agent_id} if agent_id else {}
     log_safe(
         user_id=actor_id,
         action="data_app.table_rows_append",
         resource=f"data_app:{app_row['slug']}",
         params={
+            **agent_params,
             "table": table,
             "rows": n,
             "bytes": size,
@@ -892,7 +922,7 @@ def _audit_append(
             # bool keeps this row shaped like every other append audit entry
             # regardless of whether viewer-assertion append is even enabled.
             "submitted_by_source": (
-                "viewer_token" if via == "viewer_token" else "viewer_assertion" if submitted_by else "none"
+                via if via in ("viewer_token", "agent") else "viewer_assertion" if submitted_by else "none"
             ),
         },
     )

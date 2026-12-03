@@ -79,10 +79,12 @@ What to do:
   `/api/admin/kai/e2b-key` are gone.
 - The `customer-instance` module no longer runs the engine. Its per-instance
   `kai_agent_*` and `kai_sandbox_*` fields are ignored, the module-level
-  `kai_agent_*` and `kai_sandbox_image` inputs are ignored for one release and
-  then removed, and `chat_provider = "kai-agent"` fails the plan. Delete those
-  inputs from the root module and set `chat_provider = "docker"`. The one
-  exception is `kai_agent_jwt_secret` on a root whose VM ran the engine: it
+  `kai_agent_image`, `kai_sandbox_image`, `kai_agent_model`,
+  `kai_agent_utility_model` and `kai_agent_env` inputs are removed (a root that
+  still passes one fails the plan with an unsupported argument), and
+  `chat_provider = "kai-agent"` fails the plan. Delete those inputs from the
+  root module and set `chat_provider = "docker"`. The one exception is
+  `kai_agent_jwt_secret` on a root whose VM ran the engine: it
   keeps the VM's read access to that secret, which the VM's old startup script
   needs at every boot, so delete it in the apply that recreates the VM with
   `-replace`, or after.
@@ -1108,6 +1110,8 @@ clone the marketplace, which cannot work from there — the git endpoint is
 PAT-gated, the sandbox deliberately holds no PAT, and the in-sandbox relay
 routes no marketplace path. Shipping the marketplace as files is what makes the
 install offline, and therefore possible.
+`agnes refresh-marketplace`, `agnes update`, `agnes onboard` and `agnes global enable` stop in a
+chat sandbox with that answer (`cli/chat_sandbox.py`); `agnes auth import-token` refuses there.
 
 ### Corporate memory in a chat session
 
@@ -1178,8 +1182,7 @@ archive and the prompt are byte-for-byte what they were.
 
 ### User memory
 
-On by default (`features.chat_user_memory`, `/admin/server-config`);
-needs a Postgres-backed instance and agent profiles.
+Needs a Postgres-backed instance and agent profiles.
 
 The note store is the user's own Memory Notes: memory items in the
 `user:<id>` scope, served as the notebook of the user's default agent. With
@@ -1567,9 +1570,20 @@ connection scope are still enforced where the call is forwarded. On the
 DuckDB app-state backend the table does not exist, and the lookup quietly
 finds nothing.
 
+A `Surface.API` session is never offered a passthrough tool it could only be
+refused: `GET /api/mcp/passthrough/tools`, called by the sandbox's stdio
+server with the session's chat JWT, leaves out every tool that would raise a
+card (not marked read-only by an admin, a Slack send, or critical while
+`approval_levels` is on) and that
+no `tool:` / `source:` approval of the agent covers, unless the owner's
+approval level for the agent is `everything` (criticals and Slack sends are
+left out then too). The run never ends on a denied passthrough call; a
+failure of this lookup lists every tool as before
+(`tool_approvals.unattended_refused_tool_ids`).
+
 **Tools an admin marked read-only.** The runner gate treats every
 connected-service (passthrough) tool as a write, so each call raises a card.
-With the rollout switch `chat_passthrough_read_only_autoallow` on, the
+The
 manager answers such a request `allow` without a card when its name maps to
 exactly one enabled tool of an enabled source whose registry row has
 `mutating = false` and `admin_read_only = true` — the row an admin set
@@ -2692,7 +2706,7 @@ What changes when that holds and no Claude credential exists:
   (`chat.copilot.choice.models`) refuses a Claude model added while chat has
   no Claude provider, with `422 chat_no_claude_provider` on that field. An
   agent create or a change of its `model` to a Claude model is refused with the
-  same code and reason; the agent builder has no model picker, so the refusal
+  same code and reason; the agent panel has no model picker, so the refusal
   is the only place this shows. `claude_model_refusal` in
   `app/api/server_config_ai_providers.py` decides it.
 - **Provider list.** The AI provider list drops chat's own Anthropic row

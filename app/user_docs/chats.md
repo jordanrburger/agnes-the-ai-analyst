@@ -70,8 +70,8 @@ A few things on the new-chat page are worth knowing:
 - **Choosing an agent.** If your instance has agents turned on and you can
   use more than one, the name at the top of a new chat is a picker. Choose
   the agent *before* you send your first message: the conversation runs as
-  that agent for its whole life. To switch agents, start a new chat. With
-  agent conversations on there is no picker: a new chat is always with
+  that agent for its whole life. To switch agents, start a new chat. Where
+  agent conversations are on there is no picker: a new chat is always with
   {{ brand }}, and you talk to another agent in its conversation on
   [Agents](/agents). See [Agents](/documentation/agents).
 - **Skills and commands.** Type `/` at the start of the message box to see
@@ -200,10 +200,13 @@ does not mean the remaining work finished.
 
 ### Following what {{ brand }} is doing
 
-{{ brand }} talks the way a colleague texts. It writes short messages, each in
-its own bubble: a line before it starts working, a line when it finds
+{{ brand }} talks the way a colleague texts. It writes short messages: a line
+before it starts working, a line when it finds
 something worth telling you, such as the table it picked, and a short answer
-last, with a card, chart or view under it when a number says it best. Each
+last, with a card, chart or view under it when a number says it best. In a
+conversation with an agent on the Agents page each of these messages sits in a
+grey bubble and your own messages in a tinted one, like a messaging app; on the
+chat page and in Ask under an app the answer reads as plain text. Each
 message arrives whole, not word by word. It continues working without waiting
 for another message; any required approvals still appear for you to confirm,
 and a line it writes after you approve something shows below that approval.
@@ -550,21 +553,24 @@ With the new look, what opens beside the conversation takes the room it needs: a
 
 **How I got this** opens the steps behind the answer: each query with its SQL (which you can copy), the filters it applied and how many rows it returned, the definitions it read and the documents it matched.
 
-With the new look this is one quiet line, such as "6 sources · 1 not checked · 5 assumptions · 1 on own judgment". Select it to see the sources grouped by whether they were used, what the answer is based on (the period and what it is compared with), and every assumption, with the ones {{ brand }} chose on its own marked. A key number's own basis lives in the same list rather than under the number.
+With the new look this is one quiet line, such as "6 sources · 1 not checked". Select it to see the sources grouped by whether they were used, what the answer is based on (the period and what it is compared with), and every assumption, with the ones {{ brand }} chose on its own marked. A key number's own basis lives in the same list rather than under the number.
 
 An answer that cites nothing shows no row, unless it shows a table, a chart or a diagram. Then the row says **none declared**, so a figure with nothing behind it does not pass for a sourced one.
 
 ### What you can do with an answer
 
-Every answer keeps a quiet row of actions in view:
+A finished answer has no row of buttons under it. What you can do with it sits where you would look for it in a messaging app:
 
-- **Copy** copies the answer.
-- **Ask again** stays on the latest answer.
-- **Save as artifact** opens the new artifact form with the answer, titled with your question.
-- **Make it an agent** opens the agent builder with your question as the brief in its message box. Nothing is created until you send it.
-- **Pin to Home** appears when the answer is a single number from a query; see [Home](/documentation/home).
+- **Copy** is in the **⋯** menu of each message bubble (see the next section).
+- **Pin to Home** is in the same menu when the answer is a single number from a query; see [Home](/documentation/home). A single number shown as a key number appears as soon as it is looked up, shows its currency when the data names one (large values are shortened, with the exact value on hover), and has its own Pin to Home in its header.
+- **Run details** is in the same menu when the answer came from a scheduled run.
+- To keep an answer as an artifact, or to have an agent do the same job again on a schedule, ask for it in your next message. {{ brand }} offers it as a next step where it fits.
 
-With the new look, Copy, Ask again and the answer's time stay in the row, and **Save as artifact**, **Make it an agent**, **Pin to Home** and **Run details** move into the **⋯** menu at its end. A single number shown as a key number appears as soon as it is looked up, shows its currency when the data names one (large values are shortened, with the exact value on hover), and has its own Pin to Home in its header.
+To ask the same thing again, send the question again.
+
+The time is shown above a stretch of messages, not on each one: a new time appears when an hour or more has passed since the message before. Hover it to see the exact time.
+
+In a conversation where reactions are not available, such as **Ask** under an app, an answer keeps a quiet row with **Copy** and the thumbs.
 
 ### Reacting to a message and replying to it
 
@@ -574,9 +580,13 @@ Every message bubble of {{ brand }} or an agent can take a reaction or a reply, 
 - **Reply** puts a **Replying to** chip above your message box. Your message then shows the bubble you answered as a quote above your words, and the agent reads your message as an answer to that bubble, not to its latest one. Remove the chip to send an ordinary message.
 - **Copy** copies the text of that one bubble.
 
+Your own messages take a reply too. Hover one and **Reply** and **⋯** appear to its left (no reactions there). Replying to your own message shows **Replying to yourself** and tells the agent that your new words follow up on that earlier message, which helps when you work on several things at once in one conversation.
+
+In a conversation you can only read, the **⋯** menu stays and offers **Copy**.
+
 ### Pointing at a table, artifact or person
 
-Type **@** in the message box to pick a table or an artifact you can see (and, for admins, a person). The pick goes into your message as plain text with its id, so {{ brand }} knows exactly which one you mean.
+Type **@** in the message box to pick one of your agents (or an agent shared with you), a table or an artifact you can see (and, for admins, a person). The pick goes into your message as plain text with its id, so {{ brand }} knows exactly which one you mean. Asking a mentioned agent for something sends it a message; its answer arrives later in the same conversation. The agent you are talking to is not offered, and a conversation about an artifact offers no agents (one about a data app does). A conversation that read data as you can message only your own agents; the agent tells you when a mentioned agent cannot be reached from it.
 
 ## The chats list
 
@@ -617,6 +627,10 @@ to something you will recognize later. A title is plain text of up to 200
 characters: line breaks, control characters and invisible formatting
 characters (such as right-to-left overrides or zero-width spaces) are refused.
 
+Where your administrator has turned on [one agent per person](/documentation/your-agent),
+your home conversation with {{ brand }} is pinned at the top of the list: your morning brief, schedule
+results, artifact updates, the daily digest and questions handed over to you arrive there.
+
 Your pinned and most recent conversations are also listed in the navigation
 on every page. Each one is a link: Cmd-click (Ctrl-click on Windows and Linux)
 or middle-click opens it in a new tab, and right-clicking shows your browser's
@@ -634,7 +648,7 @@ message; the bottom group sets something up:
 | Upload files | Data exports (CSV, Parquet, Excel), screenshots, PDFs, Word, PowerPoint, text and Markdown files. Pick several at once; each lands in the conversation the same way as dropping it on the message box. Rename a CSV saved as `.txt` to `.csv` first; save old `.xls` files as `.xlsx` or CSV. | 20 MB each |
 | From another chat | Reuse a file you already uploaded in another conversation. | — |
 | Artifact | A published document you can read — a report, a dashboard, a write-up — for {{ brand }} to read with your next message. Only where your instance has Artifacts turned on; see [Artifacts](/documentation/artifacts). | 5 per message |
-| Spreadsheet to query | A CSV, Parquet or `.xlsx` file {{ brand }} should query like a table. **Query it like a table** is ticked; untick it to just attach the file, and optionally name the table. Whole numbers in a CSV too large for a 64-bit integer keep their exact value. | 20 MB |
+| Spreadsheet to query | A CSV, Parquet or `.xlsx` file {{ brand }} should query like a table. **Query it like a table** is ticked; untick it to just attach the file, and optionally name the table. Whole numbers in a CSV too large for a 64-bit integer keep their exact value. The upload confirmation names any Excel columns loaded as text because they contain mixed types. | 20 MB |
 | Skill, agent or plugin | A packaged skill, agent or plugin (ZIP or `.skill`). It goes to [Plugins](/plugins), private to you unless you choose to share it. | 50 MB |
 | Connections | See which services {{ brand }} can use for you, and connect more. In an agent's conversation it reads **Connect a service** and connects one to that agent. Only where connections are turned on. | — |
 

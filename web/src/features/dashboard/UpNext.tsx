@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ApiError, unwrap } from '../../api/errors'
-import { AppLink, ListRow, LoadFailed, Timestamp, relativeAgo } from '../../patterns'
+import { AppLink, ListRow, LoadFailed, StatusMark, Timestamp, relativeAgo } from '../../patterns'
 import { formatNumber } from '../../patterns/numberFormat'
 import { pluralize } from '../../patterns/pluralize'
 import { LandingList, LandingSection, LandingSkeletonRows } from '../../patterns/LandingPage'
@@ -15,6 +15,15 @@ import { connectionsHref, usePluginsDestination } from '../library-classic/switc
 import { decideRequestPath, decisionRequestsApi } from '../decisions/requests'
 import { InboxMark } from '../notifications/InboxMark'
 import { kindLabel } from '../notifications/kinds'
+import {
+  BLOCKS_CLOSE_WORD,
+  amountsLine,
+  flagAction,
+  thingLine,
+  type AgentFlag,
+} from '../notifications/panels/agentFlagModel'
+import { AgentFlagPanel } from '../notifications/panels/AgentFlagPanel'
+import { useAgentFlag, useOpenAgentFlags } from '../notifications/panels/useAgentFlag'
 import { bodyParts } from '../notifications/panels/panelFor'
 import { NotificationResolve } from '../notifications/ResolveActions'
 import { inlineKind, useInboxResolve, type InboxResolve } from '../notifications/useInboxResolve'
@@ -30,6 +39,9 @@ import type { ScheduleRow } from '../agent-schedules/types'
 import type { AgentIndexRow } from '../agents-list/model'
 import { WEEK_RUNS_KEY, lastWeekStart, weekDots, weekLanes, weekStart, type WeekDot } from './week'
 import { WeekOfWork } from './WeekOfWork'
+import { inboxKind, needsYouTrack } from './homeEvents'
+import { entryCount, entryItems, groupWaiting, type WaitingEntry } from './flagGroups'
+import { AgentFlagsCard, CloseCard } from './FlagCards'
 
 export const NEEDS_SHOWN = 5
 export const TODAY_SHOWN = 5
@@ -170,6 +182,7 @@ export function triage({
   now,
   isAdmin = true,
   inDone,
+  blocksClose,
 }: {
   needs: DayGroup
   meetings?: DayGroup
@@ -177,6 +190,8 @@ export function triage({
   now: Date
   isAdmin?: boolean
   inDone?: ReadonlySet<string>
+  /** An open agent flag that blocks the close goes first, ahead of everything else that waits on you. */
+  blocksClose?: (item: DayItem) => boolean
 }): Record<Tier | 'adminWait', DayItem[]> {
   const elsewhere = (item: DayItem) =>
     item.kind === 'agent' &&
@@ -191,7 +206,12 @@ export function triage({
     needs: mine
       .filter((item) => !adminOnly(item, isAdmin))
       .map((item, index) => ({ item, index }))
-      .sort((a, b) => askedAt(a.item) - askedAt(b.item) || a.index - b.index)
+      .sort(
+        (a, b) =>
+          Number(!!blocksClose?.(b.item)) - Number(!!blocksClose?.(a.item)) ||
+          askedAt(a.item) - askedAt(b.item) ||
+          a.index - b.index,
+      )
       .map(({ item }) => item),
     tools: ready(tasks)
       .filter((item) => dueNow(item, now))
@@ -278,6 +298,10 @@ function taskAsk(item: Extract<DayItem, { kind: 'task' }>, now: Date) {
   }
 }
 
+function flagNote(flag: AgentFlag): string | undefined {
+  return [thingLine(flag), amountsLine(flag)].filter(Boolean).join(' · ') || undefined
+}
+
 function inboxNote(day: InboxDay): string {
   const context = day.context ?? whyLine(day)
   return context && context !== kindLabel(day.item) ? context : day.item.reason
@@ -290,8 +314,10 @@ function InboxRow({
   resolve,
   onOpen,
   answerHere,
+  needsYou,
 }: {
   api: ApiClient
+  needsYou: boolean
   day: InboxDay
   now: Date
   resolve: InboxResolve
@@ -300,30 +326,57 @@ function InboxRow({
 }) {
   const { item } = day
   const inline = inlineKind(item)
+  const flag = useAgentFlag(api, item.kind === 'agent_flag' ? (item.target_id ?? null) : null).data
+  const action = flag ? (flagAction(flag)?.label ?? day.action.label) : day.action.label
+  const track = needsYou ? needsYouTrack(inboxKind(item.kind)) : {}
+  const flagHref = flag ? (flagAction(flag)?.href ?? null) : null
   return (
     <ResolveRow leaving={resolve.leaving.has(item.id)}>
       <span data-need={item.id} hidden />
       <ListRow
+        {...track}
         onClick={() => onOpen(day)}
         aria-haspopup="dialog"
         mark={<InboxMark kind={item.kind} targetType={item.target_type} size={28} />}
-        byline={<Byline parts={[bylineKind(item)]} at={day.at} now={now} />}
+        byline={
+          flag ? (
+            <>
+              <Byline parts={[flag.agent.name]} at={day.at} now={now} />
+              {flag.blocks_close ? (
+                <>
+                  {' · '}
+                  <StatusMark tone="needs-you" label={BLOCKS_CLOSE_WORD} size="sm" />
+                </>
+              ) : null}
+            </>
+          ) : (
+            <Byline parts={[bylineKind(item)]} at={day.at} now={now} />
+          )
+        }
         title={day.title}
-        note={inboxNote(day)}
+        note={flag ? flagNote(flag) : inboxNote(day)}
         tooltip={item.reason}
         clamp={2}
         action={
           inline ? (
             <NotificationResolve api={api} item={item} resolve={resolve} />
+          ) : flagHref ? (
+            // A flag's own action ("Show in Income statement") goes where it says; the row opens the details.
+            <Button {...track} variant="secondary" size="small" asChild>
+              <AppLink href={flagHref} aria-label={`${action}: ${day.title}`}>
+                {action}
+              </AppLink>
+            </Button>
           ) : (
             <Button
+              {...track}
               type="button"
               variant="secondary"
               size="small"
-              aria-label={`${day.action.label}: ${day.title}`}
+              aria-label={`${action}: ${day.title}`}
               onClick={() => onOpen(day)}
             >
-              {day.action.label}
+              {action}
             </Button>
           )
         }
@@ -361,11 +414,13 @@ function Rows({
   resolve,
   onOpen,
   answerHere,
+  needsYou,
 }: {
   api: ApiClient
   items: DayItem[]
   now: Date
   label: string
+  needsYou: boolean
   resolve: InboxResolve
   onOpen: (day: InboxDay) => void
   answerHere: boolean
@@ -383,6 +438,7 @@ function Rows({
               resolve={resolve}
               onOpen={onOpen}
               answerHere={answerHere}
+              needsYou={needsYou}
             />
           )
         const ask =
@@ -396,7 +452,17 @@ function Rows({
                     note: item.context,
                   }
                 : undefined
-        return <NeedItemRow key={item.id} item={item} now={now} opensRow dense ask={ask} />
+        return (
+          <NeedItemRow
+            key={item.id}
+            item={item}
+            now={now}
+            opensRow
+            dense
+            ask={ask}
+            needsYou={needsYou}
+          />
+        )
       })}
     </LandingList>
   )
@@ -531,6 +597,7 @@ function NeedPanel({
   const requestId = item?.kind === DECISION_REQUEST ? item.target_id : null
   const decisionId = item && inline === 'confirm' ? item.target_id : null
   const primary = requestId ? decideRequestPath(requestId) : item?.url || day?.action.href
+  const flagId = item?.kind === 'agent_flag' ? (item.target_id ?? null) : null
   const details =
     day && item ? (
       <div className="tw:flex tw:flex-col tw:gap-8 tw:pt-4">
@@ -574,7 +641,13 @@ function NeedPanel({
         ) : undefined
       }
       footer={
-        day && item ? (
+        day && item && flagId ? (
+          <span className="up-next__panel-actions">
+            <Button asChild variant="invisible" size="small">
+              <AppLink href={day.action.href}>Open in Inbox</AppLink>
+            </Button>
+          </span>
+        ) : day && item ? (
           <span className="up-next__panel-actions">
             {inline ? (
               <NotificationResolve api={api} item={item} resolve={resolve} />
@@ -596,7 +669,17 @@ function NeedPanel({
       {day && item && decisionId && (
         <ConfirmDetails api={api} decisionId={decisionId} fallback={details} />
       )}
-      {day && item && !requestId && !decisionId && details}
+      {day && item && flagId && (
+        <AgentFlagPanel
+          api={api}
+          item={item}
+          flagId={flagId}
+          now={new Date()}
+          onOpenPage={(_item, href) => window.location.assign(href)}
+          onMarkRead={() => undefined}
+        />
+      )}
+      {day && item && !flagId && !requestId && !decisionId && details}
     </SidePanel>
   )
 }
@@ -723,7 +806,9 @@ interface TriageState {
   resolve: InboxResolve
   open: (day: InboxDay) => void
   onAskAdmin: (item: AgentDay) => void
-  rows: (items: DayItem[], label: string, answerHere: boolean) => ReactNode
+  rows: (items: DayItem[], label: string, answerHere: boolean, needsYou?: boolean) => ReactNode
+  flags: ReadonlyMap<string, AgentFlag> | undefined
+  api: ApiClient
   showDrawer: (tier: Tier, start?: number) => void
   onPage: boolean
 }
@@ -783,7 +868,13 @@ export function Triage({
           .map((dot) => dot.agentId)
       : [],
   )
-  const tiers = triage({ needs, meetings, tasks, now, isAdmin, inDone })
+  const openFlags = useOpenAgentFlags(api)
+  const blocksClose = (item: DayItem) =>
+    item.kind === 'inbox' &&
+    item.item.kind === 'agent_flag' &&
+    !!item.item.target_id &&
+    !!openFlags.data?.get(item.item.target_id)?.blocks_close
+  const tiers = triage({ needs, meetings, tasks, now, isAdmin, inDone, blocksClose })
   const named = (item: DayItem): DayItem =>
     item.kind === 'inbox' ? { ...item, title: plainTitle(item.title) } : item
   const live = (items: DayItem[]) =>
@@ -802,7 +893,7 @@ export function Triage({
     setDrawer(null)
     setAsking(item)
   }
-  const rows = (items: DayItem[], label: string, answerHere: boolean) => (
+  const rows = (items: DayItem[], label: string, answerHere: boolean, needsYou = false) => (
     <Rows
       api={api}
       items={items}
@@ -811,6 +902,7 @@ export function Triage({
       resolve={resolve}
       onOpen={open}
       answerHere={answerHere}
+      needsYou={needsYou}
     />
   )
   const showDrawer = (tier: Tier, start = 0) => {
@@ -829,7 +921,10 @@ export function Triage({
       needs.state === 'loading' ||
       tasks?.state === 'loading' ||
       meetings?.state === 'loading' ||
-      (doneShown && weekQuery === undefined),
+      (doneShown && weekQuery === undefined) ||
+      // Grouping and blockers-first need the open flags; showing flag rows before that reshuffles them.
+      (openFlags.isLoading &&
+        needs.items.some((item) => item.kind === 'inbox' && item.item.kind === 'agent_flag')),
     asked,
     today,
     workspace,
@@ -848,6 +943,8 @@ export function Triage({
     open,
     onAskAdmin,
     rows,
+    flags: openFlags.data,
+    api,
     showDrawer,
     onPage: !opened && !drawer,
   }
@@ -861,7 +958,7 @@ export function Triage({
         count={asked.length}
         from={from}
       >
-        {rows(asked, 'Everything waiting on you', !opened)}
+        {rows(asked, 'Everything waiting on you', !opened, true)}
       </Drawer>
       <Drawer
         open={drawer === 'workspace'}
@@ -961,6 +1058,39 @@ function TodayConnect({ group, brand }: { group?: DayGroup; brand: string }) {
   )
 }
 
+function WaitingEntries({
+  entries,
+  onPage,
+}: {
+  entries: ReturnType<typeof groupWaiting>
+  onPage: boolean
+}) {
+  const { rows, api, open } = useTriage()
+  // Consecutive single items share one list; a close group and the agents' flags are cards between them.
+  const runs: ({ kind: 'items'; items: DayItem[] } | Exclude<WaitingEntry, { kind: 'item' }>)[] = []
+  for (const entry of entries) {
+    const last = runs.at(-1)
+    if (entry.kind !== 'item') runs.push(entry)
+    else if (last?.kind === 'items') last.items.push(entry.item)
+    else runs.push({ kind: 'items', items: [entry.item] })
+  }
+  return (
+    <>
+      {runs.map((run) =>
+        run.kind === 'group' ? (
+          <CloseCard key={run.group.key} api={api} group={run.group} onOpen={open} />
+        ) : run.kind === 'agents' ? (
+          <AgentFlagsCard key="agents" agents={run.agents} onOpen={open} />
+        ) : (
+          <div key={`items-${run.items[0]?.id}`}>
+            {rows(run.items, 'Waiting on you', onPage, true)}
+          </div>
+        ),
+      )}
+    </>
+  )
+}
+
 export function WhatsNext({
   newcomer = false,
   brand = 'Agnes',
@@ -985,8 +1115,21 @@ export function WhatsNext({
     agents,
     now,
     onAskAdmin,
+    flags,
   } = useTriage()
-  const extra = asked.slice(NEEDS_SHOWN)
+  const entries = groupWaiting(asked, flags)
+  const extraCount = entryCount(entries.slice(NEEDS_SHOWN))
+  // A group can pull in a flag from further down, so the drawer starts at the first item not on the page.
+  const shownIds = new Set(
+    entries
+      .slice(0, NEEDS_SHOWN)
+      .flatMap(entryItems)
+      .map((item) => item.id),
+  )
+  const drawerFrom = Math.max(
+    asked.findIndex((item) => !shownIds.has(item.id)),
+    0,
+  )
   useRememberShape('needs', pending ? undefined : Math.min(asked.length, NEEDS_SHOWN))
   const remembered = lastShape('needs')
   useRememberShape('today', pending ? undefined : today.length)
@@ -1049,15 +1192,15 @@ export function WhatsNext({
                 ? (remembered ?? 3) > 0 && <LandingSkeletonRows rows={remembered ?? 3} />
                 : asked.length > 0 && (
                     <>
-                      {rows(asked.slice(0, NEEDS_SHOWN), 'Waiting on you', onPage)}
-                      {extra.length > 0 && (
+                      <WaitingEntries entries={entries.slice(0, NEEDS_SHOWN)} onPage={onPage} />
+                      {extraCount > 0 && (
                         <Button
                           variant="invisible"
                           size="small"
                           className="up-next__more"
-                          onClick={() => showDrawer('needs', NEEDS_SHOWN)}
+                          onClick={() => showDrawer('needs', drawerFrom)}
                         >
-                          Show {formatNumber(extra.length)} more
+                          Show {formatNumber(extraCount)} more
                         </Button>
                       )}
                     </>
@@ -1112,7 +1255,7 @@ export function WhatsNext({
                   own.
                 </p>
                 <Button asChild variant="secondary" size="small">
-                  <AppLink href="/agents?view=templates">Browse agent templates</AppLink>
+                  <AppLink href="/agents">Set up an agent</AppLink>
                 </Button>
               </div>
             )}

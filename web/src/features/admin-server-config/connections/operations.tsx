@@ -416,7 +416,12 @@ function SecurityCheckConnection({
     try {
       await client.save({ artifacts: { code_review: { model: draft } } }, [])
       await queryClient.invalidateQueries({ queryKey: ['server-config'] })
-      setMessage({ ok: true, text: draft ? 'Saved.' : 'Saved. The check uses the main AI model.' })
+      setMessage({
+        ok: true,
+        text: draft
+          ? 'Security check model saved.'
+          : 'Security check model saved. The check uses the main AI model.',
+      })
     } catch (err) {
       setMessage({ ok: false, text: `Not saved. ${plainError(err).message}` })
     } finally {

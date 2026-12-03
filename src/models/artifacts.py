@@ -609,6 +609,9 @@ class ArtifactDataSnapshot(Base):
     result_id: Mapped[str | None] = mapped_column(String, nullable=True)
     evidence: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     source_tables: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+    result_duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    last_attempt_duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    last_attempt_status: Mapped[str | None] = mapped_column(String, nullable=True)
 
 
 class ArtifactMetricUsage(Base):

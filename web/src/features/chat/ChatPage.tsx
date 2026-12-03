@@ -16,6 +16,7 @@ import { RecordTitle } from '../../patterns/RecordTitle'
 import type { OverflowMenuItem } from '../../patterns/OverflowMenu'
 import { withAskContext, type AskContext } from '../../patterns/askContext'
 import { LeaveGuard } from '../../patterns/leaveGuard'
+import { ConfirmAction } from '../../patterns/ConfirmAction'
 import { toast } from '../../patterns/toast'
 import { ActionNote } from './ActionNote'
 import { AgentPicker } from './AgentPicker'
@@ -72,6 +73,7 @@ import {
   useStartOverSend,
   useWorkflowBridge,
   withoutPendingClear,
+  withPrefill,
 } from './useWorkflowBridge'
 import { CLEAR_COMMAND, type StartOverState } from './workflowPropose'
 import { cannotContinue } from './useWorkflowSession'
@@ -82,7 +84,7 @@ import { useVoiceFrames } from './useVoiceFrames'
 import { useVoiceRefresh } from './useVoiceRefresh'
 import { VoiceCallBar } from './VoiceCallBar'
 import { callTarget } from './voiceAgent'
-import { agentPageMenu, openAgentRunDetails, PERSONAL_AGENT_SETTINGS_HREF } from './agentPage'
+import { agentPageMenu, openAgentRunDetails } from './agentPage'
 import { useTopicFirstShowRun } from './useTopicFirstShowRun'
 import {
   afterNextPaint,
@@ -130,7 +132,7 @@ import {
   targetFrom,
 } from './artifactTarget'
 import { intentOf, type DiscussSearch } from './discussLink'
-import { chatErrorCopy } from './errorCopy'
+import { chatErrorCopy, openEngineSetup } from './errorCopy'
 import { acceptBody, type ComposerSeed } from './nextActions'
 import { findMainConversation, useAgentLink } from './useAgentLink'
 import { useAgentPick, type AgentPick } from './useAgentPick'
@@ -169,6 +171,15 @@ import { BackToAgents, ThreadHeader, type ThreadAgent } from './ThreadHeader'
 import { ToolsNote } from './ToolsNote'
 import { AGENT_CONVERSATIONS_UPDATED, reloadRail, sameOriginParent } from './railBridge'
 import { topicErrorMessage } from './topicError'
+import {
+  continueTopicError,
+  deleteTopicError,
+  topicMenuHead,
+  topicMenuTail,
+  topicTitle,
+} from './topicMenu'
+import { conversationApi } from '../agent-conversation/api'
+import { startTopic } from '../agent-conversation/startTopic'
 import { copyTranscript } from './transcriptExport'
 import { answerStarted, lastUserText, transcriptReducer } from './transcriptReducer'
 import { Transcript } from './Transcript'
@@ -176,7 +187,12 @@ import { useChatSession } from './useChatSession'
 import { useComposerAttachments, type ComposerAttachments } from './useComposerAttachments'
 import { useComposerContext } from './useComposerContext'
 import { useBubbleReactions } from './useBubbleReactions'
-import { BubbleActionsProvider, clipExcerpt, type BubbleTarget } from './bubbleActions'
+import {
+  BubbleActionsProvider,
+  clipExcerpt,
+  COPY_ONLY_BUBBLES,
+  type BubbleTarget,
+} from './bubbleActions'
 import { seedComposerDraft, useComposerDraft } from './useComposerDraft'
 import { useArtifactDock } from './useArtifactDock'
 import { useDiscussPrefill } from './useDiscussPrefill'
@@ -266,6 +282,7 @@ export interface ChatPageProps {
   agentPanel: boolean
   agentFirstPrompts?: boolean
   agentChatSetup?: boolean
+  agentTopics?: boolean
   agentOpensReady?: boolean
   quickChoices?: boolean
   questionOffers?: boolean
@@ -380,6 +397,7 @@ export const ChatPage = ({
   viewer,
   embeddedAgent,
   agentProfiles,
+  agentTopics = false,
   agentConversations,
   conversationPrewarm = false,
   backgroundRuns = false,
@@ -437,6 +455,7 @@ export const ChatPage = ({
   const contextDiscard = useRef(composerContext.discard)
   const lockedRef = useRef(false)
   const [renaming, setRenaming] = useState(false)
+  const [deletingTopic, setDeletingTopic] = useState(false)
   const [tool, setTool] = useState<UploadAction | null>(null)
   const sidePane = useSidePane()
   const { open: openSidePane, close: closeSidePane } = sidePane
@@ -515,7 +534,6 @@ export const ChatPage = ({
       (!lookupThread ||
         (!rail.isPending && (railRow !== undefined || !topicsOn || !topic.isPending))))
   const newestFirst = threadKind === 'main' || threadKind === 'topic'
-  const personal = railRow?.is_personal_agent === true
   const patchTopic = useMutation({
     mutationFn: (body: { title?: string; closed?: boolean }) =>
       client.patchTopic(chatId ?? '', body),
@@ -708,14 +726,16 @@ export const ChatPage = ({
   const identityPending = chatId !== null && !row && !railRow && sessions.isPending
   const askedFirst = lastUserText(session.state)
   const askedTitle = handoff ?? (askedFirst.length === 1 ? askedFirst[0] : undefined)
-  const knownTitle =
-    session.state.title ??
-    topic.data?.title ??
-    row?.title ??
-    sessionTitle ??
-    (askedTitle ? userBlocks(askedTitle).question.split('\n')[0]?.slice(0, 80) : undefined)
-  const title = knownTitle ?? 'Untitled chat'
-  const headerTitle = knownTitle ?? (titlePending ? '' : title)
+  const knownTitle = isTopic
+    ? (session.state.title ?? topic.data?.title ?? row?.title ?? undefined)
+    : (session.state.title ??
+      topic.data?.title ??
+      row?.title ??
+      sessionTitle ??
+      (askedTitle ? userBlocks(askedTitle).question.split('\n')[0]?.slice(0, 80) : undefined))
+  const untitledTopic = isTopic && !knownTitle && topic.data !== undefined
+  const title = untitledTopic ? topicTitle(null) : (knownTitle ?? 'Untitled chat')
+  const headerTitle = untitledTopic ? title : (knownTitle ?? (titlePending ? '' : title))
   const topicClosed = isTopic && !!topic.data?.closed_at
   const history = useMemo(() => lastUserText(session.state), [session.state])
   const hasTurns = session.state.items.some((item) => item.kind === 'message')
@@ -943,7 +963,12 @@ export const ChatPage = ({
   const replyTo = useCallback(
     (target: BubbleTarget) => {
       flushSync(() =>
-        setReply({ turnId: target.turnId, text: clipExcerpt(target.text), author: agent.label }),
+        setReply({
+          turnId: target.turnId,
+          text: clipExcerpt(target.text),
+          author: target.own ? 'yourself' : agent.label,
+          ...(target.own ? { own: true } : {}),
+        }),
       )
       textareaRef.current?.focus()
     },
@@ -1160,6 +1185,12 @@ export const ChatPage = ({
       textareaRef.current?.focus()
     },
     onSend: (text: string) => submit(text),
+    onCardSend: (text: string) => {
+      const from = session.currentChatId()
+      afterAppSaved(() => {
+        if (session.currentChatId() === from) session.sendFromCard(text)
+      })
+    },
     onResend: (text: string) => afterAppSaved(() => session.send(text)),
     onFocus: () => textareaRef.current?.focus(),
     onSendAction: (text: string, turnId: string | null) => {
@@ -1402,13 +1433,13 @@ export const ChatPage = ({
     chatId,
     items: session.state.items,
     blocked: true,
-    send: session.send,
+    send: session.sendFromCard,
   })
   signInLive.current = {
     chatId,
     items: session.state.items,
     blocked: signInBlocked,
-    send: session.send,
+    send: session.sendFromCard,
   }
   useEffect(() => {
     if (!chatId || !signedInSource) return
@@ -1464,13 +1495,13 @@ export const ChatPage = ({
   const decisionsReady = historyPainted && !busy && !decisionsBlocked ? decisionsWaiting : null
   const decisionsLive = useRef({
     blocked: true,
-    send: session.send,
+    send: session.sendFromCard,
     agentId: boundAgentId,
     maxChars: messageMaxChars,
   })
   decisionsLive.current = {
     blocked: decisionsBlocked,
-    send: session.send,
+    send: session.sendFromCard,
     agentId: boundAgentId,
     maxChars: messageMaxChars,
   }
@@ -1747,11 +1778,12 @@ export const ChatPage = ({
     ready: !session.loading,
     take: workflowBridge.takeAsk,
     prefill: (text) => {
-      setDraft(text)
+      const next = withPrefill(draft.value, text)
+      setDraft(next)
       requestAnimationFrame(() => {
         const box = textareaRef.current
         box?.focus()
-        box?.setSelectionRange(text.length, text.length)
+        box?.setSelectionRange(next.length, next.length)
       })
     },
     send: (text) => sendToDesigner(text),
@@ -1794,7 +1826,7 @@ export const ChatPage = ({
     toast.success(
       detail.tellAdmins ? 'Thanks. The admins got your report.' : 'Thanks for the feedback.',
     )
-    if (detail.fix && !readOnly && !paused && !busy) session.send(fixRequest(detail))
+    if (detail.fix && !readOnly && !paused && !busy) session.sendFromCard(fixRequest(detail))
   }
 
   const lastQuestion = history[history.length - 1]
@@ -1812,39 +1844,77 @@ export const ChatPage = ({
       : picked.state
 
   const collab = useCollabMenu({ api, chatId: readOnly ? null : chatId, title })
+  const topicsChanged = () => {
+    void queryClient.invalidateQueries({ queryKey: ['chat', 'rail'] })
+    reloadRail()
+    document.dispatchEvent(new CustomEvent(AGENT_CONVERSATIONS_UPDATED))
+  }
+  const openMainConversation = () => {
+    const main = rail.data?.find((r) => r.agent_id === agentId)
+    if (main) onOpen(main.session_id)
+    else host?.onSession(null, false)
+  }
+  const deleteTopic = useMutation({
+    mutationFn: () => conversationApi.deleteTopic(chatId ?? ''),
+    onSuccess: () => {
+      setDeletingTopic(false)
+      topicsChanged()
+      openMainConversation()
+    },
+    meta: { success: 'Topic deleted.', errorShownInline: true },
+  })
+  const continueTopic = useMutation({
+    mutationFn: (turnId: string) => conversationApi.continueTopic(chatId ?? '', turnId),
+    onSuccess: (created) => {
+      topicsChanged()
+      onOpen(created.session_id, true)
+    },
+    onError: (error) => toast.warning(continueTopicError(error)),
+    meta: { success: 'Topic started from that answer.', errorShownInline: true },
+  })
+  const canContinueTopic =
+    agentTopics &&
+    agentId !== undefined &&
+    chatId !== null &&
+    (threadKind === 'main' || threadKind === 'topic')
+  const topicMenu = {
+    topicsOn: agentTopics && agentId !== undefined && chatId !== null,
+    kind: threadKind,
+    closed: topicClosed,
+    onNew: () =>
+      void startTopic(agentId ?? '', (created) => {
+        topicsChanged()
+        onOpen(created.session_id, true)
+      }),
+    onRename: () => setRenaming(true),
+    onDone: () =>
+      patchTopic.mutate(
+        { closed: true },
+        {
+          onSuccess: () => {
+            topicsChanged()
+            openMainConversation()
+          },
+          onError: (error) =>
+            toast.warning(
+              topicErrorMessage(error, 'The topic could not be marked done. Try again.'),
+            ),
+        },
+      ),
+    onDelete: () => setDeletingTopic(true),
+    onMain: openMainConversation,
+  }
   const pageMenu = host && pageAgent ? agentPageMenu(pageAgent, host.actions) : []
   const menuItems: OverflowMenuItem[] = chatId
     ? [
+        ...topicMenuHead(topicMenu),
         ...collab.items,
-        ...(isTopic && !topicClosed
-          ? [
-              { label: 'Rename topic', onSelect: () => setRenaming(true), keepFocus: true },
-              {
-                label: 'Mark done',
-                onSelect: () =>
-                  patchTopic.mutate(
-                    { closed: true },
-                    {
-                      onError: (error) =>
-                        toast.warning(
-                          topicErrorMessage(
-                            error,
-                            'The topic could not be marked done. Try again.',
-                          ),
-                        ),
-                    },
-                  ),
-              },
-            ]
-          : []),
         {
           label: 'Copy transcript',
           onSelect: () => void copyTranscript(client, chatId, title, agent.label, newestFirst),
         },
-        ...(personal && !panelInParent
-          ? [{ label: 'Agent settings', href: PERSONAL_AGENT_SETTINGS_HREF }]
-          : []),
         ...pageMenu.map((item, i) => (i === 0 ? { ...item, separator: true } : item)),
+        ...topicMenuTail(topicMenu),
       ]
     : pageMenu
   const menu =
@@ -1916,6 +1986,8 @@ export const ChatPage = ({
       history={history}
       api={api}
       canMentionPeople={admin}
+      canMentionAgents={discuss.subject === null && !isArtifactBound(row)}
+      selfAgentId={agentId ?? landingAgent?.id ?? embeddedIdentity?.id ?? null}
       brand={brand}
       chatId={chatId}
       sessions={sessions.data ?? []}
@@ -2178,6 +2250,7 @@ export const ChatPage = ({
                       embeddedAgent,
                       title: headerTitle,
                       agentLabel: agent.label,
+                      topic: isTopic,
                     })
               }
               showChip={
@@ -2222,6 +2295,8 @@ export const ChatPage = ({
                         agentId={panelAgent}
                         currentId={chatId}
                         onPick={(item) => onOpen(item.id, !item.live)}
+                        topicsOn={agentTopics}
+                        onPickTopic={(sessionId) => onOpen(sessionId, true)}
                       />
                     )}
                     {chatId && !lookNext && (
@@ -2476,6 +2551,12 @@ export const ChatPage = ({
               </div>
             ) : (
               <Transcript
+                onSetupEngine={admin ? openEngineSetup : null}
+                onContinueTopic={
+                  canContinueTopic ? (turnId) => continueTopic.mutate(turnId) : undefined
+                }
+                onOpenContinuedSource={(continued) => onOpen(continued.sourceSessionId, true)}
+                answerBubbles={embeddedAgent !== null}
                 chatKey={chatId}
                 state={handingOff && handoffState ? handoffState : shownState}
                 waitingLabel={
@@ -2495,7 +2576,7 @@ export const ChatPage = ({
                   session.resend(clientMsgId)
                 }}
                 onDiscard={session.discard}
-                onContinue={readOnly ? null : () => session.send('continue')}
+                onContinue={readOnly ? null : () => session.sendFromCard('continue')}
                 onFeedback={feedback}
                 onAskAgain={askAgain}
                 onAskAgainMessage={readOnly ? null : session.askAgain}
@@ -2522,6 +2603,7 @@ export const ChatPage = ({
                 conversationalAgents={conversationalAgentsClient}
                 chatConnections={chatConnectionsClient}
                 workflowRunCards={workflowRunCardClient}
+                readPrivateDocumentQuery={client.privateDocumentQuery}
                 packageAccess={packageAccessClient}
                 fileChips={
                   chatId
@@ -2639,6 +2721,23 @@ export const ChatPage = ({
           {(contentLoading || !showLanding) && composer}
         </ChatStage>
         {preview && <FilePreviewDialog target={preview} onClose={() => setPreview(null)} />}
+        {deletingTopic && (
+          <ConfirmAction
+            open
+            title="Delete this topic?"
+            body={`“${title}” and its messages are deleted for good. To keep them, mark the topic done instead.`}
+            confirmLabel="Delete topic"
+            cancelLabel="Cancel"
+            tone="danger"
+            busy={deleteTopic.isPending}
+            error={deleteTopic.error ? deleteTopicError(deleteTopic.error) : undefined}
+            onCancel={() => {
+              deleteTopic.reset()
+              setDeletingTopic(false)
+            }}
+            onConfirm={() => deleteTopic.mutate()}
+          />
+        )}
         {renaming && (
           <RenameTopicDialog
             open
@@ -2662,7 +2761,9 @@ export const ChatPage = ({
   )
   return (
     <StopAskingContext.Provider value={approvalLevel.stopAsking}>
-      <BubbleActionsProvider value={bubbles}>{page}</BubbleActionsProvider>
+      <BubbleActionsProvider value={bubbles ?? (readOnly ? COPY_ONLY_BUBBLES : null)}>
+        {page}
+      </BubbleActionsProvider>
     </StopAskingContext.Provider>
   )
 }

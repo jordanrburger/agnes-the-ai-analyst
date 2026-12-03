@@ -45,7 +45,7 @@ import logging
 import os
 import re
 from collections import deque
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Mapping
 from typing import Any
 from urllib.parse import unquote, unquote_to_bytes, urlencode
 
@@ -58,7 +58,7 @@ from pydantic import AnyHttpUrl
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import Response
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.api.mcp.client_name_capture import McpClientNameCapture
 from app.api.mcp.foundation_tools import (
@@ -269,7 +269,7 @@ def _current_caller_id() -> str | None:
     except Exception:
         logger.exception("Streamable MCP: caller id resolution failed")
         return None
-    sub = payload.get("sub")
+    sub = getattr(access, "subject", None) or payload.get("sub")
     return str(sub) if sub else None
 
 
@@ -308,7 +308,9 @@ def _current_caller_agent_id() -> str | None:
     ``chat_session_id`` claim: the broker mints one for a passthrough agent's owner. Resolution goes through the one
     shared helper (``app.api.mcp_policy.credential_agent_id``) the REST
     passthrough uses, which also requires the token's subject to own the
-    session's agent.
+    session's agent. The subject is the verified access token's, like
+    ``_current_caller_id``: after an account merge the stored token row names
+    the surviving account while the JWT still names the merged one.
     """
     access = get_access_token()
     if access is None or not access.token:
@@ -321,8 +323,10 @@ def _current_caller_agent_id() -> str | None:
         logger.exception("Streamable MCP: caller agent resolution failed")
         return None
     session_id = payload.get("chat_session_id")
-    sub = payload.get("sub")
-    if not session_id or not sub or payload.get("typ") == "agent_session":
+    if not session_id or payload.get("typ") == "agent_session":
+        return None
+    sub = getattr(access, "subject", None) or payload.get("sub")
+    if not sub:
         return None
     from app.api.mcp_policy import credential_agent_id
 
@@ -338,7 +342,7 @@ def _current_passthrough_caller() -> object | None:
 
         payload = verify_token(access.token) or {}
         if payload.get("typ") != "agent_session" and not payload.get("chat_session_id"):
-            sub = payload.get("sub")
+            sub = getattr(access, "subject", None) or payload.get("sub")
             return str(sub) if sub else None
         from app.auth.pat_resolver import resolve_token_to_user
         from app.auth.session_principal import AgentPrincipal, PRINCIPAL_TYPES
@@ -351,7 +355,11 @@ def _current_passthrough_caller() -> object | None:
         return principal
     if payload.get("typ") == "agent_session":
         return principal if isinstance(principal, AgentPrincipal) else None
-    sub = payload.get("sub")
+    from src.source_access.principal import read_actor
+
+    if isinstance(principal, dict) and read_actor(principal) is not None:
+        return principal
+    sub = getattr(access, "subject", None) or payload.get("sub")
     return str(sub) if principal is not None and sub else None
 
 
@@ -814,7 +822,12 @@ def mount_root_route(streamable_app: ASGIApp, mount_path: str = "/api/mcp/http")
     return Route(mount_path, endpoint=_ForwardToStreamable(), methods=["GET", "POST", "DELETE", "OPTIONS"])
 
 
-class _FixMcpOAuthResourceMetadataMiddleware:
+_SDK_AUTH_REQUIRED = 'Bearer error="invalid_token", error_description="Authentication required"'
+_AUTH_REQUIRED_DESCRIPTION = "Authentication required. Use a personal access token (PAT) or an MCP OAuth access token."
+_AUTH_REQUIRED_BODY = json.dumps({"error": "invalid_token", "error_description": _AUTH_REQUIRED_DESCRIPTION}).encode()
+
+
+class _McpOAuthChallengeMiddleware:
     """Rewrite ``WWW-Authenticate`` resource_metadata for the dialled host.
 
     Two independent jobs share this one rewrite site, since both need the
@@ -831,9 +844,6 @@ class _FixMcpOAuthResourceMetadataMiddleware:
        configured with the legacy hostname must not be handed a
        ``resource_metadata`` URL for a host it never asked about.
 
-    Any other case (pinned + canonical host, or pinned + an unrecognized
-    host) passes through untouched — the SDK's own pinned-issuer value is
-    already correct there.
     """
 
     def __init__(self, app: ASGIApp):
@@ -850,27 +860,35 @@ class _FixMcpOAuthResourceMetadataMiddleware:
             origin = public_base_url(request=request)
         else:
             origin = alias_public_base_url(request=request)
-        if origin is None:
-            await self.app(scope, receive, send)
-            return
+        correct_metadata_url = f"{origin}{_MCP_OAUTH_PROTECTED_RESOURCE_PATH}" if origin is not None else None
+        add_auth_hint = False
 
-        correct_metadata_url = f"{origin}{_MCP_OAUTH_PROTECTED_RESOURCE_PATH}"
-
-        async def send_wrapper(message):
+        async def send_wrapper(message: Message) -> None:
+            nonlocal add_auth_hint
             if message["type"] == "http.response.start":
                 headers = []
                 for name, value in message.get("headers", []):
                     if name.lower() == b"www-authenticate":
-                        text = value.decode("latin-1")
-                        if "resource_metadata=" in text:
-                            text = re.sub(
+                        challenge = value.decode("latin-1")
+                        if message["status"] == 401 and challenge.startswith(_SDK_AUTH_REQUIRED):
+                            add_auth_hint = True
+                            challenge = challenge.replace("Authentication required", _AUTH_REQUIRED_DESCRIPTION, 1)
+                        if correct_metadata_url is not None and "resource_metadata=" in challenge:
+                            challenge = re.sub(
                                 r'resource_metadata="[^"]*"',
                                 f'resource_metadata="{correct_metadata_url}"',
-                                text,
+                                challenge,
                             )
-                        value = text.encode("latin-1")
+                        value = challenge.encode("latin-1")
                     headers.append((name, value))
+                if add_auth_hint:
+                    headers = [(name, value) for name, value in headers if name.lower() != b"content-length"]
+                    headers.append((b"content-length", str(len(_AUTH_REQUIRED_BODY)).encode()))
                 message = {**message, "headers": headers}
+            elif message["type"] == "http.response.body" and add_auth_hint:
+                if message.get("more_body", False):
+                    return
+                message = {**message, "body": _AUTH_REQUIRED_BODY}
             await send(message)
 
         await self.app(scope, receive, send_wrapper)
@@ -1034,8 +1052,7 @@ def _make_streamable_app() -> ASGIApp:
     # actually paste — not only at the SDK-internal /mcp sub-path.
     rooted = _ServeStreamableAtMountRootMiddleware(SingleResponseMiddleware(inner))
     # Layer 1: patch WWW-Authenticate resource_metadata for proxied deployments.
-    wrapped = _FixMcpOAuthResourceMetadataMiddleware(rooted)
-    wrapped.state = inner.state
+    wrapped = _McpOAuthChallengeMiddleware(rooted)
     # Layer 2: patch the FastMCP sub-app's own OAuth discovery to add 'none'
     # so VS Code native MCP proceeds with Dynamic Client Registration.
     patched = _PatchPublicClientDiscoveryMiddleware(wrapped)
@@ -1093,6 +1110,88 @@ def _register_dynamic_tools(mcp: MCPServer) -> None:
     except Exception:
         logger.exception("Streamable MCP: tool-call audit install failed")
     mcp.middleware.append(_mark_always_loaded_tools)
+
+    def _read_only_hint(name: str) -> bool:
+        tool = mcp._tool_manager.get_tool(name)
+        if tool is not None:
+            return getattr(getattr(tool, "annotations", None), "read_only_hint", None) is True
+        from app.api.mcp.tools_generator import passthrough_catalog
+        from app.auth.scoring_identity import passthrough_attested_read_only
+
+        row = passthrough_catalog(lambda n: mcp._tool_manager.get_tool(n) is not None).serveable.get(name)
+        return row is not None and passthrough_attested_read_only(row)
+
+    def _scoring_tool_refusal(binding: Any, session_id: Any, name: str) -> str | None:
+        from app.auth.scoring_identity import (
+            REFUSAL_CODE,
+            REFUSAL_DETAIL,
+            ScoringAuthorityLost,
+            checked_binding,
+            tool_allowed,
+        )
+        from src.audit_helpers import log_safe
+        from src.repositories import chat_session_repo
+
+        try:
+            session = chat_session_repo().get_session(session_id) if isinstance(session_id, str) else None
+            checked_binding(session, binding)
+        except ScoringAuthorityLost as lost:
+            if lost.reason in ("session_closed", "binding_mismatch"):
+                log_safe(
+                    action="brain_score.authority_lost",
+                    user_id=binding.initiator_user_id,
+                    params={
+                        "run": binding.run_id,
+                        "attempt": binding.attempt_id,
+                        "persona": binding.acting_user_id,
+                        "reason": lost.reason,
+                        "tool": name[:200],
+                    },
+                    result="denied",
+                    client_kind="mcp",
+                )
+            return "scoring_authority_lost: This Brain Score attempt is no longer authorized."
+        if tool_allowed(name, _read_only_hint(name)):
+            return None
+        log_safe(
+            action="brain_score.request_refused",
+            user_id=binding.initiator_user_id,
+            params={
+                "run": binding.run_id,
+                "attempt": binding.attempt_id,
+                "persona": binding.acting_user_id,
+                "tool": name[:200],
+            },
+            result="denied",
+            client_kind="mcp",
+        )
+        return f"{REFUSAL_CODE}: {REFUSAL_DETAIL}"
+
+    async def _refuse_scoring_writes(ctx: Any, call_next: Callable[[Any], Any]) -> Any:
+        if getattr(ctx, "method", None) != "tools/call":
+            return await call_next(ctx)
+        access = get_access_token()
+        if access is None or not access.token:
+            return await call_next(ctx)
+        from app.auth.jwt import verify_token
+        from app.auth.scoring_identity import binding_from_claims
+
+        claims = verify_token(access.token) or {}
+        binding = binding_from_claims(claims)
+        if binding is None:
+            return await call_next(ctx)
+        params = ctx.params if isinstance(ctx.params, Mapping) else {}
+        name = params.get("name")
+        refusal = await asyncio.to_thread(
+            _scoring_tool_refusal, binding, claims.get("chat_session_id"), name if isinstance(name, str) else ""
+        )
+        if refusal is None:
+            return await call_next(ctx)
+        from mcp.types import CallToolResult, TextContent
+
+        return CallToolResult(content=[TextContent(type="text", text=refusal)], is_error=True)
+
+    mcp.middleware.append(_refuse_scoring_writes)
 
 
 def _requested_surface(ctx: Any) -> str | None:

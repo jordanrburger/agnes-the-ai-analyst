@@ -77,6 +77,7 @@ import type {
   RetargetBody,
   StatementEditBody,
 } from '../../../../features/improvement/types'
+import { useValidatedSearch } from '../../../../useValidatedSearch'
 
 export const Route = createFileRoute('/admin/improvement/proposals/$proposal_id')({
   validateSearch: (raw: Record<string, unknown>): ReviewSearch => ({
@@ -112,7 +113,7 @@ const decisionMessage = (
 
 function ProposalRoute() {
   const { proposal_id } = Route.useParams()
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => improvementApi(api), [api])
   const requests = useMemo(() => decisionRequestsApi(api), [api])

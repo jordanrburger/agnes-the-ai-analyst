@@ -81,6 +81,7 @@ class HistoryMessageFrame(_Stamped):
     sender_agent: FrameSenderAgent | None = None
     client_msg_id: str | None = None
     message_id: str | None = None
+    turn_id: str | None = None
 
 
 class UserMessageAckFrame(_Frame):
@@ -231,11 +232,20 @@ class CantHelp(_Frame):
     reason: str
 
 
+class BrainSource(_Frame):
+    page_id: str
+    title: str
+    url: str | None = None
+    taught_by: str | None = None
+    changed_at: str | None = None
+
+
 class AnswerSources(_Frame):
     declared: bool
     claims: list[SourceClaim]
     card: AnswerCard | None = None
     cant_help: CantHelp | None = None
+    brain: list[BrainSource] | None = None
 
 
 class ConversationArtifact(_Frame):

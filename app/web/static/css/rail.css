@@ -4280,6 +4280,18 @@ html[data-ui-layout="rail"] .rail-collapse-toggle-close {
         position: sticky;
         top: 0;
     }
+    html[data-ui-layout="rail"] .rail:not(.is-nav-open) {
+        transition: transform var(--ds-motion-med) var(--ds-ease-standard), margin-bottom var(--ds-motion-med) var(--ds-ease-standard);
+    }
+    html[data-ui-layout="rail"][data-chrome-hidden] .rail:not(.is-nav-open):not(:focus-within) {
+        transform: translateY(-100%);
+    }
+    html[data-ui-layout="rail"][data-chrome-hidden] body:has(.rail) {
+        --app-header-height: 0px;
+    }
+    html[data-ui-layout="rail"][data-chrome-hidden] body:has(.container--app-screen):not(:has(.viewer-page[data-page-scroll])) .rail:not(.is-nav-open):not(:focus-within) {
+        margin-bottom: calc(-1 * var(--rail-bar-h, 0px));
+    }
     html[data-ui-layout="rail"] .rail-collapse-toggle.has-unread {
         position: relative;
     }
@@ -4354,6 +4366,9 @@ html[data-ui-layout="rail"] .rail-collapse-toggle-close {
 @media (max-width: 1024px) and (prefers-reduced-motion: reduce) {
     html[data-ui-layout="rail"] .rail.is-nav-open {
         animation: none;
+    }
+    html[data-ui-layout="rail"] .rail:not(.is-nav-open) {
+        transition: none;
     }
 }
 
@@ -4648,23 +4663,6 @@ html[data-ui-layout="rail"] .rail-topic-icon svg {
 
 html[data-ui-layout="rail"] .rail-topic-row.is-active .rail-topic-icon {
     color: inherit;
-}
-
-html[data-ui-layout="rail"] .rail-topic-new-form {
-    padding: 2px var(--rail-row-pad-x) 2px 0;
-}
-
-html[data-ui-layout="rail"] .rail-topic-new-input {
-    width: 100%;
-    box-sizing: border-box;
-    padding: 4px 8px;
-    font: inherit;
-    font-size: var(--fs-13, 13px);
-    line-height: var(--lhr-13);
-    color: var(--ds-text-primary);
-    background: var(--ds-surface);
-    border: 1px solid var(--ds-border);
-    border-radius: var(--ds-radius-btn);
 }
 
 html[data-ui-layout="rail"] .rail-topic-new-error {

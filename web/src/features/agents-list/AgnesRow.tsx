@@ -5,7 +5,7 @@ import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { ListRow } from '../../patterns/ListRow'
 import { agentListHref } from './AgentRow'
 import { agentStatus, faceState, rowStatus, type AgentIndexRow } from './model'
-import { AgentStatusSlot, RowMenuAction } from './SimpleAgentRow'
+import { AgentStatusSlot, RowMenuAction, TopicArrow, type TopicToggle } from './SimpleAgentRow'
 import { ROW_MENU_KEYS, useRowMenu } from './useRowMenu'
 
 const plainClick = (e: MouseEvent) =>
@@ -18,6 +18,7 @@ export function AgnesRow({
   unread,
   menu,
   onOpen,
+  topicToggle,
 }: {
   agent: AgentIndexRow
   brand: string
@@ -25,6 +26,7 @@ export function AgnesRow({
   unread: boolean
   menu: OverflowMenuItem[]
   onOpen: (agent: AgentIndexRow) => void
+  topicToggle?: TopicToggle
 }) {
   const rowMenu = useRowMenu(menu)
   const hasMenu = rowMenu.items.length > 0
@@ -35,7 +37,16 @@ export function AgnesRow({
         size="hero"
         selected={open}
         unread={unread}
-        action={hasMenu ? <RowMenuAction name={brand} rowMenu={rowMenu} /> : undefined}
+        action={
+          hasMenu || topicToggle ? (
+            <>
+              {topicToggle ? (
+                <TopicArrow name={brand} toggle={topicToggle} compact={false} />
+              ) : null}
+              {hasMenu ? <RowMenuAction name={brand} rowMenu={rowMenu} /> : null}
+            </>
+          ) : undefined
+        }
         actionReveal="hover"
         aria-keyshortcuts={hasMenu ? ROW_MENU_KEYS : undefined}
         onContextMenu={rowMenu.onContextMenu}

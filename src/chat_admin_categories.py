@@ -44,7 +44,16 @@ def _create_user_body_category(body: Any) -> str:
     return "accounts"
 
 
+def _brain_score_question_body_category(body: Any) -> str:
+    if not isinstance(body, dict):
+        return "deletes_and_purges"
+    if body.get("remove_persona_ids"):
+        return "fixed:person_only"
+    return "knowledge"
+
+
 BODY_CLASSIFIERS: dict[str, Callable[[Any], str]] = {
+    "PATCH /api/admin/brain-score/questions/{question_id}": _brain_score_question_body_category,
     "POST /api/users": _create_user_body_category,
     "POST /api/jobs": _jobs_body_category,
     "POST /api/admin/server-config": _server_config_body_category,
@@ -104,6 +113,19 @@ ROUTE_CATEGORIES: dict[str, str] = {
     "POST /api/admin/artifacts/{artifact_id}/transfer-ownership": "ownership_transfers",
     "POST /api/admin/authoring-suggestions/{sid}/reject": "knowledge",
     "POST /api/admin/bigquery/test-connection": "secrets_and_sign_in",
+    "DELETE /api/admin/brain-score/personas/{persona_id}": "deletes_and_purges",
+    "DELETE /api/admin/brain-score/questions/{question_id}": "deletes_and_purges",
+    "DELETE /api/admin/brain-score/runs/{run_id}/test-data": "deletes_and_purges",
+    "DELETE /api/admin/brain-score/sets/{set_id}/story": "deletes_and_purges",
+    "POST /api/admin/brain-score/runs/{run_id}/cancel": "other_admin",
+    "POST /api/admin/brain-score/sets": "knowledge",
+    "PATCH /api/admin/brain-score/sets/{set_id}": "knowledge",
+    "POST /api/admin/brain-score/sets/{set_id}/archive": "knowledge",
+    "POST /api/admin/brain-score/sets/{set_id}/pin": "knowledge",
+    "POST /api/admin/brain-score/sets/{set_id}/questions": "knowledge",
+    "POST /api/admin/brain-score/sets/{set_id}/questions/reorder": "knowledge",
+    "POST /api/admin/brain-score/sets/{set_id}/unarchive": "knowledge",
+    "PUT /api/admin/brain-score/sets/{set_id}/story": "knowledge",
     "POST /api/admin/cache-warmup/run": "tables",
     "POST /api/admin/certification-requests/{request_id}/resolve": "knowledge",
     "POST /api/admin/certified-queries/{query_id}/check": "semantic",
@@ -259,6 +281,9 @@ ROUTE_CATEGORIES: dict[str, str] = {
     "DELETE /api/admin/ontology/drafts/{draft_id}": "deletes_and_purges",
     "PUT /api/admin/ontology/drafts/{draft_id}": "knowledge",
     "POST /api/admin/ontology/drafts/{draft_id}/import": "knowledge",
+    "POST /api/admin/ontology/drafts/{draft_id}/propose": "knowledge",
+    "POST /api/admin/ontology/drafts/{draft_id}/suggestions/{suggestion_id}/accept": "knowledge",
+    "POST /api/admin/ontology/drafts/{draft_id}/suggestions/{suggestion_id}/dismiss": "knowledge",
     "POST /api/admin/ontology/drafts/{draft_id}/save": "knowledge",
     "POST /api/admin/ontology/dry-run": "knowledge",
     "POST /api/admin/ops-export/runs": "audit_trail",
@@ -373,6 +398,7 @@ ROUTE_CATEGORIES: dict[str, str] = {
     "POST /api/admin/sharepoint/connections/{connection_id}/subtree-sweep": "other_admin",
     "POST /api/admin/sharepoint/connections/{connection_id}/webhook": "other_admin",
     "DELETE /api/admin/sharepoint/connections/{connection_id}/webhook/secret": "deletes_and_purges",
+    "POST /api/admin/document-reader-schedules/run-due": "jobs_routine",
     "POST /api/admin/sharepoint/extraction/run-due": "jobs_routine",
     "POST /api/admin/sharepoint/extraction/runs/{run_id}/cancel": "jobs_routine",
     "POST /api/admin/sharepoint/subscriptions/run-due": "jobs_routine",
@@ -382,6 +408,9 @@ ROUTE_CATEGORIES: dict[str, str] = {
     "POST /api/admin/source-connections": "secrets_and_sign_in",
     "DELETE /api/admin/source-connections/{connection_id}": "deletes_and_purges",
     "PUT /api/admin/source-connections/{connection_id}": "secrets_and_sign_in",
+    "DELETE /api/admin/source-connections/{connection_id}/document-readers/{user_id}": "deletes_and_purges",
+    "PUT /api/admin/source-connections/{connection_id}/document-readers/{user_id}": "secrets_and_sign_in",
+    "POST /api/admin/source-connections/{connection_id}/document-readers/{user_id}/verification-jobs": "jobs_routine",
     "DELETE /api/admin/source-connections/{connection_id}/chat-tools": "deletes_and_purges",
     "POST /api/admin/source-connections/{connection_id}/chat-tools": "secrets_and_sign_in",
     "DELETE /api/admin/source-connections/{connection_id}/secret": "deletes_and_purges",
@@ -453,6 +482,7 @@ ROUTE_CATEGORIES: dict[str, str] = {
     "POST /api/memory/proposals/{proposal_id}/promotion": "knowledge",
     "POST /api/memory/proposals/{proposal_id}/retargeting": "knowledge",
     "POST /api/memory/autopilot/runs": "knowledge",
+    "POST /api/memory/autopilot/widenings": "authority_graph",
     "POST /api/memory/use-report/judge": "knowledge",
     "POST /api/scripts/deploy": "other_admin",
     "POST /api/scripts/run": "other_admin",
@@ -468,7 +498,9 @@ ROUTE_CATEGORIES: dict[str, str] = {
     "PATCH /api/users/{user_id}": "accounts",
     "POST /api/users/{user_id}/activate": "accounts",
     "POST /api/users/{user_id}/deactivate": "accounts",
+    "POST /api/users/{user_id}/email": "accounts",
     "POST /api/users/{user_id}/identity-relink": "accounts",
+    "POST /api/users/{user_id}/merge": "accounts",
     "POST /api/v1/agents/run-due": "jobs_routine",
     "POST /api/v2/metadata-cache/refresh": "tables",
     "DELETE /auth/admin/tokens/{token_id}": "deletes_and_purges",
@@ -490,6 +522,7 @@ _DELETES = frozenset(
         "issue-connector-maintenance",
         "artifacts-access-ends",
         "service-account-token-expiry",
+        "brain-test-cleanup",
     }
 )
 
@@ -519,6 +552,7 @@ _OTHER_ADMIN = frozenset(
         "issue-answer-timeout",
         "knowledge-repository-share-writeback",
         "memory-question-asks",
+        "new-agent-cleanup",
         "personal-agent-deliver",
         "personal-agent-digest",
         "personal-agent-provision",
@@ -558,6 +592,7 @@ FIXED_JOB_KINDS: dict[str, str] = {
     "artifacts-reconcile": "internal_job",
     "artifacts-refresh": "internal_job",
     "brain-fast-path": "internal_job",
+    "brain-score-run": "internal_job",
     "session-facets": "break_glass",
     "session-sensitivity-rate": "break_glass",
     "session-taxonomy-name": "break_glass",
@@ -576,6 +611,8 @@ _ROUTINE = frozenset(
         "artifact-visits-close",
         "artifacts-code-review",
         "artifacts-expiry-reminders",
+        "artifacts-prepare",
+        "artifacts-prepare-pair",
         "artifacts-filtered-run",
         "artifacts-import",
         "artifacts-index",
@@ -601,7 +638,10 @@ _ROUTINE = frozenset(
         "data-app-tables-rebuild",
         "data-refresh",
         "distribution-mirror",
+        "document-reader-refresh",
+        "document-source-sync",
         "graph-record-reconcile",
+        "ontology-auto-proposal",
         "issue-triage",
         "issue-triage-sweep",
         "jira-org-refresh",

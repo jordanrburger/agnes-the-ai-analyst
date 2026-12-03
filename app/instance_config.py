@@ -15,6 +15,7 @@ from urllib.parse import unquote_to_bytes
 
 from config.loader import InstanceConfigNotFoundError
 from src.corporate_memory.allocation import RulesBudget
+from src.overlay_merge import REVIEWED_MANIFESTS_PATH
 from src.scheduler import parse_duration_minutes
 from src.session_analysis.agent_findings import (
     MIN_TOPICS,
@@ -61,16 +62,7 @@ _loaded_once: bool = False
 # `load_instance_config` returns early whenever it is not.
 _last_good_config: dict | None = None
 
-# ``(mtime_ns, size)`` of the writable overlay the last time this process
-# built `_instance_config` from it (or ``None`` when no overlay file existed
-# at that point). Compared against the file's CURRENT stat on every
-# `load_instance_config()` call so a save from a SIBLING process — this
-# deployment's `app`, `scheduler` and `extraction-worker` are separate
-# processes off the same image, each with its own copy of this module — is
-# observed within seconds, with no restart and no explicit `reset_cache()`
-# call from the process that didn't handle the save. See
-# `_overlay_fingerprint`.
-_overlay_cache_fingerprint: tuple[int, int] | None = None
+_overlay_cache_fingerprint: tuple[int, int, int, int] | None = None
 
 # ``id(_instance_config)`` at the moment this module itself last built and
 # cached it. The test suite widely relies on
@@ -145,20 +137,12 @@ def _overlay_file(state_dir):
     return state_dir / "instance.yaml"
 
 
-def _overlay_fingerprint(path) -> tuple[int, int] | None:
-    """``(mtime_ns, size)`` of ``path``, or ``None`` if it doesn't exist or
-    can't be stat'd. A plain ``stat()`` — no read — so it works even while
-    the file is unreadable to this process (0600 + uid mismatch): staleness
-    detection must not depend on the same permission the content read can
-    fail on. Two fields, not one: relying on mtime alone risks a same-tick
-    collision on filesystems with coarse timestamp resolution; a changed
-    size alone is still detected even then.
-    """
+def _overlay_fingerprint(path) -> tuple[int, int, int, int] | None:
     try:
         st = path.stat()
     except OSError:
         return None
-    return (st.st_mtime_ns, st.st_size)
+    return (st.st_mtime_ns, st.st_size, st.st_ctime_ns, st.st_mode)
 
 
 def _clear_derived_config_caches() -> None:
@@ -237,7 +221,7 @@ def reset_database_cache() -> None:
     reset_backend_state_cache()
 
 
-def _deep_merge(base: dict, patch: dict) -> dict:
+def _deep_merge(base: dict, patch: dict, *, path: tuple[str, ...] = ()) -> dict:
     """Deep-merge `patch` into `base`, returning a new dict.
 
     Dict-into-dict recurses; everything else (scalars, lists, None) is
@@ -247,11 +231,20 @@ def _deep_merge(base: dict, patch: dict) -> dict:
     """
     out = dict(base)
     for key, value in patch.items():
-        if isinstance(value, dict) and isinstance(out.get(key), dict):
-            out[key] = _deep_merge(out[key], value)
+        leaf = (*path, key)
+        if leaf != REVIEWED_MANIFESTS_PATH and isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = _deep_merge(out[key], value, path=leaf)
         else:
             out[key] = value
     return out
+
+
+def _without_reviewed_manifest_approvals(config: dict) -> dict:
+    section, setting = REVIEWED_MANIFESTS_PATH
+    sources = config.get(section)
+    if isinstance(sources, dict) and setting in sources:
+        return {**config, section: {**sources, setting: {}}}
+    return config
 
 
 def load_instance_config(*, strict: bool = False) -> dict:
@@ -297,6 +290,12 @@ def normalize_renamed_feature_keys(layer: Any) -> Any:
     return {**layer, "features": features}
 
 
+def config_revision() -> tuple[int, tuple[int, int, int, int] | None]:
+    load_instance_config()
+    with _instance_config_lock:
+        return (_reset_generation, _overlay_cache_fingerprint)
+
+
 def _load_instance_config(*, strict: bool = False) -> dict:
     from app.secrets import _state_dir
 
@@ -317,7 +316,7 @@ def _load_instance_config(*, strict: bool = False) -> dict:
     return config
 
 
-def _cached_instance_config(overlay_path: Any, fingerprint: tuple[int, int] | None) -> dict | None:
+def _cached_instance_config(overlay_path: Any, fingerprint: tuple[int, int, int, int] | None) -> dict | None:
     global _instance_config
     with _instance_config_lock:
         cached = _instance_config
@@ -339,7 +338,7 @@ def _cached_instance_config(overlay_path: Any, fingerprint: tuple[int, int] | No
 
 
 def _publish_instance_config(
-    overlay_path: Any, fingerprint: tuple[int, int] | None, generation: int, config: dict, *, good: bool
+    overlay_path: Any, fingerprint: tuple[int, int, int, int] | None, generation: int, config: dict, *, good: bool
 ) -> bool:
     global _instance_config, _loaded_once, _last_good_config
     global _overlay_cache_fingerprint, _last_built_instance_config_id
@@ -480,7 +479,7 @@ def _build_instance_config(overlay_path: Any, *, strict: bool = False) -> tuple[
                     overlay_path,
                     exc,
                 )
-                return _last_good_config, False
+                return _without_reviewed_manifest_approvals(_last_good_config), False
             raise InstanceConfigUnreadable(
                 f"cannot read the instance.yaml overlay at {overlay_path}: {exc}. "
                 "The file exists but is not readable by this process — it is mode 0600, "
@@ -543,7 +542,7 @@ def _build_instance_config(overlay_path: Any, *, strict: bool = False) -> tuple[
             "until the file is repaired",
             overlay_path,
         )
-        return _last_good_config, False
+        return _without_reviewed_manifest_approvals(_last_good_config), False
 
     # LAST, over both layers: a deployment-pinned credential endpoint wins
     # over whatever instance.yaml (static or overlay) holds underneath it.
@@ -553,7 +552,7 @@ def _build_instance_config(overlay_path: Any, *, strict: bool = False) -> tuple[
     # already-pinned config.
     base = _apply_config_endpoint_locks(base)
 
-    return base, True
+    return (_without_reviewed_manifest_approvals(base) if overlay_degraded else base), True
 
 
 def _log_missing_static_config(error: Exception, overlay_path: Any, *, overlay_applied: bool) -> None:
@@ -1335,12 +1334,6 @@ def get_artifact_viewer_enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("artifact_viewer"))
-
-
-def get_semantic_source_vault_token_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("semantic_source_vault_token"))
 
 
 def get_data_app_alert_cooldown_minutes() -> int:
@@ -3042,6 +3035,13 @@ def get_guardrails_review_model() -> str:
     return resolve_model_tier(raw)
 
 
+GUARDRAILS_REVIEW_MAX_BYTES_BOUNDS = (256 * 1024, 64 * 1024, 1_968_000)
+
+
+def get_guardrails_review_max_bytes() -> int:
+    return _strict_bounded_int("guardrails", "review_max_bytes", GUARDRAILS_REVIEW_MAX_BYTES_BOUNDS)
+
+
 def get_mcp_source_url_strict() -> bool:
     """Whether an MCP source's ``url`` must be https to a public address.
 
@@ -3068,19 +3068,17 @@ def get_connect_page_enabled() -> bool:
 
 
 def get_mcp_connector_ui_enabled() -> bool:
-    """Whether the user-facing MCP connector surface is exposed: the
-    ``/me/ai-connector`` and ``/mcp-connect`` install-instruction pages, the
-    MCP tab of ``/home#connect``, and their nav / command-palette
-    entries.
+    """Whether setup is shown for MCP clients that reach the server from their
+    vendor's cloud: the Claude connector (claude.ai, Claude desktop) and
+    ChatGPT (agents with ``switch="mcp_connector_ui"`` in
+    ``app/web/agent_registry.py``).
 
-    On by default — upstream behavior is unchanged. An instance opts out
-    with ``AGNES_MCP_CONNECTOR_UI_ENABLED=0`` (or ``mcp.connector_ui_enabled:
+    On by default. An instance opts out with
+    ``AGNES_MCP_CONNECTOR_UI_ENABLED=0`` (or ``mcp.connector_ui_enabled:
     false`` in instance.yaml) when it is reachable only on a private network
-    (VPN, intranet hostname/address): in-network MCP clients keep working
-    either way, but a cloud-side connector client resolved from outside the
-    network can never reach the endpoint, so showing its install
-    instructions would show a setup path that cannot work. See
-    docs/DEPLOYMENT.md for the VPN/intranet-only posture this backs.
+    (VPN, intranet hostname/address), which those clients can never reach.
+    Setups that work in-network stay. See docs/DEPLOYMENT.md for the
+    VPN/intranet-only posture this backs.
 
     Gates UI ONLY — never the MCP protocol itself. ``/api/mcp/http`` and
     ``/api/mcp/sse`` keep serving any client that can reach them regardless
@@ -3108,12 +3106,16 @@ COMPANY_DECISIONS_BOUNDS: dict[str, tuple[int, int, int]] = {
 }
 
 
-def _company_decisions_int(key: str) -> int:
-    default, lo, hi = COMPANY_DECISIONS_BOUNDS[key]
-    raw = get_value("company_decisions", key, default=default)
+def _strict_bounded_int(section: str, key: str, bounds: tuple[int, int, int]) -> int:
+    default, lo, hi = bounds
+    raw = get_value(section, key, default=default)
     if not isinstance(raw, int) or isinstance(raw, bool):
         return default
     return max(lo, min(hi, raw))
+
+
+def _company_decisions_int(key: str) -> int:
+    return _strict_bounded_int("company_decisions", key, COMPANY_DECISIONS_BOUNDS[key])
 
 
 def get_company_decisions_request_file_per_minute() -> int:
@@ -3181,9 +3183,7 @@ def get_guardrails_stuck_review_grace_seconds() -> int:
     write, the row would otherwise sit at pending_llm forever — admin
     queue surfaces it indefinitely; submitter never gets a verdict.
 
-    Default 1800s (30 min) comfortably exceeds the Sonnet/Opus p99
-    wall time for the configured ``MAX_REVIEW_BYTES`` payload. Set to
-    0 to disable the reaper entirely.
+    Default 1800s (30 min). Set to 0 to disable the reaper entirely.
     """
     val = get_value("guardrails", "stuck_review_grace_seconds", default=1800)
     try:
@@ -4640,6 +4640,50 @@ def _clamped_float(raw: object, *, default: float, lo: float, hi: float) -> floa
     if math.isnan(value) or math.isinf(value):
         return default
     return min(max(value, lo), hi)
+
+
+BRAIN_SCORE_BUDGET_BOUNDS = (15.0, 0.0, 1000.0)
+BRAIN_SCORE_PARALLEL_BOUNDS = (2, 1, 4)
+BRAIN_SCORE_TIMEOUT_BOUNDS = (600, 60, 3600)
+BRAIN_SCORE_WEIGHT_DEFAULTS: dict[str, float] = {"trusted": 1.0, "sourced": 0.75, "improvised": 0.5, "wrong": 0.0}
+
+
+@dataclass(frozen=True)
+class BrainScoreSettings:
+    weights: dict[str, float]
+    default_budget_usd: float
+    parallel_attempts: int
+    attempt_timeout_s: int
+
+
+def get_brain_score_settings() -> BrainScoreSettings:
+    raw_weights = get_value("brain_score", "weights", default=None)
+    source = raw_weights if isinstance(raw_weights, dict) else {}
+    weights = {
+        key: _clamped_float(source.get(key, default), default=default, lo=0.0, hi=1.0)
+        for key, default in BRAIN_SCORE_WEIGHT_DEFAULTS.items()
+    }
+    budget, budget_lo, budget_hi = BRAIN_SCORE_BUDGET_BOUNDS
+    parallel, parallel_lo, parallel_hi = BRAIN_SCORE_PARALLEL_BOUNDS
+    timeout, timeout_lo, timeout_hi = BRAIN_SCORE_TIMEOUT_BOUNDS
+    return BrainScoreSettings(
+        weights=weights,
+        default_budget_usd=_clamped_float(
+            get_value("brain_score", "default_budget_usd", default=budget), default=budget, lo=budget_lo, hi=budget_hi
+        ),
+        parallel_attempts=clamped_int(
+            get_value("brain_score", "parallel_attempts", default=parallel),
+            default=parallel,
+            lo=parallel_lo,
+            hi=parallel_hi,
+        ),
+        attempt_timeout_s=clamped_int(
+            get_value("brain_score", "attempt_timeout_s", default=timeout),
+            default=timeout,
+            lo=timeout_lo,
+            hi=timeout_hi,
+        ),
+    )
 
 
 def memory_fast_path_catch_target() -> float:

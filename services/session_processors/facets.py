@@ -17,7 +17,6 @@ turn, and the expensive call is worth skipping in that case.
 from __future__ import annotations
 
 import logging
-import re
 import time
 from collections import Counter
 from collections.abc import Callable
@@ -33,9 +32,9 @@ from connectors.llm.exceptions import LLMTimeoutError
 from services.session_pipeline.contract import TICK_DEADLINE, ProcessorResult, SessionNotSettled
 from services.session_pipeline.lib import (
     CONVERSATION_TURN_TYPES,
-    INJECTED_PROMPT_PREFIXES,
-    LEADING_SYSTEM_REMINDERS,
+    HUMAN_ROLE,
     parse_jsonl,
+    prompt_author,
     thread_id_of,
 )
 from services.session_processors.telemetry_merge import held_by_another_owner, marked_private, store_owns_file
@@ -85,8 +84,6 @@ _MESSAGE_TYPES = CONVERSATION_TURN_TYPES | {_LEGACY_TOOL_RESULT_TYPE}
 
 _ATTACHMENT_TYPE = "attachment"
 _QUEUED_ATTACHMENT = "queued_command"
-_PEER_WRAPPER = re.compile(r"</?(?:cross-session-message|agent-message)\b[^>]*>")
-PEER_ROLE = "other_session"
 
 #: Upper bound on one ``extract_facets`` call's wall clock, passed as
 #: ``timeout_s``. Inside a budgeted runner tick the call gets what is LEFT of
@@ -173,18 +170,21 @@ def _queued_message(attachment: Any) -> Message | None:
         return None
     if attachment.get("commandMode") != "prompt":
         return None
-    text = _content_text(attachment.get("prompt")).strip()
-    origin = attachment.get("origin")
-    kind = origin.get("kind") if isinstance(origin, dict) else None
-    if kind == "peer" or text.startswith("<cross-session-message"):
-        body = _PEER_WRAPPER.sub("", text).strip()
-        return Message(role=PEER_ROLE, content=body) if body else None
-    text = LEADING_SYSTEM_REMINDERS.sub("", text).strip()
-    if attachment.get("isMeta") or not text or text.startswith(INJECTED_PROMPT_PREFIXES):
+    kind = _origin_kind(attachment)
+    authored = prompt_author(
+        _content_text(attachment.get("prompt")), origin_kind=kind, is_meta=bool(attachment.get("isMeta"))
+    )
+    if authored is None:
         return None
-    if kind == "human" or (kind is None and not text.startswith("<")):
-        return Message(role="user", content=text)
-    return None
+    role, text = authored
+    if role == HUMAN_ROLE and kind is None and text.startswith("<"):
+        return None
+    return Message(role=role, content=text)
+
+
+def _origin_kind(carrier: dict) -> object:
+    origin = carrier.get("origin")
+    return origin.get("kind") if isinstance(origin, dict) else None
 
 
 def _tool_result(carrier: dict, tool_use_id: str, names: dict[str, str], inputs: dict[str, str]) -> ToolResult:
@@ -208,6 +208,7 @@ def record_from_turns(turns: list[dict], thread_id: str, user_id: str | None = N
     tool_results: list[ToolResult] = []
     errors_by_name: Counter[str] = Counter()
     user_turns = 0
+    reattributed = 0
     timestamps: list[datetime] = []
     model: str | None = None
 
@@ -282,6 +283,17 @@ def record_from_turns(turns: list[dict], thread_id: str, user_id: str | None = N
         # supported case.
         if raw_role == "user" and has_tool_result and not text.strip():
             role = "tool"
+        elif raw_role == "user" and text.strip():
+            authored = prompt_author(
+                text,
+                origin_kind=_origin_kind(turn),
+                is_meta=bool(turn.get("isMeta") or turn.get("isCompactSummary")),
+            )
+            if authored != (HUMAN_ROLE, text.strip()):
+                reattributed += 1
+            role, text = authored if authored else ("tool" if has_tool_result else "", "")
+            if role == HUMAN_ROLE:
+                user_turns += 1
         else:
             role = raw_role
             if role == "user":
@@ -337,6 +349,7 @@ def record_from_turns(turns: list[dict], thread_id: str, user_id: str | None = N
         # became of its work.
         external_outcome_rating=None,
         user_id=user_id,
+        reattributed_prompts=reattributed,
     )
 
 
@@ -501,6 +514,10 @@ class FacetsProcessor:
         # A raise here is deliberate: the runner will NOT mark the session
         # processed, so a transient LLM failure retries on the next tick.
         definitions = definitions_for_record(record) if brain_definitions == "resolve" else brain_definitions
+        if record.reattributed_prompts:
+            from app.worker.kinds_session_facets import note_prompt_author_rendering
+
+            note_prompt_author_rendering()
         try:
             facets = extract_facets(
                 record,

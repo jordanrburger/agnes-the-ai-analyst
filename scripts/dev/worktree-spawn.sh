@@ -6,11 +6,6 @@
 #
 # Example:
 #   scripts/dev/worktree-spawn.sh fix/auth-redirect main
-#
-# What it does:
-#   1. Creates .worktrees/<slug>/ off <base-branch> (default: current HEAD).
-#   2. Symlinks user/, .venv/, .env, data/  -> main checkout (single-writer state stays put).
-#   3. Prints next steps (cd, COMPOSE_PROJECT_NAME hint).
 
 set -euo pipefail
 
@@ -35,9 +30,6 @@ fi
 
 git worktree add "$WT_DIR" -b "$BRANCH" "$BASE"
 
-# Symlink shared, single-writer state. Worktree gets isolated source files
-# but shares the heavy/stateful bits with the main checkout. The same script
-# runs from the SessionStart hook for worktrees Claude Code creates itself.
 "$REPO_ROOT/scripts/dev/worktree-link-shared.sh" "$WT_DIR"
 
 cat <<EOF

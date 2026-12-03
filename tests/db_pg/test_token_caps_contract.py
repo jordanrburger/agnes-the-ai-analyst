@@ -182,3 +182,27 @@ def test_tokens_of_several_people_come_back_from_one_read(seeded_app_both):
     assert ids() >= {"a1", "a2", "m1"} and "o1" not in ids()
     assert "a2" not in ids(include_revoked=False) and "a1" in ids(include_revoked=False)
     assert repo.list_for_users([]) == []
+
+
+def test_repeat_use_advances_the_timestamp_only_for_the_recorded_ip(seeded_app_both):
+    from src.repositories import access_token_repo
+
+    repo = access_token_repo()
+    token_id = uuid.uuid4().hex
+    repo.create(
+        id=token_id,
+        user_id="analyst1",
+        name="repeat use",
+        token_hash=uuid.uuid4().hex,
+        prefix=token_id[:8],
+    )
+    repo.mark_used(token_id, ip="10.0.0.1")
+    original = repo.get_by_id(token_id)
+
+    repo.mark_repeat_use(token_id, ip="10.0.0.2")
+    assert repo.get_by_id(token_id)["last_used_at"] == original["last_used_at"]
+
+    repo.mark_repeat_use(token_id, ip="10.0.0.1")
+    updated = repo.get_by_id(token_id)
+    assert updated["last_used_at"] > original["last_used_at"]
+    assert updated["last_used_ip"] == original["last_used_ip"] == "10.0.0.1"

@@ -195,11 +195,13 @@ def test_early_socket_admission_echoes_once_after_ack_to_live_sinks(admission_se
             assert saved is not None and ack["message_id"] == saved.id
             echoed = [item for item in peer.sent if item["type"] == "user_msg"]
             assert len(echoed) == 1
-            assert {key: echoed[0][key] for key in ("content", "sender_email", "message_id", "client_msg_id")} == {
+            keys = ("content", "sender_email", "message_id", "client_msg_id", "turn_id")
+            assert {key: echoed[0][key] for key in keys} == {
                 "content": frame["text"],
                 "sender_email": chat.user_email,
                 "message_id": saved.id,
                 "client_msg_id": "echo-submit",
+                "turn_id": saved.turn_id,
             }
             ordered = [item["type"] for item in sender.sent if item["type"] in {"user_message_ack", "user_msg"}]
             assert ordered == ["user_message_ack", "user_msg"]
@@ -232,6 +234,40 @@ def test_early_socket_admission_echoes_once_after_ack_to_live_sinks(admission_se
             await manager.shutdown(budget_s=2)
 
     asyncio.run(run())
+
+
+
+def test_a_plain_submit_ack_and_echo_carry_the_turn_of_the_saved_message(admission_service):
+    from types import SimpleNamespace
+
+    from app.api.chat import _deliver_user_msg
+    from tests.chat_fakes import FakeWS
+
+    repo, _config, _settings = admission_service
+    chat = repo.create_session(user_email="owner@example.com", surface=Surface.WEB)
+    echoes: list[dict] = []
+
+    class Manager:
+        async def send_user_message(self, chat_id, text, *, sender_email, client_msg_id):
+            return repo.append_message(
+                session_id=chat_id,
+                role="user",
+                content=text,
+                sender_email=sender_email,
+                turn_id="turn-plain",
+                client_msg_id=client_msg_id,
+            ).id
+
+        async def announce_user_message(self, chat_id, **kwargs):
+            echoes.append(kwargs)
+
+    ws = FakeWS()
+    ws.app = SimpleNamespace(state=SimpleNamespace(chat_repo=repo))
+    asyncio.run(
+        _deliver_user_msg(ws, Manager(), chat.id, "A second topic", sender_email=chat.user_email, client_msg_id="plain")
+    )
+    assert ws.sent[-1]["type"] == "user_message_ack" and ws.sent[-1]["turn_id"] == "turn-plain"
+    assert echoes[-1]["turn_id"] == "turn-plain"
 
 
 def test_live_switch_denies_new_work_but_saved_work_is_revalidated_and_can_settle(admission_service):

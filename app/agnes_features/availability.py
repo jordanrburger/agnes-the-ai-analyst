@@ -118,7 +118,7 @@ def _issue_reports(ctx: CapabilityContext) -> FeatureAvailability:
 RESOLVERS: dict[str, Resolver] = {
     "chat": _chat,
     "chat_data_overview": _chat_switch("chat_data_overview"),
-    "chat_user_memory": _chat_user_memory,
+    "user_memory": _chat_user_memory,
     "agent_profiles": _agent_profiles,
     "agent_inbound_triggers": _postgres_switch("agent_inbound_triggers"),
     "agent_run_cancel": _switch("agent_run_cancel"),
@@ -131,6 +131,7 @@ RESOLVERS: dict[str, Resolver] = {
     "access_policies": _switch("access_policies"),
     "extraction_facts": _switch("extraction_facts"),
     "claude_http_mcp": _switch("claude_http_mcp"),
+    "mcp_connector_ui": _switch("mcp_connector_ui"),
     "session_analysis": _switch("session_analysis"),
 }
 CAPABILITY_KEYS = frozenset(RESOLVERS)

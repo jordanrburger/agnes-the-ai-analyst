@@ -84,6 +84,9 @@ export const readOnlyCopy = (kind: string | null | undefined): string =>
 export const RECONNECT_FAILED_COPY =
   'Could not get back to this conversation. Your saved messages are still available — reload the page to reconnect.'
 
+export const STALE_PROBLEM_COPY =
+  'A problem was reported. Your saved messages are still available; try continuing here.'
+
 export const START_FAILED_COPY =
   'This conversation could not start right now. Nothing is wrong on your side — try again in a moment or reload the page.'
 
@@ -106,6 +109,17 @@ const TRANSIENT =
 const ACTIONABLE =
   /(^|\D)(40[0-9]|41[0-9]|42[0-9])(\D|$)|too large|too big|not allowed|unsupported|access_denied|forbidden|csrf|validation_failed|invalid|no header|\blimit\b|\bmaximum\b|\bup to\b|\baccepted\b|not_configured|no_provider|provider_unavailable|not configured|unknown command/i
 const FAULT = /(^|\D)5\d\d(\D|$)|subprocess_crashed|signal \d|crashed|internal/i
+
+const ENGINE_MISSING = /not_configured|no_provider|provider_unavailable|integration/i
+
+export const isEngineMissing = (raw: string, kind: string) => ENGINE_MISSING.test(`${kind} ${raw}`)
+
+export const ENGINE_SETUP_HREF = '/admin/server-config/ai'
+
+export const openEngineSetup = () => window.location.assign(ENGINE_SETUP_HREF)
+
+export const engineMissingCopy = (brand: string) =>
+  `Chat isn't set up on this instance yet, so ${brand} can't answer. Your question is saved.`
 
 export const isReadOnlyKind = (kind: string | null | undefined) =>
   !!kind && Object.hasOwn(READ_ONLY_COPY, kind)
@@ -133,8 +147,12 @@ export const updatedCopy = (brand: string) => say(brand).updated
 export const chatErrorRetryable = (kind: string) =>
   kind.trim() !== 'server_restarting' && !NOT_RETRYABLE.test(kind.trim())
 
-export const chatErrorDetail = (raw: string, kind: string) =>
-  kind && raw ? `${kind}: ${raw}` : kind || raw
+const repeatsShownCopy = (raw: string, shown: string) => !!raw.trim() && raw.trim() === shown.trim()
+
+export const chatErrorDetail = (raw: string, kind: string, shown: string) => {
+  if (repeatsShownCopy(raw, shown)) return ''
+  return kind && raw ? `${kind}: ${raw}` : kind || raw
+}
 
 const rateLimitedCopy = (
   retryAfterSeconds: number | null | undefined,
@@ -189,9 +207,7 @@ export const chatErrorCopy = (
   if (/^rate_limited$/i.test(k))
     return rateLimitedCopy(opts.retryAfterSeconds, msg, words.rateLimited)
   if (/^run_budget_exhausted$/i.test(k)) return words.runBudget
-  if (/not_configured|no_provider|provider_unavailable|integration/i.test(both)) {
-    return `${brand} needs a chat engine to answer, and none is configured on this instance yet. An admin sets that up — your message was not lost.`
-  }
+  if (isEngineMissing(msg, k)) return engineMissingCopy(brand)
   if (/concurrency_cap/i.test(both))
     return opts.persisted ? words.conversationCapUndelivered : words.conversationCap
   if (/max_session_tokens/i.test(both)) {

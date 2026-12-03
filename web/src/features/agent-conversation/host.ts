@@ -7,10 +7,8 @@ import type { ScheduleHint } from '../agents-list/revealHints'
 export interface AgentMenuActions {
   share: () => void
   changeLook: () => void
-  saveTemplate: () => void
   duplicate: () => void
   remove: () => void
-  listing?: () => void
 }
 
 export interface AgentConversationHost {

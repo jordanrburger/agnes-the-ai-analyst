@@ -214,12 +214,11 @@ def test_batches_of_40():
     assert len(result.assigned) == 85
 
 
-def test_invalid_or_omitted_goes_to_general_other():
+def test_an_item_with_an_invalid_slug_or_left_out_waits_for_the_next_run():
     fake = FakeExtractor(_answer([_row("a", "Bad Area!", "revenue"), _row("zzz", "finance", "x")]))
     result = assign_items([_item("a"), _item("b")], existing={}, structure=[], structure_requests=[], extractor=fake)
-    assert result.assigned["a"] == (GENERAL_AREA, "other")
-    assert result.assigned["b"] == (GENERAL_AREA, "other")
-    assert "zzz" not in result.assigned
+    assert result.assigned == {}
+    assert result.failed
 
 
 def test_model_failure_leaves_items_unassigned():
@@ -330,7 +329,7 @@ def test_prompt_asks_for_findable_subjects_grouped_by_business_function():
     for phrase in (
         "about 5 to 20 items",
         "split it into a few clearer subjects",
-        "at least 3 items",
+        "fewer than 3 items is shown on the General page",
         "plain business words a colleague would search for",
         '"Repairs and maintenance costs"',
         "never a table, schema or column name",

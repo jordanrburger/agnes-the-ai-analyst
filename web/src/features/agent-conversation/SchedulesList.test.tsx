@@ -153,7 +153,7 @@ describe('SchedulesList', () => {
     const pause = vi.fn()
     mount(SCHEDULE, {
       menuFor: () => [
-        { label: 'Edit…', href: '/agents/build?open=a1&section=schedules&schedule=s1' },
+        { label: 'Edit…', href: '/agents?open=a1&schedule=s1' },
         { label: 'Pause', onSelect: pause },
         { label: 'Delete…', danger: true, onSelect: () => undefined },
       ],

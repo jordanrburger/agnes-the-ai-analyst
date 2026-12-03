@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { stringifySearch } from '../../searchParams'
 import {
+  toggleHighlight,
   NOT_IN_DIRECTORY_PARAM,
   PEOPLE_VIEW_STORAGE_KEY,
   agentsShown,
@@ -215,5 +217,31 @@ describe('the Groups highlight address', () => {
 
   it('builds the chart link for one group', () => {
     expect(chartGroupHref('g 1')).toBe('/people?view=chart&hl=groups&groups=g%25201')
+  })
+})
+
+describe('several lit highlights in the address', () => {
+  it('reads them in one order and drops what it does not know', () => {
+    expect(parsePeopleSearch({ view: 'chart', hl: 'away,leads' }).hl).toBe('leads,away')
+    expect(parsePeopleSearch({ view: 'chart', hl: 'leads,bogus' }).hl).toBe('leads')
+    expect(parsePeopleSearch({ view: 'chart', hl: 'bogus' }).hl).toBeUndefined()
+    expect(isLegacyPeopleSearch({ view: 'chart', hl: 'away,leads' })).toBe(true)
+    expect(isLegacyPeopleSearch({ view: 'chart', hl: 'leads,away' })).toBe(false)
+  })
+
+  it('keeps the address readable when the router writes the validated search back', () => {
+    const written = stringifySearch(parsePeopleSearch({ view: 'chart', hl: 'away,leads' }))
+    expect(written).toContain('hl=leads%2Caway')
+    expect(written).not.toContain('%5B')
+  })
+
+  it('turns one on or off without touching the others, and leaves no empty hl', () => {
+    const both = toggleHighlight({ hl: 'leads' }, 'away')
+    expect(both.hl).toBe('leads,away')
+    expect(peopleHref(both, 'chart')).toContain('hl=leads%2Caway')
+    expect(peopleHref(toggleHighlight({ hl: 'leads' }, 'leads'), 'chart')).not.toContain('hl=')
+    expect(toggleHighlight({ hl: 'groups,leads', groups: 'g1' }, 'groups')).toEqual({
+      hl: 'leads',
+    })
   })
 })

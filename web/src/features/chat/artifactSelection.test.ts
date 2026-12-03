@@ -57,6 +57,29 @@ describe('acceptFrame', () => {
     expect(acceptFrame([], long, ctx({ mode: 'text' })).selection).toBeNull()
   })
 
+  it('relays a picked cell binding only when it is valid and keeps the pick otherwise', () => {
+    const binding = {
+      selector: '#t > tbody > tr:nth-of-type(2) > td:nth-of-type(2)',
+      query: 'revenue',
+      result: 'r1',
+      key_field: 'region',
+      key: 42,
+      field: 'amount',
+      format: 'number',
+      source: 'component',
+      text: '1,200',
+    }
+    const pick = { type: 'ask-pick', capture_id: 'c1', text: '1,200', query: 'revenue', binding }
+    const pending = [{ id: 'c1', at: 1000 }]
+    expect(acceptFrame(pending, pick, ctx({ mode: 'pick' })).selection).toMatchObject({ binding })
+    const other = { ...pick, binding: { ...binding, query: 'costs' } }
+    const kept = acceptFrame(pending, other, ctx({ mode: 'pick' })).selection
+    expect(kept).toMatchObject({ kind: 'pick', query: 'revenue' })
+    expect(kept).not.toHaveProperty('binding')
+    const nan = { ...pick, binding: { ...binding, key: Number.NaN } }
+    expect(acceptFrame(pending, nan, ctx({ mode: 'pick' })).selection).not.toHaveProperty('binding')
+  })
+
   it('carries the artifact and version it was taken from', () => {
     expect(withTarget({ exact: 'a' }, { ref: 'r', version: 3 })).toEqual({
       exact: 'a',

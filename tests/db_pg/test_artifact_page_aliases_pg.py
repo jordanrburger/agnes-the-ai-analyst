@@ -289,7 +289,7 @@ def test_the_downgrade_refuses_while_alias_rows_exist_and_runs_without_them(pg_e
     from alembic import command
 
     engine = pg_engine
-    command.upgrade(_cfg(str(engine.url)), "head")
+    command.upgrade(_cfg(str(engine.url)), "heads")
     with engine.begin() as conn:
         conn.execute(sa.text("INSERT INTO users (id, email) VALUES ('u1', 'a@example.com') ON CONFLICT DO NOTHING"))
         conn.execute(
@@ -314,7 +314,7 @@ def test_the_downgrade_refuses_while_alias_rows_exist_and_runs_without_them(pg_e
         conn.execute(sa.text("DELETE FROM artifact_page_aliases"))
     command.downgrade(cfg, "0482_artifact_home_page")
     assert "artifact_page_aliases" not in sa.inspect(engine).get_table_names()
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "heads")
 
 
 def _only_page(artifact_id: str) -> str:

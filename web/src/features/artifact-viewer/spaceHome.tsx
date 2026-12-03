@@ -1,10 +1,11 @@
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useRouter, useSearch } from '@tanstack/react-router'
+import { useRouter } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import type { components } from '../../api/schema'
 import { SpaceOverview, type SpaceOverviewGroup } from '../../patterns'
 import { formatRelative } from '../../patterns/timeFormat'
+import { SERVER_SEARCH_MAX } from '../../patterns/listState'
 import { memberSpacePath, spaceManageHref } from '../artifact-detail/model'
 import { GRID_CARD_WIDTH, SMALL_CARD_WIDTH, useThumbs } from '../artifacts-filters/thumbs'
 
@@ -94,6 +95,7 @@ export function SpaceHome({
   trail,
   first,
   summary,
+  q = '',
   onSettings,
   staticPreviews = false,
 }: {
@@ -103,16 +105,18 @@ export function SpaceHome({
   trail: string[] | null
   first: SpaceIndex
   summary?: string | null
+  q?: string
   onSettings?: () => void
   staticPreviews?: boolean
 }) {
   const router = useRouter()
-  const urlSearch = useSearch({ strict: false }) as { q?: string }
-  const q = urlSearch.q ?? ''
   const changeQuery = (next: string) =>
     void router.navigate({
       to: '.',
-      search: (prev: Record<string, unknown>) => ({ ...prev, q: next || undefined }),
+      search: (prev: Record<string, unknown>) => ({
+        ...prev,
+        q: next.slice(0, SERVER_SEARCH_MAX) || undefined,
+      }),
       replace: true,
     } as never)
   const settled = useDebounced(q.trim(), 250)

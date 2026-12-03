@@ -2,10 +2,15 @@ import { DropdownMenu } from '../../patterns/DropdownMenu'
 import { CopyIcon, EllipsisIcon, ReplyIcon, SmileIcon, SmilePlusIcon } from '@keboola/design/icons'
 import { useState, type MouseEvent, type ReactNode } from 'react'
 import { IconButton } from '../../patterns/IconButton'
-import { OverflowMenu } from '../../patterns/OverflowMenu'
+import { OverflowMenu, type OverflowMenuItem } from '../../patterns/OverflowMenu'
 import { copyText } from '../../patterns/useCopy'
 import { useNarrow } from '../../patterns/useNarrow'
-import { useBubbleActions, type BubbleActionsApi, type BubbleTarget } from './bubbleActions'
+import {
+  canReactTo,
+  useBubbleActions,
+  type BubbleActionsApi,
+  type BubbleTarget,
+} from './bubbleActions'
 import { plainAnswerText } from './plainCopy'
 
 const HOVER_REVEAL = ' tw:opacity-0 tw:group-hover:opacity-100 tw:group-focus-within:opacity-100'
@@ -73,9 +78,11 @@ const ReactionItems = ({
 
 export const ReactableBubble = ({
   target,
+  extra = [],
   children,
 }: {
   target: BubbleTarget | null
+  extra?: readonly OverflowMenuItem[]
   children: ReactNode
 }) => {
   const api = useBubbleActions()
@@ -83,7 +90,10 @@ export const ReactableBubble = ({
   const [menu, setMenu] = useState(false)
   const [picker, setPicker] = useState(false)
   if (!api || !target) return <>{children}</>
-  const chosen = api.reactionOf(target.turnId, target.anchor)
+  const own = target.own === true
+  const replyable = canReactTo(api, target)
+  const reactable = replyable && !own
+  const chosen = reactable ? api.reactionOf(target.turnId, target.anchor) : null
   const pick = (emoji: string) => api.react(target, emoji === chosen ? null : emoji)
   const openMenu = (event: MouseEvent<HTMLDivElement>) => {
     if (window.getSelection()?.toString().trim()) return
@@ -92,14 +102,32 @@ export const ReactableBubble = ({
     setMenu(true)
   }
   const reveal = touch || menu || picker ? '' : HOVER_REVEAL
-  const reactions = <ReactionItems api={api} chosen={chosen} onPick={pick} />
+  const reactions = reactable ? (
+    <ReactionItems api={api} chosen={chosen} onPick={pick} />
+  ) : undefined
+  const copy: OverflowMenuItem = {
+    label: 'Copy',
+    icon: <CopyIcon />,
+    onSelect: () =>
+      void copyText(own ? target.copy : plainAnswerText(target.copy) || target.copy, {
+        copied: 'Message copied',
+      }),
+  }
+  const reply: OverflowMenuItem = {
+    label: 'Reply',
+    icon: <ReplyIcon />,
+    keepFocus: true,
+    onSelect: () => api.reply(target),
+  }
+  const answerItems = extra.map((item, at) => (at === 0 ? { ...item, separator: true } : item))
   return (
     <div
-      className="tw:group tw:flex tw:max-w-full tw:items-center tw:gap-1"
+      className={`tw:group tw:flex tw:max-w-full tw:items-center tw:gap-1${own ? ' tw:flex-row-reverse' : ''}`}
+      data-own-bubble={own ? '' : undefined}
       onContextMenu={openMenu}
     >
       <div
-        className={`tw:relative tw:flex tw:min-w-0 tw:flex-col tw:items-start${chosen ? ' tw:pb-6' : ''}`}
+        className={`tw:relative tw:flex tw:min-w-0 tw:flex-col${own ? ' tw:max-w-[min(85%,40rem)] tw:items-end' : ' tw:items-start'}${chosen ? ' tw:pb-6' : ''}`}
       >
         {children}
         {chosen && (
@@ -120,7 +148,7 @@ export const ReactableBubble = ({
       <div
         className={`tw:flex tw:shrink-0 tw:items-center tw:gap-0.5 tw:transition-opacity${reveal}`}
       >
-        {!touch && (
+        {reactable && !touch && (
           <OverflowMenu
             label="React"
             items={[]}
@@ -135,7 +163,7 @@ export const ReactableBubble = ({
             }
           />
         )}
-        {!touch && (
+        {replyable && !touch && (
           <IconButton
             label="Reply"
             variant="invisible"
@@ -156,22 +184,7 @@ export const ReactableBubble = ({
               <EllipsisIcon aria-hidden size={16} />
             </IconButton>
           }
-          items={[
-            {
-              label: 'Reply',
-              icon: <ReplyIcon />,
-              keepFocus: true,
-              onSelect: () => api.reply(target),
-            },
-            {
-              label: 'Copy',
-              icon: <CopyIcon />,
-              onSelect: () =>
-                void copyText(plainAnswerText(target.copy) || target.copy, {
-                  copied: 'Message copied',
-                }),
-            },
-          ]}
+          items={[...(replyable ? [reply] : []), copy, ...answerItems]}
         />
       </div>
     </div>

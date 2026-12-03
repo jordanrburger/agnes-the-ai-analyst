@@ -18,7 +18,7 @@ const domTestsInTs = [
   'src/patterns/savedViews.test.ts',
   'src/patterns/askHandoff.test.ts',
   'src/features/data-app-view/askHistory.test.ts',
-  'src/features/data-app-view/SplitHandle.test.ts',
+  'src/features/data-app-view/askDockPrefs.test.ts',
   'src/features/data-app-view/model.test.ts',
 ]
 

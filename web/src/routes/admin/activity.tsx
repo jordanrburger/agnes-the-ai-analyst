@@ -10,6 +10,7 @@ import {
 } from '../../features/admin-activity/api'
 import { activitySections, type ActivitySearch } from '../../features/admin-activity/sections'
 import { DetailPage, LoadFailed, StateView } from '../../patterns'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 const LIVE_INTERVAL = 30_000
 
@@ -48,7 +49,7 @@ function hrefFor(search: ActivitySearch, patch: Partial<ActivitySearch>): string
 }
 
 function AdminActivityRoute() {
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const { window = '1440', q: term = '' } = search
   const navigate = Route.useNavigate()
   const { api, bootstrap } = Route.useRouteContext()

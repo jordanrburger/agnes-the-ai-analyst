@@ -1420,7 +1420,7 @@ def _locate_chat_record(thread_id: str, reader: dict | None = None) -> Conversat
     anonymizer = make_export_scrubber() if mode == "pseudonymized" else None
     view = chat_message_view(reader, "session_analysis") if reader is not None else None
     bundle = ConversationExportRepoBundle(content_mode=mode, anonymizer=anonymizer, message_view=view, **_repo_bundle())
-    records = records_for_session_ids(bundle, [thread_id])
+    records = records_for_session_ids(bundle, [thread_id], typed_only=True)
     if not records or records[0].get("content_hidden"):
         return None
     record = with_public_host(with_run_ends(with_unattended([record_from_conversation(records[0])])))[0]
@@ -1545,9 +1545,15 @@ def _extracted_since(row: dict, watermark: str) -> bool:
 
 
 def _rendered_as_today(row: dict, record: ConversationRecord, *, personal_signals: bool) -> bool:
-    from app.worker.kinds_session_facets import DELIVERED_RESULT_WATERMARK, ENDING_KEPT_WATERMARK
+    from app.worker.kinds_session_facets import (
+        DELIVERED_RESULT_WATERMARK,
+        ENDING_KEPT_WATERMARK,
+        PROMPT_AUTHOR_WATERMARK,
+    )
 
     if record.delivered_result and not _extracted_since(row, DELIVERED_RESULT_WATERMARK):
+        return False
+    if record.reattributed_prompts and not _extracted_since(row, PROMPT_AUTHOR_WATERMARK):
         return False
     if personal_signals and ending_is_shortened(messages_for_model(record)):
         return _extracted_since(row, ENDING_KEPT_WATERMARK)
@@ -1596,8 +1602,14 @@ def reextract(
     extractor, model = _build_extractor(cfg)
     knowledge_signals = get_memory_config() is not None
     personal_signals = _personal_signals(source, knowledge_signals)
-    from app.worker.kinds_session_facets import note_delivered_result_rendering, note_ending_kept_rendering
+    from app.worker.kinds_session_facets import (
+        note_delivered_result_rendering,
+        note_ending_kept_rendering,
+        note_prompt_author_rendering,
+    )
 
+    if record.reattributed_prompts:
+        note_prompt_author_rendering()
     if record.delivered_result:
         note_delivered_result_rendering()
     if personal_signals:

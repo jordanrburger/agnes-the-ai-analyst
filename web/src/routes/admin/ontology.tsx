@@ -1,40 +1,61 @@
-import { AppLink } from '../../patterns/AppLink'
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import { ApiError } from '../../api/errors'
+import { advancedSection } from '../../features/admin-ontology/advanced'
 import {
   documentSample,
-  edgeTypes,
-  nodeTypes,
   ontologyApi,
   type CollectionFiles,
-  type DryRun,
   type OntologyData,
 } from '../../features/admin-ontology/api'
+import { testSections } from '../../features/admin-ontology/check'
+import type { StepDeps } from '../../features/admin-ontology/deps'
+import { goalSections } from '../../features/admin-ontology/goal'
+import { stepId, STEPS, type StepId } from '../../features/admin-ontology/model'
+import { OntologyHelp } from '../../features/admin-ontology/OntologyHelp'
+import { proposalSections } from '../../features/admin-ontology/proposal'
+import { PublishButton, publishSections } from '../../features/admin-ontology/publish'
+import { reviewSections } from '../../features/admin-ontology/review'
+import { sampleRows, sampleSections } from '../../features/admin-ontology/sample'
+import { StepButton } from '../../features/admin-ontology/StepButton'
 import {
   draftStatus,
-  errorDetail,
   failureMessage,
   GRAPH_OFF_MESSAGE,
-  ontologySections,
-  sampleRows,
-  SaveToSemanticLayerButton,
-  typeRows,
-  type PendingState,
-  type SectionDeps,
-  type SectionRows,
-} from '../../features/admin-ontology/sections'
-import { CodeBlock, FactStrip, Note, StateView } from '../../patterns'
-import { FormPage } from '../../patterns/FormPage'
-import { toast } from '../../patterns/toast'
+} from '../../features/admin-ontology/status'
+import { useDraftWriter } from '../../features/admin-ontology/useDraftWriter'
+import { FactStrip, Note, PanelStepsIndicator, StateView } from '../../patterns'
+import { AppLink } from '../../patterns/AppLink'
+import { FormPage, type FormPageSection } from '../../patterns/FormPage'
+import { useUrlSearchTerm } from '../../patterns/listState'
+import { pluralize } from '../../patterns/pluralize'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 const SUBTITLE =
-  'Author the entity and relationship types the fact graph extracts against. An edit reaches new and changed documents. Existing documents change only when an admin starts a re-read.'
+  'Build the list of things and connections the Knowledge Graph looks for, from your own documents, in six steps. Your work is saved to the draft as you go; nothing is live until you publish.'
 
 const QUERY_KEY = ['admin-ontology'] as const
+const IMPACT_STALE_MS = 5 * 60 * 1000
+
+interface OntologySearch {
+  step?: StepId
+  type_q?: string
+  sample_q?: string
+  suggestion_q?: string
+}
+
+const FILTER_PARAMS = ['type_q', 'sample_q', 'suggestion_q'] as const
 
 export const Route = createFileRoute('/admin/ontology')({
+  validateSearch: (raw: Record<string, unknown>): OntologySearch => {
+    const search: OntologySearch = {}
+    if (raw.step !== undefined) search.step = stepId(raw.step)
+    for (const param of FILTER_PARAMS) {
+      if (raw[param]) search[param] = String(raw[param])
+    }
+    return search
+  },
   component: AdminOntologyRoute,
 })
 
@@ -43,13 +64,10 @@ function retryUnlessUnavailable(failureCount: number, error: Error): boolean {
   return failureCount < 1
 }
 
-function preview(data: OntologyData): string {
-  const { name, node_types, edge_types } = data.draft
-  return JSON.stringify({ name, node_types, edge_types }, null, 2)
-}
-
 function AdminOntologyRoute() {
   const { api, bootstrap } = Route.useRouteContext()
+  const step = stepId(useValidatedSearch(Route).step)
+  const navigate = Route.useNavigate()
   const graphEnabled = bootstrap.graph === true
   const client = useMemo(() => ontologyApi(api), [api])
   const queryClient = useQueryClient()
@@ -59,29 +77,26 @@ function AdminOntologyRoute() {
     retry: retryUnlessUnavailable,
     enabled: graphEnabled,
   })
-  const [report, setReport] = useState<string | null>(null)
-  const [dryRun, setDryRun] = useState<DryRun | null>(null)
-  const [pending, setPending] = useState<PendingState>(null)
+  const { write, adopt } = useDraftWriter(client, QUERY_KEY)
+  const [published, setPublished] = useState<string | null>(null)
+  const [nameEdit, setNameEdit] = useState<string | null>(null)
+  const [sampleDirty, setSampleDirty] = useState(false)
+  const [sampleVersion, setSampleVersion] = useState(0)
+  const typeSearch = useUrlSearchTerm('type_q')
+  const sampleSearch = useUrlSearchTerm('sample_q')
+  const suggestionSearch = useUrlSearchTerm('suggestion_q')
+  const [seenStep, setSeenStep] = useState(step)
+  if (seenStep !== step) {
+    setSeenStep(step)
+    setNameEdit(null)
+    setSampleDirty(false)
+  }
 
   const draft = ontology.data?.draft
-  const entitySignature = JSON.stringify(draft ? nodeTypes(draft) : {})
-  const relationshipSignature = JSON.stringify(draft ? edgeTypes(draft) : {})
   const sampleSignature = JSON.stringify(draft ? documentSample(draft) : [])
-  const entities = useMemo(
-    () => typeRows(JSON.parse(entitySignature) as ReturnType<typeof nodeTypes>),
-    [entitySignature],
-  )
-  const relationships = useMemo(
-    () => typeRows(JSON.parse(relationshipSignature) as ReturnType<typeof edgeTypes>),
-    [relationshipSignature],
-  )
-  const sample = useMemo(
+  const rows = useMemo(
     () => sampleRows(JSON.parse(sampleSignature) as ReturnType<typeof documentSample>),
     [sampleSignature],
-  )
-  const rows: SectionRows = useMemo(
-    () => ({ entities, relationships, sample }),
-    [entities, relationships, sample],
   )
 
   const sampleCollections = useMemo(() => {
@@ -97,6 +112,7 @@ function AdminOntologyRoute() {
     queries: sampleCollections.map((id) => ({
       queryKey: [...QUERY_KEY, 'files', id],
       queryFn: () => client.files(id),
+      enabled: step === 'sample',
     })),
   })
 
@@ -106,23 +122,57 @@ function AdminOntologyRoute() {
     if (data) files.set(id, data)
   })
 
-  const refresh = () => queryClient.invalidateQueries({ queryKey: QUERY_KEY, exact: true })
+  const impact = useQuery({
+    queryKey: [...QUERY_KEY, 'impact', draft?.id, sampleSignature],
+    staleTime: IMPACT_STALE_MS,
+    queryFn: () => client.impact(draft?.id ?? ''),
+    enabled: Boolean(draft) && (step === 'test' || step === 'publish'),
+  })
 
-  const save = async (draftId: string) => {
-    try {
-      const result = await client.save(draftId)
-      const slug = (result.model as { slug?: unknown }).slug
-      setPending(null)
-      await refresh()
-      toast(
-        typeof slug === 'string' ? `Saved as semantic model "${slug}"` : 'Saved to semantic layer',
-        'success',
-      )
-      const notice = result.reread_notice as { message?: unknown } | null | undefined
-      if (typeof notice?.message === 'string') toast(notice.message, 'info')
-    } catch (error) {
-      toast(errorDetail(error, 'Save failed'), 'error')
+  const goTo = (next: StepId) => void navigate({ search: { step: next } })
+  const index = STEPS.findIndex((entry) => entry.id === step)
+  const previous = STEPS[index - 1]
+  const following = STEPS[index + 1]
+
+  const publish = async (draftId: string) => {
+    const result = await client.save(draftId)
+    const notice = result.reread_notice as { message?: unknown } | null | undefined
+    setPublished(typeof notice?.message === 'string' ? notice.message : null)
+    await queryClient.invalidateQueries({ queryKey: QUERY_KEY, exact: true })
+    return result
+  }
+
+  const stepSections = (data: OntologyData): FormPageSection[] => {
+    const deps: StepDeps = {
+      client,
+      draft: data.draft,
+      collections: data.collections,
+      files,
+      impact: {
+        data: impact.data,
+        failed: impact.isError,
+        retry: () => void impact.refetch(),
+      },
+      write,
+      adopt,
+      goTo,
     }
+    const current = {
+      goal: () => goalSections(deps),
+      sample: () =>
+        sampleSections(deps, rows, {
+          dirty: sampleDirty,
+          version: sampleVersion,
+          onDirtyChange: setSampleDirty,
+          onReplaced: () => setSampleVersion((version) => version + 1),
+          search: sampleSearch,
+        }),
+      proposal: () => proposalSections(deps, typeSearch),
+      review: () => reviewSections(deps, typeSearch, suggestionSearch),
+      test: () => testSections(deps),
+      publish: () => publishSections(deps, published, setNameEdit),
+    }[step]()
+    return [...current, advancedSection(deps)]
   }
 
   const failure = graphEnabled
@@ -136,62 +186,50 @@ function AdminOntologyRoute() {
         eyebrow: 'Knowledge',
         title: 'Ontology builder',
         subtitle: SUBTITLE,
-        status: draftStatus(data.draft, pending),
-        primaryAction: <SaveToSemanticLayerButton onSave={() => save(data.draft.id)} />,
-      })}
-      notes={(data) =>
-        data.typeMap && data.typeMap.types.length > 0 ? (
-          <FactStrip
-            label="What this ontology has extracted"
-            facts={data.typeMap.types.map((type) => ({ label: type.type, value: type.count }))}
+        help: <OntologyHelp />,
+        status: draftStatus(data.draft),
+        secondaryAction: previous ? (
+          <StepButton kind="secondary" label="Back" onClick={() => goTo(previous.id)} />
+        ) : undefined,
+        primaryAction: following ? (
+          <StepButton
+            kind="primary"
+            label={`Continue to ${following.label}`}
+            onClick={() => goTo(following.id)}
           />
-        ) : null
-      }
-      tabs={{
-        label: 'Ontology builder',
-        form: { id: 'create', title: 'Create' },
-        others: (data) => [
-          {
-            id: 'preview',
-            title: 'Preview',
-            content: (
-              <>
-                <Note tone="neutral">
-                  The draft Save will translate, validate, and create — not yet applied. Save folds
-                  each relationship's evidence rule into its description.
-                </Note>
-                <CodeBlock code={preview(data)} label="Ontology preview" />
-              </>
-            ),
-          },
-        ],
-      }}
-      sections={(data) => {
-        const deps: SectionDeps = {
-          client,
-          draft: data.draft,
-          collections: data.collections,
-          files,
-          report,
-          dryRun,
-          imported: async (next) => {
-            setReport(next)
-            setDryRun(null)
-            setPending('imported')
-            await refresh()
-            toast('Imported into the draft — press Save to publish', 'success')
-          },
-          edited: async () => {
-            setDryRun(null)
-            setPending('edited')
-            await refresh()
-            toast('Draft saved', 'success')
-          },
-          ranDryRun: setDryRun,
-          rows,
-        }
-        return ontologySections(deps)
-      }}
+        ) : (
+          <PublishButton
+            draft={data.draft}
+            renaming={nameEdit !== null && nameEdit !== data.draft.name}
+            onPublish={() => publish(data.draft.id)}
+          />
+        ),
+      })}
+      notes={(data) => (
+        <>
+          {step !== 'review' && step !== 'publish' && !!data.draft.suggestions?.length && (
+            <Note
+              tone="neutral"
+              actions={[{ label: 'Review suggestions', onClick: () => goTo('review') }]}
+            >
+              {pluralize(data.draft.suggestions.length, 'suggested type')} found in your documents.
+            </Note>
+          )}
+          {data.typeMap && data.typeMap.types.length > 0 && (
+            <FactStrip
+              label="What this ontology has extracted"
+              facts={data.typeMap.types.map((type) => ({ label: type.type, value: type.count }))}
+            />
+          )}
+          <PanelStepsIndicator
+            label="Ontology builder steps"
+            steps={STEPS.map((entry) => entry.label)}
+            current={index}
+          />
+        </>
+      )}
+      sections={stepSections}
+      viewParams={FILTER_PARAMS}
       loading="Loading ontology…"
       failed={
         <StateView

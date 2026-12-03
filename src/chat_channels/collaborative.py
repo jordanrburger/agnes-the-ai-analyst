@@ -127,11 +127,13 @@ def resolve_invitees(refs: list[str], *, caller: dict) -> list[dict]:
 
 
 def _holds_sharepoint_content(conversation_id: str) -> bool:
-    from src.sharepoint_access.dependencies import session_files
+    from src.sharepoint_access.dependencies import managed_session_files, session_files
 
     if not conversation_id:
         return False
     try:
+        if managed_session_files([conversation_id]):
+            return True
         files = session_files([conversation_id])
     except Exception:
         logger.warning("promotion: SharePoint reads of %s could not be checked", conversation_id, exc_info=True)

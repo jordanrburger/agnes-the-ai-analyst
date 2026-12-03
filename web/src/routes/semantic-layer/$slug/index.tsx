@@ -27,6 +27,7 @@ import {
 import { knowledgeNav } from '../../../features/knowledge/KnowledgeNav'
 import { useKnowledgeBack } from '../../../features/knowledge/tabs'
 import { humanError } from '../../../api/errorMessages'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 function validateSearch(raw: Record<string, unknown>): OverviewSearch {
   const tab = OVERVIEW_TABS.find((t) => t === raw.tab)
@@ -49,7 +50,7 @@ export const Route = createFileRoute('/semantic-layer/$slug/')({
 function SemanticModelOverviewRoute() {
   const definitionsBack = useKnowledgeBack('models', '/semantic-layer', 'Semantic layer')
   const { slug } = Route.useParams()
-  const search = validateSearch(Route.useSearch())
+  const search = validateSearch(useValidatedSearch(Route))
   const navigate = Route.useNavigate()
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => semanticOverviewApi(api), [api])

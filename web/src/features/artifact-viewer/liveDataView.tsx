@@ -11,6 +11,7 @@ import {
   type LiveDataDeps,
   type LiveDataState,
 } from './liveData'
+import type { PreparedMark } from '../prepared-numbers/viewer'
 
 const IDLE: LiveDataState = {
   status: null,
@@ -107,8 +108,7 @@ function facts(state: LiveDataState): string[] {
   if (s && !s.held) {
     if (s.incomplete) out.push('Numbers may be incomplete.')
     if (s.stale) out.push('Some numbers are from an earlier refresh.')
-    if (s.mode === 'viewer' && (s.withheld ?? []).length)
-      out.push(`Numbers not shown for ${joinNames(s.withheld ?? [])}.`)
+    if ((s.withheld ?? []).length) out.push(`Numbers not shown for ${joinNames(s.withheld ?? [])}.`)
     if (s.mode === 'viewer' && (s.not_computed ?? []).length && !BUSY.includes(state.refresh))
       out.push(`No numbers yet for ${joinNames(s.not_computed ?? [])}.`)
   }
@@ -127,10 +127,12 @@ function facts(state: LiveDataState): string[] {
 
 export function DataMark({
   state,
+  prepared = null,
   onRefresh,
   onRetry,
 }: {
   state: LiveDataState
+  prepared?: PreparedMark | null
   onRefresh: () => void
   onRetry: () => void
 }) {
@@ -187,6 +189,9 @@ export function DataMark({
         {facts(state).map((fact) => (
           <DropdownMenu.Label key={fact}>{fact}</DropdownMenu.Label>
         ))}
+        {prepared?.facts.map((fact) => (
+          <DropdownMenu.Label key={fact}>{fact}</DropdownMenu.Label>
+        ))}
         {!s.held && self && (
           <DropdownMenu.Item
             disabled={busy || !s.can_refresh}
@@ -194,6 +199,11 @@ export function DataMark({
             onSelect={onRefresh}
           >
             {busy ? 'Refreshing data…' : 'Refresh data'}
+          </DropdownMenu.Item>
+        )}
+        {prepared?.action && (
+          <DropdownMenu.Item onSelect={prepared.action.onSelect}>
+            {prepared.action.label}
           </DropdownMenu.Item>
         )}
       </DropdownMenu.Content>

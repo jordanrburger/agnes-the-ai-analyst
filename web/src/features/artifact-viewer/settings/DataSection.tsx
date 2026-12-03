@@ -91,7 +91,7 @@ export function DataSection({
       } as never)
       if (error || !response.ok)
         throw new Error(errorText(error, 'The data settings couldn’t be saved.'))
-      toast.success('Saved')
+      toast.success('Data settings saved.')
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['artifact-viewer', id] }),
         queryClient.invalidateQueries({ queryKey: DETAIL_KEYS.contentsPages(id) }),

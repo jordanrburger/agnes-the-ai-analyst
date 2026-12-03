@@ -291,9 +291,8 @@ DATABASE_URL=... alembic upgrade heads
 # Downgrade to a release's revision set (never `alembic downgrade -1`)
 DATABASE_URL=... python scripts/ops/alembic_downgrade.py --target-ref <tag> --dry-run
 
-# Autogenerate a fresh revision from a model change
-DATABASE_URL=... alembic revision --autogenerate -m "your message"
-# (then hand-review the file in migrations/versions/)
+# A new revision (never `alembic revision`)
+python3 scripts/dev/new_migration.py <slug>
 ```
 
 All pending revisions run in one transaction, so a failed run leaves the
@@ -310,193 +309,64 @@ end a revision that changes its rows with `SET CONSTRAINTS <name> IMMEDIATE`
 followed by `SET CONSTRAINTS <name> DEFERRED`, which runs the queued checks at
 once and leaves nothing for a later revision.
 
-## Two pull requests on the same parent
+## Two pull requests that add a migration
 
-The chain is linear: each revision names the one before it in
-`down_revision`. Two pull requests written against the same `main` both name
-the same parent, and since they add different files git merges them without
-complaint; the clash used to surface only when Alembic loaded the merged tree,
-in the merge queue, as `Multiple head revisions are present` on every
-`test-pg` shard and in `docker-build`, after the queue had spent its run.
+A revision id never changes, and the chain may have several heads. Two pull
+requests written against the same `main` each add a revision whose
+`down_revision` is the head they saw. Git merges the two files without a
+conflict, Alembic loads two heads, and a database upgrades both with
+`alembic upgrade heads`, which is what the app, `python -m app.db_migrate` and
+the compose `migrate` service already run.
 
-`migrations/HEAD` turns that clash into a git conflict. It holds one line, the
-id of the chain's head, and every pull request that adds a revision rewrites
-that line to its own id. Two pull requests on the same parent rewrite the same
-line, so once one lands GitHub marks the other as conflicting with `main` —
-which wakes its session's CI monitor — and the merge queue removes it at once
-with `merge_conflict` instead of after its shards. Three guards keep the file
-honest: `tests/test_alembic_revision_ratchet.py` (in the smoke set) fails when
-it does not name the single head, `scripts/verify_syncmap.py` fails a diff
-that adds a revision without rewriting it, and a conflict resolved by keeping
-your own line without re-parenting leaves two heads that the same test catches
-on the pull request.
-
-`scripts/dev/pr_next_step.py` reports such a pull request as
-`migration-parent-taken` and prints the steps below.
-
-**Usually nobody has to.** When a migration lands on `main`, the
-`migration-renumber` workflow (`scripts/ci/migration_auto_renumber.py`) looks
-at every open, non-draft pull request from this repository that it left on an
-old parent, and renumbers it itself when merging `main` conflicts in
-`migrations/HEAD` and nowhere else:
-
-1. *select* lists them, reading revision files as data. A fork, a pull request
-   based on another branch, a revision the pull request itself adds or edits
-   whose id `main` now holds with other content, and the `no-auto-renumber`
-   label each leave a pull request to the notice below. A revision it only
-   inherited from an older `main` does not count, even when `main` has rewritten
-   it since: merging `main` takes `main`'s copy. The pull request's own revisions
-   are the files GitHub lists as changed against its merge base.
-2. *prepare* first refuses a branch with a symlink that `main` does not have at
-   the same path with the same target (added, retargeted, or gone from `main`).
-   It decides from git objects, before reading or writing a file, because the
-   renumber follows symlinks and runs again in the job that holds the push
-   token; the tree it would push is checked the same way. A pull request that
-   adds a symlink, such as a new `.agents/skills/` link, is renumbered by hand.
-   Then it merges `main` at the commit that triggered the run and runs
-   `renumber_migration.py --merge` on the branch with `main`'s copy of the
-   script. It refuses, untouched, a merge that conflicts outside
-   `migrations/HEAD`, and a renumber that prints a warning (a pushed copy whose
-   repair cannot be right).
-3. *prove* runs the checks a person would, in a job whose token can only read:
-   `alembic heads` names the one new head, `tests/test_alembic_revision_ratchet.py`
-   and `tests/test_alembic_revision_id_length.py` pass, an empty database
-   upgrades to the head, and for each old id with a boot repair a database
-   upgraded to that id on the branch's previous commit reaches the head through
-   `ensure_pg_at_head()`. Postgres is the `pixeltable-pgserver` binary the test
-   suite uses, so no container image is pulled.
-4. *push*, in the `migration-renumber` environment, prepares again with
-   `main`'s script, without running the branch's code, and commits only a merge
-   whose parents are the selected head and `main` and whose tree is the proven
-   one. The pull request's checkout and everything up to here use the Actions
-   token. The commit is copied into a new bare repository the pull request never
-   touched. Only then does the job mint a one-hour GitHub App token, limited to
-   contents and workflows on this repository, and hand it to the one step that
-   pushes from that repository. The push is a fast-forward: a branch that moved
-   meanwhile is left alone. It comments the old and new ids, the repair files and
-   the proof on the pull request. If the token cannot be minted, or the push is
-   rejected though the branch did not move, the pull request gets the notice and
-   the run goes red.
-
-CI runs again on the new head. A person's approval carries over, because
-`main`'s ruleset has `dismiss_stale_reviews_on_push: false`. The author pulls
-before their next push.
-
-**A bot renumber costs no new review and a short CI.** The proof is the
-repository's push history (the activity API), which records who pushed each
-head of a branch and cannot be written from a pull request.
-`scripts/ci/renumber_proven.py` follows it back from the head through every
-push by the `migration-renumber` bot to the last head someone else pushed, and
-checks each bot push: it is a merge whose first parent is the previous head
-and whose second parent is on `main`, and outside `migrations/` it differs
-from that `main` commit only in files the branch itself changed. A rename
-counts for both its old and its new path, so a file moved into `migrations/`
-still counts as gone from where it was. A file the branch changed and `main`
-then renamed counts under its new name; that is the one case that reads
-`main`'s side of the merge, and only when the first check found a stray path.
-Both file lists are as small as the pull request, so a branch far behind
-`main` stays under the compare API's 300-file cap; a list that reaches the cap
-refuses the proof. Two places use it:
-
-- The Devin approval bridge (`devin-clean-approves.yml`) keeps an approval it
-  gave on one of those earlier heads instead of withdrawing it until Devin
-  analyses the bot's head, as long as Devin has posted no verdict since that
-  approval, that verdict lists no security issue, and every Devin thread is
-  still resolved. Without
-  this, a renumber during Devin's auto-review spend limit left the pull request
-  unapproved for good. The bridge runs the script from its own workflow commit,
-  never from the pull request.
-- The `decide` job of `ci.yml`, when the `test` check passed on the previous
-  head in a pull request run that ran test shards (a draft's light lane does
-  not count) and no tests are left to retry after a merge-queue ejection, runs
-  the renumber lane (`renumber_lane` in
-  `scripts/ci/selection_rules.json`, plus the test files both `main` and the
-  branch changed) instead of the selected suite. The merge queue still tests
-  `main` with the pull request as before.
-
-Any other push, a renumber by hand included, takes the normal path: a new
-Devin review and the selected suite. Both are off until the repository variable
-`MIGRATION_RENUMBER_BOT_USER_ID` holds the bot's user id (`gh api
-users/<app-slug>[bot] --jq .id`); clearing it turns them off. Anything the workflow
-refuses gets the notice below, with the reason on top. Without the `migration-renumber` environment's
-`MIGRATION_RENUMBER_APP_CLIENT_ID` variable and
-`MIGRATION_RENUMBER_APP_PRIVATE_KEY` secret, it pushes nothing and only comments:
-a push with the default Actions token would start no CI on the new head. The
-environment allows only `main`, so a manual dispatch from another branch has its
-`push` job refused by GitHub, while `select` and `notice` still run.
-
-Otherwise, the same workflow's notice job
-(`scripts/ci/migration_reparent_notice.py`) comments the renumber plan on every
-open, non-draft pull request it left on an old parent. It reads the revision
-files as data and never runs a pull request's code, and it edits its comment
-instead of adding one until the author pushes. To resolve it by hand, merge
-`main` and run the script, or let the script do both:
+Create a revision with:
 
 ```bash
-python3 scripts/dev/renumber_migration.py --merge
+python3 scripts/dev/new_migration.py <slug>
 ```
 
-Before resolving anything, list the conflicts (`git diff --name-only
---diff-filter=U`). A conflict inside `migrations/versions/` itself means both pull requests added a revision with
-the same id. The script cannot fix that: abort the merge and get a person to
-decide, because a database this branch's image already migrated may carry the
-id that now names `main`'s different revision (see *A database stranded by a
-renumbered revision* below). Otherwise resolve conflicts outside `migrations/`
-by hand, then run the script.
+It writes `migrations/versions/YYMMDD_<slug>.py` and the empty marker
+`migrations/shipped/<revision_id>`. The id is the date plus the slug and fits
+the 32 characters of `alembic_version.version_num`. `down_revision` is every
+head of your tree, as a tuple when there are several, so the revision always
+runs after everything its author could see. Fill in `upgrade()` and an exact
+`downgrade()`.
 
-A revision `origin/main` already has is never touched: every released image
-carries it, and renumbering one strands production databases (next section).
-Every other revision in your chain is re-parented onto `main`'s head and
-renumbered after `main`'s highest number, keeping its name: the file,
-`revision`, `down_revision`, the `Revises:` header, its `migrations/shipped/`
-marker, every mention of the old id in files your branch changed, and
-`migrations/HEAD`. A revision whose parent changes always gets a new id, and a
-new id never reuses an old id of the same branch. The script then checks that
-the chain has a single head, reading the revision files without importing them,
-and stages the result for you to review and commit.
-`--dry-run` prints the plan; `--base <ref>` targets a branch other than
-`origin/main`. It refuses a branch whose own revisions are not one linear
-chain.
+**The date is only a name.** Order comes from `down_revision`, never from the
+id. A revision dated earlier than one a database has already applied is a new
+node in the graph; `upgrade heads` applies it on top of that database.
 
-**Renumbering a pushed revision still strands its dev database.** An id
-`main` never had has not reached production, but it may have shipped
-somewhere else: `release.yml` builds a `:dev-<slug>` image on every branch
-push, and that image migrates its database at boot. Renumbering the id then
-leaves that database stamped at a string no image knows, which is how #2086
-(`0077_facts_ingest_runs`) and the seven source-access ids of #3428 were
-stranded. So when the commit that added an old id on your branch is on any
-remote branch (`refs/remotes/*` as of your last fetch), the script also writes
-`migrations/renumbered/<old id>.json`. So does an old id that your branch's own
-remote copy (the same branch name on a remote, or its upstream) still carries,
-which covers a pushed commit you have since rebased or amended. Another branch
-that happens to use the same id for its own migration does not count. The
-repair is computed from the pushed copy, not your current file: `apply` starts
-after the `main` revision the pushed copy descends from, so a revision you have
-since re-parented by hand still gets every revision its dev database skipped.
-When the pushed copy of the revision, or of any of your branch's revisions it
-sits on, differs from yours (compared as parsed code, so formatting and the
-docstring do not count, but a changed module-level helper does), no repair can
-be right, so none is written and the script prints a warning: that dev database
-refuses to boot as stranded and needs a reset. A new id
-also never reuses the key of an existing repair file:
+**Only backward references, and no redundant ones.** Never use `depends_on`, and
+never list in `down_revision` a revision that another listed parent already
+descends from. Alembic does not keep such a revision in `alembic_version`, and
+sibling revisions that name it later fail `upgrade heads` with `KeyError`
+(#4400, E24). `tests/test_alembic_revision_ratchet.py` rejects both.
 
-```json
-{
-  "apply": ["<main's revisions between the old parent and the new one>"],
-  "stamp": "<the new id>"
-}
-```
+**Two siblings that touch the same object.** Siblings may run in either order.
+`tests/db_pg/test_alembic_head_order.py` guards this: when the tree has several
+heads it upgrades an empty database through every ordered pair of heads and
+fails when one order raises or the schemas differ. It runs on the merged tree,
+so the second of two clashing pull requests finds out after merging `main`, or
+in the merge queue. The fix is to order them: point the unmerged revision's
+`down_revision` at the sibling now on `main`. If that sibling descends from the
+old parent, it replaces the old parent; otherwise list both. Reset any dev
+database that already applied the revision, because it would skip the sibling.
+The test compares schemas only, so order an `UPDATE` whose result depends on
+the order the same way. When several heads accumulate on `main`, the next
+revision made with `new_migration.py` follows all of them, so the count does
+not keep growing.
 
-`src/db_pg.py` loads every file there into `RENUMBERED_REVISION_REPAIRS`, so
-the next boot of the dev image repairs that database the same way as the
-cataloged repairs in the next section. When a later renumber moves an id that
-an existing file stamps to (a branch overtaken twice, as in #3428), that file
-is updated to apply the newly skipped revisions too and stamp the newest id,
-so every earlier id still repairs in one step. One file per stranded id, so
-two branches never conflict on them. Never delete one: a database may still
-sit on its key. `tests/test_alembic_revision_ratchet.py` checks that no key
-resolves, every `apply` and `stamp` id does, and no file repeats a cataloged
-key.
+**Never rename or renumber a revision.** `release.yml` builds a `:dev-<slug>`
+image on every branch push and that image migrates its database at boot, so any
+pushed id may already be applied somewhere. Merging `main` into a branch never
+conflicts in `migrations/`. If a conflict does appear under
+`migrations/versions/`, two revisions share one id: `git merge --abort` and ask
+a person, because a database may already carry that id.
+
+**Legacy ids.** Revisions up to `0723_artifact_query_timing` are numbered
+`NNNN_name`; they stay as they are, with their `migrations/renumbered/*.json`
+boot repairs (see the next section). No new repair file is written, because a
+dated id is not renamed. A database stamped with a dated id this image does not
+know is AHEAD of the image (roll the image forward), never stranded.
 
 ## A database stranded by a renumbered revision
 
@@ -529,14 +399,14 @@ Simply `UPDATE alembic_version SET version_num = '<the new id>'` would tell
 Alembic "you are here" for a database that is NOT actually there: every
 later migration that assumes `ontology_drafts` exists (a `add_column` on it,
 a foreign key into it, …) now runs against a schema silently missing it, and
-future `alembic upgrade head` runs never revisit the gap because, as far as
+future `alembic upgrade heads` runs never revisit the gap because, as far as
 Alembic is concerned, that step is already behind it.
 
 **The automatic repair.** `src/db_pg.py`'s `RENUMBERED_REVISION_REPAIRS` maps
 a stranded id to the revision(s) that were inserted ahead of it and the id
 that now occupies its old position in the chain. It merges the hand-written
 `CATALOGED_REVISION_REPAIRS` with the `migrations/renumbered/*.json` files
-`scripts/dev/renumber_migration.py` writes (previous section). `ensure_pg_at_head()` (the
+`migrations/renumbered/` holds (the legacy repairs of the previous section). `ensure_pg_at_head()` (the
 self-migrating startup path — see "Adding a PG-only feature" below for how
 that path fits together) checks the DB's stamped revision against this map
 before its normal behind-head upgrade: on a match it applies the listed
@@ -666,7 +536,7 @@ psql "$DATABASE_URL" -c "
 # Confirm exactly one row changed ("UPDATE 1") before continuing.
 
 # 4. Restart the app. ensure_pg_at_head() (or a manual `alembic upgrade
-#    head`) picks up from the freshly-stamped id and migrates the rest of
+#    heads`) picks up from the freshly-stamped id and migrates the rest of
 #    the way normally — the stranded id no longer matches any
 #    RENUMBERED_REVISION_REPAIRS key, so this is now an ordinary
 #    behind-head upgrade.
@@ -706,7 +576,7 @@ A patch release (`release_cut.py --patch` on `release/YYYY.W`, see
 is cut from the release tag, not from `main`. When the fix it carries adds an
 Alembic revision `F`, that revision names `F`'s parent on `main`, `P`, which
 the release branch does not have. `R` is the release's head
-(`git show vYYYY.W.P:migrations/HEAD`). Neither obvious pick works:
+(`alembic heads` in a checkout of the tag `vYYYY.W.P`). Neither obvious pick works:
 
 - **Cherry-pick as it is.** The release tree no longer loads (`KeyError: '<P>'`),
   so the patch image does not start.
@@ -725,8 +595,8 @@ the revision whose `down_revision` is `F`:
 - `C`: `down_revision = ("<P>", "<F>")`. `C` keeps its body and becomes the
   merge point of the two lines.
 - Only when `F` is `main`'s head, so there is no `C`: add an empty merge
-  revision `M` after it with `down_revision = ("<P>", "<F>")`, its
-  `migrations/shipped/<M>` marker, and `migrations/HEAD` set to `M`.
+  revision `M` after it with `down_revision = ("<P>", "<F>")`, and its
+  `migrations/shipped/<M>` marker.
 
 ```text
 before   R ─ … ─ P ─ F ─ C ─ … ─ head
@@ -735,9 +605,13 @@ after    R ─ … ─ P ─ C ─ … ─ head
 release  R ─ F
 ```
 
-No revision id changes, so nothing goes into `migrations/renumbered/` and
-`scripts/dev/renumber_migration.py` is not used: it re-parents a branch's own
-revisions onto a moved head, the opposite of what the lift needs.
+No revision id changes, so nothing goes into `migrations/renumbered/`.
+An existing record in `migrations/renumbered/` is the exception. Check every
+record whose `stamp` changes its meaning with the lift: a lone `F` no longer
+implies the revisions between `R` and `P`, so such a record keeps its `apply`
+entries, appends `C` and stamps `C`; with `M` instead of `C`, its entries must
+already bring both lines and it stamps `M`. A record that stamps a revision
+whose ancestry the lift does not change stays as it is.
 
 After the lift, `F` and the revisions between `R` and `P` sit on two sibling
 lines, so they run in either order: the patched database runs `F` first, one
@@ -754,6 +628,8 @@ to `(P, F)` with the application stopped, in one transaction:
 `BEGIN; DELETE FROM alembic_version; INSERT INTO alembic_version VALUES ('<P>'), ('<F>'); COMMIT;`.
 Never restamp a database the patch migrated: it is also at `F` but lacks those
 revisions. A database at any other revision upgrades without help.
+
+A build from before a lift names `F` with its old parents, so the lifted file gives the same id a different ancestry. To roll back from inside the image to such a build whose head is `F` itself, or a revision before `C`, pass both lines as the target, repeating `--target-rev` for `P` and for `F` (for the `0708_drop_data_app_signals` lift: `--target-rev 0707_chat_message_copied_from --target-rev 0708_drop_data_app_signals`), and check the dry run reverts only the empty merge. A lone `F` makes the helper revert everything on the main line that the release does not have. When the build's head is `C` or later, its own head id is enough, because `C` descends from both lines.
 
 The full procedure, with the commands for the pick and its checks, is the fleet's
 [hotfix reference](https://github.com/keboola/agnes-fleet/blob/main/.claude/skills/agnes-release/references/hotfix.md#a-patch-that-carries-a-migration).
@@ -818,20 +694,18 @@ repo module.
 
 1. **Define the SQLAlchemy model** under `src/models/<cluster>.py`. Import
    `Base` from `src.db_pg`, and add the import to `src/models/__init__.py`.
-2. **Generate the Alembic migration** — `alembic revision --autogenerate -m
-   "<table_name>"`. Read the generated file; verify `downgrade()` is the
-   true inverse of `upgrade()`. Nothing lands in `src/db.py` —
-   `SCHEMA_VERSION` does not move.
-   Then run `python3 scripts/dev/renumber_migration.py`. It creates the empty
-   marker file named exactly like the new revision id,
-   `migrations/shipped/<revision_id>` — the append-only directory of every id
-   that ever shipped (issue #2086, see "A database stranded by a renumbered
-   revision" below) — and rewrites `migrations/HEAD` to the new id (see "Two
-   pull requests on the same parent" below); it also re-parents the revision if
-   `main` moved while you wrote it. `tests/test_alembic_revision_ratchet.py`
-   fails until both are there. One marker file per id, never a shared list: two
-   PRs adding different markers never conflict, which a single shared file did
-   in the merge queue. A marker is never deleted or renamed
+2. **Create the Alembic migration** — `python3 scripts/dev/new_migration.py
+   <slug>`, never `alembic revision`. It names the revision `YYMMDD_<slug>`,
+   sets `down_revision` to every head of your tree and creates the empty marker
+   file `migrations/shipped/<revision_id>` — the append-only directory of every
+   id that ever shipped (issue #2086, see "A database stranded by a renumbered
+   revision" below). Write the operations in it and verify `downgrade()` is the
+   true inverse of `upgrade()`; `test_no_model_migration_drift` names what is
+   still missing. Nothing lands in `src/db.py` — `SCHEMA_VERSION` does not move.
+   See "Two pull requests that add a migration" above.
+   `tests/test_alembic_revision_ratchet.py` fails until the marker is there. One
+   marker file per id, never a shared list: two PRs adding different markers
+   never conflict. A marker is never deleted or renamed
    (`scripts/verify_syncmap.py` rejects it).
 3. **Run round-trip + drift + pairwise tests**:
    ```bash
@@ -998,7 +872,7 @@ These run on every PR and protect against the most dangerous mistakes:
 
   - `test_baseline_upgrade_creates_only_alembic_version` — baseline must
     never grow user tables.
-  - `test_full_chain_roundtrip` — `upgrade head → downgrade base → upgrade head`
+  - `test_full_chain_roundtrip` — `upgrade heads → downgrade base → upgrade heads`
     preserves the schema bit-for-bit. Catches a missing or broken
     `downgrade()` body.
   - `test_pairwise_roundtrip` — for every (N, N+1) pair, `upgrade N →

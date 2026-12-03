@@ -171,8 +171,6 @@ jobs:
           EVENT: ${{ github.event_name }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
-          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
-          RENUMBER_BOT_ID: ${{ vars.MIGRATION_RENUMBER_BOT_USER_ID }}
           MQ_BASE: ${{ github.event.merge_group.base_sha }}
           MQ_HEAD: ${{ github.event.merge_group.head_sha }}
           DRAFT: ${{ github.event.pull_request.draft }}
@@ -201,9 +199,6 @@ jobs:
               if [ "$FULL_CI_LABEL" = true ]; then
                 echo "the full-ci label asks for the full suite"
               else
-                if [ -n "$RENUMBER_BOT_ID" ] && parent=$(python3 -m scripts.ci.renumber_proven --repo "$GITHUB_REPOSITORY" --branch "$PR_HEAD_REF" --head "$PR_HEAD" --bot-id "$RENUMBER_BOT_ID" --passed-check test); then
-                  scope+=(--renumbered-from "$parent")
-                fi
                 scope+=(--impacted --selector "$PR_SELECTION" --sample-hot-scopes --also-file "$RUNNER_TEMP/retest.txt")
                 if [ -n "$COVERAGE_MAP" ]; then
                   scope+=(--coverage-map "$COVERAGE_MAP")
@@ -301,15 +296,6 @@ jobs:
 
       - name: Inline styles in web/src only go down
         run: python3 scripts/inline_style_ratchet.py
-
-      - name: Alembic has exactly one head
-        run: |
-          heads=$(alembic heads | grep -c '(head)' || true)
-          alembic heads
-          if [ "$heads" != 1 ]; then
-            echo "::error::alembic has $heads heads, expected 1 — a concurrent PR added a revision on the same parent; re-point down_revision of the later one"
-            exit 1
-          fi
 
       - name: Repo-wide guards that catch cross-PR conflicts
         env:
@@ -1217,7 +1203,7 @@ jobs:
           fi
           failed_but_cleared() { [ "$cleared" = true ] && [ "$1" = failure ]; }
           if [ "${{ needs.queue-guards.result }}" != "$guards_want" ]; then
-            echo "::error::queue-guards result was '${{ needs.queue-guards.result }}', expected '$guards_want' — a merge-queue guard failed (sync-map, alembic heads, or a repo-wide guard test); see that job's log"
+            echo "::error::queue-guards result was '${{ needs.queue-guards.result }}', expected '$guards_want' — a merge-queue guard failed (sync-map or a repo-wide guard test); see that job's log"
             exit 1
           fi
           if [ "${{ needs.test-shard.result }}" != "$shard_want" ] && ! failed_but_cleared "${{ needs.test-shard.result }}"; then
@@ -1556,7 +1542,7 @@ jobs:
           prune-cache: true
 
       - name: Install dependencies
-        run: scripts/ci/install-from-lock.sh dev server
+        run: scripts/ci/install-from-lock.sh dev server extraction
 
       - name: Pull the chat-sandbox stand-in image
         # tests/test_chat_docker_provider_daemon.py skips itself when this

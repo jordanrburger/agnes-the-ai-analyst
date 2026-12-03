@@ -1094,3 +1094,16 @@ def test_older_sidecar_is_refused_before_spawn_and_missing_identity_never_remove
         client.rm.assert_not_awaited()
 
     asyncio.run(run())
+
+
+@pytest.fixture
+def provider():
+    return _provider(_fake_client())
+
+
+def test_docker_mounts_of_a_scoring_session_stay_inside_its_root(provider, workdir_mgr, bound_session):
+    from app.chat.workdir import scoring_root
+
+    sdir = workdir_mgr.prepare_scoring_session_dir(bound_session("att1", persona="analyst@test.com"))
+    sources = {m["source"] for m in provider._mounts(sdir)}
+    assert all(Path(s).resolve().is_relative_to(scoring_root("att1-chat")) for s in sources)

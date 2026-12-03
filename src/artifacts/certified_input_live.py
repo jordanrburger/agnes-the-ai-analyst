@@ -17,6 +17,7 @@ from src.artifacts import (
     error_text,
     fetch_live,
     provenance,
+    query_timing,
     reader_params,
     result_records,
     row_cap,
@@ -267,6 +268,22 @@ def with_rows(live: Any, artifact: dict, viewer: Any, name: str, entry: dict) ->
     for line in raw.split("\n") if raw else ():
         rows.extend(json.loads(line))
     return {**{k: v for k, v in entry.items() if k != ROWS_OF}, "rows": rows}
+
+
+def prefetch_schema_checks(queries: list[Any]) -> None:
+    from src.artifacts.mcp_fetch_admission import prefetch_verdicts
+
+    checks = []
+    for query in queries:
+        try:
+            state = certified_entries.current(query)
+            if state.lapse is not None or state.definition is None or state.values is None:
+                continue
+            checks.extend(query_inputs.schema_checks(state.definition, state.specs, state.values))
+        except Exception:  # noqa: BLE001
+            log.warning("artifacts: could not list the schema checks of certified query %s", query.name, exc_info=True)
+    if len(checks) > 1:
+        prefetch_verdicts(checks)
 
 
 def refused_entry(query: Any, viewer: Any) -> dict | None:
@@ -528,16 +545,19 @@ def _refresh_entry(run: Run, query: Any, timing: str | None = None) -> dict:
             return done
         if run.watch is not None and not run.watch.proceed():
             return _stopped(run)
+        started = query_timing.start()
         entry, lines, seconds = _execute(run, query)
+        entry = query_timing.stamped(entry, started, run.attempt)
         if entry.get("reason") == STOPPED:
             return entry
         if lines is None and run.watch is not None and not run.watch.proceed():
             return entry
         if run.watch is not None and not run.watch.holds():
-            return run.failed(
+            refused = run.failed(
                 Failure(CHANGED, "access_changed", "your access changed while these numbers were fetched"),
                 Bound("", ""),
             )
+            return {**refused, **query_timing.failed_attempt(entry)}
         committed = _commit(run, query, key, entry, lines)
         if (
             timing is not None
@@ -576,6 +596,8 @@ def _carried(prior: dict | None, failed: dict) -> dict:
         **_without_carry(prior),
         "error": failed.get("error"),
         "last_attempt_at": failed.get("last_attempt_at"),
+        "last_attempt_duration_ms": query_timing.of(failed)["last_attempt_duration_ms"],
+        "last_attempt_status": query_timing.FAILED,
         "state": failed.get("state"),
         "reason": failed.get("reason"),
         "source": failed.get("source"),
@@ -618,14 +640,19 @@ def _commit(run: Run, query: Any, key: str, entry: dict, lines: list[str] | None
                 reason = state.lapse or certified_entries.CERTIFICATION_SUPERSEDED
                 held = certified_entries.Hold(reason, state.message or certified_entries.LAPSE_TEXT[reason])
                 bound = Bound(entry["access_binding"], entry["input_binding"])
-                entry, lines, carry = _without_carry(run.lapsed(query, held, bound)), None, False
+                lapsed = {**run.lapsed(query, held, bound), **query_timing.failed_attempt(entry)}
+                entry, lines, carry = _without_carry(lapsed), None, False
         if lines is not None:
             refused = reserve(conn, ledger_key, catalog_key, key, _stored_bytes(entry, lines), ttl_s)
             if refused is not None:
                 kept = Bound(entry["access_binding"], entry["input_binding"])
                 evidence = {k: entry["evidence"][k] for k in ("kind", "certification_id", "definition_hash")}
                 failure = Failure("too_large", refused.code, refused.message)
-                entry = _without_carry(run.failed(failure, kept, {**evidence, "failed": True}))
+                failed = {
+                    **run.failed(failure, kept, {**evidence, "failed": True}),
+                    **query_timing.failed_attempt(entry),
+                }
+                entry = _without_carry(failed)
                 lines, carry = None, live.keeps_last_good()
         if lines is None:
             if (
@@ -734,6 +761,8 @@ def _compute(
         )
     before = live._read_versions(dependencies)
     started = time.monotonic()
+    from src.artifacts.mcp_fetch import call_gate
+
     try:
         fetched = query_inputs.fetch(
             state.definition,
@@ -741,7 +770,7 @@ def _compute(
             state.values,
             viewer,
             query_inputs.RUN_ARTIFACT,
-            run.watch.proceed if run.watch is not None else None,
+            call_gate(run.watch),
         )
     except CertifiedQueryError as exc:
         return failure_of(exc, state)

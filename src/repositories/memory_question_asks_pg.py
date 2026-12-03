@@ -10,6 +10,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Engine
 
+from src.brain_testing.visibility import visible
 from src.models.memory_signals import MemoryQuestionAsk
 
 ASK_CHANNELS = ("inbox", "chat")
@@ -62,13 +63,13 @@ class MemoryQuestionAsksPgRepository:
 
     def get(self, ask_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
-            row = conn.execute(sa.select(self._table).where(self._table.c.id == ask_id)).first()
+            row = conn.execute(sa.select(self._table).where(self._table.c.id == ask_id, visible(self._table))).first()
         return dict(row._mapping) if row else None
 
     def for_chat(self, chat_id: str) -> dict[str, Any] | None:
         t = self._table
         with self._engine.connect() as conn:
-            row = conn.execute(sa.select(t).where(t.c.chat_id == chat_id, t.c.channel == "chat")).first()
+            row = conn.execute(sa.select(t).where(t.c.chat_id == chat_id, t.c.channel == "chat", visible(t))).first()
         return dict(row._mapping) if row else None
 
     def settle(
@@ -89,7 +90,9 @@ class MemoryQuestionAsksPgRepository:
 
     def history(self, user_id: str) -> list[dict[str, Any]]:
         t = self._table
-        stmt = sa.select(t.c.question_key, t.c.asked_at, t.c.outcome, t.c.channel).where(t.c.user_id == user_id)
+        stmt = sa.select(t.c.question_key, t.c.asked_at, t.c.outcome, t.c.channel).where(
+            t.c.user_id == user_id, visible(t)
+        )
         with self._engine.connect() as conn:
             return [dict(r._mapping) for r in conn.execute(stmt)]
 
@@ -117,7 +120,7 @@ class MemoryQuestionAsksPgRepository:
         state = sa.func.coalesce(t.c.outcome, sa.literal_column("'open'")).label("state")
         stmt = (
             sa.select(state, sa.func.count())
-            .where(t.c.asked_at >= since, t.c.channel == channel)
+            .where(t.c.asked_at >= since, t.c.channel == channel, visible(t))
             .group_by(sa.literal_column("state"))
         )
         with self._engine.connect() as conn:
@@ -151,7 +154,7 @@ class MemoryQuestionAsksPgRepository:
         t = self._table
         stmt = (
             sa.select(t.c.outcome, sa.func.count())
-            .where(t.c.outcome_at >= since, t.c.channel == channel, t.c.outcome.is_not(None))
+            .where(t.c.outcome_at >= since, t.c.channel == channel, t.c.outcome.is_not(None), visible(t))
             .group_by(t.c.outcome)
         )
         with self._engine.connect() as conn:
@@ -160,7 +163,7 @@ class MemoryQuestionAsksPgRepository:
 
     def open_question_keys(self, *, channel: str) -> list[str]:
         t = self._table
-        stmt = sa.select(t.c.question_key).where(t.c.channel == channel, t.c.outcome.is_(None)).distinct()
+        stmt = sa.select(t.c.question_key).where(t.c.channel == channel, t.c.outcome.is_(None), visible(t)).distinct()
         with self._engine.connect() as conn:
             return [str(k) for k in conn.execute(stmt).scalars()]
 
@@ -168,7 +171,7 @@ class MemoryQuestionAsksPgRepository:
         if not keys:
             return []
         t = self._table
-        stmt = sa.select(t).where(t.c.channel == channel, t.c.outcome.is_(None), t.c.question_key.in_(keys))
+        stmt = sa.select(t).where(t.c.channel == channel, t.c.outcome.is_(None), t.c.question_key.in_(keys), visible(t))
         with self._engine.connect() as conn:
             return [dict(r._mapping) for r in conn.execute(stmt)]
 
@@ -176,7 +179,7 @@ class MemoryQuestionAsksPgRepository:
         t = self._table
         stmt = (
             sa.select(t)
-            .where(t.c.user_id == user_id, t.c.channel == channel, t.c.outcome.is_(None))
+            .where(t.c.user_id == user_id, t.c.channel == channel, t.c.outcome.is_(None), visible(t))
             .order_by(t.c.asked_at.desc(), t.c.id)
         )
         with self._engine.connect() as conn:
@@ -185,7 +188,7 @@ class MemoryQuestionAsksPgRepository:
     def curator_passes(self, *, channel: str) -> dict[str, set[str]]:
         t = self._table
         stmt = sa.select(t.c.question_key, t.c.user_id).where(
-            t.c.channel == channel, t.c.outcome == "not_me", t.c.routed_as == "curator"
+            t.c.channel == channel, t.c.outcome == "not_me", t.c.routed_as == "curator", visible(t)
         )
         found: dict[str, set[str]] = {}
         with self._engine.connect() as conn:

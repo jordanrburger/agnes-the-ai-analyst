@@ -52,6 +52,7 @@ import type { DecisionBody, ProposalSummary } from '../../../features/improvemen
 import { UnclampedSubtitle } from '../../../features/improvement/UnclampedSubtitle'
 import { curatorEmptyText } from '../../../features/improvement/curatorEmpty'
 import { ImprovementTabs } from '../../../features/improvement/ImprovementTabs'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 type Dialog =
   | { kind: 'approve-one'; proposal: ProposalSummary }
@@ -93,7 +94,7 @@ function ReviewRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => improvementApi(api), [api])
   const navigate = Route.useNavigate()
-  const routed = Route.useSearch()
+  const routed = useValidatedSearch(Route)
   const search = useMemo(() => validateSearch(routed), [routed])
   const view = search.view ?? 'waiting'
   const update = useCallback(

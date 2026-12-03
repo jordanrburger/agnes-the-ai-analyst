@@ -58,7 +58,7 @@ class TestGetServerConfigOverlayProjection:
             yaml.dump(
                 {
                     "instance": {"name": "Acme Analyst"},
-                    "theme": {"primary_color": "#123456"},
+                    "theme": {"primary": "#123456"},
                     "not_an_editable_section": {"foo": "bar"},
                 }
             )
@@ -72,7 +72,7 @@ class TestGetServerConfigOverlayProjection:
         assert resp.status_code == 200
         sections = resp.json()["sections"]
         assert sections["instance"] == {"name": "Acme Analyst"}
-        assert sections["theme"] == {"primary_color": "#123456"}
+        assert sections["theme"] == {"primary": "#123456"}
         assert "not_an_editable_section" not in sections
 
     def test_does_not_resolve_env_var_placeholders(self, seeded_app, tmp_path, monkeypatch):
@@ -80,12 +80,10 @@ class TestGetServerConfigOverlayProjection:
         view — a `${VAR}` reference must round-trip as the reference, never
         the cleartext value it resolves to."""
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        monkeypatch.setenv("SMTP_PASSWORD", "hunter2-cleartext-secret")
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "hunter2-cleartext-secret")
         state = tmp_path / "state"
         state.mkdir(parents=True, exist_ok=True)
-        (state / "instance.yaml").write_text(
-            yaml.dump({"email": {"smtp_host": "smtp.example.com", "smtp_password": "${SMTP_PASSWORD}"}})
-        )
+        (state / "instance.yaml").write_text(yaml.dump({"ai": {"model": "sonnet", "api_key": "${ANTHROPIC_API_KEY}"}}))
         import app.instance_config as ic
 
         ic._instance_config = None
@@ -93,18 +91,16 @@ class TestGetServerConfigOverlayProjection:
         c = seeded_app["client"]
         resp = c.get("/api/admin/server-config/overlay", headers=_auth(seeded_app["admin_token"]))
         assert resp.status_code == 200
-        email = resp.json()["sections"]["email"]
-        assert email["smtp_host"] == "smtp.example.com"
-        assert email["smtp_password"] == "${SMTP_PASSWORD}"
+        ai = resp.json()["sections"]["ai"]
+        assert ai["model"] == "sonnet"
+        assert ai["api_key"] == "${ANTHROPIC_API_KEY}"
         assert "hunter2-cleartext-secret" not in resp.text
 
     def test_literal_secret_is_omitted(self, seeded_app, tmp_path, monkeypatch):
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
         state = tmp_path / "state"
         state.mkdir(parents=True, exist_ok=True)
-        (state / "instance.yaml").write_text(
-            yaml.dump({"email": {"smtp_host": "smtp.example.com", "smtp_password": "literal-cleartext"}})
-        )
+        (state / "instance.yaml").write_text(yaml.dump({"ai": {"model": "sonnet", "api_key": "literal-cleartext"}}))
         import app.instance_config as ic
 
         ic._instance_config = None
@@ -112,9 +108,9 @@ class TestGetServerConfigOverlayProjection:
         c = seeded_app["client"]
         resp = c.get("/api/admin/server-config/overlay", headers=_auth(seeded_app["admin_token"]))
         assert resp.status_code == 200
-        email = resp.json()["sections"]["email"]
-        assert email["smtp_host"] == "smtp.example.com"
-        assert "smtp_password" not in email
+        ai = resp.json()["sections"]["ai"]
+        assert ai["model"] == "sonnet"
+        assert "api_key" not in ai
         assert "literal-cleartext" not in resp.text
 
     def test_env_name_reference_keys_pass_through(self, seeded_app, tmp_path, monkeypatch):
@@ -155,7 +151,7 @@ class TestOverlayExportApplyRoundTrip:
         state.mkdir(parents=True, exist_ok=True)
         original = {
             "instance": {"name": "Acme Analyst", "subtitle": "Data"},
-            "theme": {"primary_color": "#112233"},
+            "theme": {"primary": "#112233"},
             "data_source": {
                 "type": "keboola",
                 "keboola": {"stack_url": "https://connection.keboola.com"},
@@ -195,7 +191,7 @@ class TestOverlayExportApplyRoundTrip:
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
         state = tmp_path / "state"
         state.mkdir(parents=True, exist_ok=True)
-        original = {"email": {"smtp_host": "smtp.example.com", "smtp_password": "real-secret-value"}}
+        original = {"ai": {"api_key": "real-secret-value"}, "instance": {"name": "Acme"}}
         (state / "instance.yaml").write_text(yaml.dump(original))
         import app.instance_config as ic
 
@@ -205,14 +201,13 @@ class TestOverlayExportApplyRoundTrip:
         token = seeded_app["admin_token"]
 
         exported = c.get("/api/admin/server-config/overlay", headers=_auth(token)).json()["sections"]
-        assert "smtp_password" not in exported["email"]
+        assert exported == {"instance": {"name": "Acme"}}
 
         resp = c.post("/api/admin/server-config", json={"sections": exported}, headers=_auth(token))
         assert resp.status_code == 200, resp.text
 
         reapplied = yaml.safe_load((state / "instance.yaml").read_text())
-        assert reapplied["email"]["smtp_password"] == "real-secret-value"
-        assert reapplied["email"]["smtp_host"] == "smtp.example.com"
+        assert reapplied == original
 
 
 class TestFreeFormSectionFailClosed:
@@ -329,9 +324,7 @@ class TestListItemsAreScrubbed:
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
         state = tmp_path / "state"
         state.mkdir(parents=True, exist_ok=True)
-        (state / "instance.yaml").write_text(
-            yaml.dump({"instance": {"name": "Acme", "backup_refs": ["normal-value", jwt]}})
-        )
+        (state / "instance.yaml").write_text(yaml.dump({"auth": {"allowed_domain": ["example.com", jwt]}}))
         import app.instance_config as ic
 
         ic._instance_config = None
@@ -340,9 +333,9 @@ class TestListItemsAreScrubbed:
         resp = c.get("/api/admin/server-config/overlay", headers=_auth(seeded_app["admin_token"]))
         assert resp.status_code == 200
         data = resp.json()
-        assert data["sections"]["instance"]["backup_refs"] == ["normal-value"]
+        assert data["sections"]["auth"]["allowed_domain"] == ["example.com"]
         assert jwt not in resp.text
-        assert "instance.backup_refs[1]" in data["omitted_keys"]
+        assert "auth.allowed_domain[1]" in data["omitted_keys"]
 
     def test_env_ref_in_list_survives(self, seeded_app, tmp_path, monkeypatch):
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
@@ -445,9 +438,9 @@ class TestValueShapeBackstop:
         (state / "instance.yaml").write_text(
             yaml.dump(
                 {
-                    "email": {
-                        "smtp_host": "smtp.example.com",
-                        "notify_url": (
+                    "instance": {
+                        "name": "Acme",
+                        "subtitle": (
                             "https://hooks.chat-example.test/services/T00000000/B00000000/7fA9kQ3mZpL1xR2vN4hT6bY8"
                         ),
                     }
@@ -462,18 +455,17 @@ class TestValueShapeBackstop:
         resp = c.get("/api/admin/server-config/overlay", headers=_auth(seeded_app["admin_token"]))
         assert resp.status_code == 200
         data = resp.json()
-        email = data["sections"]["email"]
-        assert email["smtp_host"] == "smtp.example.com"
-        assert "notify_url" not in email
+        instance = data["sections"]["instance"]
+        assert instance == {"name": "Acme"}
         assert "hooks.chat-example.test" not in resp.text
-        assert "email.notify_url" in data["omitted_keys"]
+        assert "instance.subtitle" in data["omitted_keys"]
 
     def test_jwt_under_innocuous_key_is_omitted(self, seeded_app, tmp_path, monkeypatch):
         jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dQw4w9WgXcQmXybGkeE0GtxdxBFn6VOGZKfoGeD7Kbk"
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
         state = tmp_path / "state"
         state.mkdir(parents=True, exist_ok=True)
-        (state / "instance.yaml").write_text(yaml.dump({"instance": {"name": "Acme", "auth_ref": jwt}}))
+        (state / "instance.yaml").write_text(yaml.dump({"instance": {"name": "Acme", "subtitle": jwt}}))
         import app.instance_config as ic
 
         ic._instance_config = None
@@ -484,14 +476,14 @@ class TestValueShapeBackstop:
         data = resp.json()
         assert data["sections"]["instance"] == {"name": "Acme"}
         assert jwt not in resp.text
-        assert "instance.auth_ref" in data["omitted_keys"]
+        assert "instance.subtitle" in data["omitted_keys"]
 
     def test_pem_block_under_innocuous_key_is_omitted(self, seeded_app, tmp_path, monkeypatch):
         pem = "-----BEGIN PRIVATE KEY-----\nMIIBVQIBADANBgkqhkiG9w0BAQ\n-----END PRIVATE KEY-----"
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
         state = tmp_path / "state"
         state.mkdir(parents=True, exist_ok=True)
-        (state / "instance.yaml").write_text(yaml.dump({"instance": {"name": "Acme", "keypair": pem}}))
+        (state / "instance.yaml").write_text(yaml.dump({"instance": {"name": "Acme", "subtitle": pem}}))
         import app.instance_config as ic
 
         ic._instance_config = None
@@ -502,7 +494,7 @@ class TestValueShapeBackstop:
         data = resp.json()
         assert data["sections"]["instance"] == {"name": "Acme"}
         assert "BEGIN PRIVATE KEY" not in resp.text
-        assert "instance.keypair" in data["omitted_keys"]
+        assert "instance.subtitle" in data["omitted_keys"]
 
     def test_ordinary_values_are_not_flagged(self, seeded_app, tmp_path, monkeypatch):
         """Conservatism check: hostnames, emails, short enums, and normal

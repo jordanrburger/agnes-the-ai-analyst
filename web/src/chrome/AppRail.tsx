@@ -36,6 +36,7 @@ import {
 import { Glyphs, UiIcon } from './railIcons'
 import { useRailMenu } from './useRailMenu'
 import { useRailTab } from './useRailTab'
+import { useHideOnScroll } from './useHideOnScroll'
 import { useRailUnread } from './useRailUnread'
 import { pluralWord } from '../patterns/pluralize'
 
@@ -137,6 +138,7 @@ export function AppRail({ nav }: { nav: Nav }) {
   const menus = useRailMenu(navRef, pathname + searchStr)
   const tabRef = useRef<HTMLSpanElement>(null)
   useRailTab(navRef, tabRef)
+  useHideOnScroll(navRef, pathname + searchStr)
   const [collapsed, setCollapsed] = useState(storedCollapsed)
   const [held, setHeld] = useState(false)
   const [navOpen, setNavOpen] = useState(false)
@@ -615,6 +617,7 @@ export function AppRail({ nav }: { nav: Nav }) {
         ) : (
           <>
             <div className="rail-nav rail-nav-top">
+              {askUnified ? searchRow : null}
               {can.home_dashboard ? (
                 <Row
                   id="nav-home"
@@ -643,7 +646,6 @@ export function AppRail({ nav }: { nav: Nav }) {
                   </kbd>
                 </Row>
               ) : null}
-              {askUnified ? searchRow : null}
               {lookNext ? null : inboxRow}
               {askUnified ? null : searchRow}
               {lookNext ? inboxRow : null}
@@ -751,7 +753,7 @@ export function AppRail({ nav }: { nav: Nav }) {
               {knowledge ? (
                 <Row
                   id="nav-knowledge"
-                  href={can.brain_pages ? '/artifacts?origin=brain' : '/knowledge'}
+                  href="/knowledge"
                   on={is('knowledge')}
                   icon={icon('library', is('knowledge'))}
                   label="Brain"

@@ -262,14 +262,19 @@ def test_registration_is_capped_and_refused_while_push_is_not_ready(pg_only, sto
     path.write_text(yaml.safe_dump(overlay))
     reset_cache()
     off = _register(client, pat, "11" * 32)
-    assert off.status_code == 503 and off.json() == {"error": "push_not_enabled"}
+    assert off.status_code == 503
+    assert off.json() == {"error": "push_not_enabled", "request_id": off.headers["x-request-id"]}
 
     overlay["push"]["apns"]["enabled"] = True
     path.write_text(yaml.safe_dump(overlay))
     reset_cache()
     assert _register(client, pat, "11" * 32).status_code == 200
     no_production_key = _register(client, pat, "11" * 32, "production")
-    assert no_production_key.status_code == 503 and no_production_key.json() == {"error": "push_not_enabled"}
+    assert no_production_key.status_code == 503
+    assert no_production_key.json() == {
+        "error": "push_not_enabled",
+        "request_id": no_production_key.headers["x-request-id"],
+    }
 
     overlay["push"]["apns"]["sandbox_key_id"] = ""
     path.write_text(yaml.safe_dump(overlay))
@@ -1698,6 +1703,25 @@ def test_the_item_is_checked_again_once_the_phone_is_locked(pg_only, store_key, 
     }[change]
     _change_while_waiting_for_the_phone(monkeypatch, (statement, {"item": notification_id}))
     assert _run(_inbox_deliveries()[0])["reason"] == expected
+    assert apns_calls.calls == []
+
+
+def test_an_expiry_reminder_queued_before_artifact_status_was_turned_off_is_not_sent(pg_only, store_key, apns_calls):
+    from app.instance_config import reset_cache
+    from app.secrets import _state_dir
+
+    pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    _register_structured(pg_only["client"], pat)
+    _inbox_item("expiry", kind="artifact_expiry", target_type="artifact", target_id=_artifact())
+    _drain()
+    [delivery] = _inbox_deliveries()
+    path = _state_dir() / "instance.yaml"
+    overlay = yaml.safe_load(path.read_text())
+    overlay.setdefault("features", {})["artifact_status"] = False
+    path.write_text(yaml.safe_dump(overlay))
+    reset_cache()
+
+    assert _run(delivery)["reason"] == "not_waiting"
     assert apns_calls.calls == []
 
 

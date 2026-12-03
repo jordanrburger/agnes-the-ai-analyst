@@ -46,8 +46,13 @@ def enabled() -> bool:
 
 
 def require_agent_self_setup_enabled() -> None:
-    if not enabled():
+    from app.switches import switch_value
+    from src.repositories import RequiresPostgresBackend, use_pg
+
+    if not switch_value("chief_of_staff"):
         raise HTTPException(status_code=404, detail={"code": DISABLED_CODE})
+    if not use_pg():
+        raise RequiresPostgresBackend("an agent's own settings")
 
 
 router = APIRouter(

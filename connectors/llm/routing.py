@@ -37,6 +37,9 @@ CALL_SITE_DEFAULTS: dict[str, tuple[str | None, str | None]] = {
     "chat/standing_instruction_capture": ("src.standing_instructions.settings:extractor_model", None),
     "chat/ask_agent_route": (None, "light"),
     "chat/ask_follow_up": (None, "light"),
+    "brain_score/derive_checks": (None, "light"),
+    "brain_score/answer_judge": (None, "light"),
+    "brain_score/diagnosis": (None, "light"),
     "session_analysis/session_facets": ("app.worker.kinds_session_facets:facets_legacy_model", None),
     "session_analysis/session_taxonomy": ("app.worker.kinds_session_taxonomy:naming_legacy_model", None),
     "session_analysis/sensitivity": ("app.worker.kinds_session_facets:facets_legacy_model", None),
@@ -47,6 +50,7 @@ CALL_SITE_DEFAULTS: dict[str, tuple[str | None, str | None]] = {
     "admin_ask/telemetry_ask": ("app.api.admin_usage:ask_legacy_model", None),
     "readiness": ("app.chat.readiness:probe_model", None),
     "builder/agent_avatar_role": ("app.agent_avatar_ai:avatar_role_model", None),
+    "semantic_layer/ontology_draft": (None, None),
 }
 UNROUTED_CALL_SITES: frozenset[str] = frozenset(
     {
@@ -55,6 +59,7 @@ UNROUTED_CALL_SITES: frozenset[str] = frozenset(
         "chat/completion",
         "agent_api/completion",
         "corporate_memory/memory_check_run",
+        "brain_score/answer",
         "session_analysis/shadow_compare",
         "voice_call",
     }

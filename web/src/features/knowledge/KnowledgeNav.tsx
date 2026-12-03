@@ -6,7 +6,8 @@ import { unwrap } from '../../api/errors'
 import type { ApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import { UiIcon } from '../../chrome/railIcons'
-import { AppLink, StateView, foldText } from '../../patterns'
+import { AppLink, DeltaChip, StateView, StatusMark, foldText, formatNumber } from '../../patterns'
+import { brainScoreAvailable, useBrainScoreSummary } from '../brain-score/api'
 import { AgnesIcon, type AgnesIconName } from '../../patterns/icons/AgnesIcon'
 import { definitionKind } from './definitionGroups'
 import { useReviewItems } from './reviewItems'
@@ -63,6 +64,9 @@ interface Place {
   href: string
   icon: PlaceIcon
   count?: number
+  meta?: ReactNode
+  attention?: { tone: 'failed' | 'needs-you'; label: string }
+  hint?: string
   match: (path: string, search: string) => boolean
 }
 
@@ -73,12 +77,54 @@ const placeIcon = (icon: PlaceIcon) =>
     <UiIcon name={icon.ui} size={16} className="knav-ico" />
   )
 
+type ScoreSummary = ReturnType<typeof useBrainScoreSummary>['data']
+
+function scorePlace(summary: ScoreSummary): Place {
+  const score = summary?.score ?? null
+  const change = summary?.change ?? 0
+  const leaks = summary?.needs_attention.leaks ?? 0
+  const drifts = summary?.needs_attention.open_drifts ?? 0
+  const attention: Place['attention'] =
+    leaks > 0
+      ? { tone: 'failed', label: 'Leak' }
+      : drifts > 0
+        ? { tone: 'needs-you', label: 'Answer changed' }
+        : undefined
+  const moved =
+    change === 0 ? '' : `, ${change > 0 ? 'up' : 'down'} ${formatNumber(Math.abs(change))}`
+  const hint =
+    summary && score !== null ? `${summary.title}: ${formatNumber(score)}${moved}` : undefined
+  return {
+    id: 'score',
+    label: 'Brain Score',
+    icon: { ui: 'activity' },
+    href: '/knowledge/score',
+    meta:
+      score === null ? undefined : (
+        <>
+          {formatNumber(score)}
+          {change !== 0 ? (
+            <DeltaChip
+              movement={change > 0 ? 'up' : 'down'}
+              tone={change > 0 ? 'good' : 'bad'}
+              short={formatNumber(Math.abs(change))}
+              text={`${change > 0 ? 'Up' : 'Down'} ${formatNumber(Math.abs(change))} since the last run`}
+            />
+          ) : null}
+        </>
+      ),
+    attention,
+    hint,
+    match: (p) => p.startsWith('/knowledge/score'),
+  }
+}
+
 export function KnowledgeNav({
   api,
   bootstrap,
 }: {
   api: ApiClient
-  bootstrap: Pick<Bootstrap, 'switches' | 'user'>
+  bootstrap: Pick<Bootstrap, 'switches' | 'user' | 'nav'>
 }) {
   const { pathname, searchStr } = useLocation()
   const shapes = useTopicShapes(api, bootstrap)
@@ -87,6 +133,8 @@ export function KnowledgeNav({
   const navRef = useRef<HTMLElement>(null)
   const subjects = useMemo(() => subjectsOf(shapes.data ?? []), [shapes.data])
   const needsCount = review.pending ? 0 : review.items.length
+  const scoreOn = brainScoreAvailable(bootstrap)
+  const summary = useBrainScoreSummary(api, bootstrap).data
   const search = searchStr ?? ''
   const kindIs = (kind: string) =>
     definitionKind(new URLSearchParams(search).get('kind') ?? '') === kind
@@ -107,6 +155,7 @@ export function KnowledgeNav({
       href: '/knowledge/map',
       match: (p) => p.startsWith('/knowledge/map'),
     },
+    ...(scoreOn ? [scorePlace(summary)] : []),
   ]
   const browse: Place[] = [
     {
@@ -144,6 +193,18 @@ export function KnowledgeNav({
       href: '/knowledge/memory',
       match: (p) => p.startsWith('/knowledge/memory'),
     },
+    ...(bootstrap.nav?.can.brain_pages === true
+      ? [
+          {
+            id: 'brain-pages',
+            label: 'Brain pages',
+            icon: { agnes: 'artifacts' } as PlaceIcon,
+            href: '/artifacts?origin=brain',
+            match: (p: string, s: string) =>
+              p === '/artifacts' && new URLSearchParams(s).get('origin') === 'brain',
+          },
+        ]
+      : []),
     {
       id: 'answers',
       label: 'Certified queries',
@@ -195,9 +256,17 @@ export function KnowledgeNav({
       className="sidenav__item knav-item"
       href={p.href}
       aria-current={p.match(pathname, search) ? 'page' : undefined}
+      title={p.hint}
+      aria-label={
+        p.hint ? [p.label, p.hint, p.attention?.label].filter(Boolean).join(', ') : undefined
+      }
     >
       {placeIcon(p.icon)}
       <span>{p.label}</span>
+      {p.meta ? <span className="knav-count">{p.meta}</span> : null}
+      {p.attention ? (
+        <StatusMark compact tone={p.attention.tone} label={p.attention.label} />
+      ) : null}
       {p.count ? (
         <Badge variant="pill" color="amber-inverse">
           {p.count}
@@ -264,7 +333,7 @@ export function KnowledgeNav({
 
 export function knowledgeNav(
   api: ApiClient,
-  bootstrap: Pick<Bootstrap, 'switches' | 'user'>,
+  bootstrap: Pick<Bootstrap, 'switches' | 'user' | 'nav'>,
 ): ReactNode {
   return bootstrap.switches?.knowledge === true ? (
     <KnowledgeNav api={api} bootstrap={bootstrap} />

@@ -8,6 +8,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection, Engine
 
+from src.brain_testing.visibility import visible, visible_sql, with_run
 from src.models.memory_signals import MemoryOpenQuestion, MemoryOpenQuestionGroup
 from src.corporate_memory.scope import MemoryReader
 from src.repositories.session_taxonomy_pg import not_private_sql
@@ -27,12 +28,15 @@ def _signals():
         "SELECT ms.source, ms.thread_id, ms.user_id, ms.subject, ms.conversation_end, ms.created_at, ms.prompt_version, "
         "ms.audience_hint, "
         f"{question_key_sql('ms.subject')} AS k FROM memory_signals ms "
-        "WHERE ms.signal_kind = 'knowledge_missing' AND ms.prompt_version <= :pv AND ms.withdrawn_at IS NULL "
-        "AND ms.owner_user_id IS NULL "
+        f"WHERE {visible_sql('ms')} AND ms.signal_kind = 'knowledge_missing' AND ms.prompt_version <= :pv "
+        "AND ms.withdrawn_at IS NULL AND ms.owner_user_id IS NULL "
         "AND ms.origin NOT IN ('personal_capture', 'personal_decline', 'agent_capture', 'agent_decline') "
         "AND ms.prompt_version = coalesce((SELECT max(c.prompt_version) FROM memory_signal_captures c "
-        "WHERE c.source = ms.source AND c.thread_id = ms.thread_id AND c.status = 'complete' "
+        f"WHERE {visible_sql('c')} AND c.source = ms.source AND c.thread_id = ms.thread_id "
+        "AND c.status = 'complete' "
         "AND c.prompt_version <= :pv), ms.prompt_version) "
+        f"AND NOT EXISTS (SELECT 1 FROM memory_signal_placements p WHERE {visible_sql('p')} "
+        "AND p.signal_id = ms.id AND p.place <> 'question') "
         f"AND {not_private_sql('ms')}"
     )
 
@@ -53,7 +57,7 @@ def _groups():
         "d AS (SELECT g.*, q.status AS decided_status, q.decided_by, q.decided_at, q.answer_signal_id, q.note, "
         "q.decision_id, coalesce(q.considered_threads, '[]'::jsonb) AS considered_threads, "
         f"q.question_key IS NOT NULL AND {_UNCONSIDERED} AS reopened "
-        "FROM g LEFT JOIN memory_open_questions q ON q.question_key = g.k) "
+        f"FROM g LEFT JOIN memory_open_questions q ON q.question_key = g.k AND {visible_sql('q')}) "
         "SELECT d.*, (SELECT coalesce(jsonb_agg(x), '[]'::jsonb) FROM (SELECT s.source, s.thread_id, "
         "s.conversation_end FROM s WHERE s.k = d.k ORDER BY s.created_at DESC LIMIT 3) x) AS samples, "
         "(SELECT coalesce(jsonb_object_agg(v.prompt_version, v.n), '{}'::jsonb) FROM (SELECT s.prompt_version, "
@@ -88,17 +92,20 @@ class MemoryOpenQuestionsPgRepository:
     def questions(self, *, prompt_version: int, reader: MemoryReader) -> list[dict[str, Any]]:
         reader.require_organisation()
         with self._engine.connect() as conn:
-            return [dict(r._mapping) for r in conn.execute(_groups(), {"pv": prompt_version})]
+            return [dict(r._mapping) for r in conn.execute(_groups(), with_run({"pv": prompt_version}))]
 
     def membership(self, *, prompt_version: int, reader: MemoryReader) -> list[dict[str, Any]]:
         reader.require_organisation()
         with self._engine.connect() as conn:
-            return [dict(r._mapping) for r in conn.execute(_membership(), {"pv": prompt_version})]
+            return [dict(r._mapping) for r in conn.execute(_membership(), with_run({"pv": prompt_version}))]
 
     def placements(self, *, reader: MemoryReader) -> dict[str, dict[str, Any]]:
         reader.require_organisation()
         with self._engine.connect() as conn:
-            return {r.question_key: dict(r._mapping) for r in conn.execute(sa.select(self._groups))}
+            return {
+                r.question_key: dict(r._mapping)
+                for r in conn.execute(sa.select(self._groups).where(visible(self._groups)))
+            }
 
     def conversations(
         self, question_keys: Sequence[str], *, prompt_version: int, reader: MemoryReader
@@ -108,7 +115,7 @@ class MemoryOpenQuestionsPgRepository:
             return []
         params = {"pv": prompt_version, "keys": list(question_keys)}
         with self._engine.connect() as conn:
-            return [dict(r._mapping) for r in conn.execute(_conversations(), params)]
+            return [dict(r._mapping) for r in conn.execute(_conversations(), with_run(params))]
 
     def decide(
         self,
@@ -154,7 +161,7 @@ class MemoryOpenQuestionsPgRepository:
 
     def get(self, question_key: str, *, conn: Connection | None = None, reader: MemoryReader) -> dict[str, Any] | None:
         reader.require_organisation()
-        stmt = sa.select(self._table).where(self._table.c.question_key == question_key)
+        stmt = sa.select(self._table).where(self._table.c.question_key == question_key, visible(self._table))
         with self._conn(conn) as c:
             row = c.execute(stmt.with_for_update()).first()
             return dict(row._mapping) if row else None

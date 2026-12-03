@@ -23,6 +23,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from src.artifacts import row_cap
+from src.artifacts.errors import ArtifactError
 from tests.artifacts import reader_fixtures as _fx
 
 HOST = _fx.HOST
@@ -67,6 +68,12 @@ class FakeLive:
         self.on_refresh = None
         self.on_watch = None
         self.viewer_results: dict | None = None
+        self.direct_runs: list[dict] = []
+        self.direct_charges = 0
+        self.charged: list[tuple[int, int]] = []
+        self.planned: list | None = None
+        self.item_refusal: Exception | None = None
+        self.session_refusal: Exception | None = None
 
     def manifest_for(self, artifact: dict, *, viewer: dict | None = None) -> dict:
         return {
@@ -103,7 +110,40 @@ class FakeLive:
         return SimpleNamespace(queries=[] if self.no_queries else ["revenue"], fetches=self.fetches)
 
     def require_person_session(self, artifact: dict, viewer, http_request) -> None:
-        return None
+        if self.session_refusal is not None:
+            raise self.session_refusal
+
+    def direct_items(self, artifact: dict, viewer, raw):
+        from types import SimpleNamespace
+
+        from src.artifacts.live_data import LiveDataService
+
+        if self.item_refusal is not None:
+            raise self.item_refusal
+        if self.planned is not None:
+            return self.planned
+        published = SimpleNamespace(queries=[SimpleNamespace(name=name) for name in self.snapshots])
+        return LiveDataService.direct_items(SimpleNamespace(manifest=lambda _: published), artifact, viewer, raw)
+
+    def charge_direct_open(self, artifact: dict, viewer: dict, *, opens: int = 1, variants: int = 0) -> None:
+        self.direct_charges += 1
+        self.charged.append((opens, variants))
+
+    @staticmethod
+    def viewer_query_workers() -> int:
+        return 4
+
+    def run_direct(self, artifact, viewer, queries, *, generation, emit, cancelled, room, outcomes=None, **kwargs):
+        self.direct_runs.append(viewer)
+        for position, query in enumerate(queries):
+            room.acquire()
+            line = {"name": query.query.name, "generation": generation, "columns": ["n"], "rows": [[7]], "row_count": 1}
+            if query.refusal is not None:
+                error = {"code": query.refusal.code, "status": query.refusal.status}
+                line = {"name": query.query.name, "generation": generation, "item": query.item, "error": error}
+            elif outcomes is not None:
+                outcomes[position] = "ready"
+            emit(json.dumps(line).encode() + b"\n")
 
     def enqueue_refresh(self, artifact_id: str, actor_user_id: str | None) -> str:
         self.enqueued.append((artifact_id, actor_user_id))
@@ -703,6 +743,8 @@ def test_the_data_preflight_from_a_sandboxed_document_is_answered(data_client, p
     assert response.status_code == 204, response.text
     assert response.headers["access-control-allow-origin"] == "null"
     assert "authorization" in response.headers["access-control-allow-headers"]
+    marked = "x-agnes-runtime" in response.headers["access-control-allow-headers"]
+    assert marked is path.startswith("/data")
     assert set(response.headers["access-control-allow-methods"].replace(" ", "").split(",")) == {"GET", "POST"}
     assert int(response.headers["access-control-max-age"]) > 0
     assert "access-control-allow-credentials" not in response.headers
@@ -1139,6 +1181,9 @@ def test_the_document_tag_says_how_long_its_token_lives(data_client, reader_stat
     match = re.search(r'data-token-ttl="(\d+)"', body)
     assert match is not None
     assert 0 < int(match.group(1)) <= 15 * 60
+    starter, helper = re.findall(r'data-token="([^"]+)"', body)
+    assert starter == helper
+    assert body.index("__agnesDataStart") < body.index("<body>") < body.index('src="/_static/agnes-artifact.js"')
 
 
 def test_a_live_data_document_without_the_reader_menu_still_carries_the_status_bar(
@@ -1251,3 +1296,586 @@ def test_fetch_progress_carries_no_counts_past_a_refusal(data_client, reader_sta
 
     response = data_client.get(f"/p/{SHARE}/fetch-progress", headers=_auth(_token(reader_state["artifact"])))
     assert response.status_code == 200 and response.json() == {"state": "idle"}
+
+
+def test_a_progressive_viewer_refresh_records_one_timing_row_without_counting_as_the_routes_audit(
+    data_client, reader_state, live, runs, monkeypatch
+):
+    from app.middleware import audit_fallback
+    from src.repositories import audit_repo
+
+    _viewer(reader_state, live)
+    correlation = "refresh-timing-1"
+
+    def timing_rows() -> list[dict]:
+        rows, _ = audit_repo().query(action="artifact.data.viewer_refresh_timed", correlation_id=correlation, limit=5)
+        return rows
+
+    start = runs.start
+
+    def started(*args, **kwargs):
+        run = start(*args, **kwargs)
+        for thread in threading.enumerate():
+            if thread.name == "artifact-viewer-refresh":
+                thread.join(timeout=5)
+        return run
+
+    counted = audit_fallback.audit_written_count
+    seen_by_fallback: list[int] = []
+
+    def written() -> int:
+        seen_by_fallback.append(counted())
+        return seen_by_fallback[-1]
+
+    monkeypatch.setattr(runs, "start", started)
+    monkeypatch.setattr(audit_fallback, "audit_written_count", written)
+    response = data_client.post(
+        f"/p/{SHARE}/data/refresh?progressive=1",
+        headers={**_auth(_token(reader_state["artifact"])), "X-Request-ID": correlation},
+    )
+    assert response.status_code == 202, response.text
+    run_id = response.json()["run_id"]
+    assert _ended(runs, run_id).status == "done"
+    rows = timing_rows()
+    assert len(rows) == 1
+    params = rows[0]["params"]
+    params = json.loads(params) if isinstance(params, str) else params
+    assert rows[0]["resource"] == f"artifact:{SHARE}"
+    assert (params["mode"], params["status"], params["run_id"]) == ("progressive", "done", run_id)
+    assert {"deps_ms", "handler_wait_ms", "handler_ms", "admit_ms", "thread_start_ms", "total_ms"} <= params.keys()
+    assert seen_by_fallback == [0]
+
+
+@pytest.fixture
+def direct_on(monkeypatch):
+    monkeypatch.setattr("src.artifacts.manifest_cache.enabled", lambda: True)
+
+
+def _query(client, token, body=None, **headers):
+    return client.post(
+        f"/p/{SHARE}/data/query",
+        headers={**_auth(token), **headers},
+        json={"queries": ["revenue"], "generation": 5} if body is None else body,
+    )
+
+
+def _ndjson(response) -> list[dict]:
+    return [json.loads(line) for line in response.text.splitlines() if line.strip()]
+
+
+def test_w1_with_the_switch_off_the_direct_open_is_unavailable_and_the_manifest_does_not_offer_it(
+    data_client, reader_state, live
+):
+    _viewer(reader_state, live)
+    token = _token(reader_state["artifact"])
+    assert "direct" not in data_client.get(f"/p/{SHARE}/data", headers=_auth(token)).json()
+    response = _query(data_client, token)
+    assert response.status_code == 404 and response.json()["error"] == "direct_unavailable"
+    unparsed = data_client.post(
+        f"/p/{SHARE}/data/query", headers={**_auth(token), "Content-Type": "text/plain"}, content="not json"
+    )
+    assert unparsed.status_code == 404 and unparsed.json()["error"] == "direct_unavailable"
+    assert (live.direct_runs, live.direct_charges) == ([], 0)
+
+
+def test_a_direct_open_streams_each_result_then_done_uncompressed_and_unkept(
+    data_client, reader_state, live, direct_on
+):
+    _viewer(reader_state, live)
+    token = _token(reader_state["artifact"])
+    manifest = data_client.get(f"/p/{SHARE}/data", headers=_auth(token)).json()
+    assert manifest["direct"] is True and manifest["numbers"] is False
+    response = _query(data_client, token, **{"Accept-Encoding": "gzip"})
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"].startswith("application/x-ndjson")
+    assert response.headers["cache-control"] == "private, no-store"
+    assert response.headers["x-accel-buffering"] == "no" and "content-encoding" not in response.headers
+    assert _ndjson(response) == [
+        {"name": "revenue", "generation": 5, "columns": ["n"], "rows": [[7]], "row_count": 1},
+        {"done": True, "generation": 5},
+    ]
+    assert [viewer["id"] for viewer in live.direct_runs] == [READER] and live.direct_charges == 1
+    assert live.viewer_runs == []
+
+
+def test_w2_a_shared_report_has_no_direct_open(data_client, reader_state, live, direct_on):
+    token = _token(reader_state["artifact"])
+    assert "direct" not in data_client.get(f"/p/{SHARE}/data", headers=_auth(token)).json()
+    response = _query(data_client, token)
+    assert response.status_code == 404 and response.json()["error"] == "direct_unavailable"
+    assert live.direct_runs == []
+
+
+@pytest.mark.parametrize("hold", ["pending", "flagged", "author"])
+def test_w3_a_held_version_is_refused_before_any_query_runs(data_client, reader_state, live, review, direct_on, hold):
+    _viewer(reader_state, live)
+    review.hold = _HOLDS[hold]
+    token = _token(reader_state["artifact"], version_number=2)
+    assert "direct" not in data_client.get(f"/p/{SHARE}/data", headers=_auth(token)).json()
+    response = _query(data_client, token)
+    assert response.status_code == 409 and response.json()["error"] == _HOLDS[hold]["error"]
+    assert (live.direct_runs, live.direct_charges) == ([], 0)
+    assert review.calls[-1] == 2
+
+
+@pytest.mark.parametrize(
+    ("body", "status", "code"),
+    [
+        ({"queries": ["nope"], "generation": 1}, 400, "no_such_query"),
+        ({"queries": ["revenue", "revenue"], "generation": 1}, 400, "invalid_body"),
+        ({"queries": "revenue", "generation": 1}, 400, "invalid_body"),
+        ({"queries": [], "generation": 1}, 400, "invalid_body"),
+        ({"queries": ["revenue"], "generation": "1"}, 400, "invalid_body"),
+        ({"queries": ["revenue"]}, 400, "invalid_body"),
+    ],
+)
+def test_w6_a_malformed_request_runs_nothing(data_client, reader_state, live, direct_on, body, status, code):
+    _viewer(reader_state, live)
+    response = _query(data_client, _token(reader_state["artifact"]), body)
+    assert response.status_code == status and response.json()["error"] == code
+    assert (live.direct_runs, live.direct_charges) == ([], 0)
+
+
+def test_w6_a_body_that_is_not_json_is_refused(data_client, reader_state, live, direct_on):
+    _viewer(reader_state, live)
+    response = data_client.post(
+        f"/p/{SHARE}/data/query",
+        headers={**_auth(_token(reader_state["artifact"])), "Content-Type": "text/plain"},
+        content=json.dumps({"queries": ["revenue"], "generation": 1}),
+    )
+    assert response.status_code == 415 and live.direct_runs == []
+
+
+@pytest.mark.parametrize(
+    ("status", "code"), [(403, "filter_not_allowed"), (409, "metric_lapsed"), (422, "parameter_out_of_range")]
+)
+def test_a_refused_variant_answers_its_own_error_line_and_charges_only_the_open(
+    data_client, reader_state, live, direct_on, status, code
+):
+    from types import SimpleNamespace
+
+    from src.artifacts.live_data import DirectItem
+
+    _viewer(reader_state, live)
+    revenue = SimpleNamespace(name="revenue")
+    live.planned = [
+        DirectItem(query=revenue),
+        DirectItem(query=revenue, item=1, refusal=ArtifactError(code, status, "no")),
+    ]
+    body = {"queries": ["revenue", {"name": "revenue", "filters": {"country": ["CZ"]}}], "generation": 2}
+    response = _query(data_client, _token(reader_state["artifact"]), body)
+    assert response.status_code == 200, response.text
+    lines = _ndjson(response)
+    assert {"name": "revenue", "generation": 2, "item": 1, "error": {"code": code, "status": status}} in lines
+    assert live.charged == [(1, 0)]
+
+
+def test_a_request_of_only_refused_variants_charges_nothing(data_client, reader_state, live, direct_on):
+    from types import SimpleNamespace
+
+    from src.artifacts.live_data import DirectItem
+
+    _viewer(reader_state, live)
+    refused = DirectItem(
+        query=SimpleNamespace(name="revenue"), item=0, refusal=ArtifactError("filter_not_allowed", 403, "no")
+    )
+    live.planned = [refused]
+    body = {"queries": [{"name": "revenue", "filters": {"country": ["CZ"]}}], "generation": 2}
+    assert _query(data_client, _token(reader_state["artifact"]), body).status_code == 200
+    assert live.charged == [(0, 0)]
+
+
+def test_with_the_switch_off_a_variant_request_is_unavailable_and_plans_nothing(data_client, reader_state, live):
+    _viewer(reader_state, live)
+    live.item_refusal = AssertionError("planned with the switch off")
+    body = {"queries": [{"name": "revenue", "params": {"from": "2026-01-01"}}], "generation": 2}
+    response = _query(data_client, _token(reader_state["artifact"]), body)
+    assert response.status_code == 404 and response.json()["error"] == "direct_unavailable"
+    assert (live.direct_runs, live.direct_charges) == ([], 0)
+
+
+def test_a_mixed_direct_request_charges_each_variant_and_records_each_filtered_run_without_values(
+    data_client, reader_state, live, direct_on
+):
+    from types import SimpleNamespace
+
+    from src.artifacts.live_data import DirectItem
+    from src.repositories import audit_repo
+    from tests._wait import wait_until
+
+    _viewer(reader_state, live)
+    revenue = SimpleNamespace(name="revenue")
+    plan = SimpleNamespace(query=revenue, filter_keys=("country",), used_range=True, param_names=())
+    live.planned = [DirectItem(query=revenue), DirectItem(query=revenue, item=1, plan=plan)]
+    correlation = "direct-variant-audit"
+    body = {
+        "queries": ["revenue", {"name": "revenue", "filters": {"country": ["Secret Co"]}, "time_range": None}],
+        "generation": 2,
+    }
+    response = _query(data_client, _token(reader_state["artifact"]), body, **{"X-Request-ID": correlation})
+    assert response.status_code == 200, response.text
+    assert [line.get("name") for line in _ndjson(response)] == ["revenue", "revenue", None]
+    assert live.charged == [(1, 1)]
+
+    def rows() -> list[dict]:
+        found, _ = audit_repo().query(action="artifact.data.filtered_run", correlation_id=correlation, limit=5)
+        return found
+
+    wait_until(lambda: len(rows()) == 1, timeout=10)
+    params = rows()[0]["params"]
+    params = json.loads(params) if isinstance(params, str) else params
+    assert params == {
+        "query": "revenue",
+        "filter_keys": ["country"],
+        "time_range": True,
+        "param_names": [],
+        "status": "ready",
+        "surface": "reader_host",
+        "mode": "direct",
+    }
+    assert "Secret Co" not in json.dumps(rows()[0], default=str)
+
+
+def test_a_request_of_only_variants_charges_no_open(data_client, reader_state, live, direct_on):
+    from types import SimpleNamespace
+
+    from src.artifacts.live_data import DirectItem
+
+    _viewer(reader_state, live)
+    revenue = SimpleNamespace(name="revenue")
+    plan = SimpleNamespace(query=revenue, filter_keys=(), used_range=False, param_names=("from",))
+    live.planned = [DirectItem(query=revenue, item=0, plan=plan), DirectItem(query=revenue, item=1, plan=plan)]
+    body = {
+        "queries": [
+            {"name": "revenue", "params": {"from": "2026-01-01"}},
+            {"name": "revenue", "params": {"from": "x"}},
+        ],
+        "generation": 2,
+    }
+    assert _query(data_client, _token(reader_state["artifact"]), body).status_code == 200
+    assert live.charged == [(0, 2)]
+
+
+@pytest.mark.parametrize("case", ["expired", "share_moved", "trashed", "no_token", "public_snapshot_reader"])
+def test_w11_a_caller_without_a_live_data_token_is_refused_before_streaming(
+    data_client, reader_state, live, direct_on, case
+):
+    _viewer(reader_state, live)
+    pub = reader_state["artifact"]
+    token = _token(pub, ttl_s=-10) if case == "expired" else _token(pub)
+    if case == "share_moved":
+        pub["share_generation"] = 1
+    if case == "trashed":
+        pub["status"] = "trashed"
+    if case == "public_snapshot_reader":
+        pub.update(visibility="public", instance_audience="shared")
+    headers = {} if case in ("no_token", "public_snapshot_reader") else _auth(token)
+    response = data_client.post(
+        f"/p/{SHARE}/data/query", headers=headers, json={"queries": ["revenue"], "generation": 1}
+    )
+    assert response.status_code in (401, 403, 404), response.text
+    assert live.direct_runs == [] and live.direct_charges == 0
+
+
+class _Request:
+    def __init__(self, gone: bool = False) -> None:
+        self.gone = gone
+
+    async def is_disconnected(self) -> bool:
+        return self.gone
+
+
+def _start(live, *, reader: str, generation: int = 3, buffered: int = 4, stall_s: float = 5.0):
+    from types import SimpleNamespace
+
+    from app.artifacts import direct_stream
+
+    ctx = SimpleNamespace(artifact={"id": "a1"}, user={"id": reader})
+    admission = direct_stream.admit(reader)
+    run = direct_stream.start(
+        live,
+        ctx,
+        _Request(),
+        [],
+        generation=generation,
+        timing=None,
+        buffered=buffered,
+        admission=admission,
+        stall_s=stall_s,
+    )
+    return run, admission
+
+
+def test_w12_the_first_line_is_yielded_while_later_queries_still_run():
+    import asyncio
+
+    from app.artifacts import direct_stream
+
+    release = threading.Event()
+    finished = threading.Event()
+
+    class Live:
+        def run_direct(self, artifact, viewer, queries, *, generation, emit, cancelled, room, **kwargs):
+            emit(b'{"name":"fast"}\n')
+            release.wait(10)
+            emit(b'{"name":"slow"}\n')
+            finished.set()
+
+    async def first_two() -> tuple[bytes, bool, bytes]:
+        run, _ = _start(Live(), reader="w12")
+        lines = direct_stream._lines(run, _Request())
+        first = await lines.__anext__()
+        early = finished.is_set()
+        release.set()
+        second = await lines.__anext__()
+        done = await lines.__anext__()
+        await lines.aclose()
+        return first, early, second + done
+
+    first, early, rest = asyncio.run(first_two())
+    assert first == b'{"name":"fast"}\n' and early is False
+    assert rest == b'{"name":"slow"}\n{"done":true,"generation":3}\n'
+
+
+def test_w8_a_reader_who_leaves_stops_the_stream_and_cancels_what_has_not_started():
+    import asyncio
+
+    from app.artifacts import direct_stream
+
+    seen: dict = {}
+    stopped = threading.Event()
+
+    class Live:
+        def run_direct(self, artifact, viewer, queries, *, generation, emit, cancelled, room, **kwargs):
+            seen["cancelled"] = cancelled
+            stopped.wait(10)
+
+    async def drain() -> list[bytes]:
+        run, _ = _start(Live(), reader="w8")
+        return [line async for line in direct_stream._lines(run, _Request(gone=True))]
+
+    original = direct_stream.DISCONNECT_CHECK_S
+    direct_stream.DISCONNECT_CHECK_S = 0.05
+    try:
+        assert asyncio.run(drain()) == []
+    finally:
+        direct_stream.DISCONNECT_CHECK_S = original
+    assert seen["cancelled"].is_set()
+    stopped.set()
+
+
+class _ManyLines:
+    def run_direct(self, artifact, viewer, queries, *, generation, emit, cancelled, room, stalled=None, **kwargs):
+        from src.artifacts.live_data import _took_room
+
+        for index in range(6):
+            if not _took_room(room, cancelled, stalled):
+                return
+            emit(json.dumps({"name": f"q{index}", "generation": generation}).encode() + b"\n")
+
+
+def test_an_open_whose_answer_is_never_read_gives_up_and_releases_its_admission():
+    import asyncio
+
+    from app.artifacts import direct_stream
+
+    async def never_read():
+        run, admission = _start(_ManyLines(), reader="never-read", buffered=2, stall_s=0.2)
+        await asyncio.to_thread(run.producer.join, 10)
+        return run, admission
+
+    run, admission = asyncio.run(never_read())
+    assert admission not in direct_stream._ADMISSIONS
+    assert run.cancelled.is_set()
+    assert not run.producer.is_alive()
+
+
+def test_a_running_open_keeps_its_admission_until_its_work_ends_and_releases_it_once(monkeypatch):
+    import asyncio
+
+    from app.artifacts import direct_stream
+
+    proceed = threading.Event()
+    entered = threading.Event()
+    released: list[str] = []
+    plain_release = direct_stream.release
+
+    def counted(admission: str) -> None:
+        released.append(admission)
+        plain_release(admission)
+
+    monkeypatch.setattr(direct_stream, "release", counted)
+
+    class Slow:
+        def run_direct(self, artifact, viewer, queries, *, generation, emit, cancelled, room, **kwargs):
+            entered.set()
+            assert proceed.wait(10)
+            emit(b'{"name":"slow"}\n')
+
+    async def stream():
+        run, admission = _start(Slow(), reader="slow-reader")
+        await asyncio.to_thread(entered.wait, 10)
+        held_while_running = admission in direct_stream._ADMISSIONS
+        proceed.set()
+        lines = [line async for line in direct_stream._lines(run, _Request())]
+        return run, admission, held_while_running, lines
+
+    run, admission, held_while_running, lines = asyncio.run(stream())
+    run.producer.join(5)
+    assert held_while_running is True
+    assert lines[-1] == b'{"done":true,"generation":3}\n'
+    assert released == [admission] and admission not in direct_stream._ADMISSIONS
+
+
+def test_an_open_keeps_its_admission_until_its_buffered_answer_has_been_taken():
+    import asyncio
+
+    from app.artifacts import direct_stream
+
+    returned = threading.Event()
+
+    class Quick:
+        def run_direct(self, artifact, viewer, queries, *, generation, emit, cancelled, room, **kwargs):
+            emit(b'{"name":"quick"}\n')
+            returned.set()
+
+    async def stream():
+        run, admission = _start(Quick(), reader="buffered-reader", stall_s=30)
+        await asyncio.to_thread(returned.wait, 10)
+        held_after_work = admission in direct_stream._ADMISSIONS
+        lines = [line async for line in direct_stream._lines(run, _Request())]
+        await asyncio.to_thread(run.producer.join, 10)
+        return admission, held_after_work, lines
+
+    admission, held_after_work, lines = asyncio.run(stream())
+    assert held_after_work is True
+    assert lines == [b'{"name":"quick"}\n', b'{"done":true,"generation":3}\n']
+    assert admission not in direct_stream._ADMISSIONS
+
+
+def test_a_reader_who_keeps_taking_answers_is_never_cut_off_by_a_total_deadline(monkeypatch):
+    import asyncio
+
+    from app.artifacts import direct_stream
+
+    now = {"t": 0.0}
+    monkeypatch.setattr(direct_stream, "_clock", lambda: now["t"])
+
+    class Three:
+        def run_direct(self, artifact, viewer, queries, *, generation, emit, cancelled, room, **kwargs):
+            for index in range(3):
+                emit(json.dumps({"name": f"q{index}"}).encode() + b"\n")
+
+    async def stream():
+        run, _ = _start(Three(), reader="steady-reader", stall_s=60)
+        lines = direct_stream._lines(run, _Request())
+        taken = []
+        for at in (10.0, 50.0, 90.0, 130.0):
+            now["t"] = at
+            taken.append(await lines.__anext__())
+        with pytest.raises(StopAsyncIteration):
+            await lines.__anext__()
+        await asyncio.to_thread(run.producer.join, 10)
+        return run, taken
+
+    run, taken = asyncio.run(stream())
+    assert taken[-1] == b'{"done":true,"generation":3}\n'
+    assert not run.stalled() and run.status == "done"
+
+
+def test_a_reader_session_that_may_not_read_as_a_person_is_refused_before_any_charge(
+    data_client, reader_state, live, direct_on
+):
+    _viewer(reader_state, live)
+    live.session_refusal = ArtifactError("person_session_required", 403, "only the person may read this")
+    response = _query(data_client, _token(reader_state["artifact"]))
+    assert response.status_code == 403 and response.json()["error"] == "person_session_required"
+    assert (live.direct_runs, live.direct_charges) == ([], 0)
+
+
+@pytest.mark.parametrize("held_by", ["reader", "process"])
+def test_too_many_direct_opens_in_flight_are_refused_before_any_charge(
+    data_client, reader_state, live, direct_on, held_by
+):
+    from app.artifacts import direct_stream, viewer_refresh_runs
+
+    _viewer(reader_state, live)
+    if held_by == "reader":
+        holders = [READER] * viewer_refresh_runs.MAX_ACTIVE_PER_READER
+    else:
+        holders = [f"other-{i}" for i in range(viewer_refresh_runs.MAX_ACTIVE)]
+    admissions = [direct_stream.admit(holder) for holder in holders]
+    try:
+        response = _query(data_client, _token(reader_state["artifact"]))
+    finally:
+        for admission in admissions:
+            direct_stream.release(admission)
+    assert response.status_code == 429 and response.json()["error"] == "direct_open_busy"
+    assert (live.direct_runs, live.direct_charges) == ([], 0)
+    assert _query(data_client, _token(reader_state["artifact"])).status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("content_type", "content"), [("application/json", "{not json"), ("text/plain", '{"queries":["revenue"]}')]
+)
+def test_a_body_refused_before_planning_still_writes_its_timing(
+    data_client, reader_state, live, direct_on, monkeypatch, content_type, content
+):
+    from src.artifacts import refresh_timing
+
+    finished: list[dict] = []
+    monkeypatch.setattr(
+        refresh_timing, "finish", lambda timing, *, status, error_type=None: finished.append({"status": status})
+    )
+    _viewer(reader_state, live)
+    response = data_client.post(
+        f"/p/{SHARE}/data/query",
+        headers={**_auth(_token(reader_state["artifact"])), "Content-Type": content_type},
+        content=content,
+    )
+    assert response.status_code in (400, 415)
+    assert finished == [{"status": "refused"}]
+
+
+@pytest.mark.parametrize(("fetches", "numbers"), [((), False), (("orders_api",), True)])
+def test_check_numbers_is_hidden_only_where_the_report_opens_directly(live, monkeypatch, fetches, numbers):
+    from types import SimpleNamespace
+
+    from app.api import artifacts_reader
+
+    monkeypatch.setattr("src.artifacts.manifest_cache.enabled", lambda: True)
+    monkeypatch.setattr("app.instance_config.get_metric_governance_enabled", lambda: True)
+    monkeypatch.setattr(
+        "src.repositories.artifacts_repo",
+        lambda: SimpleNamespace(get_version=lambda artifact_id, number: {"queries_metrics": [{"name": "revenue"}]}),
+    )
+    live.fetches = fetches
+    pub = {"id": "a1", "data_mode": "viewer", "head_version": 1}
+    assert artifacts_reader.verifiable_numbers_capability(pub, signed_in=True, live=live) is numbers
+
+
+def test_a_render_job_token_is_never_offered_the_direct_open(live, direct_on):
+    from types import SimpleNamespace
+
+    from app.api import artifacts_reader
+
+    pub = {"id": "a1", "data_mode": "viewer"}
+    rendered = SimpleNamespace(artifact=pub, user={"id": READER}, claims={"bnd": {"sb": "render"}})
+    browser = SimpleNamespace(artifact=pub, user={"id": READER}, claims={"bnd": {"sb": "cookie"}})
+    assert artifacts_reader.direct_open_offered(rendered, live) is False
+    assert artifacts_reader.direct_open_offered(browser, live) is True
+    with pytest.raises(ArtifactError) as exc:
+        artifacts_reader._direct_admissible(rendered)
+    assert exc.value.code == "direct_unavailable"
+
+
+def test_an_oversized_direct_open_body_is_refused_before_admission(data_client, reader_state, live, direct_on):
+    _viewer(reader_state, live)
+    names = [f"q{index:05d}" for index in range(8000)]
+    response = data_client.post(
+        f"/p/{SHARE}/data/query",
+        headers={**_auth(_token(reader_state["artifact"])), "Content-Type": "application/json"},
+        content=json.dumps({"queries": names, "generation": 1}),
+    )
+    assert response.status_code == 413 and response.json()["error"] == "body_too_large"
+    assert (live.direct_runs, live.direct_charges) == ([], 0)

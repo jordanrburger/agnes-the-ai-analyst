@@ -39,7 +39,7 @@ OWN_AGENTS = {
     "your-compliance-agent": "wfa-compliance",
     "your-writer-agent": "wfa-writer",
 }
-LENT_AGENTS = {"your-reviewer-agent": "wfa-reviewer", "your-chief-of-staff": "wfa-cos"}
+LENT_AGENTS = {"your-reviewer-agent": "wfa-reviewer", "your-own-agent": "wfa-cos"}
 
 
 @pytest.fixture(autouse=True)
@@ -97,7 +97,7 @@ def _definition(world, collection: str) -> dict:  # noqa: F811
     ):
         b[name] = {"agent": slug}
     b["reviewer"] = {"agent": "your-reviewer-agent", "owner": "$bindings.sender_person"}
-    b["cos"] = {"agent": "your-chief-of-staff", "owner": "$bindings.sender_person"}
+    b["sender_agent"] = {"agent": "your-own-agent", "owner": "$bindings.sender_person"}
     b["brief"] = {"artifact": _save(world)}
     b["campaigns"] = {"collection": collection}
     b["slack"] = {"connection": "Slack"}
@@ -113,7 +113,7 @@ def test_the_campaign_template_is_ready_but_for_the_owners_own_steps(world):  # 
     aid = workflows.create_workflow(actor={"id": OWNER}, title=None, raw=raw, artifacts_service=world.svc)[
         "artifact_id"
     ]
-    for slug, step in (("your-reviewer-agent", "hand_off"), ("your-chief-of-staff", "mail")):
+    for slug, step in (("your-reviewer-agent", "hand_off"), ("your-own-agent", "mail")):
         _grant(aid, connection=f"agent:{slug}", operations=[f"approve:{step}"])
     prober = Prober()
     first = readiness(aid, 1, probe=False, prober=prober)

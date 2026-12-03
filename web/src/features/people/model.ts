@@ -165,6 +165,7 @@ export interface PeopleSearchRow extends PersonStatusFields {
   coverage_reason?: CoverageReason | null
   coverage_detail?: string | null
   away?: Away | null
+  matched_views?: readonly string[]
 }
 
 export type CoverageReason = 'agent_no_backup' | 'owner_deactivated' | 'no_backup' | 'only_holder'

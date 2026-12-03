@@ -16,6 +16,7 @@ import duckdb
 import sqlalchemy as sa
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
+from starlette.concurrency import run_in_threadpool
 
 from app.api.glossary import glossary_term_filter
 from app.auth.access import (
@@ -264,7 +265,7 @@ def _accessible_plugins(user) -> list[dict[str, Any]]:
         return []
 
 
-def _empty_combined_hint(collections: int, tables: int, metrics: int) -> str:
+def _empty_combined_hint(collections: int, tables: int, metrics: int, *, shared_files: int = 0) -> str:
     """Why the combined search is empty, in terms the caller can act on.
 
     The collections-only sibling (``app.api.collections._empty_search_hint``)
@@ -293,7 +294,7 @@ def _empty_combined_hint(collections: int, tables: int, metrics: int) -> str:
     neither over-claims about a leg this endpoint cannot count.
     (Devin Review on this PR, twice.)
     """
-    if collections == 0 and tables == 0 and metrics == 0:
+    if collections == 0 and tables == 0 and metrics == 0 and not shared_files:
         return (
             "No documents, tables or metrics are reachable from this account yet. Company "
             "knowledge notes and the public glossary were searched and nothing matched there "
@@ -303,7 +304,10 @@ def _empty_combined_hint(collections: int, tables: int, metrics: int) -> str:
         )
     # Knowledge notes and the glossary ran too; these two counts are simply the
     # ones a caller can check against `collections_list` / `catalog`.
-    scope = f"{collections} collection(s) and {tables} table(s), plus knowledge notes and the glossary,"
+    documents = f"{collections} collection(s)"
+    if shared_files:
+        documents += " and individually shared documents"
+    scope = f"{documents} and {tables} table(s), plus knowledge notes and the glossary,"
     return (
         f"Searched {scope} and found no match. Everything shared with this account "
         "was searched, so an empty result is NOT evidence that access is missing — "
@@ -366,10 +370,11 @@ def knowledge_search(
     {"chunk": "search_unavailable"}`` and a ``degraded_note``, while
     knowledge/table/metric/glossary hits still answer normally.
     """
-    from app.api.collections import _accessible_corpus_ids
+    from app.api.collections import _document_search_scope
 
-    corpus_ids = _accessible_corpus_ids(user)
+    document_scope, corpus_ids = _document_search_scope(user, scope)
     scope = scope.narrowed(corpus_ids)
+    shared_files = len(document_scope.direct_search_files)
 
     # #2151: resolve the chunk leg OURSELVES (rather than letting
     # unified_search fetch it internally) so a chunk-engine failure can
@@ -382,9 +387,9 @@ def knowledge_search(
     chunk_degraded = False
     chunk_degraded_reason = "search_unavailable"
     chunk_degraded_note = _CHUNK_LEG_DEGRADED_NOTE
-    if corpus_ids:
+    if corpus_ids or shared_files:
         try:
-            chunk_meta = search_with_meta(scope, q, k=k)
+            chunk_meta = search_with_meta(document_scope, q, k=k)
             # Carry the "bounded scan filled its cap" signal along as
             # `SearchResults.capped` (a list subclass — unified_search reads
             # it off whatever chunk list it is handed and re-emits it on its
@@ -538,7 +543,10 @@ def knowledge_search(
     bearer = request.headers.get("authorization", "").lower().startswith("bearer ")
     analyst_thread = client_session_id if bearer else None
     usage_thread = (CHAT_SOURCE, chat_session_id) if chat_session_id else (ANALYST_SOURCE, analyst_thread)
-    if memory_hits and usage_thread[1] and not check_runner:
+    from app.auth.scoring_identity import is_scoring_caller
+
+    usage_counted = not check_runner and not is_scoring_caller(user)
+    if memory_hits and usage_thread[1] and usage_counted:
         from src.audit_helpers import identity_for_audit
         from src.corporate_memory.usage import record_retrieved
 
@@ -546,7 +554,7 @@ def knowledge_search(
         source, thread_id = usage_thread
         record_retrieved(thread_id, list(results), user_id=caller_id, source=source)
     decision_ids = [hit["id"] for hit in results if hit.get("type") == "decision"]
-    if decision_ids:
+    if decision_ids and usage_counted:
         from src.audit_helpers import identity_for_audit
         from src.company_decisions.usage import record_retrieved as record_decisions_retrieved
         from src.repositories.company_decision_usage_pg import SOURCE_API
@@ -559,17 +567,8 @@ def knowledge_search(
             source=decision_source,
             thread_id=decision_thread,
         )
-    # §5.9: every hit carries `open`, whether it opens natively (desktop) or
-    # in the browser. A chunk hit's browser path needs its corpus's slug —
-    # resolved ONCE per response (never per hit) over `corpus_ids`, which is
-    # already the caller's own accessible set (`_accessible_corpus_ids`
-    # above), so this widens nothing: a corpus the caller cannot reach was
-    # never in `corpus_ids` to begin with, and one that has since been
-    # deleted is simply absent from the map (`_result_web_path` falls back
-    # to `/library`). Mutated in place — `results` may be `SearchResults`
-    # (a list subclass carrying `.capped`), so replacing the list would
-    # lose that flag before `getattr(results, "capped", ...)` below reads it.
-    corpus_slugs = file_corpora_repo().slugs_for_ids(corpus_ids) if corpus_ids else {}
+    hit_corpora = {hit["corpus_id"] for hit in results if hit.get("type") == "chunk" and hit.get("corpus_id")}
+    corpus_slugs = file_corpora_repo().slugs_for_ids(sorted(hit_corpora)) if hit_corpora else {}
     for hit in results:
         hit["open"] = _open_route(hit, corpus_slugs)
     turn_marks.note_search_hits(results)
@@ -607,10 +606,12 @@ def knowledge_search(
     if degraded:
         payload["degraded"] = degraded
         payload["degraded_note"] = " ".join(degraded_notes)
+    if shared_files:
+        payload["shared_documents_in_scope"] = shared_files
     if not results:
         payload["searched_collections"] = len(corpus_ids)
         payload["searched_tables"] = len(tables)
-        payload["hint"] = _empty_combined_hint(len(corpus_ids), len(tables), len(metrics))
+        payload["hint"] = _empty_combined_hint(len(corpus_ids), len(tables), len(metrics), shared_files=shared_files)
     return payload
 
 
@@ -626,6 +627,7 @@ async def download_knowledge_artifact(
     collection grants or ownership via ``require_collection_access``. ETag mirrors
     ``/api/data/{table_id}/download``.
     """
+    from src.ingest.document_source_access import reserved_connection_id
     from src.knowledge_packaging import artifact_path, load_state, servable, sharepoint_excluded_now
     from src.repositories import file_corpora_repo
 
@@ -637,6 +639,8 @@ async def download_knowledge_artifact(
     if file_corpora_repo().get(corpus_id) is None:
         raise HTTPException(status_code=404, detail="collection_not_found")
 
+    if await run_in_threadpool(reserved_connection_id, corpus_id) is not None:
+        raise HTTPException(status_code=404, detail="Artifact not built yet")
     excluded = sharepoint_excluded_now()
     path = artifact_path(corpus_id, excluded)
     if not excluded and not path.exists():

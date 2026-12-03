@@ -122,15 +122,7 @@ run "retired_kai_engine_inputs_plan_and_reach_nothing" {
       name              = "agnes-dev"
       kai_agent_enabled = true
     }]
-    kai_agent_image         = "example.registry/kai-agent:1"
-    kai_agent_jwt_secret    = "example-kai-jwt"
-    kai_sandbox_image       = "example.registry/kai-sandbox:1"
-    kai_agent_model         = "example-model"
-    kai_agent_utility_model = "example-utility-model"
-    kai_agent_env = {
-      HOST_AGENT_IDENTITY = "agnes"
-      CLOUD_LLM_PROVIDER  = "vertex"
-    }
+    kai_agent_jwt_secret = "example-kai-jwt"
   }
 
   assert {

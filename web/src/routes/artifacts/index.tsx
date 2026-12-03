@@ -13,8 +13,11 @@ import {
   placeSearch,
   type FiltersSearch,
   validateSearch,
+  withoutStatusFilter,
 } from '../../features/artifacts-filters/state'
+import { artifactStatusOn } from '../../features/artifact-detail/settings'
 import { termParams } from '../../patterns/listState'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 const routeSearch = (raw: Record<string, unknown>): FiltersSearch & { copies_q?: string } => ({
   ...validateSearch(raw),
@@ -28,9 +31,10 @@ export const Route = createFileRoute('/artifacts/')({
 
 function ArtifactsFiltersRoute() {
   const { api, bootstrap } = Route.useRouteContext()
-  const routed = Route.useSearch()
+  const routed = useValidatedSearch(Route)
   const isAdmin = bootstrap.user.is_admin
   const recentlyOpened = bootstrap.switches?.artifact_recently_opened === true
+  const statusOn = artifactStatusOn(bootstrap.artifacts)
   const me = bootstrap.user.id ? String(bootstrap.user.id) : null
   const { pathname, searchStr, state } = useLocation()
   const bareEntry = pathname === '/artifacts' && !searchStr
@@ -47,11 +51,12 @@ function ArtifactsFiltersRoute() {
   const target = back ?? restoring
   const returning = target !== null && routedBare
   const search = useMemo(() => {
-    const valid = validateSearch(returning && target ? placeSearch(target) : routed)
+    const parsed = validateSearch(returning && target ? placeSearch(target) : routed)
+    const valid = statusOn ? parsed : withoutStatusFilter(parsed)
     if (valid.view === 'instance' && !isAdmin) return { ...valid, view: undefined }
     if (valid.view === 'recent' && !recentlyOpened) return { ...valid, view: undefined }
     return valid
-  }, [routed, isAdmin, recentlyOpened, returning, target])
+  }, [routed, isAdmin, recentlyOpened, returning, target, statusOn])
   const navigate = Route.useNavigate()
   const params = new URLSearchParams(searchStr)
   const legacy =

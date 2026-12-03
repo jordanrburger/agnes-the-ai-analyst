@@ -4,6 +4,7 @@ import { InboxPage } from '../features/notifications/InboxPage'
 import { validateInboxSearch, type InboxSearch } from '../features/notifications/inboxSearch'
 import { handoff } from './__root'
 import { clearWhenChanged } from '../patterns/listState'
+import { useValidatedSearch } from '../useValidatedSearch'
 
 export const Route = createFileRoute('/inbox')({
   validateSearch: validateInboxSearch,
@@ -15,7 +16,7 @@ const leave = (href: string) => handoff.go(href)
 
 function InboxRoute() {
   const { api, bootstrap } = Route.useRouteContext()
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
   const onSearch = useCallback(
     (next: InboxSearch, replace = false) =>

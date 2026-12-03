@@ -126,7 +126,8 @@ def _chat_admin_policy_switches() -> tuple[Switch, ...]:
             description=(
                 f"What an admin's own web chat may do for {CATEGORY_DESCRIPTIONS[category]}: allow runs the "
                 "change at once and shows it, ask holds it for the person to decide on a card in their browser, "
-                "deny refuses it. A tainted conversation or an outside value turns allow into ask. "
+                "deny refuses it. With outside-content checks on, a tainted conversation or an outside value turns "
+                "allow into ask. "
                 "Read on every request."
             ),
         )
@@ -398,18 +399,19 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=6791,
         introduced="2026-11-07",
+        default_on_since="2026-12-02",
         config_keys=("features", "simple_agents_list"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
         description=(
             "The Agents page list becomes one flat list: Agnes on top with her own ongoing conversation, then your "
             "agents by recent activity, each with its picture, its name and a mark only when it needs you. Rename "
-            "and delete sit in a row menu, New agent asks for a name, and templates open from there. Off: the "
-            "grouped list with its views, filters and Templates tab. Read on every page load."
+            "and delete sit in a row menu. Off: the grouped list with its views and filters. Read on every "
+            "page load."
         ),
     ),
     Switch(
@@ -492,10 +494,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=6753,
         introduced="2026-11-06",
+        default_on_since="2026-12-02",
         config_keys=("features", "agent_chat_setup"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -515,7 +518,7 @@ SWITCHES: tuple[Switch, ...] = (
             "and a person changes any agent they own from chat with `agent_settings_update` "
             "(`POST /api/v1/agent-settings-changes`): applied at once with an Undo in their own live turn, a proposal "
             "they confirm on a card otherwise and for a critical change; `my_settings_update` and `my_schedule_set` "
-            "outside the owner's turn also become proposals. Every setting the agent builder edits has this chat path "
+            "outside the owner's turn also become proposals. Every agent setting has this chat path "
             "(status, artifact instructions, team channels, run limits, monthly token cap, runtime and review, triggers, unattended tools, "
             "sharing, spending, voice calls, approval level, pause, copy, template, delete; `agent_settings_get` reads "
             "them), and `agent_secret_offer` shows a card whose secure form takes the agent's tokens and secrets "
@@ -539,7 +542,7 @@ SWITCHES: tuple[Switch, ...] = (
             "A new agent whose conversation Agnes opens for it (made in chat, or by name on the Agents page, from "
             "Claude or with the CLI, while `agent_chat_setup` and agent conversations are on) opens it with its "
             "greeting and is ready to use: it no longer asks what to do and what to check before acting (the 1-4 / S "
-            "choices). An agent made in the builder never had that opening and is unchanged. A person who wants a check-before rule says it while creating "
+            "choices). A person who wants a check-before rule says it while creating "
             "the agent or sets it later; the creating agent saves it with `agent_settings_update`. An agent whose "
             "setup questions are still open stops asking them, and the web chat no longer shows their choices. Until a "
             "check-before rule is saved, the agent checks with the person before any write, send or delete. "
@@ -625,27 +628,6 @@ SWITCHES: tuple[Switch, ...] = (
             "changed with an Undo. A person can be named by full name when it fits exactly one person. Sharing "
             "with everyone or publicly, scheduled, triggered and delegated runs, and an artifact's own chat still "
             "ask. Off: every share asks as before, people are named by email and there is no Undo."
-        ),
-    ),
-    Switch(
-        name="chat_passthrough_read_only_autoallow",
-        purpose="rollout",
-        issue=7171,
-        introduced="2026-11-20",
-        config_keys=("features", "chat_passthrough_read_only_autoallow"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "A connected-service tool that an admin marked read-only by hand (Admin > MCP sources > a source > "
-            "Registered tools for this source, Mark read-only) "
-            "runs without an approval card in chat, both with a person present and in runs nobody watches. A tool whose read-only mark came only from its own server, a tool two connections "
-            "expose under the same name, and a call that shares with everyone or publicly still ask. Needs the Postgres "
-            "app-state backend: an instance on the legacy DuckDB backend does not store the admin's mark, so "
-            "every tool keeps asking there. Off: every connected-service tool asks as before."
         ),
     ),
     Switch(
@@ -1016,8 +998,9 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "The Home page at /dashboard (what needs you, your agents' results, recent chats, "
-            "a calendar card) and its rail item. On, Home comes first in the sidebar, and one 'Ask or "
-            "search' field replaces New chat and Search (⌘K and ⇧⌘O open it). The sidebar groups its rows "
+            "a calendar card) and its rail item. On, the sidebar leads with one 'Ask or "
+            "search' field, then Home; the field replaces New chat and Search (⌘K and "
+            "⇧⌘O open it). The sidebar groups its rows "
             "and moves Wallet into the account menu. Unset, it follows new_look: whoever "
             "sees the new look gets Home. Off: /dashboard keeps "
             "redirecting to Chat, or to the Library without a chat grant. Hides UI only."
@@ -1241,29 +1224,6 @@ SWITCHES: tuple[Switch, ...] = (
             "from that overview and to call catalog/schema only for what it does not show. "
             "Off: the workspace and the instructions are exactly as before. No effect on a "
             "laptop workspace."
-        ),
-    ),
-    Switch(
-        name="chat_user_memory",
-        purpose="rollout",
-        introduced="2026-10-02",
-        default_on_since="2026-11-26",
-        config_keys=("features", "chat_user_memory"),
-        env_var="",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Web chat remembers its user between conversations: "
-            "the agent saves a note (a standing preference, what the person works on) "
-            "automatically and the user can undo or edit it, and saved notes are loaded into "
-            "that user's own later conversations, never a shared one. Each user can choose to be "
-            "asked before a note is saved, "
-            "turn memory off for themselves or start a single conversation without it. "
-            "Requires a Postgres-backed instance and agent "
-            "profiles; on DuckDB the switch does nothing. Off: saved notes are kept and unused."
         ),
     ),
     Switch(
@@ -1584,6 +1544,25 @@ SWITCHES: tuple[Switch, ...] = (
             "MUTATIONS are always refused from sandboxes, independent of this switch. Read "
             "live per request by `app/api/broker.py` (no restart needed), unlike the other "
             "chat.* switches that resolve through `load_chat_config` at boot."
+        ),
+    ),
+    Switch(
+        name="chat_admin_outside_content",
+        purpose="config",
+        config_keys=("chat_admin_trust", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Permanent setting, the security posture an admin picks per instance. On: when an admin's own web chat "
+            "reads content from a source outside the trusted list (the public web, mail from other domains, a "
+            "browser, anything unclassified), the conversation shows a banner and every admin change that would "
+            "run at once waits for the person on a card until they choose I have checked the content; a change "
+            "that uses a value first seen in that content always asks. Off: nothing is recorded, no banner shows, "
+            "and the chat admin policy alone decides. Read on every request."
         ),
     ),
     Switch(
@@ -1917,45 +1896,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="memory_defined_term_guard",
+        name="brain_learned_page",
         purpose="rollout",
-        issue=3839,
-        introduced="2026-11-04",
-        default_on_since="2026-11-18",
-        config_keys=("features", "memory_defined_term_guard"),
+        issue=8420,
+        introduced="2026-11-30",
+        config_keys=("features", "brain_learned_page"),
         env_var="",
         kind="bool",
-        default=True,
+        default=False,
         effect="live",
         category="product",
         editable=True,
         description=(
-            "Knowledge that names an agreed metric or glossary term waits for a person even under automatic approval, "
-            "is not proposed to a domain shared with everyone, and also reaches Source gaps as a suggested change, "
-            "routed to the metric's owner when there is one. Delivered memory tells the agent that definitions come "
-            "first and to say when a team's rule differs. Off: it takes the normal memory path. Needs "
-            "`corporate_memory_v2` on. Read when a batch of signals starts and when memory is delivered."
-        ),
-    ),
-    Switch(
-        name="memory_check_early_stop",
-        purpose="rollout",
-        issue=5924,
-        introduced="2026-10-29",
-        default_on_since="2026-11-18",
-        config_keys=("corporate_memory_v2", "check_early_stop"),
-        env_var="",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Stops a memory check as soon as the proposal can no longer be verified, for example when the "
-            "runs with the proposal have all failed, or the runs without it have already passed, so the "
-            "remaining runs and the neighbouring-item runs are not paid for. The proposal ends as unverified "
-            "with the reason no lift, and the rates shown cover only the runs that happened. Needs "
-            "`corporate_memory_v2` on. Off: every run of every check completes, as before."
+            "What the Brain learned: a page everyone can open from the Brain Space (`/brain/learned`) that shows "
+            "what changed in company memory and why, from recorded events: facts learned, changed and removed, "
+            "contradictions settled and still open, each with the reason it was decided, the Brain page it is on and who it "
+            "came from. People who may retire memory get Undo on a learned or changed fact; admins also see what "
+            "the autopilot refused. Each viewer sees only what their sessions would receive. Brain pages and Brain Spaces "
+            "link to it from their menu. Needs `brain_pages` on. Off: the page and its API answer 404 and the menu "
+            "item is gone. Read on every call."
         ),
     ),
     Switch(
@@ -1977,28 +1936,6 @@ SWITCHES: tuple[Switch, ...] = (
             "it, the checks are drafted again once and re-run; if they still fail, the proposal waits for a "
             "person as 'checks could not show this helps'. Off, or under `review`: every such proposal waits "
             "for a person, as before."
-        ),
-    ),
-    Switch(
-        name="memory_proposal_merge",
-        purpose="rollout",
-        issue=3258,
-        introduced="2026-10-21",
-        default_on_since="2026-11-18",
-        config_keys=("corporate_memory_v2", "proposal_merge"),
-        env_var="",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Keeps one piece of knowledge in one memory proposal. When the improvement run finds new knowledge "
-            "about the same task as an open proposal in the same domain and scope, such as a caveat to a "
-            "recipe, a model check combines them into that proposal with the evidence of both instead of opening "
-            "a second one. Reviewers can also merge two open proposals of one domain and scope, editing the "
-            "combined statement; the other proposal closes as merged and never reaches anyone. Needs "
-            "`corporate_memory_v2` on. Off: every piece of knowledge opens its own proposal, as before."
         ),
     ),
     Switch(
@@ -2163,7 +2100,7 @@ SWITCHES: tuple[Switch, ...] = (
             "outside their memory domains or one meant for a team they are not in. An answer becomes a taught "
             "signal and goes through proposal, check and approval; Not me stops that question for them. Each "
             "person can turn offers off in Settings, Memory. Loop health counts offers, answers and Not me. "
-            "Needs `corporate_memory_v2` and `chat_user_memory` on, since the setting lives on the Memory page. Postgres-only. Makes no LLM calls. Off: no offers are made."
+            "Needs `corporate_memory_v2` on and agent profiles on, since the setting lives on the Memory page. Postgres-only. Makes no LLM calls. Off: no offers are made."
         ),
     ),
     Switch(
@@ -2288,28 +2225,6 @@ SWITCHES: tuple[Switch, ...] = (
             "match fails, and datasets that stay unlinked are reported with a reason. The link is kept apart from "
             "the model's document, so it survives every sync. Off: the admin routes answer 409 feature_disabled "
             "and datasets resolve as before. Postgres-only."
-        ),
-    ),
-    Switch(
-        name="semantic_source_vault_token",
-        purpose="rollout",
-        issue=5762,
-        introduced="2026-10-27",
-        default_on_since="2026-11-26",
-        config_keys=("features", "semantic_source_vault_token_enabled"),
-        env_var="",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Store the git credential of a private-repository semantic source in the secrets vault instead of "
-            "naming a server environment variable: an admin pastes a token on the source (admin page or "
-            "`agnes admin semantic source set-secret`), it is encrypted at rest and never shown again. On: the "
-            "token is used for that source's clone ahead of `token_env`, and `PUT`/`DELETE "
-            "/api/admin/semantic-sources/{id}/secret` and `secret_stored` on the source exist. Off: only "
-            "`token_env` works, as before."
         ),
     ),
     Switch(
@@ -2725,12 +2640,11 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "User-facing MCP connector surface: the /me/ai-connector and /mcp-connect "
-            "install-instruction pages, the MCP tab of /home#connect, and their nav / "
-            "command-palette entries. On by default (current behavior unchanged). Turn off on a "
-            "VPN/intranet-only instance where cloud-side MCP clients (e.g. a hosted connector "
-            "resolved from outside the network) can never reach the endpoint — so users are not "
-            "shown a setup path that cannot work for them. This hides UI ONLY: the MCP protocol "
+            "Setup for MCP clients that reach the server from their vendor's cloud: the Claude "
+            "connector (claude.ai, Claude desktop) and ChatGPT on /connect, /home and the "
+            "user docs. On by default. Turn off on a VPN/intranet-only instance, which those "
+            "clients can never reach; setups that work in-network (Claude Code, Codex, Cursor, "
+            "VS Code, /mcp-connect, the CLI) stay. This hides UI ONLY: the MCP protocol "
             "endpoints (/api/mcp/http, /api/mcp/sse) keep serving in-network clients regardless "
             "of this switch."
         ),
@@ -2924,7 +2838,7 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Google Chat notifications: Agnes sends people direct messages in Google Chat as the Agnes Chat app, "
             "next to Slack and Telegram, for the notices those already carry, an artifact watch agent's answer "
-            "and the personal artifact agent's important messages. Needs the Chat app installed for the "
+            "and Artifact updates' important messages. Needs the Chat app installed for the "
             "organization and the service account key stored in the vault; each person can opt out. Outbound only: replies are not read. Off: no call "
             "reaches Google and the Google Chat admin endpoints answer 404. Read on every request."
         ),
@@ -3252,6 +3166,9 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
+            "Deprecated: the ontology is no longer an input of ingestion (crawl, conversion, chunking and "
+            "embedding never read it); this stage stays only until the ontology search map "
+            "(features.ontology_query_map) replaces it, and no new feature builds on it. "
             "The LLM stage of the built-in extraction pipeline "
             "(connectors/sharepoint/facts_extraction.py) — after a successful crawl, read "
             "each newly ingested prose document and turn it into evidence-carrying graph "
@@ -3681,7 +3598,7 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Personal artifact agent: Agnes records artifact changes as events and keeps each person's "
+            "Artifact updates: Agnes records artifact changes as events and keeps each person's "
             "follow list, filled automatically from what they create, publish, comment on, are mentioned in "
             "or are shared. Off: no events are recorded, no follows are created and the follow routes answer "
             "`409 personal_artifact_agent_disabled`. On, the `personal_agent` settings `include_groups`, "
@@ -3694,20 +3611,23 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=5720,
         introduced="2026-10-27",
+        default_on_since="2026-12-02",
         config_keys=("features", "chief_of_staff_enabled"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
         description=(
-            "Chief of Staff: every person gets one personal agent, bound to them, that works with their own "
-            "context, connections and memory. It is made when they sign in or first ask for it "
-            "(`GET /api/v1/me/chief-of-staff`); a person whose personal agent is the artifact agent keeps that "
-            "agent, upgraded in place, so artifact updates still reach it. The `personal_agent` settings "
-            "`include_groups` and `exclude_groups` decide who gets one. It cannot be deleted, people land on it "
-            "after sign-in unless the operator set a home route, and it answers `agnes ask`, `agnes chat` and "
+            "One agent per person: each person's Default agent works for them, bound to them, with their own "
+            "context, connections and memory. It is bound when they sign in or first ask for it "
+            "(`GET /api/me/agent`); a person who already had a separate personal agent or artifact "
+            "updates agent has it merged once into the default and retired: its conversations, schedules, tasks, notes, "
+            "credentials and settings move, its agent keys are revoked and its webhooks disabled. The "
+            "`personal_agent` settings `include_groups` and `exclude_groups` decide who gets one. People land on "
+            "its pinned home conversation after sign-in unless the operator set a home route, `agnes chat` "
+            "reaches that conversation even with `agent_conversations` off, and it answers `agnes ask`, `agnes chat` and "
             "`agnes agent ask` without an agent name and the MCP tool `agent_ask` without a slug. It offers to "
             "set itself up in its first conversation. It also turns on, for every agent in its owner's live "
             "chat: changing its own setup with undo (`my_settings_get`, `my_settings_update`, "
@@ -3716,7 +3636,7 @@ SWITCHES: tuple[Switch, ...] = (
             "unattended work (`my_task_start`) and pausing its task until a later time (`task_wait`); the last "
             "two also need `autonomous_agent`. Built-in templates with presets connect their sources when an "
             "agent is made from them. Off (the default): nobody gets one, its routes answer "
-            "`404 chief_of_staff_disabled` and those tools are not offered. Postgres only. Read on every request."
+            "`404 agent_setup_disabled` and those tools are not offered. Postgres only. Read on every request."
         ),
     ),
     Switch(
@@ -3730,7 +3650,7 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Daily digest of the personal artifact agent: once a day, at the person's local digest time, the "
+            "Daily digest of Artifact updates: once a day, at the person's local digest time, the "
             "agent's parked items and the changes it judged unimportant arrive as one message that lists them. In "
             "the person's main conversation with the agent it is posted in full, checked for access when it is "
             "posted; otherwise it is one Agnes notification that links to the personal agent page. Off: no digest is composed or delivered and parked items wait. "
@@ -3741,10 +3661,11 @@ SWITCHES: tuple[Switch, ...] = (
         name="agent_conversations",
         purpose="rollout",
         introduced="2026-10-16",
+        default_on_since="2026-12-02",
         config_keys=("features", "agent_conversations_enabled"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -3870,9 +3791,9 @@ SWITCHES: tuple[Switch, ...] = (
             "shown and edited in Agnes. An agent records one the moment the person says it, in a chat the "
             "person types themselves; `/remember <text>` "
             "does the same without a model. The agent's owner may share their own with everyone who uses the "
-            "agent. A person's personal artifact agent rules become standing instructions on the first read "
+            "agent. A person's Artifact updates rules become standing instructions on the first read "
             "after turning this on; while on, the old rule routes and tools refuse changes. Off: nothing is "
-            "recorded or applied and personal artifact agent rules work as before. Postgres only. Turn on "
+            "recorded or applied and Artifact updates rules work as before. Postgres only. Turn on "
             "only once every gateway, API process and worker runs a release that carries it."
         ),
     ),
@@ -3995,7 +3916,7 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Which list wins for a person in both `personal_agent.include_groups` and "
-            "`personal_agent.exclude_groups`: `exclude` (default) keeps them out of the personal artifact agent; "
+            "`personal_agent.exclude_groups`: `exclude` (default) keeps them out of Artifact updates; "
             "`include` lets membership of an include group override the exclusion. An empty include list never "
             "overrides an exclusion. Read on every call."
         ),
@@ -4393,6 +4314,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="keboola_gpu_search",
+        purpose="rollout",
+        issue=8954,
+        introduced="2026-12-01",
+        config_keys=("features", "keboola_gpu_search"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Keboola GPU, a model service from Keboola, as a choice of search model in Instance settings. On: an "
+            "admin can choose it once search.keboola_gpu holds its addresses and models; the choice copies them into "
+            "search.embeddings and search.reranker, and only the access key (vault row search/api_key) is left to "
+            "enter. Off: the choice is shown greyed out and saving it is refused. An instance that already chose it "
+            "keeps calling the service until an admin chooses a built-in model."
+        ),
+    ),
+    Switch(
         name="artifact_static_previews",
         purpose="rollout",
         issue=5411,
@@ -4414,6 +4355,27 @@ SWITCHES: tuple[Switch, ...] = (
             "On by default since 2026-11-11. "
             "Off: a card without a stored cover renders a live preview of the artifact from the reader host, "
             "and Agnes takes no screenshots."
+        ),
+    ),
+    Switch(
+        name="data_app_screenshots",
+        purpose="kill",
+        introduced="2026-12-01",
+        config_keys=("features", "data_app_screenshots"),
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The server takes an app screenshot of a hosted data app's first screen after each new deployment reaches "
+            "running and shows it on the app's card on /apps and in the Artifacts App filter, unless the author "
+            "uploaded a cover. The preview service in apps-runner takes it (setting "
+            "render.previews.enabled) through a short-lived, job-bound grant the app proxy accepts only on the "
+            "app's own subdomain; the app sees a neutral viewer, never a person. On by default. "
+            "Off: no new app screenshots are queued or taken, the app proxy refuses the grant, one in progress is "
+            "discarded, and cards show only author covers."
         ),
     ),
     Switch(
@@ -4499,6 +4461,32 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="artifact_live_direct",
+        purpose="rollout",
+        issue=2982,
+        introduced="2026-12-02",
+        config_keys=("features", "artifact_live_direct"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Faster opening of live-data artifacts: each server keeps an artifact version's checked query set "
+            "in memory instead of reading and checking it again on every request, and checks it again when a "
+            "new version is published, a data setting or query limit changes, or a remote table in the catalog "
+            "changes (seen within 30 seconds). While on, every query is also refused at run time when it reads a "
+            "remote table and the artifact does not allow remote tables. A per-reader report also opens with one "
+            "request that runs its queries as the reader and streams each result as it finishes, keeping nothing "
+            "on the server, instead of a read per query, a refresh and its polling; a reader's filters and "
+            "parameters on such a report run through the same request, checked as before and not stored; Check "
+            "numbers is hidden on reports that open this way. Off: every request reads and checks the query set "
+            "and a per-reader report opens and runs filters through the refresh and filtered runs, as before. Live, read on every request; any server configuration "
+            "save, turning this switch off and on included, empties the kept query sets."
+        ),
+    ),
+    Switch(
         name="artifact_recently_opened",
         purpose="rollout",
         issue=2982,
@@ -4545,6 +4533,28 @@ SWITCHES: tuple[Switch, ...] = (
             "until then a phone without a connection can still open them within their 14 days. A comment waiting on a "
             "phone is then not posted by itself. Turning it on again brings back no copy the "
             "person saved. Live, read per request."
+        ),
+    ),
+    Switch(
+        name="artifact_prepared_numbers",
+        purpose="rollout",
+        issue=2982,
+        introduced="2026-12-02",
+        config_keys=("features", "artifact_prepared_numbers"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Prepared numbers for per-reader reports: a reader of a report in viewer data mode may switch on "
+            "Keep my numbers ready in their own signed-in browser. The server then keeps that reader's last numbers "
+            "encrypted for at most 72 hours, shows them first when the report opens, and computes them again "
+            "each working-day morning with the reader's own sign-in (`artifacts.prepared_numbers.*`). Only that "
+            "reader's browser session reads them. Needs a stable vault key (`AGNES_VAULT_KEY`). Off: no route "
+            "answers (`404 prepared_numbers_disabled`), no preparation runs, and the next sweep deletes every "
+            "consent and every kept result. Postgres only. Live, read per request."
         ),
     ),
     Switch(
@@ -4736,6 +4746,24 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="artifact_status",
+        purpose="config",
+        config_keys=("features", "artifact_status"),
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Artifact Draft/Final status and valid-until dates. On: authors mark an artifact Draft or Final, set a "
+            "valid-until date with reminders, and readers see the draft and expiry notices. Off: no status or "
+            "valid-until appears anywhere, setting them is refused with artifact_status_disabled, Final no longer "
+            "freezes content, expiry reminders and Final or Expiry webhooks stay silent. Stored values are kept and "
+            "return when it is turned back on. Trash and access end dates are unaffected. Read on every request."
+        ),
+    ),
+    Switch(
         name="artifact_space_reader",
         purpose="rollout",
         issue=2982,
@@ -4882,7 +4910,7 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Quiet telemetry: a person who holds a telemetry token older than "
             "`session_telemetry.quiet_after_hours` (24 by default), had a Claude Code or Codex session "
-            "uploaded in that time and from whom no session telemetry arrived in it is "
+            "that ran in that time uploaded and from whom no session telemetry arrived in it is "
             "listed on the Telemetry admin page, by `agnes admin telemetry quiet` and the MCP tool "
             "`admin_telemetry_quiet`; the person sees when their telemetry last arrived in "
             "`agnes telemetry status` and the MCP tool `telemetry_status`. Off: `GET /api/admin/telemetry/quiet` "
@@ -5142,7 +5170,7 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "In-process LLM runtime: the server's own LLM calls (the structured calls configured under `ai:` "
-            "and the personal artifact agent's wakes) run through one provider-neutral runtime inside the Agnes "
+            "and Artifact updates' wakes) run through one provider-neutral runtime inside the Agnes "
             "process. On, `ai.provider` also accepts `google` (Gemini API) and `openai` (OpenAI API), both "
             "with the AI key, `vertex` serves Gemini models as well as Claude, and `personal_agent.model` may "
             "name a model that is not Claude, served by the `ai:` provider. Off: the existing Anthropic, "
@@ -5404,6 +5432,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="collections_search_index",
+        purpose="rollout",
+        issue=8993,
+        introduced="2026-12-02",
+        config_keys=("features", "collections_search_index"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Collections search picks its word candidates from the one search index (search_documents) and takes "
+            "the vectors of the model it searches with from search_vectors, instead of the chunk table's own text "
+            "index and vectors. Who may find which passage does not change. Only a copy that matches the passage "
+            "now is found, so a passage whose copy into the index has not finished is missed until it is "
+            "copied; the copy runs on every write and in the sweeps. A vector the index does not have is taken "
+            "from the chunk table, and so is every vector while an embeddings endpoint serves the search. Needs `search_index_mirror`; while that is off, the chunk table answers. "
+            "Postgres only. Off: the chunk table answers, as before. Read on every search."
+        ),
+    ),
+    Switch(
         name="collections_rerank",
         purpose="rollout",
         issue=8750,
@@ -5460,8 +5510,9 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Artifact semantic search, nearby and similar passages take their candidates from the one search index "
             "(search_documents and search_vectors) instead of the artifact section index alone. Who may find which "
-            "artifact does not change. Only a copy that matches the section now is returned, so an artifact whose "
-            "copy into the index has not finished is not found by meaning. Applies once the index over search_vectors "
+            "artifact does not change. The index picks the candidates and the section table scores them. An artifact "
+            "whose copy into the index has not finished can be missed by the nearest pass; search still finds it by "
+            "its words, or by the exact pass when the nearest pass finds nothing. Applies once the index over search_vectors "
             "is built, which the artifact index job does; until then the section index answers. Needs "
             "`better_search` and pgvector; without pgvector nothing changes. Off: the section index answers, as "
             "before. Read on every search."
@@ -5644,6 +5695,44 @@ SWITCHES: tuple[Switch, ...] = (
             "whose ontology marks a person's name never uses it, and different values of an Identifying Attribute "
             "still turn the match into a Graph Review Item. It does nothing unless one of those two switches is on. "
             "Off: no word-order key is written or looked up. Postgres only."
+        ),
+    ),
+    Switch(
+        name="ontology_query_map",
+        purpose="rollout",
+        issue=8225,
+        introduced="2026-11-25",
+        config_keys=("features", "ontology_query_map"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Uses the saved ontology as a map when a Collection is searched: a question that names an ontology "
+            "term, or one of its synonyms, is also searched with the term's other names, and the answer lists the "
+            "terms it used. Nothing is stored per passage, so changing the ontology changes the next search at no "
+            "cost and no document is read again. Off: Collections search ignores the ontology."
+        ),
+    ),
+    Switch(
+        name="ontology_auto_proposal",
+        purpose="rollout",
+        issue=9012,
+        introduced="2026-12-02",
+        config_keys=("features", "ontology_auto_proposal"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Drafts the ontology from newly imported documents without being asked. An hourly job makes at most one "
+            "model call a day: it fills an empty draft, or, once the draft has types, suggests missing ones for an "
+            "admin to accept or dismiss. Nothing is published. It reads only collections shared with everyone, and "
+            "spends from the daily extraction cap; it does nothing while the cap is reached, off or set to 0."
         ),
     ),
     Switch(
@@ -6103,12 +6192,14 @@ SWITCHES: tuple[Switch, ...] = (
             "cookie that `POST /api/data-apps/{slug}/preview-grant` sets, with an Ask bar whose answers appear in a "
             "panel on the same page (the `data-app-ask` chat profile) for a person who can chat, and pinning an app, "
             "or one tab of an app, to the left menu, per person, at most 12 (`GET/POST /api/nav-pins` and `DELETE "
-            "/api/nav-pins/{id}`; a pin whose app the person can no longer open is hidden). It also covers app signals: an app "
-            "lists kinds of signal in `agnes-config/views.json` and publishes the ones that need a person (`PUT "
-            "/api/data-apps/{slug}/signals`), which show in the Inbox and under Needs you on Home for its owner and for "
-            "people who follow the kind (`PUT /api/data-apps/{slug}/signals/follow`). Off: all of them answer "
-            "`404 agent_data_app_access_disabled` and the page and menu items are not shown. Postgres only. Read on "
-            "every request."
+            "/api/nav-pins/{id}`; a pin whose app the person can no longer open is hidden). It also covers app notifications: a hosted app, or its owner, "
+            "sends a message to the Inbox of its owner or of the admins with `PUT /api/data-apps/{slug}/notifications/{key}` "
+            "(closed with `DELETE`), using the app's own token or the token of a job it runs. Off: all of them answer "
+            "`404 agent_data_app_access_disabled` and the page and menu items are not shown. It also lets an agent the app "
+            "names on its write list (`append_agents`, separate from the read list) append rows to the app's own tables "
+            "(`POST /api/data-apps/{slug}/tables/{table}/rows`) when the agent's owner and the person it runs for can "
+            "edit the app; off, an agent's append answers `403 forbidden` and a schedule that appends to an app is "
+            "refused when it is proposed. Postgres only. Read on every request."
         ),
     ),
     Switch(
@@ -6135,6 +6226,24 @@ SWITCHES: tuple[Switch, ...] = (
             "data_app_jobs_disabled`, but runs already running are still recorded, stopped at their time limit and "
             "their containers and tokens removed; a deploy still reads and stores the file. Postgres only. Read on "
             "every request."
+        ),
+    ),
+    Switch(
+        name="sso_email_follow",
+        purpose="kill",
+        config_keys=("features", "sso_email_follow"),
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "An account linked through the External SSO Sign-in takes the email its identity provider asserts at "
+            "sign-in when no other account holds it and neither address is privileged, moving everything keyed by "
+            "the old address. Off: sign-in keeps the account's email and the drift is only logged and audited; an "
+            "admin can still change the email or merge accounts by hand. Kept as an emergency off for an identity "
+            "provider that asserts unexpected addresses. Postgres only. Live, read on every request."
         ),
     ),
     Switch(
@@ -6456,6 +6565,26 @@ SWITCHES: tuple[Switch, ...] = (
             "the Brain menu opens the Brain list in Artifacts (origin brain). Off: no Brain Page is published, synced or shown, "
             "pages already published cannot be opened until it is on again, and the Brain menu opens Brain as "
             "before. Read by the jobs and on every page load."
+        ),
+    ),
+    Switch(
+        name="brain_score",
+        purpose="kill",
+        config_keys=("features", "brain_score"),
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Brain Score: an admin writes sets of questions, each with a plain-words expected answer per "
+            "persona, runs them (the brain-score-run job answers every question as every persona and grades "
+            "the result), and reads scores, diagnoses and changed answers in the Brain Score pages "
+            "(/knowledge/score), through /api/admin/brain-score, `agnes brain-score` and three read-only MCP "
+            "tools. ON by default. Off answers 404 brain_score_disabled on every /api/admin/brain-score route "
+            "and so in the `agnes brain-score` commands, hides the pages and the MCP tools, and stops a run "
+            "in progress; stored sets and runs are kept. Read per request."
         ),
     ),
 )

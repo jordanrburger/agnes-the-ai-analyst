@@ -325,7 +325,7 @@ def test_writer_migration_roundtrip_and_existing_run_backfill(writer_env):
         started = conn.execute(
             sa.text("SELECT started_at FROM data_app_job_runs WHERE id = :id"), {"id": run["id"]}
         ).scalar_one()
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "heads")
     assert snapshot_schema(env["engine"]) == before
     assert data_app_jobs_repo().get_run_by_id(run["id"])["created_at"] == started
     assert data_app_jobs_repo().run_provenance(run["id"])["sha"] == "a" * 40

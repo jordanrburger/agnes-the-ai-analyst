@@ -4,8 +4,8 @@ import asyncio
 import hashlib
 import http.server
 import json
-import time
 import threading
+import time
 import uuid
 
 import pytest
@@ -116,9 +116,7 @@ def test_first_visit_creates_the_default_computer(world):
     rows = world.http.get("/api/v1/computers", headers=world.owner).json()
     assert [(r["name"], r["is_default"], r["status"]) for r in rows] == [("My computer", True, "stopped")]
     cid = rows[0]["id"]
-    assert rows[0]["view_path"] == (
-        f"/computers/{cid}/view/vnc.html?autoconnect=1&resize=scale&path=computers/{cid}/view/websockify"
-    )
+    assert rows[0]["view_path"] == (f"/computers/{cid}/view/agnes-screen.html?path=computers/{cid}/view/websockify")
     assert len(world.http.get("/api/v1/computers", headers=world.owner).json()) == 1
 
 
@@ -231,6 +229,24 @@ def test_an_agent_asks_for_the_hand_the_owner_takes_control_and_hands_back(world
     assert back.status_code == 200, back.text
     assert (back.json()["held"], back.json()["hand_request"]) == (False, None)
     assert resolved == ["Handed back"] and resumed[0][0] == "s-1" and resumed[0][1].endswith("Done.")
+    monkeypatch.setattr(hand, "_held_for_request", lambda row: False)
+    asked = world.http.post(f"{base}/hand-request", json={"reason": "Tick the check"}, headers=world.owner).json()
+    stale = world.http.post(f"{base}/hand-back", json={"reopen": True, "requested_at": "x"}, headers=world.owner)
+    assert (stale.status_code, stale.json()["detail"]) == (409, "hand_request_replaced")
+    delivered = []
+
+    async def deliver(request, session_id, text, user):
+        delivered.append((session_id, text))
+        return len(delivered) > 1
+
+    monkeypatch.setattr(api, "_deliver", deliver)
+    body = {"reopen": True, "requested_at": asked["hand_request"]["requested_at"]}
+    refused = world.http.post(f"{base}/hand-back", json=body, headers=world.owner)
+    assert (refused.status_code, refused.json()["detail"]) == (409, "reopen_not_delivered")
+    assert world.http.get(f"{base}/hold", headers=world.owner).json()["hand_request"] is not None
+    again = world.http.post(f"{base}/hand-back", json=body, headers=world.owner)
+    assert (again.status_code, again.json()["hand_request"]) == (200, None)
+    assert delivered[-1] == ("s-1", hand.reopen_text())
 
 
 def _screens_world(world, monkeypatch, request_session):
@@ -312,6 +328,7 @@ def test_a_hand_request_hold_is_the_asking_agents_screen_and_its_sign_ins_are_ca
     assert world.http.get(f"{base}/hold", headers=world.owner).json()["held_profile"] == "agent-a-a"
     one = world.http.get(base, headers=world.owner).json()
     assert one["held_screen"]["display"] == ":100"
+    assert one["hand_request"]["on_its_screen"] is True
     assert [screen["display"] for screen in one["screens"]] == [":101", ":100"]
     with pytest.raises(ComputerError) as refused:
         teach.start(world.repo.get(row["id"]), {"id": world.repo.get(row["id"])["held_by_user_id"]})
@@ -335,6 +352,7 @@ def test_a_manual_hold_keeps_the_owners_browser_even_when_a_request_opens_later(
     one = world.http.get(base, headers=world.owner).json()
     assert (one["held"], one["held_screen"]) == (True, None)
     assert world.http.get(f"{base}/hold", headers=world.owner).json()["held_profile"] is None
+    assert one["hand_request"]["on_its_screen"] is False
     assert world.http.post(f"{base}/hand-back", json={}, headers=world.owner).status_code == 200
     assert capture_pending()
 
@@ -490,6 +508,16 @@ def test_view_relay_passes_ordinary_paths_unchanged(world, upstream, path):
     row = make(world, status="running")
     assert world.http.get(f"/computers/{row['id']}/view/{path}", headers=world.owner).status_code == 200
     assert upstream[0]["path"] == f"/computers/{row['incus_name']}/proxy/6080/{path}"
+
+
+@pytest.mark.parametrize("path", ["agnes-screen.html", "screen-2/agnes-screen.html"])
+def test_view_serves_its_own_screen_page_without_the_computer(world, upstream, path):
+    row = make(world, status="running")
+    response = world.http.get(f"/computers/{row['id']}/view/{path}?path=x", headers=world.owner)
+    assert response.status_code == 200
+    assert "import RFB from './core/rfb.js'" in response.text
+    assert upstream == []
+    assert world.http.get(f"/computers/{row['id']}/view/{path}", headers=world.other).status_code == 404
 
 
 @pytest.mark.parametrize("path", ["a/../b", "a?x=1", "a\\b", "%2e%2e/x", "a#b", "a%00"])

@@ -70,13 +70,11 @@ from app.instance_config import (
     get_knowledge_digests_ui_enabled,
     get_knowledge_enabled,
     get_learned_check_results_enabled,
-    get_mcp_connector_ui_enabled,
     get_metric_governance_enabled,
     get_named_browse_destinations_enabled,
     get_news_enabled,
     get_plugins_destination_enabled,
     get_privacy_policy_url,
-    get_semantic_source_vault_token_enabled,
     get_simple_agents_list_enabled,
     get_store_moderation_enabled,
     get_studio_enabled,
@@ -93,6 +91,7 @@ from app.web.csrf import get_or_mint_web_csrf, set_web_csrf_cookie
 from app.web.feature_off import FEATURES, PATH_NAMES, feature_off, off_payload
 from app.web.look import look_next
 from app.web.nav_availability import (
+    agent_topics_nav_enabled,
     artifacts_enabled,
     artifacts_nav_enabled,
     company_decisions_available,
@@ -166,6 +165,12 @@ def _topic_findings_available() -> bool:
     return _corporate_memory_available() and bool(switch_value("session_analysis"))
 
 
+def _brain_learned_available() -> bool:
+    from src.brain_pages.learned import enabled
+
+    return enabled()
+
+
 def _memory_reviewer_visible(user: dict[str, Any]) -> bool:
     from src.corporate_memory.curation import memory_reviewer_visible
 
@@ -225,6 +230,12 @@ def _artifact_web_editor_available() -> bool:
     from app.switches import switch_value
 
     return _artifacts_available() and bool(switch_value("artifact_web_editor"))
+
+
+def _artifact_prepared_numbers_available() -> bool:
+    from app.switches import switch_value
+
+    return _artifacts_available() and bool(switch_value("artifact_prepared_numbers"))
 
 
 def _artifact_sheets_available() -> bool:
@@ -369,9 +380,16 @@ def _data_app_jobs_enabled() -> bool:
     return jobs_enabled()
 
 
+def _brain_score_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("brain_score"))
+
+
 GUARDS: dict[str, Callable[[], bool]] = {
     "knowledge": lambda: get_knowledge_enabled(),
     "knowledge_decisions": lambda: get_knowledge_enabled() and company_decisions_available(),
+    "knowledge_brain_score": lambda: get_knowledge_enabled() and _brain_score_enabled(),
     "knowledge_digests": get_knowledge_digests_ui_enabled,
     "studio": get_studio_enabled,
     "issue_reports": issue_reporting_available,
@@ -381,10 +399,10 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "artifacts": _artifacts_available,
     "artifact_web_editor": _artifact_web_editor_available,
     "artifact_sheets": _artifact_sheets_available,
+    "artifact_prepared_numbers": _artifact_prepared_numbers_available,
     "store_moderation": get_store_moderation_enabled,
-    "chat_user_memory": _chat_user_memory_available,
+    "user_memory": _chat_user_memory_available,
     "contribute_skill": get_contribute_skill_enabled,
-    "mcp_connector_ui": get_mcp_connector_ui_enabled,
     "metric_governance": get_metric_governance_enabled,
     "company_decisions": company_decisions_available,
     "news": get_news_enabled,
@@ -392,6 +410,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "corporate_memory_v2": _corporate_memory_available,
     "cant_answer_reports": _cant_answer_reports_available,
     "topic_findings": _topic_findings_available,
+    "brain_learned": _brain_learned_available,
     "password_login": lambda: provider_allowed("password"),
     "email_login": lambda: provider_allowed("email"),
     "password_provider": _password_provider_allowed,
@@ -427,10 +446,13 @@ REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
 NOT_FOUND_GUARDS: Final = frozenset(
     {
         "knowledge",
+        "brain_learned",
         "knowledge_decisions",
+        "knowledge_brain_score",
         "agnes_features",
         "artifact_web_editor",
         "artifact_sheets",
+        "artifact_prepared_numbers",
         "metric_governance",
         "company_decisions",
         "password_login",
@@ -464,22 +486,37 @@ REQUIRES: Final[dict[str, Callable[..., Any]]] = {
 }
 
 
+def _retired_builder_target(query: Any) -> str:
+    if query.get("open"):
+        kept = [("open", query.get("open"))]
+        if query.get("schedule"):
+            kept.append(("edit", query.get("schedule")))
+            if query.get("focus") == "prompt":
+                kept.append(("focus", "prompt"))
+        if query.get("ask"):
+            kept.append(("ask", query.get("ask")))
+        return "/agents?" + urlencode(kept)
+    return "/agents"
+
+
 def _agents_builder_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
     query = request.query_params
-    if (query.get("open") and query.get("section")) or query.get("new") or query.get("template"):
-        return "/agents/build?" + urlencode(list(query.items()))
-    return None
+    if query.get("open") and query.get("section"):
+        return _retired_builder_target(query)
+    return "/agents" if query.get("new") or query.get("template") else None
 
 
 def _skill_builder_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
-    return "/agents?view=templates" if request.query_params.get("type") == "agent" else None
+    return "/agents" if request.query_params.get("type") == "agent" else None
 
 
 def _agent_builder_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
     from app.web.page_flags import is_default_agent
 
     open_id = request.query_params.get("open")
-    return "/chat" if open_id and is_default_agent(open_id) else None
+    if open_id and is_default_agent(open_id):
+        return "/chat"
+    return _retired_builder_target(request.query_params)
 
 
 def _chat_conversation_redirect(request: Request, user: dict[str, Any] | None) -> str | None:
@@ -1560,6 +1597,15 @@ def _schedule_proposal_owned(proposal_id: str, user: dict[str, Any]) -> bool:
         return False
 
 
+def _brain_score_set_exists(set_id: str, _user: dict[str, Any]) -> bool:
+    from src.repositories import RequiresPostgresBackend, brain_score_repo
+
+    try:
+        return brain_score_repo().get_set(set_id) is not None
+    except RequiresPostgresBackend:
+        return False
+
+
 def _semantic_object_exists(slug: str, object_id: str, user: dict[str, Any], query: Mapping[str, str]) -> bool:
     from contextlib import contextmanager
 
@@ -1709,6 +1755,7 @@ ENTITIES: dict[str, EntityLookup] = {
         not_found="decision_not_found",
         splat_exists=_company_decision_readable,
     ),
+    "brain_score_set": EntityLookup(exists=_brain_score_set_exists, not_found="set_not_found"),
     "decision_request": EntityLookup(exists=_decision_request_readable, not_found="request_not_found"),
     "decision_offer": EntityLookup(exists=_decision_offer_readable, not_found="offer_not_found"),
     "decision_item": EntityLookup(exists=_decision_item_shaped, not_found="item_not_found"),
@@ -2197,8 +2244,16 @@ def client_flags(request: Request | None, user: dict[str, Any] | None) -> dict[s
         "requires": requires,
     }
     if look_next(request):
-        flags["off"] = {name: off_payload(off, user) for name in FEATURES if (off := feature_off(name))}
+        flags["off"] = {
+            name: off_payload(off, user) for name in FEATURES if name != "wallet" and (off := feature_off(name))
+        }
         flags["off_paths"] = {prefix: {"name": name, "what": what} for prefix, (name, what) in PATH_NAMES.items()}
+    if (
+        isinstance(user, dict)
+        and access.get("wallet") is False
+        and _flag("wallet_off", lambda: feature_off("wallet") is not None)
+    ):
+        flags.setdefault("off", {})["wallet"] = off_payload(FEATURES["wallet"], user)
     return flags
 
 
@@ -2336,7 +2391,6 @@ def build_bootstrap(
         "company_decisions": company_decisions_available(),
         "agent_data_app_access": get_agent_data_app_access_enabled(),
         "data_app_viewer": get_agent_data_app_access_enabled(),
-        "semantic_source_vault_token": get_semantic_source_vault_token_enabled(),
         "semantic_ossie_0_3": _ossie_0_3_available(),
         "data_app_trash": use_pg(),
         "named_browse_destinations": get_named_browse_destinations_enabled(),
@@ -2348,6 +2402,7 @@ def build_bootstrap(
         "watch_channel_edit": get_watch_channel_edit_enabled(),
         "agent_first_prompts": get_agent_first_prompts_enabled(),
         "simple_agents_list": get_simple_agents_list_enabled(),
+        "agent_topics": agent_topics_nav_enabled(raw_user),
         "agent_chat_setup": agent_chat_setup_available(),
         "agent_opens_ready": bool(switch_value("agent_opens_ready")),
         "mcp_display_names": bool(switch_value("mcp_display_names")),
@@ -2357,6 +2412,7 @@ def build_bootstrap(
         "artifact_embeds": bool(switch_value("artifact_embeds")),
         "artifact_viewer": bool(switch_value("artifact_viewer")),
         "artifact_recently_opened": bool(switch_value("artifact_recently_opened")),
+        "artifact_prepared_numbers": bool(switch_value("artifact_prepared_numbers")),
         "artifact_agnes_panel": bool(switch_value("artifact_agnes_panel")),
         "artifact_space_reader": uid is not None and reader_enabled(),
         "data_app_service_identity": bool(switch_value("data_app_service_identity")),
@@ -2367,6 +2423,7 @@ def build_bootstrap(
         "connect_page": bool(switch_value("connect_page")),
         "diagram_full_screen": bool(switch_value("diagram_full_screen")),
         "better_search": bool(switch_value("better_search")),
+        "brain_score": bool(switch_value("brain_score")),
     }
     if any(switches.values()) or (uid is not None and route.path == "/dashboard"):
         bootstrap["switches"] = switches
@@ -2535,7 +2592,7 @@ def _personal_agent_href(user: dict[str, Any]) -> str:
         agent_id = personal_agent_conversation_agent_id(user)
     except Exception:
         agent_id = None
-    return f"/chat?agent={quote(agent_id)}" if agent_id else "/me/personal-agent"
+    return f"/chat?agent={quote(agent_id)}" if agent_id else "/me/artifact-updates"
 
 
 def _editor_assistant_settings() -> dict[str, bool]:
@@ -2562,6 +2619,7 @@ def _sheet_engine_version() -> str:
 def _artifact_settings() -> dict[str, Any]:
     from app.instance_config import artifacts_config, artifacts_origin, get_artifact_viewer_enabled
     from app.switches import switch_value
+    from src.artifacts.lifecycle import status_enabled
     from src.artifacts.spaces import reader_enabled
 
     cfg = artifacts_config() or {}
@@ -2581,6 +2639,7 @@ def _artifact_settings() -> dict[str, Any]:
         "apps": get_artifacts_apps_merged_enabled() and data_apps_nav_enabled(),
         "viewer": get_artifact_viewer_enabled(),
         "metric_governance": get_metric_governance_enabled(),
+        "status_enabled": status_enabled(),
     }
 
 

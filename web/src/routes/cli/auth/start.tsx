@@ -3,23 +3,27 @@ import { useMemo } from 'react'
 import {
   cliAuthApi,
   parseLoopbackRequest,
+  validateLoopbackSearch,
   type LoopbackRequest,
 } from '../../../features/cli-auth/api'
 import { Note, pluralize, StateView } from '../../../patterns'
 import { FormPage, type FormSection } from '../../../patterns/FormPage'
+import { brandNames } from '../../../brand'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 export const Route = createFileRoute('/cli/auth/start')({
+  validateSearch: validateLoopbackSearch,
   component: CliAuthStartRoute,
 })
 
 function CliAuthStartRoute() {
   const { api, bootstrap } = Route.useRouteContext()
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const client = useMemo(() => cliAuthApi(api), [api])
-  const brand = bootstrap.instance.brand || 'Agnes'
+  const brand = brandNames(bootstrap.instance).full
   const parsed = parseLoopbackRequest(search)
   const elevateMinutes = parsed.kind === 'ready' ? parsed.request.elevate_minutes : undefined
-  const asksElevation = (search as Record<string, unknown>).elevate !== undefined
+  const asksElevation = search.elevate !== undefined
   const elevationBlocked = elevateMinutes !== undefined && !bootstrap.user.is_admin
   const query =
     parsed.kind === 'ready' && !elevationBlocked

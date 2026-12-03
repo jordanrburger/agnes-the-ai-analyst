@@ -419,6 +419,51 @@ class TestBuildActivityLeaderboard:
         _join_leaderboard_refresh()
         assert {r["user_id"] for r in act.build_activity_leaderboard("u2", 30)["rows"]} == {"u1", "u2"}
 
+    def test_seat_tokens_add_to_telemetry_tokens_and_a_failing_seat_read_changes_nothing(self, conn, monkeypatch):
+        monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+        for uid in ("u1", "u2", "u3", "u4"):
+            _seed_user(conn, uid, f"{uid}@example.com", uid.upper())
+        for uid in ("u1", "u2"):
+            _seed_session(
+                conn,
+                session_file=f"{uid}.jsonl",
+                username=f"{uid}@example.com",
+                user_id=uid,
+                started_at=datetime.now(UTC),
+                input_tokens=100,
+            )
+        plain = act.build_activity_leaderboard("u1", 30)["rows"]
+        base = {r["user_id"]: r for r in plain}
+        seat = {
+            "u1@example.com": {"tokens": 40, "days": 9},
+            "u3@example.com": {"tokens": 7, "days": 2},
+            "u4@example.com": {"tokens": 0, "days": 0},
+            "nobody@example.com": {"tokens": 5, "days": 1},
+        }
+        board = act.build_activity_leaderboard("u1", 30, lambda: seat)
+        rows = {r["user_id"]: r for r in board["rows"]}
+        assert set(rows) == {"u1", "u2", "u3"}
+        assert board["with_seat"] is True
+        assert act.build_activity_leaderboard("u1", 30)["with_seat"] is False
+        assert (rows["u1"]["tokens"], rows["u1"]["seat_tokens"], rows["u1"]["enterprise"]) == (
+            base["u1"]["tokens"] + 40,
+            40,
+            True,
+        )
+        assert rows["u1"]["active_days"] == 9
+        assert (rows["u2"]["tokens"], rows["u2"]["enterprise"]) == (base["u2"]["tokens"], False)
+        assert (rows["u3"]["tokens"], rows["u3"]["prompts"], rows["u3"]["active_days"]) == (7, 0, 2)
+
+        def failing():
+            raise RuntimeError("seat read failed")
+
+        assert act.build_activity_leaderboard("u1", 30, failing)["rows"] == plain
+
+        monkeypatch.setattr(act, "_LEADERBOARD_TOP_N", 1)
+        hidden = act.build_activity_leaderboard("u1", 30, lambda: {"u3@example.com": {"tokens": 7, "days": 2}})
+        assert "u3" not in {r["user_id"] for r in hidden["rows"]}
+        assert hidden["with_seat"] is True
+
     def test_top_count_reports_tied_places_past_ten(self, conn, monkeypatch):
         monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
         day = datetime.now(UTC)

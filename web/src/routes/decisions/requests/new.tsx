@@ -15,6 +15,7 @@ import { LoadFailed } from '../../../patterns'
 import { FormPage, type FormSection, type FormValues } from '../../../patterns/FormPage'
 import { toast } from '../../../patterns/toast'
 import { useKnowledgeBack } from '../../../features/knowledge/tabs'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 const NO_DOMAIN = '__none__'
 const MAX_READINGS = 5
@@ -68,7 +69,7 @@ function NewDecisionRequestRoute() {
   const memory = useMemo(() => improvementApi(api), [api])
   const queryClient = useQueryClient()
   const navigate = Route.useNavigate()
-  const { open_question: openQuestionId } = Route.useSearch()
+  const { open_question: openQuestionId } = useValidatedSearch(Route)
 
   const query = useQuery({
     queryKey: ['decision-requests', 'form', openQuestionId ?? ''],

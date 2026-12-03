@@ -77,6 +77,7 @@ class TestRegisterAllKinds:
     #: ``webhook-deliver`` (V1b Task 6) joined this set because it's a plain
     #: outbound HTTP POST with no dependency on the chat event loop.
     _ALWAYS_REGISTERED = {
+        "document-reader-refresh",
         "data-refresh",
         "marketplaces-sync",
         "session-collector",
@@ -126,6 +127,8 @@ class TestRegisterAllKinds:
         "personal-agent-digest",
         "personal-agent-deliver",
         "artifacts-expiry-reminders",
+        "artifacts-prepare",
+        "artifacts-prepare-pair",
         "capability-evidence",
         "directory-sweep",
         "computers-idle-sweep",
@@ -151,7 +154,9 @@ class TestRegisterAllKinds:
         "admin-queue-notifications",
         "activity-prewarm",
         "memory-question-asks",
+        "new-agent-cleanup",
         "sharepoint-crawl-watch",
+        "document-source-sync",
         "telemetry-identity-watch",
         "service-account-token-expiry",
         "data-app-jobs-due",

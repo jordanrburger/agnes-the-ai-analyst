@@ -31,8 +31,8 @@ def _make_duckdb_repo(tmp_path):
     conn.execute("INSERT INTO file_corpora (id, slug, name, created_by) VALUES ('col_cc', 'cc', 'CC', 'u')")
     conn.execute(
         "INSERT INTO corpus_files "
-        "(id, corpus_id, filename, sha256, file_type) "
-        "VALUES ('cf_cc1', 'col_cc', 'doc.txt', 'abc', 'txt')"
+        "(id, corpus_id, filename, sha256, file_type, processing_status) "
+        "VALUES ('cf_cc1', 'col_cc', 'doc.txt', 'abc', 'txt', 'indexed')"
     )
     return CorpusChunksRepository(conn), conn
 
@@ -46,8 +46,8 @@ def _make_pg_repo(pg_engine_at_head, monkeypatch):
         conn.execute(
             sa.text(
                 "INSERT INTO corpus_files "
-                "(id, corpus_id, filename, sha256, file_type) "
-                "VALUES (:id, :corpus_id, :filename, :sha256, :ft)"
+                "(id, corpus_id, filename, sha256, file_type, processing_status) "
+                "VALUES (:id, :corpus_id, :filename, :sha256, :ft, 'indexed')"
             ),
             {
                 "id": "cf_cc1",
@@ -116,6 +116,44 @@ def test_add_many_then_list_for_file_round_trips(repo):
     assert "Second chunk" in texts
 
 
+def test_a_chunk_keeps_its_id_while_its_section_and_text_do_not_change(repo):
+    def rows(*texts):
+        return [
+            {"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": i, "text": text} for i, text in enumerate(texts)
+        ]
+
+    def ids():
+        return [c["id"] for c in repo.list_for_file(FILE_ID)]
+
+    repo.add_many([{**row, "embedding": [0.5] * 384} for row in rows("alpha", "repeated", "repeated")])
+    first = ids()
+    assert len(set(first)) == 3
+    written = [c["created_at"] for c in repo.list_for_file(FILE_ID)]
+
+    moved = [
+        {**row, "ordinal": row["ordinal"] + 10, "page": 2, "bbox": "b", "metadata": "m"}
+        for row in rows("alpha", "repeated", "repeated")
+    ]
+    repo.add_many(moved)
+    assert ids() == first
+    stored = repo.list_for_file(FILE_ID)
+    assert [(c["ordinal"], c["page"], c["bbox"], c["metadata"]) for c in stored] == [
+        (n, 2, "b", "m") for n in (10, 11, 12)
+    ]
+    assert all(c["embedding"] for c in stored)
+    assert all(c["created_at"] > before for c, before in zip(stored, written))
+
+    repo.delete_for_file(FILE_ID)
+    repo.add_many(rows("alpha changed", "repeated", "repeated"))
+    after = ids()
+    assert after[1:] == first[1:]
+    assert after[0] != first[0]
+
+    repo.delete_for_file(FILE_ID)
+    repo.add_many([{**row, "section_path": "Billing"} for row in rows("alpha changed", "repeated", "repeated")])
+    assert not set(ids()) & set(after)
+
+
 def test_ordinal_ordering_preserved(repo):
     chunks = [
         {"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 2, "text": "Third"},
@@ -128,6 +166,23 @@ def test_ordinal_ordering_preserved(repo):
     assert rows[0]["ordinal"] == 0
     assert rows[1]["ordinal"] == 1
     assert rows[2]["ordinal"] == 2
+
+
+def test_chunk_window_requires_current_anchor_file_revision_and_reader_scope(repo):
+    scope = collection_scope([CORPUS_ID])
+    repo.add_many(
+        [{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": n, "text": f"text-{n}"} for n in (0, 2, 4, 6, 8)]
+    )
+    hits = repo.list_for_file(FILE_ID)
+    anchor = hits[2]["id"]
+    window = repo.chunk_window(scope, CORPUS_ID, FILE_ID, "abc", anchor)
+    assert [(p["chunk_id"], p["text"]) for p in window] == [(h["id"], h["text"]) for h in hits[1:4]]
+    assert repo.chunk_window(scope, CORPUS_ID, FILE_ID, "changed", anchor) == []
+    assert repo.chunk_window(scope, CORPUS_ID, "another-file", "abc", anchor) == []
+    assert repo.chunk_window(collection_scope([]), CORPUS_ID, FILE_ID, "abc", anchor) == []
+    repo.delete_for_file(FILE_ID)
+    repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 4, "text": "replacement"}])
+    assert repo.chunk_window(scope, CORPUS_ID, FILE_ID, "abc", anchor) == []
 
 
 def test_embedding_column_is_none_on_read(repo):
@@ -173,6 +228,17 @@ def test_list_text_for_file_is_the_texts_in_ordinal_order(repo):
     repo.add_many(chunks)
     assert repo.list_text_for_file(FILE_ID) == ["First", "Second", "Third"]
     assert repo.list_text_for_file("cf_nobody") == []
+
+
+def test_file_ids_with_text_skips_blank_files_and_unreadable_collections(repo):
+    scope = collection_scope([CORPUS_ID])
+    ids = [FILE_ID, "cf_nobody"]
+    repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 0, "text": " \n\t "}])
+    assert repo.file_ids_with_text(scope, ids) == set()
+    repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 1, "text": "Words"}])
+    assert repo.file_ids_with_text(scope, ids) == {FILE_ID}
+    assert repo.file_ids_with_text(collection_scope([]), ids) == set()
+    assert repo.file_ids_with_text(scope, []) == set()
 
 
 def test_list_for_corpus_returns_all_file_chunks(repo):
@@ -986,6 +1052,42 @@ def test_search_candidates_multi_term_still_scoped_to_given_corpora(repo):
     repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 0, "text": "riveron scope pods"}])
 
     assert repo.search_candidates(collection_scope(["col_other"]), "riveron scope pods", limit=10) == []
+
+
+def test_search_candidates_include_individually_shared_file_only(repo_and_files):
+    from src.sharepoint_access.scope import ReadScope
+
+    repo, add_file = repo_and_files
+    shared_id, sibling_id = "cf_shared", "cf_sibling"
+    for file_id in (shared_id, sibling_id):
+        add_file(file_id, f"brief-{file_id}.md", f"uploads/{file_id}.md", "md")
+    repo.add_many(
+        [
+            {
+                "corpus_id": CORPUS_ID,
+                "file_id": file_id,
+                "ordinal": 0,
+                "text": "garnet invoice",
+                "embedding": [0.1] * 384,
+            }
+            for file_id in (shared_id, sibling_id)
+        ]
+    )
+    scope = ReadScope(
+        principal=None,
+        reader=None,
+        sp_enforced=False,
+        bypass=False,
+        known_readable=frozenset(),
+        direct_search_files=((shared_id, CORPUS_ID),),
+    )
+
+    body_rows = repo.search_candidates(scope, "garnet", limit=10)
+    assert [row["file_id"] for row in body_rows] == [shared_id]
+    filename_rows = repo.search_by_filename(scope, ["brief"], limit=10, path_prefix="uploads/", formats=["md"])
+    assert [row["file_id"] for row in filename_rows] == [shared_id]
+    all_chunk_ids = [row["id"] for row in repo.list_for_corpora(collection_scope([CORPUS_ID]))]
+    assert set(repo.list_embeddings_for_ids(scope, all_chunk_ids)) == {body_rows[0]["id"]}
 
 
 def test_search_candidates_path_prefix_narrows_to_one_folder(repo_and_files):

@@ -12,15 +12,17 @@ Postgres is the only app-state backend that grows; DuckDB app-state is frozen
    `tests/test_repository_registry.py::test_registry_backends_are_symmetric`,
    `tests/test_repository_registry_pg_first_ratchet.py`,
    `tests/db_pg/test_repo_module_pg_first_ratchet.py`.
-2. Make every schema change an Alembic revision chained to head with an exact
-   `downgrade()`, append its id to `migrations/shipped_revision_ids.txt`, and
-   update the SQLAlchemy model — also for a table an existing pair owns. Add no
+2. Make every schema change an Alembic revision made with
+   `python3 scripts/dev/new_migration.py <slug>` (it names the id and the heads
+   it follows and adds the `migrations/shipped/` marker), with an exact
+   `downgrade()`, and update the SQLAlchemy model — also for a table an existing pair owns. Add no
    `_vN_to_v(N+1)` step to `src/db.py`. Check:
    `tests/test_db_schema_version_frozen.py`, `tests/test_alembic_revision_ratchet.py`,
    `tests/db_pg/test_alembic_roundtrip.py`.
-3. Never renumber or delete a shipped revision id, because databases that
-   applied it are stranded; register a repair in `RENUMBERED_REVISION_REPAIRS`
-   (`src/db_pg.py`) instead. Check: `tests/test_alembic_revision_ratchet.py`.
+3. Never rename, renumber or delete a revision id, because databases that
+   applied it are stranded. Several heads are normal; order is written only in
+   `down_revision`, never in `depends_on`. Check:
+   `tests/test_alembic_revision_ratchet.py`, `tests/db_pg/test_alembic_head_order.py`.
 4. Let a Postgres-only repository fail clean on a DuckDB instance: the factory
    raises `RequiresPostgresBackend`, which `app/main.py` turns into a typed
    `501`; handlers let it propagate. A swept route gets a reasoned entry in

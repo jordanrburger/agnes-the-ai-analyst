@@ -109,6 +109,40 @@ class ActionResultOut(BaseModel):
     notice: str | None = None
 
 
+class AppProgressCountsOut(BaseModel):
+    done: int
+    ready: int
+    open: int
+    blocked: int
+
+
+class AppProgressOwnerOut(BaseModel):
+    name: str
+    email: str | None = None
+
+
+class AppProgressItemOut(BaseModel):
+    """One item the report counts (a company), its state and who owns it in the app."""
+
+    entity: str
+    state: str
+    owner: AppProgressOwnerOut | None = None
+
+
+class AppProgressOut(BaseModel):
+    """How far along a report is for a month, as the app itself reports it (its declared progress action)."""
+
+    app: str
+    report: str
+    period: str
+    total: int
+    unit: str
+    counts: AppProgressCountsOut
+    labels: dict[str, str]
+    to_decide: int | None = None
+    items: list[AppProgressItemOut] = []
+
+
 class AgentAccessStateOut(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -130,6 +164,10 @@ class AgentAccessStateOut(BaseModel):
     allowed_agents: list[dict[str, Any]] | None = Field(
         default=None,
         description="The agents allowed to read the app, for its owner and admins; null means every agent, and is also what everyone else sees.",
+    )
+    append_agents: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description="The agents allowed to write to the app's own tables, for its owner and admins; empty means none, and is also what everyone else sees. Separate from allowed_agents, which only lets an agent read.",
     )
     untrusted_data: bool = True
     notice: str | None = None
@@ -222,15 +260,18 @@ _UNPROCESSABLE_CODES = frozenset(
         "identity_header_name_invalid",
         "identity_header_value_invalid",
         "identity_headers_missing",
-        "views_file_too_many_actions",
         "about_invalid",
         "chart_duplicate",
         "chart_invalid",
         "chart_metric_unknown",
         "chart_tab_unknown",
         "invalid_parameter",
+        "metric_action_not_read_only",
+        "metric_action_unknown",
         "metric_duplicate",
         "metric_invalid",
+        "metric_parameter_required",
+        "metric_source_ambiguous",
         "metric_tab_unknown",
         "metric_view_unknown",
         "missing_parameter",
@@ -729,6 +770,18 @@ class _AgentAccessBody(BaseModel):
         default=None,
         description="Agent ids allowed to read the app; null lets every agent read it. Omit to leave it unchanged.",
     )
+    append_agents: list[str] | None = Field(
+        default=None,
+        description="Agent ids or slugs allowed to write to the app's own tables; an empty list or null lets none. Separate from allowed_agents: reading never grants writing. Omit to leave it unchanged.",
+    )
+    append_agents_add: list[str] | None = Field(
+        default=None,
+        description="Agent ids or slugs to add to the write list, applied to the list as it is stored now, so a grant saved meanwhile is kept. Not with append_agents.",
+    )
+    append_agents_remove: list[str] | None = Field(
+        default=None,
+        description="Agent ids or slugs to remove from the write list, applied to the list as it is stored now. Not with append_agents.",
+    )
 
 
 def _authorize_manage(user: dict, row: dict) -> dict:
@@ -758,6 +811,7 @@ async def get_data_app_agent_access(slug: str, user: Any = Depends(get_current_u
             return {
                 **state,
                 "allowed_agents": None,
+                "append_agents": [],
                 "untrusted_data": True,
                 "notice": views_service.UNTRUSTED_NOTICE,
             }
@@ -793,15 +847,45 @@ async def set_data_app_agent_access(
     row = _get_row_or_404(slug, user=user)
     actor = _authorize_manage(user, row)
     agents_given = "allowed_agents" in payload.model_fields_set
-    if payload.enabled is None and not agents_given:
+    append_given = (
+        "append_agents" in payload.model_fields_set
+        or payload.append_agents_add is not None
+        or payload.append_agents_remove is not None
+    )
+    if "append_agents" in payload.model_fields_set and (
+        payload.append_agents_add is not None or payload.append_agents_remove is not None
+    ):
         raise HTTPException(
             status_code=422,
-            detail={"error": "nothing_to_change", "message": "Send `enabled`, `allowed_agents` or both."},
+            detail={
+                "error": "conflicting_append_agents",
+                "message": "Send `append_agents` alone, or `append_agents_add` and `append_agents_remove`.",
+            },
+        )
+    if payload.enabled is None and not agents_given and not append_given:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "nothing_to_change",
+                "message": "Send `enabled`, `allowed_agents`, `append_agents`, `append_agents_add`, `append_agents_remove` or any of them.",
+            },
         )
     agents = payload.allowed_agents if agents_given else views_service.UNSET
+    unset = views_service.UNSET
+    append_agents = payload.append_agents if "append_agents" in payload.model_fields_set else unset
+    append_add = payload.append_agents_add if payload.append_agents_add is not None else unset
+    append_remove = payload.append_agents_remove if payload.append_agents_remove is not None else unset
     try:
         state = await run_in_threadpool(
-            lambda: views_service.set_agent_access(row, payload.enabled, actor["id"], agents=agents)
+            lambda: views_service.set_agent_access(
+                row,
+                payload.enabled,
+                actor["id"],
+                agents=agents,
+                append_agents=append_agents,
+                append_add=append_add,
+                append_remove=append_remove,
+            )
         )
     except views_service.ViewAccessError as exc:
         raise _access_error(exc) from exc
@@ -815,6 +899,7 @@ async def set_data_app_agent_access(
             "enabled": payload.enabled,
             "status": state["status"],
             "agents": None if allowed is None else len(allowed),
+            "append_agents": len(state.get("append_agents") or []) if append_given else None,
             "surface": _surface(user, client_kind),
         },
         result="success",
@@ -864,3 +949,57 @@ async def sync_data_app_agent_access(slug: str, user: dict = Depends(require_per
             },
         )
     return state
+
+
+@router.get(
+    "/{slug}/progress/{report}",
+    response_model=AppProgressOut,
+    dependencies=[Depends(reject_keboola_header_credential)],
+)
+@_rate_limiter.limit("60/minute")
+async def read_data_app_progress(
+    request: Request,
+    slug: str,
+    report: str,
+    period: str = Query(..., description="The month as YYYY-MM."),
+    user: Any = Depends(get_current_user),
+):
+    """How far along ``report`` (for example ``close``) is for ``period``, from the app's own data.
+
+    The app declares which read action answers this in ``progress`` in ``agnes-config/views.json``;
+    it runs as the person asking, so they only see what they may see in the app.
+    """
+    return await run_in_threadpool(_read_progress, slug, report, period, user)
+
+
+def _read_progress(slug: str, report: str, period: str, user: Any) -> dict[str, Any]:
+    _gate()
+    _refuse_restricted_principal(user)
+    row = _get_row_or_404(slug, user=user)
+    _authorize(user, row)
+    caller_user_id = views_service.caller_person_id(user)
+    try:
+        declaration = views_service.require_agent_ready(row)
+        result, identity = views_service.read_progress(row, report, period, user, declaration=declaration)
+    except ViewsError as exc:
+        raise _views_error(exc) from exc
+    except views_service.ViewAccessError as exc:
+        if exc.status in (403, 409, 502):
+            log_safe(
+                user_id=caller_user_id,
+                action="data_app.progress_read",
+                resource=f"data_app:{slug}",
+                params={"report": report, "period": period, "refusal": exc.code},
+                result="denied" if exc.status != 502 else "failure",
+                client_kind=client_kind_from_user(user),
+            )
+        raise _access_error(exc) from exc
+    log_safe(
+        user_id=caller_user_id or identity.user_id,
+        action="data_app.progress_read",
+        resource=f"data_app:{slug}",
+        params={"report": report, "period": period, "acting_as": identity.kind},
+        result="success",
+        client_kind=client_kind_from_user(user),
+    )
+    return result
