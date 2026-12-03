@@ -5376,6 +5376,12 @@ _EXEMPT: dict[str, str] = {
         "draft a wide starting ontology from a sample of a collection's documents via the server-side LLM — "
         "admin-only builder action, no analyst CLI/MCP analogue"
     ),
+    "/api/admin/ontology/drafts/{draft_id}/suggestions/{suggestion_id}/accept": (
+        "add one suggested type to an ontology draft — admin-only builder action, no analyst CLI/MCP analogue"
+    ),
+    "/api/admin/ontology/drafts/{draft_id}/suggestions/{suggestion_id}/dismiss": (
+        "dismiss one suggested type of an ontology draft — admin-only builder action, no analyst CLI/MCP analogue"
+    ),
     "/api/admin/ontology/drafts/{draft_id}/save": (
         "materialize the frozen draft into a semantic model — admin-only builder "
         "action; the semantic-model surface is where analysts consume it"

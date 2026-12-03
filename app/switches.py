@@ -5716,6 +5716,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="ontology_auto_proposal",
+        purpose="rollout",
+        issue=9012,
+        introduced="2026-12-02",
+        config_keys=("features", "ontology_auto_proposal"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Drafts the ontology from newly imported documents without being asked. An hourly job makes at most one "
+            "model call a day: it fills an empty draft, or, once the draft has types, suggests missing ones for an "
+            "admin to accept or dismiss. Nothing is published. It reads only collections shared with everyone, and "
+            "spends from the daily extraction cap; it does nothing while the cap is reached, off or set to 0."
+        ),
+    ),
+    Switch(
         name="agent_git_github_app",
         purpose="rollout",
         issue=2762,

@@ -3393,3 +3393,17 @@ def test_the_daily_spend_cap_is_fifty_dollars_unless_an_amount_is_saved(pg_env, 
 
     monkeypatch.setattr(ic, "_instance_config", {"extraction": {"facts": {"daily_spend_cap_usd": 0}}})
     assert facts_spend_cap_state()["status"] == "no_cap_set"
+
+    from src.repositories import llm_calls_repo
+    from tests.db_pg.test_llm_calls_cost_since_pg import _row
+
+    now = datetime.now(timezone.utc)
+    llm_calls_repo().insert_batch(
+        [
+            _row(workload="extraction", purpose="facts_extraction", created_at=now, cost=0.1),
+            _row(workload="semantic_layer", purpose="ontology_draft", created_at=now, cost=0.4),
+        ]
+    )
+    monkeypatch.setattr(ic, "_instance_config", {"extraction": {"facts": {"daily_spend_cap_usd": 0.4}}})
+    state = facts_spend_cap_state()
+    assert (state["status"], state["spent_usd"]) == ("reached", 0.5)
