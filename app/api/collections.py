@@ -665,7 +665,6 @@ async def search_collections(
         search_with_meta,
     )
     from src.search import mentions as mention_count
-    from src.search.mentions import clean_mentions
 
     # A BLANK `corpus_id` means "no filter", not "the collection whose id is
     # the empty string". `is not None` accepted `?corpus_id=` — which every
@@ -683,7 +682,7 @@ async def search_collections(
     path_prefix = (path_prefix or "").strip() or None
     formats = _clean_formats(format)
     try:
-        mentions = clean_mentions(count_mentions)
+        mentions = mention_count.clean_mentions(count_mentions)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     k = max(1, min(k, 50))

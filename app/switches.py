@@ -5432,7 +5432,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="collections_mention_count",
         purpose="rollout",
-        issue=9106,
+        issue=9148,
         introduced="2026-12-03",
         config_keys=("features", "collections_mention_count"),
         env_var="",

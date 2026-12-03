@@ -597,8 +597,8 @@ def collections_search(
             counted (``["incident", "incidents"]``). Say that the number counts
             documents that MENTION the term, not documents about it. When
             ``status`` is ``incomplete`` say so (with ``unread_files`` the
-            number is a lower bound); ``unavailable`` means search cannot count here: use
-        collections_document_counts and state its limits.
+            number is a lower bound); ``unavailable`` means search cannot count here:
+            use collections_document_counts and state its limits.
     """
     params: dict = {"q": query, "k": k}
     if collection_id:
