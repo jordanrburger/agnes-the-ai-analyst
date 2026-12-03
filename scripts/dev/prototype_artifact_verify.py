@@ -211,7 +211,9 @@ def run(url: str, token: str | None, out: Path, widths: list[int], themes: list[
                     {"passed": None},
                 )
                 recorded = {screen["path"] for screen in pages}
-                agent_paths = [path for path in recorded if path.startswith("/agents")]
+                agent_paths = sorted(
+                    (path for path in recorded if path.startswith("/agents")), key=lambda path: "open=" not in path
+                )
                 sent = guarded(
                     partial(send_check, page, frame, out, label, partial(reach_path, frame), agent_paths),
                     {"passed": None},

@@ -33,6 +33,21 @@ const element = <K extends keyof HTMLElementTagNameMap>(tag: K, text = '', class
 
 const withoutHash = (href: string) => href.split('#')[0] ?? href
 
+const RECORD_KEY = 'open'
+
+const screenOf = (href: string) => {
+  const url = new URL(withoutHash(href), 'https://prototype.invalid')
+  return { path: url.pathname, params: url.searchParams }
+}
+
+const covers = (page: string, here: string) => {
+  const recordedScreen = screenOf(page)
+  const shown = screenOf(here)
+  if (recordedScreen.path !== shown.path) return false
+  if (recordedScreen.params.get(RECORD_KEY) !== shown.params.get(RECORD_KEY)) return false
+  return [...recordedScreen.params].every(([key, value]) => shown.params.get(key) === value)
+}
+
 export const createMissing = (recording: Recording): Missing => {
   const recorded = new Set([
     ...recording.pages.map((page) => page.path),
@@ -70,13 +85,16 @@ export const createMissing = (recording: Recording): Missing => {
   host.hidden = true
 
   const place = () => {
-    const area = document.querySelector('#main-content') ?? document.getElementById('agnes-spa')
-    if (!area) return
-    const box = localRect(area)
-    host.style.left = `${box.left}px`
-    host.style.top = `${box.top}px`
-    host.style.width = `${box.width}px`
-    host.style.height = `${box.height}px`
+    const stage = window.agnesPrototypeBody?.()
+    if (!stage) return
+    const app = document.getElementById('agnes-spa')
+    const appBox = app ? localRect(app) : null
+    const side = Math.max(0, appBox?.left ?? 0)
+    const top = Math.max(0, appBox?.top ?? 0)
+    host.style.left = `${side}px`
+    host.style.top = `${top}px`
+    host.style.width = `${stage.offsetWidth - side}px`
+    host.style.height = `${stage.offsetHeight - top}px`
   }
 
   const show = () => {
@@ -96,7 +114,7 @@ export const createMissing = (recording: Recording): Missing => {
       host.hidden = true
     },
     seen: () => {
-      if (!recorded.has(here) && host.hidden) show()
+      if (![...recorded].some((page) => covers(page, here)) && host.hidden) show()
     },
   }
 }

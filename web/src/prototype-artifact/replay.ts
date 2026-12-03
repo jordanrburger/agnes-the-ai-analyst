@@ -142,6 +142,7 @@ const safeJson = (text: string): unknown => {
 const SERVER_GONE = 4512
 const CHAT_SESSION_STREAM = /^\/api\/chat\/sessions\/[^/]+\/stream$/
 const REFUSE_AFTER_MS = 400
+const USER_MESSAGE = /"type"\s*:\s*"user_msg"/
 
 const shimStreams = (marks: Marks) => {
   class SilentStream extends EventTarget {
@@ -186,13 +187,13 @@ const shimStreams = (marks: Marks) => {
     close() {
       this.readyState = 3
     }
-    send() {
-      const acted = userJustActed()
+    send(data?: unknown) {
+      const message = typeof data === 'string' && USER_MESSAGE.test(data)
       marks.add('simulated', 'this needs a live server, so nothing was sent or saved', {
-        quiet: !acted,
+        quiet: !message,
         detail: `live connection ${new URL(this.url, document.baseURI).pathname}`,
       })
-      if (acted) window.setTimeout(() => this.refuse(), REFUSE_AFTER_MS)
+      if (message) window.setTimeout(() => this.refuse(), REFUSE_AFTER_MS)
     }
     private refuse() {
       if (this.readyState === 3) return
