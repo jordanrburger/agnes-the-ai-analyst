@@ -6210,11 +6210,12 @@ class TestAgentRunsSmoke:
             prompt="p",
             triggered_by_user_id="admin1",
         )
+        real = switches.switch_value
+        monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "agent_run_cancel" else real(name))
         off = env["client"].post("/api/v1/agent-runs/run_cancel_own/cancel", headers=headers)
         assert off.status_code == 409, off.text
         assert off.json()["detail"]["code"] == "feature_disabled"
 
-        real = switches.switch_value
         monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "agent_run_cancel" else real(name))
         listed = env["client"].get("/api/v1/agents/run-smoke/runs", headers=headers)
         assert listed.status_code == 200, listed.text
