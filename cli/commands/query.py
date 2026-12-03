@@ -200,6 +200,7 @@ def _run_local(sql: str, fmt: str, limit: int):
     from src.duckdb_conn import _open_duckdb
 
     from cli.lib.audit_spool import record_local_event
+    from cli.lib.snapshot_notice import snapshot_notices
     from cli.lib.workspace_resolve import resolve_data_workspace
     from src.audit_helpers import hash_args
 
@@ -222,6 +223,8 @@ def _run_local(sql: str, fmt: str, limit: int):
                 "duration_ms": int((time.perf_counter() - t0) * 1000),
             },
         )
+        for notice in snapshot_notices(conn, sql, local_dir):
+            typer.echo(notice, err=True)
         _output(columns, result, fmt)
     except Exception as e:
         record_local_event(

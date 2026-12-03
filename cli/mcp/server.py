@@ -177,6 +177,7 @@ def _dry_run_query(sql: str, scope: str) -> dict:
 
 
 def _run_local_query(sql: str, limit: int, workspace: Path, tool_name: str) -> dict:
+    from cli.lib.snapshot_notice import snapshot_notices
     from src.duckdb_conn import _open_duckdb
     from src.sql_error_context import error_without_prefix
     from src.sql_masking import strip_one_trailing_semicolon, terminate_subquery_body
@@ -201,16 +202,17 @@ def _run_local_query(sql: str, limit: int, workspace: Path, tool_name: str) -> d
             if unwrapped is exc:
                 raise
             raise unwrapped from exc
+        notices = snapshot_notices(conn, sql, workspace, surface="mcp")
 
-    return ensure_output_size(
-        {
-            "columns": columns,
-            "rows": [list(r) for r in rows],
-            "row_count": len(rows),
-            "truncated": len(rows) == limit,
-        },
-        tool_name,
-    )
+    result: dict[str, Any] = {
+        "columns": columns,
+        "rows": [list(r) for r in rows],
+        "row_count": len(rows),
+        "truncated": len(rows) == limit,
+    }
+    if notices:
+        result["note"] = "\n".join(notices)
+    return ensure_output_size(result, tool_name)
 
 
 # ── tools ──────────────────────────────────────────────────────────────────
@@ -837,7 +839,8 @@ def query(
                apply.
 
     Returns ``{"columns": [...], "rows": [[...], ...], "truncated": bool,
-    "scope": "local" | "server", "note": str (only on a fallback),
+    "scope": "local" | "server", "note": str (on a fallback, or naming each
+    local snapshot a local run read and how old it is),
     "row_scope": {"policied_tables": [...], "note": str} | None,
     "semantic_validation": {...} | None}``.
     A truncated server answer includes ``truncated_reason`` (``limit``,
@@ -916,8 +919,9 @@ def query_local(sql: str, limit: int = 1000) -> dict:
         sql:   DuckDB-flavoured SQL.
         limit: Maximum rows to return (default 1000).
 
-    Returns ``{"columns": [...], "rows": [[...], ...]}`` or raises if
-    the local DuckDB file does not exist (run ``pull()`` first).
+    Returns ``{"columns": [...], "rows": [[...], ...]}``, plus ``note``
+    naming each local snapshot the query read and how old it is, or raises
+    if the local DuckDB file does not exist (run ``pull()`` first).
 
     The workspace is resolved from AGNES_LOCAL_DIR, else the current
     directory when it is a workspace, else the workspace anchored by
@@ -967,7 +971,7 @@ def snapshot_create(
         limit: Max rows.
         as_name: Local name, letters/digits/underscore (default: the table id).
         ttl: ``7d`` / ``24h`` / ``90m`` / ``none``. Defaults to 4h for a
-            policied table, no expiry otherwise.
+            policied table, 24h for a ``server_only`` one, no expiry otherwise.
         estimate: Dry run only — do not fetch.
 
     Returns ``{"name", "rows", "bytes_local", "estimated_scan_bytes",

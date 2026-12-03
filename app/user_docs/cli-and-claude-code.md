@@ -330,6 +330,9 @@ agnes query "SELECT event_date, COUNT(*) FROM sessions_last_30d GROUP BY 1"
   access policy applied, and nothing is fetched.
 - Check `agnes snapshot list` before fetching again. You may already have
   what you need.
+- A snapshot of a table with an access policy expires after 4 hours, and one
+  of a table that stays on the server after 24 hours, unless you pass `--ttl`
+  (`--ttl none` keeps it).
 - Clean up with `agnes snapshot drop <name>` when you're done. `agnes
   disk-info` shows how much space your local data uses.
 

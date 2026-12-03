@@ -11,6 +11,7 @@ import typer
 
 from cli.lib.snapshot import (
     DEFAULT_POLICIED_TTL,
+    DEFAULT_SERVER_ONLY_TTL,
     SnapshotError,
     create_snapshot_core,
     drop_snapshot,
@@ -353,8 +354,8 @@ def create_cmd(
             "is removed by the lazy sweep on the next `agnes pull` (or "
             "`agnes snapshot prune --expired`). Omitting it defaults to "
             f"{_DEFAULT_POLICIED_TTL} when the source table carries an access "
-            "policy (no default, no expiry, otherwise). Pass `--ttl none` to "
-            "opt out of any expiry, policied or not."
+            f"policy, {DEFAULT_SERVER_ONLY_TTL} when it is server_only (no expiry "
+            "otherwise). Pass `--ttl none` to opt out of any expiry."
         ),
     ),
 ):

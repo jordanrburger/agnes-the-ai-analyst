@@ -24,6 +24,7 @@ from cli.v2_client import V2ClientError
 from src.sql_ident import quote_ident
 
 DEFAULT_POLICIED_TTL = "4h"
+DEFAULT_SERVER_ONLY_TTL = "24h"
 
 Emit = Callable[[str, bool], None]
 
@@ -327,6 +328,13 @@ def create_snapshot_core(
             effective_ttl = DEFAULT_POLICIED_TTL
             emit(
                 f"Note: policied table, no --ttl given — defaulting to {DEFAULT_POLICIED_TTL} "
+                "(pass --ttl none to keep this snapshot indefinitely).",
+                True,
+            )
+        elif ttl is None and resp_headers.get("X-Agnes-Server-Only"):
+            effective_ttl = DEFAULT_SERVER_ONLY_TTL
+            emit(
+                f"Note: server_only table, no --ttl given; defaulting to {DEFAULT_SERVER_ONLY_TTL} "
                 "(pass --ttl none to keep this snapshot indefinitely).",
                 True,
             )

@@ -405,6 +405,8 @@ The table id is what makes this work for `--from-query` snapshots (including eve
 
 `agnes snapshot create` against a policied table now defaults to a 4h expiry when the caller passes no `--ttl` at all — an unbounded snapshot of policy-filtered rows would otherwise reproduce the same "downloaded forever, never re-checked" risk the fingerprint check above already closes for the pull path. Pass `--ttl none` to opt out and keep the snapshot indefinitely; any other explicit `--ttl` (or a fetch from an unpolicied table) behaves as before. Separately, `agnes pull` now prints a hint — naming the exact `agnes snapshot create` command — for any table that drops out of its auto-sync this run because it just flipped to `server_only` while the caller remained authorized (the hint only claims the resulting fetch is "policy-applied" when the manifest actually marks that table with an access policy).
 
+A snapshot of a `server_only` table without a policy defaults to a 24h expiry the same way: `POST /api/v2/scan` sends `X-Agnes-Server-Only: 1` for such a table, and `--ttl none` or an explicit `--ttl` overrides it.
+
 A time-bound rule ([Time-bound rules](#time-bound-rules)) does not change the fingerprint when its bound passes, so a snapshot downloaded before the bound stays readable after it until it expires or is refreshed.
 
 ## `agnes pull` auto-snapshot (#2536, follow-up to #1979)
