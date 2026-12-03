@@ -1064,7 +1064,9 @@ def _step_private_removal(workspace: Path, *, report: list[dict]) -> None:
 # --------------------------------------------------------------------------- #
 def _step_pull(workspace: Path, *, server_url: str, token: str, quiet: bool, report: list[dict]) -> None:
     from cli.lib.pull import run_pull
+    from cli.snapshot_meta import sweep_expired_in
 
+    sweep_expired_in(workspace)
     result = run_pull(server_url, token, workspace, dry_run=False, skip_materialize=False, show_progress=not quiet)
     if getattr(result, "errors", None):
         report.append({"stage": "pull", "status": "error", "detail": list(result.errors)})

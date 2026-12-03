@@ -1,10 +1,9 @@
 from __future__ import annotations
 
-import re
 from datetime import UTC, datetime
 from pathlib import Path
 
-from cli.lib.snapshot import snapshot_dir
+from cli.lib.snapshot import snapshot_dir, view_reads_snapshot
 from cli.snapshot_meta import SnapshotMeta, list_snapshots
 from src.sql_length import DEFAULT_MAX_SQL_BYTES
 
@@ -40,10 +39,6 @@ def _snapshot_notice(meta: SnapshotMeta, now: datetime, surface: str) -> str:
     return f"[snapshot] '{meta.name}' read from a local snapshot fetched {when}; {server}"
 
 
-def _view_reads_snapshot(view_sql: str, name: str) -> bool:
-    return re.search(rf"user[\\/]+snapshots[\\/]+{re.escape(name)}\.parquet", view_sql, re.IGNORECASE) is not None
-
-
 def _snapshots_read(conn, sql: str, workspace: Path | None) -> list[SnapshotMeta]:
     if workspace is None:
         return []
@@ -73,7 +68,7 @@ def _snapshots_read(conn, sql: str, workspace: Path | None) -> list[SnapshotMeta
         )
     except Exception:
         return []
-    return [meta for name, meta in named.items() if _view_reads_snapshot(views.get(name) or "", meta.name)]
+    return [meta for name, meta in named.items() if view_reads_snapshot(views.get(name) or "", meta.name)]
 
 
 def snapshot_notices(conn, sql: str, workspace: Path | None, *, surface: str = "cli") -> list[str]:

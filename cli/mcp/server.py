@@ -1317,6 +1317,9 @@ def pull(skip_materialize: bool = False) -> dict:
             "directory, and the anchored workspace_root). Run `agnes init` "
             "on this machine first."
         )
+    from cli.snapshot_meta import sweep_expired_in
+
+    sweep_expired_in(workspace)
     result = run_pull(
         server_url,
         token,

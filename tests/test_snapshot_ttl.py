@@ -156,6 +156,7 @@ class TestCreateTtl:
             as_name="policied_default",
             estimate=False,
             no_estimate=True,
+            from_query=None,
             force=False,
             ttl=None,
         )
@@ -205,6 +206,7 @@ class TestCreateTtl:
                 as_name="policied_opt_out",
                 estimate=False,
                 no_estimate=True,
+                from_query=None,
                 force=True,
                 ttl=ttl_value,
             )
@@ -250,6 +252,7 @@ class TestCreateTtl:
             as_name=None,
             estimate=False,
             no_estimate=True,
+            from_query=None,
             force=False,
             ttl=ttl,
         )

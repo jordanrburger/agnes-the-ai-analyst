@@ -224,7 +224,7 @@ def _run_local(sql: str, fmt: str, limit: int):
             },
         )
         for notice in snapshot_notices(conn, sql, local_dir):
-            typer.echo(notice, err=True)
+            typer.echo(terminal_plain(notice), err=True)
         _output(columns, result, fmt)
     except Exception as e:
         record_local_event(

@@ -357,6 +357,7 @@ def create_snapshot_core(
             expires_at=expires_at,
             policy_fingerprint=policy_fingerprint_header,
             policy_table_id=policy_table_id_header,
+            from_query=from_query,
         )
         write_meta(snap_dir, meta)
 
@@ -424,6 +425,31 @@ def list_snapshots(workspace: Path) -> list[dict]:
         }
         for m in sorted(_list_snapshot_metas(snapshot_dir(workspace)), key=lambda x: x.name)
     ]
+
+
+def view_reads_snapshot(view_sql: str, name: str) -> bool:
+    return re.search(rf"user[\\/]+snapshots[\\/]+{re.escape(name)}\.parquet", view_sql, re.IGNORECASE) is not None
+
+
+def drop_snapshot_views(workspace: Path, names: list[str], *, open_db: Callable[..., Any] | None = None) -> None:
+    local_db = _local_db(workspace)
+    if not names or not local_db.exists():
+        return
+    if open_db is None:
+        from src.duckdb_conn import _open_duckdb as open_db
+
+    conn = open_db(str(local_db))
+    try:
+        for name in names:
+            row = conn.execute(
+                "SELECT sql FROM duckdb_views() WHERE NOT internal AND schema_name = 'main' "
+                "AND database_name = current_database() AND lower(view_name) = lower(?)",
+                [name],
+            ).fetchone()
+            if row and view_reads_snapshot(row[0] or "", name):
+                conn.execute(f"DROP VIEW IF EXISTS {quote_ident(name)}")
+    finally:
+        conn.close()
 
 
 def drop_snapshot(workspace: Path, name: str, *, open_db: Callable[..., Any] | None = None) -> bool:
