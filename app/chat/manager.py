@@ -3938,7 +3938,7 @@ class ChatManager:
                 and bool(live.sinks)
                 and not live.turns_undone
             ):
-                current_tools = await asyncio.to_thread(_current_tool_fingerprint, live.agent_id)
+                current_tools = await asyncio.to_thread(_current_tool_fingerprint, session.agent_id)
                 tools_due = current_tools is not None and live.tool_set_fingerprint != current_tools
             if not tokens_due and not time_due and not tools_due:
                 return False
