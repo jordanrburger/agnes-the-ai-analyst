@@ -129,14 +129,20 @@ def test_a_chunk_keeps_its_id_while_its_section_and_text_do_not_change(repo):
     first = ids()
     assert len(set(first)) == 3
 
-    repo.add_many(rows("alpha", "repeated", "repeated"))
+    moved = [{**row, "ordinal": row["ordinal"] + 10} for row in rows("alpha", "repeated", "repeated")]
+    repo.add_many(moved)
     assert ids() == first
+    assert [c["ordinal"] for c in repo.list_for_file(FILE_ID)] == [10, 11, 12]
 
     repo.delete_for_file(FILE_ID)
     repo.add_many(rows("alpha changed", "repeated", "repeated"))
     after = ids()
     assert after[1:] == first[1:]
     assert after[0] != first[0]
+
+    repo.delete_for_file(FILE_ID)
+    repo.add_many([{**row, "section_path": "Billing"} for row in rows("alpha changed", "repeated", "repeated")])
+    assert not set(ids()) & set(after)
 
 
 def test_ordinal_ordering_preserved(repo):

@@ -82,6 +82,17 @@ def test_fingerprint_is_stable_across_batch_sizes():
     assert one_page == many_pages
 
 
+def test_the_fingerprint_flips_when_a_chunk_is_written_again_under_the_same_id():
+    from src.knowledge_packaging import corpus_fingerprint
+
+    seen = []
+    for written in ("2026-01-01 00:00:00", "2026-01-02 00:00:00"):
+        p1, p2, p3 = _patched([{**chunk, "created_at": written} for chunk in CHUNKS])
+        with p1, p2, p3:
+            seen.append(corpus_fingerprint("col_a"))
+    assert seen[0] != seen[1]
+
+
 def test_build_artifact_writes_chunks_filename_and_meta(tmp_path):
     from src.knowledge_packaging import artifacts_dir, build_artifact
 
