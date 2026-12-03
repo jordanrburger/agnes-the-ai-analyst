@@ -25,6 +25,12 @@ struct HomeSection<Value: Equatable & Sendable>: Equatable, Sendable {
   var fromCache = false
 
   var hidden: Bool { load == .hidden }
+
+  var isStale: Bool {
+    guard value != nil else { return false }
+    if case .failed = load { return true }
+    return fromCache && load != .ready
+  }
 }
 
 @MainActor
@@ -37,6 +43,7 @@ final class HomeModel {
   private(set) var tasks = HomeSection<DayFeed>()
 
   let account: Account
+  let revision: Int
   @ObservationIgnored let backend: any HomeBackend
   @ObservationIgnored private let cache: HomeCache
   @ObservationIgnored private let isCurrent: @MainActor () -> Bool
@@ -46,13 +53,17 @@ final class HomeModel {
   @ObservationIgnored private var serials: [String: Int] = [:]
   @ObservationIgnored private var delivered: Set<String> = []
   @ObservationIgnored private var delivering: Set<String> = []
+  @ObservationIgnored private var visibleFindings: Set<String> = []
+  @ObservationIgnored private var unobscured = false
+  @ObservationIgnored private(set) var retired = false
 
   init(
     account: Account, backend: any HomeBackend, cache: HomeCache, isCurrent: @escaping @MainActor () -> Bool,
     onUnauthorized: @escaping @MainActor () -> Void, now: @escaping () -> Date = Date.init,
-    timeZone: String = TimeZone.current.identifier
+    timeZone: String = TimeZone.current.identifier, revision: Int = 0
   ) {
     self.account = account
+    self.revision = revision
     self.backend = backend
     self.cache = cache
     self.isCurrent = isCurrent
@@ -79,11 +90,18 @@ final class HomeModel {
   }
 
   private func accepts(_ key: String, _ serial: Int) -> Bool {
-    serials[key] == serial && isCurrent()
+    !retired && serials[key] == serial && isCurrent()
+  }
+
+  private var live: Bool { !retired && isCurrent() }
+
+  func retire() {
+    retired = true
+    visibleFindings = []
+    unobscured = false
   }
 
   private func unauthorized() {
-    guard isCurrent() else { return }
     onUnauthorized()
   }
 
@@ -131,6 +149,7 @@ final class HomeModel {
     guard accepts("numbers", serial) else { return }
     numbers = HomeSection(value: result, loadedAt: now(), load: .ready)
     store()
+    deliverVisible()
   }
 
   func loadDay(_ kind: DayKind) async {
@@ -162,7 +181,7 @@ final class HomeModel {
   }
 
   private func store() {
-    guard isCurrent() else { return }
+    guard live else { return }
     cache.save(
       HomeSnapshot(
         numbers: numbers.value, numbersAt: numbers.loadedAt, meetings: meetings.value, meetingsAt: meetings.loadedAt,
@@ -170,15 +189,40 @@ final class HomeModel {
       for: account)
   }
 
-  func shown(_ finding: FindingLine) async {
-    let key = finding.deliveryKey
-    guard isCurrent(), numbers.value?.findings.contains(finding) == true, !delivered.contains(key),
-      delivering.insert(key).inserted
-    else { return }
-    defer { delivering.remove(key) }
+  func findingVisible(_ finding: FindingLine, _ visible: Bool) {
+    if visible {
+      visibleFindings.insert(finding.id)
+    } else {
+      visibleFindings.remove(finding.id)
+    }
+    deliverVisible()
+  }
+
+  func setUnobscured(_ value: Bool) {
+    unobscured = value
+    deliverVisible()
+  }
+
+  @discardableResult
+  func deliverVisible() -> Task<Void, Never>? {
+    guard live, unobscured else { return nil }
+    let due = (numbers.value?.findings ?? []).filter { finding in
+      visibleFindings.contains(finding.id) && !delivered.contains(finding.deliveryKey)
+        && !delivering.contains(finding.deliveryKey)
+    }
+    guard !due.isEmpty else { return nil }
+    for finding in due { delivering.insert(finding.deliveryKey) }
+    pendingDelivery = Task { await record(due) }
+    return pendingDelivery
+  }
+
+  @ObservationIgnored private(set) var pendingDelivery: Task<Void, Never>?
+
+  private func record(_ findings: [FindingLine]) async {
+    defer { for finding in findings { delivering.remove(finding.deliveryKey) } }
     do {
-      try await backend.recordDeliveries([finding])
-      delivered.insert(key)
+      try await backend.recordDeliveries(findings)
+      for finding in findings { delivered.insert(finding.deliveryKey) }
     } catch APIError.unauthorized {
       unauthorized()
     } catch {
@@ -188,6 +232,21 @@ final class HomeModel {
 
   static func message(_ error: Error) -> String {
     (error as? APIError ?? .transport(error.localizedDescription)).userMessage
+  }
+}
+
+extension HomeModel {
+  static func make(for app: AppModel, backend: (any HomeBackend)? = nil) -> HomeModel? {
+    guard let account = app.selectedAccount, let api = app.api else { return nil }
+    let revision = app.loginRevision
+    return HomeModel(
+      account: account, backend: backend ?? api, cache: app.homeCache,
+      isCurrent: { [weak app] in app?.loginRevision == revision && app?.selectedAccount == account },
+      onUnauthorized: { [weak app] in app?.expire(rejecting: api) }, revision: revision)
+  }
+
+  func belongs(to app: AppModel) -> Bool {
+    !retired && revision == app.loginRevision && account == app.selectedAccount
   }
 }
 
@@ -211,6 +270,7 @@ final class DayBriefModel {
   }
 
   func load(_ home: HomeModel, onUnauthorized: @MainActor () -> Void) async {
+    guard !home.retired else { return }
     phase = .loading
     do {
       let brief = DayBrief.decode(try await home.backend.dayBrief(kind, id: item.id, timeZone: home.timeZone))

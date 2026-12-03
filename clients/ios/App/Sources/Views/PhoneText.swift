@@ -267,13 +267,13 @@ enum PhoneText {
   static let homeTitle = "Home"
   static let teamTitle = "Team"
   static let todayTitle = "Today"
-  static let watchedNumbersTitle = "Watched numbers"
+  static let monitoredTitle = "Monitored indicators"
   static let pickHome = "Artifacts you open from Home appear here."
   static let showAllNeedsYou = "Show all"
   static let nothingWaiting = "Nothing is waiting for you."
   static let homeMenu = "Apps and more"
   static let done = "Done"
-  static let noWatchedNumbers = "No watched numbers yet. Pin numbers to Home on the web to see them here."
+  static let noMonitored = "Nothing monitored yet. Pin numbers to Home on the web to see them here."
   static let numberUnavailable = "No value right now"
   static let numberStale = "Out of date"
   static let percentPoints = "pts"
@@ -296,6 +296,9 @@ enum PhoneText {
   static let agnesRemoveArtifact = "Remove the artifact link"
   static let agnesUnavailable =
     "New conversations can’t be started from here on this server. Open Team to talk to an agent."
+  static let agnesUncertain =
+    "It is not clear whether the conversation was started. Press Send again to check first, so nothing is sent twice."
+  static let agnesCheckTeam = "Check Team before sending again."
   static let agnesNoDefaultAgent = "This server has no default agent to ask. Open Team to choose an agent."
 
   static func agnesAbout(_ title: String) -> String { "About \(title)" }

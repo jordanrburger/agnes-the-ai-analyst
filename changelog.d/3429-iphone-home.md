@@ -1,7 +1,7 @@
 ### Changed
 - **The iPhone app opens on Home, with three tabs: Home, Team and Artifacts.**
   Home shows the first three items that need you (with **Show all** for the
-  full list, which alone clears the badge), up to four watched numbers with
+  full list, which alone clears the badge), up to four monitored indicators with
   their change, source and age (or your Home pins when indicator monitoring is
   off), new findings in one line each, and today's meetings and issues with a
   short brief on request. Each part loads on its own, survives a lost

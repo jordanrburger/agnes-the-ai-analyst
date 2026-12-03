@@ -6,7 +6,7 @@ or a topic, start a topic, send a message, watch the answer stream in with
 tool steps folded, answer approval and question cards inline, and stop a
 running answer. The first tab, **Home**, shows up to three Needs you items
 (with **Show all** for the full list of work still waiting on the person),
-the watched numbers and today's meetings and issues with a brief per item.
+the monitored indicators and today's meetings and issues with a brief per item.
 **Team** lists the agents and their conversations, **Artifacts** lists,
 searches and reads artifacts in the app, with their comments. **Apps** (apps
 opened in Safari) and **More** (links to the rest of the instance) open from
@@ -121,7 +121,7 @@ App/
     NeedsYou/
       NeedsYouModel.swift           the Needs you rows, the badge count, and where a tapped row opens
     Home/
-      HomeModels.swift              watched numbers from the monitoring brief or Home pins, findings, the change against the previous value, day feeds and briefs
+      HomeModels.swift              monitored indicators from the monitoring brief or Home pins, findings, the change against the previous value, day feeds and briefs
       HomeModel.swift               the Home sections loaded independently, late answers dropped, shown findings recorded once, the per-item brief
       HomeCache.swift               the last Home on disk per server and account, swept on sign-out, replacement and 401
     Auth/
@@ -167,7 +167,7 @@ App/
       ConversationModel.swift       one conversation: history, socket, recovery, composer, cards
       AnswerExtras.swift            sources, files, artifact cards and suggestion blanks read from frames and history
     Views/                          SwiftUI screens, cards, palette
-      HomeView.swift                the Home tab: Needs you cards with Show all, Watched numbers, Today and its brief sheet
+      HomeView.swift                the Home tab: Needs you cards with Show all, Monitored indicators, Today and its brief sheet
       AgnesComposer.swift           the floating Ask button, the composer that starts a topic with the default agent, the composer accessory slot
       Chat/                         the answer renderer: Markdown blocks, SVG and diagram figures, charts, code, chips
   Resources/

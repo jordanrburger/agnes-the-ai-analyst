@@ -180,12 +180,13 @@ Each part loads on its own, and a part this server does not offer is left out.
 - **Needs you** shows up to three items waiting on you, each with its title,
   first line and age. Tap one to open it where you handle it. **Show all**
   opens the full **Needs you** list; **Home** at its top left brings you back.
-- **Watched numbers** shows up to four of the numbers you follow, with their
-  value, the change since the previous value, their period, where they come
-  from and how old they are. A number that is out of date or has no value
+- **Monitored indicators** shows up to four of the numbers you follow, with their
+  value, the change since the previous value, their period, the metric, app,
+  artifact query or usage number they come from and how old they are. A number that is out of date or has no value
   right now says so. A change against a previous value of zero shows the
   difference, not a percentage. New findings about these numbers show one line
-  each. When indicator monitoring is off or follows nothing, the numbers you
+  each; a finding counts as delivered to you only once its line was on screen
+  while the app was open with nothing over it, and again when it changes. When indicator monitoring is off or follows nothing, the numbers you
   pinned to Home on the web show instead.
 - **Today** lists today's meetings from your calendar and the issues assigned
   to you, when you connected them on the web. Tap one for a short brief of
@@ -195,7 +196,8 @@ Each part loads on its own, and a part this server does not offer is left out.
 
 The app keeps the last Home it loaded on the phone, for this server and
 account only, so without a connection it shows those values with
-**Last loaded** and their age. Signing out, signing in again as someone else
+**Last loaded** and their age, for each part and for meetings and issues
+separately. Signing out, signing in again as someone else
 or a sign-in the server no longer accepts removes them.
 
 The menu at the top left of **Home** opens **Apps** and **More**.
@@ -208,7 +210,12 @@ The round {{ brand }} button at the bottom of **Home**, **Team** and
 sends the message there and opens it in **Team**. Nothing is created until you
 press **Send**. In an artifact the button is at the top right instead, and the
 message carries the artifact's link so {{ brand }} knows what you are reading;
-remove the link before sending if you do not want it. When topics are turned
+remove the link before sending if you do not want it. An artifact saved on the
+phone carries its link even without a connection. If the connection drops while
+the topic is being started, the app does not start a second one: pressing
+**Send** again first looks for the topic that may already have been created
+and continues there, and when it cannot check, it asks you to check **Team**
+before sending again; your text stays in the box. When topics are turned
 off on this server, the box says that a new conversation cannot be started
 from there.
 

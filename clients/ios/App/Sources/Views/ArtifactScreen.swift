@@ -904,7 +904,9 @@ struct ArtifactScreen: View {
   private var openedLink: URL? { arrival?.openedLink(pageID: pageID, version: pinnedVersion) }
 
   private var agnesContext: AgnesContext? {
-    currentReaderLink.map { AgnesContext(title: info?.title ?? route.title, link: $0) }
+    let facts = savedCopy?.manifest.facts ?? savedContent?.manifest.facts
+    let link = currentReaderLink ?? facts.flatMap { AgnesContext.savedLink(readerURL: $0.readerURL, shareID: $0.shareID) }
+    return link.map { AgnesContext(title: info?.title ?? facts?.title ?? route.title, link: $0) }
   }
 
   private var currentReaderLink: URL? {

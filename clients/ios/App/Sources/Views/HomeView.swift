@@ -52,6 +52,7 @@ struct HomeView: View {
   @State private var signingOut = false
   @State private var sheet: HomeSheet?
   @State private var briefing: BriefTarget?
+  @State private var composing = false
 
   static let cardsShown = 3
 
@@ -70,7 +71,7 @@ struct HomeView: View {
       .background(Paper.canvas)
       .navigationTitle(PhoneText.homeTitle)
       .refreshable { await refresh() }
-      .task(id: app.selectedAccount?.credential) {
+      .task(id: app.loginRevision) {
         adoptModel()
         await refresh()
       }
@@ -82,13 +83,14 @@ struct HomeView: View {
       .overlay(alignment: .top) {
         if opener.resolving { ResolvingBadge() }
       }
-      .floatingAgnes()
+      .floatingAgnes { composing = $0 }
     } detail: { route in
       if let api = app.api, case .artifact(let artifact) = route {
         ArtifactScreen(route: artifact, api: api)
       }
     }
     .environment(\.pushArtifact) { route in path.append(.artifact(route)) }
+    .onChange(of: unobscured, initial: true) { _, _ in syncUnobscured() }
     .tint(Paper.action)
     .signOutConfirmation(isPresented: $confirmingSignOut, signingOut: $signingOut)
     .sheet(item: $sheet) { sheet in
@@ -100,7 +102,10 @@ struct HomeView: View {
     .sheet(item: $briefing) { target in
       if let home { DayBriefSheet(target: target, home: home) }
     }
-    .onDisappear { opener.cancel() }
+    .onDisappear {
+      opener.cancel()
+      home?.setUnobscured(false)
+    }
   }
 
   private var homeMenu: some View {
@@ -124,15 +129,19 @@ struct HomeView: View {
   }
 
   private func adoptModel() {
-    guard let account = app.selectedAccount, let api = app.api else {
-      home = nil
-      return
-    }
-    guard home?.account != account else { return }
-    home = HomeModel(
-      account: account, backend: api, cache: app.homeCache,
-      isCurrent: { [weak app] in app?.selectedAccount == account },
-      onUnauthorized: { [weak app] in app?.expire(rejecting: api) })
+    if let home, home.belongs(to: app) { return }
+    home?.retire()
+    home = HomeModel.make(for: app)
+    syncUnobscured()
+  }
+
+  private var unobscured: Bool {
+    app.sceneActive && app.tab == .home && !app.needsYouOpen && sheet == nil && briefing == nil && !composing
+      && !confirmingSignOut && !app.push.explainerVisible && !app.addingServer && app.blockedTap == nil
+  }
+
+  private func syncUnobscured() {
+    home?.setUnobscured(unobscured)
   }
 
   private func refresh() async {
@@ -199,7 +208,7 @@ struct HomeView: View {
       Section {
         if let value = section.value {
           if value.numbers.isEmpty, value.findings.isEmpty {
-            Text(PhoneText.noWatchedNumbers)
+            Text(PhoneText.noMonitored)
               .font(.subheadline)
               .foregroundStyle(Paper.textMuted)
               .listRowBackground(Paper.surface)
@@ -210,7 +219,8 @@ struct HomeView: View {
           ForEach(value.findings) { finding in
             FindingRow(finding: finding)
               .listRowBackground(Paper.surface)
-              .task { await home.shown(finding) }
+              .onAppear { home.findingVisible(finding, true) }
+              .onDisappear { home.findingVisible(finding, false) }
           }
         } else if case .failed(let message) = section.load {
           LoadFailure(message: message) { Task { await home.loadNumbers() } }
@@ -219,7 +229,7 @@ struct HomeView: View {
           SkeletonRow().listRowBackground(Paper.surface)
         }
       } header: {
-        Text(PhoneText.watchedNumbersTitle).foregroundStyle(Paper.textMuted)
+        Text(PhoneText.monitoredTitle).foregroundStyle(Paper.textMuted)
       } footer: {
         CachedNote(section: section)
       }
@@ -234,8 +244,6 @@ struct HomeView: View {
         dayRows(.tasks, home.tasks, home: home)
       } header: {
         Text(PhoneText.todayTitle).foregroundStyle(Paper.textMuted)
-      } footer: {
-        CachedNote(section: home.meetings.fromCache ? home.meetings : home.tasks)
       }
     }
   }
@@ -268,6 +276,12 @@ struct HomeView: View {
         case .error:
           DayLine(kind: kind, text: feed.message ?? PhoneText.dayFailed(kind))
         }
+        if section.isStale, let at = section.loadedAt, let when = RelativeStamp.text(date: at) {
+          Text(PhoneText.lastLoaded(when))
+            .font(.caption)
+            .foregroundStyle(Paper.textMuted)
+            .listRowBackground(Paper.surface)
+        }
       } else if case .failed = section.load {
         DayLine(kind: kind, text: PhoneText.dayFailed(kind), action: PhoneText.retry) {
           Task { await home.loadDay(kind) }
@@ -287,12 +301,7 @@ private struct CachedNote<Value: Equatable & Sendable>: View {
   let section: HomeSection<Value>
 
   var body: some View {
-    let stale: Bool = {
-      if section.fromCache { return true }
-      if case .failed = section.load { return section.value != nil }
-      return false
-    }()
-    if stale, let at = section.loadedAt, let when = RelativeStamp.text(date: at) {
+    if section.isStale, let at = section.loadedAt, let when = RelativeStamp.text(date: at) {
       Text(PhoneText.lastLoaded(when)).foregroundStyle(Paper.textMuted)
     }
   }

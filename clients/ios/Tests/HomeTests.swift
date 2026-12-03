@@ -10,6 +10,9 @@ actor FakeHomeBackend: HomeBackend {
   private(set) var deliveries: [[String]] = []
   private(set) var pinReads = 0
   private var holdsFeed = false
+  var feedError: APIError?
+
+  func failFeed(_ error: APIError) { feedError = error }
   private var heldFeed: CheckedContinuation<Void, Never>?
 
   func setBrief(_ value: Result<JSONValue, APIError>) { brief = value }
@@ -38,6 +41,7 @@ actor FakeHomeBackend: HomeBackend {
       holdsFeed = false
       await withCheckedContinuation { heldFeed = $0 }
     }
+    if let feedError { throw feedError }
     return feed
   }
 
@@ -193,21 +197,199 @@ final class HomeTests: XCTestCase {
     XCTAssertEqual(NumberChange.of(value: 120, previous: 100, unit: nil), .percent(20))
   }
 
-  func testOnlyFindingsShownOnScreenAreRecordedOnce() async {
+  func testFindingsAreRecordedOnlyWhileVisibleOnAnUnobscuredHomeAndAgainForANewRevision() async {
     let backend = FakeHomeBackend()
     await backend.setBrief(.success(Self.brief(findings: [("f1", 3), ("f2", 1)])))
     let home = makeHome(backend, cache: temporaryCache(), account: Account.signedIn(session))
 
     await home.loadNumbers()
+    let first = home.numbers.value!.findings[0]
+    home.findingVisible(first, true)
+    await home.pendingDelivery?.value
     var recorded = await backend.deliveries
     XCTAssertEqual(recorded, [])
-    XCTAssertEqual(home.numbers.value?.findings.count, 2)
 
-    let shown = home.numbers.value!.findings[0]
-    await home.shown(shown)
-    await home.shown(shown)
-    await home.shown(FindingLine(id: "f9", attentionRevision: 1, headline: "Not loaded", severity: nil))
+    home.setUnobscured(true)
+    await home.pendingDelivery?.value
+    home.findingVisible(first, true)
+    await home.pendingDelivery?.value
     recorded = await backend.deliveries
     XCTAssertEqual(recorded, [["f1:3"]])
+
+    await backend.setBrief(.success(Self.brief(findings: [("f1", 4), ("f2", 1)])))
+    await home.loadNumbers()
+    await home.pendingDelivery?.value
+    recorded = await backend.deliveries
+    XCTAssertEqual(recorded, [["f1:3"], ["f1:4"]])
+
+    home.setUnobscured(false)
+    home.findingVisible(home.numbers.value!.findings[1], true)
+    await home.pendingDelivery?.value
+    recorded = await backend.deliveries
+    XCTAssertEqual(recorded, [["f1:3"], ["f1:4"]])
+  }
+
+  private func twoAccounts(cache: HomeCache) -> (AppModel, Account, Account) {
+    let app = makeApp(backend: FakeNeedsYouBackend(newCount: 0), cache: cache)
+    let a = app.selectedAccount!
+    app.adopt(
+      AuthSession(
+        origin: "https://other.example.com", token: "other", tokenID: "tok-b", email: "b@example.com",
+        expiresAt: nil))
+    let b = app.selectedAccount!
+    return (app, a, b)
+  }
+
+  func testALate401ForAnAccountNoLongerSelectedStillExpiresItAndPurgesItsCache() async {
+    let cache = temporaryCache()
+    let (app, a, b) = twoAccounts(cache: cache)
+    app.select(a.origin)
+    let backend = FakeHomeBackend()
+    await backend.holdFeed()
+    await backend.failFeed(.unauthorized)
+    let home = HomeModel.make(for: app, backend: backend)!
+    cache.save(HomeSnapshot(), for: a)
+
+    let load = Task { await home.loadDay(.meetings) }
+    while await !backend.isHoldingFeed { await Task.yield() }
+    app.select(b.origin)
+    await backend.releaseFeed()
+    await load.value
+
+    XCTAssertFalse(app.accounts.contains(a))
+    XCTAssertEqual(app.selectedAccount, b)
+    XCTAssertNil(cache.load(a))
+  }
+
+  func testAnObsoleteHomeNeverAppliesOrCachesAfterSwitchingAwayAndBack() async {
+    let cache = temporaryCache()
+    let (app, a, b) = twoAccounts(cache: cache)
+    app.select(a.origin)
+    let backend = FakeHomeBackend()
+    await backend.holdFeed()
+    let home = HomeModel.make(for: app, backend: backend)!
+
+    let load = Task { await home.loadDay(.meetings) }
+    while await !backend.isHoldingFeed { await Task.yield() }
+    app.select(b.origin)
+    app.select(a.origin)
+    await backend.releaseFeed()
+    await load.value
+
+    XCTAssertEqual(app.selectedAccount, a)
+    XCTAssertFalse(home.belongs(to: app))
+    XCTAssertNil(home.meetings.value)
+    XCTAssertNil(cache.load(a))
+  }
+
+  func testAnUncertainTopicIsReusedInsteadOfCreatedAgain() async {
+    let backend = FakeAskBackend()
+    let model = AgnesComposerModel(attached: nil)
+    let typed = "How did sales do?"
+    model.text = typed
+
+    let first = await model.start(backend: backend, stillCurrent: { true })
+    guard case .notice = first else { return XCTFail("expected an uncertain outcome") }
+    XCTAssertNotNil(model.uncertain)
+    XCTAssertEqual(model.text, typed)
+
+    let second = await model.start(backend: backend, stillCurrent: { true })
+    XCTAssertEqual(second, .opened(AgentRoute(slug: "agnes", name: "Agnes", threadID: "s-landed")))
+    let creates = await backend.creates
+    XCTAssertEqual(creates, 1)
+  }
+
+  func testALookupThatFailsAsksToCheckTeamAndKeepsTheText() async {
+    let backend = FakeAskBackend()
+    await backend.failLookup()
+    let model = AgnesComposerModel(attached: nil)
+    let typed = "How did sales do?"
+    model.text = typed
+    _ = await model.start(backend: backend, stillCurrent: { true })
+
+    let second = await model.start(backend: backend, stillCurrent: { true })
+    guard case .notice = second else { return XCTFail("expected a notice") }
+    XCTAssertNotNil(model.uncertain)
+    XCTAssertEqual(model.text, typed)
+    let creates = await backend.creates
+    XCTAssertEqual(creates, 1)
+  }
+
+  func testASavedArtifactGivesItsCanonicalReaderLink() {
+    XCTAssertEqual(
+      AgnesContext.savedLink(readerURL: "https://reader.example.com/p/Ab12Cd34", shareID: "Ab12Cd34")?.absoluteString,
+      "https://reader.example.com/p/Ab12Cd34")
+    XCTAssertNil(AgnesContext.savedLink(readerURL: "https://reader.example.com/p/other", shareID: "Ab12Cd34"))
+  }
+
+  func testAnObservationNamesItsOwnSourceNotItsSet() {
+    let numbers = WatchedNumbers.fromBrief(
+      .object([
+        "data": .array([
+          .object([
+            "name": .string("My set"),
+            "indicators": .array([.object(["id": .string("i1")])]),
+            "evaluation": .object([
+              "result": .object([
+                "observations": .array([
+                  .object([
+                    "indicator_id": .string("i1"), "name": .string("Orders"), "status": .string("ready"),
+                    "value": .number(5),
+                    "source": .object(["kind": .string("metric"), "metric_id": .string("sales.orders")]),
+                  ])
+                ])
+              ])
+            ]),
+          ])
+        ])
+      ]))
+    XCTAssertEqual(numbers.numbers.first?.source, "sales.orders")
+  }
+
+  func testEachTodayFeedKeepsItsOwnStaleness() async {
+    let cache = temporaryCache()
+    let account = Account.signedIn(session)
+    let feed = DayFeed(state: .ready, items: [], message: nil, moreURL: nil)
+    cache.save(HomeSnapshot(meetings: feed, meetingsAt: Date(), tasks: feed, tasksAt: Date()), for: account)
+    let backend = FakeHomeBackend()
+    let home = makeHome(backend, cache: cache, account: account)
+    XCTAssertTrue(home.meetings.isStale)
+    XCTAssertTrue(home.tasks.isStale)
+
+    await home.loadDay(.tasks)
+    XCTAssertTrue(home.meetings.isStale)
+    XCTAssertFalse(home.tasks.isStale)
+  }
+}
+
+actor FakeAskBackend: AskBackend {
+  private(set) var creates = 0
+  private var lookupFails = false
+
+  func failLookup() { lookupFails = true }
+
+  func agents() async throws -> [AgentSummary] {
+    [AgentSummary(id: "a1", slug: "agnes", name: "Agnes", role: nil, initials: "A", isDefault: true, mine: false)]
+  }
+
+  func createTopic(agentSlug: String, title: String) async throws -> AgentThreadRow {
+    creates += 1
+    throw APIError.transport("timed out")
+  }
+
+  func threads(agentSlug: String, pageSize: Int, maxPages: Int) async throws -> [AgentThreadRow] {
+    if lookupFails { throw APIError.transport("offline") }
+    return [
+      AgentThreadRow.decode(.object(["session_id": .string("s-main"), "kind": .string("main")])),
+      AgentThreadRow.decode(
+        .object([
+          "session_id": .string("s-old"), "title": .string("How did sales do?"), "message_count": .number(4),
+          "last_message_at": .string("2026-12-03T08:00:00Z"),
+        ])),
+      AgentThreadRow.decode(
+        .object([
+          "session_id": .string("s-landed"), "title": .string("How did sales do?"), "message_count": .number(0),
+        ])),
+    ].compactMap { $0 }
   }
 }

@@ -51,7 +51,6 @@ struct WatchedNumbers: Codable, Equatable, Sendable {
       let result = evaluation?["result"].flatMap { $0.isNull ? nil : $0 } ?? evaluation?["last_known"]
       let observations = result?["observations"]?.arrayValue ?? []
       let outdated = evaluation?["outdated"]?.boolValue == true || evaluation?["data_stale"]?.boolValue == true
-      let source = nonEmptyText(set["name"])
       for indicator in set["indicators"]?.arrayValue ?? [] {
         guard numbers.count < maxNumbers, let indicatorID = nonEmptyText(indicator["id"]),
           let observation = observations.first(where: { $0["indicator_id"]?.stringValue == indicatorID })
@@ -67,7 +66,7 @@ struct WatchedNumbers: Codable, Equatable, Sendable {
             previous: finite(observation["previous"]),
             unit: nonEmptyText(observation["unit"]),
             period: nonEmptyText(observation["period"]),
-            source: source,
+            source: sourceLabel(observation["source"] ?? indicator["source"]),
             refreshedAt: nonEmptyText(observation["refreshed_at"])))
       }
     }
@@ -79,6 +78,23 @@ struct WatchedNumbers: Codable, Equatable, Sendable {
       return FindingLine(id: id, attentionRevision: revision, headline: headline, severity: nonEmptyText(raw["severity"]))
     }
     return WatchedNumbers(numbers: numbers, findings: Array(findings.prefix(maxFindings)), origin: .monitoring)
+  }
+
+  static func sourceLabel(_ source: JSONValue?) -> String? {
+    guard let source else { return nil }
+    switch source["kind"]?.stringValue {
+    case "metric":
+      return nonEmptyText(source["metric"]) ?? nonEmptyText(source["metric_id"])
+    case "app":
+      let parts = [nonEmptyText(source["app"]), nonEmptyText(source["metric"])].compactMap { $0 }
+      return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    case "artifact":
+      return nonEmptyText(source["query_name"]) ?? nonEmptyText(source["artifact_id"])
+    case "usage":
+      return nonEmptyText(source["key"])
+    default:
+      return nil
+    }
   }
 
   static func fromPins(_ value: JSONValue) -> [WatchedNumber] {
