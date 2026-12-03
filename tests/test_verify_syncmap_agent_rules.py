@@ -584,7 +584,7 @@ def test_added_assertion_on_prose_warns_once_per_assertion():
         """,
     )
     findings = check_pinned_copy(added, sources)
-    assert [(f.file, f.line, f.severity) for f in findings] == [("tests/test_foo.py", 2, WARN)]
+    assert [(f.file, f.line, f.severity) for f in findings] == [("tests/test_foo.py", 3, WARN)]
 
 
 @pytest.mark.parametrize(

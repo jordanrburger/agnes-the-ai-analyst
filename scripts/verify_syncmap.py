@@ -1155,8 +1155,11 @@ def _pinned_copy_assertions(path: str, lines: list[tuple[int, str]], source: str
         starts = {n: n for n, line in lines if _SWIFT_ASSERT_MARKER in line}
     else:
         starts = {n: n for n, line in lines if _TS_ASSERT_RE.search(line) or _TS_ROLE_NAME_RE.search(line)}
-    hits = {starts[n] for n in added if n in starts and _has_prose_literal(text.get(n, ""))}
-    return sorted(hits)
+    hits: dict[int, int] = {}
+    for n in sorted(added):
+        if n in starts and _has_prose_literal(text.get(n, "")):
+            hits.setdefault(starts[n], n)
+    return sorted(hits.values())
 
 
 def check_pinned_copy(added: dict[str, list[tuple[int, str]]], sources: dict[str, str]) -> list[Finding]:
@@ -2048,7 +2051,8 @@ def _added_from_untracked(paths: list[str]) -> dict[str, list[tuple[int, str]]]:
     added: dict[str, list[tuple[int, str]]] = {}
     for path in paths:
         candidate = REPO_ROOT / path
-        if not candidate.is_file() or candidate.suffix not in {".py", ".md", *_WHOLE_LINE_COMMENT_BY_SUFFIX}:
+        scanned = candidate.suffix in {".py", ".md", *_WHOLE_LINE_COMMENT_BY_SUFFIX}
+        if not candidate.is_file() or not (scanned or _PINNED_COPY_TEST_PATH_RE.match(path)):
             continue
         try:
             text = candidate.read_text(encoding="utf-8", errors="ignore")
