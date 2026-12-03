@@ -53,6 +53,13 @@ function client(pins: object[] = []): Client {
         refreshed_at: new Date().toISOString(),
       }),
     ),
+    candidateValue: vi.fn().mockImplementation((_id: string, name: string) =>
+      Promise.resolve({
+        columns: ['value', 'unit'],
+        rows: [[name === 'revenue_mtd' ? 1200 : 87, name === 'revenue_mtd' ? 'EUR' : null]],
+        refreshed_at: new Date().toISOString(),
+      }),
+    ),
     pinValue: vi.fn().mockResolvedValue({
       columns: ['value'],
       rows: [[5]],
@@ -70,6 +77,21 @@ function renderTiles(onTrack = vi.fn(), api: Client = client()) {
   )
   return onTrack
 }
+
+describe('Add a number previews', () => {
+  it('reads each preview through Home, not the artifact data route', async () => {
+    const api = client()
+    renderTiles(vi.fn(), api)
+    await userEvent.click(await screen.findByRole('button', { name: 'Add a number' }))
+    expect(await screen.findByText('€1,200')).toBeInTheDocument()
+    const asked = (api.candidateValue as ReturnType<typeof vi.fn>).mock.calls.map((call) => call[1])
+    expect(asked.sort()).toEqual(['open_receivables', 'revenue_mtd'])
+    const computed = (api.tileData as ReturnType<typeof vi.fn>).mock.calls.filter(
+      (call) => call[2] !== false,
+    )
+    expect(computed).toEqual([])
+  })
+})
 
 describe('Add a number', () => {
   it('shows each number’s current value and which ones are already on Home', async () => {
@@ -171,6 +193,7 @@ describe('a number that fails in Add a number', () => {
         usage: [],
       }),
       tileData,
+      candidateValue: tileData,
       artifactAccess: vi.fn().mockResolvedValue({ canEdit, ownerName: 'Dana Novak' }),
     }) as unknown as Client
 

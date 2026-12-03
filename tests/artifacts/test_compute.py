@@ -1115,3 +1115,32 @@ def test_a_stored_only_agent_read_never_computes_on_read(svc, repos, live, runne
     live.refresh_viewer(pub, viewer=VIEWER)
     kept = artifacts._data_query_answer("revenue", _request(), ctx, threading.Event(), False)
     assert kept["rows"] == [[1]] and _charges(repos, pub) == (0, 0)
+
+
+def test_gallery_previews_of_one_report_read_their_values_without_computing_on_read(
+    svc, repos, live, runner, review, direct_switch, monkeypatch
+):
+    from app.api import home_pins
+    from src.artifacts import compute
+    from tests.artifacts.test_live_data import FakeResult
+
+    runner.results["SELECT 2 AS n FROM orders"] = FakeResult(rows=[[2]])
+    pub = _artifact(svc, repos, mode="viewer")
+
+    def no_core(*args, **kwargs):
+        raise AssertionError("a gallery preview must not compute on read")
+
+    monkeypatch.setattr(compute.ArtifactCompute, "compute_one", no_core)
+    monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: live)
+    monkeypatch.setattr(home_pins, "artifacts_repo", lambda: repos["pub"])
+    monkeypatch.setattr("app.artifacts.access.agent_read_level", lambda user, artifact, ref: "read")
+    monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, artifact: "read")
+    shown = [
+        home_pins.candidate_value(pub["id"], name, _request(), dict(VIEWER))["rows"]
+        for name in ("revenue", "regions", "revenue")
+    ]
+    assert shown == [[[1]], [[2]], [[1]]]
+    assert _charges(repos, pub) == (0, 0) and compute.admitted() == 0
+    with pytest.raises(Exception) as missing:
+        home_pins.candidate_value("no-such-artifact", "revenue", _request(), dict(VIEWER))
+    assert getattr(missing.value, "status_code", None) == 404
