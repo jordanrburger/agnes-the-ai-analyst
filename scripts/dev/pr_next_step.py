@@ -27,7 +27,6 @@ DEVIN_TOO_LARGE_RE = re.compile(r"diff exceeds the size limit")
 BRIDGE_WORKFLOW = "devin-clean-approves.yml"
 BRIDGE_APPROVES = frozenset({"MEMBER", "OWNER"})
 RELEASE_CUT_LABEL = "release-cut"
-MIGRATION_HEAD_FILE = "migrations/HEAD"
 REQUIRED_CHECKS = ("test", "docker-build")
 FAILED_OUTCOMES = frozenset({"FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE"})
 DONE_OUTCOMES = frozenset({"SUCCESS", "SKIPPED", "NEUTRAL"})
@@ -91,7 +90,6 @@ class State(StrEnum):
     CLOSED = "closed"
     DRAFT_TO_SHIP = "draft-to-ship"
     DRAFT = "draft"
-    MIGRATION_PARENT_TAKEN = "migration-parent-taken"
     CONFLICTS = "conflicts"
     CI_FAILED = "ci-failed"
     QUEUE_EJECTED_CHECKS = "queue-ejected-checks"
@@ -198,7 +196,6 @@ class Signals:
     queue_position: int | None = None
     queue_length: int | None = None
     queue_entry_state: str | None = None
-    adds_migration: bool = False
 
     @property
     def bridge_skips_author(self) -> bool:
@@ -362,28 +359,6 @@ RULES: tuple[Rule, ...] = (
         + TELL
         + "'Release cut PR #{n} conflicts with main; close it and re-run daily-cut.yml.'",
         author_can_clear=False,
-    ),
-    Rule(
-        State.MIGRATION_PARENT_TAKEN,
-        Verdict.ACT,
-        lambda s, now: (
-            s.adds_migration
-            and not s.is_draft
-            and s.parent_pr is None
-            and s.base_ref == s.default_branch
-            and (s.mergeable == "CONFLICTING" or s.ejection == "merge_conflict")
-        ),
-        "This PR adds an Alembic revision and conflicts with main: another PR's migration landed on the same "
-        "parent. When migrations/HEAD is the only conflict, the migration-renumber workflow renumbers and "
-        "pushes it within minutes of the landing and comments the result; wait for that comment and pull. "
-        "Otherwise: git fetch origin && git merge origin/main, then before resolving anything list the conflicts: "
-        "git diff --name-only --diff-filter=U. If one is under migrations/versions/, both PRs added a revision "
-        "with the same id: stop, git merge --abort, and tell the human you work for, since a database this "
-        "branch's image migrated may already carry that id and needs the manual repair in docs/migrations.md. "
-        "Otherwise resolve any conflict outside migrations/ by hand and run "
-        "python3 scripts/dev/renumber_migration.py, which re-parents and renumbers this branch's own "
-        "revisions, rewrites migrations/HEAD and stages the result. Review the staged diff, commit (including any "
-        "migrations/renumbered/*.json it wrote), push, and arm it again: gh pr merge {n} --merge --auto",
     ),
     Rule(
         State.CONFLICTS,
@@ -733,7 +708,6 @@ def _context(s: Signals, now: datetime) -> dict[str, object]:
 
 REPAIR_STATES = frozenset(
     {
-        State.MIGRATION_PARENT_TAKEN,
         State.CONFLICTS,
         State.CI_FAILED,
         State.CHANGES_REQUESTED,
@@ -1043,14 +1017,7 @@ def collect(repo: str, number: int) -> Signals:
         default_branch=default_branch,
         parent_pr=parent_pr,
     )
-    if signals.mergeable == "CONFLICTING" or signals.ejection == "merge_conflict":
-        signals = dataclasses.replace(signals, adds_migration=changes_file(repo, number, MIGRATION_HEAD_FILE))
     return signals
-
-
-def changes_file(repo: str, number: int, path: str) -> bool:
-    names = _gh("api", "--paginate", f"repos/{repo}/pulls/{number}/files?per_page=100", "--jq", ".[].filename")
-    return path in names.splitlines()
 
 
 def unpushed_commits(head_ref: str, head_sha: str) -> int:

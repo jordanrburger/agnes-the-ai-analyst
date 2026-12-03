@@ -160,7 +160,7 @@ def _run(size: str, baseline_ref: str) -> bool:
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = engine.url.render_as_string(hide_password=False)
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "heads")
 
     os.environ["DATA_DIR"] = str(scratch / "data")
     os.environ["DATABASE_URL"] = engine.url.render_as_string(hide_password=False)

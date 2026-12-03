@@ -23,12 +23,10 @@ def _cfg(url: str):
     return cfg
 
 
-def _head() -> str:
+def _heads() -> set[str]:
     from alembic.script import ScriptDirectory
 
-    heads = ScriptDirectory.from_config(_cfg("postgresql://unused")).get_heads()
-    assert len(heads) == 1
-    return heads[0]
+    return set(ScriptDirectory.from_config(_cfg("postgresql://unused")).revision_map._real_heads)
 
 
 @pytest.fixture
@@ -54,7 +52,7 @@ def _assert_at_head_with_menu_table(engine) -> None:
 
     assert sa.inspect(engine).has_table("app_menu_sections")
     assert sa.inspect(engine).has_table("agent_flags")
-    assert _versions(engine) == {_head()}
+    assert _versions(engine) == _heads()
 
 
 def test_patch_first_order_reaches_the_same_schema(pg_under_app):
@@ -180,7 +178,9 @@ def test_a_database_stamped_at_an_old_passthrough_id_is_repaired_to_head(
             {"name": "fi_chart_of_accounts.coa_chart"},
         )
         conn.execute(
-            sa.text("INSERT INTO file_corpora (id, slug, name, created_by) VALUES (:id, 'sales', 'Q4 Sales', 'tester')"),
+            sa.text(
+                "INSERT INTO file_corpora (id, slug, name, created_by) VALUES (:id, 'sales', 'Q4 Sales', 'tester')"
+            ),
             {"id": "col_0123456789abcdef"},
         )
         conn.execute(
