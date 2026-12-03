@@ -55,6 +55,8 @@ const QUIESCE_FIRST_DELAY_MS = 2_000
 const QUIESCE_MAX_DELAY_MS = 10_000
 export const IDLE_RETRY_FIRST_MS = 15_000
 export const IDLE_RETRY_MAX_MS = 300_000
+export const OUTBOX_DEADLINE_MS = 120_000
+const OUTBOX_RETRY_MS = 5_000
 const ABNORMAL_CLOSE = 1006
 
 export const CLOSE = {
@@ -227,6 +229,8 @@ export const createChatStream = (deps: StreamDeps) => {
   let idleTimer: ReturnType<typeof setTimeout> | null = null
   let idleRound = 0
   let dormant = false
+  const waiting = new Set<string>()
+  const nudges = new Set<() => void>()
   let reopening: Promise<boolean> | null = null
   let resolveReopening: ((ok: boolean) => void) | null = null
   let stopTimer: ReturnType<typeof setTimeout> | null = null
@@ -333,7 +337,7 @@ export const createChatStream = (deps: StreamDeps) => {
   const restorePending = (note: boolean) => {
     if (pending.size === 0) return
     const submits = [...pending]
-      .filter(([clientMsgId]) => !earlyPending.has(clientMsgId))
+      .filter(([clientMsgId]) => !earlyPending.has(clientMsgId) && !waiting.has(clientMsgId))
       .map(([clientMsgId, text]) => ({ clientMsgId, text }))
     for (const submit of submits) pending.delete(submit.clientMsgId)
     if (submits.length > 0) deps.onUndelivered(submits, note)
@@ -383,7 +387,23 @@ export const createChatStream = (deps: StreamDeps) => {
     }, delay)
   }
 
+  const nudgeWaiting = () => {
+    for (const nudge of [...nudges]) nudge()
+  }
+
+  const pauseForConnection = (ms: number) =>
+    new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(timer)
+        nudges.delete(done)
+        resolve()
+      }
+      const timer = setTimeout(done, ms)
+      nudges.add(done)
+    })
+
   const wake = () => {
+    nudgeWaiting()
     if (!dormant || !chatId || live || preparation) return
     clearIdle()
     idleRound = 0
@@ -698,6 +718,7 @@ export const createChatStream = (deps: StreamDeps) => {
             current.resolveReady(true)
           }
           status('open')
+          nudgeWaiting()
           if (earlyPending.size > 0) deps.onFullRefresh()
         }
         break
@@ -1086,7 +1107,23 @@ export const createChatStream = (deps: StreamDeps) => {
   ): Promise<boolean> => {
     stopPendingSubmits.delete(clientMsgId)
     pending.set(clientMsgId, text)
-    const current = await ensureReady()
+    waiting.add(clientMsgId)
+    let expired: ReturnType<typeof setTimeout> | null = null
+    const deadline = new Promise<string>((resolve) => {
+      expired = setTimeout(() => resolve(SEND_FAILURE_COPY.notReady), OUTBOX_DEADLINE_MS)
+    })
+    let timedOut = false
+    void deadline.then(() => {
+      timedOut = true
+      nudgeWaiting()
+    })
+    let current = await Promise.race([ensureReady(), deadline])
+    while (typeof current === 'string' && pending.has(clientMsgId) && !timedOut) {
+      await pauseForConnection(OUTBOX_RETRY_MS)
+      current = timedOut ? current : await Promise.race([ensureReady(), deadline])
+    }
+    if (expired !== null) clearTimeout(expired)
+    waiting.delete(clientMsgId)
     if (current === null || typeof current === 'string' || !pending.has(clientMsgId)) {
       return failSend(clientMsgId, text, typeof current === 'string' ? current : null)
     }
@@ -1265,6 +1302,7 @@ export const createChatStream = (deps: StreamDeps) => {
     clearStopPoll()
     chatId = null
     teardown()
+    nudgeWaiting()
   }
 
   return {
@@ -1281,6 +1319,7 @@ export const createChatStream = (deps: StreamDeps) => {
     isLive: () => live !== null && live.socket.isOpen(),
     isRuntimeReady: (id: string) => chatId === id && live?.runnerReady === true,
     pendingCount: () => pending.size,
+    isQueued: (clientMsgId: string) => waiting.has(clientMsgId),
     lastSeq: () => lastSeq,
   }
 }

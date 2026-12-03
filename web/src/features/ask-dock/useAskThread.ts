@@ -166,7 +166,7 @@ export function useAskThread(
     patch: (next: Partial<AskAnswer>) => void
     text: () => string
     decide: (choice: ApprovalChoice) => void
-    acked: () => boolean
+    lost: () => boolean
   } | null>(null)
   const round = useRef(0)
   const last = useRef<{
@@ -438,7 +438,7 @@ export function useAskThread(
       patch,
       text: () => text,
       decide,
-      acked: () => acked,
+      lost: () => !acked && stream.current?.isQueued(msgId) !== true,
     }
     let live = stream.current
     if (!live) {
@@ -459,7 +459,7 @@ export function useAskThread(
         onStatus: (status) => {
           if (status.phase === 'failed')
             now()?.fail(status.message ?? 'The connection to Agnes dropped.')
-          else if (status.phase === 'idle' && isBusy(latest.current) && now()?.acked() === false)
+          else if (status.phase === 'idle' && isBusy(latest.current) && now()?.lost() === true)
             now()?.fail(NOT_RECEIVED)
         },
         onUndelivered: () => now()?.fail(NOT_RECEIVED),

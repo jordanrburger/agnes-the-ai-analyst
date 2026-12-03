@@ -8,6 +8,7 @@ import {
   CLOSE,
   createChatStream,
   IDLE_RETRY_FIRST_MS,
+  OUTBOX_DEADLINE_MS,
   QUIESCE_DEADLINE_MS,
   READY_TIMEOUT_MS,
   RESTART_RECONNECT_DEADLINE_MS,
@@ -644,13 +645,37 @@ describe('chat stream: connect and send', () => {
     expect(t.last().url).toBe('/api/chat/sessions/c1/stream?ticket=fresh')
   })
 
-  it('gives a submit back when the server never says ready', async () => {
+  it('gives a submit back when the server never says ready within the outbox deadline', async () => {
     const t = setup()
     await t.stream.open('c1')
     const sent = t.stream.send('m1', 'hello')
     await vi.advanceTimersByTimeAsync(30_000)
+    expect(t.deps.onUndelivered).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(OUTBOX_DEADLINE_MS + READY_TIMEOUT_MS)
     expect(await sent).toBe(false)
     expect(t.deps.onUndelivered).toHaveBeenCalledWith([{ clientMsgId: 'm1', text: 'hello' }], false)
+  })
+
+  it('holds a message while the connection is down and sends it once it is back', async () => {
+    const t = await connected()
+    const mint = vi.mocked(t.deps.mintTicket)
+    const ticket = mint.getMockImplementation()
+    mint.mockRejectedValue(new ApiError('Internal Server Error', 500))
+    t.drop(CLOSE.normal)
+    const sent = t.stream.send('m1', 'queued')
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(t.stream.isQueued('m1')).toBe(true)
+    expect(t.deps.onUndelivered).not.toHaveBeenCalled()
+    expect(t.statuses.some((status) => status.phase === 'failed')).toBe(false)
+    if (ticket) mint.mockImplementation(ticket)
+    t.stream.wake()
+    await flush()
+    t.accept()
+    expect(await sent).toBe(true)
+    expect(t.last().sent).toContainEqual(
+      expect.objectContaining({ type: 'user_msg', client_msg_id: 'm1', text: 'queued' }),
+    )
+    expect(t.deps.onUndelivered).not.toHaveBeenCalled()
   })
 
   it('reconnects before sending when the socket is gone', async () => {

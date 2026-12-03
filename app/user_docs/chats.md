@@ -371,15 +371,16 @@ reload. A long step that is still running is left alone.
 Network outages, server restarts and an agent that is slow to come back are
 retried automatically. After a few quick tries the page keeps trying quietly in
 the background, and right away when you come back to the tab or your network
-returns, so you never need to reload. A message you were sending when the
-connection dropped comes back to the message box. A question the server has
+returns, so you never need to reload. A message you send while the connection
+is down shows as Sending and goes out by itself once the connection is back; if
+it cannot be sent within two minutes, it is marked as not sent with Retry. A question the server has
 already accepted is not sent again during reconnect. A connection problem after
 an answer finishes does not mark that completed answer as failed; its saved
 content and answer actions remain available. Only a conversation that was
 removed or is no longer shared with you says so.
 
-If the chat engine recovers automatically between answers, the page shows a
-temporary reconnecting status until the engine is ready. Your completed answer
+If the chat engine recovers automatically between answers, the page waits
+quietly until the engine is ready, and starts it again if it does not come back. Your completed answer
 and its actions stay available.
 
 ### If a conversation's earlier messages don't load
