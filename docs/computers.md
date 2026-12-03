@@ -95,7 +95,7 @@ Cases that need an operator; the log names each:
 
 One damaged machine does not stop the others. Before the import, a machine whose `backup.yaml` is missing, empty, cut off or does not match its snapshots is moved to the folder `agnes-set-aside` on the same disk, together with its snapshots, and the log names it. Nothing is deleted. Its home is kept, and the owner's next Start builds a new machine on that home. Its restore points are no longer offered. On a replaced VM that Start answers 502 until the computer image is built, about 10 minutes when the build succeeds (its log: `/var/log/agnes-computer-image.log`). A pinned image must be put back by hand.
 
-Nothing deletes what was moved aside, and it keeps its space. List it with `ls -d /var/lib/incus.interrupted-*` and `ls /var/lib/incus/storage-pools/agnes/agnes-set-aside`. Delete it only when every computer starts, its owner misses nothing, and `/var/lib/agnes-computers/recovery` is gone: `rm -r` for the Incus folders, `btrfs subvolume delete` for each machine, and for each snapshot inside a snapshot folder before `rmdir` of the folder. A machine can hold subvolumes of its own (`btrfs subvolume list -o <folder>`), and those can hold more. Repeat the list inside each one until it is empty, then delete from the innermost outwards.
+Nothing deletes what was moved aside, and it keeps its space. List it with `ls -d /var/lib/incus.interrupted-*` and `ls /var/lib/incus/storage-pools/agnes/agnes-set-aside`. Delete it only when every computer starts, its owner misses nothing, and `/var/lib/agnes-computers/recovery` is gone: `rm -r` for the Incus folders, `btrfs subvolume delete` for each machine, and for each snapshot inside a snapshot folder before `rmdir` of the folder. A machine can hold subvolumes of its own (`btrfs subvolume list -o <folder>`), and those can hold more. Repeat the list inside each one until it is empty, then delete from the innermost outwards. If a delete says the file system is read-only, make the subvolume around it writable first (`btrfs property set -ts <folder> ro false`), only inside `agnes-set-aside`.
 
 When the disk is made larger, the next tick grows the pool. A host that already has its pool on the boot disk keeps it; move it by hand (Move the pool to a dedicated disk).
 
@@ -218,7 +218,7 @@ Restore points are lost here too.
 
 1. Follow steps 2 to 9 above, waits and checks included, with one change: in step 6 create the pool on the boot disk, `incus storage create agnes btrfs size=24GiB`. It must have room for all the homes.
 2. Check that `incus storage show agnes` shows a source under `/var/lib/incus/disks`. Do not go on if it shows anything else: a bare id can still be the dedicated disk.
-3. Set `computers_disk_gb` to 0 and apply. Terraform detaches and deletes the disk.
+3. Set `computers_disk_gb` to 0, save the plan (`terraform plan -out=<file>`) and read it. **Stop if it replaces the VM or its boot disk:** that would delete both copies of the homes. Otherwise apply exactly that file. Terraform detaches and deletes the disk. Keep the exports away from both disks until you have checked the computers afterwards.
 4. Remove `/etc/agnes-computers-disk` on the host. It has no effect while the pool exists, but it would block a new boot-disk pool later. A VM created with the disk writes the file again at each boot until it is replaced.
 
 ## Backups
