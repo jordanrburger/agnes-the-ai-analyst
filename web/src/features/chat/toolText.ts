@@ -267,10 +267,18 @@ export const errorLine = (result: JsonValue | undefined, friendly = true): strin
   return (friendly ? friendlyStepError(plain) : plain).slice(0, ERROR_LINE_CHARS)
 }
 
+const WAITING_ON_CARD = /\(admin_change_waiting_on_card\)|"code":\s*"admin_change_waiting_on_card"/
+
+export const sentToCard = (result: JsonValue | undefined): boolean =>
+  result !== undefined &&
+  result !== null &&
+  WAITING_ON_CARD.test(typeof result === 'string' ? result : JSON.stringify(result))
+
 export const isFailedResult = (
   isError: boolean | null | undefined,
   result: JsonValue | undefined,
 ): boolean =>
-  isError === true ||
-  (isError !== false && looksLikeToolError(result)) ||
-  notConnectedTarget(result) !== null
+  !sentToCard(result) &&
+  (isError === true ||
+    (isError !== false && looksLikeToolError(result)) ||
+    notConnectedTarget(result) !== null)

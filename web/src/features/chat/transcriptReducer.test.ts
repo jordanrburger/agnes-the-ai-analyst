@@ -449,6 +449,48 @@ describe('transcript reducer', () => {
     ])
   })
 
+  it('settles a step the admin change card took over as done, stored or live', () => {
+    const waiting =
+      'Error executing tool admin_knowledge_digest_delete: 409 Conflict — waits on a card. (admin_change_waiting_on_card) Details: {"request_id": "c1"}'
+    const stored = run([
+      {
+        type: 'history',
+        brand: 'Agnes',
+        messages: [
+          {
+            id: 'a1',
+            role: 'assistant',
+            content: '',
+            parts: [
+              {
+                type: 'tool',
+                tool: 'admin_knowledge_digest_delete',
+                tool_use_id: 't1',
+                state: 'output-error',
+                args: {},
+                result: waiting,
+                is_error: true,
+              },
+            ],
+          },
+        ],
+      },
+    ])
+    const live = run([
+      frame({
+        type: 'tool_call',
+        tool: 'admin_knowledge_digest_delete',
+        tool_use_id: 't2',
+        args: {},
+      }),
+      frame({ type: 'tool_result', tool_use_id: 't2', result: waiting, is_error: true }),
+    ])
+    const states = [stored, live].flatMap((state) =>
+      messages(state).flatMap((m) => m.parts.flatMap((p) => (p.type === 'tool' ? [p.state] : []))),
+    )
+    expect(states).toEqual(['output-available', 'output-available'])
+  })
+
   it('streams tokens, tool calls and results into one assistant message', () => {
     const state = run([
       { type: 'send', clientMsgId: 'm1', text: 'hi', at: 'now' },
