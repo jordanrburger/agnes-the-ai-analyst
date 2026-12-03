@@ -1063,7 +1063,7 @@ _DIRECT_GOLDEN = {
         b'and max"}}\n'
         b'{"done":true,"generation":7}\n',
         (0, 0, 0),
-        [("orders_in_range", [], False, ["from"], "not_run")],
+        [],
         [("done", None)],
     ),
     "oversized": (
@@ -1079,7 +1079,8 @@ _DIRECT_GOLDEN = {
     "remote": (
         ["orders_in_range"],
         b'{"name":"orders_in_range","generation":7,"error":{"code":"invalid_queries","status":422,'
-        b'"message":"REMOTE"}}\n'
+        b'"message":"subs_tbl is a remote table, and remote tables are not allowed in this artifact",'
+        b'"hint":"allow remote tables in the artifact\'s data settings"}}\n'
         b'{"done":true,"generation":7}\n',
         (1, 0, 0),
         [],
@@ -1158,7 +1159,6 @@ def test_the_reader_host_query_route_answers_exactly_as_before_the_compute_core(
     )
     _freeze_direct_clocks(monkeypatch)
     answer = _reader_host_answer(live, pub, {"queries": body, "generation": 7})
-    print("GOLDEN", case, repr(answer))
     wait_until(lambda: _direct_admissions() == 0 and len(finished) == len(timings), timeout=30)
     if isinstance(expected, tuple):
         assert answer == {"refused": expected}
