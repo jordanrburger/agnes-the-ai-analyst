@@ -1604,6 +1604,7 @@ def _ask_in_chat(live, head, served_version, monkeypatch) -> dict:
         "src.source_access.session_origin._get_session",
         lambda session_id: SimpleNamespace(origin="session", surface=SimpleNamespace(value="web"), agent_id=None),
     )
+    monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, artifact: "read")
     computed = agent_access.chat_query(
         head,
         "big",
