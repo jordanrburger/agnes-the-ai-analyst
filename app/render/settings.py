@@ -24,6 +24,8 @@ class RenderSettings:
     browser_pids: int
     browser_tmp_mb: int
     capture_reserve_seconds: int = 10
+    trace_max_elements: int = 500
+    trace_max_bytes: int = 262144
 
     @property
     def queue_limit_seconds(self) -> int:
@@ -66,6 +68,8 @@ def settings() -> RenderSettings:
         browser_pids=_int(section.get("browser_pids"), 512, 64, 4096),
         browser_tmp_mb=_int(section.get("browser_tmp_mb"), 256, 64, 4096),
         capture_reserve_seconds=_int(section.get("capture_reserve_seconds"), 10, 3, 30),
+        trace_max_elements=_int(section.get("trace_max_elements"), 500, 1, 2000),
+        trace_max_bytes=_int(section.get("trace_max_bytes"), 262144, 16384, 1048576),
     )
 
 

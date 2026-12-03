@@ -1,10 +1,16 @@
 from __future__ import annotations
 
 
-def facts_waiting_for_ontology() -> bool:
-    from connectors.sharepoint.facts_extraction import _ontology_models, facts_extraction_enabled
+def ontology_saved() -> bool:
+    from connectors.sharepoint.facts_extraction import _ontology_models
 
-    return facts_extraction_enabled() and not _ontology_models()
+    return bool(_ontology_models())
+
+
+def facts_waiting_for_ontology() -> bool:
+    from connectors.sharepoint.facts_extraction import facts_extraction_enabled
+
+    return facts_extraction_enabled() and not ontology_saved()
 
 
 def chained_pass_skip() -> str | None:

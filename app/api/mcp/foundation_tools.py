@@ -21088,6 +21088,8 @@ def register_foundation_tools(
         wait_ms: int | None = None,
         color_scheme: Literal["light", "dark"] | None = None,
         full_page: bool = False,
+        trace: bool = False,
+        selector: str | None = None,
     ) -> list[Any]:
         """Open an artifact version or a URL in a headless browser and return screenshots plus what went wrong while it loaded.
 
@@ -21118,6 +21120,23 @@ def register_foundation_tools(
         queue full); it says nothing about the page. Look at the screenshots
         before you say the page is done and quote the findings; a screenshot
         helps find defects, it does not prove the page looks right.
+        trace (artifact only) also lists, per viewport, each visible number
+        bound to live data as the page showed it just before the screenshot:
+        selector, query, result id, key column, key, field, format, the text
+        on screen (read by the render browser itself, outside the page's own
+        scripts, only for elements visible in the screenshot) and source
+        (component, author or static); selector limits it to one CSS
+        selector, and trace_summary counts the verdicts. verified means only
+        that the element's rendered text matches the source value at that
+        address; an element decorated with CSS content or hidden or distorted
+        by styles is unverified with reason styled_content or obscured, and
+        cells inside a shadow root are not traced. The server then reads each number's raw value
+        for you, now, under your current access: state resolved, ambiguous,
+        incomplete, expired, refused or not_found, value, and verdict
+        verified (the screen text matches that value), mismatch or
+        unverified. Only verified is evidence that a number is right; quote
+        mismatches as findings. trace state unstable means the data changed
+        between the trace and the screenshot even after one retry.
         Mirrors POST /api/render-jobs and GET /api/render-jobs/{id}.
         """
         import mcp.types as mcp_types
@@ -21135,6 +21154,10 @@ def register_foundation_tools(
             body["wait_ms"] = wait_ms
         if color_scheme:
             body["color_scheme"] = color_scheme
+        if trace:
+            body["trace"] = True
+        if selector:
+            body["selector"] = selector
         job = await _artifact_call("post", "/api/render-jobs", json=body)
         job_path = f"/api/render-jobs/{_path_segment(str(job['id']))}"
         loop = asyncio.get_running_loop()
@@ -21142,6 +21165,18 @@ def register_foundation_tools(
         while job.get("status") in ("queued", "running") and loop.time() < give_up:
             await asyncio.sleep(1.5)
             job = await _artifact_call("get", job_path)
+        from src.artifacts.agent_access import UNTRUSTED_CONTENT_NOTICE, fence_untrusted
+
+        traced = False
+        for item in job.get("viewports") or []:
+            trace = item.get("trace") if isinstance(item, dict) else None
+            for cell in (trace or {}).get("elements") or [] if isinstance(trace, dict) else []:
+                for key in ("text", "selector"):
+                    if isinstance(cell.get(key), str) and cell[key]:
+                        cell[key] = fence_untrusted(cell[key])
+                        traced = True
+        if traced:
+            job["untrusted_content"] = UNTRUSTED_CONTENT_NOTICE
         content: list[Any] = [mcp_types.TextContent(type="text", text=json.dumps({**job, "source": "server"}))]
         async with _self_call_client() as c:
             for item in job.get("viewports") or []:

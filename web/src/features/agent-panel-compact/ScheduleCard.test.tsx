@@ -51,7 +51,6 @@ describe('ScheduleCard', () => {
           onChanged={vi.fn()}
           manage
           runsAvailable
-          editHref="/agents/settings?open=a1&section=schedules"
           editor={{ api, agentId: 'a1' }}
         />
       </QueryClientProvider>,

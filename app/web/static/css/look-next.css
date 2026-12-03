@@ -278,7 +278,7 @@
     letter-spacing: -0.012em;
 }
 
-:root[data-look="next"][data-palette="next"] :is(.agents-welcome__title, .actor-header__name, .agents-template__name, .apg-sechead__title, .prose-view__toc-title, .start-here__title, .rail-chatsec-title, .library-home__title) {
+:root[data-look="next"][data-palette="next"] :is(.agents-welcome__title, .actor-header__name, .apg-sechead__title, .prose-view__toc-title, .start-here__title, .rail-chatsec-title, .library-home__title) {
     font-family: var(--ln-display);
     font-weight: var(--fw-600, 600);
     letter-spacing: -0.025em;

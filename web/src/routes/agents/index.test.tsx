@@ -821,20 +821,21 @@ describe('AgentsPage', () => {
     expect(document.querySelector('a[href^="/agents/build"]')).toBeNull()
   })
 
-  it.each(['/agents?from_template=1', '/agents?view=templates&tpl=t1'])(
-    'offers no templates: %s',
-    async (entry) => {
-      mount(
-        { 'GET /api/v1/agent-templates': () => json({ sections: TEMPLATE_SECTIONS }) },
-        entry,
-        false,
-        { plugins_destination: false, agent_chat_setup: true },
-      )
-      await screen.findAllByText('Close checker')
-      expect(screen.queryByRole('dialog', { name: 'New agent' })).toBeNull()
-      expect(screen.queryByText('Revenue digest')).toBeNull()
-    },
-  )
+  it.each([
+    '/agents?from_template=1',
+    '/agents?view=templates&tpl=t1',
+    '/agents?view=templates&q=quarterly',
+  ])('offers no templates: %s', async (entry) => {
+    mount(
+      { 'GET /api/v1/agent-templates': () => json({ sections: TEMPLATE_SECTIONS }) },
+      entry,
+      false,
+      { plugins_destination: false, agent_chat_setup: true },
+    )
+    await screen.findAllByText('Close checker')
+    expect(screen.queryByRole('dialog', { name: 'New agent' })).toBeNull()
+    expect(screen.queryByText('Revenue digest')).toBeNull()
+  })
 
   it('opens Share on a draft without publishing it, and marks it ready only on save', async () => {
     const calls: string[] = []

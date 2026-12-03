@@ -927,7 +927,77 @@ is refused unless the artifact's `remote_allowed` is set (a remote query
 costs money on somebody else's warehouse and a document can re-run it on
 every reader's visit). Re-validated at every run, never trusted from
 publish time — a table can turn remote, or `remote_allowed` can be switched
-off, while the (immutable) bundle keeps saying what it said.
+off, while the (immutable) bundle keeps saying what it said. With the
+rollout switch `artifact_live_direct` on, each process keeps the validated
+query set of a version in memory (`src/artifacts/manifest_cache.py`, at most
+256 versions) instead of downloading and validating it on every request. The
+key is the backing repository, object store and catalog, the artifact id, its
+head version, `remote_allowed`, a fingerprint of the catalog's complete remote
+rows (read at most every 30 s, and the same rows the validation runs against),
+the SQL size limits, the parameter cap and the UTC date; a validation error is
+never kept, concurrent first opens validate once (a caller waits at most two
+minutes in total and joins another caller's validation at most three times,
+then validates on its own without keeping the result; a stalled validation,
+when it finishes, answers only its own caller), and each caller gets its own
+copy; a manifest that cannot be copied is served but not kept. To close the 30-second window, every query kind is then
+also refused at run time when it reads a table that is remote in the catalog
+and the artifact does not allow remote tables. Certified entries keep their
+own catalog read per query, as with the switch off. The other kinds are
+checked against a catalog read taken during this refresh: a refresh reads the
+catalog's remote rows once, at its first such check, and a filtered run and
+the publish row check read them per query. With the switch off only certified
+entries get that run-time check, as before. Any server configuration save in any process,
+turning the switch off and on included, empties the kept query sets.
+
+**Direct open of a per-reader report.** With `artifact_live_direct` on, the
+manifest of a `viewer` report whose queries read no MCP fetches and no
+certified inputs carries `direct: true`, and the helper opens it with one
+request, `POST /p/{share}/data/query` with `{queries: [names], generation}`,
+instead of a snapshot read per query, a progressive refresh and its polling.
+The route takes the data token (`_DATA`, never the anonymous public-snapshot
+read, and never a render job's token, whose traces need stored result ids),
+refuses a body over 64 KiB with `413 body_too_large` before reading further,
+checks the rendered version's security review and its author's approval
+(`_viewer_hold` on the token's `ver`) and the view-as and person-session rules
+of a refresh once, refuses an unknown or repeated name with `400` before
+anything runs, admits at most 3 direct opens per reader and 32 per process at a
+time (the progressive refresh's limits; over them `429 direct_open_busy`, and the
+helper then opens through the refresh), and
+charges the reader's own daily count of direct opens (`max_refreshes_per_day`
+per reader and artifact; over it `429 direct_open_quota_exhausted`; the
+report-wide count that refreshes and filtered runs draw is left alone, and a
+refused request charges nothing). It then runs each query with its published
+defaults as the reader through the same steps as a refresh: the query is
+resolved (metric and certified entries included), its tables and policy
+revisions are read, a remote table the artifact does not allow is refused, the
+catalog query path runs it under the reader's identity with the row cap,
+timeout and byte limit, and a certified entry whose certification moved while
+it ran is refused. What a refresh adds for keeping a result (carrying the last
+good rows forward, the per-reader cache, published entries, evidence and result
+records) is skipped: nothing is written to the ledger, the cache or the
+coordination store. Queries take the reader's query slots
+(`viewer_query_concurrency_per_reader`, default 4, shared with every refresh
+of that reader in the process, so two tabs share them; on an mtier deployment
+the route is pinned to the gateway process for that reason), and a reader who
+leaves stops every query that has not started. The open runs in its own thread
+from the moment it is admitted and gives its admission back when that thread
+ends; an answer nobody takes for the query timeout stops it the same way. The answer is
+`application/x-ndjson` and is never compressed or buffered
+(`X-Accel-Buffering: no`): one line per query in the order they finish,
+`{name, generation, columns, rows, row_count, truncated, refreshed_at, ms}` or
+`{name, generation, error: {code, status, message}}`, then
+`{done: true, generation}`. A query over MCP fetches or with certified inputs
+answers `direct_unsupported` and the helper reads it through a refresh. With the
+switch off, or for a report that is not per-reader, the route answers
+`404 direct_unavailable`. The helper keeps the results in page memory for the
+rest of the visit, ignores lines of another generation, falls back to the
+refresh only on `direct_unavailable` or a network failure before any answer,
+marks the queries without a line as failed when the stream ends without its
+`done` line, and drops what it kept when the request is refused; a network
+failure before the first byte of the answer falls back too. Check numbers is
+hidden on a report that opens this way, because it reads the retained results a
+direct open no longer writes; a per-reader report that still opens through the
+refresh keeps it.
 
 **Two modes, two different products:**
 
@@ -1187,10 +1257,12 @@ document's CSP `connect-src` is loosened from `'none'` to the reader host's
 own origin for exactly this one channel. The helper exposes
 `Agnes.data(name)`, `Agnes.refresh()`, `Agnes.freshness()`,
 `Agnes.onData(fn)`, `Agnes.onProgress(fn)` (fetch progress, see *Live data from
-MCP tools*), `Agnes.live(seconds)` and `Agnes.bind(el, name, key?)`
+MCP tools*), `Agnes.live(seconds)`, `Agnes.bind(el, name, key?, opts?)`
 (sets `data-agnes-query` / `data-agnes-key` on an element so the
-companion's Pick and Region modes know which query — and row — fed it; the
-attributes are the whole contract and can be written by hand). It is appended after the
+companion's Pick and Region modes know which query — and row — fed it, and
+with `opts` the cell it shows, see *Number trace*; the
+attributes are the whole contract and can be written by hand) and
+`Agnes.trace()`. It is appended after the
 author's own bytes, so a document must not touch `Agnes` before
 `DOMContentLoaded` — an inline script that calls it at the top level fails
 with `ReferenceError: Agnes is not defined`. In `viewer` mode a reader's
@@ -1330,6 +1402,110 @@ readable to its caller for its retention period, also after the
 `artifact_content_and_design_separation` switch is turned off; new renders are
 then refused, and a render claimed but not yet started is cancelled
 (`cancelled_switch_off`) without opening the page or storing screenshots.
+
+**Number trace.** A number on a page can say which result cell it shows.
+`Agnes.bind(el, name, key, {field, key_field, format, result})` writes
+`data-agnes-column` (the column; forms keep their own `data-agnes-field`),
+`data-agnes-key-field` (the key column the key belongs to),
+`data-agnes-format` (`number`, `percent`, `currency` or `text`),
+`data-agnes-result` (the result id of the rows drawn) and, for a number or
+boolean key, `data-agnes-key-type`; a rebind without them clears them. A key
+is typed and kept as given: `"42"` never matches `42`, and an empty string is
+a key of its own, not a missing one. `<agnes-kpi>` marks its value and
+`<agnes-table>` its table and cells the same way, with
+`data-agnes-source="component"` and the result id of the run they drew, a
+filtered `Agnes.run()` result included. A component over a static
+`Agnes.dataset()` marks `data-agnes-dataset` instead of `data-agnes-query`, so
+Pick never treats a dataset name as a query; it names no result and resolves
+as `not_found` with reason `static_data`. Every snapshot and run answer
+carries its `result_id` (a shared snapshot's too), and `Agnes.data()`,
+`Agnes.run()` and `Agnes.verification()` hand author code a copy, so changing
+what they return never changes what the page keeps. A KPI binds no key: one
+row means "the only row". A table without a key marks each row's position in
+the result it drew (`data-agnes-row`); that position resolves only against the
+same result id, never a newer snapshot, so a keyless multi-row cell without a
+result id stays ambiguous.
+
+`Agnes.trace({selector?, max_elements?, element?})` lists, for each visible
+element with `data-agnes-column` inside a bound element (an ancestor with
+`opacity: 0` hides it too), its selector, query, result id, key column, typed
+key, field, format, the text on screen (at most 200 characters), the page's
+number separators and source (`component`, `author` or `static`), plus the
+data generation, how many bound cells were hidden, how many query-bound
+elements name no column (`untraced`, a chart), the total and whether the list
+was cut; `element` describes that one element. It reports what the page says;
+it never returns a raw value, and author code can change it, so nothing that
+needs evidence reads it.
+
+The server resolves a traced cell, never the browser: from (artifact,
+version, query, result id, key column, key, field), at read time, under the
+caller's current access, with the version's own review hold, the same reads an
+action input takes (the reader's own viewer result or filtered run, or the
+shared snapshot whose `result_id` it is). A key matches only its key column,
+by type. A number bound without a result id that is read against a snapshot
+refreshed after it was seen is `expired`. The answer is `resolved`,
+`ambiguous` (several rows, or no key over several rows), `incomplete` (the
+result was cut before the row), `expired` (the result is no longer kept),
+`refused` (access or the audience no longer allows it) or `not_found`. Only a
+resolved cell carries its raw `value`, and its `verdict` is `verified` when
+the whole on-screen text reads as that value under its format and the page's
+own separators and digits, any locale's (the value rounded half up to the
+decimals shown equals the number shown, with exact decimal arithmetic, percent
+times 100, a leading `.5` read as 0.5, a unit
+or currency sign without digits around it, `(120)` as minus 120, a numeric
+string read as the number it holds, `%` only with the `percent` format;
+`12,500` is never `12.5`,
+`120e9` and `120 or 999` are never `120`; a null cell shows as empty, `—` or
+`(empty)`) and `mismatch` otherwise; anything else is `unverified`.
+
+`artifact_render` (`trace: true`, optional `selector`), `agnes render --trace
+[--selector]` and `POST /api/render-jobs` read the trace in the render
+browser itself, in an isolated script world the page's own code cannot reach,
+right before each screenshot: only elements visible inside the captured area,
+their text as the browser renders it. `verified` then means one narrow thing:
+the element's rendered text matches the source value at that address. An
+element is `unverifiable` (verdict `unverified`, with the resolved value and
+the reason) when it or an ancestor up to its bound element adds text through
+`::before` or `::after` `content`, or contains an element that does so or an
+image, SVG, canvas, video, frame or input (`styled_content`), or when it is
+hidden or distorted by `clip-path`, a mask image or a singular transform on it or any
+ancestor, or by a `filter` or fully transparent text colour up to its bound
+element (`obscured`), or when text is cut off by `overflow` or an ellipsis on
+it or an ancestor up to its bound element (`truncated_text`). A `selector`
+traces every element it matches (nested matches once). Cells inside a shadow
+root are not traced. They check the data generation before
+and after the screenshot; when it moved or could not be read, the render waits
+and captures once more, then reports the trace `unstable` (live data is
+marked `unstable` only for its own reasons). A page without the helper reports
+`unobservable`. The job stores only that observation (no raw value), at most
+`render.trace_max_elements` numbers and `render.trace_max_bytes` UTF-8 bytes
+per viewport, reported as `truncated` past either; elements in any other
+shape are dropped and counted. Every read of the job (`GET
+/api/render-jobs/{id}`) resolves the numbers again, in one read per distinct
+result, for the person who asked for the render. Only the credential that
+asked for the render (the same token or session) reads with the authority the
+render itself read with (the person, narrowed to the credential surface
+recorded for the job), checked again now against their current access to the
+artifact and its sources, so a viewer-mode result the render kept is found for
+the PAT, MCP or CLI caller that reads it back. Any other credential of the same
+person reads with its own authority, so a narrower token gets no more than it
+may read, and lost access removes the values. The CLI prints hidden, untraced
+and dropped counts next to the verdicts, and `artifact_render` fences the page's
+text and selectors as untrusted content.
+`trace_summary` counts the verdicts of the whole render. A trace is for an
+artifact version; a URL render with `trace` is refused. Like the rest of the
+report, a finished trace stays readable after the switch is turned off.
+
+A descriptor the server cannot use drops only the cell, never the Pick. A Pick
+in Ask Agnes on a bound cell sends the descriptor the page's own
+`Agnes.trace` gives for it, so its text is what the reader's browser reported
+(`observed_by: reader_browser`), an author claim, never a check of the screen.
+The server resolves it as the reader against the bound version, also when the
+cell shows a filtered run whose query has no ordinary snapshot, and adds a
+`cell` entry (state, value, verdict) next to the document's own declarations.
+When the cell names a result id, the rows the assistant gets come from that
+same result (read through the same checks), not from the unfiltered snapshot;
+they are ordered by the key column, or the picked row first for a keyless table.
 
 **Reader-filtered runs of verified-metric entries.** A metric entry in
 `queries.json` can opt in with `"reader_filters": ["region", ...]` and
@@ -1723,8 +1899,9 @@ run already going writes no second row; the run's `run_id` links them. Params
 hold milliseconds, counts and bounded codes only, never SQL, rows or error
 text:
 
-- `mode` (`progressive`, `inline`, or `inline_fallback` when no progressive
-  slot was free), `status` (`done`, `stopped`, `failed`), `error_type` (an
+- `mode` (`progressive`, `inline`, `inline_fallback` when no progressive
+  slot was free, or `direct` for a direct open), `status` (`done`, `stopped`,
+  `failed`; a direct open also `refused` and `disconnected`), `error_type` (an
   error code, or the exception's class name), `run_id` (progressive),
   `served` (`ran`; `cadence` inside the cadence; `last_answer` when a waiting
   refresh answered with another run's rows), `lease_outcome` (`acquired`,
@@ -1743,7 +1920,8 @@ text:
   `fetches_ms`, `commit_ms`, `keep_ms` (keeping prepared numbers after a
   finished run), `finish_ms` (all queries done to run end) and `total_ms`.
 - Offsets from request arrival: `first_query_start_ms` (the first query
-  handed to its engine), `last_query_end_ms`, `queries_done_ms`.
+  handed to its engine), `last_query_end_ms`, `queries_done_ms`, and for a
+  direct open `first_result_ms` (the first line ready to send).
 - Per-query phases as `<name>_ms_sum`, `<name>_ms_max` and `<name>_count`:
   `queue_wait` (waiting for a parallel worker), `slot_wait` (a query slot),
   `ready` (the reader's access re-check before a query runs), `entry_prepare`

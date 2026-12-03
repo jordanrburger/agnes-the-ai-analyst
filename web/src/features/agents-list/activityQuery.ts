@@ -49,7 +49,6 @@ export const prepareOpenedAgent = (
   const params = new URLSearchParams(window.location.search)
   const open = params.get('open')
   if (!open || HELD_BY_OTHER_PARAMS.some((key) => params.has(key))) return
-  if (params.get('view') === 'templates') return
   import('./AgentChat').catch(() => undefined)
   const history = import('../chat/historyCache')
   history.catch(() => undefined)

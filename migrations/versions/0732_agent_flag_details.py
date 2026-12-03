@@ -1,8 +1,8 @@
 """agent flags: report name, documents, amounts, check, period, blocks the close, primary action,
 entity, last dismissal
 
-Revision ID: 0731_agent_flag_details
-Revises: 0730_brain_score_stories
+Revision ID: 0732_agent_flag_details
+Revises: 0731_ontology_draft_auto
 Create Date: 2026-12-02
 """
 
@@ -14,8 +14,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0731_agent_flag_details"
-down_revision: str | Sequence[str] | None = "0730_brain_score_stories"
+revision: str = "0732_agent_flag_details"
+down_revision: str | Sequence[str] | None = "0731_ontology_draft_auto"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

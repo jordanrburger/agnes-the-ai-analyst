@@ -727,6 +727,7 @@ class FilteredRuns:
         live._assert_executable_sql(sql)
         dependencies = live._dependencies(sql, user)
         tables = dependencies["tables"]
+        live.assert_remote_at_run(artifact, query, sql, tables)
         registry_rows = live.catalog.list_all()
         before = provenance.read_versions(tables, registry_rows)
         with bq_references.collect_source_bases() as bases:
@@ -772,6 +773,7 @@ class FilteredRuns:
         live._assert_executable_sql(sql)
         dependencies = live._dependencies(sql, user)
         tables = dependencies["tables"]
+        live.assert_remote_at_run(artifact, query, sql, tables)
         with bq_references.collect_source_bases() as bases:
             result = live._run(query, user, shared_identity=shared, http_request=http_request, sql=sql)
         scope = result_records.execution_scope(getattr(result, "row_scope", None))
