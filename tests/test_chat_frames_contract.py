@@ -235,6 +235,15 @@ def test_a_session_plugins_changed_refusal_matches_the_protocol():
             "client_msg_id": "submit-1",
             "message_id": "msg_1",
         },
+        {
+            "type": "error",
+            "kind": "session_plugins_unverifiable",
+            "message": "Plugins can't be checked.",
+            "persisted": False,
+            "cause": "agent_owner_unavailable",
+            "fixed_by": "admin",
+            "actions": ["retry"],
+        },
     ]
 
     for refusal in refusals:

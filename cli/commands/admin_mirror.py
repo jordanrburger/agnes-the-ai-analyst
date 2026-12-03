@@ -50,6 +50,9 @@ def _print_status(body: dict) -> None:
     )
     if body.get("source_url_error"):
         typer.echo(f"source_url_error={_clean(body['source_url_error'])}")
+    typer.echo(f"since={_clean(body.get('since') or 'all history')}")
+    if body.get("since_error"):
+        typer.echo(f"since_error={_clean(body['since_error'])}")
     typer.echo(f"last_sync_at={body.get('last_sync_at')} last_reconcile_at={body.get('last_reconcile_at')}")
     people = body.get("people") or {}
     typer.echo(f"people mapped={people.get('mapped')} created={people.get('created')} sample={body.get('sample')}")

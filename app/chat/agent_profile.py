@@ -1408,6 +1408,13 @@ def compute_effective_scope(agent_row: dict, scope_items: list[dict]) -> dict:
     return effective
 
 
+def scope_fingerprint(agent_row: dict) -> str:
+    from src.audit_helpers import hash_args
+    from src.repositories import agents_repo
+
+    return hash_args(compute_effective_scope(agent_row, agents_repo().get_scope(agent_row["id"])))
+
+
 def _is_default_all_scope(agent_row: dict) -> bool:
     if not agent_row.get("is_default"):
         return False

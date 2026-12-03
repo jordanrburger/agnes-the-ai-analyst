@@ -1485,6 +1485,11 @@ CATALOG: dict[str, AuditEvent] = {
     "chat.session.prepare": AuditEvent(
         "chat.session.prepare", "mutation", "A chat session's sandbox was pre-warmed before a turn."
     ),
+    "chat.session.without_plugins": AuditEvent(
+        "chat.session.without_plugins",
+        "mutation",
+        "A chat session whose plugins could not be checked was set to continue without plugins.",
+    ),
     "chat.session.ticket": AuditEvent(
         "chat.session.ticket", "mutation", "A fresh WebSocket ticket was issued for an existing chat session."
     ),

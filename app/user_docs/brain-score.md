@@ -49,7 +49,7 @@ A run leaves a person out, and says why, when:
 - you may not view as them;
 - their default agent is limited to some tables, tools or memory, so a run cannot answer as them yet.
 
-A run stops at its budget. Its cost counts every answer together with the grading and diagnosis of that answer, and an answer still running when the budget is reached can take the run slightly over it. When the budget would be crossed, the remaining questions are marked **Skipped** and the run has no score. An answer that reaches the budget is not sent to the judge or diagnosed, so it may read **Needs a look**, and a run whose cost reaches its budget has no score even when every question was answered. {{ brand }} asks one question at a time per person, and a few people at once.
+A run stops at its budget. Its cost counts every answer together with the grading and diagnosis of that answer, and an answer still running when the budget is reached can take the run slightly over it. When the budget would be crossed, the remaining questions are marked **Skipped** and the run has no score. An answer that reaches the budget is not sent to the judge or diagnosed, so it may read **Needs a look**, and a run whose cost reaches its budget has no score even when every question was answered. {{ brand }} asks several questions at once, across people, up to the **Answers at once** setting (8 by default). When the server has no free sandbox for an answer, it waits and asks again instead of failing the answer. An answer that fails shows what went wrong under its grade.
 
 Choose **Stop run** to cancel. Answers already graded stay, answers still running are marked **Skipped**, not failed, and the run has no score.
 

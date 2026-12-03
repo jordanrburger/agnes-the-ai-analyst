@@ -905,6 +905,10 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/library/{kind}/{item_id}/membership": ("library add", "library_add"),
     "/api/chat/agents/{agent_ref}/conversation": ("chat conversation show", "agent_conversation_get"),
     "/api/chat/agents/{agent_ref}/conversations": ("chat conversations", "agent_conversations_list"),
+    "/api/chat/sessions/{chat_id}/continue-without-plugins": (
+        "chat sessions continue-without-plugins",
+        "chat_continue_without_plugins",
+    ),
     "/api/chat/agents/{agent_ref}/runs": ("chat conversation-runs", "agent_conversation_runs"),
     "/api/admin/session-analysis/status": ("admin session-analysis status", "admin_session_analysis_status"),
     "/api/me/sessions/ratings": ("sessions ratings", "session_ratings"),

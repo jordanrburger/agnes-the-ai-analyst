@@ -70,6 +70,38 @@ const isOpenAttempt = (status: string | undefined): boolean =>
 export const isActiveRun = (status: string): boolean => status === 'queued' || status === 'running'
 
 const SETTLE_MS = 120_000
+const POLL_MS = 3000
+const POLL_MAX_MS = 30_000
+const PULSE_RUNS = 5
+const SLOWDOWN = 3
+
+const lastTook = new Map<string, number>()
+
+async function timed<T>(name: string, load: () => Promise<T>): Promise<T> {
+  const started = performance.now()
+  try {
+    return await load()
+  } finally {
+    lastTook.set(name, performance.now() - started)
+  }
+}
+
+export const pollDelay = (tookMs: number, failures: number): number =>
+  Math.min(POLL_MAX_MS, Math.max(POLL_MS, tookMs * SLOWDOWN) * 2 ** Math.min(failures, 3))
+
+const pollEvery = (name: string, failures: number): number =>
+  pollDelay(lastTook.get(name) ?? 0, failures)
+
+const pulseOf = (run: RunRow): string =>
+  [
+    run.status,
+    run.coverage.done,
+    run.coverage.ended,
+    run.cost_usd,
+    run.leaks,
+    run.open_drifts,
+    run.stop_reason,
+  ].join('|')
 
 const settling = (data: RunDetail | undefined): boolean => {
   if (!data?.run.finished_at) return false
@@ -113,16 +145,19 @@ export function useSet(api: ApiClient, setId: string) {
   })
   const shown = query.data?.runs.length ?? 0
   const active = Boolean(query.data?.runs.some((r) => isActiveRun(r.status)))
+  const polled = `set-runs:${setId}`
   const runs = useQuery({
     queryKey: [...brainScoreKeys.set(setId), 'runs', shown],
     queryFn: () =>
-      unwrap(
-        api.GET('/api/admin/brain-score/sets/{set_id}/runs', {
-          params: { path: { set_id: setId }, query: { limit: Math.max(shown, 1) } },
-        }),
+      timed(polled, () =>
+        unwrap(
+          api.GET('/api/admin/brain-score/sets/{set_id}/runs', {
+            params: { path: { set_id: setId }, query: { limit: Math.max(shown, 1) } },
+          }),
+        ),
       ).then((body) => body.data),
     enabled: active,
-    refetchInterval: active ? 3000 : false,
+    refetchInterval: (q) => (active ? pollEvery(polled, q.state.fetchFailureCount) : false),
   })
   useEffect(() => {
     const polled = runs.data
@@ -143,18 +178,46 @@ function runStates(runs: { id: string; status: string }[]): string {
 
 export function useRun(api: ApiClient, runId?: string) {
   const queryClient = useQueryClient()
+  const detailName = `run:${runId ?? ''}`
   const query = useQuery({
     queryKey: brainScoreKeys.run(runId ?? ''),
     queryFn: (): Promise<RunDetail> =>
-      unwrap(
-        api.GET('/api/admin/brain-score/runs/{run_id}', { params: { path: { run_id: runId! } } }),
+      timed(detailName, () =>
+        unwrap(
+          api.GET('/api/admin/brain-score/runs/{run_id}', { params: { path: { run_id: runId! } } }),
+        ),
       ),
     enabled: Boolean(runId),
     refetchInterval: (q) =>
-      isActiveRun(q.state.data?.run.status ?? '') || settling(q.state.data) ? 3000 : false,
+      settling(q.state.data) ? pollEvery(detailName, q.state.fetchFailureCount) : false,
   })
   const status = query.data?.run.status
   const setId = query.data?.run.set_id
+  const live = Boolean(status && isActiveRun(status))
+  const pulseName = `run-pulse:${runId ?? ''}`
+  const pulse = useQuery({
+    queryKey: [...brainScoreKeys.run(runId ?? ''), 'pulse'],
+    queryFn: () =>
+      timed(pulseName, () =>
+        unwrap(
+          api.GET('/api/admin/brain-score/sets/{set_id}/runs', {
+            params: { path: { set_id: setId! }, query: { limit: PULSE_RUNS } },
+          }),
+        ),
+      ).then((body) => body.data.find((row) => row.id === runId) ?? null),
+    enabled: live && Boolean(setId),
+    refetchInterval: (q) => (live ? pollEvery(pulseName, q.state.fetchFailureCount) : false),
+  })
+  useEffect(() => {
+    const row = pulse.data
+    const shownRun = runId
+      ? queryClient.getQueryData<RunDetail>(brainScoreKeys.run(runId))
+      : undefined
+    if (row === undefined || !shownRun || !runId) return
+    if (row === null || pulseOf(row) !== pulseOf(shownRun.run)) {
+      void queryClient.invalidateQueries({ queryKey: brainScoreKeys.run(runId), exact: true })
+    }
+  }, [pulse.data, runId, queryClient])
   const cost = query.data?.run.cost_usd ?? null
   const previous = useRef<string | undefined>(undefined)
   const settledCost = useRef<number | null | undefined>(undefined)
@@ -182,13 +245,18 @@ export function useAttempt(api: ApiClient, attemptId?: string) {
   return useQuery({
     queryKey: brainScoreKeys.attempt(attemptId ?? ''),
     queryFn: (): Promise<AttemptDetail> =>
-      unwrap(
-        api.GET('/api/admin/brain-score/attempts/{attempt_id}', {
-          params: { path: { attempt_id: attemptId! } },
-        }),
+      timed(`attempt:${attemptId ?? ''}`, () =>
+        unwrap(
+          api.GET('/api/admin/brain-score/attempts/{attempt_id}', {
+            params: { path: { attempt_id: attemptId! } },
+          }),
+        ),
       ),
     enabled: Boolean(attemptId),
-    refetchInterval: (q) => (isOpenAttempt(q.state.data?.status) ? 3000 : false),
+    refetchInterval: (q) =>
+      isOpenAttempt(q.state.data?.status)
+        ? pollEvery(`attempt:${attemptId ?? ''}`, q.state.fetchFailureCount)
+        : false,
   })
 }
 

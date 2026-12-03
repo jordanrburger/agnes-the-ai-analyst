@@ -46,6 +46,13 @@ def readable_metrics(user: Any, conn: Any, category: str | None = None) -> list[
     return [m for m in metric_repo().list(category=category) if _first_inaccessible_table(m, allowed) is None]
 
 
+def readable_metric_ids(metrics: list[dict[str, Any]], user: Any, conn: Any) -> set[str]:
+    if not metrics:
+        return set()
+    allowed = _allowed_tables(user, conn)
+    return {str(m["id"]) for m in metrics if _first_inaccessible_table(m, allowed) is None}
+
+
 def readable_metric(metric_id: str, user: Any, conn: Any) -> dict[str, Any] | None:
     metric = metric_repo().get(metric_id)
     if metric is None or _first_inaccessible_table(metric, _allowed_tables(user, conn)) is not None:
