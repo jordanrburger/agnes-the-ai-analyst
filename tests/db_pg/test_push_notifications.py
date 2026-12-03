@@ -2070,3 +2070,166 @@ def test_the_indexes_are_built_at_startup_only_on_small_tables(monkeypatch, capl
         migration.build_indexes({index[0] for index in migration._INDEXES} if large else set())
     assert built == ([] if large else [index[0] for index in migration._INDEXES])
     assert all((migration.concurrent_build_sql(*index) in caplog.text) is large for index in migration._INDEXES)
+
+
+DECIDING_PHONE = ["structured_v1", "approval_actions_v1"]
+GATE_REASON = "The tool can change state; confirm before it runs."
+
+
+def _approval(request_id: str, tool: str, arguments: dict, **extra) -> dict:
+    return {
+        "type": "approval_request",
+        "request_id": request_id,
+        "tool": tool,
+        "command": f"{tool}({json.dumps(arguments)})",
+        "arguments": arguments,
+        "reason": GATE_REASON,
+        "timeout_seconds": 300,
+        **extra,
+    }
+
+
+def _safe_approval() -> dict:
+    return _approval(
+        "appr-safe",
+        "mcp__agnes__agent_create",
+        {"name": "Weekly digest"},
+        preview={"kind": "action", "headline": "Create the agent “Weekly digest”"},
+    )
+
+
+def _mail_approval() -> dict:
+    return _approval("appr-mail", "mcp__agnes__gmail.send_message", {"to": "someone@example.com"})
+
+
+def _public_approval() -> dict:
+    return _approval("appr-public", "mcp__agnes__artifact_create", {"title": "Q3", "visibility": "public"})
+
+
+def _card_live(session: str, *frames: dict) -> SimpleNamespace:
+    return SimpleNamespace(
+        chat_id=session,
+        surface="web",
+        sinks=[],
+        channel_seat=False,
+        pending_approvals={f["request_id"]: f for f in frames if f["type"] == "approval_request"},
+        pending_questions={f["request_id"]: f for f in frames if f["type"] == "question_request"},
+        decidable_approvals=set(),
+    )
+
+
+def _raise_cards(live: SimpleNamespace, *frames: dict) -> None:
+    notifier = ChatPushNotifier()
+
+    async def run() -> None:
+        for frame in frames:
+            await notifier.classify_card(live, frame)
+            notifier.card_pending(live, frame, "analyst@test.com")
+        await asyncio.gather(*notifier._tasks)
+
+    asyncio.run(run())
+
+
+def _sent_by_phone(calls: list[httpx.Request]) -> dict[tuple[str, str], dict]:
+    sent = {}
+    for call in calls:
+        body = json.loads(call.content)
+        sent[(call.url.path.rsplit("/", 1)[-1], body["request_id"])] = body
+    return sent
+
+
+def test_only_a_non_critical_approval_can_be_decided_from_the_notification(pg_only, monkeypatch):
+    from app import switches
+    from app.chat import approval_level
+
+    original = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: False if name == approval_level.SWITCH else original(name)
+    )
+    assert approval_level.enabled() is False
+    decidable = approval_level.decidable_from_notification
+    assert decidable(_safe_approval()) is True
+    assert decidable(_mail_approval()) is False
+    assert decidable(_public_approval()) is False
+    assert decidable({"type": "question_request", "request_id": "q-1"}) is False
+    assert decidable({**_safe_approval(), "arguments": None, "command": "agent_create(cut"}) is False
+    assert decidable({**_safe_approval(), "tool": ""}) is False
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("classifier down")
+
+    monkeypatch.setattr(approval_level, "is_critical", broken)
+    assert decidable(_safe_approval()) is False
+
+
+def test_a_phone_that_can_decide_gets_approve_and_deny_only_for_a_non_critical_approval(pg_only, store_key, apns_calls):
+    from src.repositories import chat_session_repo
+
+    client = pg_only["client"]
+    pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    _register_structured(client, pat, capabilities=DECIDING_PHONE)
+    _register_structured(client, pat, TOKEN_B)
+    session = _session_for("analyst@test.com")
+    chat_session_repo().set_title(session, "Q3 revenue report")
+    question = {"type": "question_request", "request_id": "q-1", "timeout_seconds": 300}
+    frames = (_safe_approval(), _mail_approval(), _public_approval(), question)
+    live = _card_live(session, *frames)
+    _raise_cards(live, *frames)
+    assert live.decidable_approvals == {"appr-safe"}
+    for row in _deliveries():
+        assert _run(row)["status"] == "sent"
+    sent = _sent_by_phone(apns_calls.calls)
+
+    safe = sent[(TOKEN_A, "appr-safe")]
+    assert safe["aps"]["category"] == "AGNES_APPROVAL" and safe["actions"] == "decide"
+    assert safe["aps"]["alert"]["body"] == _safe_approval()["preview"]["headline"]
+    for request_id in ("appr-mail", "appr-public"):
+        critical = sent[(TOKEN_A, request_id)]
+        assert critical["aps"]["category"] == "AGNES_NEEDS_YOU" and "actions" not in critical
+        assert critical["aps"]["alert"]["body"] == GATE_REASON
+    asked = sent[(TOKEN_A, "q-1")]
+    assert asked["aps"]["category"] == "AGNES_NEEDS_YOU" and "actions" not in asked
+    assert asked["aps"]["alert"]["body"] == "Q3 revenue report"
+    for request_id in ("appr-safe", "appr-mail", "appr-public", "q-1"):
+        older = sent[(TOKEN_B, request_id)]
+        assert older["aps"]["category"] == "AGNES_NEEDS_YOU" and "actions" not in older
+        assert older["aps"]["alert"]["body"] == "Q3 revenue report"
+
+
+def test_a_card_replayed_after_the_person_leaves_keeps_its_approve_actions(pg_only, store_key, apns_calls):
+    client = pg_only["client"]
+    pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    _register_structured(client, pat, capabilities=DECIDING_PHONE)
+    session = _session_for("analyst@test.com")
+    frame = _safe_approval()
+    live = _card_live(session, frame)
+    _raise_cards(live, frame)
+    presence.mark_present(session, "analyst@test.com")
+    assert _run(_one_delivery())["status"] == "suppressed_present"
+
+    presence.clear_present(session, "analyst@test.com")
+    notifier = ChatPushNotifier()
+
+    async def replay() -> None:
+        notifier.cards_if_recipient_absent(live, "analyst@test.com")
+        await asyncio.gather(*notifier._tasks)
+
+    asyncio.run(replay())
+    row = _one_delivery()
+    assert row["decide"] is True and row["arm_generation"] == 1
+    assert _run(row)["status"] == "sent"
+    body = json.loads(apns_calls.calls[0].content)
+    assert body["aps"]["category"] == "AGNES_APPROVAL" and body["actions"] == "decide"
+
+
+def test_secrets_in_an_approval_never_reach_the_notification_body():
+    from app.chat.push_notify import approval_summary
+
+    jwt_text = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhIn0.c2lnbmF0dXJlLXZhbHVl"
+    reason = f"Calls https://bob:hunter2@example.com/x?key=abc with token=s3cr3t and Authorization: Bearer {jwt_text}"
+    frame = _approval("appr-1", "mcp__agnes__webhook_call", {"url": "x"}, reason=reason)
+    summary = approval_summary(frame) or ""
+    for secret in ("hunter2", "key=abc", "s3cr3t", jwt_text, "Bearer eyJ"):
+        assert secret not in summary
+    assert len(summary) <= 120
+    assert approval_summary({**frame, "reason": "Nothing changes until you allow it."}) == "Webhook call"

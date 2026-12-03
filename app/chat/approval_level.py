@@ -248,6 +248,28 @@ def frame_arguments(frame: dict) -> dict | None:
     return parsed if isinstance(parsed, dict) else None
 
 
+def decidable_from_notification(frame: Any) -> bool:
+    try:
+        if not isinstance(frame, dict) or frame.get("type") != "approval_request":
+            return False
+        tool = frame.get("tool")
+        if not isinstance(tool, str) or not tool.strip() or frame.get("plan") or frame.get("always_asks"):
+            return False
+        command = frame.get("command")
+        arguments = frame_arguments(frame)
+        if tool == "Bash":
+            full = arguments.get("command") if arguments and isinstance(arguments.get("command"), str) else None
+            text = full if full is not None else None if frame.get("command_cut") else command
+            if not isinstance(text, str) or not text.strip():
+                return False
+        elif arguments is None:
+            return False
+        return not is_critical(tool, arguments, command) and not opens_sharing(tool, arguments, command)
+    except Exception:
+        logger.warning("approval level: notification classification failed; asking in the app", exc_info=True)
+        return False
+
+
 def _user_id(user_email: str | None) -> str | None:
     if not user_email:
         return None
@@ -343,6 +365,7 @@ __all__ = [
     "SWITCH",
     "bare_name",
     "capped",
+    "decidable_from_notification",
     "effective_level",
     "enabled",
     "first_party_name",

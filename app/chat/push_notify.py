@@ -4,9 +4,16 @@ import asyncio
 import logging
 from typing import TYPE_CHECKING, Any
 
+from app.chat import approval_level
+from app.chat.approval_actions import ACTION_APPROVAL_REASON
+from app.chat.approval_preview import ARTIFACT_APPROVAL_REASON
 from app.chat.types import SessionState
 from src.push import presence
 from src.push.config import apns_enabled
+from src.push.text import clip
+from src.redaction import scrub
+from src.secret_masking import mask_secret_headers
+from src.secret_redact import redact_text
 from src.push.service import (
     CARD_KINDS,
     KIND_ANSWER,
@@ -24,6 +31,34 @@ logger = logging.getLogger(__name__)
 
 CARD_FRAME_KINDS = {"approval_request": KIND_APPROVAL, "question_request": KIND_QUESTION}
 RESOLVED_FRAME_TYPES = frozenset({"approval_resolved", "question_resolved"})
+SUMMARY_MAX_CHARS = 120
+SUMMARY_SCAN_CHARS = 4000
+FIXED_REASONS = frozenset({ACTION_APPROVAL_REASON, ARTIFACT_APPROVAL_REASON})
+
+
+def _safe_text(value: Any) -> str:
+    if not isinstance(value, str):
+        return ""
+    bounded = value[:SUMMARY_SCAN_CHARS]
+    masked = mask_secret_headers(bounded)
+    text = masked if isinstance(masked, str) else bounded
+    return clip(redact_text(scrub(text, limit=4 * SUMMARY_MAX_CHARS)), SUMMARY_MAX_CHARS)
+
+
+def _tool_label(tool: Any) -> str:
+    words = " ".join(approval_level.bare_name(tool).replace("_", " ").replace("-", " ").split())
+    return f"{words[:1].upper()}{words[1:]}"
+
+
+def approval_summary(frame: dict) -> str | None:
+    preview = frame.get("preview")
+    headline = preview.get("headline") if isinstance(preview, dict) else None
+    reason = frame.get("reason")
+    for candidate in (headline, None if reason in FIXED_REASONS else reason, _tool_label(frame.get("tool"))):
+        text = _safe_text(candidate)
+        if text:
+            return text
+    return None
 
 
 def interactive_emails(live: LiveSession) -> set[str]:
@@ -96,8 +131,23 @@ class ChatPushNotifier:
             return
         timeout = frame.get("timeout_seconds")
         has_deadline = isinstance(timeout, (int, float)) and not isinstance(timeout, bool) and timeout > 0
-        intent = PushIntent(kind, live.chat_id, str(request_id), int(timeout) if has_deadline else None)
+        approval = kind == KIND_APPROVAL
+        intent = PushIntent(
+            kind,
+            live.chat_id,
+            str(request_id),
+            int(timeout) if has_deadline else None,
+            decide=approval and request_id in live.decidable_approvals,
+            summary=approval_summary(frame) if approval else None,
+        )
         self._spawn(self._run_enqueue(recipient, intent))
+
+    async def classify_card(self, live: LiveSession, frame: dict) -> None:
+        request_id = frame.get("request_id")
+        if frame.get("type") != "approval_request" or not request_id or not apns_enabled():
+            return
+        if await asyncio.to_thread(approval_level.decidable_from_notification, frame):
+            live.decidable_approvals.add(request_id)
 
     def cards_if_recipient_absent(self, live: LiveSession, recipient: str | None) -> None:
         for frame in [*live.pending_approvals.values(), *live.pending_questions.values()]:

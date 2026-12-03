@@ -1419,6 +1419,7 @@ class LiveSession:
     prompt_free_approvals: set = field(default_factory=set)
     slack_post_approvals: dict[str, str] = field(default_factory=dict)
     critical_approvals: set = field(default_factory=set)
+    decidable_approvals: set = field(default_factory=set)
     critical_consents: set = field(default_factory=set)
     sharing_approvals: set = field(default_factory=set)
     critical_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -8974,6 +8975,8 @@ class ChatManager:
                 live.prompt_free_approvals.discard(frame.get("request_id"))
                 if frame.get("decision") in ("allow", "allow_session"):
                     continue
+            if frame.get("type") == "approval_request":
+                await self._push.classify_card(live, frame)
             if frame.get("type") == "approval_request" and frame.get("durable") and self._streams_turns(live):
                 frame["timeout_seconds"] = int(self._config.approval_timeout_seconds)
             if frame.get("type") == "approval_request":
@@ -9088,6 +9091,7 @@ class ChatManager:
                 live.slack_post_approvals.pop(str(frame.get("request_id") or ""), None)
                 live.critical_consents.discard(frame.get("request_id"))
                 live.sharing_approvals.discard(frame.get("request_id"))
+                live.decidable_approvals.discard(frame.get("request_id"))
                 if frame.get("request_id") in live.critical_approvals:
                     live.critical_approvals.discard(frame.get("request_id"))
                     if frame.get("decision") not in ("allow", "allow_session"):
