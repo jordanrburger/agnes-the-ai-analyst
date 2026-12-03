@@ -997,6 +997,7 @@ export const useChatSession = ({
       onConnected: (inFlight) => dispatch({ type: 'connected', inFlight }),
       onReadOnly: (text) => dispatch({ type: 'readOnly', text }),
       isHidden: () => document.visibilityState === 'hidden',
+      isOnline: () => navigator.onLine,
       waitForServer: () => serverIsBack(),
     })
     holder.stream = stream

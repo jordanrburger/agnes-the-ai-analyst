@@ -146,6 +146,7 @@ export interface StreamDeps {
   onConnected: (inFlight: boolean) => void
   onReadOnly: (message: string) => void
   isHidden?: () => boolean
+  isOnline?: () => boolean
   waitForServer?: () => Promise<void>
 }
 
@@ -1099,6 +1100,31 @@ export const createChatStream = (deps: StreamDeps) => {
     return false
   }
 
+  const awaitConnection = async (clientMsgId: string): Promise<Live | string | null> => {
+    let current: Live | string | null = SEND_FAILURE_COPY.notReady
+    let attempt: Promise<Live | string | null> | null = null
+    let spent = 0
+    let last = Date.now()
+    while (pending.has(clientMsgId)) {
+      attempt ??= ensureReady()
+      const outcome = await Promise.race([
+        attempt.then((result) => ({ result })),
+        pauseForConnection(OUTBOX_RETRY_MS),
+      ])
+      const now = Date.now()
+      if (deps.isOnline?.() !== false) spent += now - last
+      last = now
+      if (outcome) {
+        attempt = null
+        current = outcome.result
+        if (typeof current !== 'string') return current
+      }
+      if (spent >= OUTBOX_DEADLINE_MS) return current
+      if (outcome) await pauseForConnection(OUTBOX_RETRY_MS)
+    }
+    return current
+  }
+
   const send = async (
     clientMsgId: string,
     text: string,
@@ -1108,21 +1134,7 @@ export const createChatStream = (deps: StreamDeps) => {
     stopPendingSubmits.delete(clientMsgId)
     pending.set(clientMsgId, text)
     waiting.add(clientMsgId)
-    let expired: ReturnType<typeof setTimeout> | null = null
-    const deadline = new Promise<string>((resolve) => {
-      expired = setTimeout(() => resolve(SEND_FAILURE_COPY.notReady), OUTBOX_DEADLINE_MS)
-    })
-    let timedOut = false
-    void deadline.then(() => {
-      timedOut = true
-      nudgeWaiting()
-    })
-    let current = await Promise.race([ensureReady(), deadline])
-    while (typeof current === 'string' && pending.has(clientMsgId) && !timedOut) {
-      await pauseForConnection(OUTBOX_RETRY_MS)
-      current = timedOut ? current : await Promise.race([ensureReady(), deadline])
-    }
-    if (expired !== null) clearTimeout(expired)
+    const current = await awaitConnection(clientMsgId)
     waiting.delete(clientMsgId)
     if (current === null || typeof current === 'string' || !pending.has(clientMsgId)) {
       return failSend(clientMsgId, text, typeof current === 'string' ? current : null)

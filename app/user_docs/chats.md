@@ -372,8 +372,9 @@ Network outages, server restarts and an agent that is slow to come back are
 retried automatically. After a few quick tries the page keeps trying quietly in
 the background, and right away when you come back to the tab or your network
 returns, so you never need to reload. A message you send while the connection
-is down shows as Sending and goes out by itself once the connection is back; if
-it cannot be sent within two minutes, it is marked as not sent with Retry. A question the server has
+is down shows as Sending and goes out by itself once the connection is back, however
+long the outage lasts; you can keep typing meanwhile. Only if the agent cannot be
+reached for two minutes while you are online is it marked as not sent with Retry. A question the server has
 already accepted is not sent again during reconnect. A connection problem after
 an answer finishes does not mark that completed answer as failed; its saved
 content and answer actions remain available. Only a conversation that was
