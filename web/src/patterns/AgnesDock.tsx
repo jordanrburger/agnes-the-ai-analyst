@@ -13,7 +13,6 @@ import {
   forwardRef,
   useEffect,
   useRef,
-  useState,
   type CSSProperties,
   type KeyboardEvent,
   type PointerEvent,
