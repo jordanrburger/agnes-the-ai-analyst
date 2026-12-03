@@ -30,6 +30,8 @@ from sqlalchemy.exc import IntegrityError
 
 from src.models.artifacts import COMMENT_REACTIONS
 
+_FOREIGN_KEY_VIOLATION = "23503"
+
 #: The thread lifecycle (``src.models.artifacts.COMMENT_STATUSES``).
 STATUSES: tuple[str, ...] = ("open", "addressed", "dismissed")
 KINDS: tuple[str, ...] = ("passage", "document")
@@ -519,6 +521,8 @@ class ArtifactCommentsPgRepository:
                     params,
                 )
         except IntegrityError as exc:
+            if getattr(exc.orig, "sqlstate", None) != _FOREIGN_KEY_VIOLATION:
+                raise
             raise KeyError(target_id) from exc
 
     def thread_bytes(self, thread_id: str) -> int:

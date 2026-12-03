@@ -105,6 +105,17 @@ def test_a_reply_takes_its_own_reaction_but_never_its_authors(env):
     assert _react(env, _token("bob1"), env["reply"], "up").status_code == 403
     assert _react(env, env["owner"], env["thread"], "up").status_code == 403
     assert _react(env, env["owner"], "pcr_missing", "up").status_code == 404
+    other = (
+        env["c"]
+        .post(f"/api/artifacts/{env['id']}/comments", json={"body": "elsewhere"}, headers=_token("carol1"))
+        .json()["id"]
+    )
+    foreign = env["c"].put(
+        f"/api/artifacts/{env['id']}/comments/{other}/reactions",
+        json={"comment_id": env["reply"], "reaction": "up"},
+        headers=env["owner"],
+    )
+    assert foreign.status_code == 404, foreign.text
     assert _react(env, env["owner"], env["reply"], "star").status_code == 422
 
 
@@ -121,4 +132,32 @@ def test_deleting_a_thread_removes_its_reactions(env):
     assert _reaction_rows() == 2
     gone = env["c"].delete(f"/api/artifacts/{env['id']}/comments/{env['thread']}", headers=env["owner"])
     assert gone.status_code == 204, gone.text
+    assert _reaction_rows() == 0
+
+
+def test_a_hidden_thread_answers_404(env):
+    hidden = env["c"].patch(f"/api/artifacts/{env['id']}", json={"comments_visible": False}, headers=env["owner"])
+    assert hidden.status_code == 200, hidden.text
+    assert _react(env, _token("bob1"), env["thread"], "up").status_code == 404
+    assert _reaction_rows() == 0
+
+
+def test_an_agent_credential_cannot_react_in_its_persons_name(env):
+    from app.auth.dependencies import get_current_user
+
+    app = env["c"].app
+    app.dependency_overrides[get_current_user] = lambda: {
+        "id": "bob1",
+        "email": "bob1@test.com",
+        "pat_kind": "agent_pat",
+    }
+    try:
+        refused = env["c"].put(
+            f"/api/artifacts/{env['id']}/comments/{env['thread']}/reactions",
+            json={"comment_id": env["thread"], "reaction": "up"},
+        )
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+    assert refused.status_code == 403, refused.text
+    assert "agent" in refused.json()["detail"]["message"]
     assert _reaction_rows() == 0

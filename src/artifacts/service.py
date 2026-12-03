@@ -4382,6 +4382,10 @@ class ArtifactsService:
         react, never to their own comment; answers the whole thread."""
         if reaction is not None:
             _one_of("reaction", reaction, COMMENT_REACTIONS)
+        if isinstance(actor, dict) and actor.get("pat_kind") == "agent_pat":
+            raise InsufficientLevel(
+                "a Reaction is a person's own signal: an agent acting for that person cannot cast it in their name"
+            )
         artifact = self._require(artifact_id)
         self._refuse_if_trashed(artifact)
         self._require_comment_authority(actor, artifact)
