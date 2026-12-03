@@ -1,5 +1,3 @@
-"""A local query that reads a local snapshot says so on stderr, with the snapshot's age (#8937)."""
-
 from __future__ import annotations
 
 import json
@@ -32,23 +30,24 @@ def workspace(tmp_path, monkeypatch):
     conn.execute(f"CREATE VIEW usage_daily AS SELECT * FROM read_parquet('{snap}')")
     conn.close()
     fetched = datetime.now(UTC) - timedelta(days=6, hours=1)
-    write_meta(
-        snap_dir,
-        SnapshotMeta(
-            name="usage_daily",
-            table_id="usage_daily",
-            select=None,
-            where=None,
-            limit=None,
-            order_by=None,
-            fetched_at=fetched.isoformat(),
-            effective_as_of=fetched.isoformat(),
-            rows=1,
-            bytes_local=snap.stat().st_size,
-            estimated_scan_bytes_at_fetch=0,
-            result_hash_md5="",
-        ),
-    )
+    for name in ("usage_daily", "orders"):
+        write_meta(
+            snap_dir,
+            SnapshotMeta(
+                name=name,
+                table_id=name,
+                select=None,
+                where=None,
+                limit=None,
+                order_by=None,
+                fetched_at=fetched.isoformat(),
+                effective_as_of=fetched.isoformat(),
+                rows=1,
+                bytes_local=snap.stat().st_size,
+                estimated_scan_bytes_at_fetch=0,
+                result_hash_md5="",
+            ),
+        )
     return local, fetched
 
 

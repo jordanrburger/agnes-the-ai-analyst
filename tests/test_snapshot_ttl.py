@@ -217,8 +217,6 @@ class TestCreateTtl:
         [(None, "24h"), ("none", None), ("2h", "2h")],
     )
     def test_create_on_server_only_table(self, tmp_path, monkeypatch, ttl, expected):
-        """A server_only fetch (X-Agnes-Server-Only header) without --ttl expires after 24h;
-        `--ttl none` keeps it, an explicit --ttl wins."""
         import pyarrow as pa
         from cli.commands import snapshot as snap_mod
 

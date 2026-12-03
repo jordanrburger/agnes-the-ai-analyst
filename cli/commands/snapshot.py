@@ -354,8 +354,8 @@ def create_cmd(
             "is removed by the lazy sweep on the next `agnes pull` (or "
             "`agnes snapshot prune --expired`). Omitting it defaults to "
             f"{_DEFAULT_POLICIED_TTL} when the source table carries an access "
-            f"policy, {DEFAULT_SERVER_ONLY_TTL} when it is server_only (no expiry "
-            "otherwise). Pass `--ttl none` to opt out of any expiry."
+            f"policy, {DEFAULT_SERVER_ONLY_TTL} when it is server_only and not --from-query "
+            "(no expiry otherwise). Pass `--ttl none` to opt out of any expiry."
         ),
     ),
 ):
