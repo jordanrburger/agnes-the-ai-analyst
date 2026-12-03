@@ -131,7 +131,8 @@ running_incus() {
 }
 
 install_incus() {
-  if type -P incus >/dev/null; then
+  if type -P incus >/dev/null \
+    && { [ -z "$MARKER_PHASE" ] || [ "$(dpkg-query -W -f '${db:Status-Status}' incus 2>/dev/null)" = installed ]; }; then
     return 1
   fi
   . /etc/os-release
@@ -427,6 +428,7 @@ read_marker() {
   if [ -e "$RECOVERY_MARKER" ]; then
     read -r MARKER_UUID MARKER_BOOT MARKER_RESET MARKER_PHASE < "$RECOVERY_MARKER" || true
     if [ -z "$MARKER_PHASE" ]; then
+      hold_sidecar
       fail "the recovery marker $RECOVERY_MARKER cannot be read; nothing is changed"
     fi
   fi
@@ -471,6 +473,9 @@ incus_is_empty() {
 held = query("/1.0/storage-pools") + query("/1.0/instances?all-projects=true") + query("/1.0/images?all-projects=true")
 held += [n["name"] for n in query("/1.0/networks?recursion=1") if n["managed"] and n["name"] != "incusbr0"]
 held += [p for p in query("/1.0/profiles") if p.rsplit("/", 1)[1] not in ("default", "agnes-computer")]
+held += query("/1.0/certificates") + [k for k in query("/1.0")["config"] or {} if not k.startswith("volatile.")]
+default = query("/1.0/profiles/default")
+held += list(default["config"]) + [d for d in default["devices"] if d not in ("root", "eth0")]
 held += [p for p in query("/1.0/projects") if p.rsplit("/", 1)[1] != "default"]
 sys.exit(1 if held else 0)
 '
@@ -484,8 +489,18 @@ mounts_below_incus() {
   findmnt -rn -o TARGET | awk -v top="$INCUS_DIR/" 'index($0, top) == 1' | LC_ALL=C sort -r
 }
 
+first_entry() {
+  if [ -d "$1" ]; then
+    find "$@" -print -quit
+  fi
+}
+
 guard_reset() {
-  local entry folder source
+  local entry folder source kept
+  kept="$(first_entry "$INCUS_DIR/backups" -mindepth 2)"
+  if [ -n "$kept" ]; then
+    refuse_reset "Incus holds the backup $kept"
+  fi
   if mountpoint -q "$INCUS_DIR"; then
     refuse_reset "$INCUS_DIR is a mount of its own"
   fi
@@ -505,17 +520,20 @@ guard_reset() {
     done
   done
   if mountpoint -q "$POOL_DIR"; then
-    source="$(findmnt -no SOURCE "$POOL_DIR" | sed 's/\[.*//')"
+    source="$(findmnt -no SOURCE "$POOL_DIR" | sed 's/\[.*//')" || refuse_reset "the mounts cannot be listed"
     if [ "$(readlink -f "$source")" != "$(readlink -f "$DISK")" ]; then
       refuse_reset "$POOL_DIR is mounted from $source"
     fi
-  elif [ -n "$(find "$POOL_DIR" -mindepth 2 -print -quit 2>/dev/null)" ]; then
-    refuse_reset "$POOL_DIR holds files on the boot disk"
+  else
+    kept="$(first_entry "$POOL_DIR" -mindepth 1 ! -type d)$(first_entry "$POOL_DIR" -mindepth 2)"
+    if [ -n "$kept" ]; then
+      refuse_reset "$POOL_DIR holds files on the boot disk"
+    fi
   fi
 }
 
 reset_incus() {
-  local units unit target aside attempt sockets=""
+  local units unit target aside attempt mounts sockets=""
   guard_reset
   units="$(systemctl list-unit-files --plain --no-legend 'incus*.socket' 'incus*.service' | awk '$1 !~ /lxcfs/ {print $1}' | LC_ALL=C sort -t. -k2 -r)"
   log "the setup of the pool agnes was cut off by a restart; it starts over with a clean Incus"
@@ -530,12 +548,14 @@ reset_incus() {
   if pgrep -x incusd >/dev/null; then
     fail "Incus does not stop, so the setup of the pool agnes cannot start over this tick"
   fi
+  mounts="$(mounts_below_incus)" || fail "the mounts cannot be listed, so the setup of the pool agnes cannot start over this tick"
   while read -r target; do
     if [ -n "$target" ] && ! umount "$target"; then
       fail "$target cannot be unmounted, so the setup of the pool agnes cannot start over this tick"
     fi
-  done <<<"$(mounts_below_incus)"
-  if [ -n "$(mounts_below_incus)" ]; then
+  done <<<"$mounts"
+  mounts="$(mounts_below_incus)" || fail "the mounts cannot be listed, so the setup of the pool agnes cannot start over this tick"
+  if [ -n "$mounts" ]; then
     fail "something is still mounted below $INCUS_DIR, so the setup of the pool agnes cannot start over this tick"
   fi
   guard_reset
@@ -552,7 +572,7 @@ reset_incus() {
   chmod 0711 "$INCUS_DIR"
   sync "$(dirname "$INCUS_DIR")"
   if type -P dpkg >/dev/null; then
-    DEBIAN_FRONTEND=noninteractive timeout 300 dpkg --configure -a </dev/null >&2
+    DEBIAN_FRONTEND=noninteractive timeout 300 dpkg --configure -a </dev/null >&2 || true
   fi
   systemctl reset-failed 'incus*' </dev/null >&2 || true
   write_marker "$MARKER_UUID" "$MARKER_RESET" "$MARKER_PHASE"
@@ -571,23 +591,20 @@ declare_disk() {
 prepare_disk() {
   declare_disk
   read_marker
-  if [ "$MARKER_PHASE" = verified ]; then
-    return 0
-  fi
   if [ -n "$MARKER_PHASE" ]; then
     hold_sidecar
     check_marker_disk
-    if [ "$MARKER_RESET" = yes ] && [ "$MARKER_BOOT" != "$(cat "$BOOT_ID_FILE")" ]; then
+    if [ "$MARKER_PHASE" = started ] && [ "$MARKER_RESET" = yes ] && [ "$MARKER_BOOT" != "$(cat "$BOOT_ID_FILE")" ]; then
       reset_incus
     fi
     return 0
   fi
-  if [ -d "$INCUS_DIR/database" ]; then
+  if type -P incus >/dev/null || [ -e "$INCUS_DIR/database" ] || ! udevadm settle --timeout=60; then
     return 0
   fi
-  settle_devices
   declare_disk
   if [ -e "$DISK" ]; then
+    hold_sidecar
     classify_disk
     marker_uuid
     write_marker "$FOUND_UUID" yes started
@@ -604,7 +621,7 @@ set_aside_machines() {
   local mount_point
   mount_point="$(mktemp -d)"
   unshare --mount python3 -c "$INCUS_PY"'
-import os, time
+import errno, os, time
 
 import yaml
 
@@ -613,7 +630,11 @@ KINDS = (("containers", "container"), ("virtual-machines", "virtual-machine"))
 
 
 def folders(*parts):
-    path = os.path.join(top, *parts)
+    path = top
+    for part in parts:
+        path = os.path.join(path, part)
+        if os.path.islink(path):
+            stop(f"{path} on the Computers disk is a link; nothing is moved")
     if not os.path.isdir(path):
         return []
     return sorted(e.name for e in os.scandir(path) if e.is_dir(follow_symlinks=False))
@@ -625,7 +646,7 @@ def fault(folder, kind, name):
         with open(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), encoding="utf-8") as handle:
             text = handle.read()
         backup = yaml.safe_load(text)
-        if not text.endswith("\n") or not isinstance(backup, dict):
+        if not isinstance(backup, dict):
             return "its backup.yaml is empty or cut off"
         plain = name.split("_", 1)[-1]
         machine, volume, pool = backup.get("container"), backup.get("volume"), backup.get("pool")
@@ -637,16 +658,25 @@ def fault(folder, kind, name):
         listed = sorted(str(s["name"]) for s in backup.get("snapshots") or [])
         if listed != folders(folder + "-snapshots", name):
             return "its snapshots do not match its backup.yaml"
-    except (OSError, ValueError, TypeError, KeyError, AttributeError, yaml.YAMLError):
+    except OSError as exc:
+        if exc.errno not in (errno.ENOENT, errno.ELOOP, errno.EISDIR):
+            stop(f"{path} on the Computers disk cannot be read: {exc.strerror}")
+        return "its backup.yaml is missing"
+    except (ValueError, TypeError, KeyError, AttributeError, yaml.YAMLError):
         return "its backup.yaml cannot be read"
     return None
 
 
+known = set()
+for machine in query("/1.0/instances?recursion=1&all-projects=true"):
+    project = machine.get("project") or "default"
+    known.add(machine["name"] if project == "default" else project + "_" + machine["name"])
 options = "nosuid,nodev,noexec,subvolid=5"
 if subprocess.run(["mount", "-o", options, disk, top], stdin=subprocess.DEVNULL).returncode:
     stop("the Computers disk cannot be mounted to check its machines")
 try:
     store = os.path.join(top, "agnes-set-aside")
+    folders("agnes-set-aside")
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
 
     def move(folder, name):
@@ -658,12 +688,15 @@ try:
     for folder, kind in KINDS:
         for name in folders(folder):
             reason = fault(folder, kind, name)
+            if reason and name in known:
+                stop(f"the machine {name} cannot be recovered ({reason}), but Incus already has one of that name; nothing is moved")
             if reason:
-                move(folder + "-snapshots", name)
                 move(folder, name)
+                move(folder + "-snapshots", name)
                 warn(f"the machine {name} cannot be recovered ({reason}); it was moved to agnes-set-aside on the Computers disk, and its home is kept")
+        left = set(folders(folder))
         for name in folders(folder + "-snapshots"):
-            if name not in folders(folder) and folders(folder + "-snapshots", name):
+            if name not in left and folders(folder + "-snapshots", name):
                 move(folder + "-snapshots", name)
                 warn(f"the snapshots of the missing machine {name} were moved to agnes-set-aside on the Computers disk")
     subprocess.run(["btrfs", "filesystem", "sync", top], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, check=True)
@@ -710,7 +743,7 @@ for folder, kind in (("containers", "container"), ("virtual-machines", "virtual-
             links.append(folder + "-snapshots")
         for link in links:
             path = os.path.join(incus, link, name)
-            if not os.path.islink(path) or os.readlink(path) != os.path.join(pool, link, name):
+            if not os.path.islink(path) or os.path.realpath(path) != os.path.realpath(os.path.join(pool, link, name)):
                 missing.append("the link " + path)
 if missing:
     stop("the recovery left out " + ", ".join(missing) + "; restarting the host starts it over")
@@ -975,6 +1008,9 @@ pool() {
     settle_devices
   fi
   if [ "$MARKER_PHASE" = verified ]; then
+    if ! pool_on_disk; then
+      fail "the pool agnes is not on the Computers disk that was recovered (its source is ${POOL_SOURCE:-unknown})"
+    fi
     await_pool
     finish_recovery
     grow_pool
@@ -987,6 +1023,7 @@ pool() {
   elif [ -z "$POOL_STATUS" ] && [ ! -e "$DISK" ]; then
     create_loop_pool
   elif [ -z "$POOL_STATUS" ]; then
+    hold_sidecar
     classify_disk
     marker_uuid
     if incus_is_empty; then
