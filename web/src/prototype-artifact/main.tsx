@@ -33,6 +33,9 @@ setAppNavigate((href) => {
   return true
 })
 host.navigate = (href) => router.history.push(href)
+host.back = () => router.history.back()
+host.refresh = () => void queryClient.invalidateQueries()
+router.subscribe('onResolved', (event) => host.at?.(event.toLocation.href))
 
 const mount = document.getElementById('agnes-spa')
 if (!mount) throw new Error('#agnes-spa mount point missing')

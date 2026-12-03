@@ -36,6 +36,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from prototype_artifact_page import (
     STAGE_ID,
     WINDOW_CLOSE,
+    Coverage,
     Description,
     describe,
     document_head,
@@ -47,7 +48,7 @@ from prototype_artifact_page import (
 from prototype_artifact_share import ShareRefused, guard_profile, list_comments
 from prototype_artifact_share import answer as answer_comments
 from prototype_artifact_share import publish as publish_artifact
-from ui_flow import NOTES, PROTOTYPE, evidence, sandbox_of
+from ui_flow import NOTES, PROTOTYPE, evidence, mode_of, sandbox_of
 
 ROOT = Path(__file__).resolve().parents[2]
 WEB = ROOT / "web"
@@ -120,6 +121,7 @@ class Recording:
     redirects: dict[str, str] = field(default_factory=dict)
     answers: list[dict[str, Any]] = field(default_factory=list)
     document: str = ""
+    whole_app: bool = False
 
     def manifest(self) -> dict[str, Any]:
         return {
@@ -131,6 +133,7 @@ class Recording:
             "source": {"origin": self.origin, "world": world_name()},
             "pages": self.pages,
             "redirects": self.redirects,
+            "wholeApp": self.whole_app,
             "answers": self.answers,
         }
 
@@ -215,16 +218,39 @@ def scrub_bootstrap(html: str) -> str:
     )
 
 
-def page_paths(states: Path | None, extra: list[str]) -> list[str]:
-    paths = list(DEFAULT_PAGES)
-    if states and states.exists():
-        for line in states.read_text(encoding="utf-8").splitlines():
-            _, sep, rest = line.partition(":")
-            words = rest.split("#")[0].split()
-            if sep and words and words[0].startswith("/"):
-                paths.append(words[0])
-    paths.extend(extra)
-    return list(dict.fromkeys(paths))
+def states_paths(states: Path | None) -> list[str]:
+    if not states or not states.is_file():
+        return []
+    paths = []
+    for line in states.read_text(encoding="utf-8").splitlines():
+        _, sep, rest = line.partition(":")
+        words = rest.split("#")[0].split()
+        if sep and words and words[0].startswith("/"):
+            paths.append(words[0])
+    return paths
+
+
+@dataclass
+class Plan:
+    start: str
+    paths: list[str]
+    depth: int
+    limit: int
+    whole_app: bool
+    note: str
+
+
+def screen_plan(whole_app: bool, start: str | None, named: list[str], depth: int | None, limit: int) -> Plan:
+    first = start or (named[0] if named else "/home")
+    if whole_app:
+        return Plan(
+            first, list(dict.fromkeys([*DEFAULT_PAGES, *named])), 1 if depth is None else depth, limit, True, ""
+        )
+    if not named:
+        note = "no screen is named by --path, the UI-flow states file or the handoff, so the whole app is recorded"
+        return Plan(first, list(DEFAULT_PAGES), 1 if depth is None else depth, limit, True, note)
+    screens = list(dict.fromkeys([first, *named]))
+    return Plan(first, screens, 0 if depth is None else depth, max(limit, len(screens)), False, "")
 
 
 def in_app_link(href: str, base: str) -> str | None:
@@ -460,7 +486,7 @@ class Page:
     swatches: dict[str, str]
 
 
-def staged(html: str, page: Page, branch: str, recorded_at: str) -> str:
+def staged(html: str, page: Page, branch: str, recorded_at: str, coverage: Coverage) -> str:
     html = html.replace(
         "</head>", document_head(page.title, page.swatches, page.description, page.start) + "</head>", 1
     )
@@ -470,7 +496,7 @@ def staged(html: str, page: Page, branch: str, recorded_at: str) -> str:
     if not opening or closing < 0:
         raise Refused("the start page has no body to place in the prototype window")
     inner = html[opening.end() : closing]
-    top = document_top(page.title, page.description, page.start, branch, recorded_at)
+    top = document_top(page.title, page.description, page.start, branch, recorded_at, coverage)
     stage = f'<div id="{STAGE_ID}" contenteditable="false"{opening.group(1)}>{inner}</div>'
     body = f'<body class="agnes-prototype-page">{top}{window_open(page.description, page.start)}{stage}{WINDOW_CLOSE}'
     return html[: opening.start()] + body + html[closing:]
@@ -565,7 +591,9 @@ def assemble(recording: dict[str, Any], document: str, base: str, out: Path, pag
     if placed:
         html = html.replace("</head>", placed.pop() + "</head>", 1)
     html = html.replace("</body>", "".join(deferred) + "</body>", 1)
-    return staged(html, page, str(recording.get("branch", "")), str(recording.get("recordedAt", "")))
+    names = [str(item.get("title") or item.get("path")) for item in recording.get("pages", [])]
+    coverage = Coverage(list(dict.fromkeys(names)), bool(recording.get("wholeApp")))
+    return staged(html, page, str(recording.get("branch", "")), str(recording.get("recordedAt", "")), coverage)
 
 
 def read_recording(html: str) -> dict[str, Any]:
@@ -615,6 +643,13 @@ def timed(step: str, times: dict[str, float]) -> Iterator[None]:
     began = time.monotonic()
     yield
     times[step] = time.monotonic() - began
+
+
+def states_file() -> Path | None:
+    try:
+        return evidence(sandbox_of(ROOT), mode_of(ROOT), "states.md")
+    except Exception:
+        return None
 
 
 def handoff_note() -> Path | None:
@@ -668,9 +703,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--base", help="the local verify instance (default: this checkout's)")
     parser.add_argument("--start", help="the screen the prototype opens on (default: the handoff's changed screen)")
     parser.add_argument("--path", action="append", default=[], help="another screen to record (repeatable)")
-    parser.add_argument("--states", type=Path, help="a UI-flow states.md whose paths are recorded too")
-    parser.add_argument("--depth", type=int, default=1, help="how many clicks deep to follow in-app links")
+    parser.add_argument(
+        "--states", type=Path, help="a UI-flow states.md whose screens are recorded (default: this branch's)"
+    )
+    parser.add_argument(
+        "--depth", type=int, help="how many clicks deep to follow in-app links (default: 0, or 1 with --whole-app)"
+    )
     parser.add_argument("--limit", type=int, default=70, help="at most this many screens")
+    parser.add_argument(
+        "--whole-app",
+        action="store_true",
+        help="record the main screens of the whole app and the links one click from them, not only the named screens",
+    )
     parser.add_argument("--out", type=Path, default=Path(tempfile.gettempdir()) / "agnes-prototype-artifact")
     parser.add_argument("--title", help="artifact title (default: Prototype: <topic>)")
     parser.add_argument(
@@ -703,9 +747,18 @@ def main(argv: list[str] | None = None) -> int:
         page, design_ref = build_page(args) if args.command in ("build", "publish") else (None, None)
         if args.command in ("record", "publish"):
             base = args.base or default_base()
-            start = page.start if page else (args.start or describe([], handoff_note()).start or "/home")
+            description = page.description if page else describe(args.description, handoff_note())
+            named = list(
+                dict.fromkeys([*args.path, *states_paths(args.states or states_file()), *description.routes()])
+            )
+            plan = screen_plan(args.whole_app, args.start or description.start, named, args.depth, args.limit)
+            if plan.note:
+                print(f"prototype: {plan.note}")
+            what = "the whole app" if plan.whole_app else f"{len(plan.paths)} named screens: {', '.join(plan.paths)}"
+            print(f"prototype: recording {what}")
             with timed("record", times):
-                recording = record(base, start, page_paths(args.states, args.path), args.depth, args.limit)
+                recording = record(base, plan.start, plan.paths, plan.depth, plan.limit)
+            recording.whole_app = plan.whole_app
             recording_path.write_text(json.dumps(recording.manifest(), ensure_ascii=False), encoding="utf-8")
             document_path.write_text(recording.document, encoding="utf-8")
             print(
@@ -715,6 +768,7 @@ def main(argv: list[str] | None = None) -> int:
             base = args.base or default_base()
             guard_source(base)
             manifest = json.loads(recording_path.read_text(encoding="utf-8"))
+            page.start = str(manifest.get("start") or page.start)
             with timed("build", times):
                 html = assemble(manifest, document_path.read_text(encoding="utf-8"), base, out, page)
             html_path.write_text(html, encoding="utf-8")

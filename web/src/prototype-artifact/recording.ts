@@ -83,7 +83,7 @@ const explain = (status: number, mark: string, detail: string) =>
     headers: { 'content-type': 'application/json', 'x-agnes-prototype': mark },
   })
 
-export const createReplay = (recording: Recording, marks: Marks): Replay => {
+export const createReplay = (recording: Recording, marks: Marks, onMissing: () => void): Replay => {
   const exact = new Map<string, RecordedAnswer>()
   const byPath = new Map<string, RecordedAnswer>()
   let lastSimulated = 0
@@ -127,6 +127,7 @@ export const createReplay = (recording: Recording, marks: Marks): Replay => {
         quiet,
         detail: url.pathname,
       })
+      if (!quiet) onMissing()
       return explain(404, 'not-recorded', `Not recorded in this prototype: ${url.pathname}`)
     }
     marks.add('simulated', 'this needs a live server, so nothing was sent or saved', {

@@ -49,6 +49,42 @@ const stageElement = () => document.getElementById(STAGE_ID)
 const shown = (layer: Element) =>
   layer instanceof HTMLDialogElement ? layer.open : layer.getClientRects().length > 0
 
+const TABBABLE =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+
+const visible = (element: Element) => element.getClientRects().length > 0
+
+const tabbable = (root: ParentNode) =>
+  [...root.querySelectorAll<HTMLElement>(TABBABLE)].filter(visible)
+
+const markButtons = (stage: HTMLElement) => {
+  const host = stage.querySelector('agnes-prototype-marks')
+  return { host, buttons: host?.shadowRoot ? tabbable(host.shadowRoot) : [] }
+}
+
+const keepFocusInStage = (event: KeyboardEvent, stage: HTMLElement) => {
+  const items = tabbable(stage)
+  const { host, buttons } = markButtons(stage)
+  const first = items[0] ?? buttons[0]
+  const lastMark = buttons.at(-1)
+  const active = document.activeElement
+  if (!first) return
+  const inMarks = active !== null && active === host
+  const shadowActive = inMarks ? host?.shadowRoot?.activeElement : null
+  const leaving =
+    !active || !stage.contains(active)
+      ? true
+      : event.shiftKey
+        ? active === items[0]
+        : inMarks
+          ? shadowActive === lastMark
+          : !lastMark && active === items.at(-1)
+  if (!leaving) return
+  event.preventDefault()
+  const target = event.shiftKey && stage.contains(active) ? (lastMark ?? items.at(-1)) : first
+  target?.focus()
+}
+
 const layerOpen = () => [...(stageElement()?.querySelectorAll(OPEN_LAYERS) ?? [])].some(shown)
 
 const scrollStage = (...args: [ScrollToOptions?] | [number, number]) => {
@@ -66,6 +102,20 @@ const topInStage = (element: Element) => {
   const frame = stage.getBoundingClientRect()
   const scale = stage.offsetHeight ? frame.height / stage.offsetHeight : 1
   return (box.top - frame.top) / (scale || 1) + stage.scrollTop
+}
+
+export const localRect = (element: Element) => {
+  const stage = stageElement()
+  const box = element.getBoundingClientRect()
+  if (!stage) return { left: box.left, top: box.top, width: box.width, height: box.height }
+  const frame = stage.getBoundingClientRect()
+  const scale = stage.offsetWidth ? frame.width / stage.offsetWidth || 1 : 1
+  return {
+    left: (box.left - frame.left) / scale,
+    top: (box.top - frame.top) / scale,
+    width: box.width / scale,
+    height: box.height / scale,
+  }
 }
 
 const showLanguage = (language: string) => {
@@ -155,6 +205,10 @@ export const createStage = (): Stage => {
   }
 
   window.addEventListener('resize', fit)
+  window.addEventListener('keydown', (event) => {
+    const stage = stageElement()
+    if (event.key === 'Tab' && expanded && stage) keepFocusInStage(event, stage)
+  })
   window.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape' || !expanded || event.defaultPrevented) return
     if (layerOpen()) return

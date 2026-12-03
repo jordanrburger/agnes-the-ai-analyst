@@ -2,6 +2,7 @@ import './host'
 import { userJustActed } from './activity'
 import { createMarks, type Marks } from './marks'
 import { explainLockedComposers } from './composerNote'
+import { createMissing } from './missing'
 import { createReplay, type Recording, type Replay } from './recording'
 import { createStage } from './stage'
 
@@ -138,6 +139,10 @@ const safeJson = (text: string): unknown => {
   }
 }
 
+const SERVER_GONE = 4512
+const CHAT_SESSION_STREAM = /^\/api\/chat\/sessions\/[^/]+\/stream$/
+const REFUSE_AFTER_MS = 400
+
 const shimStreams = (marks: Marks) => {
   class SilentStream extends EventTarget {
     static readonly CONNECTING = 0
@@ -169,15 +174,36 @@ const shimStreams = (marks: Marks) => {
       const event = new Event('open')
       this.onopen?.call(this, event)
       this.dispatchEvent(event)
+      if (CHAT_SESSION_STREAM.test(new URL(this.url, document.baseURI).pathname)) this.answerReady()
+    }
+    private answerReady() {
+      const message = new MessageEvent('message', {
+        data: JSON.stringify({ type: 'runner_ready' }),
+      })
+      this.onmessage?.call(this, message)
+      this.dispatchEvent(message)
     }
     close() {
       this.readyState = 3
     }
     send() {
+      const acted = userJustActed()
       marks.add('simulated', 'this needs a live server, so nothing was sent or saved', {
-        quiet: true,
+        quiet: !acted,
         detail: `live connection ${new URL(this.url, document.baseURI).pathname}`,
       })
+      if (acted) window.setTimeout(() => this.refuse(), REFUSE_AFTER_MS)
+    }
+    private refuse() {
+      if (this.readyState === 3) return
+      this.readyState = 3
+      const event = new CloseEvent('close', {
+        code: SERVER_GONE,
+        reason: 'prototype',
+        wasClean: true,
+      })
+      this.onclose?.call(this, event)
+      this.dispatchEvent(event)
     }
   }
   class SilentEventSource extends SilentStream {
@@ -297,6 +323,8 @@ const stayInPlace = (recording: Recording, marks: Marks) => {
 const SUCCESS_HOLD_MS = 600
 const SIMULATED_RECENTLY_MS = 3000
 
+const UNDO_AFTER_MS = 900
+
 const holdSuccess = (replay: Replay, marks: Marks) => {
   window.agnesPrototypeSuccess = (text, show, undo) => {
     let dismiss: (() => void) | null = null
@@ -304,8 +332,12 @@ const holdSuccess = (replay: Replay, marks: Marks) => {
     if (undo) {
       marks.add(
         'simulated',
-        `the app would confirm "${text}", but nothing is saved in the prototype`,
+        `the app would confirm "${text}", but nothing is saved, so it is put back`,
       )
+      window.setTimeout(() => {
+        undo()
+        window.setTimeout(() => window.agnesPrototype?.refresh?.(), UNDO_AFTER_MS)
+      }, UNDO_AFTER_MS)
       return () => undefined
     }
     window.setTimeout(() => {
@@ -327,10 +359,11 @@ const install = () => {
   const recording = readRecording()
   const stage = createStage()
   const marks = createMarks(recording, stage)
-  const replay = createReplay(recording, marks)
+  const missing = createMissing(recording)
+  const replay = createReplay(recording, marks, missing.seen)
   holdSuccess(replay, marks)
   explainLockedComposers(() => window.agnesPrototypeBody?.() ?? document.body)
-  window.agnesPrototype = { start: recording.start }
+  window.agnesPrototype = { start: recording.start, at: missing.at }
   shimStorage()
   shimFetch(replay)
   shimXhr(replay)

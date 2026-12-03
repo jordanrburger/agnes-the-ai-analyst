@@ -1,6 +1,9 @@
 export interface PrototypeHost {
   start: string
   navigate?: (href: string) => void
+  back?: () => void
+  refresh?: () => void
+  at?: (href: string) => void
 }
 
 declare global {
@@ -11,6 +14,10 @@ declare global {
     agnesPrototypeBody?: () => HTMLElement
     agnesPrototypeTop?: (element: Element) => number
     agnesPrototypeScrollTo?: (...args: [ScrollToOptions?] | [number, number]) => void
-    agnesPrototypeSuccess?: (text: string, show: () => () => void, undo: boolean) => () => void
+    agnesPrototypeSuccess?: (
+      text: string,
+      show: () => () => void,
+      undo: (() => void) | null,
+    ) => () => void
   }
 }

@@ -1,0 +1,101 @@
+import './host'
+import type { Recording } from './recording'
+import { localRect } from './stage'
+
+export interface Missing {
+  at: (href: string) => void
+  seen: () => void
+}
+
+const LISTED_SCREENS = 12
+
+const STYLE = `
+:host { all: initial; position: fixed; z-index: 2147483000; display: flex; align-items: flex-start; justify-content: center; box-sizing: border-box; padding: 48px 24px; background: var(--ds-surface, Canvas); font: 14px/1.5 var(--ds-font, system-ui), sans-serif; color: var(--ds-text-primary, CanvasText); overflow: auto; }
+:host([hidden]) { display: none; }
+.card { max-width: 520px; width: 100%; }
+h2 { font-size: 20px; font-weight: 600; margin: 0 0 8px; }
+p { margin: 0 0 16px; color: var(--ds-text-muted, GrayText); }
+.mark { display: inline-block; margin: 0 0 12px; padding: 2px 10px; border-radius: var(--ds-radius-pill, 999px); background: var(--ds-warn-bg, Mark); color: var(--ds-warn-ink, MarkText); font-size: 12px; font-weight: 600; }
+button { font: inherit; color: inherit; cursor: pointer; border: 0; border-radius: var(--ds-radius-lg, 10px); padding: 6px 12px; min-height: 36px; background: var(--ds-surface-sunken, Canvas); }
+button:hover { background: var(--ds-state-hover, Canvas); }
+button:focus-visible { outline: var(--ds-focus-outline, 2px solid Highlight); outline-offset: 2px; }
+.back { margin: 0 0 20px; font-weight: 600; }
+h3 { font-size: 13px; font-weight: 600; margin: 0 0 8px; }
+ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+`
+
+const element = <K extends keyof HTMLElementTagNameMap>(tag: K, text = '', className = '') => {
+  const node = document.createElement(tag)
+  node.textContent = text
+  if (className) node.className = className
+  return node
+}
+
+const withoutHash = (href: string) => href.split('#')[0] ?? href
+
+export const createMissing = (recording: Recording): Missing => {
+  const recorded = new Set([
+    ...recording.pages.map((page) => page.path),
+    ...Object.keys(recording.redirects),
+    recording.start,
+  ])
+  let here = recording.start
+  const host = document.createElement('agnes-prototype-missing')
+  const root = host.attachShadow({ mode: 'open' })
+  const back = element('button', 'Back', 'back')
+  const screens = element('ul')
+  for (const page of recording.pages.slice(0, LISTED_SCREENS)) {
+    const item = element('li')
+    const go = element('button', page.title || page.path)
+    go.title = page.path
+    go.addEventListener('click', () => window.agnesPrototype?.navigate?.(page.path))
+    item.append(go)
+    screens.append(item)
+  }
+  back.addEventListener('click', () => window.agnesPrototype?.back?.())
+  const card = element('div', '', 'card')
+  card.append(
+    element('span', 'Not recorded', 'mark'),
+    element('h2', 'This screen is not part of the prototype'),
+    element(
+      'p',
+      'Only the screens this prototype is about were recorded, so this one cannot be shown. Nothing is wrong with it in the real app.',
+    ),
+    back,
+    element('h3', 'Recorded screens'),
+    screens,
+  )
+  root.append(element('style', STYLE), card)
+  host.hidden = true
+
+  const place = () => {
+    const area = document.querySelector('#main-content') ?? document.getElementById('agnes-spa')
+    if (!area) return
+    const box = localRect(area)
+    host.style.left = `${box.left}px`
+    host.style.top = `${box.top}px`
+    host.style.width = `${box.width}px`
+    host.style.height = `${box.height}px`
+  }
+
+  const show = () => {
+    if (!host.isConnected) (window.agnesPrototypeBody?.() ?? document.body).append(host)
+    place()
+    host.hidden = false
+    back.focus()
+  }
+
+  window.addEventListener('resize', () => {
+    if (!host.hidden) place()
+  })
+
+  return {
+    at: (href) => {
+      here = withoutHash(href)
+      host.hidden = true
+    },
+    seen: () => {
+      if (!recorded.has(here) && host.hidden) show()
+    },
+  }
+}

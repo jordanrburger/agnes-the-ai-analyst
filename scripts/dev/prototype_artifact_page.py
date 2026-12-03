@@ -47,6 +47,8 @@ LABELS: dict[str, dict[str, str]] = {
         "back": "Back to the document",
         "language": "Language",
         "nothing": "Nothing is simulated beyond what the recording cannot answer.",
+        "recorded_only": "Only these screens were recorded: {screens}. Anything else shows Not recorded.",
+        "recorded_all": "The whole app was recorded ({count} screens); parts it does not hold show Not recorded.",
     },
     "cs": {
         "kicker": "Prototyp",
@@ -67,10 +69,13 @@ LABELS: dict[str, dict[str, str]] = {
         "back": "Zpět do dokumentu",
         "language": "Jazyk",
         "nothing": "Nic není simulované kromě toho, na co nahrávka nemá odpověď.",
+        "recorded_only": "Nahrané jsou jen tyto obrazovky: {screens}. Cokoli jiného ukáže Not recorded.",
+        "recorded_all": "Nahraná je celá aplikace ({count} obrazovek); co nahrávka nemá, ukáže Not recorded.",
     },
 }
 
 SECTION_KEYS = ("changed", "where", "simulated")
+UI_PATHS = ("web/src", "web/pages", "app/web")
 HEADING_ORDER = ("simulated", "where", "changed")
 HANDOFF_SECTIONS = {
     "Intended behaviour": "changed",
@@ -88,6 +93,12 @@ class Description:
 
     def languages(self) -> list[str]:
         return list(self.texts) or ["en"]
+
+    def routes(self) -> list[str]:
+        found = [self.start] if self.start else []
+        for sections in self.texts.values():
+            found.extend(path for line in sections.get("where", []) if (path := first_path([line])))
+        return list(dict.fromkeys(found))
 
 
 def git(*args: str) -> str:
@@ -162,7 +173,7 @@ def branch_commits() -> list[str]:
     base = git("config", "--get", f"branch.{branch}.agnesprotobase") or git("merge-base", "HEAD", "origin/main")
     if not base:
         return []
-    subjects = git("log", "--no-merges", "--first-parent", "--format=%s", f"{base}..HEAD").splitlines()
+    subjects = git("log", "--no-merges", "--first-parent", "--format=%s", f"{base}..HEAD", "--", *UI_PATHS).splitlines()
     return [f"- {subject}" for subject in subjects[:12] if not subject.lower().startswith(("chore: save work", "wip"))]
 
 
@@ -258,13 +269,28 @@ def blocks(lines: list[str]) -> str:
     return "".join(parts)
 
 
-def language_body(language: str, sections: dict[str, list[str]], start: str) -> str:
+@dataclass
+class Coverage:
+    screens: list[str]
+    whole_app: bool
+
+
+def coverage_line(words: dict[str, str], coverage: Coverage) -> str:
+    if coverage.whole_app:
+        return f'<p class="pa-recorded">{html.escape(words["recorded_all"].format(count=len(coverage.screens)))}</p>'
+    names = ", ".join(coverage.screens)
+    return f'<p class="pa-recorded">{html.escape(words["recorded_only"].format(screens=names))}</p>'
+
+
+def language_body(language: str, sections: dict[str, list[str]], start: str, coverage: Coverage) -> str:
     words = LABELS.get(language, LABELS["en"])
     parts = []
     for key in SECTION_KEYS:
         lines = sections.get(key) or ([words["nothing"]] if key == "simulated" else [])
         if lines:
             parts.append(f"<h2>{html.escape(words[key])}</h2>{blocks(lines)}")
+        if key == "simulated":
+            parts.append(coverage_line(words, coverage))
     parts.append(
         f'<p class="pa-go"><button type="button" data-prototype-go="{html.escape(start, quote=True)}">'
         f"{html.escape(words['open'])} <code>{html.escape(start)}</code></button></p>"
@@ -299,7 +325,9 @@ def document_head(title: str, swatches: dict[str, str], description: Description
     )
 
 
-def document_top(title: str, description: Description, start: str, branch: str, recorded_at: str) -> str:
+def document_top(
+    title: str, description: Description, start: str, branch: str, recorded_at: str, coverage: Coverage
+) -> str:
     languages = description.languages()
     switch = ""
     if len(languages) > 1:
@@ -311,7 +339,7 @@ def document_top(title: str, description: Description, start: str, branch: str, 
             f'<div class="pa-lang" role="group" aria-label="{html.escape(LABELS["en"]["language"])}">{buttons}</div>'
         )
     bodies = "".join(
-        f'<div data-lang="{lang}">{language_body(lang, description.texts.get(lang, {}), start)}</div>'
+        f'<div data-lang="{lang}">{language_body(lang, description.texts.get(lang, {}), start, coverage)}</div>'
         for lang in languages
     )
     meta = f"{both('recorded', languages)} · {html.escape(recorded_at)} · {both('branch', languages)} <code>{html.escape(branch)}</code>"
