@@ -44,6 +44,11 @@ _THROTTLE_WAITING_HANDLERS = {
     "/api/artifacts/by-code/{words}",
 }
 
+_DISCONNECT_WATCHING_HANDLERS = {
+    "/api/artifacts/{artifact_id}/data/{name}",
+    "/api/artifacts/{artifact_id}/data/{name}/runs",
+}
+
 
 def test_main_origin_artifact_handlers_are_sync():
     offenders = [
@@ -51,7 +56,7 @@ def test_main_origin_artifact_handlers_are_sync():
         for router in _routers()
         for route in router.routes
         if inspect.iscoroutinefunction(getattr(route, "endpoint", None))
-        and route.path not in _BODY_STREAMING_HANDLERS | _THROTTLE_WAITING_HANDLERS
+        and route.path not in _BODY_STREAMING_HANDLERS | _THROTTLE_WAITING_HANDLERS | _DISCONNECT_WATCHING_HANDLERS
     ]
     assert offenders == []
 
