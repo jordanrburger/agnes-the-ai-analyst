@@ -199,6 +199,11 @@ who receives it:
   each responder's open reports and how long the oldest has waited, the
   reports waiting for triage, and how often triage was unsure or failed
   over the last 7 days.
+- `/admin/issues/connectors`: Issue Connectors, each one with its status,
+  settings, last fetch and events not yet posted. **New Issue Connector**
+  creates one and shows its token once; a row's menu edits its settings,
+  rotates its token (earlier tokens stop working), resumes filing and
+  resyncs it. Shown wherever `/admin/issues` is.
 Four pages in this section are **hidden by default** — they redirect home and
 have no sidebar row unless the instance turned them back on, so do not send
 anyone to one without checking `/admin/server-config` first. Each is one flag
