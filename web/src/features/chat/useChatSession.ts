@@ -983,20 +983,6 @@ export const useChatSession = ({
         for (const submit of submits) giveBack(submit.clientMsgId)
         live.current.journeys.cancel('chat_first_token')
       },
-      onWithdrawn: (submits) => {
-        const id = live.current.chatId
-        const ids = submits.map((s) => s.clientMsgId)
-        const last = submits[submits.length - 1]
-        if (last) {
-          const extras = submitExtras.current.get(last.clientMsgId) ?? EMPTY_TAKEN
-          live.current.onRestoreDraft(stripLines(last.text, extras.uploads))
-        }
-        for (const clientMsgId of ids) giveBack(clientMsgId)
-        if (id) updatePending(id, (list) => list.filter((s) => !ids.includes(s.id)))
-        dispatch({ type: 'undelivered', clientMsgIds: ids })
-        for (const clientMsgId of ids) dispatch({ type: 'discard', clientMsgId })
-        live.current.journeys.cancel('chat_first_token')
-      },
       onSendFailure: (copy) => setLine({ text: copy, tone: 'error', origin: 'send' }),
       onStopCopy: (copy, tone) => {
         if (copy === STOP_COPY.confirmed)

@@ -54,7 +54,7 @@ export const QUIESCE_DEADLINE_MS = 120_000
 const QUIESCE_FIRST_DELAY_MS = 2_000
 const QUIESCE_MAX_DELAY_MS = 10_000
 export const IDLE_RETRY_FIRST_MS = 15_000
-export const IDLE_RETRY_MAX_MS = 300_000
+export const IDLE_RETRY_MAX_MS = 60_000
 export const OUTBOX_DEADLINE_MS = 120_000
 const OUTBOX_RETRY_MS = 5_000
 const ABNORMAL_CLOSE = 1006
@@ -137,7 +137,6 @@ export interface StreamDeps {
   onFullRefresh: () => void
   onStatus: (status: StreamStatus) => void
   onUndelivered: (submits: UndeliveredSubmit[], note: boolean) => void
-  onWithdrawn?: (submits: UndeliveredSubmit[]) => void
   onAdmitting: (clientMsgId: string) => void
   onSendFailure: (copy: string) => void
   onStopCopy: (copy: string, tone: StopTone) => void
@@ -1301,10 +1300,7 @@ export const createChatStream = (deps: StreamDeps) => {
       return text === undefined ? [] : [{ clientMsgId, text }]
     })
     nudgeWaiting()
-    if (withdrawn.length > 0) {
-      if (deps.onWithdrawn) deps.onWithdrawn(withdrawn)
-      else deps.onUndelivered(withdrawn, false)
-    }
+    if (withdrawn.length > 0) deps.onUndelivered(withdrawn, false)
     return withdrawn.length > 0
   }
 

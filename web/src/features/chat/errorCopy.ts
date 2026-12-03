@@ -343,9 +343,9 @@ export const HISTORY_COPY = {
 
 export const SEND_FAILURE_COPY = {
   notReady:
-    "Couldn't reach the agent for two minutes, so your message wasn't sent. Use Retry to try again.",
+    'Couldn’t reach the agent for two minutes, so your message wasn’t sent. Use Retry to try again.',
   droppedBeforeReady:
-    "Couldn't reach the agent for two minutes, so your message wasn't sent. Use Retry to try again.",
+    'Couldn’t reach the agent for two minutes, so your message wasn’t sent. Use Retry to try again.',
   droppedBeforeSend:
     'The connection dropped before your message went out. Use Retry to send it again.',
 } as const
