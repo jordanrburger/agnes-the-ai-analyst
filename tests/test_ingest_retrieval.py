@@ -871,7 +871,12 @@ def test_relevance_floor_drops_weak_chunks():
         {"id": "weak", "file_id": "f2", "text": "what is the plan for the quarter", "embedding": weak},
         {"id": "unembedded", "file_id": "f3", "text": "starter motor wiring diagram for the plan", "embedding": None},
     ]
-    for query in ("what is the sourdough starter", "every sourdough starter", "kolik sourdough starter"):
+    for query in (
+        "what is the sourdough starter",
+        "every sourdough starter",
+        "how many sourdough starter",
+        "kolik sourdough starter",
+    ):
         on, _ = retrieval.rank_chunks(chunks, query, q_vec=q_vec)
         assert [ch["id"] for _s, ch in on] == ["match", "unembedded"], query
 
