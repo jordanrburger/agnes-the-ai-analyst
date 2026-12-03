@@ -200,6 +200,7 @@ export default function AddTileGallery({
   client,
   full,
   onClose,
+  restoreFocus,
   brand,
   onTrack,
 }: {
@@ -207,6 +208,7 @@ export default function AddTileGallery({
   client: Client
   full: boolean
   onClose: () => void
+  restoreFocus: () => void
   brand: string
   onTrack?: (text: string) => void
 }) {
@@ -538,7 +540,7 @@ export default function AddTileGallery({
               onTrack(handing)
               setHanding(null)
             }
-          : null
+          : restoreFocus
       }
       body={
         atLimit

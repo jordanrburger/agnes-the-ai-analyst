@@ -1,15 +1,17 @@
 import { Button } from '@keboola/design'
 import { Suspense, lazy, useState, type ComponentProps } from 'react'
 
-import { DialogShell } from '../../patterns/DialogShell'
+import { dialogOpener, DialogShell } from '../../patterns/DialogShell'
 import { StateView } from '../../patterns/StateView'
 
 const Gallery = lazy(() => import('./AddTileGallery'))
 
-export function AddTileDialog(props: ComponentProps<typeof Gallery>) {
-  const [opened, setOpened] = useState(false)
-  if (props.open && !opened) setOpened(true)
-  if (!props.open && !opened) return null
+export function AddTileDialog(props: Omit<ComponentProps<typeof Gallery>, 'restoreFocus'>) {
+  const [dialog, setDialog] = useState<{ open: boolean; opener: HTMLElement | null } | null>(null)
+  if (props.open !== (dialog?.open ?? false)) {
+    setDialog({ open: props.open, opener: props.open ? dialogOpener() : (dialog?.opener ?? null) })
+  }
+  if (!props.open && !dialog) return null
   return (
     <Suspense
       fallback={
@@ -28,7 +30,12 @@ export function AddTileDialog(props: ComponentProps<typeof Gallery>) {
         </DialogShell>
       }
     >
-      <Gallery {...props} />
+      <Gallery
+        {...props}
+        restoreFocus={() => {
+          if (dialog?.opener?.isConnected) dialog.opener.focus()
+        }}
+      />
     </Suspense>
   )
 }
