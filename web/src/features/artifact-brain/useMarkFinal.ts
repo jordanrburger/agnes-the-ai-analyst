@@ -1,6 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { createElement, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
+import { pluralize } from '../../patterns/pluralize'
 import { toast } from '../../patterns/toast'
 import { KEYS as DETAIL_KEYS } from '../artifact-detail/api'
 import { errorText } from '../artifact-viewer/settings/autosave'
@@ -84,12 +85,15 @@ export function useMarkFinal(
       return null
     }
     const description =
-      [failed > 0 ? `${failed} could not be marked as Final` : '', options.note?.() ?? '']
+      [
+        failed > 0 ? `${pluralize(failed, 'artifact')} could not be marked as Final` : '',
+        options.note?.() ?? '',
+      ]
         .filter(Boolean)
         .join('. ') || undefined
     if (done.length === 0) return 'None of them could be marked as Final.'
     if (choice?.brain) toast.success(summarizeBulk(done.map((r) => r.brain)), { description })
-    else toast.success(`Marked as Final: ${done.length}`, { description })
+    else toast.success(`${pluralize(done.length, 'artifact')} marked as Final`, { description })
     return null
   }
 
