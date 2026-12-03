@@ -225,6 +225,14 @@ list down to refresh it.
 
 Opening a conversation marks what you have read, the same way as on the web.
 
+Answers to messages you send from the iPhone are written for a phone screen:
+the number or verdict first in one or two sentences, at most one chart, a
+table cut to its top three rows, at most three suggested next steps, and the
+source and age of the data. A long answer goes into an artifact with a short
+summary and the link. Only the answers to your iPhone messages are shorter:
+when you carry on in the same conversation on the web, the answers there look
+as they always do.
+
 ### What an answer can show
 
 Answers look the way they do on the web:
