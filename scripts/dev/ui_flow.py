@@ -96,7 +96,8 @@ ROUNDS = "review-rounds"
 FULL_REVIEW = "review-full.md"
 VERIFY_LINE = "Verify fixes of"
 VERIFIED = re.compile(r"^Verified (F\d+):\s*(fixed\b)?", re.MULTILINE | re.IGNORECASE)
-FINDINGS_LINE = re.compile(r"^Findings:", re.MULTILINE)
+FINDINGS_LINE = re.compile(r"^Findings:(.*)$", re.MULTILINE)
+DECLARED_ID = re.compile(r"\bF\d+\b")
 INVENTORY_PREFIX = "inventory-"
 LISTED_PATHS = 8
 
@@ -862,8 +863,17 @@ def review_content_problem(text: str, full: str | None) -> str | None:
                 f"its check of the fixes gives no verdict for {', '.join(missing)}: one line "
                 "`Verified F<n>: fixed` or `Verified F<n>: still there, <what it sees>` per finding of the first review"
             )
-        if not FINDINGS_LINE.search(text):
+        closing = FINDINGS_LINE.search(text)
+        if closing is None:
             return "its check of the fixes has no `Findings:` line (`Findings: none`, or the ids of new findings)"
+        declared = set(DECLARED_ID.findall(closing.group(1)))
+        described = set(finding_ids(text))
+        if declared != described:
+            unmatched = ", ".join(sorted(declared ^ described, key=lambda found: int(found[1:])))
+            return (
+                f"its `Findings:` line and its finding entries disagree on {unmatched}: "
+                "each new finding has its own entry starting with its id, and the line lists exactly those ids"
+            )
         return None
     if not finding_ids(text) and not NO_FINDINGS.search(text):
         return "its findings carry no ids: each starts with `F1`, `F2`, …, or it says `Findings: none`"
