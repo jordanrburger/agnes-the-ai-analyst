@@ -575,6 +575,14 @@ head saying the analysis completed (a status saying the review was skipped appro
   merged result once (`ci.yml` runs on `merge_group`), and merges. The merge
   method is the queue's (merge commit), set in the ruleset, not per PR.
   GitHub deletes the head branch after the queue merges it (repo setting *Automatically delete head branches*).
+- **An ejection is posted to the PR.** When the queue removes a PR for failed
+  checks, a timeout or a conflict, `.github/workflows/mq-ejection-comment.yml`
+  runs `scripts/ci/mq_triage.py triage <N>` and comments on the PR, addressed
+  to its author: the cause class, the merge-group runs and failures, and the one
+  next step (fix it here, re-queue, or wait until the PR queued ahead that
+  caused it has left). When the triage cannot classify the removal, the comment
+  says so. A landing or a manual removal posts nothing. The
+  `merge-queue-babysit` skill says what each class allows.
 - **A PR sitting `BEHIND` is normal.** `main` no longer requires an up-to-date
   branch. Do not merge `main` into a PR because `main` moved; the queue tests
   the merged result. Sync before a build wave, before review, and when a
