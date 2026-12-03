@@ -259,5 +259,6 @@ def test_only_a_message_a_person_typed_starts_a_new_count_of_review_rounds() -> 
     assert not gate.is_person_prompt({"prompt": "You are the agnes-app-reviewer agent. Read its file and follow it."})
     assert not gate.is_person_prompt({"prompt": "Follow .claude/agents/agnes-reviewer-ui.md on the last commit."})
     assert not gate.is_person_prompt({"prompt": "check the popover", "agent_id": "agent-1"})
+    assert not gate.is_person_prompt({"prompt": "You are `agnes-app-reviewer`. Review the updated popover."})
     assert gate.is_person_prompt({"prompt": "Please have agnes-app-reviewer check the updated popover again."})
     assert not gate.is_person_prompt({})

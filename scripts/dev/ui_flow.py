@@ -696,7 +696,7 @@ def note_todos(sandbox: Sandbox, mode: str, changed_at: float, changed: list[str
 
 def proposal_name(pattern_file: str) -> str:
     name = Path(pattern_file).name
-    return name if name[:1].islower() else name.split(".")[0]
+    return name if name[:1].islower() and name.endswith(".css") else name.split(".")[0]
 
 
 def pattern_proposal_todo(mode: str, changed: list[str], note: str, where: str) -> Todo | None:

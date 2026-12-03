@@ -29,7 +29,7 @@ APP_REVIEWERS = ("agnes-app-reviewer", "agnes-prototype-reviewer")
 REVIEWER_AGENTS = (REVIEWER, *APP_REVIEWERS)
 _REVIEWER_NAMES = "|".join(re.escape(name) for name in REVIEWER_AGENTS)
 REVIEWER_BRIEF = re.compile(
-    rf"\bYou are (?:the |an? )?(?:{_REVIEWER_NAMES})\b|agents/(?:{_REVIEWER_NAMES})\.(?:md|toml)\b"
+    rf"\bYou are (?:the |an? )?[`*\"']*(?:{_REVIEWER_NAMES})\b|agents/(?:{_REVIEWER_NAMES})\.(?:md|toml)\b"
 )
 STATE_DIR = Path(tempfile.gettempdir()) / "agnes-ui-review-gate"
 BLOB_DIR = STATE_DIR / "blobs"
