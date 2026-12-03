@@ -78,7 +78,7 @@ export function CommentsSection({
     queryFn: () => client.comments(artifactId, filter),
   })
   const reactionsOf = useCommentReactions({
-    queryKey: ['artifact-detail', artifactId, 'comments'],
+    artifactId,
     send: (change) =>
       client.reactToComment(artifactId, change.threadId, {
         comment_id: change.commentId,

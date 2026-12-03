@@ -305,7 +305,7 @@ export function useComments(ctx: CommentsContext) {
     onError: (e) => toast.error(humanError(e)),
   })
   const reactionsOf = useCommentReactions({
-    queryKey: VIEWER_KEYS.threads(ctx.id),
+    artifactId: ctx.id,
     send: (change) =>
       artifactDetailApi(ctx.api).reactToComment(ctx.id, change.threadId, {
         comment_id: change.commentId,

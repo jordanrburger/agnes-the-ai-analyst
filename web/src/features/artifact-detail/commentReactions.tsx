@@ -5,6 +5,7 @@ import type { CommentReactions } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { humanError } from '../../api/errorMessages'
 import type { components } from '../../api/schema'
+import { VIEWER_KEYS } from '../artifact-viewer/api'
 import type { CommentThread } from './api'
 
 type Reply = components['schemas']['ArtifactCommentReply']
@@ -55,37 +56,45 @@ function withThread(list: ThreadList, thread: CommentThread): ThreadList {
   return { ...list, data: list.data.map((t) => (t.id === thread.id ? { ...t, ...thread } : t)) }
 }
 
+export function commentListKeys(artifactId: string): QueryKey[] {
+  return [['artifact-detail', artifactId, 'comments'], VIEWER_KEYS.threads(artifactId)]
+}
+
 export function useCommentReactions({
-  queryKey,
+  artifactId,
   send,
   mayReact,
 }: {
-  queryKey: QueryKey
+  artifactId: string
   send: (change: ReactionChange) => Promise<CommentThread>
   mayReact: boolean
 }): (comment: Comment, threadId: string) => CommentReactions {
   const queryClient = useQueryClient()
-  const mutationKey = ['comment-reaction', ...queryKey]
+  const mutationKey = ['comment-reaction', artifactId]
+  const families = commentListKeys(artifactId)
   const react = useMutation({
     mutationKey,
+    scope: { id: `comment-reaction:${artifactId}` },
     mutationFn: send,
     onMutate: async (change) => {
-      await queryClient.cancelQueries({ queryKey })
-      const before = queryClient.getQueriesData<unknown>({ queryKey })
-      queryClient.setQueriesData<unknown>({ queryKey }, (data: unknown) =>
-        isThreadList(data) ? withReaction(data, change) : data,
-      )
-      return { before }
+      for (const queryKey of families) {
+        await queryClient.cancelQueries({ queryKey })
+        queryClient.setQueriesData<unknown>({ queryKey }, (data: unknown) =>
+          isThreadList(data) ? withReaction(data, change) : data,
+        )
+      }
     },
     onSuccess: (thread) => {
       if (queryClient.isMutating({ mutationKey }) > 1) return
-      queryClient.setQueriesData<unknown>({ queryKey }, (data: unknown) =>
-        isThreadList(data) ? withThread(data, thread) : data,
-      )
+      for (const queryKey of families)
+        queryClient.setQueriesData<unknown>({ queryKey }, (data: unknown) =>
+          isThreadList(data) ? withThread(data, thread) : data,
+        )
     },
-    onError: (error, _change, context) => {
-      for (const [key, data] of context?.before ?? []) queryClient.setQueryData(key, data)
-      toast.error(humanError(error))
+    onError: (error) => toast.error(humanError(error)),
+    onSettled: () => {
+      if (queryClient.isMutating({ mutationKey }) > 1) return
+      for (const queryKey of families) void queryClient.invalidateQueries({ queryKey })
     },
     meta: { success: { inPlace: true }, errorShownInline: true },
   })
@@ -104,14 +113,14 @@ export function useCommentReactions({
           mine: mine === r.key,
         })),
         onToggle:
-          mayReact && !own
+          mayReact && (!own || mine)
             ? (key) => {
                 const picked = REACTIONS.find((r) => r.key === key)
                 if (!picked) return
                 mutate({
                   threadId,
                   commentId: comment.id,
-                  reaction: picked.key === mine ? null : picked.key,
+                  reaction: own || picked.key === mine ? null : picked.key,
                 })
               }
             : undefined,
