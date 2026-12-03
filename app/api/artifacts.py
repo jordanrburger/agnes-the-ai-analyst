@@ -3402,7 +3402,8 @@ def get_data_query(
     computes that caller's own rows on the spot rather than answering ``404``
     — it runs the artifact's queries as the caller, subject to the same
     refresh cooldown and daily refresh cap a manual refresh is (``409`` once
-    the daily cap is exhausted). ``artifact.data_mode == "none"`` is ``409
+    the daily cap is exhausted); ``compute=false`` reads only a stored result,
+    runs nothing and requests no security review. ``artifact.data_mode == "none"`` is ``409
     data_disabled``; an unknown query ``name`` is ``404 no_such_query``; a
     known query with genuinely no result (after the compute-on-read above has
     had its chance) is ``404 no_snapshot``. The result's ``error`` field
@@ -3422,6 +3423,7 @@ def get_data_query(
             viewer=user,
             http_request=request,
             compute=compute,
+            schedule_review=compute,
             reader=browser_reader(request, user),
         )
     except ArtifactError as exc:
