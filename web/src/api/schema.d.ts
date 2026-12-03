@@ -95678,7 +95678,9 @@ export interface operations {
     };
     get_data_query_api_artifacts__artifact_id__data__name__get: {
         parameters: {
-            query?: never;
+            query?: {
+                compute?: boolean;
+            };
             header?: {
                 authorization?: string | null;
             };

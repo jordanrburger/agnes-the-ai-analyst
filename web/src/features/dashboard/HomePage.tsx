@@ -434,8 +434,8 @@ function NewForYou({ client, unread }: { client: Client; unread?: number }) {
   )
 }
 
-export function NoDataYet({ askHref }: { askHref: string }) {
-  return (
+export function NoDataYet({ askHref, numbers }: { askHref: string; numbers?: ReactNode }) {
+  const empty = (
     <LandingEmpty
       title="You don’t have access to any data yet"
       action={
@@ -447,6 +447,13 @@ export function NoDataYet({ askHref }: { askHref: string }) {
       Your admin decides which data each team can use. Ask for access and you can start asking
       questions as soon as it’s granted.
     </LandingEmpty>
+  )
+  if (!numbers) return empty
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-6">
+      {empty}
+      {numbers}
+    </div>
   )
 }
 
@@ -750,7 +757,7 @@ export function HomeBlocks({
     leadRef,
     viewer,
   )
-  if (blocked) return <NoDataYet askHref={askHref} />
+  if (blocked) return <NoDataYet askHref={askHref} numbers={blocks.numbers} />
   const guess = latch === null && !editing ? remembered : undefined
   const guessed =
     guess?.kind === 'start' && guess.steps.length > 0 && isDefaultLayout(layout) ? guess : undefined
@@ -881,7 +888,6 @@ export function HomeColumn({
     [dayGroups(summary, layout)[0], tasksGroup(summary)].some(
       (group) => group?.state === 'ready' && group.items.length > 0,
     ) || recentArtifacts(ownArtifacts.data ?? []).length > 0
-  if (noData && !isAdmin && !hasWork) return <NoDataYet askHref={askHref} />
   const on = (key: HomeSection) => sectionOn(layout, key) && sectionAvailable(features, key)
   const blocks: Partial<Record<HomeSection, ReactNode>> = {
     numbers: on('numbers') ? (
@@ -911,6 +917,8 @@ export function HomeColumn({
     triage: on('triage') && isAdmin ? <WorkspaceSection /> : null,
     pickup: on('pickup') ? <PickUp client={client} onAsk={onTrack} column /> : null,
   }
+  if (noData && !isAdmin && !hasWork)
+    return <NoDataYet askHref={askHref} numbers={blocks.numbers} />
   const items = columnOrder(layout).flatMap((key) => {
     const node = blocks[key]
     return node ? [{ key, label: sectionLabel(key), width: 'full' as const, node }] : []

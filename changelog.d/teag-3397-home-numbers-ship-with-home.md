@@ -1,2 +1,4 @@
 ### Changed
 - **Usage numbers, guided number adding and metrics come with Home.** Wherever Home is on, **Add a number** offers your usage figures and the semantic-layer metrics you can read, and Home helps you add your first number. The `home_usage_numbers` and `home_numbers_guided_add` switches are gone, and a value left for them in `instance.yaml` is ignored. `home_semantic_metric_numbers` is now a kill switch, on by default: turn it off where pinned metrics run too many paid warehouse queries.
+- **Opening Home never runs a warehouse query to suggest numbers.** Suggestions before your first number use only results already stored for you; a number runs live once you pin it. `GET /api/artifacts/{id}/data/{name}` takes `?compute=false` for such a stored-only read.
+- **Your numbers stay on Home without data access.** A person who can't read any table yet still sees **Your numbers** under the note about asking for access, so they can pin their own usage numbers.

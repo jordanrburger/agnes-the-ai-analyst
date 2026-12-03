@@ -3379,7 +3379,16 @@ def _require_reader_data_parity(user: Any, pub: dict) -> None:
 
 @router.get("/{artifact_id}/data/{name}", response_model=ArtifactQueryResult, response_model_exclude_unset=True)
 @read_once_per_request
-def get_data_query(name: str, request: Request, ctx: Any = Depends(_require_agent_read)) -> dict:
+def get_data_query(
+    name: str,
+    request: Request,
+    compute: bool = Query(
+        True,
+        description="False answers only from a result already stored for the caller: a viewer-mode query with none "
+        "answers `404 no_snapshot` instead of running.",
+    ),
+    ctx: Any = Depends(_require_agent_read),
+) -> dict:
     """One published query's current result, as the CALLER would see it.
 
     Declared after ``/data``/``/data/refresh`` so a literal path segment is
@@ -3407,7 +3416,13 @@ def get_data_query(name: str, request: Request, ctx: Any = Depends(_require_agen
     try:
         _require_reader_data_parity(user, pub)
         return read_query(
-            pub, name, level=level, viewer=user, http_request=request, reader=browser_reader(request, user)
+            pub,
+            name,
+            level=level,
+            viewer=user,
+            http_request=request,
+            compute=compute,
+            reader=browser_reader(request, user),
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc

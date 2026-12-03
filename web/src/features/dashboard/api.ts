@@ -203,10 +203,10 @@ export function homeDashboardApi(api: ApiClient, features: HomeFeatures = ALL_FE
           params: { path: { slug: app, metric }, query: { refresh } },
         }),
       ),
-    tileData: (artifactId: string, name: string): Promise<TileData> =>
+    tileData: (artifactId: string, name: string, compute = true): Promise<TileData> =>
       unwrap(
         api.GET('/api/artifacts/{artifact_id}/data/{name}', {
-          params: { path: { artifact_id: artifactId, name } },
+          params: { path: { artifact_id: artifactId, name }, query: { compute } },
         }),
       ),
     artifactAccess: async (artifactId: string): Promise<ArtifactAccess> => {

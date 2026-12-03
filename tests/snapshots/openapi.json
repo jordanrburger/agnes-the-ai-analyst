@@ -198155,7 +198155,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.49.8"
+    "version": "2026.49.9"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -259438,6 +259438,18 @@
             "schema": {
               "title": "Name",
               "type": "string"
+            }
+          },
+          {
+            "description": "False answers only from a result already stored for the caller: a viewer-mode query with none answers `404 no_snapshot` instead of running.",
+            "in": "query",
+            "name": "compute",
+            "required": false,
+            "schema": {
+              "default": true,
+              "description": "False answers only from a result already stored for the caller: a viewer-mode query with none answers `404 no_snapshot` instead of running.",
+              "title": "Compute",
+              "type": "boolean"
             }
           },
           {
