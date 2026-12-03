@@ -1812,7 +1812,10 @@ reader's filter narrows what the entry already shows and can never widen it;
 a filter that matches nothing returns no rows. A filtered number is verified
 like any other and can be inspected in *Check numbers* while it is kept; the
 filter a reader chose is shown separately from any limit their access puts on
-the data. From the command line use `agnes artifact query <id> <name>
+the data. On a report where each reader sees their own data and that opens
+all its numbers in one request (your admin's faster live-data opening), a
+filtered number or a number for a period you picked shows no verification chip:
+it is computed for you at once and not kept, so it was not checked. From the command line use `agnes artifact query <id> <name>
 --filter region=EMEA --from 2026-01-01 --to 2026-04-01`.
 
 **A date range readers pick.** When your admin has turned on reader
@@ -2638,7 +2641,11 @@ other words still comes up, and the part of it that matched best is named under
 the result (in `agnes artifact list`, as `section:`). The artifact's Pages are
 searched too: when the best match is on a Page, the result names that Page (in
 `agnes artifact list`, as `page:`). A search ranked this way
-shows at most 200 results. If the search model is not reachable, the search
+shows at most 200 results. By meaning it considers the passages closest to your
+question across the instance, so in a narrow view, such as your own artifacts,
+an artifact with no passage among them and none of your words may not be
+listed. An artifact edited or added moments ago can for a while be found by its
+words only. If the search model is not reachable, the search
 falls back to matching words and still answers. `agnes artifact list` says which
 way the search ran in a `search:` line above `source: server`, and `--json --envelope`
 carries it as `search_mode`, `reranked` and `partial`.

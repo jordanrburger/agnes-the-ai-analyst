@@ -83,9 +83,7 @@ def critical(values: dict[str, Any], current: dict[str, Any]) -> bool:
 
 
 def ask_mark(owner: dict[str, Any], agent_id: str) -> str:
-    from src.agent_chat_setup.switch import opens_ready
-
-    if opens_ready() and not approval_level.level_chosen(str(owner.get("email") or ""), agent_id):
+    if not approval_level.level_chosen(str(owner.get("email") or ""), agent_id):
         return ASK_DEFAULT
     return ASK_LEVEL
 

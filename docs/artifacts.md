@@ -999,6 +999,78 @@ hidden on a report that opens this way, because it reads the retained results a
 direct open no longer writes; a per-reader report that still opens through the
 refresh keeps it.
 
+**Reader filters and parameters through the direct path.** On a report that
+opens directly, `Agnes.run` sends a reader's filters or parameters through the
+same `POST /p/{share}/data/query` instead of `POST /p/{share}/data/{name}/runs`.
+An entry of `queries` may be an object: `{name, params}` for a sql entry that
+declares parameters, `{name, filters, time_range}` for a verified-metric entry;
+a name, or an object whose fields are absent, `null` or `{}`, runs the defaults.
+Each object is checked before anything runs exactly as a filtered run checks
+it (`FilteredRuns.plan`: metric governance, the approved contract, the metric
+owner's live policy and the entry's opt-in, the entry's fixed filters, of which
+a disjoint one matches no rows, its time-range bounds, the parameter
+declarations, types and ranges). An object those checks refuse gets its own
+error line with the status `/runs` gives it (`403` policy, `409` lapse, `422`
+values) and does not run; the other items still run. Only a malformed body, an
+unknown name, a plain name given twice, more than the manifest's query count
+plus 8 items, or an exhausted budget refuse the whole request. Objects whose
+values normalise to the same run (the same run key `/runs` computes, so `"CZ"`
+and `["CZ"]` are one) run once and answer with one line whose `items` names
+every position it answers. A metric
+variant runs the SQL the run compiles with the reader's filters, a parameter
+variant its own bound SQL, as the reader through the same steps as the defaults.
+Once it has run, a variant is checked again as `/runs` checks a result before
+serving it, table access and access policies first (`access_denied`), then a
+metric whose approval lapsed (`metric_lapsed`) or whose owner removed that
+filter dimension meanwhile (`filter_not_allowed`); each gives an error line and
+no rows. Its line adds `item` (its position in `queries`) and
+`filters`, the echo `/runs` returns (`{filters, time_range}` or `{params}`); it
+carries no verification, evidence or SQL, and the components draw no
+verification chip for it. Nothing is stored: no filtered cache entry, no run
+key, no result record. Each variant that runs charges one unit of the reader's
+own daily count of direct filtered runs (`max_refreshes_per_day` per reader and
+artifact, kept apart from the count of direct opens, so filtering can never use
+up opening the report; over it `429 filtered_runs_quota_exhausted`) and one
+unit of the identity's hourly filtered-run limit
+(`max_filtered_runs_per_identity_per_hour`, shared with `/runs`). The report's
+hourly filtered-run budget and its daily refresh count are not drawn by direct
+filtered runs. After the answer, each variant that ran writes an
+`artifact.data.filtered_run` row (`mode: direct`, the query, filter keys,
+whether a time range was set, parameter names and `ready`, `failed` or
+`not_run`, the outcome of the line actually sent; never a value). The helper
+sends the variants asked in one turn of the page in one request (split so no
+request body passes 60,000 bytes, under the 64 KiB limit, and with at most 2
+direct requests of the page in flight at a time, opens included, the rest
+queued until one finishes and dropped if superseded meanwhile), with filter
+values sorted and single values as one-item lists as the server normalises
+them, and keys every pending promise, line, error and kept result by the query
+name, that canonical variant and the UTC day it was asked. It answers a
+repeated variant from page memory without a request: at most 64 results and
+2 MiB of UTF-8, each for the report's refresh interval at most, all dropped on
+a successful open or refresh, on a refusal or a disclosure change. Any refused
+line of a query (a `4xx`) drops every kept variant of that query, except a
+refusal of that variant's own values (`422` with `invalid_filters`,
+`invalid_time_range`, `time_range_outside_entry`, `no_filters`,
+`params_not_allowed`, `filters_not_allowed`, `invalid_parameter_value`,
+`parameter_out_of_range`, `parameter_not_allowed`, `missing_parameter`,
+`unexpected_parameter`) or a result over its row or byte cap, which drop only
+that variant. Every refusal except `filter_not_allowed` and those own-value
+refusals also holds back success lines of requests sent before it: they are
+answered with that refusal and not kept, so `401`, a `403` access refusal,
+`404 feature_disabled`, a `409` lapse, `422 invalid_queries` and any unknown
+code stop older rows from showing, while a sibling variant with allowed
+filters still shows its fresh rows. A refused variant keeps the server's error code, as with
+`/runs`, so a KPI whose target refuses the filter falls back to its unfiltered
+target; only an execution failure (`5xx`) reads as `run_failed`. A component scopes its asks: a new selection of one
+widget, or that widget going back to the defaults, settles that widget's older
+ask as `superseded` without touching an ask another widget still holds, stops a
+request none of whose asks is still wanted, and keeps none of its result. A
+variant request answered `direct_open_busy` is sent once more after 1.5 s and
+then fails with that answer; it falls back to `/runs` only on
+`direct_unavailable` or a network failure before any answer, and a refusal or a
+stream that breaks after it started fails the asks without a fallback. Check
+numbers stays hidden on such a report.
+
 **Two modes, two different products:**
 
 - **`shared`** — every query runs under one admin-managed *service
@@ -3817,12 +3889,12 @@ nearest sections of the index (`hnsw.ef_search` set for the transaction), the ca
 access predicate is applied to that small set, and every section of the surviving
 artifacts is scored exactly; when fewer than 30 readable artifacts survive, it retries
 with the 1,000 nearest sections (2,000 with `features.artifact_search_index`, where
-`hnsw.ef_search` stays at 1,000) and then falls back to the exact scan under the access
-predicate, so no unreadable artifact ever reaches re-ranking or the answer. The
-candidates are what the nearest pass found, at least 30 when it stops there, so
-paging can end before 200 results. When the nearest passes found readable artifacts (word matches alone do not count), the exact scan gets half of the time left; if the
-deadline cuts it, those artifacts answer with `partial: true`. Without the index the exact
-scan runs directly. The one search index only picks the nearest sections: every score comes
+`hnsw.ef_search` stays at 1,000). The exact scan under the access predicate runs only when
+the nearest passes found no readable artifact (word matches alone do not count), and
+without the index it runs directly; either way no unreadable artifact reaches re-ranking
+or the answer. The candidates are what the nearest pass found, even when that is fewer
+than 30, so a search in a narrow view can list fewer artifacts than the view holds and
+paging can end before 200 results. The one search index only picks the nearest sections: every score comes
 from the section table. The nearest pass of Nearby and Similar sections still leaves out an
 outdated copy. With `search.reranker.*` set, the best `top_n` are
 re-ranked on their title and best section, plus the second-best section only when both

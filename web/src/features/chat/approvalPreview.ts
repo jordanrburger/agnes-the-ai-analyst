@@ -35,6 +35,10 @@ export interface ApprovalPreview {
   queries: ApprovalQuery[]
   queriesNote?: string
   facts: { label: string; value: string }[]
+  /** The facts are the decision itself (an app's declared wording): show them, not behind Details. */
+  factsOpen?: boolean
+  /** The app an app write runs in; the card's header names it, so its "Runs in … as you" note is left out. */
+  appLabel?: string
   link?: { href: string; label: string }
   message?: string
   destructive?: boolean
@@ -456,7 +460,7 @@ const question = (parts: Part[]): string => {
     .map((p) => p.text)
     .join('')
     .trim()
-    .replace(/\.$/, '')
+    .replace(/[.?]$/, '')
   return sentence ? `${sentence.charAt(0).toUpperCase()}${sentence.slice(1)}?` : 'Allow this?'
 }
 
@@ -504,8 +508,15 @@ const describeAction = (preview: Rec, who: string, args?: Rec): ApprovalPreview 
     kind: 'action',
     question: question(sentence.title),
     ...approvalButtons(tool, 'action', args),
+    // An app's write declares its own verb ("Accept", "Certify"); it replaces the generic Allow.
+    ...(text(preview.allow_label)
+      ? { allowLabel: text(preview.allow_label) as string, denyLabel: 'Not now', factsOpen: true }
+      : {}),
+    ...(text(preview.app_label) ? { appLabel: text(preview.app_label) as string } : {}),
     warnings: strings(preview.warnings),
-    notes: strings(preview.notes),
+    notes: text(preview.app_label)
+      ? strings(preview.notes).filter((note) => !/^Runs in .+ as you\.$/.test(note))
+      : strings(preview.notes),
     queries: queryList(preview.queries),
     facts: factList(preview.facts),
   }

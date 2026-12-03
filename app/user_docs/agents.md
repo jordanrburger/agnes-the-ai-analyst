@@ -61,7 +61,7 @@ The new agent uses only the resources both you and the agent helping you can alr
 ## Creating and setting up an agent
 
 **+** on [Agents](/agents) creates an agent at once and opens its conversation. It is called
-**New agent** and asks what it should do for you and what it should check with you before acting.
+**New agent** and asks what it should do for you.
 When you answer, it names itself after the job, and the answer shows **Rename** and **Undo**.
 A New agent you never wrote to is removed after a day, so a stray click leaves nothing behind.
 Where your administrator turned agent chat setup off, **+** asks for a name instead.

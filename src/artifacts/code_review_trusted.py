@@ -20,7 +20,7 @@ class TrustedScript(NamedTuple):
 TRUSTED_SCRIPTS: dict[str, TrustedScript] = {
     "/_static/agnes-components.js": TrustedScript(
         "artifacts/agnes-components.js",
-        "c117ccfb993fe40447cb501917f20d460864b6db723790fa69ee70276d284973",
+        "1c8564b46b8c4d2e0478ee09056690a5c2e04cc40a68ef24b9ad3a3757ceb4f6",
         "Agnes's report components. It defines the custom elements <agnes-kpi>, <agnes-table>, <agnes-chart>, "
         "<agnes-provenance>, <agnes-filter>, <agnes-time-filter> and <agnes-action>. Each element reads the "
         "query named in its query, target-query or options-query attribute through Agnes.data or Agnes.run "
@@ -34,7 +34,8 @@ TRUSTED_SCRIPTS: dict[str, TrustedScript] = {
         "chart, a Choose values list of buttons with a search box and a Show more button; a click on one of those "
         "buttons, a table row or a bar (found through Chart.js's own hit test, ignored when another handler already "
         "called preventDefault) sets that reader parameter on the other components, which re-request through "
-        "Agnes.run after a short pause, and outlines the picked bars by setting Chart.js border widths and a colour "
+        "Agnes.run after a short pause (with a fixed per-element scope string in its options when "
+        "Agnes.runsDirect(name) is true, so the helper replaces only that element's older request), and outlines the picked bars by setting Chart.js border widths and a colour "
         "read from the element's computed --agnes-selected-line or --ds-state-selected-line value, repainted when a "
         "prefers-color-scheme media query or a MutationObserver on the root element's data-theme, class or style "
         "attribute reports a theme change. It counts document focusin events only to tell whether the reader "

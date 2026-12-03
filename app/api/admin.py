@@ -13451,14 +13451,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "once, with an Undo. OFF by default. Takes effect on the next approval card."
             ),
         },
-        "agent_opens_ready": {
-            "kind": "bool",
-            "default": _flag_default("features", "agent_opens_ready", False),
-            "hint": (
-                "A new agent opens with its greeting, ready to use, without asking what to do and what to check "
-                "before acting. OFF by default. Takes effect on the next request."
-            ),
-        },
         "approval_levels": {
             "kind": "bool",
             "default": _flag_default("features", "approval_levels", False),
@@ -16466,6 +16458,10 @@ async def get_server_config_history(
 
 
 _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
+    ("features", "agent_opens_ready"): (
+        "it is ignored; every new agent opens its conversation with its greeting and asks no setup questions. "
+        "Send null to remove a leftover value."
+    ),
     ("features", "settings_card_outcomes"): (
         "it is ignored; agents always learn what happened to the settings cards they proposed and can withdraw "
         "a card proposed by mistake. Send null to remove a leftover value."

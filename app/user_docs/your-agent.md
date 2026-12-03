@@ -53,7 +53,7 @@ In Claude Code and Codex, the MCP tool `agent_ask` without an agent name asks yo
 
 ## Making agents
 
-When your administrator has turned on creating agents from chat, your agent makes another agent when you ask for one in your conversation with it: "create an agent that sends me a digest of open pull requests every Monday". It first looks at what you already have, asks at most one question, then names the agent, writes its job, gives it only the data, skills and connections that job needs and adds the schedules the job implies. When you said what the agent should check with you before acting, it opens with its greeting and asks nothing; otherwise it asks you that one thing in its own conversation.
+When your administrator has turned on creating agents from chat, your agent makes another agent when you ask for one in your conversation with it: "create an agent that sends me a digest of open pull requests every Monday". It first looks at what you already have, asks at most one question, then names the agent, writes its job, gives it only the data, skills and connections that job needs and adds the schedules the job implies. Its conversation opens with its greeting and it is ready to use; it checks with you before any write, send or delete unless you said otherwise.
 
 To change one of your agents, say it to {{ brand }}. In your own turn the change is made at once, and the chat shows it with **Undo**. A change that lets the agent do more waits until you choose **Apply change**. More: [Creating an agent from chat](/documentation/creating-agents-from-chat).
 

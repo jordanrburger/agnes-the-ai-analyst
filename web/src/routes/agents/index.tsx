@@ -22,6 +22,7 @@ import { usePaintGate } from '../../features/agents-list/usePaintGate'
 import { useRailHold } from '../../features/agents-list/useRailHold'
 import { useRailOpensHere } from '../../features/agents-list/useRailOpensHere'
 import { useRailAgentCount } from '../../features/agents-list/useRailAgentCount'
+import type { ConnectionPickRequest } from '../../features/agent-conversation/host'
 import type { PanelConversation, PanelFileAction } from '../../features/agent-conversation/model'
 import { scheduleHintOf } from '../../features/agent-conversation/model'
 import {
@@ -891,7 +892,7 @@ function AgentsRoute() {
     (PanelConversation & { agentId: string }) | null
   >(null)
   const [fileAction, setFileAction] = useState<{ n: number; request: PanelFileAction } | null>(null)
-  const [connectionPick, setConnectionPick] = useState(0)
+  const [connectionPick, setConnectionPick] = useState<ConnectionPickRequest | null>(null)
   const [connectable, setConnectable] = useState<ReadonlyMap<string, boolean>>(() => new Map())
   const panelConversation =
     openAgent &&
@@ -1485,7 +1486,14 @@ function AgentsRoute() {
     connectionMarks &&
     canAddConnection(openAgent)
       ? () => {
-          setConnectionPick((n) => n + 1)
+          setConnectionPick((current) => ({ n: (current?.n ?? 0) + 1 }))
+          if (!agentPanel.docked) agentPanel.set(false)
+        }
+      : undefined
+  const connectSource =
+    conversationOpen && canChat && bootstrap.user.can_chat === true && connectionMarks
+      ? (sourceId: string, fixHref: string) => {
+          setConnectionPick((current) => ({ n: (current?.n ?? 0) + 1, sourceId, fixHref }))
           if (!agentPanel.docked) agentPanel.set(false)
         }
       : undefined
@@ -1513,6 +1521,7 @@ function AgentsRoute() {
         detailRunId={detail?.agentId === openAgent.id ? detail.runId : null}
         onDetailRun={(id) => setDetail(id ? { agentId: openAgent.id, runId: id } : null)}
         onAddConnection={addConnection}
+        onConnectSource={connectSource}
         connectionMarks={connectionMarks}
         scheduleEdit={scheduleEdit?.agentId === openAgent.id ? scheduleEdit : null}
         onScheduleEditDone={() => setScheduleEdit(null)}

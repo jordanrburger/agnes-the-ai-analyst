@@ -6654,10 +6654,12 @@ def _direct_plan(request: Request, ctx: DataContext, live: Any, body: dict) -> t
         raise hold_error(hold)
     live.refuse_view_as_passthrough(ctx.artifact, ctx.user)
     live.require_person_session(ctx.artifact, ctx.user, request)
-    queries = live.direct_queries(ctx.artifact, body.get("queries"))
+    queries = live.direct_items(ctx.artifact, ctx.user, body.get("queries"))
+    variants = sum(1 for query in queries if query.plan is not None)
+    opens = int(any(query.plan is None and query.refusal is None for query in queries))
     admission = direct_stream.admit(ctx.user_id)
     try:
-        live.charge_direct_open(ctx.artifact, ctx.user)
+        live.charge_direct_open(ctx.artifact, ctx.user, opens=opens, variants=variants)
     except BaseException:
         direct_stream.release(admission)
         raise
@@ -6668,13 +6670,20 @@ def _direct_plan(request: Request, ctx: DataContext, live: Any, body: dict) -> t
 async def data_query(request: Request, ctx: DataContext = _DATA, live=_LIVE) -> Response:
     """Run the named queries of a per-reader report for this reader and stream each result as it finishes.
 
-    Body ``{queries: [name, ...], generation}``: the queries run with their
-    published defaults, as this reader, at most the reader's live-data query
-    slots at once. The answer is ``application/x-ndjson``: one line per query
-    in the order they finish, ``{name, generation, columns, rows, row_count,
-    truncated, refreshed_at, ms}`` or ``{name, generation, error: {code,
-    status, message}}``, then ``{done: true, generation}``. Nothing is kept on
-    the server. With the ``artifact_live_direct`` switch off, or for a report
+    Body ``{queries: [name | {name, params} | {name, filters, time_range}, ...],
+    generation}``: a name runs with the published defaults; an object runs a
+    sql entry with the reader's own parameters, or a verified-metric entry
+    with the reader's own filters, checked exactly as ``/data/{name}/runs``
+    checks them before anything runs; an object refused by those checks gets
+    its own error line and does not run, and objects with the same values run
+    once and answer with one line whose ``items`` names every position. Each runs as this reader, at most the
+    reader's live-data query slots at once. The answer is
+    ``application/x-ndjson``: one line per query in the order they finish,
+    ``{name, generation, item?, columns, rows, row_count, truncated,
+    refreshed_at, ms, filters?}`` or ``{name, generation, item?, error: {code,
+    status, message}}``, then ``{done: true, generation}``; ``item`` is the
+    position of an object in ``queries`` and ``filters`` echoes its values.
+    Nothing is kept on the server. With the ``artifact_live_direct`` switch off, or for a report
     that is not per-reader, it answers ``404 direct_unavailable`` and the page
     uses the refresh.
     """

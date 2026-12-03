@@ -5602,15 +5602,6 @@ FIELDS: dict[str, _Field] = {
         "is shared at once with an Undo. Sharing with everyone still asks. Off by default.",
         "control": "toggle",
     },
-    "features.agent_opens_ready": {
-        "label": "New agents open ready to use",
-        "area": "ai",
-        "group": "Agents",
-        "tier": "advanced",
-        "help": "A new agent opens its conversation with its greeting instead of asking what to do and what to "
-        "check before acting. A check-before rule is set while creating it or later. Off by default.",
-        "control": "toggle",
-    },
     "features.approval_levels": {
         "label": "Choose how much agents may do without asking",
         "area": "ai",

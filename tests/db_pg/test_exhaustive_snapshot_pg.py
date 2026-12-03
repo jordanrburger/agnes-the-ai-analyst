@@ -187,6 +187,8 @@ def test_document_counts_compute_over_complete_dated_files_and_recheck_their_rev
         counts.DocumentCountsQuery("Notes 20240131", date_from=date(2024, 1, 31), date_to=date(2024, 1, 31)),
     )
     assert compact.matched_files == 1 and compact.by_month == {"2024-01": 1}
+    every = counts.run_document_counts(READER, corpus, counts.DocumentCountsQuery())
+    assert every.status == "complete" and every.matched_files == every.inventory_files == 5
     count = counts._count
 
     def interleave(*args):
@@ -253,6 +255,8 @@ def test_narrow_log_count_in_a_large_inventory_preserves_coverage_and_rechecks_m
     assert len(revisions) == 5002 and ("photo-1", "") in revisions
     assert result.matched_files == 2 and result.total_occurrences == 4
     assert {row.filename for row in result.files} == {"Build.log", "Build.text"}
+    unread = counts.run_document_counts(READER, corpus, counts.DocumentCountsQuery(word="error"))
+    assert unread.status == "incomplete" and unread.total_occurrences is None and not unread.files
 
     count = counts._count
 
