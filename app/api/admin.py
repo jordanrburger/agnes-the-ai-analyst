@@ -56,7 +56,7 @@ from app.chat.copilot_background_policy import BACKGROUND_RUN_BUDGET_USD
 from app.config_env_refs import SECRET_KEY_PATTERNS, refused_env_refs
 from app.coordination import CoordinationUnavailable
 from app.cursor import MAX_INT4, MAX_OFFSET
-from app.instance_config import get_instance_brand_short, with_brand_deep
+from app.instance_config import get_instance_brand_short, with_brand, with_brand_deep
 from app.instance_overlay import load_raw_overlay as _load_raw_overlay
 from app.instance_overlay import overlay_write_lock as _overlay_write_lock
 from app.instance_overlay import replace_overlay_file as _replace_overlay_file
@@ -6035,7 +6035,7 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "artifacts.access_end_reminder_hours (the access-end reminder lead time) and "
         "artifacts.usage_telemetry.* (workspace usage telemetry config; its auth "
         "headers are a separate vault secret) and artifacts.chat.enabled (the "
-        "Ask {brand} instance switch) and artifacts.chat.selection_images (chart pictures "
+        "Ask Agnes instance switch) and artifacts.chat.selection_images (chart pictures "
         "per selection) and artifacts.download_mode (redirect or stream) and "
         "artifacts.object_store.endpoint_url/region (how the artifact "
         "store is reached; its key pair is a separate vault secret) and "
@@ -16869,7 +16869,7 @@ def _validate_retired_keys_in_patch(sections: dict[str, dict[str, Any]]) -> None
                 "error": "retired_key",
                 "section": path[0],
                 "field": field,
-                "message": f"{field} cannot be set: {reason}",
+                "message": f"{field} cannot be set: {with_brand(reason)}",
             },
         )
 
@@ -17720,7 +17720,7 @@ class RegisterTableRequest(BaseModel):
             "Only applies to source_type='bigquery'. When set, overrides "
             "the legacy bucket+source_table path construction. Use this "
             "to register a table whose BQ dataset name differs from the "
-            "{brand} ``bucket`` label."
+            "Agnes ``bucket`` label."
         ),
     )
     # v74 (#607) — distribution flag decoupled from query_mode. When true the
