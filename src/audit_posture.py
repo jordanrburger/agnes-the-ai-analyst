@@ -3772,6 +3772,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "report_cant_answer": "cant_answer_report.file",
     "cant_answer_reports_list": "exempt:self",
     "brain_score_sets_list": "exempt:ui_support",
+    "brain_overview": "exempt:self",
     "brain_score_run_show": "brain_score.run.read",
     "brain_score_compare": "brain_score.run.compare",
     "data_request_list": "data_request.list",
