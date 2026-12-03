@@ -1,0 +1,80 @@
+import { Button, Checkbox, FormGroup, Label, Textarea } from '@keboola/design'
+import { useId, useState } from 'react'
+import { DialogShell } from '../../patterns/DialogShell'
+import { DESCRIPTION_MAX, type MarkFinalTarget } from './types'
+
+export interface MarkFinalChoice {
+  brain: boolean
+  description: string
+}
+
+export function MarkFinalDialog({
+  targets,
+  pending,
+  error,
+  onConfirm,
+  onCancel,
+}: {
+  targets: readonly MarkFinalTarget[]
+  pending: boolean
+  error: string | null
+  onConfirm: (choice: MarkFinalChoice) => void
+  onCancel: () => void
+}) {
+  const descriptionId = useId()
+  const single = targets.length === 1 ? (targets[0] ?? null) : null
+  const anyCanAdd = targets.some((t) => t.canAddToBrain)
+  const [brain, setBrain] = useState(true)
+  const [description, setDescription] = useState(single?.summary ?? '')
+  const title = single ? `Mark “${single.title}” as Final` : `Mark ${targets.length} as Final`
+  return (
+    <DialogShell
+      open
+      title={title}
+      error={error ?? undefined}
+      onDismiss={() => !pending && onCancel()}
+      dirty={single !== null && description !== (single.summary ?? '')}
+      actions={
+        <>
+          <Button type="button" variant="invisible" disabled={pending} onClick={onCancel}>
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            variant="primary"
+            disabled={pending}
+            onClick={() => onConfirm({ brain: anyCanAdd && brain, description })}
+          >
+            {pending ? 'Marking…' : 'Mark as Final'}
+          </Button>
+        </>
+      }
+    >
+      {anyCanAdd ? (
+        <Checkbox
+          checked={brain}
+          disabled={pending}
+          onCheckedChange={(on) => setBrain(on === true)}
+        >
+          Add to the Brain
+        </Checkbox>
+      ) : (
+        <p className="tw:m-0 tw:text-sm">Ask the owner to add it to the Brain.</p>
+      )}
+      {single && anyCanAdd && brain && (
+        <FormGroup>
+          <Label htmlFor={descriptionId}>What the Brain shows about it</Label>
+          <Textarea
+            id={descriptionId}
+            value={description}
+            maxLength={DESCRIPTION_MAX}
+            minRows={3}
+            disabled={pending}
+            onValueChange={setDescription}
+          />
+        </FormGroup>
+      )}
+      {single && <p className="tw:m-0 tw:text-sm tw:text-neutral-500">Reaches: {single.reach}</p>}
+    </DialogShell>
+  )
+}

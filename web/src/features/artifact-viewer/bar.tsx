@@ -106,6 +106,7 @@ export function Marks({
   data,
   designFallback = false,
   space = false,
+  brain,
 }: {
   artifact: ArtifactView
   sharing: boolean
@@ -116,6 +117,7 @@ export function Marks({
   data?: ReactNode
   designFallback?: boolean
   space?: boolean
+  brain?: ReactNode
 }) {
   if (artifact.status === 'trashed') return <StatusMark tone="unavailable" />
   const live = (artifact.data_mode ?? 'none') !== 'none'
@@ -133,6 +135,7 @@ export function Marks({
           {artifact.status === 'final' && <StatusMark tone="ready" label="Final" />}
         </>
       )}
+      {artifact.status === 'final' && brain}
       {designFallback && (
         <TooltipProvider>
           <Tooltip

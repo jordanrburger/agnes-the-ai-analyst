@@ -1189,7 +1189,17 @@ function cardStatus(row: ArtifactRowData): ReactNode {
     return mark ? <StatusMark tone={mark.tone} label={mark.label} /> : null
   }
   if (row.status === 'trashed') return <StatusMark tone="stopped" label="In trash" />
-  if (row.status === 'final') return <StatusMark tone="ready" label="Final" />
+  if (row.status === 'final')
+    return (row as { brain_state?: string | null }).brain_state === 'added' ? (
+      <>
+        <StatusMark tone="ready" label="Final" />
+        <Badge variant="pill" color="purple-inverse">
+          Brain Artifact
+        </Badge>
+      </>
+    ) : (
+      <StatusMark tone="ready" label="Final" />
+    )
   return null
 }
 
