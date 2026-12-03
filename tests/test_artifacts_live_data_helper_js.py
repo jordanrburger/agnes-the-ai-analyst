@@ -467,6 +467,28 @@ const scenarios = {
     return {a, posts: count('POST /query'), reads: count('GET /a')};
   },
 
+  async direct_open_shows_prepared_rows_while_the_stream_runs() {
+    attrs['data-prepared'] = '1';
+    let release = null;
+    const held = new Promise(r => { release = r; });
+    routes = {'GET /': [[200, {...MANIFEST[1], direct: true, prepared: {available: true, consent: true, state: 'active'}}]],
+      'GET /p/sh1/prepared': [[200, {prepared_at: '2026-12-02T06:12:00Z', expires_at: new Date(clock + 3600000).toISOString(),
+        snapshots: {a: {columns: ['v'], rows: [['prepared']], refreshed_at: '2026-12-02T06:12:00Z'}}, refused: {}}]],
+      'POST /query': [['stream', [{wait: held},
+        {name: 'a', generation: 1, columns: ['v'], rows: [['fresh']], row_count: 1},
+        {name: 'b', generation: 1, columns: ['v'], rows: [['b']], row_count: 1},
+        {done: true, generation: 1}]]]};
+    const Agnes = load();
+    let progressed = [];
+    Agnes.onData((freshness, reason, names) => { if (reason === 'progress') { progressed = progressed.concat(names); } });
+    await settle();
+    const before = await Agnes.data('a').then(r => r.rows[0][0], e => e.code);
+    release();
+    await settle();
+    const after = await Agnes.data('a').then(r => r.rows[0][0], e => e.code);
+    return {before, after, progressed, posts: count('POST /query'), reads: count('GET /a')};
+  },
+
   async parallel_cold_panels() {
     let refreshed = false;
     routes = {'GET /': [MANIFEST], 'POST /refresh': [[200, {refreshed: true, generation: 1}]]};
@@ -1732,6 +1754,9 @@ def test_a_direct_open_streams_every_query_in_one_request_and_falls_back_only_wh
     assert unsupported == {"rows": ["legacy", "b"], "posts": 1, "refreshes": 1}
 
     assert _run("without_the_direct_flag_the_page_keeps_the_refresh") == {"a": "snap", "posts": 0, "reads": 1}
+
+    prepared = _run("direct_open_shows_prepared_rows_while_the_stream_runs")
+    assert prepared == {"before": "prepared", "after": "fresh", "progressed": ["a", "b"], "posts": 1, "reads": 0}
 
 
 def test_a_query_over_its_row_cap_rejects_alone_with_its_message_and_drops_its_cached_numbers():

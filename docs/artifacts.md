@@ -955,7 +955,9 @@ certified inputs carries `direct: true`, and the helper opens it with one
 request, `POST /p/{share}/data/query` with `{queries: [names], generation}`,
 instead of a snapshot read per query, a progressive refresh and its polling.
 The route takes the data token (`_DATA`, never the anonymous public-snapshot
-read), checks the rendered version's security review and its author's approval
+read, and never a render job's token, whose traces need stored result ids),
+refuses a body over 64 KiB with `413 body_too_large` before reading further,
+checks the rendered version's security review and its author's approval
 (`_viewer_hold` on the token's `ver`) and the view-as and person-session rules
 of a refresh once, refuses an unknown or repeated name with `400` before
 anything runs, admits at most 3 direct opens per reader and 32 per process at a

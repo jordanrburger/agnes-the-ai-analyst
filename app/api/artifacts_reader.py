@@ -6593,7 +6593,7 @@ def data_refresh_progress(
 
 
 def direct_open_offered(ctx: DataContext, live: Any) -> bool:
-    return ctx.user is not None and _direct_open_offered_for(ctx.artifact, live)
+    return ctx.user is not None and not render_bound(ctx.claims or {}) and _direct_open_offered_for(ctx.artifact, live)
 
 
 def _direct_unavailable() -> ArtifactError:
@@ -6607,6 +6607,38 @@ def _direct_admissible(ctx: DataContext) -> None:
 
     if (ctx.artifact.get("data_mode") or "none") != "viewer" or ctx.user is None or not manifest_cache.enabled():
         raise _direct_unavailable()
+    if render_bound(ctx.claims or {}):
+        raise _direct_unavailable()
+
+
+DIRECT_BODY_MAX_BYTES = 65536
+
+
+async def _direct_body(request: Request) -> dict:
+    media_type = (request.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
+    if media_type != "application/json":
+        raise ArtifactError("unsupported_media_type", 415, "the body must be sent as application/json")
+    declared = request.headers.get("content-length")
+    if declared is not None and declared.isdigit() and int(declared) > DIRECT_BODY_MAX_BYTES:
+        raise _direct_body_too_large()
+    received = bytearray()
+    async for chunk in request.stream():
+        received.extend(chunk)
+        if len(received) > DIRECT_BODY_MAX_BYTES:
+            raise _direct_body_too_large()
+    try:
+        payload = json.loads(bytes(received))
+    except ValueError as exc:
+        raise ArtifactError("invalid_body", 400, "a JSON object body is required") from exc
+    if not isinstance(payload, dict):
+        raise ArtifactError("invalid_body", 400, "a JSON object body is required")
+    return payload
+
+
+def _direct_body_too_large() -> ArtifactError:
+    return ArtifactError(
+        "body_too_large", 413, f"the request body is over {DIRECT_BODY_MAX_BYTES} bytes; name fewer queries"
+    )
 
 
 def _direct_plan(request: Request, ctx: DataContext, live: Any, body: dict) -> tuple[list[Any], int, int, str]:
@@ -6660,7 +6692,7 @@ async def data_query(request: Request, ctx: DataContext = _DATA, live=_LIVE) -> 
         request=request,
     )
     try:
-        body = await _json_body(request)
+        body = await _direct_body(request)
         queries, generation, buffered, admission = await run_in_threadpool(_direct_plan, request, ctx, live, body)
     except Exception as exc:
         refresh_timing.admitted(timing, entered)

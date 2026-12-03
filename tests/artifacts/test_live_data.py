@@ -3919,3 +3919,25 @@ def test_a_delivered_line_is_not_kept_while_slower_queries_run(svc, repos, live,
     finally:
         slow_may_finish.set()
         opened.join(30)
+
+
+def test_a_large_direct_result_is_encoded_in_bounded_chunks_and_still_size_checked(live, monkeypatch):
+    from src.artifacts import live_data
+
+    rows = [[index, f"row {index}"] for index in range(5000)]
+    entry = {"columns": ["n", "label"], "rows": rows, "row_count": len(rows), "truncated": False}
+    encoded_lists: list[int] = []
+    plain = live_data._compact_json
+
+    def counted(value):
+        if isinstance(value, list):
+            encoded_lists.append(len(value))
+        return plain(value)
+
+    monkeypatch.setattr(live_data, "_compact_json", counted)
+    line = json.loads(live.direct_line("big", 1, entry))
+    assert line["rows"] == rows and line["name"] == "big" and line["row_count"] == 5000
+    assert encoded_lists and max(encoded_lists) < len(rows)
+    monkeypatch.setitem(live.limits, "max_result_bytes", 4096)
+    refused = json.loads(live.direct_line("big", 1, entry))
+    assert refused["error"]["code"] == "result_too_large" and "rows" not in refused

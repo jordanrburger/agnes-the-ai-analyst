@@ -1926,18 +1926,28 @@ class LiveDataService:
         }
 
     def direct_line(self, name: str, generation: int, entry: dict[str, Any]) -> bytes:
-        line = {"name": name, "generation": generation, **entry}
+        head = {"name": name, "generation": generation, **{k: v for k, v in entry.items() if k != "rows"}}
         try:
-            encoded = json.dumps(line, allow_nan=False, separators=(",", ":")).encode("utf-8")
+            encoded = _compact_json(head)
+            if "rows" not in entry:
+                return encoded + b"\n"
+            pieces = [encoded[:-1] + b',"rows":[']
+            size = len(pieces[0]) + 3
+            self.assert_result_bytes(size)
+            rows = entry["rows"]
+            for start in range(0, len(rows), DIRECT_ROWS_PER_CHUNK):
+                chunk = _compact_json(rows[start : start + DIRECT_ROWS_PER_CHUNK])[1:-1]
+                pieces.append(b"," + chunk if start else chunk)
+                size += len(pieces[-1])
+                self.assert_result_bytes(size)
+                time.sleep(0)
+        except ArtifactError as exc:
+            return self.direct_line(name, generation, {"error": _direct_error(exc)})
         except (TypeError, ValueError):
             log.warning("artifacts: the direct result of %s could not be encoded", name, exc_info=True)
             return self.direct_line(name, generation, {"error": _direct_failed()})
-        if "error" not in entry:
-            try:
-                self.assert_result_bytes(len(encoded))
-            except ArtifactError as exc:
-                return self.direct_line(name, generation, {"error": _direct_error(exc)})
-        return encoded + b"\n"
+        pieces.append(b"]}\n")
+        return b"".join(pieces)
 
     def run_direct(
         self,
@@ -4102,6 +4112,13 @@ class _ViewerQueryCancelled(Exception):
 
 _VIEWER_SLOT_RECHECK_S = 1.0
 DIRECT_OPENS_COUNTER = "direct_opens"
+DIRECT_ROWS_PER_CHUNK = 200
+
+
+def _compact_json(value: Any) -> bytes:
+    return json.dumps(value, allow_nan=False, separators=(",", ":")).encode("utf-8")
+
+
 _DIRECT_ROOM_RECHECK_S = 0.5
 
 

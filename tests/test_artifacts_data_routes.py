@@ -1729,3 +1729,30 @@ def test_check_numbers_is_hidden_only_where_the_report_opens_directly(live, monk
     live.fetches = fetches
     pub = {"id": "a1", "data_mode": "viewer", "head_version": 1}
     assert artifacts_reader.verifiable_numbers_capability(pub, signed_in=True, live=live) is numbers
+
+
+def test_a_render_job_token_is_never_offered_the_direct_open(live, direct_on):
+    from types import SimpleNamespace
+
+    from app.api import artifacts_reader
+
+    pub = {"id": "a1", "data_mode": "viewer"}
+    rendered = SimpleNamespace(artifact=pub, user={"id": READER}, claims={"bnd": {"sb": "render"}})
+    browser = SimpleNamespace(artifact=pub, user={"id": READER}, claims={"bnd": {"sb": "cookie"}})
+    assert artifacts_reader.direct_open_offered(rendered, live) is False
+    assert artifacts_reader.direct_open_offered(browser, live) is True
+    with pytest.raises(ArtifactError) as exc:
+        artifacts_reader._direct_admissible(rendered)
+    assert exc.value.code == "direct_unavailable"
+
+
+def test_an_oversized_direct_open_body_is_refused_before_admission(data_client, reader_state, live, direct_on):
+    _viewer(reader_state, live)
+    names = [f"q{index:05d}" for index in range(8000)]
+    response = data_client.post(
+        f"/p/{SHARE}/data/query",
+        headers={**_auth(_token(reader_state["artifact"])), "Content-Type": "application/json"},
+        content=json.dumps({"queries": names, "generation": 1}),
+    )
+    assert response.status_code == 413 and response.json()["error"] == "body_too_large"
+    assert (live.direct_runs, live.direct_charges) == ([], 0)

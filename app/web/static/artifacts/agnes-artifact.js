@@ -912,6 +912,8 @@
     var kept = directResults[name];
     if (kept && kept.epoch === disclosureEpoch) { return directKept(kept); }
     if (!direct || direct.epoch !== disclosureEpoch) { Agnes.refresh().catch(function () {}); }
+    var prepared = preparedRead(name);
+    if (prepared) { return prepared; }
     var stream = direct;
     var slot = stream && stream.epoch === disclosureEpoch ? stream.pending[name] : null;
     if (!slot) { return null; }
