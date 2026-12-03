@@ -95,7 +95,7 @@ from app.chat.cant_help import attach_cant_help
 from app.chat.card_answers import BUSY as ANSWER_BUSY
 from app.chat.card_answers import CONFLICT as ANSWER_CONFLICT
 from app.chat.card_answers import TAKEN as ANSWER_TAKEN
-from app.chat.card_answers import Answered, CardAnswers, mark_sending
+from app.chat.card_answers import Answered, CardAnswers, mark_accepted, mark_sending
 from app.chat.card_facts import ChatCardFacts
 from app.chat.card_inbox import ENDED as CARD_ENDED
 from app.chat.card_inbox import ChatCardInbox
@@ -10829,6 +10829,8 @@ class ChatManager:
                 if reaction_keys is not None:
                     live.reaction_turns[queued_turn_id] = ""
                 stdin.write(payload.encode("utf-8"))
+                if approval_resume is not None:
+                    mark_accepted(live.chat_id, str(approval_resume.get("request_id") or ""))
                 await live.handle.stdin.drain()
                 if standing_version is not None:
                     live.standing_instructions_version = standing_version
@@ -11199,6 +11201,7 @@ class ChatManager:
                         "answered_from": answered_from,
                     },
                 )
+                mark_accepted(chat_id, request_id)
             except inbound.InboundPublishFailed:
                 # Same posture as the cross-gateway kill path below: a
                 # coordination hiccup must not escape into the caller's
@@ -12713,6 +12716,7 @@ class ChatManager:
             async with live._stdin_lock:
                 mark_sending(live.chat_id, request_id)
                 live.handle.stdin.write(payload.encode("utf-8"))
+                mark_accepted(live.chat_id, request_id)
                 await live.handle.stdin.drain()
 
         try:
@@ -12891,6 +12895,7 @@ class ChatManager:
                         "answered_from": answered_from,
                     },
                 )
+                mark_accepted(chat_id, request_id)
             except inbound.InboundPublishFailed:
                 logger.warning(
                     "cross-gateway question answer for %s could not be published (owner %s); "
@@ -12936,6 +12941,7 @@ class ChatManager:
             async with live._stdin_lock:
                 mark_sending(live.chat_id, request_id)
                 live.handle.stdin.write(payload.encode("utf-8"))
+                mark_accepted(live.chat_id, request_id)
                 await live.handle.stdin.drain()
 
         try:

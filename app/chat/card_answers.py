@@ -29,6 +29,7 @@ class _Answer:
     surface: str
     result: asyncio.Future = field(default_factory=lambda: asyncio.get_running_loop().create_future())
     sent: bool = False
+    accepted: bool = False
     closed: bool = False
     reopened: bool = False
 
@@ -42,13 +43,24 @@ class Answered:
 _SENDING: ContextVar[tuple[Card, _Answer] | None] = ContextVar("card_answer_sending", default=None)
 
 
-def mark_sending(chat_id: str, request_id: str) -> None:
+def _own_entry(chat_id: str, request_id: str) -> _Answer | None:
     current = _SENDING.get()
     if current is None:
-        return
+        return None
     card, entry = current
-    if card[0] == chat_id and card[2] == request_id:
+    return entry if card[0] == chat_id and card[2] == request_id else None
+
+
+def mark_sending(chat_id: str, request_id: str) -> None:
+    entry = _own_entry(chat_id, request_id)
+    if entry is not None:
         entry.sent = True
+
+
+def mark_accepted(chat_id: str, request_id: str) -> None:
+    entry = _own_entry(chat_id, request_id)
+    if entry is not None:
+        entry.accepted = True
 
 
 def definitely_unsent(result: Any) -> bool:
@@ -74,7 +86,7 @@ class CardAnswers:
 
     def winning_surface(self, card: Card) -> str | None:
         entry = self._get(card)
-        return entry.surface if entry is not None and entry.sent else None
+        return entry.surface if entry is not None and entry.accepted else None
 
     async def replay(self, card: Card, *, sender: str, key: str | None, fingerprint: str) -> Answered | None:
         prior = self._get(card)

@@ -7964,6 +7964,149 @@ def test_a_forwarded_answer_after_the_card_closed_is_not_written(manager: ChatMa
     asyncio.run(_run())
 
 
+def _parked_card(live, request_id: str = "appr-1") -> None:
+    live.pending_approvals[request_id] = {
+        "type": "approval_request",
+        "request_id": request_id,
+        "tool": "Bash",
+        "durable": True,
+        "parked": True,
+    }
+
+
+def _recorded_outcomes(manager: ChatManager, monkeypatch) -> list[dict]:
+    recorded: list[dict] = []
+    monkeypatch.setattr(
+        manager._card_facts,
+        "_submit",
+        lambda method, **fields: recorded.append(fields) if method == "record_outcome" else None,
+    )
+    return recorded
+
+
+async def _resolve(manager: ChatManager, live, decision: str = "allow") -> None:
+    await manager._broadcast(live, {"type": "approval_resolved", "request_id": "appr-1", "decision": decision})
+
+
+def test_a_parked_approval_answered_from_the_iphone_is_recorded_as_answered_from_the_iphone(
+    manager: ChatManager, monkeypatch
+):
+    async def _run():
+        from app.chat.client_surface import client_surface
+        from app.chat.manager import DeliveryOutcome
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        _parked_card(live)
+        recorded = _recorded_outcomes(manager, monkeypatch)
+        answered = await manager.deliver_approval_decision(
+            s.id, "appr-1", "allow", sender_email="u@x", answered_from=client_surface("iPhone")
+        )
+        assert answered.outcome is DeliveryOutcome.ACCEPTED_LOCAL
+        await _resolve(manager, live)
+        assert [(r["outcome"], r["resolved_surface"]) for r in recorded] == [("approved", "iphone")]
+
+    asyncio.run(_run())
+
+
+def test_a_forwarded_answer_to_a_parked_approval_keeps_the_surface_it_was_sent_from(manager: ChatManager, monkeypatch):
+    async def _run():
+        import functools
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        _parked_card(live)
+        recorded = _recorded_outcomes(manager, monkeypatch)
+        entry = {"request_id": "appr-1", "decision": "allow", "sender": "u@x", "answered_from": "iphone"}
+        await manager._answer_forwarded(
+            s.id, "approval", entry, "", functools.partial(manager._consume_forwarded_approval, live, entry, "allow")
+        )
+        await _resolve(manager, live)
+        assert [(r["outcome"], r["resolved_surface"]) for r in recorded] == [("approved", "iphone")]
+
+    asyncio.run(_run())
+
+
+def test_two_answers_racing_on_a_parked_approval_keep_the_winners_surface(manager: ChatManager, monkeypatch):
+    async def _run():
+        from app.chat.manager import DeliveryOutcome
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        _parked_card(live)
+        recorded = _recorded_outcomes(manager, monkeypatch)
+        phone, web = await asyncio.gather(
+            manager.deliver_approval_decision(s.id, "appr-1", "allow", sender_email="u@x", answered_from="iphone"),
+            manager.deliver_approval_decision(s.id, "appr-1", "deny", sender_email="u@x", answered_from="web"),
+        )
+        assert phone.outcome is DeliveryOutcome.ACCEPTED_LOCAL
+        assert (web.outcome, web.reason) == (DeliveryOutcome.FAILED, "already_answered")
+        await _resolve(manager, live)
+        assert [(r["outcome"], r["resolved_surface"]) for r in recorded] == [("approved", "iphone")]
+
+    asyncio.run(_run())
+
+
+def test_a_failed_answer_to_a_parked_approval_leaves_the_surface_to_the_answer_that_succeeds(
+    manager: ChatManager, monkeypatch
+):
+    async def _run():
+        from app.chat.manager import DeliveryOutcome
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        _parked_card(live)
+        recorded = _recorded_outcomes(manager, monkeypatch)
+        deliver = manager._deliver_local_user_message
+        attempts: list[str] = []
+
+        async def fails_once(*args, **kwargs):
+            attempts.append("try")
+            if len(attempts) == 1:
+                raise ConnectionError("runner went away")
+            return await deliver(*args, **kwargs)
+
+        monkeypatch.setattr(manager, "_deliver_local_user_message", fails_once)
+        failed = await manager.deliver_approval_decision(
+            s.id, "appr-1", "allow", sender_email="u@x", answered_from="web"
+        )
+        succeeded = await manager.deliver_approval_decision(
+            s.id, "appr-1", "allow", sender_email="u@x", answered_from="iphone"
+        )
+        assert (failed.outcome, succeeded.outcome) == (DeliveryOutcome.FAILED, DeliveryOutcome.ACCEPTED_LOCAL)
+        await _resolve(manager, live)
+        assert [(r["outcome"], r["resolved_surface"]) for r in recorded] == [("approved", "iphone")]
+
+    asyncio.run(_run())
+
+
+def test_retiring_a_card_whose_answer_never_reached_the_runner_records_no_surface(manager: ChatManager, monkeypatch):
+    async def _run():
+        from app.chat.manager import DeliveryOutcome
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        _open_card(live, "approval", "appr-1")
+        recorded = _recorded_outcomes(manager, monkeypatch)
+
+        class _BrokenStdin:
+            def write(self, b):
+                raise BrokenPipeError
+
+            async def drain(self):
+                return None
+
+        live.handle = SimpleNamespace(stdin=_BrokenStdin())
+        answered = await manager.deliver_approval_decision(
+            s.id, "appr-1", "allow", sender_email="u@x", answered_from="iphone"
+        )
+        assert answered.outcome is DeliveryOutcome.FAILED
+        manager._retire_open_cards(live)
+        assert [(r["outcome"], r["resolved_surface"]) for r in recorded] == [("ended", None)]
+
+    asyncio.run(_run())
+
+
 def test_a_runner_that_exits_drops_the_unconfirmed_holds_of_its_session(manager: ChatManager, tmp_path):
     async def _run():
         from app.chat.card_answers import mark_sending
