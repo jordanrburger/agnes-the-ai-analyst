@@ -115363,6 +115363,14 @@
             "title": "Facets Prompt Version",
             "type": "integer"
           },
+          "filters": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Filters",
+            "type": "array"
+          },
           "instance_id": {
             "title": "Instance Id",
             "type": "string"
@@ -115618,6 +115626,28 @@
           "sample": {
             "title": "Sample",
             "type": "integer"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since"
+          },
+          "since_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since Error"
           },
           "source_url": {
             "anyOf": [
@@ -288295,7 +288325,7 @@
     },
     "/api/instance-mirror/children": {
       "get": {
-        "description": "The child rows (messages, events, analysis state, revisions, evidence)\nof up to 50 eligible root rows of `entity`, paged by key.",
+        "description": "The child rows (messages, events, analysis state, revisions, evidence)\nof up to 50 eligible root rows of `entity`, paged by key; with `since`,\nonly those of roots inside the window.",
         "operationId": "mirror_children_api_instance_mirror_children_get",
         "parameters": [
           {
@@ -288358,6 +288388,23 @@
             }
           },
           {
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -288410,7 +288457,7 @@
     },
     "/api/instance-mirror/eligible": {
       "get": {
-        "description": "The ids of every row of `entity` that may still be copied, for the\ntarget's daily reconcile; with `child` and `roots`, the ids of the\neligible child rows of those roots.",
+        "description": "The ids of every row of `entity` that may still be copied, for the\ntarget's daily reconcile; with `since`, only those inside the window; with\n`child` and `roots`, the ids of the eligible child rows of those roots.",
         "operationId": "mirror_eligible_api_instance_mirror_eligible_get",
         "parameters": [
           {
@@ -288484,6 +288531,23 @@
                 }
               ],
               "title": "Roots"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
             }
           },
           {
@@ -288595,7 +288659,7 @@
     },
     "/api/instance-mirror/rows": {
       "get": {
-        "description": "One keyset page of settled, eligible root rows of `entity`, ordered by\ntheir change time and id, with references resolved to instance-neutral\nvalues (emails, group names, agent owner and slug, domain slugs). With\n`ids` (a JSON list of at most 50), exactly those rows that are settled and\neligible, for the target's daily backfill.",
+        "description": "One keyset page of settled, eligible root rows of `entity`, ordered by\ntheir change time and id, with references resolved to instance-neutral\nvalues (emails, group names, agent owner and slug, domain slugs). With\n`ids` (a JSON list of at most 50), exactly those rows that are settled and\neligible, for the target's daily backfill. With `since` (an ISO date or\ndatetime), session rows and the signals of sessions last active before it\nare left out.",
         "operationId": "mirror_rows_api_instance_mirror_rows_get",
         "parameters": [
           {
@@ -288669,6 +288733,23 @@
                 }
               ],
               "title": "Ids"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
             }
           },
           {

@@ -73,6 +73,38 @@ eligible; rows that are themselves copies. A session is copied once it is
 settled: telemetry when the facets ledger matches its revision and owner, chat
 when its facets were extracted after its last message.
 
+## Start date (`instance_mirror.since`)
+
+The target reads `instance_mirror.since` (an ISO date or datetime, UTC when no
+zone is given) on every run and sends it as `since` on `/rows`, `/children` and
+`/eligible`; the source applies it in SQL, so older rows never leave it. Empty
+means no limit. The manifest lists `since` in `filters`; a target with `since`
+set refuses a source that does not, so an old source never sends all history.
+An invalid value stops runs and shows as `since_error` in the status.
+
+- **Limited:** the roots with a `window` predicate in `entities.py`:
+  `client_sessions` by `coalesce(last_event_at, last_received_at)`,
+  `chat_sessions` by `coalesce(last_message_at, started_at)`, and
+  `memory_signals` whose chat or telemetry session is outside the window
+  (signals from other sources always pass). Every child of those roots (events,
+  messages, facets, classification, ledger, captures, fast-path decisions,
+  embeddings, placements) follows its root.
+- **Not limited:** memory items and their revisions, proposals with their
+  evidence, checks, company decisions, open questions and question groups, and
+  the domains, groups and people they reference. Proposal evidence and item
+  revisions may name a session outside the window; the quote and statement come
+  over with the knowledge, the session does not. Open questions still need an
+  eligible signal on the source, not one inside the window. The existing privacy
+  rules apply to all of it unchanged.
+- **Reconcile:** deletion compares copies against `/eligible` without `since`,
+  so copies outside the window are never deleted for that reason; a session that
+  became private is still removed. Backfill asks `/eligible` with `since`, so it
+  only fills gaps inside the window.
+- **Changing it:** moving `since` later keeps every copy made before until
+  `agnes admin mirror reset`. Moving it earlier does not rewind the cursors: the
+  daily reconcile backfills the newly included rows (up to 5,000 per kind per
+  day), or a reset copies them at once.
+
 ## The copy marker and the cost gate
 
 Every copied row of `client_sessions`, `chat_sessions`, `session_facets`,

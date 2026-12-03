@@ -46,6 +46,7 @@ class MirrorManifest(BaseModel):
     instance_id: str
     facets_prompt_version: int
     switches: dict[str, bool]
+    filters: list[str] = []
     entities: list[MirrorEntity]
 
 
@@ -127,6 +128,8 @@ class MirrorStatus(BaseModel):
     has_token: bool
     interval_minutes: int
     entities: list[str]
+    since: str | None = None
+    since_error: str | None = None
     copies: dict[str, int]
     people: dict[str, int]
     cursors: dict[str, dict[str, Any]]
@@ -174,12 +177,19 @@ def _ids(raw: str | None, field: str) -> list[str]:
     return [str(v) for v in value]
 
 
-def _audit(user: dict, entity: str, page: str, rows: int, child: str | None = None) -> None:
+def _since(raw: str | None) -> str | None:
+    try:
+        return settings.parse_since(raw)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail={"error": "invalid_since", "message": str(exc)}) from None
+
+
+def _audit(user: dict, entity: str, page: str, rows: int, child: str | None = None, since: str | None = None) -> None:
     log_safe(
         user_id=user.get("id"),
         action=EXPORT_ACTION,
         resource=f"instance_mirror:{entity}",
-        params={"page": page, "entity": entity, "child": child, "rows": rows},
+        params={"page": page, "entity": entity, "child": child, "rows": rows, "since": since},
     )
 
 
@@ -205,16 +215,20 @@ def mirror_rows(
     after_key: str | None = Query(default=None, max_length=256),
     limit: int = Query(default=200, ge=1, le=export.MAX_ROWS),
     ids: str | None = Query(default=None, max_length=8192),
+    since: str | None = Query(default=None, max_length=64),
     user: dict = Depends(export_access),
 ) -> Response:
     """One keyset page of settled, eligible root rows of `entity`, ordered by
     their change time and id, with references resolved to instance-neutral
     values (emails, group names, agent owner and slug, domain slugs). With
     `ids` (a JSON list of at most 50), exactly those rows that are settled and
-    eligible, for the target's daily backfill."""
+    eligible, for the target's daily backfill. With `since` (an ISO date or
+    datetime), session rows and the signals of sessions last active before it
+    are left out."""
     wanted = _ids(ids, "ids") if ids is not None else None
-    body = export.rows_page(_entity(entity), after_at, after_key, limit, wanted)
-    _audit(user, entity, "rows", len(body["rows"]))
+    cutoff = _since(since)
+    body = export.rows_page(_entity(entity), after_at, after_key, limit, wanted, cutoff)
+    _audit(user, entity, "rows", len(body["rows"]), since=cutoff)
     return _encoded(body)
 
 
@@ -225,17 +239,20 @@ def mirror_children(
     roots: str = Query(..., max_length=8192),
     after: str | None = Query(default=None, max_length=2048),
     limit: int = Query(default=1000, ge=1, le=export.MAX_CHILD_ROWS),
+    since: str | None = Query(default=None, max_length=64),
     user: dict = Depends(export_access),
 ) -> Response:
     """The child rows (messages, events, analysis state, revisions, evidence)
-    of up to 50 eligible root rows of `entity`, paged by key."""
+    of up to 50 eligible root rows of `entity`, paged by key; with `since`,
+    only those of roots inside the window."""
     root_ids = _ids(roots, "roots")
     cursor = _ids(after, "after") if after else None
+    cutoff = _since(since)
     try:
-        body = export.child_page(_entity(entity), child, root_ids, cursor, limit)
+        body = export.child_page(_entity(entity), child, root_ids, cursor, limit, cutoff)
     except ValueError:
         raise HTTPException(status_code=422, detail=_INVALID_CHILD) from None
-    _audit(user, entity, "children", len(body["rows"]), child)
+    _audit(user, entity, "children", len(body["rows"]), child, cutoff)
     return _encoded(body)
 
 
@@ -246,20 +263,22 @@ def mirror_eligible(
     limit: int = Query(default=1000, ge=1, le=export.MAX_IDS),
     child: str | None = Query(default=None, max_length=64),
     roots: str | None = Query(default=None, max_length=8192),
+    since: str | None = Query(default=None, max_length=64),
     user: dict = Depends(export_access),
 ) -> Response:
     """The ids of every row of `entity` that may still be copied, for the
-    target's daily reconcile; with `child` and `roots`, the ids of the
-    eligible child rows of those roots."""
+    target's daily reconcile; with `since`, only those inside the window; with
+    `child` and `roots`, the ids of the eligible child rows of those roots."""
     name = _entity(entity)
+    cutoff = _since(since)
     if child:
         try:
             body = export.eligible_children_page(name, child, _ids(roots, "roots"))
         except ValueError:
             raise HTTPException(status_code=422, detail=_INVALID_CHILD) from None
     else:
-        body = export.eligible_page(name, after, limit)
-    _audit(user, entity, "eligible", len(body["ids"]), child)
+        body = export.eligible_page(name, after, limit, cutoff)
+    _audit(user, entity, "eligible", len(body["ids"]), child, cutoff)
     return _encoded(body)
 
 

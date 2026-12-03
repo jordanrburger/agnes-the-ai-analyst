@@ -10,6 +10,7 @@ MAX_ROWS = 500
 MAX_CHILD_ROWS = 2000
 MAX_IDS = 2000
 MAX_ROOT_IDS = 50
+FILTERS = ("since",)
 
 BRAIN_SWITCHES = (
     "session_analysis",
@@ -56,6 +57,7 @@ def manifest() -> dict[str, Any]:
         "instance_id": get_instance_id(),
         "facets_prompt_version": facets_prompt_version(knowledge_signals=True, personal_signals=True),
         "switches": _switches(),
+        "filters": list(FILTERS),
         "entities": [
             {
                 "name": entity.name,
@@ -70,12 +72,17 @@ def manifest() -> dict[str, Any]:
 
 
 def rows_page(
-    entity: str, after_at: str | None, after_key: str | None, limit: int, ids: Sequence[str] | None = None
+    entity: str,
+    after_at: str | None,
+    after_key: str | None,
+    limit: int,
+    ids: Sequence[str] | None = None,
+    since: str | None = None,
 ) -> dict[str, Any]:
     spec = root(entity)
     wanted = [str(value) for value in ids][:MAX_ROOT_IDS] if ids is not None else None
     size = MAX_ROOT_IDS if wanted is not None else max(1, min(limit, spec.page_size, MAX_ROWS))
-    rows = _repo().export_roots(spec, after_at, after_key, size, strict=_strict(), ids=wanted)
+    rows = _repo().export_roots(spec, after_at, after_key, size, strict=_strict(), ids=wanted, since=since)
     cursors = [(row.pop("_mirror_cursor"), str(row[spec.key])) for row in rows]
     encoder = Encoder(_repo())
     encoded = encoder.encode(rows, spec.refs)
@@ -90,13 +97,18 @@ def rows_page(
 
 
 def child_page(
-    entity: str, child_name: str, root_ids: Sequence[str], after: Sequence[str] | None, limit: int
+    entity: str,
+    child_name: str,
+    root_ids: Sequence[str],
+    after: Sequence[str] | None,
+    limit: int,
+    since: str | None = None,
 ) -> dict[str, Any]:
     spec = root(entity)
     sub = child(entity, child_name)
     ids = [str(value) for value in root_ids][:MAX_ROOT_IDS]
     size = max(1, min(limit, MAX_CHILD_ROWS))
-    rows = _repo().export_children(spec, sub, ids, after, size, strict=_strict())
+    rows = _repo().export_children(spec, sub, ids, after, size, strict=_strict(), since=since)
     width = 1 + len(sub.key)
     positions = []
     for row in rows:
@@ -114,10 +126,10 @@ def child_page(
     }
 
 
-def eligible_page(entity: str, after: str | None, limit: int) -> dict[str, Any]:
+def eligible_page(entity: str, after: str | None, limit: int, since: str | None = None) -> dict[str, Any]:
     spec = root(entity)
     size = max(1, min(limit, MAX_IDS))
-    ids = _repo().eligible_ids(spec, after, size, strict=_strict())
+    ids = _repo().eligible_ids(spec, after, size, strict=_strict(), since=since)
     return {"wire": WIRE_VERSION, "entity": spec.name, "ids": ids, "next": ids[-1] if len(ids) == size else None}
 
 

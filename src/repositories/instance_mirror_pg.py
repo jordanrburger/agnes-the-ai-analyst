@@ -61,6 +61,12 @@ def _tagged(alias: str, tagged: bool) -> str:
     return f" and {alias}.test_run_id is null" if tagged else ""
 
 
+def _window(root: Root, since: str | None, where: list[str], params: dict[str, Any]) -> None:
+    if since and root.window:
+        where.append(root.window)
+        params["mirror_since"] = since
+
+
 class InstanceMirrorPgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
@@ -81,11 +87,13 @@ class InstanceMirrorPgRepository:
         *,
         strict: bool,
         ids: Sequence[str] | None = None,
+        since: str | None = None,
     ) -> list[dict[str, Any]]:
         where = [root.keep]
         if root.settled:
             where.append(root.settled)
         params: dict[str, Any] = {"limit": limit, "mirror_strict": strict}
+        _window(root, since, where, params)
         if ids is not None:
             where.append(f"cast(t.{quote_ident(root.key)} as text) = any(:ids)")
             params["ids"] = list(ids)
@@ -110,6 +118,7 @@ class InstanceMirrorPgRepository:
         limit: int,
         *,
         strict: bool,
+        since: str | None = None,
     ) -> list[dict[str, Any]]:
         order = [f"cast(t.{quote_ident(root.key)} as text)", *_key_text("c", child.key)]
         where = [root.keep, f"t.{quote_ident(root.key)} = any(:ids)"]
@@ -118,6 +127,7 @@ class InstanceMirrorPgRepository:
         if child.where:
             where.append(child.where)
         params: dict[str, Any] = {"ids": list(root_ids), "limit": limit, "mirror_strict": strict}
+        _window(root, since, where, params)
         if after:
             if len(after) != len(order):
                 raise ValueError("cursor does not match the entity key")
@@ -132,11 +142,14 @@ class InstanceMirrorPgRepository:
         with self._engine.connect() as conn:
             return [_wire_row(row) for row in conn.execute(sa.text(sql), params).mappings()]
 
-    def eligible_ids(self, root: Root, after: str | None, limit: int, *, strict: bool) -> list[str]:
+    def eligible_ids(
+        self, root: Root, after: str | None, limit: int, *, strict: bool, since: str | None = None
+    ) -> list[str]:
         table = root.source.split(" ", 1)[0]
         key = f"cast(t.{quote_ident(root.key)} as text)"
         where = [root.keep]
         params: dict[str, Any] = {"limit": limit, "mirror_strict": strict}
+        _window(root, since, where, params)
         if after:
             where.append(f"{key} > :after")
             params["after"] = after

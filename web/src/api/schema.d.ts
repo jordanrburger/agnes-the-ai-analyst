@@ -46142,6 +46142,7 @@ export interface components {
         MirrorManifest: {
             entities: components["schemas"]["MirrorEntity"][];
             facets_prompt_version: number;
+            filters: string[];
             instance_id: string;
             switches: {
                 [key: string]: boolean;
@@ -46215,6 +46216,8 @@ export interface components {
                 [key: string]: unknown;
             }[];
             sample: number;
+            since?: string | null;
+            since_error?: string | null;
             source_url: string | null;
             source_url_error: string | null;
         };
@@ -113087,6 +113090,7 @@ export interface operations {
                 roots: string;
                 after?: string | null;
                 limit?: number;
+                since?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -113134,6 +113138,7 @@ export interface operations {
                 limit?: number;
                 child?: string | null;
                 roots?: string | null;
+                since?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -113222,6 +113227,7 @@ export interface operations {
                 after_key?: string | null;
                 limit?: number;
                 ids?: string | null;
+                since?: string | null;
             };
             header?: {
                 authorization?: string | null;

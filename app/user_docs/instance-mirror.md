@@ -23,7 +23,20 @@ target and never waits on it.
 | Proposals, checks, company decisions and open questions | Anything learned only from a private source |
 
 A session comes over once the source has analysed it, so the target trails the
-source by about one to three hours. Every read the target makes is recorded in
+source by about one to three hours.
+
+### Copying only recent sessions
+
+Set `instance_mirror.since` to a date, for example `2026-11-27`, and the target
+copies only sessions last active on or after that day (UTC), with their
+messages, analysis and memory signals. Company memory, notes, proposals, checks,
+company decisions and open questions are always copied in full, whatever their
+date. Older sessions never leave the source. Leave it empty to copy all history.
+
+Copies already made stay when you move the date later; `agnes admin mirror
+reset` removes them and copies again from the new date. When you move the date
+earlier, the daily check brings the older sessions over, or a reset does it at
+once. Every read the target makes is recorded in
 the source's audit log.
 
 ## How the target avoids paying twice
@@ -81,8 +94,9 @@ every copy the source no longer lists.
    `agnes admin mirror token set --token-file <file>`.
 3. On the target, set `instance_mirror.source_url` to the source's address on
    the server configuration page. `interval_minutes` (default 60) sets how often
-   it runs and `entities` limits what it copies.
+   it runs, `entities` limits what it copies and `since` limits sessions to
+   recent ones.
 
-`agnes admin mirror status` shows the copies per kind, how many people were
+`agnes admin mirror status` shows the active `since`, the copies per kind, how many people were
 matched or created, and the last runs with their reports. `agnes admin mirror
 run` starts a run now; `--reconcile` also runs the daily check.
