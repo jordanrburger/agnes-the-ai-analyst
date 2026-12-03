@@ -1071,6 +1071,63 @@ then fails with that answer; it falls back to `/runs` only on
 stream that breaks after it started fails the asks without a fallback. Check
 numbers stays hidden on such a report.
 
+**The compute core.** Everything above that decides and runs a direct answer
+lives in one module, `src/artifacts/compute.py` (`ArtifactCompute`); the
+reader host's `POST /p/{share}/data/query` is a transport over it that keeps
+only the host scope, the data token, the 64 KiB body read, the mapping of the
+core's refusals to HTTP and the NDJSON stream with its disconnect check. A
+caller hands the core a `ComputeContext`, which only two constructors build:
+`ComputeContext.for_reader` takes the `DataContext` a verified data token
+produced (any other object is refused) with its HTTP request, and
+`ComputeContext.in_process` takes an artifact, a user and an explicit origin,
+either `SessionOrigin` with the id of a chat session or `PersonOrigin`, which
+`PersonOrigin.for_user` gives only to a plain signed-in person, never to an
+agent, channel or data-app principal or a co-session reader. The core trusts
+the access level only from a verified data token; for an in-process caller it
+computes the reader's level and applies the audience rule itself. The
+person-session rule is applied per origin: over HTTP exactly as a refresh
+applies it, for a session origin against the session the user itself carries
+(an agent's own session wins over the one stated), and a person origin is
+refused when its user is not that person. A `purpose` (`open`, `filter`,
+`check`, `agent`, `pin`, `monitor`, `chat`, `render`) is recorded but grants
+nothing. The availability gate (switch, `viewer` mode, a signed-in reader, no
+render token, read access) runs once: the transport takes its decision before
+reading the body and hands it to `compute`, so a switch turned off while a
+request is admitted does not change that request, as before the extraction.
+That decision counts once and only for the HTTP request it was taken for; an
+in-process computation always runs the whole gate, its access check included.
+`compute` then runs, in this order, the generation check, the rendered
+version's hold (which also schedules a review of the current version), the
+view-as and person-session rules, the plan (positions, coalesced variants,
+duplicate names), admission and the budget charge in one transaction; a busy
+or refused-only request charges nothing. The run then hands each line to the
+caller's `emit` through a buffer of two lines per query slot, waits for the
+caller to take each one, stops when the caller stops taking them for the query
+timeout or when `emit` fails, and gives its admission back only once the
+caller has taken the last line or given up; `compute_one` collects a single
+query the same way for an in-process caller. Each line keeps its wire bytes
+unchanged and carries, for in-process callers only, when it was computed, its
+admission, queue, buffer, slot and run times, its definition (artifact,
+rendered version, query, variant run key, a hash of the SQL that actually ran,
+the certified query or approved metric id it ran) and a verification label
+(`verified`, `unverified` or `lapsed` with a reason) taken from that run's own
+resolution and from the line actually sent: a line refused for its size or
+failing to encode is never labelled verified, and a definition that cannot be
+built leaves the line unchanged with an `unverified` label. Only the
+`interactive` lane runs; the `background` lane is refused until a later change
+adds it. `tests/test_artifact_compute_guard.py` keeps it the only path: it
+reads every production module and fails on any reference, under any import
+form, receiver or `getattr` literal, `self` in a class other than
+`LiveDataService` included unless that class defines the method itself and does
+not derive from `LiveDataService`, to `_run`, `_resolve_executable`,
+`_viewer_entry` or `runner.run` outside the existing legacy call sites, to the
+core's private steps, or to `ComputeContext`, `ComputeRun`, the origins,
+`compute` or `compute_one` outside the reader host transport. The same guard
+requires every service built for a consumer that can reach a reader's cached
+results to name that consumer; `agnes_artifact_viewer_ledger_accesses_total`
+then counts each read and write of a per-reader cache key by consumer, the
+measure that later changes bring to zero ([observability](observability.md)).
+
 **Two modes, two different products:**
 
 - **`shared`** — every query runs under one admin-managed *service

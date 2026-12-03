@@ -551,6 +551,7 @@ def _resolve_queries(
     from app.auth.session_binding import session_context
     from src.artifacts import number_trace
     from src.artifacts.agent_access import read_query
+    from src.artifacts.ledger_access import attribute
     from src.artifacts.live_data import live_data_service
     from src.artifacts.session_readers import SessionReaders
     from src.source_access.refusals import SourceAccessRefusal
@@ -559,7 +560,7 @@ def _resolve_queries(
     names = sel.query_names
     if not names:
         return [], []
-    live = _NoRefresh(live_data_service())
+    live = _NoRefresh(attribute(live_data_service(), "chat_grounding"))
     resolved: list[QueryData] = []
     dropped: list[dict[str, str]] = []
     if not session_id:
@@ -613,7 +614,13 @@ def _resolve_queries(
             continue
         if displayed and cell_binding is not None:
             shown_result = number_trace.fetch_result(
-                pub, cell_binding, user, disclosed_to=reader, http_request=session, version=int(binding.version)
+                pub,
+                cell_binding,
+                user,
+                disclosed_to=reader,
+                http_request=session,
+                version=int(binding.version),
+                consumer="chat_grounding",
             )
             if shown_result["state"] != "resolved":
                 dropped.append({"name": name, "reason": str(shown_result["reason"] or shown_result["state"])})
@@ -689,6 +696,7 @@ def _resolve_cell(
             http_request=session_context(session_id) if session_id else None,
             version=version,
             observed_by=READER_BROWSER,
+            consumer="chat_grounding",
         )[0]
     except Exception:
         logger.warning("selection grounding: a picked cell could not be resolved", exc_info=True)

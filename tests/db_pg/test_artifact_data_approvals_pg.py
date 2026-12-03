@@ -608,7 +608,7 @@ def test_a_stored_result_with_other_tables_stays_closed(world, monkeypatch):
     url = f"/api/artifacts/{world.id}/data/asked/runs"
     started = world.c.post(url, json={"params": {"n": 5}}, headers=_bearer(BOB)).json()
     job = jobs_repo().list_by_idempotency_prefix(f"{JOB_KIND}:")[0]["payload_json"]
-    assert filtered_runs().run_job(job) == {"status": "ready"}
+    assert filtered_runs("reader_snapshot").run_job(job) == {"status": "ready"}
     assert _grant(world).status_code == 201
     run = f"{url}/{started['run_key']}"
     assert world.c.get(run, headers=_bearer(CAROL)).json()["rows"] == [[5]]

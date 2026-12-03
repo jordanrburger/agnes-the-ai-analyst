@@ -3171,6 +3171,7 @@ def get_data(
     from src.artifacts.audience import require_audience
     from src.artifacts.certified_entries import version_locks
     from src.artifacts.code_review import as_seen_at
+    from src.artifacts.ledger_access import attribute
     from src.artifacts.live_data import live_data_service
 
     user, pub, level = ctx
@@ -3180,7 +3181,7 @@ def get_data(
         require_audience(pub, reader=disclosed_to)
     except ArtifactError as exc:
         raise _translate(exc) from exc
-    live = live_data_service()
+    live = attribute(live_data_service(), "agent_access")
     from src.artifacts.mcp_fetch_admission import enabled as fetches_enabled
 
     parsed = live.manifest(pub) if pub.get("data_mode") == "viewer" and fetches_enabled() else None
@@ -3468,7 +3469,7 @@ def create_filtered_run(
     try:
         _require_reader_data_parity(user, pub)
         _hold_filtered_viewer_data(pub)
-        status, payload, plan = filtered_runs().admit(
+        status, payload, plan = filtered_runs("agent_access").admit(
             pub,
             name,
             body.filters,
@@ -3526,7 +3527,7 @@ def get_filtered_run(
     try:
         _require_reader_data_parity(user, pub)
         _hold_filtered_viewer_data(pub)
-        payload = filtered_runs().result(
+        payload = filtered_runs("agent_access").result(
             pub,
             name,
             run_key,

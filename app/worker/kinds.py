@@ -2111,7 +2111,7 @@ def _run_artifacts_refresh(payload: dict) -> dict:
 def _run_artifacts_filtered_run(payload: dict) -> dict:
     from src.artifacts.filtered_runs import filtered_runs
 
-    return filtered_runs().run_job(payload)
+    return filtered_runs("reader_snapshot").run_job(payload)
 
 
 #: Wall-clock budget for one ``knowledge-packaging`` run (TCRD-296 synthesis

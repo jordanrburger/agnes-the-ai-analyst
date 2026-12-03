@@ -480,16 +480,30 @@ def _service():
     return service()
 
 
-def live_data_dependency():
+def live_data_dependency(request: Request):
     """The :class:`~src.artifacts.live_data.LiveDataService` the data routes use.
 
     A dependency rather than a direct call so a test can inject a double
     without standing up an analytics DuckDB, a table registry and a bucket
     (``tests/test_artifacts_data_routes.py`` overrides exactly this).
     """
+    from src.artifacts.ledger_access import attribute
     from src.artifacts.live_data import live_data_service
 
-    return live_data_service()
+    return attribute(live_data_service(), ledger_consumer(request))
+
+
+_LEDGER_CONSUMERS_BY_ROUTE = (
+    ("/numbers", "numbers_page"),
+    ("/prepared", "prepared_numbers"),
+    ("/data/refresh", "refresh_viewer"),
+    ("/data/auto-refresh", "refresh_viewer"),
+)
+
+
+def ledger_consumer(request: Request) -> str:
+    path = str(getattr(request.scope.get("route"), "path", "") or "")
+    return next((consumer for marker, consumer in _LEDGER_CONSUMERS_BY_ROUTE if marker in path), "reader_snapshot")
 
 
 _LIVE = Depends(live_data_dependency)
@@ -6596,21 +6610,6 @@ def direct_open_offered(ctx: DataContext, live: Any) -> bool:
     return ctx.user is not None and not render_bound(ctx.claims or {}) and _direct_open_offered_for(ctx.artifact, live)
 
 
-def _direct_unavailable() -> ArtifactError:
-    return ArtifactError(
-        "direct_unavailable", 404, "this report does not open its numbers in one request; use a refresh instead"
-    )
-
-
-def _direct_admissible(ctx: DataContext) -> None:
-    from src.artifacts import manifest_cache
-
-    if (ctx.artifact.get("data_mode") or "none") != "viewer" or ctx.user is None or not manifest_cache.enabled():
-        raise _direct_unavailable()
-    if render_bound(ctx.claims or {}):
-        raise _direct_unavailable()
-
-
 DIRECT_BODY_MAX_BYTES = 65536
 
 
@@ -6641,31 +6640,6 @@ def _direct_body_too_large() -> ArtifactError:
     )
 
 
-def _direct_plan(request: Request, ctx: DataContext, live: Any, body: dict) -> tuple[list[Any], int, int, str]:
-    from app.artifacts import direct_stream
-
-    generation = body.get("generation")
-    if isinstance(generation, bool) or not isinstance(generation, int) or not 0 <= generation <= 2**31:
-        raise ArtifactError("invalid_body", 400, "generation must be a whole number")
-    hold = _viewer_hold(ctx)
-    if hold:
-        from src.artifacts.code_review import hold_error
-
-        raise hold_error(hold)
-    live.refuse_view_as_passthrough(ctx.artifact, ctx.user)
-    live.require_person_session(ctx.artifact, ctx.user, request)
-    queries = live.direct_items(ctx.artifact, ctx.user, body.get("queries"))
-    variants = sum(1 for query in queries if query.plan is not None)
-    opens = int(any(query.plan is None and query.refusal is None for query in queries))
-    admission = direct_stream.admit(ctx.user_id)
-    try:
-        live.charge_direct_open(ctx.artifact, ctx.user, opens=opens, variants=variants)
-    except BaseException:
-        direct_stream.release(admission)
-        raise
-    return queries, generation, direct_stream.buffered_lines(live.viewer_query_workers()), admission
-
-
 @router.post("/p/{share_id}/data/query", dependencies=[Depends(_require_host_scope)])
 async def data_query(request: Request, ctx: DataContext = _DATA, live=_LIVE) -> Response:
     """Run the named queries of a per-reader report for this reader and stream each result as it finishes.
@@ -6687,12 +6661,18 @@ async def data_query(request: Request, ctx: DataContext = _DATA, live=_LIVE) -> 
     that is not per-reader, it answers ``404 direct_unavailable`` and the page
     uses the refresh.
     """
+    import asyncio
+    from functools import partial
+
     from starlette.concurrency import run_in_threadpool
 
     from app.artifacts import direct_stream
+    from src.artifacts.compute import ArtifactCompute, ComputeContext
 
     entered = refresh_timing.clock()
-    await run_in_threadpool(_direct_admissible, ctx)
+    core = ArtifactCompute(live)
+    context = ComputeContext.for_reader(ctx, request)
+    available = await run_in_threadpool(core.refuse_unavailable, context)
     timing = refresh_timing.begin(
         "direct",
         user_id=ctx.user_id,
@@ -6702,26 +6682,30 @@ async def data_query(request: Request, ctx: DataContext = _DATA, live=_LIVE) -> 
     )
     try:
         body = await _direct_body(request)
-        queries, generation, buffered, admission = await run_in_threadpool(_direct_plan, request, ctx, live, body)
     except Exception as exc:
         refresh_timing.admitted(timing, entered)
         await run_in_threadpool(
             refresh_timing.finish, timing, status="refused", error_type=refresh_timing.error_code(exc)
         )
         raise
-    refresh_timing.admitted(timing, entered)
-    run = direct_stream.start(
-        live,
-        ctx,
-        request,
-        queries,
-        generation=generation,
-        timing=timing,
-        buffered=buffered,
-        admission=admission,
-        stall_s=float(max(1, int(live.limits.get("query_timeout_s", 60)))),
+    queries = body.get("queries")
+    asked_variants = isinstance(queries, list) and any(isinstance(query, dict) for query in queries)
+    queue: asyncio.Queue = asyncio.Queue()
+    run = await run_in_threadpool(
+        partial(
+            core.compute,
+            context,
+            queries,
+            generation=body.get("generation"),
+            purpose="filter" if asked_variants else "open",
+            emit=direct_stream.sink(asyncio.get_running_loop(), queue),
+            timing=timing,
+            entered=entered,
+            available=available,
+        )
     )
-    return direct_stream.response(run, request)
+    run.start()
+    return direct_stream.response(run, queue, request)
 
 
 def _prepared_gate(request: Request, ctx: DataContext, live: Any) -> None:

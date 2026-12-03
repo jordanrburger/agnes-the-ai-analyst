@@ -167,9 +167,10 @@ def _repo() -> Any:
 
 
 def _live() -> Any:
+    from src.artifacts.ledger_access import attribute
     from src.artifacts.live_data import live_data_service
 
-    return live_data_service()
+    return attribute(live_data_service(), "home_pins")
 
 
 def _head_queries(pub: dict, live: Any = None) -> dict[str, str | None]:
