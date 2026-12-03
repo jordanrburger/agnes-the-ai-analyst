@@ -1525,6 +1525,39 @@ writable fields on every deployment shape. The panel's read-only
 field_locked_by_deployment` refusal remain the general mechanism for any
 leaf a deployment pins via an env var; no `extraction` leaf is one today.
 
+### Public web asset delivery
+
+Caddy serves the main site's public, hashed SPA assets from the read-only
+`./static` bind mount. The application still serves HTML and answers requests
+for files outside that cache, including on installations that run without
+Caddy. The reader host and protected download routes keep their normal access
+checks. The VM startup extracts the web files from the same image as the host
+configuration. The auto-upgrader publishes the next image's assets before
+replacing the application, keeps the previous assets for open tabs, and keeps
+any assets still in use during a rolling upgrade. A Caddy restart preserves
+these files on the host.
+
+On an existing host, seed the cache before the first upgrade that introduces
+this feature, because the currently installed auto-upgrade script has yet to
+learn the publication step. For a manually upgraded Compose installation, run
+the same publication step before each update. From the directory holding
+`docker-compose.yml`, with the candidate image already pulled:
+
+```bash
+candidate=$(docker create "$release_image")
+python3 scripts/ops/agnes_publish_spa_assets.py ./static/spa-static "$candidate" "$(docker compose ps -q app)"
+docker rm "$candidate"
+```
+
+Use the publisher from the candidate image's `/opt/agnes-host/scripts/ops/`
+if the host has only the Compose files. Omit the previous container argument
+for a fresh setup. For separate API replicas, pass the IDs of all running API
+replicas whose HTML a client may have received. Run this step before switching
+the Compose image and let the publisher finish successfully. After the upgrade,
+check a hashed asset from the preceding version and a new one against the
+main host. Both should still answer with `200` and an immutable cache header.
+Keep the `./static` directory across releases to preserve open tabs.
+
 ### Several single-process api replicas
 
 A role split that needs more than one process for the api role runs it as
