@@ -5491,7 +5491,6 @@ class ChatManager:
             and not is_action_mode_session(session)
             and not getattr(session, "channel_thread_id", None)
             and session.sandbox_id is None
-            and not session_path.exists()
             and not session_path.is_symlink()
             and early_admission.enabled(self._config)
             and copilot_enabled(self._config)
