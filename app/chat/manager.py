@@ -142,6 +142,8 @@ from app.chat.session_status import (
 )
 from app.chat.sources import RECORD_KINDS
 from app.chat.sources import verdict as sources_verdict
+from app.chat.presentation import parse as presentation_parse
+from app.chat.presentation import turn_note as presentation_turn_note
 from app.chat.turn_context import TurnRecord, publish_turn, read_turn, turn_labels
 from app.chat.turn_usage import drain_turn_timing, drain_turn_usage
 from app.chat.types import (
@@ -10584,6 +10586,7 @@ class ChatManager:
         turn_id: str | None = None,
         sender_email: str | None = None,
         response_format: dict | None = None,
+        presentation: str | None = None,
         continuation_note: str = "",
         pending_admission: dict[str, Any] | None = None,
         approval_resume: dict[str, str] | None = None,
@@ -10766,6 +10769,8 @@ class ChatManager:
                 # The turn id rides the frame so a turn-targeted cancel can
                 # name a turn the runner has queued rather than started.
                 wire_text = text if approval_resume is not None else await self._text_with_voice_handoff(live, text)
+                if approval_resume is None and (rails := presentation_turn_note(presentation)):
+                    wire_text = f"{rails}{wire_text}"
                 if continuation_note:
                     wire_text = f"{continuation_note}\n{wire_text}"
                 if approval_resume is None:
@@ -13075,6 +13080,7 @@ class ChatManager:
         reply_origin: dict | None = None,
         sender_agent_id: str | None = None,
         sender_session_id: str | None = None,
+        presentation: str | None = None,
     ) -> None:
         """Hand a user message to whichever gateway actually owns
         ``chat_id`` (wave-2F task 4) instead of delivering it locally.
@@ -13114,6 +13120,7 @@ class ChatManager:
             reply_origin=reply_origin,
             sender_agent_id=sender_agent_id,
             sender_session_id=sender_session_id,
+            presentation=presentation,
             **({"response_format": response_format} if response_format is not None else {}),
         )
 
@@ -13438,6 +13445,7 @@ class ChatManager:
                             # the turn is treated as unattributed rather
                             # than attributed to the owner.
                             sender_email=entry.get("sender"),
+                            presentation=presentation_parse(entry.get("presentation")),
                             **(
                                 {"response_format": entry["response_format"]}
                                 if entry.get("response_format") is not None
@@ -13726,6 +13734,7 @@ class ChatManager:
         reply_origin: dict | None = None,
         sender_agent_id: str | None = None,
         sender_session_id: str | None = None,
+        presentation: str | None = None,
     ) -> None:
         """Deliver ``text`` to ``chat_id``'s runner, forwarding to the owning
         gateway if this process doesn't host the session (wave-2F task 4).
@@ -13884,6 +13893,7 @@ class ChatManager:
                             reply_origin=reply_origin,
                             sender_agent_id=sender_agent_id,
                             sender_session_id=sender_session_id,
+                            presentation=presentation,
                             **({"response_format": response_format} if response_format is not None else {}),
                         )
                         # The same-process dedup fallback the claim fails
@@ -14040,6 +14050,7 @@ class ChatManager:
                     message_id=message_id,
                     turn_id=turn_id,
                     sender_email=sender,
+                    presentation=presentation,
                     **({"response_format": response_format} if response_format is not None else {}),
                 )
             except ChatShuttingDown:
@@ -16662,6 +16673,7 @@ async def produce_inbound_user_message(
     reply_origin: dict | None = None,
     sender_agent_id: str | None = None,
     sender_session_id: str | None = None,
+    presentation: str | None = None,
 ) -> None:
     """Thin-producer forward: enforce limits, persist the user message, emit
     telemetry, and publish to the ``chat-in:{chat_id}`` stream — the
@@ -16805,6 +16817,7 @@ async def produce_inbound_user_message(
             sender=sender,
             **({"sender_agent": await _sender_agent_view(sender_agent_id)} if sender_agent_id else {}),
             **({"response_format": response_format} if response_format is not None else {}),
+            **({"presentation": presentation} if presentation is not None else {}),
         )
     except inbound.InboundPublishFailed as e:
         # Callers (the Slack bot) catch this type specifically, so it keeps
