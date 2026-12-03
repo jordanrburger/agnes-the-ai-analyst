@@ -137,6 +137,7 @@ export interface StreamDeps {
   onFullRefresh: () => void
   onStatus: (status: StreamStatus) => void
   onUndelivered: (submits: UndeliveredSubmit[], note: boolean) => void
+  onWithdrawn?: (submits: UndeliveredSubmit[]) => void
   onAdmitting: (clientMsgId: string) => void
   onSendFailure: (copy: string) => void
   onStopCopy: (copy: string, tone: StopTone) => void
@@ -1300,7 +1301,10 @@ export const createChatStream = (deps: StreamDeps) => {
       return text === undefined ? [] : [{ clientMsgId, text }]
     })
     nudgeWaiting()
-    if (withdrawn.length > 0) deps.onUndelivered(withdrawn, false)
+    if (withdrawn.length > 0) {
+      if (deps.onWithdrawn) deps.onWithdrawn(withdrawn)
+      else deps.onUndelivered(withdrawn, false)
+    }
     return withdrawn.length > 0
   }
 
