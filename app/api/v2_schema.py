@@ -14,6 +14,7 @@ from src.data_package_quality import table_quality
 from src.access_policy import PolicyError, PolicyIdentityUnresolvable, effective_schema, policy_cache_identity
 from app.api.v2_cache import TTLCache
 from connectors.bigquery.access import BqAccess, BqAccessError, get_bq_access
+from connectors.internal.claude_enterprise_notes import schema_with_claude_enterprise_notes
 
 from src.repositories import (
     audit_repo,
@@ -226,22 +227,7 @@ def build_schema(
     # next caller regardless of THEIR model access. `column_metadata`
     # (`_column_metadata_descriptions`, already baked in above) carries no
     # such narrower boundary and is unaffected.
-    return _apply_claude_enterprise_notes(
-        _apply_ossie_descriptions(payload, table_id, user, conn), table_id, user, conn
-    )
-
-
-def _apply_claude_enterprise_notes(payload: dict, table_id: str, user: dict, conn: duckdb.DuckDBPyConnection) -> dict:
-    from connectors.internal.claude_enterprise_notes import SESSION_TABLES, claude_enterprise_notes_for
-
-    if payload.get("source_type") != "internal" or table_id not in SESSION_TABLES:
-        return payload
-    notes = claude_enterprise_notes_for(user, conn)
-    columns = [
-        {**col, "description": notes.column(table_id, col["name"], col.get("description") or "")}
-        for col in payload["columns"]
-    ]
-    return {**payload, "columns": columns}
+    return _apply_ossie_descriptions(payload, table_id, user, conn)
 
 
 def _apply_effective_schema(payload: dict, table_id: str, user: dict) -> dict:
@@ -510,7 +496,7 @@ def schema(
     t0 = time.monotonic()
     resource = f"table:{table_id}"[:256]
     try:
-        result = build_schema(conn, user, table_id, bq=bq)
+        result = schema_with_claude_enterprise_notes(build_schema(conn, user, table_id, bq=bq), user, conn)
         quality = table_quality(table_id, user, conn)
         if quality:
             result = {**result, "quality": quality}

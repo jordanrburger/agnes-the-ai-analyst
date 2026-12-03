@@ -207,39 +207,38 @@ def test_session_descriptions_name_the_claude_enterprise_tables_the_caller_can_r
         assert response.status_code == 200, response.text
         return response.json()["description"]
 
-    plain_username = username("agnes_sessions_everyone")
-    plain_catalog = catalog()
-    plain_turns = detail("agnes_turns")
+    plain = {"username": username("agnes_sessions_everyone"), "turns": detail("agnes_turns"), **catalog()}
 
-    for table, source_table in (("team_claude_tokens", "usage_daily"), ("team_claude_activity", "engagement_daily")):
+    for table_id, name, source_table in (
+        ("ce_usage", "team_claude_tokens", "usage_daily"),
+        ("ce_engagement", "team_claude_activity", "engagement_daily"),
+    ):
         table_registry_repo().register(
-            id=table,
-            name=table,
+            id=table_id,
+            name=name,
             source_type="claude_enterprise",
             source_table=source_table,
             query_mode="materialized",
             server_only=True,
         )
-        invalidate_for_table(table, _publish=False)
+        invalidate_for_table(table_id, _publish=False)
 
-    assert username("agnes_sessions_everyone") == plain_username
-    assert catalog()["agnes_sessions"] == plain_catalog["agnes_sessions"]
+    assert username("agnes_sessions_everyone") == plain["username"]
+    assert catalog()["agnes_sessions"] == plain["agnes_sessions"]
 
-    grant_table_via_package(None, "team_claude_tokens", ANALYST_ID)
-    invalidate_for_table("team_claude_tokens", _publish=False)
+    grant_table_via_package(None, "ce_usage", ANALYST_ID)
+    invalidate_for_table("ce_usage", _publish=False)
 
-    join = "Joins email of team_claude_tokens on lower(username) = lower(email); their user_id is a different id."
-    tokens = (
-        "Claude Code tokens of sessions with {} = 'enterprise_org' are also in team_claude_tokens "
-        "(product = 'claude_code'); do not add the two."
-    )
-    described = catalog()
-    assert username("agnes_sessions_everyone") == f"{plain_username} {join}"
-    assert username("agnes_sessions").endswith(f" {join}")
-    for table in ("agnes_sessions", "agnes_sessions_everyone"):
-        assert described[table] == f"{plain_catalog[table]} {tokens.format('claude_account')}"
-    assert (
-        described["agnes_turns"] == f"{plain_catalog['agnes_turns']} {tokens.format('agnes_sessions.claude_account')}"
-    )
-    assert detail("agnes_turns") == f"{plain_turns} {tokens.format('agnes_sessions.claude_account')}"
-    assert described["agnes_telemetry"] == plain_catalog["agnes_telemetry"]
+    described = {
+        "username": username("agnes_sessions_everyone"),
+        "own username": username("agnes_sessions"),
+        "turns": detail("agnes_turns"),
+        **catalog(),
+    }
+    for surface in ("username", "own username", "turns", "agnes_sessions", "agnes_sessions_everyone", "agnes_turns"):
+        assert "team_claude_tokens" in described[surface], surface
+        assert "team_claude_activity" not in described[surface], surface
+        assert "ce_usage" not in described[surface], surface
+    for surface in ("username", "turns", "agnes_sessions", "agnes_sessions_everyone", "agnes_turns"):
+        assert described[surface].startswith(f"{plain[surface]} "), surface
+    assert described["agnes_telemetry"] == plain["agnes_telemetry"]

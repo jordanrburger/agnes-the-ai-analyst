@@ -13,7 +13,10 @@ from app.chat.data_overview import (
     OverviewModel,
     OverviewTable,
 )
-from connectors.internal.claude_enterprise_notes import with_claude_enterprise_notes
+from connectors.internal.claude_enterprise_notes import (
+    schema_with_claude_enterprise_notes,
+    with_claude_enterprise_notes,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +48,9 @@ def _columns_for(conn: Any, user: dict, table_id: str) -> list[dict]:
     from app.api.v2_schema import build_schema
     from connectors.bigquery.access import get_bq_access
 
-    return build_schema(conn, user, table_id, bq=get_bq_access())["columns"]
+    return schema_with_claude_enterprise_notes(build_schema(conn, user, table_id, bq=get_bq_access()), user, conn)[
+        "columns"
+    ]
 
 
 def _schema_withheld(row: dict) -> bool:
