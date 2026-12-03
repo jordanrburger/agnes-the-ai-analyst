@@ -198,7 +198,7 @@ def measure_page(context: Any, url: str, origin: str, settle_ms: int) -> dict[st
     result = summarize_load(raw, origin, wall)
     result["status"] = response.status if response else None
     result["final_path"] = final_url[len(origin) :]
-    if urllib.parse.urlsplit(final_url).path != urllib.parse.urlsplit(url).path:
+    if urllib.parse.urlsplit(final_url).path.startswith(("/login", "/auth")):
         errors.append(f"redirected to {result['final_path']}")
     result["console_errors"] = errors
     result["failed_requests"] = failed
@@ -213,7 +213,7 @@ def discover(context: Any, origin: str, start: str, settle_ms: int) -> list[str]
     page.goto(origin + start, wait_until="load", timeout=120_000)
     quiet.wait(page, settle_ms, 60_000)
     landed = urllib.parse.urlsplit(page.url).path
-    if landed != urllib.parse.urlsplit(origin + start).path:
+    if landed.startswith(("/login", "/auth")):
         raise SystemExit(f"{start} redirected to {landed}: sign in again with `agnes --profile <name> login`")
     details: dict[str, str] = {}
 
