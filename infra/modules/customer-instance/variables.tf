@@ -78,9 +78,10 @@ variable "prod_instance" {
     for the Computers Incus pool `agnes` and attaches it as
     `/dev/disk/by-id/google-agnes-computers`, without a VM replacement. The
     host script creates the pool on it when computers are turned on and
-    recovers it from there after a VM replacement. A pool already on the boot
-    disk stays there until an operator moves it (docs/computers.md → Move the
-    pool to a dedicated disk). Grow it only: a smaller size, or 0, makes
+    recovers it from there after a VM replacement (a btrfs pool only, not one
+    made by hand with ZFS). A pool already on the boot disk stays there, and a
+    VM replacement loses it: check with `incus storage show agnes` first, and
+    move it (docs/computers.md → Move the pool to a dedicated disk). Grow it only: a smaller size, or 0, makes
     Terraform delete the disk with every computer's home on it, and it has no
     snapshots. Move the homes off first (docs/computers.md → Retire the
     dedicated disk).
