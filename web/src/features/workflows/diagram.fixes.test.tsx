@@ -4,6 +4,7 @@ import { FlowDiagram } from '../../patterns/FlowDiagram'
 import {
   cardSide,
   frameHeight,
+  LANE_CONTROLS_FRAME,
   LANE_MIN_FRAME,
   LANE_MIN_ZOOM,
   MAX_FLOW_NODES,
@@ -176,7 +177,7 @@ describe('a wide lane layout', () => {
     } as unknown as FlowLayout
     expect(LANE_MIN_ZOOM).toBeGreaterThanOrEqual(0.85)
     expect(frameHeight(layout, 1100, false, true)).toBe(
-      Math.max(LANE_MIN_FRAME, Math.ceil(162 * LANE_MIN_ZOOM)),
+      Math.max(LANE_MIN_FRAME, LANE_CONTROLS_FRAME, Math.ceil(162 * LANE_MIN_ZOOM)),
     )
   })
 })

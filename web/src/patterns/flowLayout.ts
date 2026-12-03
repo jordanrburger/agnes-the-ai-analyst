@@ -830,6 +830,7 @@ export const LANE_MIN_ZOOM = 0.85
 export const FIT_FLOOR = 0.5
 export const FIT_LONG_ZOOM = 0.85
 export const LANE_MIN_FRAME = 140
+export const LANE_CONTROLS_FRAME = 208
 export const LANE_MIN_HEIGHT = 72
 
 export const laneZoom = (layout: Pick<FlowLayout, 'width'>, width: number): number =>
@@ -913,7 +914,11 @@ export function frameHeight(
 ): number {
   const fit = Math.min(1, Math.max(width - 24, 1) / Math.max(layout.width, 1))
   if (compact && !narrow && layout.lanes)
-    return Math.max(LANE_MIN_FRAME, Math.ceil(layout.height * laneZoom(layout, width)))
+    return Math.max(
+      LANE_MIN_FRAME,
+      LANE_CONTROLS_FRAME,
+      Math.ceil(layout.height * laneZoom(layout, width)),
+    )
   if (compact && !narrow)
     return Math.ceil(
       Math.min(

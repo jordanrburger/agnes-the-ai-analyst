@@ -260,7 +260,10 @@ export function DesignerBubble({
       surface.style.setProperty('top', top)
       surface.style.setProperty('left', `${Math.round(rect.left)}px`)
       surface.style.setProperty('width', `${Math.round(rect.width)}px`)
-      surface.style.setProperty('height', `calc(100dvh - ${top} - ${SIDE_GAP}px)`)
+      surface.style.setProperty(
+        'height',
+        `calc(100dvh - ${top} - ${SIDE_GAP}px - var(--voice-mode-room, 0px))`,
+      )
     }
     fit()
     const watch = new ResizeObserver(fit)

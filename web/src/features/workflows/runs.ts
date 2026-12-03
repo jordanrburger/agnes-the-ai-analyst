@@ -183,7 +183,21 @@ export function refusalMark(step: StepLike): Mark | null {
     : { tone: 'failed', label: REFUSED_WORD }
 }
 
+export const QUEUED_WORD = 'Queued'
+export const QUEUED_LINE = 'Waiting for a free agent session.'
+
+export function waitsForSession(
+  step: Pick<RunStep, 'state'> & { decision?: RunStep['decision'] },
+): boolean {
+  if (stepState(step) !== 'running') return false
+  const detail = step.decision?.detail
+  const note =
+    detail && typeof detail === 'object' ? (detail as Record<string, unknown>).cap_note : undefined
+  return typeof note === 'string' && note !== ''
+}
+
 export function stepMark(step: StepLike): Mark {
+  if (waitsForSession(step) && !step.waits_for) return { tone: 'running', label: QUEUED_WORD }
   if (step.waits_for && stepState(step) === 'running') {
     return { tone: 'needs-you', label: STATUS_WORDS['needs-you'] }
   }
@@ -408,6 +422,42 @@ export interface RunFailure {
   step: string | null
   code: string | null
   reason: string | null
+  details: string | null
+}
+
+const RAW_ERROR_LENGTH = 200
+const SCHEMA_FAILURE = 'schema_validation_failed'
+
+function jsonIn(text: string): unknown {
+  const start = text.indexOf('{')
+  if (start < 0) return undefined
+  try {
+    return JSON.parse(text.slice(start))
+  } catch {
+    return undefined
+  }
+}
+
+export function rawError(
+  text: string,
+  code: string | null,
+  subject: string | null,
+): { summary: string; details: string } | null {
+  const parsed = jsonIn(text)
+  const schema = code === SCHEMA_FAILURE || text.toLowerCase().includes(SCHEMA_FAILURE)
+  if (!schema && parsed === undefined && text.length <= RAW_ERROR_LENGTH) return null
+  const record =
+    parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : undefined
+  const parts = record
+    ? ['message', 'raw_answer']
+        .map((key) => record[key])
+        .filter((value): value is string => typeof value === 'string' && value !== '')
+    : []
+  const details = parts.length > 0 ? parts.join('\n\n') : text
+  const summary = schema
+    ? `${subject ?? 'A step'}'s answer was not in the expected format.`
+    : `${subject ?? 'A step'} failed. The details are behind Details.`
+  return { summary, details }
 }
 
 const BUDGET_REASON = 'the next answer would have cost more than what was left.'
@@ -477,11 +527,18 @@ export function runFailure(
               ? failureSentence(stepName(failed, titles), issue.text, titles)
               : (specificReason(issue.text) ?? plainRunError(issue.text, titles))
             : null
+  const code = (failed ? stepErrorCode(failed) : null) ?? run.error_code ?? null
+  const raw =
+    reason !== null && issue
+      ? rawError(issue.text, code, failed ? stepName(failed, titles) : null)
+      : null
+  const rawShown = raw !== null && !heading && !budgetStep
   return {
     heading,
     step: failed ? stepName(failed, titles) : null,
-    code: (failed ? stepErrorCode(failed) : null) ?? run.error_code ?? null,
-    reason,
+    code,
+    reason: rawShown ? raw.summary : reason,
+    details: rawShown ? raw.details : null,
   }
 }
 

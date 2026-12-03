@@ -83,7 +83,7 @@ describe('workflow page links', () => {
     )
   })
 
-  it('keeps the form start as the primary button beside Stop run while a version waits', async () => {
+  it('keeps Activate primary with the form start and Stop run beside it while a version waits', async () => {
     renderAt(`${PAGE}?tab=runs&run=run-live`, {
       [`GET /api/workflows/${WF_ID}`]: (req) =>
         json(
@@ -102,8 +102,7 @@ describe('workflow page links', () => {
     })
     expect(await screen.findByRole('button', { name: 'Stop run' })).toBeInTheDocument()
     expect(await screen.findByText('Start…')).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: /More actions for/ }))
-    expect(await screen.findByRole('menuitem', { name: /^Activate version/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Activate version/ })).toBeInTheDocument()
   })
 
   it('opens the run list from a list row', () => {

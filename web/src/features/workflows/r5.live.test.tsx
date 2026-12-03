@@ -23,7 +23,7 @@ function run(id: string, hour: number, extra: Partial<WorkflowRun> = {}): Workfl
 }
 
 describe('the run picker', () => {
-  it('keeps the shown run and every waiting run beyond the newest ten', () => {
+  it('keeps the shown run and every waiting run, then fills up to ten', () => {
     const runs = Array.from({ length: 14 }, (_, i) => run(`r${i}`, i + 1))
     const items = runMenu(
       {
@@ -36,7 +36,7 @@ describe('the run picker', () => {
       NOW,
     )
     const labels = items.map((item) => item.label)
-    expect(items.length).toBe(10 + 2 + 1)
+    expect(items.length).toBe(10 + 1)
     expect(labels.some((label) => label.includes('shown now'))).toBe(true)
     expect(labels.some((label) => label.includes('Needs you'))).toBe(true)
     expect(labels.at(-1)).toBe('All runs')

@@ -8,6 +8,7 @@ import { ProseInline } from '../../patterns/ProseView'
 import { agentsListApi } from '../agents-list/api'
 import { useRunTranscript } from '../agents-list/Transcript'
 import { activityOf } from './activityModel'
+import { QUEUED_LINE } from './runs'
 import type { AgentRunRef } from './types'
 
 const FORBIDDEN =
@@ -18,11 +19,13 @@ export function StepActivity({
   api,
   agent,
   working,
+  queued,
   onOpenTranscript,
 }: {
   api: ApiClient
   agent: AgentRunRef
   working: boolean
+  queued: boolean
   onOpenTranscript: (agent: AgentRunRef) => void
 }) {
   const client = useMemo(() => agentsListApi(api), [api])
@@ -46,7 +49,7 @@ export function StepActivity({
   const empty = model.task === null && model.tools.length === 0 && model.reply === null
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">
-      {empty && !working ? (
+      {empty && !working && !queued ? (
         <StateView state="empty" message="This agent run didn't keep a conversation." />
       ) : (
         <ol className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-2 tw:p-0">
@@ -68,7 +71,9 @@ export function StepActivity({
               </span>
             </li>
           ))}
-          {working ? (
+          {queued ? (
+            <li className="tw:text-sm tw:text-muted-foreground">{QUEUED_LINE}</li>
+          ) : working ? (
             <li className="tw:text-sm tw:text-muted-foreground">Working…</li>
           ) : (
             model.reply !== null && (

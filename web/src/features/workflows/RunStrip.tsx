@@ -4,7 +4,18 @@ import { AppLink, OverflowMenu, StatusMark } from '../../patterns'
 import { dateTime, momentText } from '../../patterns/moment'
 import { pluralize } from '../../patterns/pluralize'
 import type { OverflowMenuItem } from '../../patterns/OverflowMenu'
-import { isOpen, modeLabel, rejectedAt, runElapsed, runMark, runNote, stepName } from './runs'
+import {
+  isOpen,
+  modeLabel,
+  QUEUED_LINE,
+  QUEUED_WORD,
+  rejectedAt,
+  runElapsed,
+  runMark,
+  runNote,
+  stepName,
+  waitsForSession,
+} from './runs'
 import type { StepTitles } from './present'
 import { personDecisionAnswer } from './taskAnswer'
 import type { RunStep, WorkflowRun } from './types'
@@ -127,20 +138,30 @@ export function runMenu(
 ): OverflowMenuItem[] {
   const known = shown && !picker.runs.some((item) => item.id === shown.id) ? [shown] : []
   const sorted = [...picker.runs, ...known].sort((a, b) => (startOf(a) < startOf(b) ? 1 : -1))
-  const newest = new Set(sorted.slice(0, MENU_RUNS).map((item) => item.id))
-  const others = sorted
-    .filter((item) => newest.has(item.id) || item.id === shownId || picker.waiting?.has(item.id))
-    .map((item) => ({
-      label: [
-        runName(item, now, picker.runs),
-        picker.waiting?.has(item.id) ? 'Needs you' : runMark(item).label,
-        item.definition_version != null ? `version ${item.definition_version}` : null,
-        item.id === shownId ? 'shown now' : null,
-      ]
-        .filter(Boolean)
-        .join(' · '),
-      href: picker.runHref(item.id),
-    }))
+  const pinned = sorted.filter((item) => picker.waiting?.has(item.id))
+  const rest = sorted.filter((item) => !picker.waiting?.has(item.id))
+  const must = new Set([...pinned, ...rest.filter((item) => item.id === shownId)].map((i) => i.id))
+  const room = Math.max(0, MENU_RUNS - must.size)
+  const filled = new Set(
+    rest
+      .filter((item) => !must.has(item.id))
+      .slice(0, room)
+      .map((item) => item.id),
+  )
+  const others = [
+    ...pinned,
+    ...rest.filter((item) => must.has(item.id) || filled.has(item.id)),
+  ].map((item) => ({
+    label: [
+      runName(item, now, picker.runs),
+      picker.waiting?.has(item.id) ? 'Needs you' : runMark(item).label,
+      item.definition_version != null ? `version ${item.definition_version}` : null,
+      item.id === shownId ? 'shown now' : null,
+    ]
+      .filter(Boolean)
+      .join(' · '),
+    href: picker.runHref(item.id),
+  }))
   return [...others, { label: 'All runs', href: picker.allRunsHref, separator: others.length > 0 }]
 }
 
@@ -164,9 +185,13 @@ export function RunStatus({
   picker?: RunPicker
 }) {
   const now = useNow()
-  const sentence = runSentence(run, steps)
-  const waiting = sentence?.startsWith('Waiting for') === true
-  const mark = runMark(run)
+  const queued =
+    run.state === 'running' &&
+    !run.cancel_requested_at &&
+    steps?.some((step) => waitsForSession(step as Pick<RunStep, 'state' | 'decision'>)) === true
+  const sentence = queued ? QUEUED_LINE : runSentence(run, steps)
+  const waiting = !queued && sentence?.startsWith('Waiting for') === true
+  const mark = queued ? { tone: 'running' as const, label: QUEUED_WORD } : runMark(run)
   const outcome =
     runOutcome(run, steps, titles) ??
     (run.state === 'succeeded' ? answeredNotOk(steps, titles) : null)

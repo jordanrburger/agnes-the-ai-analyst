@@ -23,6 +23,7 @@ import {
   simulatedReceipt,
   stepErrorCode,
   stepState,
+  waitsForSession,
 } from './runs'
 import { StepActivity } from './StepActivity'
 import { StepCardHead } from './StepCardHead'
@@ -300,7 +301,8 @@ export function StepCard({
   const [wanted, setWanted] = useState<Tab>('run')
   const tab = wanted === 'activity' && !agent ? 'run' : wanted
   const last = steps[steps.length - 1]
-  const working = last !== undefined && stepState(last) === 'running'
+  const working = last !== undefined && stepState(last) === 'running' && !waitsForSession(last)
+  const queuedForSession = last !== undefined && waitsForSession(last)
   const agentName = agent ? (agent.agent_name ?? agent.agent_slug ?? null) : null
   const activity = useActivityCount(api, agent)
   const who: FlowLane | undefined =
@@ -383,6 +385,7 @@ export function StepCard({
               api={api}
               agent={agent}
               working={working}
+              queued={queuedForSession}
               onOpenTranscript={onOpenTranscript}
             />
           </TabsContent>

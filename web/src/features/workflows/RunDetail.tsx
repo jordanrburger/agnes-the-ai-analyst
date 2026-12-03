@@ -86,6 +86,7 @@ import {
   startedBy,
   inReworkRound,
   plainRunError,
+  rawError,
   runFailure,
   runProblem,
   SENT_BACK,
@@ -227,7 +228,19 @@ function PlannedInTest({ planned }: { planned: PlannedTestAction }) {
   )
 }
 
-export function supportCode(code: string | null) {
+export function supportCode(code: string | null, details?: string | null) {
+  if (details)
+    return {
+      summary: 'Details',
+      body: (
+        <div className="tw:flex tw:flex-col tw:gap-2">
+          <pre className="tw:m-0 tw:max-h-64 tw:overflow-auto tw:text-xs tw:whitespace-pre-wrap">
+            {details}
+          </pre>
+          {code && <code>{code}</code>}
+        </div>
+      ),
+    }
   return code ? { summary: 'Code for support', body: <code>{code}</code> } : undefined
 }
 
@@ -383,7 +396,15 @@ function StepDetail({
   const approval = approvalOf(step)
   const refusal = approval && approval.outcome !== 'approved' ? approval : null
   const raw = typeof step.decision?.error === 'string' ? step.decision.error : null
-  const error = refusal && raw ? approvalCause(refusal, title) : raw ? plainRunError(raw) : null
+  const rawStep = refusal || !raw ? null : rawError(raw, stepErrorCode(step), title)
+  const error =
+    refusal && raw
+      ? approvalCause(refusal, title)
+      : rawStep
+        ? rawStep.summary
+        : raw
+          ? plainRunError(raw)
+          : null
   const decidingNow = step.waits_for?.kind === 'approval' && step.waits_for.you
   const mine = invocationsOf(invocations, step).filter(
     (invocation) => !decidingNow || !WAITING_INVOCATION.has(invocation.state),
@@ -404,7 +425,7 @@ function StepDetail({
         <Note
           tone={stopped ? 'neutral' : 'danger'}
           heading={stopped ? 'This step was stopped' : 'This step failed'}
-          details={supportCode(stepErrorCode(step))}
+          details={supportCode(stepErrorCode(step), rawStep?.details)}
         >
           {error ?? 'The run was stopped while this step ran.'}
         </Note>
@@ -1105,7 +1126,7 @@ export function RunDetail({
               ? 'A step stopped at its budget'
               : (failure.heading ?? runIssue?.heading ?? 'This run did not finish')
           }
-          details={budgetStop ? undefined : supportCode(runIssue?.code ?? null)}
+          details={budgetStop ? undefined : supportCode(runIssue?.code ?? null, failure.details)}
           actions={[...raiseAction, ...rerunAction, ...replayAction]}
         >
           <div className="tw:flex tw:flex-col tw:gap-2">

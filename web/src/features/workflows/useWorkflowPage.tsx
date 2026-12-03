@@ -228,6 +228,7 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
   }, [deputyRunElsewhere, goSearch])
   const deputyOnly = show?.viewer_is_deputy === true && show?.can_manage !== true
   const stoppable = shownDetail !== undefined && canCancel(shownDetail.run) && !deputyOnly
+  const runStateUnknown = shownRunId !== null && shownRun.isPending
   const now = useNow()
   const replayable =
     shownDetail !== undefined &&
@@ -319,7 +320,7 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
     <SkeletonShape size="button" />
   ) : startsFromForm ? (
     <IconButton
-      variant={controls.canActivate && !stoppable ? 'secondary' : 'primary'}
+      variant={controls.canActivate ? 'secondary' : 'primary'}
       label="Fill in the form"
       tooltip="This workflow starts from a form. Fill it in to start a run with your rights."
       onClick={() => void router.navigate({ href: `/workflows/${encodeURIComponent(id)}/form` })}
@@ -328,7 +329,7 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
     </IconButton>
   ) : (
     <IconButton
-      variant={controls.canActivate && !stoppable ? 'secondary' : 'primary'}
+      variant={controls.canActivate ? 'secondary' : 'primary'}
       label="Run now"
       tooltip={
         show?.instance
@@ -589,49 +590,42 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
           : { href: '/workflows', label: 'All workflows' },
         status: { label: state.label, tone: state.tone },
         subtitle: headerLines(workflow),
-        secondaryAction: stoppable ? (
+        secondaryAction:
+          (controls.canActivate && runNowAvailable) || stoppable || runStateUnknown ? (
+            <>
+              {controls.canActivate && runNowAvailable ? runNowButton : null}
+              {runStateUnknown ? (
+                <SkeletonShape size="button" />
+              ) : stoppable ? (
+                <IconButton
+                  variant="secondary"
+                  label="Stop run"
+                  tooltip="Stops the run shown on this page. Steps that have not started will not start."
+                  disabled={stop.isPending}
+                  onClick={() => {
+                    setStopProblem(undefined)
+                    setStopping(true)
+                  }}
+                >
+                  Stop run
+                </IconButton>
+              ) : null}
+            </>
+          ) : undefined,
+        primaryAction: controls.canActivate ? (
           <IconButton
-            variant="secondary"
-            label="Stop run"
-            tooltip="Stops the run shown on this page. Steps that have not started will not start."
-            disabled={stop.isPending}
-            onClick={() => {
-              setStopProblem(undefined)
-              setStopping(true)
-            }}
+            variant="primary"
+            label={controls.activateChecking ? 'Checking readiness…' : controls.activateLabel}
+            disabled={controls.activateChecking}
+            disabledReason={controls.activateBlockedReason}
+            onClick={() => controls.activate()}
           >
-            Stop run
+            {controls.activateLabel}
           </IconButton>
-        ) : runNowAvailable && controls.canActivate ? (
+        ) : runNowAvailable ? (
           runNowButton
         ) : undefined,
-        primaryAction:
-          stoppable && runNowAvailable ? (
-            runNowButton
-          ) : controls.canActivate ? (
-            <IconButton
-              variant="primary"
-              label={controls.activateChecking ? 'Checking readiness…' : controls.activateLabel}
-              disabled={controls.activateChecking}
-              disabledReason={controls.activateBlockedReason}
-              onClick={() => controls.activate()}
-            >
-              {controls.activateLabel}
-            </IconButton>
-          ) : runNowAvailable ? (
-            runNowButton
-          ) : undefined,
         menu: [
-          ...(stoppable && controls.canActivate && runNowAvailable
-            ? [
-                {
-                  label: controls.activateLabel,
-                  disabled: controls.activateChecking || Boolean(controls.activateBlockedReason),
-                  disabledReason: controls.activateBlockedReason ?? undefined,
-                  onSelect: () => controls.activate(),
-                },
-              ]
-            : []),
           ...(replayable
             ? [
                 {
