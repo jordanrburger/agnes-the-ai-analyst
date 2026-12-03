@@ -148,11 +148,16 @@ contract), check this sandbox can actually do it before editing anything:
 
 If either check fails, **do not hand-edit the compiled `dist/`** as a
 substitute for a real build. Instead:
-1. Commit the source change only, on the draft branch.
-2. Write the exact reason the build can't happen here (no npm registry /
-   wrong-arch binary / etc.) into the draft's `description` and the
-   managed repo's root `CLAUDE.md` maintained section (§6), not just a chat
-   reply.
+1. Commit the source change (no `dist/` edit) and **push it to the draft's
+   branch** (`git push origin <branch>`, §2) — a local commit nobody pulls is
+   as stranded as no commit at all.
+2. Add the exact reason the build can't happen here (no npm registry /
+   wrong-arch binary / etc.) to the managed repo's root `CLAUDE.md`
+   maintained section (§6) **as part of the same pushed commit** — a build
+   note written only to the draft's `description` (a separate database
+   field, not a file) is invisible to a human who just clones the repo.
+   Mention it there too if useful, but the `CLAUDE.md` note is the one that
+   travels with the code.
 3. Tell the user which command a human with working npm needs to run, and
    stop — do not promote or deploy from source alone.
 
