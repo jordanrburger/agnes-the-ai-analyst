@@ -8192,7 +8192,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
     "search": {
         "embeddings": {
             "kind": "object",
-            "hint": "The embedding model that lets search rank by meaning: artifact search (while better_search is on) and Collections. With url and model empty, the model built into the image is used. Both set: those two call that endpoint. Notes, corporate memory and session analysis always use the built-in model, so their text stays on the instance.",
+            "hint": "The embedding model that lets search rank by meaning: artifact search (while better_search is on) and Collections. With url and model empty, the model built into the image is used. Both set: those two call that endpoint, which receives their texts and search queries and, with a bge-m3 model, the Brain's open knowledge questions, source gaps and the memory items compared with them. Notes, session analysis and company memory search always use the built-in model.",
             "fields": {
                 "builtin_model": {
                     "kind": "select",
@@ -8203,7 +8203,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "and re-ranker settings below and keeps the built-in model as it is. It needs the switch "
                         "keboola_gpu_search. "
                         "The model built into the image, used when url and model are empty, by artifact search "
-                        "and Collections, and always by notes, corporate memory and session analysis. Empty: "
+                        "and Collections, and always by notes, session analysis and company memory search. Empty: "
                         "bge-small, or bge-m3 when the switch bge_m3_default is on. bge-small is English only with "
                         "384 numbers per text. bge-m3 reads many languages with 1024 numbers but runs about 10 "
                         "times slower on a CPU: set it on one instance, watch the CPU while the stored texts are "
@@ -8310,7 +8310,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "reranker": {
             "kind": "object",
-            "hint": "An optional re-ranking model that reorders the best artifact search results. Used only while better_search is on. With url and model empty, the model built into the image is used when builtin_model names one.",
+            "hint": "An optional re-ranking model that reorders the best search results. An address set here receives search queries and the text found for them. Used for artifacts only while better_search is on. With url and model empty, the model built into the image is used when builtin_model names one.",
             "fields": {
                 "builtin_model": {
                     "kind": "select",

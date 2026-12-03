@@ -6991,7 +6991,7 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Artifact search",
         "tier": "advanced",
-        "help": "A built-in model reads document collections and artifacts when no model address is set below, and always reads notes, corporate memory and session analysis. Keboola GPU fills in the embedding and re-ranking model settings below from this server's setup. Changing the model re-embeds stored texts in the background; until then a text matches by words only.",
+        "help": "A built-in model reads document collections and artifacts when no model address is set below, and always reads notes, session analysis and company memory search. Keboola GPU fills in the embedding and re-ranking model settings below from this server's setup. Changing the model re-embeds stored texts in the background; until then a text matches by words only.",
         "control": "radio",
         "option_labels": {
             "bge-small": [
@@ -7004,7 +7004,7 @@ FIELDS: dict[str, _Field] = {
             ],
             "keboola-gpu": [
                 "Keboola GPU",
-                "A model service from Keboola. You add only its access key (agnes admin search-key set). Text of documents and artifacts is sent to it.",
+                "A model service run by Keboola. You add only its access key (agnes admin search-key set). Sent to it: text of documents and artifacts, search queries and the text found for them, and the Brain's open knowledge questions, source gaps and the memory items compared with them.",
             ],
         },
     },
@@ -7031,7 +7031,7 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Artifact search",
         "tier": "advanced",
-        "help": "Address of an OpenAI-compatible embeddings endpoint. Its host must be on the deployment's allowlist for AI model hosts. Empty, with the model also empty, uses the model built into the image. Set with the model, it serves artifact search and Collections; notes, corporate memory and session analysis stay on the built-in model. Removing it, or pointing it elsewhere, keeps the stored vectors while the model, its vector length and its revision stay the same.",
+        "help": "Address of an OpenAI-compatible embeddings endpoint. Its host must be on the deployment's allowlist for AI model hosts. Empty, with the model also empty, uses the model built into the image. Set with the model, it serves artifact search and Collections. Sent to it: text of documents and artifacts, search queries and, with a bge-m3 model, the Brain's open knowledge questions, source gaps and the memory items compared with them. Notes, session analysis and company memory search stay on the built-in model. Removing it, or pointing it elsewhere, keeps the stored vectors while the model, its vector length and its revision stay the same.",
     },
     "search.embeddings.model": {
         "label": "Embedding model",
@@ -7092,7 +7092,7 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Artifact search",
         "tier": "advanced",
-        "help": "Address of a rerank endpoint (vLLM or Jina shape). Its host must be on the deployment's allowlist for AI model hosts. Empty skips re-ranking.",
+        "help": "Address of a rerank endpoint (vLLM or Jina shape). Its host must be on the deployment's allowlist for AI model hosts. Sent to it: search queries and the text found for them. Empty skips re-ranking.",
     },
     "search.reranker.model": {
         "label": "Re-ranking model",
