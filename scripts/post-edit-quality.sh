@@ -148,11 +148,21 @@ if [ "$KIND" = "ts" ] || [ "$KIND" = "web" ]; then
         web/*) REL="${REL#web/}" ;;
         *) exit 0 ;;
     esac
-    if ! command -v node >/dev/null 2>&1 && command -v fnm >/dev/null 2>&1; then
+    NODE_NEED="$(python3 -c 'import json,re,sys; print(re.search(r"\d+", json.load(open(sys.argv[1]))["engines"]["node"]).group())' web/package.json)"
+    node_ok() {
+        command -v node >/dev/null 2>&1 \
+            && [ "$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)" -ge "$NODE_NEED" ]
+    }
+    if ! node_ok && command -v fnm >/dev/null 2>&1; then
         eval "$(fnm env --shell bash)" >/dev/null 2>&1 || true
+        if ! node_ok; then
+            for NODE_VERSION in $(fnm list 2>/dev/null | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' | sort -t. -k1.2,1nr -k2,2nr -k3,3nr); do
+                fnm use --silent-if-unchanged "$NODE_VERSION" >/dev/null 2>&1 && node_ok && break
+            done
+        fi
     fi
-    if ! command -v node >/dev/null 2>&1; then
-        echo "post-edit: node not found on PATH; skipped the web checks for $FILE_PATH" >&2
+    if ! node_ok; then
+        echo "post-edit: node >= $NODE_NEED not found on PATH or in fnm; skipped the web checks for $FILE_PATH" >&2
         exit 0
     fi
 fi

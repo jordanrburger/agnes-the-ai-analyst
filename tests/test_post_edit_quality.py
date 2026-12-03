@@ -209,22 +209,30 @@ def test_ruff_format_failure_blocks(tmp_path, repo_with_worktree):
     assert "ruff format failed" in result.stderr
 
 
-@pytest.mark.parametrize(("oxfmt_exit", "hook_exit"), [(0, 0), (2, 2)])
-def test_web_file_is_formatted_by_pinned_oxfmt(tmp_path, repo_with_worktree, oxfmt_exit, hook_exit):
+@pytest.mark.parametrize(
+    ("node_major", "oxfmt_exit", "hook_exit", "called"),
+    [(24, 0, 0, True), (24, 2, 2, True), (16, 0, 0, False)],
+)
+def test_web_file_is_formatted_by_pinned_oxfmt(tmp_path, repo_with_worktree, node_major, oxfmt_exit, hook_exit, called):
     _, worktree = repo_with_worktree
     log = tmp_path / "oxfmt.log"
     oxfmt = worktree / "web" / "node_modules" / ".bin" / "oxfmt"
     oxfmt.parent.mkdir(parents=True)
     oxfmt.write_text(f'#!/bin/sh\necho "$PWD $@" >> "{log}"\nexit {oxfmt_exit}\n', encoding="utf-8")
     oxfmt.chmod(0o755)
+    (worktree / "web" / "package.json").write_text('{"engines": {"node": ">=22"}}\n', encoding="utf-8")
     target = worktree / "web" / "src" / "theme.css"
     target.parent.mkdir(parents=True)
     target.write_text("a{color:red}\n", encoding="utf-8")
     env = _sealed_env(tmp_path, worktree)
     node = tmp_path / "sealed-bin" / "node"
-    node.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    node.write_text(f"#!/bin/sh\necho {node_major}\n", encoding="utf-8")
     node.chmod(0o755)
     result = run_hook_for(str(target), env, cwd=worktree)
     assert result.returncode == hook_exit, result.stderr
-    web_dir = os.path.realpath(worktree / "web")
-    assert log.read_text(encoding="utf-8").split() == [web_dir, "--no-error-on-unmatched-pattern", "src/theme.css"]
+    if called:
+        web_dir = os.path.realpath(worktree / "web")
+        assert log.read_text(encoding="utf-8").split() == [web_dir, "--no-error-on-unmatched-pattern", "src/theme.css"]
+    else:
+        assert not log.exists()
+        assert "node >= 22 not found" in result.stderr
