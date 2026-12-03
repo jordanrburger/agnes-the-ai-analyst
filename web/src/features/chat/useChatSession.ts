@@ -91,7 +91,7 @@ import type { SteeringOutcome } from './steering'
 export interface StatusLine {
   text: string
   tone: NoticeTone
-  origin?: 'startup'
+  origin?: 'startup' | 'send'
   action?: { label: string; run: () => void }
 }
 
@@ -293,6 +293,9 @@ const hasSending = (state: TranscriptState) =>
   state.items.some((i) => i.kind === 'message' && i.message.status === 'sending')
 
 const reloadPage = () => window.location.reload()
+
+const clearSendLine = (previous: StatusLine | null): StatusLine | null =>
+  previous?.origin === 'send' ? null : previous
 
 const lineFor = (status: StreamStatus): StatusLine | null | undefined => {
   if (status.phase === 'readOnly') return undefined
@@ -945,6 +948,8 @@ export const useChatSession = ({
           preparationTimer.current = null
           setLine((previous) => (previous?.origin === 'startup' ? null : previous))
         }
+        if ((status.phase === 'reconnecting' || status.phase === 'quiescing') && !status.message)
+          setLine((previous) => (previous?.origin === 'startup' ? null : previous))
         if (status.phase === 'failed' && live.current.pageSurface)
           dispatch({ type: 'dropNotice', id: RESTARTING_NOTICE_ID })
         setPhase(status.phase)
@@ -978,7 +983,7 @@ export const useChatSession = ({
         for (const submit of submits) giveBack(submit.clientMsgId)
         live.current.journeys.cancel('chat_first_token')
       },
-      onSendFailure: (copy) => setLine({ text: copy, tone: 'error' }),
+      onSendFailure: (copy) => setLine({ text: copy, tone: 'error', origin: 'send' }),
       onStopCopy: (copy, tone) => {
         if (copy === STOP_COPY.confirmed)
           setLine((prev) => (prev?.text.startsWith('Stop') ? null : prev))
@@ -986,15 +991,6 @@ export const useChatSession = ({
       },
       onTicket: (id, ticket) => {
         if (ticket.turnStatus) watcher.observe(id, ticket.turnStatus)
-      },
-      onOpenFailure: (error) => {
-        if (handlers.current.handleAccess(error)) return
-        const detail = errorMessage(error)
-        handlers.current.notice({
-          tone: 'warn',
-          text: withDetail(RESTORE_COPY.resumeNote, detail),
-        })
-        setLine({ text: `Could not resume chat: ${detail}`, tone: 'error' })
       },
       onRefused: (error) => handlers.current.handleAccess(error),
       onTurn: (inFlight) => dispatch({ type: 'turn', inFlight }),
@@ -1568,6 +1564,7 @@ export const useChatSession = ({
               : {}),
           ...(context.about ? { about: context.about.about } : {}),
         })
+        setLine(clearSendLine)
         deliver(clientMsgId, body, extras, context).catch(() => {})
       }
       if (taken.uploads.length === 0) {
@@ -1622,6 +1619,7 @@ export const useChatSession = ({
       const extras = submitExtras.current.get(clientMsgId) ?? EMPTY_TAKEN
       const context = submitContext.current.get(clientMsgId) ?? EMPTY_CONTEXT
       dispatch({ type: 'resend', clientMsgId })
+      setLine(clearSendLine)
       deliver(clientMsgId, text, extras, context).catch(() => {})
       live.current.onResubmitted(stripLines(text, extras.uploads), extras, context)
       return text

@@ -1021,7 +1021,7 @@ it.each<{
   },
 )
 
-it('distinguishes normal startup progress from a reconnect notice', async () => {
+it('drops the startup progress line quietly when the connection is interrupted', async () => {
   const t = preparationSetup({ enabled: false })
   act(() => t.result.current.send('Actual question'))
   await waitFor(() => expect(t.sockets).toHaveLength(1))
@@ -1030,8 +1030,7 @@ it('distinguishes normal startup progress from a reconnect notice', async () => 
   expect(t.result.current.line).toMatchObject({ tone: 'info', origin: 'startup' })
   act(() => t.sockets[0]!.handlers.onClose(CLOSE.tryAgainLater, 'server_upgrading'))
   expect(t.result.current.phase).toBe('quiescing')
-  expect(t.result.current.line).toMatchObject({ tone: 'info' })
-  expect(t.result.current.line?.origin).toBeUndefined()
+  expect(t.result.current.line).toBeNull()
   t.cleanup()
 })
 

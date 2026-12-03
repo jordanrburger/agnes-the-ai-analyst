@@ -31,7 +31,7 @@ the reason.
 - [x] Forbidden deep link: toast "You do not have access to that conversation." and status "You do not have access to chat — ask an administrator to grant it." — `_renderAccessDeniedRestore`
 - [x] Embedded fallback toast "That conversation isn't available to you, so this is your conversation with the agent instead." — `_renderRestoreFailure` (React: in an embedded pane with `?agent=`, the next message starts a conversation with that agent)
 - [x] Status "Conversation could not be opened." and toast "That conversation could not be opened." — `_renderRestoreFailure`
-- [x] Status "Could not resume chat: …" — `_renderResumeFailure`
+- [x] A failed first open is not shown: it keeps retrying quietly like a dropped connection; a refused ticket goes to sign-in, the access copy or "could not be opened" — `refuse`, `rest`
 
 ### History load
 
@@ -109,11 +109,11 @@ the reason.
 - [x] Heartbeat ping every 20 s; stalled socket dropped after 45 s (90 s unconfirmed); idle pongs during a turn drop it — `_armWsHeartbeat`
 - [x] Replay by `seq` with duplicate frames dropped; approval and question frames exempt — `handleFrame`, `lastSeenSeqByChat`, `REPLAYABLE_FRAME_TYPES`
 - [x] `full_refresh` reloads history and redraws unsent messages — `handleFrame`
-- [x] Silent background reconnect, exponential backoff, 3 attempts (2 minutes after a restart notice, see below), then it keeps trying quietly every 15 s doubling to 5 min (not while the tab is hidden) and at once when the tab becomes visible, the browser comes back online or the page is shown again; no failure copy and no Reload. Only a refused ticket stops it: 401 goes to sign-in, 403 shows the access copy, 404 says the conversation is no longer available — `rest`, `wake`, `refuse`
+- [x] Silent background reconnect, exponential backoff, 3 attempts (2 minutes after a restart notice, see below), then it keeps trying quietly every 15 s doubling to 5 min (not while the tab is hidden) and at once when the tab becomes visible or gets focus, the browser comes back online or the page is shown again; no failure copy and no Reload. Only a refused ticket stops it: 401 goes to sign-in, 403 shows the access copy, 404 says the conversation could not be opened — `rest`, `wake`, `refuse`
 - [x] After a `server_restarting` error frame, reconnect keeps retrying with backoff (1 s doubling to 10 s) for 2 minutes, then waits for the server to answer `/api/version` (`waitForServer`) and retries for another 2 minutes before it keeps trying quietly as above; a quiesce that started as a proxy-reported upgrade (`server_upgrading`) waits the same way, even once a turn-cleanup close takes over its reason, while a wrong-server or quiescing-turn retry keeps its two minutes. An info notice "<brand> is restarting…" shows meanwhile and turns into a "back" notice on `ready`, or into "<brand> has been updated… reload" with Reload when a new version is announced meanwhile (only the chat page claims the announcement, so the global update toast does not show; it comes back when that conversation is left or the page closes; an embedded chat such as a data app's Ask panel leaves the toast and its notices as they were) (no Retry: the crash-respawn path redelivers the pending question itself) — `scheduleRestartReconnect`, `outlastOutage`, `RESTARTING_NOTICE_ID`, `claimNewVersion`
 - [x] Close 4404: reconnects with a fresh ticket, which answers 404 when the conversation is really gone. Close 4409: no retry and no failure copy, the error frame before it says why — `closeAction`
 - [x] Close 4512: no retry, undelivered messages restored — `WS_CLOSE_SHUTTING_DOWN`
-- [x] Close 1013 quiesce: "Finishing the interrupted answer…" / "Reconnecting to the server that runs this conversation…", retried, then given up — `_scheduleQuiesceRetry`, `_giveUpOnQuiesce`, `QUIESCE_COPY`
+- [x] Close 1013 quiesce: "Finishing the interrupted answer…" / "Reconnecting to the server that runs this conversation…" (a proxy-reported upgrade or a network outage shows nothing), retried, then it keeps trying quietly — `scheduleQuiesce`, `rest`, `QUIESCE_COPY`
 - [x] Close 1000: no reconnect — `wsCloseAction`
 - [x] `ready` / `runner_ready` clear the status and correct the guessed turn state — `handleFrame`
 - [x] `session_plugins_changed`: read-only conversation, composer paused, warning, no reconnect — `_markSessionReadOnly`, `_requireResumableSession`
@@ -123,7 +123,7 @@ the reason.
 - [x] 403: view-as read-only copy, "This agent is paused.", "This agent is paused: its owner's account is deactivated.", no chat access — `handleExpiredSession`
 - [x] Turn status watcher: "This answer may still be running" / "Cannot confirm whether this answer is still running" — `createTurnStatusWatcher`, `_applyWatchedTurnState`, `TURN_COPY` (React: `turnWatcher.ts`)
 - [x] Watcher resumes when the tab becomes visible — `_turnWatcher.visibilityChanged`
-- [x] Send-time failures: "Runner did not become ready: …", "WebSocket dropped before runner became ready.", "WebSocket dropped before the message could be sent." — `submitUserMessage`
+- [x] Send-time failures, in plain words beside the unsent message and its Retry: "The agent isn't ready yet, so your message wasn't sent. Use Retry in a moment." and "The connection dropped before your message went out. Use Retry to send it again." — `SEND_FAILURE_COPY`
 
 ### Send
 

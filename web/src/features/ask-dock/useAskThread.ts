@@ -455,7 +455,6 @@ export function useAskThread(
         onSendFailure: (copy) => now()?.fail(copy),
         onStopCopy: () => undefined,
         onTicket: () => undefined,
-        onOpenFailure: (error) => now()?.fail(error),
         onRefused: (error) => now()?.fail(error),
         onTurn: (flight) => {
           inFlight.current = flight

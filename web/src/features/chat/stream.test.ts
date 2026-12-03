@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ServerFrame } from '../../api/chatFrames'
 import { ApiError } from '../../api/errors'
 import type { TurnCancel, TurnStatus } from './api'
-import { CONVERSATION_GONE_COPY, QUIESCE_COPY, readOnlyCopy, START_FAILED_COPY } from './errorCopy'
+import { CONVERSATION_GONE_COPY, QUIESCE_COPY, readOnlyCopy } from './errorCopy'
 import { STOP_COPY } from './turnStatus'
 import {
   CLOSE,
@@ -62,7 +62,6 @@ const setup = (overrides: Partial<StreamDeps> = {}) => {
     onSendFailure: vi.fn(),
     onStopCopy: vi.fn(),
     onTicket: vi.fn(),
-    onOpenFailure: vi.fn(),
     onRefused: vi.fn(),
     isTurnInFlight: () => false,
     onFrame: (frame: ServerFrame) => frames.push(frame),
@@ -789,7 +788,6 @@ describe('chat stream: background reconnect', () => {
       { type: 'user_msg', text: 'kept draft', client_msg_id: 'm1', timezone: BROWSER_ZONE },
     ])
     expect(t.deps.mintTicket).toHaveBeenCalledTimes(2)
-    expect(t.deps.onOpenFailure).not.toHaveBeenCalled()
     expect(t.deps.onUndelivered).not.toHaveBeenCalled()
   })
 
@@ -810,15 +808,40 @@ describe('chat stream: background reconnect', () => {
     expect(t.statuses.some((status) => status.phase === 'failed')).toBe(false)
   })
 
-  it.each([401, 403, 404])('does not retry a fatal initial ticket refusal (%i)', async (status) => {
+  it.each([401, 403])(
+    'hands a refused initial ticket (%i) to the access handler',
+    async (status) => {
+      const t = setup()
+      const error = new ApiError('refused', status)
+      vi.mocked(t.deps.mintTicket).mockRejectedValue(error)
+      await t.stream.open('c1')
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect(t.phase()).toBe('closed')
+      expect(t.deps.mintTicket).toHaveBeenCalledTimes(1)
+      expect(t.deps.onRefused).toHaveBeenCalledWith(error)
+    },
+  )
+
+  it('says a conversation is gone when its initial ticket is not found', async () => {
     const t = setup()
-    const error = new ApiError('refused', status)
-    vi.mocked(t.deps.mintTicket).mockRejectedValue(error)
+    vi.mocked(t.deps.mintTicket).mockRejectedValue(new ApiError('Not Found', 404))
     await t.stream.open('c1')
     await vi.advanceTimersByTimeAsync(120_000)
-    expect(t.phase()).toBe('closed')
+    expect(t.statuses.at(-1)).toEqual({ phase: 'failed', message: CONVERSATION_GONE_COPY })
     expect(t.deps.mintTicket).toHaveBeenCalledTimes(1)
-    expect(t.deps.onOpenFailure).toHaveBeenCalledWith(error)
+  })
+
+  it('keeps retrying quietly when the initial ticket fails for another reason', async () => {
+    const t = setup()
+    const mint = vi.mocked(t.deps.mintTicket)
+    const ticket = mint.getMockImplementation()
+    mint.mockRejectedValueOnce(new ApiError('Internal Server Error', 500))
+    await t.stream.open('c1')
+    expect(t.phase()).toBe('idle')
+    if (ticket) mint.mockImplementation(ticket)
+    await vi.advanceTimersByTimeAsync(IDLE_RETRY_FIRST_MS)
+    expect(t.sockets).toHaveLength(1)
+    expect(t.statuses.some((status) => status.message)).toBe(false)
   })
 
   it('retries three times with backoff, then rests quietly, gives the submit back and wakes on demand', async () => {
@@ -966,7 +989,7 @@ describe('chat stream: close codes', () => {
     ['during a normal reconnect', null],
     ['while recovering from a restart', CLOSE.serviceRestart],
   ])(
-    'stops reconnecting after the bound when the sandbox cannot start %s while a message waits, even though pongs arrive before ready',
+    'rests quietly after the bound when the sandbox cannot start %s and gives a waiting message back, even though pongs arrive before ready',
     async (_label, firstClose) => {
       const t = await connected()
       await t.stream.send('m1', 'waiting')
@@ -980,7 +1003,7 @@ describe('chat stream: close codes', () => {
         t.serve({ type: 'pong', turn_in_flight: false })
       }
       t.drop(CLOSE.sandboxStartFailed, 'sandbox_start_failed')
-      for (let attempt = 0; attempt < 10 && t.phase() !== 'failed'; attempt += 1) {
+      for (let attempt = 0; attempt < 10 && t.phase() !== 'idle'; attempt += 1) {
         await vi.advanceTimersByTimeAsync(10_000)
         const next = t.last()
         if (next.closed) continue
@@ -990,11 +1013,16 @@ describe('chat stream: close codes', () => {
         t.serve({ type: 'pong', turn_in_flight: false })
         t.drop(CLOSE.sandboxStartFailed, 'sandbox_start_failed')
       }
-      expect(t.statuses.at(-1)).toEqual({ phase: 'failed', message: START_FAILED_COPY })
+      expect(t.phase()).toBe('idle')
+      expect(t.statuses.some((status) => status.phase === 'failed')).toBe(false)
+      expect(t.deps.onUndelivered).toHaveBeenCalledWith(
+        [{ clientMsgId: 'm1', text: 'waiting' }],
+        true,
+      )
       const opened = t.sockets.length
-      await vi.advanceTimersByTimeAsync(60_000)
-      expect(t.sockets).toHaveLength(opened)
       expect(opened).toBeLessThanOrEqual(6)
+      await vi.advanceTimersByTimeAsync(IDLE_RETRY_FIRST_MS)
+      expect(t.sockets).toHaveLength(opened + 1)
     },
   )
 
