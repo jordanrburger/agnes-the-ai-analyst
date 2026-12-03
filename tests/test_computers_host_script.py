@@ -95,8 +95,12 @@ def _run_with_disk(
             handle.truncate(70 * 1024 * 1024)
     if expected:
         (tmp_path / "expected").write_text("100\n")
+    if pools != "[]":
+        (tmp_path / "incus" / "database").mkdir()
+    (tmp_path / "boot_id").write_text("boot\n")
     if marker is not None:
-        (tmp_path / "incus" / "agnes-computers-recovery").write_text(marker)
+        (tmp_path / "computers").mkdir()
+        (tmp_path / "computers" / "recovery").write_text(marker)
     for tool, body in DISK_TOOLS.items():
         stub = tmp_path / "bin" / tool
         stub.write_text(f"#!/bin/sh\n{body}\n")
@@ -113,6 +117,8 @@ def _run_with_disk(
         "AGNES_APP_DIR": str(tmp_path / "app"),
         "AGNES_INCUS_DIR": str(tmp_path / "incus"),
         "AGNES_COMPUTERS_DISK": str(disk),
+        "AGNES_COMPUTERS_DIR": str(tmp_path / "computers"),
+        "AGNES_BOOT_ID_FILE": str(tmp_path / "boot_id"),
         "AGNES_COMPUTERS_DISK_EXPECTED": str(tmp_path / "expected"),
         "STATE_DIR": str(tmp_path / "state"),
         "CALLS": str(calls),
@@ -124,7 +130,7 @@ def _run_with_disk(
         "PATH": os.pathsep.join([str(tmp_path / "bin"), str(Path(sys.executable).parent), os.environ["PATH"]]),
     }
     result = subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True, check=False)
-    return result, calls.read_text().splitlines(), tmp_path
+    return result, calls.read_text().splitlines() if calls.exists() else [], tmp_path
 
 
 def test_a_blank_computers_disk_gets_the_pool_without_force(tmp_path):
@@ -144,7 +150,7 @@ def test_a_blank_computers_disk_gets_the_pool_without_force(tmp_path):
         (
             {
                 "pools": '[{"name": "agnes", "status": "Created", "config": {"source": "/no/disk"}}]',
-                "marker": "disk-uuid\n",
+                "marker": "disk-uuid boot yes started\n",
             },
             "not on the Computers disk",
         ),
@@ -158,8 +164,8 @@ def test_a_blank_computers_disk_gets_the_pool_without_force(tmp_path):
         ({"pools": '[{"name": "agnes", "status": "Pending", "config": {}}]'}, "cut off"),
         ({"pools": '[{"name": "agnes", "status": "Unavailable", "config": {}}]'}, "cannot be used"),
         ({"pools": '[{"name": "agnes", "status": "Created", "config": {"source": "/no/disk"}}]'}, "cannot be used"),
-        ({"content": None, "marker": "disk-uuid\n"}, "not attached"),
-        ({"marker": "another-uuid\n"}, "not the one"),
+        ({"content": None, "marker": "disk-uuid boot yes started\n"}, "not attached"),
+        ({"marker": "another-uuid boot yes started\n"}, "not the one"),
     ],
     ids=[
         "unrecognised-data",
@@ -194,7 +200,7 @@ def test_a_recovery_that_cannot_finish_keeps_its_marker_and_the_sidecar_down(tmp
 
     assert result.returncode != 0
     assert "a profile" in result.stderr
-    assert (root / "incus" / "agnes-computers-recovery").read_text() == "disk-uuid\n"
+    assert (root / "computers" / "recovery").read_text() == "disk-uuid boot yes started\n"
     assert (root / "app" / ".env").read_text() == "COMPOSE_PROFILES=tls\n"
     assert "docker rm -f agnes-computers-runner-1" in calls
     guarded = next(i for i, call in enumerate(calls) if '"boot.autostart": "false"' in call)
@@ -205,14 +211,14 @@ def test_a_recovery_that_cannot_finish_keeps_its_marker_and_the_sidecar_down(tmp
 
 @pytest.mark.parametrize("pid", ["", "1234\n"], ids=["empty", "written"])
 def test_only_an_empty_dnsmasq_pid_is_removed_and_no_import_runs_without_the_network(tmp_path, pid):
-    result, calls, root = _run_with_disk(tmp_path, marker="disk-uuid\n", dnsmasq_pid=pid)
+    result, calls, root = _run_with_disk(tmp_path, marker="disk-uuid boot yes started\n", dnsmasq_pid=pid)
 
     kept = (root / "incus" / "networks" / "incusbr0" / "dnsmasq.pid").exists()
     validated = any("recover/validate" in call for call in calls)
     assert result.returncode != 0
     assert (kept, validated) == ((False, True) if pid == "" else (True, False))
     assert ("incusbr0 is in state Unavailable" in result.stderr) == (pid != "")
-    assert (root / "incus" / "agnes-computers-recovery").exists()
+    assert (root / "computers" / "recovery").exists()
 
 
 BUILD_IMAGE = SCRIPT.parents[1] / "dev" / "lab" / "build-image.sh"

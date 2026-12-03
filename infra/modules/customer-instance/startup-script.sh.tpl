@@ -362,8 +362,6 @@ fi
 
 if [ "${computers_disk_gb}" -gt 0 ]; then
     echo "${computers_disk_gb}" > /etc/agnes-computers-disk
-else
-    rm -f /etc/agnes-computers-disk
 fi
 
 # --- 2. Persistent data disk mount ---

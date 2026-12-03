@@ -15,13 +15,15 @@ DISK="${AGNES_COMPUTERS_DISK:-/dev/disk/by-id/google-agnes-computers}"
 DISK_EXPECTED="${AGNES_COMPUTERS_DISK_EXPECTED:-/etc/agnes-computers-disk}"
 POOL_DIR="$INCUS_DIR/storage-pools/agnes"
 NETWORK_DIR="$INCUS_DIR/networks/incusbr0"
-RECOVERY_MARKER="$INCUS_DIR/agnes-computers-recovery"
+COMPUTERS_DIR="${AGNES_COMPUTERS_DIR:-/var/lib/agnes-computers}"
+RECOVERY_MARKER="$COMPUTERS_DIR/recovery"
+BOOT_ID_FILE="${AGNES_BOOT_ID_FILE:-/proc/sys/kernel/random/boot_id}"
 POOL_GIB=24
 ZABBLY_KEY=/etc/apt/keyrings/zabbly.asc
 ZABBLY_FINGERPRINT=4EFC590696CB15B87C73A3AD82CC8797C838DCFD
 ZABBLY_SOURCES=/etc/apt/sources.list.d/zabbly-incus-lts-6.0.sources
 SIDECAR=agnes-computers-runner-1
-IMAGE_DIR=/var/lib/agnes-computers/image
+IMAGE_DIR="$COMPUTERS_DIR/image"
 IMAGE_LOG=/var/log/agnes-computer-image.log
 IMAGE_LOCK=/run/agnes-computer-image.lock
 IMAGE_RETRY_SECONDS=21600
@@ -78,6 +80,8 @@ run_incus() {
 
 INCUS_PY='
 import json, subprocess, sys
+
+sys.excepthook = lambda kind, value, _: print(f"agnes-computers-host: {kind.__name__}: {value}", file=sys.stderr)
 
 
 def warn(text):
@@ -171,10 +175,8 @@ fail() {
 
 pool_info() {
   local info
-  info="$(run_incus query '/1.0/storage-pools?recursion=1' | python3 -c '
-import json, sys
-
-for pool in json.load(sys.stdin):
+  info="$(python3 -c "$INCUS_PY"'
+for pool in query("/1.0/storage-pools?recursion=1"):
     if pool["name"] == "agnes":
         print(pool["status"], pool["config"].get("source", ""))
 ')"
@@ -247,7 +249,7 @@ classify_disk() {
   fi
   mount_point="$(mktemp -d)"
   rc=0
-  listing="$(unshare --mount sh -c 'mount -o ro,rescue=nologreplay,nosuid,nodev,noexec,subvolid=5 "$1" "$2" && ls -1 "$2"' sh "$DISK" "$mount_point")" || rc=$?
+  listing="$(unshare --mount sh -c 'mount -o ro,rescue=nologreplay,nosuid,nodev,noexec,subvolid=5 "$1" "$2" && ls -1 "$2" && umount "$2"' sh "$DISK" "$mount_point")" || rc=$?
   rmdir "$mount_point"
   if [ "$rc" != 0 ]; then
     fail "the btrfs filesystem on the Computers disk $DISK cannot be mounted read-only; it is left untouched"
@@ -322,10 +324,8 @@ await_pool() {
 }
 
 network_info() {
-  NETWORK_STATUS="$(run_incus query '/1.0/networks?recursion=1' | python3 -c '
-import json, sys
-
-for network in json.load(sys.stdin):
+  NETWORK_STATUS="$(python3 -c "$INCUS_PY"'
+for network in query("/1.0/networks?recursion=1"):
     if network["name"] == "incusbr0" and network["managed"]:
         print(network["status"])
 ')"
@@ -373,10 +373,8 @@ default_profile() {
 
 guarded_computer_profile() {
   local body existing
-  body="$(run_incus query /1.0/profiles/default | python3 -c '
-import json, sys
-
-devices = json.load(sys.stdin)["devices"]
+  body="$(python3 -c "$INCUS_PY"'
+devices = query("/1.0/profiles/default")["devices"]
 for device in devices.values():
     if device.get("type") == "nic":
         device["security.port_isolation"] = "true"
@@ -421,27 +419,313 @@ hold_sidecar() {
   fi
 }
 
-mark_recovery() {
-  local uuid
-  uuid="$(disk_uuid)"
-  if [ -z "$uuid" ]; then
-    fail "the Computers disk $DISK has no filesystem UUID; it is left untouched"
+read_marker() {
+  MARKER_UUID=""
+  MARKER_BOOT=""
+  MARKER_RESET=""
+  MARKER_PHASE=""
+  if [ -e "$RECOVERY_MARKER" ]; then
+    read -r MARKER_UUID MARKER_BOOT MARKER_RESET MARKER_PHASE < "$RECOVERY_MARKER" || true
+    if [ -z "$MARKER_PHASE" ]; then
+      fail "the recovery marker $RECOVERY_MARKER cannot be read; nothing is changed"
+    fi
   fi
-  printf '%s\n' "$uuid" > "$RECOVERY_MARKER.new"
+}
+
+write_marker() {
+  mkdir -p "$COMPUTERS_DIR"
+  printf '%s %s %s %s\n' "$1" "$(cat "$BOOT_ID_FILE")" "$2" "$3" > "$RECOVERY_MARKER.new"
   sync "$RECOVERY_MARKER.new"
   mv "$RECOVERY_MARKER.new" "$RECOVERY_MARKER"
-  sync "$INCUS_DIR"
+  sync "$COMPUTERS_DIR" "$(dirname "$COMPUTERS_DIR")"
+  read_marker
+}
+
+marker_uuid() {
+  local uuid=-
+  if [ "$DISK_STATE" = agnes ]; then
+    uuid="$(disk_uuid)"
+    if [ -z "$uuid" ]; then
+      fail "the Computers disk $DISK has no filesystem UUID; it is left untouched"
+    fi
+  fi
+  FOUND_UUID="$uuid"
+}
+
+check_marker_disk() {
+  local found
+  if [ ! -e "$DISK" ]; then
+    fail "setting up the pool agnes is not finished and the Computers disk $DISK is not attached"
+  fi
+  if [ "$MARKER_UUID" = - ]; then
+    return 0
+  fi
+  found="$(disk_uuid)"
+  if [ "$found" != "$MARKER_UUID" ]; then
+    fail "the Computers disk $DISK is not the one whose recovery was started; it is left untouched"
+  fi
+}
+
+incus_is_empty() {
+  python3 -c "$INCUS_PY"'
+held = query("/1.0/storage-pools") + query("/1.0/instances?all-projects=true") + query("/1.0/images?all-projects=true")
+held += [n["name"] for n in query("/1.0/networks?recursion=1") if n["managed"] and n["name"] != "incusbr0"]
+held += [p for p in query("/1.0/profiles") if p.rsplit("/", 1)[1] not in ("default", "agnes-computer")]
+held += [p for p in query("/1.0/projects") if p.rsplit("/", 1)[1] != "default"]
+sys.exit(1 if held else 0)
+'
+}
+
+refuse_reset() {
+  fail "the interrupted setup of the pool agnes cannot start over: $1; nothing is changed"
+}
+
+mounts_below_incus() {
+  findmnt -rn -o TARGET | awk -v top="$INCUS_DIR/" 'index($0, top) == 1' | LC_ALL=C sort -r
+}
+
+guard_reset() {
+  local entry folder source
+  if mountpoint -q "$INCUS_DIR"; then
+    refuse_reset "$INCUS_DIR is a mount of its own"
+  fi
+  for entry in "$INCUS_DIR"/storage-pools/* "$INCUS_DIR"/disks/* "$INCUS_DIR"/images/*; do
+    if [ -e "$entry" ] && [ "$entry" != "$POOL_DIR" ]; then
+      refuse_reset "Incus holds $entry, which is not on the Computers disk"
+    fi
+  done
+  for folder in containers containers-snapshots virtual-machines virtual-machines-snapshots; do
+    for entry in "$INCUS_DIR/$folder"/*; do
+      if [ -L "$entry" ]; then
+        case "$(readlink "$entry")" in "$POOL_DIR"/*) continue ;; esac
+      fi
+      if [ -e "$entry" ] || [ -L "$entry" ]; then
+        refuse_reset "Incus holds $entry, which is not on the Computers disk"
+      fi
+    done
+  done
+  if mountpoint -q "$POOL_DIR"; then
+    source="$(findmnt -no SOURCE "$POOL_DIR" | sed 's/\[.*//')"
+    if [ "$(readlink -f "$source")" != "$(readlink -f "$DISK")" ]; then
+      refuse_reset "$POOL_DIR is mounted from $source"
+    fi
+  elif [ -n "$(find "$POOL_DIR" -mindepth 2 -print -quit 2>/dev/null)" ]; then
+    refuse_reset "$POOL_DIR holds files on the boot disk"
+  fi
+}
+
+reset_incus() {
+  local units unit target aside attempt sockets=""
+  guard_reset
+  units="$(systemctl list-unit-files --plain --no-legend 'incus*.socket' 'incus*.service' | awk '$1 !~ /lxcfs/ {print $1}' | LC_ALL=C sort -t. -k2 -r)"
+  log "the setup of the pool agnes was cut off by a restart; it starts over with a clean Incus"
+  for unit in $units; do
+    case "$unit" in *.socket) systemctl -q is-active "$unit" </dev/null && sockets="$sockets $unit" ;; esac
+    timeout 60 systemctl stop "$unit" </dev/null >&2 || systemctl kill -s KILL "$unit" </dev/null >&2 || true
+  done
+  for attempt in 1 2 3 4 5 6; do
+    pgrep -x incusd >/dev/null || break
+    sleep "$attempt"
+  done
+  if pgrep -x incusd >/dev/null; then
+    fail "Incus does not stop, so the setup of the pool agnes cannot start over this tick"
+  fi
+  while read -r target; do
+    if [ -n "$target" ] && ! umount "$target"; then
+      fail "$target cannot be unmounted, so the setup of the pool agnes cannot start over this tick"
+    fi
+  done <<<"$(mounts_below_incus)"
+  if [ -n "$(mounts_below_incus)" ]; then
+    fail "something is still mounted below $INCUS_DIR, so the setup of the pool agnes cannot start over this tick"
+  fi
+  guard_reset
+  pkill -f -- '--interface=incusbr0' || true
+  if [ -d "/sys/class/net/incusbr0/bridge" ]; then
+    ip link delete incusbr0
+  fi
+  if [ -d "$INCUS_DIR" ]; then
+    aside="$INCUS_DIR.interrupted-$(date -u +%Y%m%dT%H%M%SZ)"
+    mv -T "$INCUS_DIR" "$aside"
+    log "moved the unfinished Incus state to $aside"
+  fi
+  mkdir "$INCUS_DIR"
+  chmod 0711 "$INCUS_DIR"
+  sync "$(dirname "$INCUS_DIR")"
+  if type -P dpkg >/dev/null; then
+    DEBIAN_FRONTEND=noninteractive timeout 300 dpkg --configure -a </dev/null >&2
+  fi
+  systemctl reset-failed 'incus*' </dev/null >&2 || true
+  write_marker "$MARKER_UUID" "$MARKER_RESET" "$MARKER_PHASE"
+  for unit in $sockets; do
+    systemctl start "$unit" </dev/null >&2 || true
+  done
+}
+
+declare_disk() {
+  if [ -e "$DISK" ] && [ ! -e "$DISK_EXPECTED" ]; then
+    echo attached > "$DISK_EXPECTED"
+    sync "$DISK_EXPECTED" "$(dirname "$DISK_EXPECTED")"
+  fi
+}
+
+prepare_disk() {
+  declare_disk
+  read_marker
+  if [ "$MARKER_PHASE" = verified ]; then
+    return 0
+  fi
+  if [ -n "$MARKER_PHASE" ]; then
+    hold_sidecar
+    check_marker_disk
+    if [ "$MARKER_RESET" = yes ] && [ "$MARKER_BOOT" != "$(cat "$BOOT_ID_FILE")" ]; then
+      reset_incus
+    fi
+    return 0
+  fi
+  if [ -d "$INCUS_DIR/database" ]; then
+    return 0
+  fi
+  settle_devices
+  declare_disk
+  if [ -e "$DISK" ]; then
+    classify_disk
+    marker_uuid
+    write_marker "$FOUND_UUID" yes started
+  fi
+}
+
+settle_devices() {
+  if ! udevadm settle --timeout=60; then
+    fail "the host's devices did not settle, so it is not known whether the Computers disk is attached"
+  fi
+}
+
+set_aside_machines() {
+  local mount_point
+  mount_point="$(mktemp -d)"
+  unshare --mount python3 -c "$INCUS_PY"'
+import os, time
+
+import yaml
+
+disk, top = sys.argv[1:]
+KINDS = (("containers", "container"), ("virtual-machines", "virtual-machine"))
+
+
+def folders(*parts):
+    path = os.path.join(top, *parts)
+    if not os.path.isdir(path):
+        return []
+    return sorted(e.name for e in os.scandir(path) if e.is_dir(follow_symlinks=False))
+
+
+def fault(folder, kind, name):
+    path = os.path.join(top, folder, name, "backup.yaml")
+    try:
+        with open(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), encoding="utf-8") as handle:
+            text = handle.read()
+        backup = yaml.safe_load(text)
+        if not text.endswith("\n") or not isinstance(backup, dict):
+            return "its backup.yaml is empty or cut off"
+        plain = name.split("_", 1)[-1]
+        machine, volume, pool = backup.get("container"), backup.get("volume"), backup.get("pool")
+        for part in (machine, volume):
+            if not isinstance(part, dict) or str(part.get("name")) != plain or part.get("type") != kind:
+                return "its backup.yaml is incomplete or belongs to another machine"
+        if pool is not None and (pool["name"], pool["driver"]) != ("agnes", "btrfs"):
+            return "its backup.yaml names another pool"
+        listed = sorted(str(s["name"]) for s in backup.get("snapshots") or [])
+        if listed != folders(folder + "-snapshots", name):
+            return "its snapshots do not match its backup.yaml"
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, yaml.YAMLError):
+        return "its backup.yaml cannot be read"
+    return None
+
+
+options = "nosuid,nodev,noexec,subvolid=5"
+if subprocess.run(["mount", "-o", options, disk, top], stdin=subprocess.DEVNULL).returncode:
+    stop("the Computers disk cannot be mounted to check its machines")
+try:
+    store = os.path.join(top, "agnes-set-aside")
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+
+    def move(folder, name):
+        source = os.path.join(top, folder, name)
+        if os.path.isdir(source):
+            os.makedirs(store, mode=0o700, exist_ok=True)
+            os.rename(source, os.path.join(store, f"{stamp}-{folder}-{name}"))
+
+    for folder, kind in KINDS:
+        for name in folders(folder):
+            reason = fault(folder, kind, name)
+            if reason:
+                move(folder + "-snapshots", name)
+                move(folder, name)
+                warn(f"the machine {name} cannot be recovered ({reason}); it was moved to agnes-set-aside on the Computers disk, and its home is kept")
+        for name in folders(folder + "-snapshots"):
+            if name not in folders(folder) and folders(folder + "-snapshots", name):
+                move(folder + "-snapshots", name)
+                warn(f"the snapshots of the missing machine {name} were moved to agnes-set-aside on the Computers disk")
+    subprocess.run(["btrfs", "filesystem", "sync", top], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, check=True)
+finally:
+    subprocess.run(["umount", top], stdin=subprocess.DEVNULL, check=True)
+' "$DISK" "$mount_point"
+  rmdir "$mount_point"
+}
+
+check_records() {
+  python3 -c "$INCUS_PY"'
+import os
+
+incus, pool = sys.argv[1:]
+missing = []
+machines = set()
+for machine in query("/1.0/instances?recursion=1&all-projects=true"):
+    project = machine.get("project") or "default"
+    machines.add(machine["name"] if project == "default" else project + "_" + machine["name"])
+
+
+def stored(kind):
+    names = set()
+    for volume in query(f"/1.0/storage-pools/agnes/volumes/{kind}?recursion=1&all-projects=true"):
+        if "/" not in volume["name"]:
+            project = volume.get("project") or "default"
+            prefix = "" if project == "default" and kind != "custom" else project + "_"
+            names.add(prefix + volume["name"])
+    return names
+
+
+for folder, kind in (("containers", "container"), ("virtual-machines", "virtual-machine"), ("custom", "custom")):
+    top = os.path.join(pool, folder)
+    records = stored(kind)
+    for name in sorted(os.listdir(top)):
+        if name not in records:
+            missing.append(f"the storage record of {folder}/{name}")
+        if kind == "custom":
+            continue
+        if name not in machines:
+            missing.append(f"the machine record of {name}")
+        links = [folder]
+        if os.path.isdir(os.path.join(pool, folder + "-snapshots", name)) and os.listdir(os.path.join(pool, folder + "-snapshots", name)):
+            links.append(folder + "-snapshots")
+        for link in links:
+            path = os.path.join(incus, link, name)
+            if not os.path.islink(path) or os.readlink(path) != os.path.join(pool, link, name):
+                missing.append("the link " + path)
+if missing:
+    stop("the recovery left out " + ", ".join(missing) + "; restarting the host starts it over")
+' "$INCUS_DIR" "$POOL_DIR"
 }
 
 unknown_volumes() {
-  run_incus query -X POST /internal/recover/validate -d "$1" | python3 -c '
-import json, sys
-
+  local answer
+  answer="$(run_incus query -X POST /internal/recover/validate -d "$1")" || fail "Incus cannot check the volumes on the Computers disk"
+  python3 -c "$INCUS_PY"'
 found = json.load(sys.stdin)
 if found["DependencyErrors"]:
-    sys.exit("agnes-computers-host: recovering the pool needs: " + "; ".join(found["DependencyErrors"]))
+    stop("recovering the pool needs: " + "; ".join(found["DependencyErrors"]))
 print(len(found["UnknownVolumes"] or []))
-'
+' <<<"$answer"
 }
 
 volume_repairs() {
@@ -534,7 +818,7 @@ for home in homes:
             warn(f"the volume {name} has no size limit on the disk, so it gets none")
         else:
             print(name, "size", f"{limit}B", sep="\t")
-' "$POOL_DIR" "$(cat "$RECOVERY_MARKER")"
+' "$POOL_DIR" "$MARKER_UUID"
 }
 
 repair_volumes() {
@@ -620,33 +904,50 @@ prune_images() {
   done
 }
 
+finish_recovery() {
+  run_incus query -X PATCH /1.0/profiles/agnes-computer -d '{"config":{"boot.autostart":""}}' >/dev/null
+  sync -f "$INCUS_DIR"
+  rm "$RECOVERY_MARKER"
+  sync "$COMPUTERS_DIR"
+  MARKER_PHASE=""
+}
+
 recover_pool() {
-  local body known='{"pools":[{"name":"agnes"}]}' unknown found
+  local body known='{"pools":[{"name":"agnes"}]}' unknown
   hold_sidecar
-  if [ ! -e "$DISK" ]; then
-    fail "recovering the pool agnes is not finished and the Computers disk $DISK is not attached"
+  check_marker_disk
+  if [ -z "$POOL_STATUS" ] && [ "$MARKER_UUID" = - ]; then
+    classify_disk
+    if [ "$DISK_STATE" = blank ]; then
+      run_incus storage create agnes btrfs "source=$DISK"
+      pool_info
+    fi
   fi
-  found="$(disk_uuid)"
-  if [ "$found" != "$(cat "$RECOVERY_MARKER")" ]; then
-    fail "the Computers disk $DISK is not the one whose recovery was started; it is left untouched"
-  fi
-  log "recovering the pool agnes from $DISK"
   if [ -n "$POOL_STATUS" ]; then
     if ! pool_on_disk; then
       fail "the pool agnes is not on the Computers disk whose recovery was started (its source is ${POOL_SOURCE:-unknown})"
     fi
     await_pool
   fi
+  if [ "$MARKER_UUID" = - ]; then
+    DISK_STATE=agnes
+    marker_uuid
+    write_marker "$FOUND_UUID" "$MARKER_RESET" "$MARKER_PHASE"
+  fi
+  log "recovering the pool agnes from $DISK"
   network
   default_profile
   guarded_computer_profile
   body="$known"
   if [ -z "$POOL_STATUS" ]; then
+    set_aside_machines
     body="{\"pools\":[{\"name\":\"agnes\",\"driver\":\"btrfs\",\"config\":{\"source\":\"$DISK\"}}]}"
   fi
   unknown="$(unknown_volumes "$body")"
   if [ -z "$POOL_STATUS" ] || [ "$unknown" != 0 ]; then
-    timeout "$INCUS_IMPORT_TIMEOUT" incus query -X POST /internal/recover/import -d "$body" </dev/null >/dev/null
+    if ! timeout "$INCUS_IMPORT_TIMEOUT" incus query -X POST /internal/recover/import -d "$body" </dev/null >/dev/null; then
+      fail "Incus cannot import the pool agnes from the Computers disk"
+    fi
   fi
   pool_info
   if [ "$POOL_STATUS" != Created ]; then
@@ -656,21 +957,28 @@ recover_pool() {
   if [ "$unknown" != 0 ]; then
     fail "$unknown volumes on the Computers disk were not imported"
   fi
+  check_records
   check_snapshots
   repair_volumes
   (prune_images) || log "could not clean up the images left on the Computers disk"
-  run_incus query -X PATCH /1.0/profiles/agnes-computer -d '{"config":{"boot.autostart":""}}' >/dev/null
-  rm "$RECOVERY_MARKER"
-  sync "$INCUS_DIR"
+  sync -f "$POOL_DIR"
+  sync -f "$INCUS_DIR"
+  write_marker "$MARKER_UUID" "$MARKER_RESET" verified
+  finish_recovery
   log "recovered the pool agnes from $DISK"
 }
 
 pool() {
+  local reset=no
   pool_info
-  if [ -z "$POOL_STATUS" ] && ! udevadm settle --timeout=60; then
-    fail "the host's devices did not settle, so it is not known whether the Computers disk is attached"
+  if [ -z "$POOL_STATUS" ]; then
+    settle_devices
   fi
-  if [ -e "$RECOVERY_MARKER" ]; then
+  if [ "$MARKER_PHASE" = verified ]; then
+    await_pool
+    finish_recovery
+    grow_pool
+  elif [ -n "$MARKER_PHASE" ]; then
     recover_pool
     grow_pool
   elif [ -z "$POOL_STATUS" ] && [ ! -e "$DISK" ] && [ -e "$DISK_EXPECTED" ]; then
@@ -680,13 +988,13 @@ pool() {
     create_loop_pool
   elif [ -z "$POOL_STATUS" ]; then
     classify_disk
-    if [ "$DISK_STATE" = blank ]; then
-      run_incus storage create agnes btrfs "source=$DISK"
-    else
-      mark_recovery
-      recover_pool
-      grow_pool
+    marker_uuid
+    if incus_is_empty; then
+      reset=yes
     fi
+    write_marker "$FOUND_UUID" "$reset" started
+    recover_pool
+    grow_pool
   else
     await_pool
     if [ -e "$DISK" ]; then
@@ -897,6 +1205,7 @@ main() {
     return 0
   fi
   local restart=1
+  prepare_disk
   install_incus && restart=0
   running_incus && restart=0
   preseed
