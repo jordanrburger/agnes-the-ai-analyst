@@ -40,6 +40,7 @@ from urllib.parse import urlparse
 
 import duckdb
 
+from connectors.internal.claude_enterprise_notes import with_claude_enterprise_notes
 from app.instance_config import (
     get_data_source_type,
     get_instance_name,
@@ -132,7 +133,7 @@ def _list_tables(conn: duckdb.DuckDBPyConnection | None, *, user: dict) -> list[
             "query_mode": r.get("query_mode") or "local",
             "source_type": r.get("source_type") or "",
         }
-        for r in rows
+        for r in with_claude_enterprise_notes(rows)
     ]
 
 

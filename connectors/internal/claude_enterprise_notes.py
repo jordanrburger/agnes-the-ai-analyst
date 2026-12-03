@@ -50,6 +50,16 @@ def claude_enterprise_notes(
     )
 
 
+def with_claude_enterprise_notes(readable_rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    notes = claude_enterprise_notes(readable_rows, lambda _table_id: True)
+    return [
+        {**row, "description": notes.description(row["id"], row.get("description"))}
+        if row.get("id") in TOKEN_TABLES
+        else row
+        for row in readable_rows
+    ]
+
+
 def claude_enterprise_notes_for(user: dict, conn: Any) -> ClaudeEnterpriseNotes:
     from src.rbac import can_access_table, switched_off_table
     from src.repositories import table_registry_repo

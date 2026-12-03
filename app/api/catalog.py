@@ -14,8 +14,8 @@ from app.auth.dependencies import _get_db, get_current_user
 from app.utils import get_data_dir as _get_data_dir
 from connectors.internal.claude_enterprise_notes import (
     TOKEN_TABLES,
-    claude_enterprise_notes,
     claude_enterprise_notes_for,
+    with_claude_enterprise_notes,
 )
 from src.registry_view_name import display_name_for_registry_row, view_name_for_registry_row
 from src.rbac import can_access_table, get_accessible_ids, get_accessible_tables, switched_off_table
@@ -269,7 +269,7 @@ def list_catalog_tables(
     except Exception:
         logger.exception("Failed to read Keboola freshness signals for catalog tables")
 
-    ce_notes = claude_enterprise_notes(all_tables, lambda _table_id: True)
+    all_tables = with_claude_enterprise_notes(all_tables)
     tables = []
     for t in all_tables:
         # #2606: same id-then-name join as `_read_registry`, through the
@@ -285,7 +285,7 @@ def list_catalog_tables(
                 "name": t["name"],
                 "display_name": display_name_for_registry_row(t),
                 "query_name": view_name_for_registry_row(t),
-                "description": ce_notes.description(t["id"], t.get("description")),
+                "description": t.get("description"),
                 "source_type": t.get("source_type"),
                 "sync_strategy": t.get("sync_strategy"),
                 "query_mode": t.get("query_mode", "local"),

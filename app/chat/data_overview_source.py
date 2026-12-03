@@ -13,6 +13,7 @@ from app.chat.data_overview import (
     OverviewModel,
     OverviewTable,
 )
+from connectors.internal.claude_enterprise_notes import with_claude_enterprise_notes
 
 logger = logging.getLogger(__name__)
 
@@ -169,7 +170,10 @@ def gather_overview_inputs(user: dict, conn: Any, *, as_of: datetime) -> Overvie
         {}
         if allowed_set == set()
         else {
-            str(r["id"]): r for r in _registry_rows() if r.get("id") and (allowed_set is None or r["id"] in allowed_set)
+            str(r["id"]): r
+            for r in with_claude_enterprise_notes(
+                [r for r in _registry_rows() if r.get("id") and (allowed_set is None or r["id"] in allowed_set)]
+            )
         }
     )
     models = _models(user, conn)
