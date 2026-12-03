@@ -1311,7 +1311,8 @@ the fixes). The post-edit hook runs eslint and oxlint `--fix` on every edited
 not run tsc: a whole-project typecheck took about 50 s per edit. Instead the
 `Stop` hook (`scripts/dev/web_typecheck.py`) runs `tsr generate` and an
 incremental `tsc --noEmit` once at the end of a turn that edited web
-TypeScript, skips it when the web TypeScript is unchanged since the last clean
+TypeScript (and `SubagentStop` does the same in a subagent's own worktree,
+such as an `/agnes-build` builder's), skips it when the web TypeScript is unchanged since the last clean
 run, and reports the result to the person without blocking; a typecheck that
 cannot run says so instead of passing. Its build-info and state files live in
 the worktree's git directory, never in the tracked tree. A file

@@ -410,11 +410,8 @@ def main(argv: list[str]) -> int:
         ui_gate(root, "prompt", payload)
         sys.stdout.write(prompt_contexts(root, payload))
         return 0
-    if argv[1] == "stop":
-        sys.stdout.write(with_web_typecheck(ui_gate(root, "stop", payload), web_typecheck_message(root, payload)))
-        return 0
-    if argv[1] == "subagent-stop":
-        sys.stdout.write(ui_gate(root, argv[1], payload))
+    if argv[1] in ("stop", "subagent-stop"):
+        sys.stdout.write(with_web_typecheck(ui_gate(root, argv[1], payload), web_typecheck_message(root, payload)))
         return 0
     if argv[1] == "post-tool-use" and payload.get("tool_name") == "Bash":
         noticed = ui_gate(root, "post-shell", payload)

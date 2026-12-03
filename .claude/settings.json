@@ -121,6 +121,11 @@
           {
             "type": "command",
             "command": "python3 \"$CLAUDE_PROJECT_DIR/scripts/dev/ui_review_gate.py\" subagent-stop; true"
+          },
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/scripts/dev/web_typecheck.py\" subagent-stop; true",
+            "timeout": 660
           }
         ]
       }

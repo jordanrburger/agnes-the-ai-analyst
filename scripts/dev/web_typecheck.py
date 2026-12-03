@@ -203,8 +203,8 @@ def stop_output(payload: dict) -> str:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 2 or argv[1] != "stop":
-        sys.stderr.write("usage: web_typecheck.py stop < hook-input.json\n")
+    if len(argv) != 2 or argv[1] not in ("stop", "subagent-stop"):
+        sys.stderr.write("usage: web_typecheck.py stop|subagent-stop < hook-input.json\n")
         return 1
     try:
         raw = json.loads(sys.stdin.read() or "{}")

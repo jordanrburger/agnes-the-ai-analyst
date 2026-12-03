@@ -307,3 +307,20 @@ def test_stop_typecheck_runs_once_per_change_and_never_without_a_ts_edit(tmp_pat
     run_hook_for(str(target), env, cwd=worktree)
     assert web_typecheck.stop(worktree) is None
     assert len(log.read_text(encoding="utf-8").splitlines()) == 1
+
+
+def test_stop_typecheck_sees_a_new_file_whose_name_has_a_space(tmp_path, repo_with_worktree, monkeypatch):
+    _, worktree = repo_with_worktree
+    env = _sealed_env(tmp_path, worktree)
+    log = _fake_web_toolchain(tmp_path, worktree, "", 0)
+    monkeypatch.setenv("PATH", env["PATH"])
+    web_typecheck = _web_typecheck_module()
+    target = worktree / "web" / "src" / "Status badge.tsx"
+    target.parent.mkdir(parents=True)
+    target.write_text("export const a = 1\n", encoding="utf-8")
+    run_hook_for(str(target), env, cwd=worktree)
+    assert "clean" in web_typecheck.stop(worktree)
+    target.write_text("export const a: number = 'x'\n", encoding="utf-8")
+    run_hook_for(str(target), env, cwd=worktree)
+    web_typecheck.stop(worktree)
+    assert len(log.read_text(encoding="utf-8").splitlines()) == 2
