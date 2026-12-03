@@ -211,6 +211,8 @@ def test_a_prototype_keeps_rules_but_may_fix_a_pattern_it_names_as_a_proposal(sa
         flow.pattern_proposal_todo(flow.PROTOTYPE, both, "Proposals: Note (patterns.css, agents.css): Chat\n", "x")
         is None
     )
+    by_file = "Proposals: 1. ListRow.tsx: Inbox\n2. Note (web/src/patterns/patterns.css): Chat\n"
+    assert flow.pattern_proposal_todo(flow.PROTOTYPE, [PATTERN_FILE, shared], by_file, "x") is None
     in_another_entry = "Proposals: ListRow, Inbox, compared with patterns.css before\n"
     assert flow.pattern_proposal_todo(flow.PROTOTYPE, [shared], in_another_entry, "x") is not None
     (sandbox.root / PATTERN_FILE).unlink()

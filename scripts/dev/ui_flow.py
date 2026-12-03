@@ -699,19 +699,22 @@ def proposal_name(pattern_file: str) -> str:
     return name if name[:1].islower() and name.endswith(".css") else name.split(".")[0]
 
 
-ENTRY_SUBJECT = re.compile(r"[`*\s]*(?P<name>[\w.-]+)[`*]*\s*(?:\((?P<files>[^)]*)\))?")
+ENTRY_SUBJECT = re.compile(r"[`*\s]*(?P<name>[\w./-]+)[`*]*\s*(?:\((?P<files>[^)]*)\))?")
+ENTRY_MARKER = re.compile(r"^\s*(?:[-*]|\d+[.)])\s+")
 
 
 def proposal_entries(note: str) -> list[str]:
-    return [entry.strip(" -*") for line in field_block(note, "Proposals:") for entry in line.split(";")]
+    lines = (ENTRY_MARKER.sub("", line) for line in field_block(note, "Proposals:"))
+    return [entry.strip() for line in lines for entry in line.split(";")]
 
 
-def entry_names(entry: str, name: str) -> bool:
+def entry_names(entry: str, pattern_file: str) -> bool:
     subject = ENTRY_SUBJECT.match(entry)
     if subject is None:
         return False
+    aliases = {proposal_name(pattern_file), Path(pattern_file).name, pattern_file}
     listed = re.split(r"[\s,`*]+", subject.group("files") or "")
-    return name in (subject.group("name"), *listed)
+    return not aliases.isdisjoint((subject.group("name").rstrip("."), *listed))
 
 
 def pattern_proposal_todo(mode: str, changed: list[str], note: str, where: str) -> Todo | None:
@@ -720,9 +723,9 @@ def pattern_proposal_todo(mode: str, changed: list[str], note: str, where: str) 
     entries = proposal_entries(note)
     unnamed = sorted(
         {
-            name
-            for name in (proposal_name(p) for p in changed if p.startswith(PATTERNS_PREFIX))
-            if not any(entry_names(entry, name) for entry in entries)
+            proposal_name(p)
+            for p in changed
+            if p.startswith(PATTERNS_PREFIX) and not any(entry_names(entry, p) for entry in entries)
         }
     )
     if not unnamed:
