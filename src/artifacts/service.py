@@ -4400,7 +4400,7 @@ class ArtifactsService:
             target = next((r for r in thread.get("replies") or [] if r.get("id") == comment_id), None)
         if target is None:
             raise NotFound("no such comment")
-        if target.get("author_user_id") == user_id:
+        if reaction is not None and target.get("author_user_id") == user_id:
             raise InsufficientLevel("you cannot react to your own comment")
         try:
             self.comments.set_reaction(thread_id=thread_id, target_id=comment_id, user_id=user_id, reaction=reaction)

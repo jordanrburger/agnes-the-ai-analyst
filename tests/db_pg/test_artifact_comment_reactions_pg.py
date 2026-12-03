@@ -104,6 +104,7 @@ def test_a_reply_takes_its_own_reaction_but_never_its_authors(env):
 
     assert _react(env, _token("bob1"), env["reply"], "up").status_code == 403
     assert _react(env, env["owner"], env["thread"], "up").status_code == 403
+    assert _react(env, env["owner"], env["thread"], None).status_code == 200
     assert _react(env, env["owner"], "pcr_missing", "up").status_code == 404
     other = (
         env["c"]

@@ -1210,6 +1210,35 @@ def test_merge_moves_a_time_limited_artifact_share_with_its_end(env):
     assert _scalar(env, "SELECT ends_at < now() + interval '8 days' FROM artifact_access_ends WHERE artifact_id = 'a5'")
 
 
+def test_merge_keeps_one_reaction_per_comment_and_drops_reactions_to_ones_own_comment(env):
+    from src.repositories.artifact_comments_pg import ArtifactCommentsPgRepository
+
+    _seed_artifact(env, "admin1")
+    comments = ArtifactCommentsPgRepository(env.engine)
+    own, both, only_duplicate = (
+        comments.create_thread(artifact_id="a1", version_number=1, selector=None, body=body, author_user_id=author)[
+            "id"
+        ]
+        for body, author in (("own", "analyst1"), ("both", "admin1"), ("alone", "admin1"))
+    )
+    for thread_id, user_id, reaction in (
+        (own, "dup1", "up"),
+        (both, "dup1", "down"),
+        (both, "analyst1", "heart"),
+        (only_duplicate, "dup1", "up"),
+    ):
+        comments.set_reaction(thread_id=thread_id, target_id=thread_id, user_id=user_id, reaction=reaction)
+
+    _merge()
+
+    rows = "SELECT string_agg(user_id || ':' || reaction, ',' ORDER BY user_id) FROM artifact_comment_reactions "
+    rows += "WHERE target_id = :t"
+    assert _scalar(env, rows, t=own) is None
+    assert _scalar(env, rows, t=both) == "analyst1:heart"
+    assert _scalar(env, rows, t=only_duplicate) == "analyst1:up"
+    assert _scalar(env, "SELECT count(*) FROM artifact_comment_reactions WHERE user_id = 'dup1'") == 0
+
+
 def test_merge_moves_email_client_identities_to_the_final_address(env):
     with env.engine.begin() as conn:
         for identity_id, kind in (("ci-email", "email"), ("ci-other", "machine")):
