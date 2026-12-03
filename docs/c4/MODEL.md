@@ -2050,7 +2050,7 @@ The product-events emitter (record, called beside existing audit writes) with it
 
 *Component · Python*
 
-Source side: the read-only export of settled, eligible sessions and Brain rows at /api/admin/instance-mirror/manifest, rows, children and eligible, with explicit column lists and instance-neutral references, reached only by a service account token carrying read:instance-mirror and audited per page. Target side: status, run now, reset, the released sample and the write-only source token.
+Source side: the read-only export of settled, eligible sessions and Brain rows at /api/instance-mirror/manifest, rows, children and eligible, with explicit column lists and instance-neutral references, reached only by a service account token carrying read:instance-mirror and audited per page. Target side, under /api/admin/instance-mirror: status, run now or reset, the released sample and the write-only source token.
 
 - Uses:
   - → `appState` App state — Reads settled, eligible sessions and Brain rows; mirror status, samples and the source token in the vault; audit [SQL]

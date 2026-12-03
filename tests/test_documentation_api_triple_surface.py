@@ -3757,21 +3757,21 @@ _EXEMPT: dict[str, str] = {
         "MCP-exposed per the 'admin credential-provisioning writes' standing "
         "exemption in CONTRIBUTING.md: the request body carries the Storage token"
     ),
-    "/api/admin/instance-mirror/manifest": (
+    "/api/instance-mirror/manifest": (
         "instance mirror export, source side — read only by a target instance's "
         "mirror job with a `read:instance-mirror` service account token; a person, "
         "an admin included, is refused, so no CLI command or MCP tool can call it"
     ),
-    "/api/admin/instance-mirror/rows": (
+    "/api/instance-mirror/rows": (
         "instance mirror export page of sessions and Brain rows — machine-to-machine "
         "for a target's mirror job only (scoped service account token); a bulk "
         "export of other people's conversations is never an agent tool"
     ),
-    "/api/admin/instance-mirror/children": (
+    "/api/instance-mirror/children": (
         "instance mirror export of child rows — machine-to-machine for a target's "
         "mirror job only (scoped service account token), same reasoning as /rows"
     ),
-    "/api/admin/instance-mirror/eligible": (
+    "/api/instance-mirror/eligible": (
         "instance mirror reconcile ids — machine-to-machine for a target's mirror "
         "job only (scoped service account token), same reasoning as /rows"
     ),
@@ -3781,14 +3781,10 @@ _EXEMPT: dict[str, str] = {
         "security-posture diagnostics' standing exemption in CONTRIBUTING.md"
     ),
     "/api/admin/instance-mirror/runs": (
-        "queues an instance mirror sync — CLI-reachable via `agnes admin mirror "
-        "run`, never MCP-exposed per the 'admin credential-provisioning writes' "
-        "standing exemption: an operator action on the pipeline the token write "
-        "provisions, copying another instance's data in bulk"
-    ),
-    "/api/admin/instance-mirror/reset": (
-        "deletes every mirror copy and copies again — CLI-reachable via `agnes "
-        "admin mirror reset`, never MCP-exposed: a bulk destructive operator action"
+        "queues an instance mirror sync or reset — CLI-reachable via `agnes admin "
+        "mirror run|reset`, never MCP-exposed per the 'admin credential-provisioning "
+        "writes' standing exemption: an operator action on the pipeline the token "
+        "write provisions, copying or deleting another instance's data in bulk"
     ),
     "/api/admin/instance-mirror/sample": (
         "releases copied sessions for a deliberate paid re-run — CLI-reachable via "

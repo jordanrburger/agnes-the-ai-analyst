@@ -8,7 +8,7 @@ import httpx
 
 from src.instance_mirror.entities import WIRE_VERSION
 
-BASE_PATH = "/api/admin/instance-mirror"
+BASE_PATH = "/api/instance-mirror"
 TIMEOUT_S = 120.0
 
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.auth.access import require_admin
@@ -13,6 +13,7 @@ from src.audit_helpers import log_safe
 from src.instance_mirror import export, settings
 from src.instance_mirror.entities import BY_NAME
 
+export_router = APIRouter(prefix="/api/instance-mirror", tags=["instance-mirror"])
 router = APIRouter(prefix="/api/admin/instance-mirror", tags=["instance-mirror"])
 
 EXPORT_ACTION = "instance_mirror.export"
@@ -26,6 +27,118 @@ def export_access(
     user: dict = Depends(mirror_reader), _transcripts: Any = Depends(require_service_transcript_access)
 ) -> dict:
     return user
+
+
+class MirrorEntity(BaseModel):
+    name: str
+    part: int
+    page_size: int
+    children: list[str]
+    eligible: int
+
+
+class MirrorManifest(BaseModel):
+    wire: int
+    instance_id: str
+    facets_prompt_version: int
+    switches: dict[str, bool]
+    entities: list[MirrorEntity]
+
+
+class MirrorRefs(BaseModel):
+    people: dict[str, dict[str, Any]]
+    groups: dict[str, dict[str, Any]]
+    agents: dict[str, dict[str, Any]]
+    domains: dict[str, dict[str, Any]]
+
+
+class MirrorCursor(BaseModel):
+    at: str
+    key: str
+
+
+class MirrorRowsPage(BaseModel):
+    wire: int
+    entity: str
+    rows: list[dict[str, Any]]
+    refs: MirrorRefs
+    next: MirrorCursor | None
+
+
+class MirrorChildrenPage(BaseModel):
+    wire: int
+    entity: str
+    child: str
+    rows: list[dict[str, Any]]
+    refs: MirrorRefs
+    next: list[str] | None
+
+
+class MirrorIds(BaseModel):
+    wire: int
+    entity: str
+    child: str | None = None
+    ids: list[str]
+    next: str | None
+
+
+class MirrorRunBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reconcile: bool = False
+    reset: bool = False
+
+
+class MirrorRunAccepted(BaseModel):
+    job_id: str
+
+
+class MirrorSampleBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    threads: list[str] = Field(..., min_length=1, max_length=_MAX_SAMPLE)
+
+    @field_validator("threads")
+    @classmethod
+    def _threads(cls, value: list[str]) -> list[str]:
+        for thread in value:
+            source, sep, thread_id = thread.partition(":")
+            if not sep or source not in _THREAD_SOURCES or not thread_id or len(thread_id) > 128:
+                raise ValueError("each thread is <source>:<thread id>, source chat or analyst")
+            if any(ord(ch) < 32 or ch.isspace() for ch in thread_id):
+                raise ValueError("a thread id has no spaces or control characters")
+        return value
+
+
+class MirrorSampleReleased(BaseModel):
+    released: int
+    sample: int
+
+
+class MirrorStatus(BaseModel):
+    configured: bool
+    source_url: str | None
+    source_url_error: str | None
+    has_token: bool
+    interval_minutes: int
+    entities: list[str]
+    copies: dict[str, int]
+    people: dict[str, int]
+    cursors: dict[str, dict[str, Any]]
+    sample: int
+    last_sync_at: str | None
+    last_reconcile_at: str | None
+    runs: list[dict[str, Any]]
+
+
+class MirrorTokenBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    value: str = Field(..., min_length=1, max_length=4096)
+
+
+class MirrorTokenPresence(BaseModel):
+    has_value: bool
 
 
 def _entity(name: str) -> str:
@@ -65,34 +178,38 @@ def _audit(user: dict, entity: str, page: str, rows: int, child: str | None = No
     )
 
 
-@router.get("/manifest")
-def mirror_manifest(user: dict = Depends(export_access)) -> dict:
+def _encoded(body: dict[str, Any]) -> Response:
+    return Response(content=json.dumps(body, default=str).encode("utf-8"), media_type="application/json")
+
+
+@export_router.get("/manifest", response_model=MirrorManifest)
+def mirror_manifest(user: dict = Depends(export_access)) -> Response:
     """The source side of the instance mirror: wire version, this instance's id,
     the facets prompt version, Brain switch states and the number of eligible
     rows per entity. Only a service account token carrying the
-    `read:instance-mirror` scope, with transcript access, may call it."""
+    `read:instance-mirror` scope may call it."""
     body = export.manifest()
     _audit(user, "*", "manifest", len(body["entities"]))
-    return body
+    return _encoded(body)
 
 
-@router.get("/rows")
+@export_router.get("/rows", response_model=MirrorRowsPage)
 def mirror_rows(
     entity: str = Query(..., max_length=64),
     after_at: str | None = Query(default=None, max_length=64),
     after_key: str | None = Query(default=None, max_length=256),
     limit: int = Query(default=200, ge=1, le=export.MAX_ROWS),
     user: dict = Depends(export_access),
-) -> dict:
+) -> Response:
     """One keyset page of settled, eligible root rows of `entity`, ordered by
     their change time and id, with references resolved to instance-neutral
     values (emails, group names, agent owner and slug, domain slugs)."""
     body = export.rows_page(_entity(entity), after_at, after_key, limit)
     _audit(user, entity, "rows", len(body["rows"]))
-    return body
+    return _encoded(body)
 
 
-@router.get("/children")
+@export_router.get("/children", response_model=MirrorChildrenPage)
 def mirror_children(
     entity: str = Query(..., max_length=64),
     child: str = Query(..., max_length=64),
@@ -100,7 +217,7 @@ def mirror_children(
     after: str | None = Query(default=None, max_length=2048),
     limit: int = Query(default=1000, ge=1, le=export.MAX_CHILD_ROWS),
     user: dict = Depends(export_access),
-) -> dict:
+) -> Response:
     """The child rows (messages, events, analysis state, revisions, evidence)
     of up to 50 eligible root rows of `entity`, paged by key."""
     root_ids = _ids(roots, "roots")
@@ -110,10 +227,10 @@ def mirror_children(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail={"error": "invalid_child", "message": str(exc)}) from None
     _audit(user, entity, "children", len(body["rows"]), child)
-    return body
+    return _encoded(body)
 
 
-@router.get("/eligible")
+@export_router.get("/eligible", response_model=MirrorIds)
 def mirror_eligible(
     entity: str = Query(..., max_length=64),
     after: str | None = Query(default=None, max_length=256),
@@ -121,7 +238,7 @@ def mirror_eligible(
     child: str | None = Query(default=None, max_length=64),
     roots: str | None = Query(default=None, max_length=8192),
     user: dict = Depends(export_access),
-) -> dict:
+) -> Response:
     """The ids of every row of `entity` that may still be copied, for the
     target's daily reconcile; with `child` and `roots`, the ids of the
     eligible child rows of those roots."""
@@ -134,36 +251,7 @@ def mirror_eligible(
     else:
         body = export.eligible_page(name, after, limit)
     _audit(user, entity, "eligible", len(body["ids"]), child)
-    return body
-
-
-class MirrorRunBody(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    reconcile: bool = False
-
-
-class MirrorSampleBody(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    threads: list[str] = Field(..., min_length=1, max_length=_MAX_SAMPLE)
-
-    @field_validator("threads")
-    @classmethod
-    def _threads(cls, value: list[str]) -> list[str]:
-        for thread in value:
-            source, sep, thread_id = thread.partition(":")
-            if not sep or source not in _THREAD_SOURCES or not thread_id or len(thread_id) > 128:
-                raise ValueError("each thread is <source>:<thread id>, source chat or analyst")
-            if any(ord(ch) < 32 or ch.isspace() for ch in thread_id):
-                raise ValueError("a thread id has no spaces or control characters")
-        return value
-
-
-class MirrorTokenBody(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    value: str = Field(..., min_length=1, max_length=4096)
+    return _encoded(body)
 
 
 def _repo() -> Any:
@@ -192,7 +280,7 @@ def _require_configured() -> None:
         )
 
 
-@router.get("/status")
+@router.get("/status", response_model=MirrorStatus)
 def mirror_status(_user: dict = Depends(require_admin)) -> dict:
     """Mirror health on the target: whether it is configured (never the token),
     copies per kind, people mapped and created, cursors, the released sample
@@ -203,12 +291,22 @@ def mirror_status(_user: dict = Depends(require_admin)) -> dict:
     return status()
 
 
-@router.post("/runs", status_code=202)
+@router.post("/runs", status_code=202, response_model=MirrorRunAccepted)
 def run_mirror(body: MirrorRunBody | None = None, user: dict = Depends(require_admin)) -> dict:
     """Queue a sync now, ignoring the schedule. `reconcile: true` also checks
-    every copy against the source and deletes the ones it no longer lists."""
+    every copy against the source and deletes the ones it no longer lists.
+    `reset: true` first deletes every copy, the cursors and the released
+    sample, then copies everything again; people and groups the mirror
+    created stay."""
     _require_configured()
     reconcile = bool(body and body.reconcile)
+    if body and body.reset:
+        _repo().clear_sample()
+        job_id = _queue({"trigger": "reset", "reset": True}, settings.ENQUEUE_KEY_RESET)
+        log_safe(
+            user_id=user["id"], action="instance_mirror.reset", resource="instance_mirror", params={"job_id": job_id}
+        )
+        return {"job_id": job_id}
     job_id = _queue({"trigger": "manual", "reconcile": reconcile or None}, settings.ENQUEUE_KEY_MANUAL)
     log_safe(
         user_id=user["id"],
@@ -219,19 +317,7 @@ def run_mirror(body: MirrorRunBody | None = None, user: dict = Depends(require_a
     return {"job_id": job_id}
 
 
-@router.post("/reset", status_code=202)
-def reset_mirror(user: dict = Depends(require_admin)) -> dict:
-    """Delete every copied row on this instance, clear the cursors and the
-    released sample, and queue a sync that copies everything again. People
-    and groups the mirror created stay."""
-    _require_configured()
-    _repo().clear_sample()
-    job_id = _queue({"trigger": "reset", "reset": True}, settings.ENQUEUE_KEY_RESET)
-    log_safe(user_id=user["id"], action="instance_mirror.reset", resource="instance_mirror", params={"job_id": job_id})
-    return {"job_id": job_id}
-
-
-@router.post("/sample")
+@router.post("/sample", response_model=MirrorSampleReleased)
 def release_mirror_sample(body: MirrorSampleBody, user: dict = Depends(require_admin)) -> dict:
     """Release copied sessions for a deliberate paid re-run: the Brain's
     workers treat each listed `<source>:<thread id>` as this instance's own
@@ -247,8 +333,8 @@ def release_mirror_sample(body: MirrorSampleBody, user: dict = Depends(require_a
     return {"released": released, "sample": _repo().sample_size()}
 
 
-@router.delete("/sample")
-def clear_mirror_sample(user: dict = Depends(require_admin)) -> dict:
+@router.delete("/sample", status_code=204)
+def clear_mirror_sample(user: dict = Depends(require_admin)) -> None:
     """Put every released copy back behind the cost gate."""
     cleared = _repo().clear_sample()
     log_safe(
@@ -257,10 +343,9 @@ def clear_mirror_sample(user: dict = Depends(require_admin)) -> dict:
         resource="instance_mirror",
         params={"threads": cleared},
     )
-    return {"cleared": cleared}
 
 
-@router.get("/token")
+@router.get("/token", response_model=MirrorTokenPresence)
 def get_mirror_token(_user: dict = Depends(require_admin)) -> dict:
     """Presence only, never a value."""
     _repo()

@@ -34,10 +34,10 @@ ISSUE_CONNECTOR_PATH_PREFIX = "/api/issue-connector/v1/"
 SHAREPOINT_SITES_PATH_PREFIX = "/api/sharepoint/connections/"
 INSTANCE_MIRROR_EXPORT_PATHS = frozenset(
     {
-        "/api/admin/instance-mirror/manifest",
-        "/api/admin/instance-mirror/rows",
-        "/api/admin/instance-mirror/children",
-        "/api/admin/instance-mirror/eligible",
+        "/api/instance-mirror/manifest",
+        "/api/instance-mirror/rows",
+        "/api/instance-mirror/children",
+        "/api/instance-mirror/eligible",
     }
 )
 

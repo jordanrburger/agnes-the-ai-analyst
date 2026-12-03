@@ -192,7 +192,7 @@ admin_app.add_typer(
 admin_app.add_typer(
     admin_mirror_app,
     name="mirror",
-    help="Copy finished sessions and Brain knowledge from a source instance (instance mirror).",
+    help="Copy sessions and Brain knowledge from a source instance (instance mirror).",
     rich_help_panel=_SECTION_MONITORING,
 )
 admin_app.add_typer(

@@ -356,6 +356,13 @@ class InstanceMirrorPgRepository:
             return 0
         with self._engine.begin() as conn:
             marked = sorted(self._marked(conn, root, ids))
+            if root.table == "client_sessions" and marked:
+                from src.repositories.client_sessions_pg import _delete_projection
+
+                keys = conn.execute(
+                    sa.text("select legacy_key from client_sessions where id = any(:ids)"), {"ids": marked}
+                ).scalars()
+                _delete_projection(conn, [str(key) for key in keys if key])
             for child in reversed(root.children):
                 self._delete_children(conn, root, child, marked)
             result = conn.execute(

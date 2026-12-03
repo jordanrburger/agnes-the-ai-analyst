@@ -9,10 +9,8 @@ import typer
 from cli.client import api_delete, api_get, api_post, api_put, error_detail, error_detail_object
 from cli.lib.user_input import read_user_text
 
-admin_mirror_app = typer.Typer(
-    help="Admin: copy finished sessions and Brain knowledge from a source instance", no_args_is_help=True
-)
-sample_app = typer.Typer(help="Release copied sessions for a deliberate paid re-run", no_args_is_help=True)
+admin_mirror_app = typer.Typer(help="Copy sessions and Brain knowledge from a source instance.", no_args_is_help=True)
+sample_app = typer.Typer(help="Release copied sessions for a deliberate paid re-run.", no_args_is_help=True)
 admin_mirror_app.add_typer(sample_app, name="sample")
 
 _BASE = "/api/admin/instance-mirror"
@@ -64,8 +62,7 @@ def _print_status(body: dict) -> None:
 
 @admin_mirror_app.command("status")
 def status(as_json: bool = typer.Option(False, "--json")):
-    """State of the instance mirror on this instance: configuration, copies per
-    kind, people mapped and created, and the last runs.
+    """Show the mirror's configuration, copies per kind and last runs.
 
     `GET /api/admin/instance-mirror/status`. Server-only: the state lives in
     server app-state; text output ends with `source: server`."""
@@ -104,11 +101,11 @@ def reset(
 ):
     """Delete every copy on this instance and copy everything again.
 
-    `POST /api/admin/instance-mirror/reset`. People and groups the mirror
-    created stay; this instance's own sessions and knowledge are untouched."""
+    `POST /api/admin/instance-mirror/runs` with `reset`. People and groups the
+    mirror created stay; this instance's own sessions and knowledge are untouched."""
     if not yes:
         typer.confirm("Delete every copied session and Brain row on this instance?", abort=True)
-    resp = api_post(f"{_BASE}/reset")
+    resp = api_post(f"{_BASE}/runs", json={"reset": True})
     if resp.status_code != 202:
         _fail(resp)
     body = resp.json()
@@ -142,13 +139,12 @@ def sample_clear(as_json: bool = typer.Option(False, "--json")):
 
     `DELETE /api/admin/instance-mirror/sample`."""
     resp = api_delete(f"{_BASE}/sample")
-    if resp.status_code != 200:
+    if resp.status_code != 204:
         _fail(resp)
-    body = resp.json()
     if as_json:
-        typer.echo(json.dumps(body, indent=2, default=str))
+        typer.echo(json.dumps({"cleared": True}))
         return
-    typer.echo(f"cleared={body.get('cleared')}")
+    typer.echo("sample cleared")
 
 
 @admin_mirror_app.command("token")

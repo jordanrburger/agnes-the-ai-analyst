@@ -8,7 +8,7 @@ paying to analyse it again. Admin guide: `app/user_docs/instance-mirror.md`
 ## Shape
 
 - **Source: read-only export.** `app/api/admin_instance_mirror.py` serves
-  `GET /api/admin/instance-mirror/manifest`, `/rows`, `/children` and
+  `GET /api/instance-mirror/manifest`, `/rows`, `/children` and
   `/eligible`. Only a service account token carrying the `read:instance-mirror`
   scope reaches them (`app/auth/token_scopes.py`); while super admin mode is on
   the account must also hold transcript access
@@ -50,7 +50,7 @@ they are. The facets ledger hash `v<ver>:r<revision>:<owner>#t<sha>` is rewritte
 with the target owner id, so the target sees the copy as already analysed.
 `session_classification_history` takes a target id. `projected_revision` is not
 copied: the target projects each copied telemetry session itself (no model call),
-so the person's session list shows it. A bump of `WIRE_VERSION` makes a target
+so the person's session list shows it; deleting a copy also deletes those projected usage rows. A bump of `WIRE_VERSION` makes a target
 on the old version refuse the source.
 
 ## Eligibility (source side)
