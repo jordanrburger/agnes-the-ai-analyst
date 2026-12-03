@@ -20,10 +20,16 @@ by the same rule, "the frame points, the server resolves":
   VIEWER: the reader's own displayed snapshot (their viewer cache, or the
   shared stored snapshot), gated by the reader's level for the ref the
   companion was opened with and the same audience parity the REST data
-  route applies — and NEVER a fresh run: a ``viewer`` cache miss would make
+  route applies — and never a refresh: a ``viewer`` cache miss would make
   ``read_query`` execute the artifact's queries as the reader and charge
   their refresh cap, so the service handle it gets answers a miss with no
-  result, and the query is dropped with a note. An unknown name, an
+  result, and the query is dropped with a note. The one exception is a
+  report that computes on read with ``artifact_live_direct`` on: in a chat
+  session whose only reader is the viewer, each selected query is computed
+  once for the reader through the compute core
+  (:func:`src.artifacts.agent_access.chat_query`), that answer also decides
+  the picked cell, and a refusal or failure drops the query instead of
+  falling back to a kept result. An unknown name, an
   artifact without live data, a held viewer version: all dropped with the
   error's own code, never a refusal of the turn (the reader's question
   still deserves an answer). The reader only ever receives rows they can
@@ -544,11 +550,14 @@ def _bound(rows: list[list[Any]]) -> tuple[list[list[Any]], bool, bool, int]:
     return out, dropped > 0, cells_cut, dropped
 
 
-def _fresh_cell(binding: CellBinding, query: Any, answer_: dict[str, Any]) -> dict[str, Any]:
+def _fresh_cell(binding: CellBinding, query: Any, line: Any, version: int) -> dict[str, Any]:
     from src.artifacts.number_trace import locate
 
+    answer_ = line.answer
     if binding.source == "static":
         return answer(binding, "not_found", "static_data", observed_by=READER_BROWSER)
+    if (getattr(line.meta, "definition", None) or {}).get("version") != version:
+        return answer(binding, "ambiguous", "version_not_served", observed_by=READER_BROWSER)
     if query.parameters or (query.metric is not None and (query.reader_filters or query.reader_time_range)):
         return answer(binding, "ambiguous", "variant_not_bound", observed_by=READER_BROWSER)
     state, reason, raw = locate(
@@ -631,6 +640,7 @@ def _resolve_queries(
                     name,
                     level=level or "none",
                     viewer=user,
+                    reader=reader,
                     origin=SessionOrigin(session_id),
                     live=service,
                     hold_version=int(binding.version),
@@ -652,7 +662,7 @@ def _resolve_queries(
                 displayed = False
                 if cell_binding is not None:
                     if cells is not None:
-                        cells[name] = _fresh_cell(cell_binding, query, line.answer)
+                        cells[name] = _fresh_cell(cell_binding, query, line, int(binding.version))
                     cell_binding = dataclasses.replace(cell_binding, result=None)
         try:
             # The BOUND version's viewer hold (the one the reader is looking

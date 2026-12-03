@@ -1240,14 +1240,19 @@ chat session on a report the core can compute
 (`agent_access.py::chat_query`, the same eligibility as the agent read) computes
 each selected query once with `compute_one(..., purpose="chat")` and
 `ComputeContext.in_process(..., origin=SessionOrigin(session_id))`, after the
-existing target, level, audience-parity and bound-version hold checks. The same
+existing target, level, audience-parity and bound-version hold checks, and only
+when the viewer is the conversation's only reader (`audience.readers_of` of the
+viewer and the session's readers, agent owners included, is exactly the viewer;
+otherwise `audience_exceeded`). A failed eligibility check answers `unavailable`,
+never the kept result. The same
 answer feeds the grounding rows and the picked cell's verdict (`number_trace.locate`
 then `answer`); the ledger is never read on this path, and a refusal or failed
 computation drops the query and refuses the cell instead of falling back to a kept
 result. The cell is placed only by its key or a single row (a frame result id and
 a row position are ignored), and a query readers can filter or run with their own
 values stays `ambiguous` (`variant_not_bound`), because the binding carries no
-filters. `purpose="chat"` asks both holds read-only, so a frame message requests no
+filters, and so does a cell on a page of another version than the one computed
+(`version_not_served`). `purpose="chat"` asks both holds read-only, so a frame message requests no
 security review. The block says the rows were freshly computed for this reader at
 the computation time, and a mismatch reads as the current data differing from the
 page. `GET /p/{share}/numbers` without a result id lists no kept numbers on such a

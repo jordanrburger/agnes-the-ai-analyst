@@ -774,10 +774,10 @@ def _fresh_read(
 
 
 def chat_query(
-    artifact: dict, name: str, *, level: str, viewer: Any, origin: Any, live: Any, hold_version: int
+    artifact: dict, name: str, *, level: str, viewer: Any, reader: Any, origin: Any, live: Any, hold_version: int
 ) -> tuple[Any, Any] | None:
     from app.artifacts.access import at_least
-    from src.artifacts import manifest_cache
+    from src.artifacts import audience, certified_input_live, manifest_cache
     from src.artifacts.code_review import as_seen_at, hold_error, viewer_hold
     from src.artifacts.compute import ArtifactCompute
 
@@ -785,7 +785,12 @@ def chat_query(
         return None
     head = artifact.get("head_version")
     seen = as_seen_at(artifact, level)
-    if not _direct_capable(live, seen):
+    try:
+        eligible = certified_input_live.direct_eligible(live, seen, live.manifest(seen))
+    except Exception as exc:
+        log.warning("artifacts: could not tell whether %s computes on read", seen.get("id"), exc_info=True)
+        raise ArtifactError("unavailable", 503, "could not tell whether this report computes on read") from exc
+    if not eligible:
         return None
     if not at_least(level, "read"):
         raise ArtifactError("not_found", 404, "no such artifact")
@@ -794,6 +799,12 @@ def chat_query(
             "principal_not_supported",
             403,
             "this action needs a person's own credential, not an agent or shared-session one",
+        )
+    if audience.readers_of(reader) != frozenset({str(viewer.get("id"))}):
+        raise ArtifactError(
+            "audience_exceeded",
+            403,
+            "this report computes its numbers for each reader, and someone else can read this conversation",
         )
     hold = viewer_hold(seen, hold_version, schedule=False)
     if hold is not None:

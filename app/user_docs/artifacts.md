@@ -2031,11 +2031,13 @@ from. When you **Pick** such a number, {{ brand }} reads that cell again
 itself, as you, and says whether the number on screen matches it
 (*verified*) or not (*mismatch*); a number whose source it cannot read for
 you stays unverified. On a report that opens all its numbers in one request,
-{{ brand }} computes that query again for you when you ask and says when:
+{{ brand }} computes that query again for you when you ask, in a conversation
+only you can read, and says when:
 *mismatch* then means the current data differs from the page, which may be
 because the data changed since the page loaded. Such a number is checked
 only by its key or when the query returns a single row, and a number from a
-query readers can filter or run with their own values stays unverified. If
+query readers can filter or run with their own values, or one on a page of an
+older version, stays unverified. If
 the computation fails, the answer says so and never falls back to older
 numbers. In your own markup, add the column with
 `Agnes.bind(element, name, key, {field: "revenue", key_field: "region"})`.
