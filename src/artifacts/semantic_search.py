@@ -523,33 +523,39 @@ def _semantic(
         outcome.rows.append(row)
 
 
-def _holds_page(words: list[str], limit: int, offset: int) -> bool:
-    return len(words) < CANDIDATES or offset + limit <= len(words)
-
-
-def _word_page(
+def _word_matches(
     repo: Any,
     uid: str,
-    words: list[str],
     *,
     q: str,
     limit: int,
     offset: int,
     list_kwargs: dict[str, Any],
-    deadline: float,
     outcome: SearchOutcome,
 ) -> tuple[list[dict[str, Any]], int]:
+    words = _found_words(outcome.word_search, FALLBACK_FLOOR_MS) or []
     page_ids = words[offset : offset + limit]
     if not page_ids:
-        return [], len(words)
-    rows, _ = repo.list_view(
-        uid,
-        sort="updated",
-        limit=len(page_ids),
-        offset=0,
-        artifact_ids=page_ids,
-        **{**list_kwargs, "include_trashed": False},
-    )
+        return [], 0
+    deadline = time.monotonic() + FALLBACK_FLOOR_MS / 1000
+    try:
+        with bounded_statements(FALLBACK_FLOOR_MS):
+            rows, _ = repo.list_view(
+                uid,
+                sort="updated",
+                limit=len(page_ids),
+                offset=0,
+                artifact_ids=page_ids,
+                **{**list_kwargs, "include_trashed": False},
+            )
+    except sa.exc.TimeoutError:
+        log.info("artifacts: word matches cut: no pooled connection within the search deadline")
+        return [], 0
+    except sa.exc.DBAPIError as exc:
+        if not exceeded_statement_bound(exc):
+            raise
+        log.info("artifacts: word matches cut: the search deadline cancelled the query")
+        return [], 0
     found = {row["id"]: row for row in rows}
     snippets = _snippets(repo, page_ids, q.strip(), deadline, outcome)
     ordered = [found[artifact_id] for artifact_id in page_ids if artifact_id in found]
@@ -594,31 +600,22 @@ def search(
     except Exception:
         log.exception("artifacts: semantic search failed")
     try:
-        found = _found_words(outcome.word_search, max(_remaining_ms(deadline), FALLBACK_FLOOR_MS))
-        budget = max(_remaining_ms(deadline), FALLBACK_FLOOR_MS)
-        with _timed(outcome, "fallback"), bounded_statements(budget):
-            if found is not None and _holds_page(found, limit, offset):
-                rows, total = _word_page(
-                    repo,
-                    uid,
-                    found,
-                    q=q,
-                    limit=limit,
-                    offset=offset,
-                    list_kwargs=list_kwargs,
-                    deadline=time.monotonic() + budget / 1000,
-                    outcome=outcome,
-                )
-            else:
-                rows, total = repo.list_view(uid, q=q, sort="relevance", limit=limit, offset=offset, **list_kwargs)
+        with _timed(outcome, "fallback"), bounded_statements(max(_remaining_ms(deadline), FALLBACK_FLOOR_MS)):
+            rows, total = repo.list_view(uid, q=q, sort="relevance", limit=limit, offset=offset, **list_kwargs)
     except sa.exc.TimeoutError:
         log.info("artifacts: search fallback cut: no pooled connection within the search deadline")
-        rows, total, outcome.partial = [], 0, True
+        rows, total = _word_matches(
+            repo, uid, q=q, limit=limit, offset=offset, list_kwargs=list_kwargs, outcome=outcome
+        )
+        outcome.partial = True
     except sa.exc.DBAPIError as exc:
         if not exceeded_statement_bound(exc):
             raise
         log.info("artifacts: search fallback cut: the search deadline cancelled the query")
-        rows, total, outcome.partial = [], 0, True
+        rows, total = _word_matches(
+            repo, uid, q=q, limit=limit, offset=offset, list_kwargs=list_kwargs, outcome=outcome
+        )
+        outcome.partial = True
     return SearchOutcome(
         rows=rows,
         total=total,

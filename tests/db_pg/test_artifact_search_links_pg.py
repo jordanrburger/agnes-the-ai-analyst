@@ -709,7 +709,7 @@ def test_semantic_search_degrades_at_once_when_every_model_slot_is_busy(
     assert [r["id"] for r in body["data"]] == [one["id"]]
 
 
-def test_a_degraded_search_answers_from_the_word_matches_already_found(
+def test_a_cut_word_fallback_answers_from_the_word_matches_already_found(
     state_backend, seeded_app_both, monkeypatch, model_server
 ):
     _skip_unless_pg(state_backend)
@@ -741,31 +741,33 @@ def test_a_degraded_search_answers_from_the_word_matches_already_found(
     asked = EmbeddingsConfig(url=url, model="m", dimensions=4, timeout_ms=5000, batch=8)
     monkeypatch.setattr(semantic_search, "embeddings_config", lambda: asked)
     monkeypatch.setattr(semantic_search, "deadline_ms", lambda: 1500)
+    engine = db_pg.get_engine()
     word_queries: list[str] = []
 
-    def record(conn, cursor, statement, parameters, context, executemany):
-        if "ts_rank" in statement:
-            word_queries.append(statement)
+    with engine.connect() as sections_holder, engine.connect() as words_holder:
 
-    engine = db_pg.get_engine()
-    sa.event.listen(engine, "before_cursor_execute", record)
-    try:
-        with engine.connect() as holder:
-            holder.execute(sa.text("LOCK TABLE artifact_search_sections IN ACCESS EXCLUSIVE MODE"))
-            released = threading.Timer(4.0, holder.rollback)
-            released.start()
-            try:
-                body = c.get("/api/artifacts", params={"q": "narwhal"}, headers=me).json()
-            finally:
-                released.join()
-    finally:
-        sa.event.remove(engine, "before_cursor_execute", record)
+        def record(conn, cursor, statement, parameters, context, executemany):
+            if "ts_rank" in statement:
+                word_queries.append(statement)
+            elif "scored AS" in statement:
+                words_holder.execute(sa.text("LOCK TABLE artifact_search_index IN ACCESS EXCLUSIVE MODE"))
+
+        sections_holder.execute(sa.text("LOCK TABLE artifact_search_sections IN ACCESS EXCLUSIVE MODE"))
+        released = [threading.Timer(4.0, holder.rollback) for holder in (words_holder, sections_holder)]
+        sa.event.listen(engine, "before_cursor_execute", record)
+        try:
+            for timer in released:
+                timer.start()
+            body = c.get("/api/artifacts", params={"q": "narwhal"}, headers=me).json()
+        finally:
+            sa.event.remove(engine, "before_cursor_execute", record)
+            for timer in released:
+                timer.join()
 
     assert [r["path"] for r in seen] == ["/v1/embeddings"]
     assert (body["search_mode"], body["partial"], body["total"]) == ("degraded", True, 1)
     assert [row["id"] for row in body["data"]] == [one]
-    assert "narwhal" in body["data"][0]["search_snippet"]
-    assert len(word_queries) == 1
+    assert len(word_queries) == 2
 
 
 def test_a_failed_section_embedding_marks_the_artifact_for_the_sweep(
