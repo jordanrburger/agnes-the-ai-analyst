@@ -9,6 +9,7 @@ import socket
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -228,52 +229,61 @@ def protected_in(root: Path, mode: str, paths: list[str], ui_work: bool) -> list
     return [p for p in paths if p.startswith(PROTECTED_PREFIXES) and not p.startswith(SHARED_UI_PREFIXES)]
 
 
-def port_script(root: Path, *args: str, numeric: bool = True) -> tuple[list[str], str | None]:
+def read_record(path: Path) -> str:
+    try:
+        info = path.lstat()
+    except OSError:
+        return ""
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
+        return ""
+    try:
+        return path.read_text(encoding="utf-8").strip().splitlines()[0].strip()
+    except (OSError, IndexError, UnicodeDecodeError):
+        return ""
+
+
+def launched_sandbox(root: Path) -> Sandbox | None:
     try:
         result = subprocess.run(
-            [str(root / SCRIPTS / "port.sh"), *args], capture_output=True, text=True, check=False, timeout=10
+            [str(root / SCRIPTS / "port.sh"), "--record-file"], capture_output=True, text=True, check=False, timeout=10
         )
-    except (OSError, subprocess.SubprocessError) as error:
-        return [], f"{SCRIPTS}/port.sh could not run: {error}"
-    lines = result.stdout.strip().splitlines()
-    if result.returncode != 0 or not lines or (numeric and not lines[0].strip().isdigit()):
-        output = (result.stderr or result.stdout).strip().splitlines()
-        return [], f"{SCRIPTS}/port.sh exited {result.returncode}: {output[-1] if output else ''}"
-    return [line.strip() for line in lines], None
-
-
-def launched_sandbox(root: Path, record: str) -> Sandbox | None:
-    lines, problem = port_script(root, record)
-    if problem is not None or len(lines) < 2 or not lines[1]:
+    except (OSError, subprocess.SubprocessError):
         return None
-    run_dir = Path(lines[1])
+    record = Path(result.stdout.strip()) if result.returncode == 0 and result.stdout.strip() else None
+    port = read_record(record) if record is not None else ""
+    if record is None or not port.isdigit():
+        return None
+    run_dir = Path(read_record(record.with_suffix(".run")) or Path(tempfile.gettempdir()) / f"agnes-verify-{port}")
     if not (is_own_directory(run_dir) and (run_dir / "owner").is_file() and launched_from(run_dir, root)):
         return None
-    sandbox = Sandbox(int(lines[0]), run_dir, None, branch_slug(branch_of(root)), branch_created_at(root))
+    sandbox = Sandbox(int(port), run_dir, None, branch_slug(branch_of(root)), branch_created_at(root))
     return sandbox if instance_is_up(sandbox) else None
-
-
-def sandbox_of(root: Path) -> Sandbox:
-    records = ("--auto", "--launched") if os.environ.get("AGNES_VERIFY_PORT") == "auto" else ("--launched",)
-    for record in records:
-        launched = launched_sandbox(root, record)
-        if launched is not None:
-            return launched
-    lines, problem = port_script(root)
-    if problem is not None:
-        return Sandbox(None, None, problem)
-    dirs, problem = port_script(root, "--run-dir", numeric=False)
-    if problem is not None:
-        return Sandbox(None, None, problem)
-    run_dir = Path(dirs[0])
-    owned = run_dir if is_own_directory(run_dir) and launched_from(run_dir, root) else None
-    return Sandbox(int(lines[0]), owned, None, branch_slug(branch_of(root)), branch_created_at(root))
 
 
 def targeted(sandbox: Sandbox, command: str) -> str:
     if sandbox.port is None or sandbox.run_dir is None:
         return command
     return f"AGNES_VERIFY_PORT={sandbox.port} AGNES_VERIFY_RUN_DIR={shlex.quote(str(sandbox.run_dir))} {command}"
+
+
+def sandbox_of(root: Path) -> Sandbox:
+    launched = launched_sandbox(root)
+    if launched is not None:
+        return launched
+    try:
+        result = subprocess.run(
+            [str(root / SCRIPTS / "port.sh")], capture_output=True, text=True, check=False, timeout=10
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        return Sandbox(None, None, f"{SCRIPTS}/port.sh could not run: {error}")
+    text = result.stdout.strip()
+    if result.returncode != 0 or not text.isdigit():
+        output = (result.stderr or result.stdout).strip().splitlines()
+        return Sandbox(None, None, f"{SCRIPTS}/port.sh exited {result.returncode}: {output[-1] if output else ''}")
+    explicit = os.environ.get("AGNES_VERIFY_RUN_DIR")
+    run_dir = Path(explicit) if explicit else Path(tempfile.gettempdir()) / f"agnes-verify-{text}"
+    owned = run_dir if is_own_directory(run_dir) and launched_from(run_dir, root) else None
+    return Sandbox(int(text), owned, None, branch_slug(branch_of(root)), branch_created_at(root))
 
 
 def branch_slug(branch: str) -> str:
@@ -557,8 +567,8 @@ def entry_todos(root: Path, mode: str) -> list[Todo]:
         todos.append(
             Todo(
                 "instance",
-                f"start local Agnes: `{SCRIPTS}/start.sh` (it returns once the instance passed `doctor.sh`, leaves it "
-                f"running and prints it as `AGNES_VERIFY_PORT=… AGNES_VERIFY_RUN_DIR=…`){sandbox_problem(sandbox)}",
+                f"start local Agnes: `{SCRIPTS}/start.sh` (it returns on `launch: READY` and leaves it running; "
+                f"then `{SCRIPTS}/doctor.sh`){sandbox_problem(sandbox)}",
             )
         )
     if newest_capture(sandbox, BEFORE_LABEL) is None:
@@ -1041,13 +1051,7 @@ def states_listing(root: Path) -> str:
         f"{state.id}: {targeted(sandbox, state.command)}" + (f"\n  setup first: {state.setup}" if state.setup else "")
         for state in states
     ]
-    target = (
-        f"instance: port {sandbox.port}, run dir {sandbox.run_dir}; run every setup step with "
-        f"AGNES_VERIFY_PORT={sandbox.port} AGNES_VERIFY_RUN_DIR={shlex.quote(str(sandbox.run_dir))}"
-        if sandbox.port is not None and sandbox.run_dir is not None
-        else f"instance: none found{sandbox_problem(sandbox)}"
-    )
-    return "\n".join([target, *lines, *(f"problem: {p}" for p in problems)])
+    return "\n".join([*lines, *(f"problem: {p}" for p in problems)])
 
 
 def status(root: Path) -> str:

@@ -106,9 +106,7 @@ def sandbox(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Sandbox
     listener.bind(("127.0.0.1", 0))
     listener.listen(64)
     port = listener.getsockname()[1]
-    (scripts / "port.sh").write_text(
-        f'#!/bin/sh\ncase "$1" in --run-dir) echo "$AGNES_VERIFY_RUN_DIR" ;; --*) exit 1 ;; *) echo {port} ;; esac\n'
-    )
+    (scripts / "port.sh").write_text(f"#!/bin/sh\necho {port}\n")
     (scripts / "port.sh").chmod(0o755)
     run(tmp_path, "init", "-q", "-b", "main", str(root))
     run(root, "config", "user.email", "t@example.com")
@@ -404,12 +402,17 @@ def test_the_gate_finds_the_instance_where_the_launcher_put_it_and_never_another
     launched.mkdir()
     (launched / "owner").write_text(str(sandbox.root))
     (launched / "uvicorn.pid").write_text(str(os.getpid()))
+    record = tmp_path / "checkouts" / "1.port"
+    record.parent.mkdir()
+    record.write_text(f"{sandbox.port}\n")
+    record.with_suffix(".run").write_text(f"{launched}\n")
     (sandbox.root / flow.SCRIPTS / "port.sh").write_text(
-        f'#!/bin/sh\nif [ "$1" = --launched ]; then echo {sandbox.port}; echo {launched}; else echo 1; fi\n'
+        f'#!/bin/sh\nif [ "$1" = --record-file ]; then echo {record}; else echo 1; fi\n'
     )
     monkeypatch.delenv("AGNES_VERIFY_RUN_DIR")
     found = flow.sandbox_of(sandbox.root)
     assert (found.port, found.run_dir, flow.instance_is_up(found)) == (sandbox.port, launched, True)
+    assert f"AGNES_VERIFY_PORT={sandbox.port} " in flow.targeted(found, "look.sh")
     (launched / "owner").write_text(str(tmp_path / "other-checkout"))
     found = flow.sandbox_of(sandbox.root)
     assert (found.port, flow.instance_is_up(found)) == (1, False)

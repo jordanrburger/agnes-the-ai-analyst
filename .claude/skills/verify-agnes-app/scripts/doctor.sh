@@ -4,16 +4,15 @@ set -uo pipefail
 SCRIPTS="$(cd "$(dirname "$0")" && pwd -P)"
 ROOT="$(cd "$SCRIPTS/../../../.." && pwd -P)"
 PORT="$("$SCRIPTS/port.sh")"
-RUN_DIR="$("$SCRIPTS/port.sh" --run-dir)"
-NAMED="AGNES_VERIFY_PORT=$PORT AGNES_VERIFY_RUN_DIR=$(printf %q "$RUN_DIR")"
-STOP="$NAMED $SCRIPTS/cleanup.sh"
-RELAUNCH="$NAMED AGNES_VERIFY_LAUNCH_MODE=$(cat "$RUN_DIR/launch-mode" 2>/dev/null || echo pinned) $SCRIPTS/start.sh"
+TMP_ROOT="${TMPDIR:-/tmp}"
+RUN_DIR="${AGNES_VERIFY_RUN_DIR:-${TMP_ROOT%/}/agnes-verify-$PORT}"
+RUN_DIR="${RUN_DIR%/}"
 BASE="http://127.0.0.1:$PORT"
 fail() { echo "doctor: FAIL $*"; exit 1; }
 
-[[ -f "$RUN_DIR/uvicorn.pid" ]] || fail "no $RUN_DIR/uvicorn.pid; this checkout did not launch an instance on port $PORT (start one with $SCRIPTS/start.sh)"
+[[ -f "$RUN_DIR/uvicorn.pid" ]] || fail "no $RUN_DIR/uvicorn.pid; this checkout did not launch an instance on port $PORT (run launch.sh)"
 PID="$(cat "$RUN_DIR/uvicorn.pid")"
-kill -0 "$PID" 2>/dev/null || fail "launched app process $PID is gone; the last lines of $RUN_DIR/app.log say why; start it again with $RELAUNCH"
+kill -0 "$PID" 2>/dev/null || fail "launched app process $PID is gone; the last lines of $RUN_DIR/app.log say why; run launch.sh again"
 LISTENER="$(lsof -nP -iTCP:"$PORT" -sTCP:LISTEN -t 2>/dev/null | head -1)"
 [[ "$LISTENER" == "$PID" ]] || fail "port $PORT is owned by pid ${LISTENER:-none}, not by launched pid $PID"
 
@@ -42,7 +41,7 @@ PG_LISTEN="$(lsof -nP -iTCP:"$PG_PORT" -sTCP:LISTEN -Fn 2>/dev/null | sed -n 's/
 PYTHON="$ROOT/.venv/bin/python"
 [[ -x "$PYTHON" ]] || PYTHON=python3
 
-STOP="$STOP" RELAUNCH="$RELAUNCH" HEALTH="$HEALTH" ME="$ME" VERSION="$VERSION" EXPECTED="$EXPECTED" AUTH="$AUTH" PID="$PID" PORT="$PORT" PG_PORT="$PG_PORT" \
+HEALTH="$HEALTH" ME="$ME" VERSION="$VERSION" EXPECTED="$EXPECTED" AUTH="$AUTH" PID="$PID" PORT="$PORT" PG_PORT="$PG_PORT" \
   RUN_DIR="$RUN_DIR" PG_DATA="$PG_DATA" APP_LISTEN="$APP_LISTEN" PG_LISTEN="$PG_LISTEN" OFFLINE_DIR="$SCRIPTS/offline" \
   "$PYTHON" - <<'PY' || exit 1
 import json
@@ -146,8 +145,7 @@ else:
         if env["OFFLINE_DIR"] not in guard_dirs or str(pid) not in armed:
             problems.append(
                 "isolation: the outbound guard is not loaded in the app process, so email, webhooks, telemetry "
-                f"and connectors could reach the network; stop it with {env['STOP']} and start it "
-                f"again with {env['RELAUNCH']}"
+                "and connectors could reach the network; run cleanup.sh and launch.sh again"
             )
         if app_env.get("HTTPS_PROXY") != "http://127.0.0.1:9":
             problems.append("isolation: HTTPS_PROXY is not the dead local proxy, so subprocesses could reach the network")

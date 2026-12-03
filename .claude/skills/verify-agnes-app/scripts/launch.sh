@@ -50,14 +50,9 @@ port_free_for_us() {
 }
 choose_port() {
   local recorded derived candidate step
-  if [[ -n "$AUTO" ]]; then
-    recorded="$("$SCRIPTS/port.sh" --auto 2>/dev/null | head -n 1 || true)"
-  else
-    recorded="$("$SCRIPTS/port.sh" --launched 2>/dev/null | head -n 1 || true)"
-  fi
+  recorded="$(env -u AGNES_VERIFY_PORT "$SCRIPTS/port.sh")"
   derived="$("$SCRIPTS/port.sh" --derived)"
   for candidate in $recorded 9100 "$derived"; do
-    [[ -z "$AUTO" || "$candidate" != 9100 ]] || continue
     if port_free_for_us "$candidate"; then echo "$candidate"; return 0; fi
   done
   for step in $(seq 1 79); do
@@ -84,22 +79,6 @@ stop_left_watch() {
 source "$SCRIPTS/run-lock.sh"
 TRIED=""
 PINNED="${AGNES_VERIFY_PORT:-}"
-AUTO=""
-if [[ "$PINNED" == auto ]]; then
-  AUTO=1
-  PINNED=""
-fi
-MODE="${AGNES_VERIFY_LAUNCH_MODE:-}"
-if [[ -n "$MODE" ]]; then
-  [[ -n "$PINNED" && "$MODE" =~ ^(auto|pinned|free)$ ]] \
-    || die "AGNES_VERIFY_LAUNCH_MODE=$MODE relaunches a named instance in the mode it had: it takes auto, pinned or free, and only with AGNES_VERIFY_PORT=<port>"
-elif [[ -n "$AUTO" ]]; then
-  MODE=auto
-elif [[ -n "$PINNED" ]]; then
-  MODE=pinned
-else
-  MODE=free
-fi
 while :; do
   if [[ -n "$PINNED" ]]; then
     PORT="$("$SCRIPTS/port.sh")"
@@ -128,11 +107,7 @@ while :; do
   exec 9>&-
   TRIED="$TRIED $PORT"
 done
-if [[ -n "$AUTO" ]]; then
-  echo "launch: AGNES_VERIFY_PORT=auto; this checkout uses port $PORT (helpers given AGNES_VERIFY_PORT=auto find it from the auto launch record; a launch that is not auto never changes it)"
-elif [[ -z "$PINNED" && "$PORT" != 9100 ]]; then
-  echo "launch: port 9100 is held by another instance or checkout; this checkout uses port $PORT (helpers find it without AGNES_VERIFY_PORT)"
-fi
+[[ -n "$PINNED" || "$PORT" == 9100 ]] || echo "launch: port 9100 is held by another instance or checkout; this checkout uses port $PORT (helpers find it without AGNES_VERIFY_PORT)"
 PG_PORT="${AGNES_VERIFY_PG_PORT:-$((PORT + 46000))}"
 DB_URL="postgresql+psycopg://agnes@127.0.0.1:$PG_PORT/agnes"
 mkdir -p "$STATE"
@@ -155,23 +130,16 @@ if [[ ! -s "$STATE/auth.mode" ]]; then
   if [[ -f "$STATE/pg/PG_VERSION" ]]; then echo dev; else echo "$AUTH"; fi >"$STATE/auth.mode"
 fi
 [[ "$(cat "$STATE/auth.mode")" == "$AUTH" ]] \
-  || die "$RUN_DIR was created in $(cat "$STATE/auth.mode") auth mode; run AGNES_VERIFY_PORT=$PORT AGNES_VERIFY_RUN_DIR=$(printf %q "$RUN_DIR") $SCRIPTS/cleanup.sh before launching with AGNES_VERIFY_AUTH=$AUTH"
+  || die "$RUN_DIR was created in $(cat "$STATE/auth.mode") auth mode; run cleanup.sh before launching with AGNES_VERIFY_AUTH=$AUTH"
 echo "$ROOT" >"$RUN_DIR/owner"
-echo "$MODE" >"$RUN_DIR/launch-mode"
 rm -f "$RUN_DIR/scenario.json"
 RECORD="$("$SCRIPTS/port.sh" --record-file)"
 mkdir -p -m 700 "$(dirname "$RECORD")"
 owned_dir "$(dirname "$RECORD")"
 echo "$PORT" >"$RECORD.$$"
 mv -f "$RECORD.$$" "$RECORD"
-RUN_RECORD="$("$SCRIPTS/port.sh" --run-record-file)"
-echo "$RUN_DIR" >"$RUN_RECORD.$$"
-mv -f "$RUN_RECORD.$$" "$RUN_RECORD"
-if [[ "$MODE" == auto ]]; then
-  AUTO_RECORD="$("$SCRIPTS/port.sh" --auto-record-file)"
-  printf '%s\n%s\n' "$PORT" "$RUN_DIR" >"$AUTO_RECORD.$$"
-  mv -f "$AUTO_RECORD.$$" "$AUTO_RECORD"
-fi
+echo "$RUN_DIR" >"${RECORD%.port}.run.$$"
+mv -f "${RECORD%.port}.run.$$" "${RECORD%.port}.run"
 
 if own_orphan "$PORT"; then
   ORPHAN="$(listener_of "$PORT")"
@@ -198,7 +166,7 @@ pg_dir_for_postgres_user() {
     || die "the postgres user cannot reach $STATE/pg; set AGNES_VERIFY_RUN_DIR under a directory it can traverse, such as /tmp"
 }
 pg_init() {
-  [[ ! -L "$STATE/pg" ]] || die "$STATE/pg is a link; run AGNES_VERIFY_PORT=$PORT AGNES_VERIFY_RUN_DIR=$(printf %q "$RUN_DIR") $SCRIPTS/cleanup.sh"
+  [[ ! -L "$STATE/pg" ]] || die "$STATE/pg is a link; run cleanup.sh"
   pg_dir_for_postgres_user
   [[ ! -d "$STATE/pg" ]] || ${PG[@]+"${PG[@]}"} find "$STATE/pg" -mindepth 1 -delete
   LC_ALL=C ${PG[@]+"${PG[@]}"} initdb -D "$STATE/pg" -U agnes --auth=trust --locale=C -E UTF8 >"$STATE/initdb.log" 2>&1 \
@@ -362,7 +330,6 @@ else
 fi
 : >"$RUN_DIR/ready"
 echo "launch: READY http://127.0.0.1:$PORT (started in ${SECONDS} s)"
-echo "launch: this instance is AGNES_VERIFY_PORT=$PORT AGNES_VERIFY_RUN_DIR=$(printf %q "$RUN_DIR"); give helpers both to name it"
 set +e
 wait "$APP_PID"
 CODE=$?

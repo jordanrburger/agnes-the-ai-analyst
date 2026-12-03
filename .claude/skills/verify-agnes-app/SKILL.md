@@ -54,40 +54,17 @@ What the launcher does, in order:
    derived from the checkout path (`9110`-`9900`, step 10), else the next free
    one, and prints it when it is not `9100`. A port counts as free when nothing
    listens on it or on its Postgres port and no other checkout owns its run
-   dir. Two records live in `$TMPDIR/agnes-verify-checkouts/`: every launch
-   writes its port and run dir to `<key>.port` and `.run` (`port.sh
-   --launched`), and only an `auto` launch writes `<key>.auto` (`port.sh
-   --auto`), so a pinned or Browser pane launch never changes what `auto`
-   finds. `AGNES_VERIFY_PORT=auto` keeps off `9100` (for a second instance
-   beside the Browser pane's): it takes the port of this checkout's last
-   `auto` launch, else the derived one, else the next free one.
-   `AGNES_VERIFY_PORT=<n>` pins it and refuses a taken port instead.
-
-   **Every helper names its instance or resolves it strictly; none guesses.**
-   `port.sh` (and `port.sh --run-dir` for its run dir) resolves
-   `AGNES_VERIFY_PORT=<n>` to that port, `auto` to the recorded `auto` launch
-   whose run dir still holds an `auto` launch, and no value to this checkout's
-   last launch. With nothing to resolve it exits 1 and says how to start or
-   name one, and so does every helper built on it (`doctor.sh`, `cli.sh`,
-   `look.sh`, `cleanup.sh`, `reset-demo.sh`, `seed-demo.sh`, `scenario.sh`,
-   `persona.sh`, `bootstrap-admin.sh`); none takes the derived port or `9100`
-   as proof that an instance exists. `start.sh` is the one that starts
-   something: when nothing resolves it launches, and it waits for its own
-   launch, not for an older instance a record named. `AGNES_VERIFY_RUN_DIR`
-   set next to `auto` or no value must match the resolved run dir. The UI
-   flow gate reads the records first (the `auto` one when its own
-   environment says `auto`, then the last launch) and prints every capture
-   command with the exact `AGNES_VERIFY_PORT` and `AGNES_VERIFY_RUN_DIR` of
-   the instance it checks, so a shell with another environment cannot send
-   the evidence elsewhere. A helper that calls another (`cli.sh`, `look.sh`,
-   `persona.sh`, `seed-demo.sh`, `reset-demo.sh`, `start.sh`) passes it the
-   port and run dir it resolved, never lets it resolve again, and every
-   command a helper prints names the instance the same way. `launch.sh` and
-   `start.sh` print it as `AGNES_VERIFY_PORT=… AGNES_VERIFY_RUN_DIR=…` when it
-   is ready. A relaunch of a named instance keeps the mode it had with
-   `AGNES_VERIFY_LAUNCH_MODE=auto|pinned|free` (accepted only next to
-   `AGNES_VERIFY_PORT=<port>`), so an `auto` instance stays the one `auto`
-   finds. A uvicorn left on
+   dir. Every helper (`doctor.sh`, `cli.sh`, `cleanup.sh`, `port.sh`, ...)
+   then finds the same port for this checkout without being told.
+   Each launch also records its run dir next to that port (`<key>.run`).
+   Only the UI flow gate reads the pair: it takes the instance the record
+   names when that instance belongs to this checkout and is running, so a
+   hook whose environment says `AGNES_VERIFY_PORT=auto` still finds an
+   instance launched on another port, and it prints its capture commands
+   with that `AGNES_VERIFY_PORT` and `AGNES_VERIFY_RUN_DIR`. It only reads;
+   the helpers resolve the port as described here.
+   `AGNES_VERIFY_PORT=<n>` or `auto` (the derived port) pins it and refuses a
+   taken port instead; pass the same value to every helper. A uvicorn left on
    the port by an earlier launch of the same checkout is stopped and replaced.
    Another launch holding the run dir (`launch.lock`) is refused; never run
    cleanup for a run that is not yours.
@@ -276,9 +253,8 @@ and where the seed puts it: [`demo/routes.md`](demo/routes.md).
   `--remove-many artifacts|agents` takes them off every page; bookkeeping rows
   (soft-deleted agents, reserved share codes) stay until a reset.
 - **Reset.** `scripts/reset-demo.sh`, run in the background like `launch.sh`:
-  it stops the launch of the instance it resolves, runs `cleanup.sh` on that
-  instance, clears the scenario and launches it again on the same port, in
-  the same run dir and in the same launch mode, with the seed, so the instance equals a fresh seed (the
+  it stops this checkout's launch, runs `cleanup.sh`, clears the scenario and
+  launches again with the seed, so the instance equals a fresh seed (the
   fingerprints of a fresh launch and of a reset match) and nothing outside
   this run dir is touched. Pass `AGNES_VERIFY_AUTH=real` to reset into
   real-auth mode.
@@ -316,7 +292,7 @@ and where the seed puts it: [`demo/routes.md`](demo/routes.md).
 Act on the `launch: FAILED` line without asking the user, then launch again:
 
 - **Port taken** (`port N is taken by pid ...`): only with a pinned
-  `AGNES_VERIFY_PORT=<n>`. Unset it, or, for the Browser pane, launch from the
+  `AGNES_VERIFY_PORT`. Unset it, or, for the Browser pane, launch from the
   shell instead; the launcher then picks a free port by itself.
 - **Run dir in use by another launch**: another session owns it. Unset
   `AGNES_VERIFY_PORT` so this checkout gets its own port. A run dir held by a
@@ -468,12 +444,11 @@ Chrome through Playwright (`--browser-channel chromium` for the bundled one):
 ```bash
 PORT=$(.claude/skills/verify-agnes-app/scripts/port.sh)
 .venv/bin/python scripts/dev/ui_probe.py --base-url "http://127.0.0.1:$PORT" \
-  --out-dir "$(.claude/skills/verify-agnes-app/scripts/port.sh --run-dir)/evidence/ui-probe"
+  --out-dir "${TMPDIR:-/tmp}/agnes-verify-$PORT/evidence/ui-probe"
 ```
 
-`port.sh` prints the port of the run and `port.sh --run-dir` its run dir (set
-`AGNES_VERIFY_PORT` the same way as for the launch; without it, this
-checkout's last launch). It takes
+`port.sh` prints the port of the run (set `AGNES_VERIFY_PORT` the same way as
+for the launch; `9100` by default). It takes
 about 2.5 minutes for the 30 cells; `--pages home,library --widths 768
 --runs 1` is the quick check for one fix. It is report only: the exit code is
 0 whenever it ran, and 2 only when it cannot run: the instance or the

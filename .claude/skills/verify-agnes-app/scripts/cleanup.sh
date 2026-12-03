@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 set -uo pipefail
 
-PORT="$("$(dirname "$0")/port.sh")" || { echo "cleanup: nothing removed" >&2; exit 1; }
-RUN_DIR="$("$(dirname "$0")/port.sh" --run-dir)" || { echo "cleanup: nothing removed" >&2; exit 1; }
+PORT="$("$(dirname "$0")/port.sh")"
+TMP_ROOT="${TMPDIR:-/tmp}"
+RUN_DIR="${AGNES_VERIFY_RUN_DIR:-${TMP_ROOT%/}/agnes-verify-$PORT}"
 RUN_DIR="${RUN_DIR%/}"
 [[ -n "$RUN_DIR" ]] || { echo "cleanup: the run dir resolves to an empty path; nothing removed" >&2; exit 1; }
 ROOT="$(cd "$(dirname "$0")/../../../.." && pwd -P)"
@@ -65,9 +66,7 @@ if [[ -f "$RUN_DIR/state/pg/PG_VERSION" ]]; then
   source "$(dirname "$0")/pg-env.sh"
   LC_ALL=C ${AS_PG[@]+"${AS_PG[@]}"} pg_ctl -D "$RUN_DIR/state/pg" -m fast stop >/dev/null 2>&1 || true
 fi
-AUTO_RECORD="$("$(dirname "$0")/port.sh" --auto-record-file)"
-if [[ -f "$AUTO_RECORD" && "$(sed -n 2p "$AUTO_RECORD")" == "$RUN_DIR" ]]; then rm -f "$AUTO_RECORD"; fi
-rm -rf "$RUN_DIR/state" "$RUN_DIR/env" "$RUN_DIR/launch.pid" "$RUN_DIR/owner" "$RUN_DIR/launch-mode" "$RUN_DIR/web-build.log" "$RUN_DIR/web-watch.log" \
+rm -rf "$RUN_DIR/state" "$RUN_DIR/env" "$RUN_DIR/launch.pid" "$RUN_DIR/owner" "$RUN_DIR/web-build.log" "$RUN_DIR/web-watch.log" \
   "$RUN_DIR/app.log" "$RUN_DIR/offline.log" "$RUN_DIR/offline.armed" "$RUN_DIR/uv-sync.log" "$RUN_DIR/seed.log" "$RUN_DIR/ready" "$RUN_DIR/seeded" \
   "$RUN_DIR/scenario.json"
 

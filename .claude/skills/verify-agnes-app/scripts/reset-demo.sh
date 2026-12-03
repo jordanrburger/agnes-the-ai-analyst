@@ -4,10 +4,9 @@ set -euo pipefail
 SCRIPTS="$(cd "$(dirname "$0")" && pwd -P)"
 ROOT="$(cd "$SCRIPTS/../../../.." && pwd -P)"
 PORT="$("$SCRIPTS/port.sh")"
-RUN_DIR="$("$SCRIPTS/port.sh" --run-dir)"
-export AGNES_VERIFY_PORT="$PORT" AGNES_VERIFY_RUN_DIR="$RUN_DIR"
-MODE="$(cat "$RUN_DIR/launch-mode" 2>/dev/null || true)"
-[[ "$MODE" =~ ^(auto|pinned|free)$ ]] || MODE=pinned
+TMP_ROOT="${TMPDIR:-/tmp}"
+RUN_DIR="${AGNES_VERIFY_RUN_DIR:-${TMP_ROOT%/}/agnes-verify-$PORT}"
+RUN_DIR="${RUN_DIR%/}"
 
 OWNER="$("$SCRIPTS/owner.sh" "$RUN_DIR")"
 [[ -z "$OWNER" || "$OWNER" == "$ROOT" ]] || { echo "reset-demo: $RUN_DIR belongs to $OWNER, not to this checkout; nothing reset" >&2; exit 1; }
@@ -27,4 +26,4 @@ for attempt in $(seq 1 10); do
   sleep 1
 done
 echo "reset-demo: state removed; launching a fresh instance with the demo world"
-AGNES_VERIFY_SEED=1 AGNES_VERIFY_LAUNCH_MODE="$MODE" exec "$SCRIPTS/launch.sh"
+AGNES_VERIFY_SEED=1 exec "$SCRIPTS/launch.sh"
