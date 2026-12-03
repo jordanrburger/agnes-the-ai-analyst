@@ -28,13 +28,15 @@ const MANDATE = {
 const ok = (data?: unknown) => ({ data, response: { ok: true, status: 200 } })
 
 function setup({
-  rows = [] as Mandate[],
+  rows = [] as Mandate[] | (() => Mandate[]),
+  queries = new QueryClient(),
   budgetsFail,
   funding,
   recipient = false,
   wallet = true,
 }: {
-  rows?: Mandate[]
+  rows?: Mandate[] | (() => Mandate[])
+  queries?: QueryClient
   budgetsFail?: ApiError
   funding?: { source: 'own' | 'shared' | 'none'; payer_name?: string }
   recipient?: boolean
@@ -48,10 +50,14 @@ function setup({
   }
   const api = {
     client: client as unknown as ApiClient,
-    budgets: vi.fn(() => (budgetsFail ? Promise.reject(budgetsFail) : Promise.resolve(rows))),
+    budgets: vi.fn(() =>
+      budgetsFail
+        ? Promise.reject(budgetsFail)
+        : Promise.resolve(typeof rows === 'function' ? rows() : rows),
+    ),
   } as unknown as CompactPanelApi
   render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={queries}>
       <BudgetCard api={api} agentId="a1" recipient={recipient} wallet={wallet} />
     </QueryClientProvider>,
   )
@@ -111,6 +117,28 @@ describe('BudgetCard', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(client.PATCH).toHaveBeenCalled())
     expect(client.PATCH.mock.calls[0]?.[1].body).toEqual({ expected_revision: 3, amount_usd: '9' })
+  })
+
+  it('keeps an edit and a revoke on the budget they opened on when it changes elsewhere', async () => {
+    let current = { ...MANDATE, per_purchase_cap_usd: '5' } as Mandate
+    const queries = new QueryClient()
+    const refresh = () => queries.invalidateQueries({ queryKey: ['agent-panel-budgets', 'a1'] })
+    const client = setup({ rows: () => [current], queries })
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+    current = { ...current, per_purchase_cap_usd: '2', revision: 4 } as Mandate
+    await refresh()
+    const amount = screen.getByLabelText('Amount in USD')
+    await userEvent.clear(amount)
+    await userEvent.type(amount, '8')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(client.PATCH).toHaveBeenCalled())
+    expect(client.PATCH.mock.calls[0]?.[1].body).toEqual({ expected_revision: 3, amount_usd: '8' })
+    await userEvent.click(await screen.findByRole('button', { name: 'Revoke' }))
+    await screen.findByRole('dialog')
+    current = { ...current, id: 'm9' } as Mandate
+    await refresh()
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(client.DELETE).not.toHaveBeenCalled()
   })
 
   it('revokes only after the person confirms', async () => {

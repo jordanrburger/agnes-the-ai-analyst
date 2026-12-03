@@ -34,7 +34,9 @@ const walletAbsent = (error: unknown) =>
 
 const FORM_FIELDS: readonly BudgetField[] = ['amount', 'expires', 'cap', 'task']
 
-type Draft = { kind: 'create' | 'edit'; form: BudgetForm }
+type Draft =
+  | { kind: 'create'; form: BudgetForm }
+  | { kind: 'edit'; form: BudgetForm; mandate: Mandate }
 
 export function BudgetCard({
   api,
@@ -65,7 +67,7 @@ export function BudgetCard({
   })
   const [draft, setDraft] = useState<Draft | null>(null)
   const [local, setLocal] = useState<Refusal | null>(null)
-  const [revoking, setRevoking] = useState(false)
+  const [revoking, setRevoking] = useState<Mandate | null>(null)
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: budgetsKey })
   const create = useMutation({
@@ -100,7 +102,7 @@ export function BudgetCard({
     mutationFn: (id: string) => client.revokeMandate(id),
     onSuccess: async () => {
       await refresh()
-      setRevoking(false)
+      setRevoking(null)
     },
     meta: { success: 'Spending budget revoked.', errorShownInline: true },
   })
@@ -143,6 +145,7 @@ export function BudgetCard({
   if (budgets.isError || budgets.isPending || (recipient && wallet && funding.isPending))
     return null
   if (!wallet && shown.length === 0) return null
+  const revokeTarget = revoking && standing?.id === revoking.id ? standing : null
   const shared = recipient && !standing && funding.data?.source === 'shared'
   const payer = funding.data?.payer_name || "the agent's owner"
   const first = shown[0]
@@ -161,9 +164,8 @@ export function BudgetCard({
       else setLocal(request)
       return
     }
-    if (!standing) return
-    const request = updateRequest(draft.form, standing)
-    if (request.body) update.mutate({ id: standing.id, body: request.body })
+    const request = updateRequest(draft.form, draft.mandate)
+    if (request.body) update.mutate({ id: draft.mandate.id, body: request.body })
     else setLocal(request)
   }
 
@@ -175,7 +177,7 @@ export function BudgetCard({
         errors={errors}
         onChange={(next) => {
           if (local || failure) clear()
-          setDraft({ kind: draft.kind, form: next })
+          setDraft({ ...draft, form: next })
         }}
       />
       <div className="agent-panel-compact__actions">
@@ -211,7 +213,11 @@ export function BudgetCard({
               color="link"
               disabled={busy}
               onClick={() =>
-                open({ kind: 'edit', form: { ...editFormOf(standing), period: 'none' } })
+                open({
+                  kind: 'edit',
+                  form: { ...editFormOf(standing), period: 'none' },
+                  mandate: standing,
+                })
               }
             >
               Edit
@@ -221,7 +227,7 @@ export function BudgetCard({
               disabled={busy}
               onClick={() => {
                 clear()
-                setRevoking(true)
+                setRevoking(standing)
               }}
             >
               Revoke
@@ -262,8 +268,8 @@ export function BudgetCard({
         </Note>
       ) : null}
       <ConfirmAction
-        open={revoking && standing !== null}
-        title={standing ? `Revoke the ${mandateHeadline(standing)} spending budget?` : ''}
+        open={revokeTarget !== null}
+        title={revokeTarget ? `Revoke the ${mandateHeadline(revokeTarget)} spending budget?` : ''}
         body={
           recipient
             ? 'Your runs of this agent can no longer buy anything. A revoked spending budget cannot be turned back on; you would set a new one.'
@@ -275,9 +281,9 @@ export function BudgetCard({
         error={revoke.error ? spendingError(revoke.error) : undefined}
         onCancel={() => {
           revoke.reset()
-          setRevoking(false)
+          setRevoking(null)
         }}
-        onConfirm={() => standing && revoke.mutate(standing.id)}
+        onConfirm={() => revokeTarget && revoke.mutate(revokeTarget.id)}
       />
     </PanelCard>
   )
