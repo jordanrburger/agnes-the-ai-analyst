@@ -361,9 +361,13 @@ when the calculation is incomplete.
 
 For how many documents mention a word or phrase, or to list every one, call
 `collections_search` with `count_mentions` (CLI `--count-mentions`) set to the
-term and each form of it you want counted. Say that the number counts
-documents that mention it, not documents about it. When `mentions.status` is
-`incomplete` say why; when it is `unavailable`, this instance cannot count.
+term and each form of it you want counted. It covers every collection you can
+read, of any size, and cites the documents; `collections_document_counts` stays
+the tool for titles, filename dates, distinct contents and word-occurrence
+totals in one collection. Say that the number counts documents that mention the
+term, not documents about it. When `mentions.status` is `incomplete` say why;
+when it is `unavailable`, count with `collections_document_counts` and state its
+limits.
 
 **Check what the document says.** For any specific claim based on a document,
 open the relevant document hit before answering. This includes claims about

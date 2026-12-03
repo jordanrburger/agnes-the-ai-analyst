@@ -290,6 +290,12 @@ def _metric_governance_enabled() -> bool:
     return bool(switch_value("metric_governance"))
 
 
+def _mention_count_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("collections_mention_count"))
+
+
 def _answer_card_enabled() -> bool:
     from app.switches import switch_value
 
@@ -593,6 +599,7 @@ def build_claude_md_context(
         "short_answers": {"enabled": False},
         "texting_style": {"enabled": False},
         "data_app_agent_access": {"enabled": _data_app_agent_access_enabled()},
+        "mention_count": {"enabled": _mention_count_enabled()},
         "answer_card": {"enabled": _answer_card_enabled()},
         "artifacts": {"enabled": _artifacts_enabled()},
         "quick_choices": {"enabled": _quick_choices_enabled()},
