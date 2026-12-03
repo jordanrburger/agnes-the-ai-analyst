@@ -53,7 +53,7 @@ DISK_TOOLS = {
     "timeout": 'shift; exec "$@"',
     "udevadm": "exit 0",
     "sleep": "exit 0",
-    "dpkg-query": "printf 'installed ok|installed ok|'",
+    "dpkg-query": 'case "$*" in *Maintainer*) printf "Zabbly <info@zabbly.com>" ;; *) printf "incus installed ok\\nbtrfs-progs installed ok\\n" ;; esac',
     "blkid": 'case "$*" in *"-s UUID"*) echo disk-uuid ;; *) printf "%b" "$BLKID_OUT"; exit "$BLKID_RC" ;; esac',
     "unshare": 'printf "%b" "$LISTING"; exit "$MOUNT_RC"',
     "docker": 'echo "docker $*" >> "$CALLS"; case "$1" in ps) echo running ;; esac',
@@ -65,7 +65,7 @@ case "$*" in
     echo "[{\"name\": \"incusbr0\", \"managed\": true, \"config\": {\"ipv4.address\": \"10.77.0.1/24\", \"ipv4.nat\": \"true\", \"ipv6.address\": \"none\"}, \"status\": \"$status\"}]" ;;
   "query /1.0/profiles/default") echo '{"devices": {"eth0": {"type": "nic", "network": "incusbr0"}}}' ;;
   "query /1.0/profiles") echo '[]' ;;
-  "query /1.0") echo '{"config": {}}' ;;
+  "query /1.0") echo '{"config": {}, "environment": {"server_version": "6.0.7"}}' ;;
   "query /1.0/"*) echo '[]' ;;
   *recover/validate*) echo '{"DependencyErrors": ["a profile"], "UnknownVolumes": null}' ;;
   "storage create"*) exit 1 ;;

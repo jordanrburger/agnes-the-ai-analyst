@@ -63,6 +63,8 @@ The Incus state stays in `/var/lib/incus` on the boot disk. Never move it under 
 
 ### The dedicated disk
 
+**Before turning computers on for an auto-upgrading host**, check that its installed script has this (`grep -c agnes-computers-disk /opt/agnes/scripts/ops/agnes-computers-host.sh` is above 0). A tick runs the installed script first and refreshes it afterwards, so an older one would still make the pool on the boot disk.
+
 While there is no pool `agnes` and `/dev/disk/by-id/google-agnes-computers` is attached, the script looks at what is on the disk:
 
 | On the disk | What happens |
@@ -86,6 +88,8 @@ Cases that need an operator; the log names each:
 - Size limits that cannot be read. The next tick tries again.
 - A container's home whose files belong to an id range neither its machine nor the host knows. Only that home is skipped, and the log names it. When its container starts, Incus shifts the file owners again, so that person may see their files as `nobody` or the start may fail. The files are kept, and other computers are not affected. A virtual machine's home needs no mapping.
 - A pool that stays unusable for about a minute and a half, for example because its disk was removed. The sidecar is stopped, and no pool or image is created in its place.
+- An Incus older than 6.0.1, or no Incus in the Zabbly repository. No other Incus is installed instead. On a host whose Incus the operator set up, upgrade it by hand.
+- The bridge `incusbr0` staying `Pending` or `Unavailable` after Incus was killed during the setup. Reboot the host: the setup starts over.
 - The bridge `incusbr0` not starting within a few minutes. The script first removes what stops Incus from starting the bridge: a `dnsmasq.pid` that a reset left empty, and a `dnsmasq` of this bridge that a killed Incus left running.
 
 One damaged machine does not stop the others. Before the import, a machine whose `backup.yaml` is missing, empty, cut off or does not match its snapshots is moved to the folder `agnes-set-aside` on the same disk, together with its snapshots, and the log names it. Nothing is deleted. Its home is kept, and the owner's next Start builds a new machine on that home. Its restore points are no longer offered. On a replaced VM that Start answers 502 until the computer image is built, about 10 minutes when the build succeeds (its log: `/var/log/agnes-computer-image.log`). A pinned image must be put back by hand.
@@ -191,9 +195,9 @@ With `max_running` set, capacity is checked under a lock (`admit_start`). Size t
 
 Only for a host whose pool is already on the boot disk. A host that had the disk attached before computers were turned on needs none of this. An operator does this on the host; a session never does. The pool keeps its name `agnes`, so nothing in `instance.yaml` changes.
 
-Only the home folders move. Files elsewhere on a machine, such as packages installed on its root disk, are not kept. **Restore points (snapshots) are lost**: a restore needs the machine's own snapshot, which goes with the machine. Tell the owners first. A new machine also makes every file in the home belong to the agent user and drops setuid bits (cloud-init).
+Only the home folders move. Files elsewhere on a machine, such as packages installed on its root disk, are not kept. **Restore points (snapshots) are lost**: a restore needs the machine's own snapshot, which goes with the machine. Tell the owners first. A new machine may also make every file in the home belong to the agent user and drop setuid bits: its first boot does that when the agent's user id changes. Check owners and modes if they matter.
 
-**No computer may start between steps 2 and 7**: it would get a new empty home. Do not reboot the host in that time, because the startup script puts the cron line back.
+**No computer may start between steps 2 and 7**: it would get a new empty home. Do not reboot the host in that time, because the startup script puts the cron line back. Take `computers` out of `COMPOSE_PROFILES` in `/opt/agnes/.env` too, because a TLS rotation may start the whole stack; the host script adds it again.
 
 1. Attach a dedicated disk of 100 GiB or more. On the GCE module (`infra/modules/customer-instance`, infra-v1.54.0 or later), set `computers_disk_gb`. The apply attaches it, without replacing the VM, as `/dev/disk/by-id/google-agnes-computers`.
 2. Pause the host script: save root's crontab (`crontab -l > <crontab-file>`) and remove its line that runs `agnes-auto-upgrade.sh` or `agnes-computers-tick.sh`. Wait for a run in progress to end (`flock /var/lock/agnes-auto-upgrade.lock true`) and for an image build to end (`flock /run/agnes-computer-image.lock true`, up to three hours). Check that `incus list` shows no build instance (`agnes-computer-build`, `agnes-computer-build-c`). Then hibernate every computer (`GET /api/admin/computers` shows none running), then stop the sidecar: `docker stop agnes-computers-runner-1`.
@@ -214,7 +218,7 @@ Restore points are lost here too.
 1. Follow steps 2 to 9 above, waits and checks included, with one change: in step 6 create the pool on the boot disk, `incus storage create agnes btrfs size=24GiB`. It must have room for all the homes.
 2. Check that `incus storage show agnes` no longer names the disk.
 3. Set `computers_disk_gb` to 0 and apply. Terraform detaches and deletes the disk.
-4. Remove `/etc/agnes-computers-disk` on the host. It has no effect while the pool exists, but it would block a new boot-disk pool later.
+4. Remove `/etc/agnes-computers-disk` on the host. It has no effect while the pool exists, but it would block a new boot-disk pool later. A VM created with the disk writes the file again at each boot until it is replaced.
 
 ## Backups
 

@@ -9,6 +9,7 @@ STATE_DIR="${STATE_DIR:-/data/state}"
 INCUS_DIR="${AGNES_INCUS_DIR:-/var/lib/incus}"
 INCUS_TIMEOUT=120
 INCUS_IMPORT_TIMEOUT=600
+INCUS_MINIMUM=6.0.1
 POOL_LOW_MIB=64
 WAIT_SECONDS=5
 POOL_WAIT_ATTEMPTS=18
@@ -134,12 +135,20 @@ running_incus() {
 }
 
 packages_installed() {
-  type -P incus >/dev/null && [ "$(dpkg-query -W -f '${db:Status-Status} ${db:Status-Eflag}|' incus btrfs-progs 2>/dev/null)" = "installed ok|installed ok|" ]
+  type -P incus >/dev/null && dpkg-query -W -f '${Package} ${db:Status-Status} ${db:Status-Eflag}\n' 'incus*' btrfs-progs 2>/dev/null | awk '
+    $2 == "installed" && $3 == "ok" { ok[$1] = 1; next }
+    $2 != "not-installed" && $2 != "config-files" { broken = 1 }
+    END { exit !(ok["incus"] && ok["btrfs-progs"] && !broken) }'
+}
+
+incus_from_zabbly() {
+  case "$(dpkg-query -W -f '${Maintainer}' incus 2>/dev/null)" in *zabbly.com*) ;; *) return 1 ;; esac
 }
 
 install_incus() {
+  local version broken
   if type -P incus >/dev/null \
-    && { [ -z "$MARKER_PHASE" ] || packages_installed; }; then
+    && { [ -z "$MARKER_PHASE" ] || { packages_installed && { [ "$MARKER_RESET" = no ] || incus_from_zabbly; }; }; }; then
     return 1
   fi
   . /etc/os-release
@@ -167,16 +176,30 @@ Signed-By: $ZABBLY_KEY" || true
   if [ -n "$MARKER_PHASE" ]; then
     DEBIAN_FRONTEND=noninteractive timeout 300 dpkg --configure -a </dev/null >&2 || true
   fi
+  find /var/lib/apt/lists -type f ! -name lock -delete
   DEBIAN_FRONTEND=noninteractive apt-get update -qq
+  version="$(apt-cache madison incus | awk '/pkgs\.zabbly\.com/ && !found { print $3; found = 1 }')"
+  if [ -z "$version" ]; then
+    log "the Zabbly repository offers no Incus, and no other Incus is installed instead"
+    exit 1
+  fi
   if [ -n "$MARKER_PHASE" ]; then
+    broken="$(dpkg-query -W -f '${db:Status-Eflag} ${Package}\n' | awk '$1 == "reinstreq" { print $2 }')"
+    if [ -n "$broken" ]; then
+      xargs env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-remove --reinstall <<<"$broken" >/dev/null || true
+    fi
     DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --fix-broken --no-remove >/dev/null || true
   fi
-  if ! DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-remove incus btrfs-progs >/dev/null; then
+  if ! DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-remove "incus=$version" btrfs-progs >/dev/null; then
     log "Incus cannot be installed"
     exit 1
   fi
-  if ! packages_installed && ! { DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-remove --reinstall incus btrfs-progs >/dev/null && packages_installed; }; then
+  if ! packages_installed && ! { DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-remove --reinstall "incus=$version" btrfs-progs >/dev/null && packages_installed; }; then
     log "Incus is only partly installed and cannot be repaired"
+    exit 1
+  fi
+  if ! incus_from_zabbly; then
+    log "the installed Incus is not from the Zabbly repository"
     exit 1
   fi
   systemctl enable --now incus.socket incus.service >/dev/null 2>&1
@@ -1060,6 +1083,14 @@ prune_images() {
   done
 }
 
+require_incus_version() {
+  python3 -c "$INCUS_PY"'
+running = query("/1.0")["environment"]["server_version"]
+if [int(part) for part in running.split(".")] < [int(part) for part in sys.argv[1].split(".")]:
+    stop(f"Incus {running} cannot run computers; the pool needs at least {sys.argv[1]}")
+' "$INCUS_MINIMUM"
+}
+
 require_pool_on_disk() {
   if ! pool_on_disk || { [ "$MARKER_UUID" != - ] && [ "$(disk_uuid)" != "$MARKER_UUID" ]; }; then
     fail "the pool agnes is not on the Computers disk whose recovery was started (its source is ${POOL_SOURCE:-unknown})"
@@ -1077,6 +1108,7 @@ finish_recovery() {
 recover_pool() {
   local body known='{"pools":[{"name":"agnes"}]}' unknown
   hold_sidecar
+  require_incus_version
   check_marker_disk
   if [ -z "$POOL_STATUS" ] && [ "$MARKER_UUID" = - ]; then
     classify_disk
@@ -1138,6 +1170,7 @@ pool() {
     settle_devices
   fi
   if [ "$MARKER_PHASE" = verified ]; then
+    require_incus_version
     require_pool_on_disk
     await_pool
     require_pool_on_disk
