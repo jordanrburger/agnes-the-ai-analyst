@@ -16141,6 +16141,20 @@ def record_cap_refusal(harness: str, sender: str, chat_id: str, cap: float, spen
         logger.warning("daily-cap refusal for chat %s was not recorded", chat_id, exc_info=True)
 
 
+async def _tokens_over_session_budget(repo: ChatRepository, config: ChatConfig, chat_id: str) -> int | None:
+    if config.max_session_tokens <= 0:
+        return None
+    session_tokens = await asyncio.to_thread(repo.session_total_tokens, chat_id)
+    if session_tokens < config.max_session_tokens:
+        return None
+    session = await asyncio.to_thread(repo.get_session, chat_id)
+    if session is not None and session.agent_thread in ("main", "topic"):
+        return None
+    if session is not None and session.profile == WORKFLOW_DESIGNER_SLUG:
+        session_tokens -= session.thread_segment_token_base
+    return session_tokens if session_tokens >= config.max_session_tokens else None
+
+
 async def enforce_sender_limits(
     repo: ChatRepository,
     config: ChatConfig,
@@ -16194,24 +16208,17 @@ async def enforce_sender_limits(
     # call, and nothing but this knob bounds the sum, so the refusal must
     # say "budget", never read as a context overflow the engine should have
     # compacted away (TCRD-291). ``0`` disables the cap.
-    if config.max_session_tokens > 0:
-        session_tokens = await asyncio.to_thread(repo.session_total_tokens, chat_id)
-        if session_tokens >= config.max_session_tokens:
-            segment = await asyncio.to_thread(repo.get_session, chat_id)
-            if segment is not None and (
-                segment.agent_thread in ("main", "topic") or segment.profile == WORKFLOW_DESIGNER_SLUG
-            ):
-                session_tokens -= segment.thread_segment_token_base
-        if session_tokens >= config.max_session_tokens:
-            if on_limit is not None:
-                await on_limit(
-                    {
-                        "type": "error",
-                        "kind": "max_session_tokens",
-                        "message": session_token_budget_message(session_tokens, config.max_session_tokens),
-                    }
-                )
-            raise RuntimeError("max_session_tokens_exhausted")
+    session_tokens = await _tokens_over_session_budget(repo, config, chat_id)
+    if session_tokens is not None:
+        if on_limit is not None:
+            await on_limit(
+                {
+                    "type": "error",
+                    "kind": "max_session_tokens",
+                    "message": session_token_budget_message(session_tokens, config.max_session_tokens),
+                }
+            )
+        raise RuntimeError("max_session_tokens_exhausted")
     # Per-user message-rate cap keyed on the SENDER (SR-10), enforced via
     # a coordination-backend fixed-window counter (see _msg_window_key) —
     # atomic incr-then-compare: this attempt is unconditionally counted

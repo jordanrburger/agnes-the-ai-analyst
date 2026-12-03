@@ -444,7 +444,7 @@ FIELDS: dict[str, _Field] = {
         "unit": "tokens",
         "help": "Total AI usage allowed in one conversation, counted in tokens across "
         "its whole life. Long agent runs use many tokens, so keep this "
-        "generous.",
+        "generous. An agent's conversation is never refused by it.",
     },
     "chat.rate_messages_per_hour": {
         "label": "Messages per person per hour",
