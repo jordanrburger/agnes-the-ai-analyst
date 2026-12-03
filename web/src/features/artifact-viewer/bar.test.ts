@@ -157,11 +157,11 @@ describe('reader menu parity', () => {
   const on = () =>
     handlers({ shownUrl: shown, printUrl: `${shown}?reader=once`, chatHref: '/chat?artifact=a1' })
 
-  it('copies the Page and version shown, prints it once and links About to the old target', () => {
+  it('copies the Page shown at its latest version, prints the version shown once and links About to the old target', () => {
     const menu = on()
     const items = viewerMenu(artifact, { level: 'read' } as never, menu)
     items.find((i) => i.label === 'Copy link')?.onSelect?.()
-    expect(menu.copy).toHaveBeenCalledWith(shown, 'Link')
+    expect(menu.copy).toHaveBeenCalledWith('https://artifacts.example.com/p/a1/pages/ap_1', 'Link')
     expect(items.find((i) => i.label === 'Print…')?.href).toBe(`${shown}?reader=once`)
     expect(items.find((i) => i.label === 'Open in Agnes chat')?.href).toBe('/chat?artifact=a1')
     expect(items.find((i) => i.label === 'About artifacts')?.href).toBe(
@@ -192,9 +192,27 @@ describe('copying the artifact link', () => {
     expect(menu.copy).toHaveBeenCalledWith(readable.share_url, 'Link', 'Q2 report')
   })
 
-  it('keeps the reader link of a Page or version, without a title', () => {
-    const shown = `${artifact.url}/v/2`
-    const menu = handlers({ shownUrl: shown })
+  it('copies the link to the latest version while an older version is shown', () => {
+    const menu = handlers({ shownUrl: `${artifact.url}/v/2` })
+    const items = viewerMenu(readable, { level: 'read' } as never, menu)
+    items.find((i) => i.label === 'Copy link')?.onSelect?.()
+    expect(menu.copy).toHaveBeenCalledWith(readable.share_url, 'Link', 'Q2 report')
+  })
+
+  it('offers the link to the older version shown as its own item', () => {
+    const pinned = `${artifact.url}/v/2`
+    const menu = handlers({ shownUrl: pinned, versionLink: { number: 2, href: pinned } })
+    const items = viewerMenu(readable, { level: 'read' } as never, menu)
+    items.find((i) => i.label === 'Copy link to v2')?.onSelect?.()
+    expect(menu.copy).toHaveBeenCalledWith(pinned, 'Link to v2')
+    expect(labels(viewerMenu(readable, { level: 'read' } as never, handlers()))).not.toContain(
+      'Copy link to v2',
+    )
+  })
+
+  it('keeps the reader link of a Page, without a title', () => {
+    const shown = `${artifact.url}/pages/ap_1`
+    const menu = handlers({ shownUrl: `${shown}/v/4` })
     const items = viewerMenu(readable, { level: 'read' } as never, menu)
     items.find((i) => i.label === 'Copy link')?.onSelect?.()
     expect(menu.copy).toHaveBeenCalledWith(shown, 'Link')
