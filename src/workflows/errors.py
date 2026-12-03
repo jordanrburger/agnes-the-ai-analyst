@@ -35,6 +35,10 @@ class ActivationInactive(WorkflowError):
     code = "activation_inactive"
 
 
+class ActivationReplaced(ActivationInactive):
+    code = "activation_replaced"
+
+
 class RunCancelled(WorkflowError):
     code = "run_cancelled"
 

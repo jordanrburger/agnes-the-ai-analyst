@@ -56,14 +56,17 @@ def _switch_on() -> bool:
     return get_agent_workflows_works()
 
 
-def task_text(ctx: StepContext) -> str | None:
+def rendered_task(ctx: StepContext) -> str:
     task = ctx.resolved.get("task")
     if task is None:
-        text = f"The step {ctx.step_name!r} of the workflow needs your answer."
-    elif isinstance(task, str):
-        text = task
-    else:
-        text = json.dumps(task, sort_keys=True, default=str, ensure_ascii=False)
+        return f"The step {ctx.step_name!r} of the workflow needs your answer."
+    if isinstance(task, str):
+        return task
+    return json.dumps(task, sort_keys=True, default=str, ensure_ascii=False)
+
+
+def task_text(ctx: StepContext) -> str | None:
+    text = rendered_task(ctx)
     if "\x00" in text:
         return None
     if len(text) > MAX_TASK_CHARS:
@@ -154,6 +157,7 @@ class HumanStepExecutor:
             if limit is not None and limit < expires:
                 expires = limit
         parts = ctx.resolved.get("task_parts")
+        whole = len(rendered_task(ctx)) <= MAX_TASK_CHARS
         row, _ = repo.open(
             root_run_id=ctx.root_run_id,
             run_id=ctx.run_id,
@@ -162,7 +166,7 @@ class HumanStepExecutor:
             assignee_user_id=assignee,
             authority_epoch=ctx.authority_epoch,
             task=text,
-            task_parts=parts if parts_fit(parts, MAX_TASK_CHARS) else None,
+            task_parts=parts if whole and parts_fit(parts, MAX_TASK_CHARS) else None,
             output_schema=schema,
             schema_digest=digest_of(schema),
             expires_at=expires,

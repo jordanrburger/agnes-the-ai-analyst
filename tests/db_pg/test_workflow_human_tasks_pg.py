@@ -269,17 +269,19 @@ def test_a_task_lasts_no_longer_than_the_run_and_a_long_text_is_shortened_not_re
     assert not _tick(root).done
     first = _task(root)
     assert first["expires_at"] == workflow_runs_repo().get(root)["started_at"] + timedelta(minutes=90)
-    report = "word " * 2500
+    report = "word " * 1998
     human_tasks.answer_task(task_id=first["id"], user_id=OTHER, answer={"note": report})
     assert not _tick(root).done
     with workflow_human_tasks_repo().engine.connect() as conn:
-        text = conn.execute(
-            sa.text("SELECT task FROM workflow_human_tasks WHERE root_run_id = :r AND step_name = 'confirm'"),
+        text, parts = conn.execute(
+            sa.text(
+                "SELECT task, task_parts FROM workflow_human_tasks WHERE root_run_id = :r AND step_name = 'confirm'"
+            ),
             {"r": root},
-        ).scalar_one()
+        ).one()
     kept = human_tasks.MAX_TASK_CHARS - human_tasks.TASK_CUT_RESERVE
     assert len(text) <= human_tasks.MAX_TASK_CHARS and text.startswith(f"Read this: {report}"[:kept])
-    assert "12,511" in text
+    assert "10,001" in text and parts is None
 
 
 def test_cancelling_the_run_voids_the_open_task(svc):

@@ -58,6 +58,7 @@ from src.workflows.errors import (
     NOT_SENT,
     WORKFLOW_PAUSED,
     ActivationInactive,
+    ActivationReplaced,
     AlreadyCompleted,
     AlreadyInFlight,
     ApprovalNotValid,
@@ -1148,6 +1149,8 @@ class Walk:
             return S.waiting("the round is being retired", self.co.after(S.CLAIM_CONTENTION_SECONDS))
         except WorkflowPaused:
             return S.blocked("the workflow is paused", self.co.after(S.BLOCKED_RECHECK_SECONDS), WORKFLOW_PAUSED)
+        except ActivationReplaced:
+            return S.failed(ACTIVATION_REPLACED_REASON, ACTIVATION_REPLACED)
         except ActivationInactive as exc:
             return S.failed(f"authority changed: {exc.message}")
         except DryRunWrite:
