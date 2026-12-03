@@ -87,7 +87,7 @@ change the same settings. Asking {{ brand }} in a chat to create or change an ag
 You have one ongoing conversation with each agent, the same one every time you
 open it. Opening an agent you have not talked to yet shows its greeting and an
 empty message box, plus up to three suggested first prompts from the data it reaches
-when first prompts are switched on (click one to send it; one with a blank to fill in
+(click one to send it; one with a blank to fill in
 fills the message box instead); if it is yours and runs on a schedule, its recent results
 show there too. The selected conversation's history loads when you open it.
 Opening the agent prepares its conversation while you write;

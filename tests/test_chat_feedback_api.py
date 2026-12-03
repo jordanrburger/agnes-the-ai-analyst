@@ -214,7 +214,13 @@ def test_feedback_upserts_and_audits(client: TestClient, fake_repo: _RecordingRe
     assert "wrong number" not in json.dumps(row)
 
 
-def test_feedback_reasons_are_dropped_while_the_switch_is_off(client: TestClient, fake_repo: _RecordingRepo):
+def test_feedback_reasons_are_dropped_while_the_switch_is_off(
+    client: TestClient, fake_repo: _RecordingRepo, monkeypatch
+):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name != "quick_choices" and real(name))
     chat_id = _create_session(client)
     r = client.post(
         f"/api/chat/sessions/{chat_id}/feedback",
@@ -300,7 +306,13 @@ def test_feedback_rejects_a_restricted_principal(client: TestClient, fake_repo: 
     chat_id = _create_session(client)
 
     async def _restricted(_user: dict = Depends(get_current_user)):
-        return AgentPrincipal(session_id="co_1", agent_id="agent-restricted", owner_user_id=str(TEST_USER["id"]), owner_email=str(TEST_USER["email"]), intersection={})
+        return AgentPrincipal(
+            session_id="co_1",
+            agent_id="agent-restricted",
+            owner_user_id=str(TEST_USER["id"]),
+            owner_email=str(TEST_USER["email"]),
+            intersection={},
+        )
 
     client.app.dependency_overrides[require_chat_access] = _restricted
     r = client.post(f"/api/chat/sessions/{chat_id}/feedback", json={"turn_id": "t1", "verdict": "up"})
