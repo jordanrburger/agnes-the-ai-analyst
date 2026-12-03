@@ -72,7 +72,7 @@ The Incus state stays in `/var/lib/incus` on the boot disk. Never move it under 
 3. Run the check above. Go on only if it prints more than 0.
 4. Turn the switch on.
 
-If the old script already made a pool on the boot disk, the homes on the Computers disk are still there. Make sure the VM's release has this change, then do steps 2 to 4 of Move the pool to a dedicated disk for **every** home in the boot-disk pool (pause, stop, export, verify) and keep the exports off the host. Nothing may start until the VM is replaced. Then replace the VM: the new one brings the older computers back from the disk, and the boot-disk pool goes with the old VM. What was saved meanwhile is only in the exports.
+If the old script already made a pool on the boot disk, the homes on the Computers disk are still there. Make sure the VM's release has this change, then read the notes above the steps in Move the pool to a dedicated disk, take `computers` out of `COMPOSE_PROFILES`, and do steps 2 to 4 for **every** home in the boot-disk pool (pause, stop, export, verify) and keep the exports off the host. Nothing may start until the VM is replaced. Then replace the VM: the new one brings the older computers back from the disk, and the boot-disk pool goes with the old VM. What was saved meanwhile in a home is only in the exports. Files outside the homes are lost, unless you also export each stopped machine (`incus export <name> <file>`) and check that file.
 
 While there is no pool `agnes` and `/dev/disk/by-id/google-agnes-computers` is attached, the script looks at what is on the disk:
 
