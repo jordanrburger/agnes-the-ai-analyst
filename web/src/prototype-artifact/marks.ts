@@ -104,7 +104,7 @@ export const createMarks = (recording: Recording): Marks => {
               'li',
               `${markText(mark)}${mark.count > 1 ? ` (${mark.count}×)` : ''}`,
             )
-            if (mark.detail) item.append(element('div', mark.detail, 'muted'))
+            item.title = mark.detail
             return item
           })),
     )
@@ -157,6 +157,7 @@ export const createMarks = (recording: Recording): Marks => {
   showMarks()
 
   const add = (kind: MarkKind, key: WordKey, options: MarkOptions = {}) => {
+    if (options.quiet) return
     const values = options.values ?? {}
     const id = `${kind} ${key} ${JSON.stringify(values)}`
     const previous = seen.get(id)
@@ -169,7 +170,7 @@ export const createMarks = (recording: Recording): Marks => {
     }
     seen.set(id, mark)
     const keepsSimulated = latestMark?.kind === 'simulated' && kind !== 'simulated'
-    if (!options.quiet && !keepsSimulated) {
+    if (!keepsSimulated) {
       latestMark = mark
       window.clearTimeout(hideLatest)
       hideLatest = window.setTimeout(() => {
