@@ -363,7 +363,7 @@ def main() -> int:
     cookie = {"name": "access_token", "value": token, "domain": host, "path": "/", "secure": True, "httpOnly": True}
     pages_out: list[dict[str, Any]] = []
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(headless=not args.headed)
+        browser = playwright.chromium.launch(headless=not args.headed, channel="chromium")
         scout = browser.new_context()
         scout.add_cookies([cookie])
         paths = discover(scout, origin, args.start, args.settle_ms) + args.page

@@ -20,10 +20,11 @@ calls each GET API URL those pages used on its own, `--api-repeats` times
 (POST calls, such as a stream ticket, are timed only in the page). A run that
 lands on the sign-in page stops with an error instead of timing it.
 It needs the Python Playwright browser once: `.venv/bin/playwright install
-chromium --only-shell`, or `.venv/bin/playwright install chromium` for
-`--headed`, which opens a visible window and closes it at the end. Prod load
-times swing by 2x within minutes, so judge medians of at least five loads
-(`--runs 5`), not one run. A run takes a few minutes and sends one request at a
+chromium`. It runs the full Chromium in its new headless mode, the same browser
+as a visible window but without one; `--headed` shows the window. Prod load
+times swing by 2x within minutes, so judge medians of several loads, not one
+run, and keep `--runs` at 3: every load starts a dozen heavy calls that real
+users wait behind. A run takes a few minutes and sends one request at a
 time, so it is safe against production.
 
 It writes `<timestamp>.json` (every load, every API call with start, duration,
