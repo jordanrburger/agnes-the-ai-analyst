@@ -1,4 +1,13 @@
-import { Button, Card, Checkbox, FormGroup, Label, Textarea, TextInput } from '@keboola/design'
+import {
+  Badge,
+  Button,
+  Card,
+  Checkbox,
+  FormGroup,
+  Label,
+  Textarea,
+  TextInput,
+} from '@keboola/design'
 import { useId, useState, type ReactNode } from 'react'
 import { humanError } from '../../api/errorMessages'
 import { ApiError } from '../../api/errors'
@@ -40,6 +49,7 @@ import {
   type TypeKind,
   type Types,
 } from './model'
+import { SourceRef } from './SourceRef'
 import { StepButton } from './StepButton'
 import { TextRows } from './TextRows'
 import { reported } from './useDraftWriter'
@@ -50,6 +60,13 @@ const KIND_WORD: Record<TypeKind, string> = {
   entity: 'entity type',
   relationship: 'relationship type',
 }
+
+const KIND_BADGE = {
+  entity: { color: 'blue-inverse', word: 'Entity type' },
+  relationship: { color: 'purple-inverse', word: 'Relationship type' },
+} as const
+
+const EXAMPLE_LABEL = 'Example from your documents'
 
 function typesOf(draft: Draft): Types {
   return { nodes: nodeTypes(draft), edges: edgeTypes(draft) }
@@ -260,8 +277,8 @@ function typeRows(kind: TypeKind, spec: Record<string, unknown>) {
   return [
     { label: 'In plain words', value: typeDescription(spec) || 'No description yet.' },
     {
-      label: 'Example from your documents',
-      value: example ? `“${example.quote}” (${example.document})` : 'None recorded.',
+      label: EXAMPLE_LABEL,
+      value: example ? `“${example.quote}”` : 'No example quote.',
     },
     ...(kind === 'relationship'
       ? [
@@ -364,6 +381,7 @@ function TypeDetail({ deps, kind, name }: { deps: StepDeps; kind: TypeKind; name
     kind,
     name,
   )
+  const example = exampleOf(spec)
   return (
     <>
       <TextRows
@@ -371,7 +389,15 @@ function TypeDetail({ deps, kind, name }: { deps: StepDeps; kind: TypeKind; name
         rows={typeRows(kind, spec).map((row) => ({
           key: row.label,
           title: row.label,
-          body: row.value,
+          body:
+            row.label === EXAMPLE_LABEL && example ? (
+              <>
+                {row.value}
+                <SourceRef draft={deps.draft} example={example} />
+              </>
+            ) : (
+              row.value
+            ),
         }))}
       />
       <div className="tw:flex tw:flex-wrap tw:justify-end tw:gap-2">
@@ -449,27 +475,44 @@ function rowSummary(name: string, text: string) {
 }
 
 function specLines(kind: TypeKind, spec: Record<string, unknown>) {
-  return typeRows(kind, spec).filter((row) => row.label !== 'In plain words')
+  const shown = new Set([
+    ...(spec.evidence_required === false ? ['Quote required as evidence'] : []),
+    ...(synonymsOf(spec).length ? ['Also called'] : []),
+    ...(attributeSummary(spec) ? ['What we store about it'] : []),
+    ...(allowedValues(spec).length ? ['Allowed values'] : []),
+  ])
+  return typeRows(kind, spec).filter((row) => shown.has(row.label))
 }
 
 function QueueCard({
+  draft,
   name,
   kind,
   spec,
   actions,
 }: {
+  draft: Draft
   name: string
   kind: TypeKind
   spec: Record<string, unknown>
   actions: ReactNode
 }) {
+  const example = exampleOf(spec)
   return (
     <Card bordered padding="small">
       <div className="tw:flex tw:h-full tw:min-w-0 tw:flex-col tw:gap-2">
-        <p className="tw:m-0 tw:break-words tw:text-sm tw:font-medium">
-          {name} <span className="tw:text-muted-foreground">· {KIND_WORD[kind]}</span>
-        </p>
-        <ReadMore lines={3}>
+        <div className="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-2">
+          <p className="tw:m-0 tw:min-w-0 tw:break-words tw:text-sm tw:font-semibold">{name}</p>
+          <Badge variant="pill" color={KIND_BADGE[kind].color}>
+            {KIND_BADGE[kind].word}
+          </Badge>
+        </div>
+        {kind === 'relationship' && (
+          <p className="tw:m-0 tw:break-words tw:text-sm tw:font-medium">
+            {String(spec.src || 'not set')} → {String(spec.dst || 'not set')}
+          </p>
+        )}
+        <ReadMore lines={2}>
           <p className="tw:m-0 tw:break-words tw:text-sm">
             {typeDescription(spec) || 'No description yet.'}
           </p>
@@ -479,6 +522,20 @@ function QueueCard({
             </p>
           ))}
         </ReadMore>
+        {example ? (
+          <figure className="tw:m-0 tw:flex tw:min-w-0 tw:flex-col tw:gap-1 tw:rounded-md tw:bg-muted tw:p-2">
+            <ReadMore lines={3}>
+              <blockquote className="tw:m-0 tw:break-words tw:text-sm tw:italic">
+                “{example.quote}”
+              </blockquote>
+            </ReadMore>
+            <figcaption>
+              <SourceRef draft={draft} example={example} />
+            </figcaption>
+          </figure>
+        ) : (
+          <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">No example quote.</p>
+        )}
         <div className="tw:mt-auto tw:flex tw:flex-wrap tw:items-center tw:justify-end tw:gap-2">
           {actions}
         </div>
@@ -492,6 +549,7 @@ function ReviewCard({ deps, kind, name }: { deps: StepDeps; kind: TypeKind; name
   return (
     <>
       <QueueCard
+        draft={deps.draft}
         name={name}
         kind={kind}
         spec={spec}
@@ -552,6 +610,7 @@ function SuggestionCards({ deps, shown }: { deps: StepDeps; shown: Suggestion[] 
         {shown.map((suggestion) => (
           <QueueCard
             key={suggestion.id}
+            draft={deps.draft}
             name={suggestion.name}
             kind={suggestion.kind}
             spec={suggestion.spec}

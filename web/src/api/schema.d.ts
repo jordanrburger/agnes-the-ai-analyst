@@ -46608,6 +46608,9 @@ export interface components {
             edge_types?: {
                 [key: string]: unknown;
             };
+            example_links?: {
+                [key: string]: string;
+            };
             id: string;
             impact?: components["schemas"]["OntologyImpactOut"] | null;
             leftover_report?: string | null;

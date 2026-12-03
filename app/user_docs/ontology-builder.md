@@ -68,7 +68,9 @@ Counters switch between **Suggested**, **To review** and **Done**. Types waiting
   **Undo** in the message that confirms the drop brings back their definitions and saved examples, including quotes only another editor can read. A relationship whose endpoint was removed in the meantime stays dropped.
 
 An example quote appears only when it was found word for word in a sampled
-document, and only to people who can read that document.
+document, and only to people who can read that document. The document name
+under the quote opens that file in the Library. The link opens the whole file,
+not the passage.
 
 ## Testing and price
 

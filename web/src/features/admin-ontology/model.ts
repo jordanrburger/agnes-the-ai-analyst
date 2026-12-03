@@ -10,6 +10,7 @@ export interface Types {
 export interface Example {
   quote: string
   document: string
+  fileId: string
 }
 
 export const EXAMPLE_KEY = 'builder_example'
@@ -132,7 +133,11 @@ export function isAccepted(spec: Record<string, unknown>): boolean {
 export function exampleOf(spec: Record<string, unknown>): Example | null {
   const raw = spec[EXAMPLE_KEY] as Partial<Example> | undefined
   return raw && typeof raw.quote === 'string' && raw.quote
-    ? { quote: raw.quote, document: text(raw.document) }
+    ? {
+        quote: raw.quote,
+        document: text(raw.document),
+        fileId: text((raw as Record<string, unknown>).file_id),
+      }
     : null
 }
 
