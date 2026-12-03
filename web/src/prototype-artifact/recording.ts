@@ -34,6 +34,7 @@ export interface Replay {
 }
 
 const READS = new Set(['GET', 'HEAD', 'OPTIONS'])
+const BACKGROUND_WRITES = ['/api/telemetry/', '/api/me/home-events']
 const NO_BODY = new Set([101, 204, 205, 304])
 
 export const sortedQuery = (search: string) => {
@@ -105,7 +106,8 @@ export const createReplay = (recording: Recording, marks: Marks): Replay => {
       return explain(502, 'not-recorded', 'This prototype cannot reach other sites.')
     }
     const recorded = find(upper, url, body)
-    const quiet = !userJustActed()
+    const quiet =
+      !userJustActed() || BACKGROUND_WRITES.some((prefix) => url.pathname.startsWith(prefix))
     if (recorded) {
       if (!READS.has(upper))
         marks.add(
@@ -116,7 +118,7 @@ export const createReplay = (recording: Recording, marks: Marks): Replay => {
       return toResponse(recorded)
     }
     if (READS.has(upper)) {
-      marks.add('not-recorded', `Not recorded: ${url.pathname}`)
+      marks.add('not-recorded', `Not recorded: ${url.pathname}`, quiet)
       return explain(404, 'not-recorded', `Not recorded in this prototype: ${url.pathname}`)
     }
     marks.add(
