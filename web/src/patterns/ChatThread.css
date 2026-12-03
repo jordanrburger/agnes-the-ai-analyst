@@ -512,7 +512,8 @@ a.chat-agent-chip:focus-visible {
   background: var(--ds-surface-dim);
 }
 
-.chat-notice[data-tone='stopped'] {
+.chat-notice[data-tone='stopped'],
+.chat-notice[data-tone='waiting'] {
   padding: 0;
   background: none;
 }
@@ -528,7 +529,8 @@ a.chat-agent-chip:focus-visible {
   line-height: var(--lhr-14);
 }
 
-.chat-notice[data-tone='stopped'] .chat-notice__line {
+.chat-notice[data-tone='stopped'] .chat-notice__line,
+.chat-notice[data-tone='waiting'] .chat-notice__line {
   color: var(--ds-text-secondary);
 }
 
@@ -537,7 +539,8 @@ a.chat-agent-chip:focus-visible {
   min-width: 0;
 }
 
-.chat-notice[data-tone='stopped'] .chat-notice__text {
+.chat-notice[data-tone='stopped'] .chat-notice__text,
+.chat-notice[data-tone='waiting'] .chat-notice__text {
   flex: 0 1 auto;
 }
 
@@ -570,7 +573,8 @@ a.chat-agent-chip:focus-visible {
   color: var(--ds-warn-ink);
 }
 
-.chat-notice[data-tone='stopped'] .chat-notice__icon {
+.chat-notice[data-tone='stopped'] .chat-notice__icon,
+.chat-notice[data-tone='waiting'] .chat-notice__icon {
   width: 12px;
   height: 12px;
 }
