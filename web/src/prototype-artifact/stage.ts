@@ -27,7 +27,7 @@ const EXPANDED_CLASS = 'agnes-prototype-expanded'
 const WIDE_SCREEN = 1024
 const WIDE_SCALE = 0.85
 const OPEN_LAYERS =
-  'dialog, [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper]'
+  'dialog, [role="dialog"], [role="alertdialog"], [role="menu"], [data-radix-popper-content-wrapper]'
 
 const ENGLISH: StageLabels = {
   back: 'Back',
