@@ -773,6 +773,42 @@ def _fresh_read(
     return _fresh_result(artifact, query, result, query_timing.elapsed_ms(started))
 
 
+def chat_query(
+    artifact: dict, name: str, *, level: str, viewer: Any, origin: Any, live: Any, hold_version: int
+) -> tuple[Any, Any] | None:
+    from app.artifacts.access import at_least
+    from src.artifacts import manifest_cache
+    from src.artifacts.code_review import as_seen_at, hold_error, viewer_hold
+    from src.artifacts.compute import ArtifactCompute
+
+    if (artifact.get("data_mode") or "none") != "viewer" or not manifest_cache.enabled():
+        return None
+    head = artifact.get("head_version")
+    seen = as_seen_at(artifact, level)
+    if not _direct_capable(live, seen):
+        return None
+    if not at_least(level, "read"):
+        raise ArtifactError("not_found", 404, "no such artifact")
+    if _restricted(viewer):
+        raise ArtifactError(
+            "principal_not_supported",
+            403,
+            "this action needs a person's own credential, not an agent or shared-session one",
+        )
+    hold = viewer_hold(seen, hold_version, schedule=False)
+    if hold is not None:
+        raise hold_error(hold)
+    query = live.manifest(seen).get(name)
+    if query is None:
+        raise ArtifactError("no_such_query", 404, f"this artifact publishes no query named {name!r}")
+    core = ArtifactCompute(live)
+    context = _context(seen, viewer, level, origin, head)
+    available = _admitted(core, context)
+    if available is None:
+        return None
+    return query, core.compute_one(context, name, purpose="chat", available=available)
+
+
 def _attempt(meta: Any) -> dict[str, Any]:
     out: dict[str, Any] = {}
     if isinstance(getattr(meta, "filters", None), dict):

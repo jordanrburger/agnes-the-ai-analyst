@@ -1264,7 +1264,11 @@ def test_w25_r5_a_refused_reader_or_held_version_is_refused_before_anything_is_c
         code = "audience_exceeded"
     grounded, _text = _ask_about(live, pub, monkeypatch, "1")
     assert grounded.data == [] and grounded.dropped == [{"name": "revenue", "reason": code}]
-    assert (grounded.cell["state"], grounded.cell["reason"], grounded.cell["verdict"]) == ("refused", code, "unverified")
+    assert (grounded.cell["state"], grounded.cell["reason"], grounded.cell["verdict"]) == (
+        "refused",
+        code,
+        "unverified",
+    )
     assert runner.calls == [] and _charges(repos, pub) == (0, 0)
 
 

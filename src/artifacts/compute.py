@@ -345,7 +345,7 @@ class ArtifactCompute:
         try:
             if not (isinstance(available, ComputeAvailability) and available.spend(context)):
                 self.refuse_unavailable(context)
-            items, admission = self._compute_admit(context, requests, generation)
+            items, admission = self._compute_admit(context, requests, generation, schedule=purpose != "chat")
         except Exception as exc:
             refresh_timing.admitted(timing, entered)
             refresh_timing.finish(timing, status="refused", error_type=refresh_timing.error_code(exc))
@@ -407,10 +407,12 @@ class ArtifactCompute:
         line = lines[0]
         return ComputeResult(answer=json.loads(line.wire), meta=line.meta)
 
-    def _compute_admit(self, context: ComputeContext, requests: Any, generation: Any) -> tuple[list[DirectItem], str]:
+    def _compute_admit(
+        self, context: ComputeContext, requests: Any, generation: Any, *, schedule: bool = True
+    ) -> tuple[list[DirectItem], str]:
         if isinstance(generation, bool) or not isinstance(generation, int) or not 0 <= generation <= 2**31:
             raise ArtifactError("invalid_body", 400, "generation must be a whole number")
-        hold = self._compute_hold(context)
+        hold = self._compute_hold(context) if schedule else self._compute_hold_read_only(context)
         if hold:
             from src.artifacts.code_review import hold_error
 
@@ -434,6 +436,12 @@ class ArtifactCompute:
 
         request_current_review(context.artifact, context.current_version)
         return viewer_hold(context.artifact, context.rendered_version)
+
+    @staticmethod
+    def _compute_hold_read_only(context: ComputeContext) -> dict | None:
+        from src.artifacts.code_review import viewer_hold
+
+        return viewer_hold(context.artifact, context.rendered_version, schedule=False)
 
     def _compute_session_rule(self, context: ComputeContext) -> None:
         origin = context.origin
