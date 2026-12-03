@@ -1390,6 +1390,11 @@ export const ChatPage = ({
     streaming: session.state.turnInFlight,
     off: readOnly || paused || agentsPending || lookingForMain,
   })
+  const modelAsking = modelChoice.asking !== null
+  const cancelModelSwitch = modelChoice.cancel
+  useEffect(() => {
+    if (session.state.turnInFlight && modelAsking) cancelModelSwitch()
+  }, [session.state.turnInFlight, modelAsking, cancelModelSwitch])
   useEffect(() => {
     modelRef.current = modelChoice
   })
@@ -2038,12 +2043,8 @@ export const ChatPage = ({
       }
       dialog={tool === 'artifact' && canArtifacts.data !== true ? null : tool}
       onDialogChange={setTool}
-      model={
-        <>
-          <ApprovalLevelPicker level={approvalLevel.level} failed={approvalLevel.failed} />
-          <ModelPicker choice={modelChoice} busy={busy || session.state.turnInFlight} />
-        </>
-      }
+      approvals={<ApprovalLevelPicker level={approvalLevel.level} failed={approvalLevel.failed} />}
+      model={<ModelPicker choice={modelChoice} busy={busy || session.state.turnInFlight} />}
       call={
         target ? (
           <CallButton

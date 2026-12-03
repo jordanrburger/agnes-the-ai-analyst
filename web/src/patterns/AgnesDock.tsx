@@ -224,7 +224,6 @@ export const DockLauncher = forwardRef<HTMLButtonElement, DockLauncherProps>(fun
   { askLabel, onAsk, resume = null, note = null, controls, shortcut = true, className = '' },
   ref,
 ) {
-  const [hovered, setHovered] = useState(false)
   const state = resume?.waiting ?? (resume?.busy ? 'Answering' : null)
   const resumeLabel = resume ? `${state ?? 'Continue'}: ${resume.title}` : ''
   const onAskKey = (event: KeyboardEvent<HTMLButtonElement>) => {
@@ -242,12 +241,8 @@ export const DockLauncher = forwardRef<HTMLButtonElement, DockLauncherProps>(fun
     <div className={`agnes-launcher ${className}`}>
       <div className="agnes-launcher__column" style={chatColumn}>
         {note && <p className="agnes-launcher__note">{note}</p>}
-        <AiBeam active={false} ready={hovered} radius={26}>
-          <div
-            className="agnes-launcher__field"
-            onPointerEnter={(event) => event.pointerType === 'mouse' && setHovered(true)}
-            onPointerLeave={() => setHovered(false)}
-          >
+        <AiBeam active={false} radius={26}>
+          <div className="agnes-launcher__field">
             <button
               ref={resume ? undefined : ref}
               type="button"

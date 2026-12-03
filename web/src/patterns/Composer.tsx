@@ -21,6 +21,7 @@ import { formatBytes } from './numberFormat'
 const LINE = 20
 
 export const composerShellClass = 'composer-shell'
+export const composerShellStackedClass = 'composer-shell--stacked'
 const PAD = 20
 
 export interface ComposerMenuItem {
@@ -58,7 +59,6 @@ export interface ComposerProps {
   hasAttachments?: boolean
   attachments?: ComposerAttachment[]
   onRemoveAttachment?: (id: string) => void
-  glowOnHover?: boolean
 }
 
 export interface ComposerAttachment {
@@ -163,13 +163,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     hasAttachments = false,
     attachments = [],
     onRemoveAttachment,
-    glowOnHover = false,
   },
   ref,
 ) {
   const input = useRef<HTMLTextAreaElement | null>(null)
-  const [focused, setFocused] = useState(false)
-  const [hovered, setHovered] = useState(false)
   const [dragging, setDragging] = useState(false)
   useImperativeHandle(ref, () => ({ focus: () => input.current?.focus() }), [])
 
@@ -215,18 +212,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   }
 
   return (
-    <div
-      className={`composer composer--${size}`}
-      data-footer={footer ? '' : undefined}
-      onPointerEnter={(event) => event.pointerType === 'mouse' && setHovered(true)}
-      onPointerLeave={() => setHovered(false)}
-    >
+    <div className={`composer composer--${size}`} data-footer={footer ? '' : undefined}>
       {above ? <div className="composer__above">{above}</div> : null}
-      <AiBeam
-        active={busy}
-        ready={!busy && !disabled && (focused || (glowOnHover && hovered) || value.length > 0)}
-        radius={withFiles ? 22 : size === 'large' ? 30 : 26}
-      >
+      <AiBeam active={busy} radius={withFiles ? 22 : size === 'large' ? 30 : 26}>
         <form
           className="composer__box"
           data-dragging={dragging ? '' : undefined}
@@ -303,8 +291,6 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             onChange={(event) => onChange(event.target.value)}
             onKeyDown={onKeyDown}
             onPaste={onPaste}
-            onFocus={() => setFocused(true)}
-            onBlur={() => setFocused(false)}
           />
           {actions}
           {busy && onStop ? (
