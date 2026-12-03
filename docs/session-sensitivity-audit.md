@@ -252,13 +252,14 @@ still be shown, but it can no longer be re-derived.
 ## Changing the configuration
 
 - Changing an action re-decides every stored rating from its stored
-  categories on the next rating run, without asking the provider again. The
-  first run after the upgrade that adds `secrets` does this once for every
+  categories on the next rating run, without asking the provider again. A
+  looser action reaches a running session on the first run after it ends.
+  The first run after the upgrade that adds `secrets` does this once for every
   stored rating, because the shipped actions changed; ratings stored before
   it carry no `secrets` until the session is rated again. A `secrets` Yes an
-  HTTP provider returned before that upgrade is not acted on, but a
-  re-decision never makes that rating's decision less strict until the
-  session is rated again.
+  HTTP provider returned before that upgrade is not acted on, but it stays on
+  the session and no later re-decision or rating makes that session's
+  decision less strict, until an admin override.
 - Changing a built-in threshold or aggregation re-decides built-in ratings
   from their stored chunk scores on the next daily retention sweep.
 - Changing a built-in question needs `builtin.questions_version` raised;
