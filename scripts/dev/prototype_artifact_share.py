@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -17,6 +18,7 @@ from src.artifacts.agent_access import fence_untrusted  # noqa: E402
 
 STORE = ROOT / "prototype" / "artifact.json"
 REFUSED_PROFILES = {"default", "prod", "production"}
+SERVER_OVERRIDE = "AGNES_SERVER"
 SUMMARY = "A clickable prototype on recorded demo data. Nothing done in it is saved."
 OUTSIDE_UI = re.compile(
     r"(?i)\b(run|execute|exec|command|terminal|shell|script|curl|wget|install|deploy|merge|push|commit|"
@@ -50,16 +52,22 @@ def guard_profile(profile: str) -> None:
         )
 
 
-def agnes(profile: str, *args: str, parse: bool = True) -> Any:
-    done = subprocess.run(["agnes", "--profile", profile, *args], cwd=ROOT, capture_output=True, text=True, check=False)
+def agnes(profile: str, *args: str, parse: bool = True, saved: bool = False) -> Any:
+    env = {key: value for key, value in os.environ.items() if key != SERVER_OVERRIDE} if saved else None
+    try:
+        done = subprocess.run(
+            ["agnes", "--profile", profile, *args], cwd=ROOT, capture_output=True, text=True, check=False, env=env
+        )
+    except FileNotFoundError as missing:
+        raise ShareRefused("the agnes CLI is not on PATH; install it to publish or read comments") from missing
     if done.returncode != 0:
         raise ShareRefused(f"agnes {' '.join(args[:2])} failed: {(done.stderr or done.stdout).strip()[:500]}")
     return json.loads(done.stdout) if parse else done.stdout
 
 
 @cache
-def server_of(profile: str) -> str:
-    text = agnes(profile, "profile", "show", parse=False)
+def server_of(profile: str, saved: bool = False) -> str:
+    text = agnes(profile, "profile", "show", parse=False, saved=saved)
     match = re.search(r"^Server:\s*(\S+)", text, re.M)
     if not match:
         raise ShareRefused(f"profile {profile!r} names no server")
@@ -71,7 +79,7 @@ def production_servers() -> frozenset[str]:
     found = set()
     for name in REFUSED_PROFILES:
         try:
-            found.add(server_of(name))
+            found.add(server_of(name, saved=True))
         except ShareRefused:
             continue
     return frozenset(found)

@@ -25,7 +25,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -61,6 +61,7 @@ MAX_HTML_BYTES = 30 * 1024 * 1024
 BUDGET_BYTES = 27 * 1024 * 1024
 MAX_ANSWER_BYTES = 512 * 1024
 PLACEHOLDER_TOKEN = "prototype"
+REMOTE_COMMANDS = ("publish", "comments", "answer")
 CSRF_FIELD = re.compile(r'("csrf_token"\s*:\s*")[^"\\]*(")')
 COMMENT_LINES = 12
 COMMENT_WIDTH = 300
@@ -230,11 +231,11 @@ def scrub_bootstrap(html: str) -> str:
     return CSRF_FIELD.sub(lambda found: found.group(1) + PLACEHOLDER_TOKEN + found.group(2), scrubbed)
 
 
-def working_folder(wanted: Path | None, command: str) -> Path:
+def working_folder(wanted: Path | None, command: str, scope: ExitStack) -> Path:
     if wanted is not None:
         return wanted.resolve()
     if command == "publish":
-        return Path(tempfile.mkdtemp(prefix="agnes-prototype-publish-"))
+        return Path(scope.enter_context(tempfile.TemporaryDirectory(prefix="agnes-prototype-publish-")))
     checkout = hashlib.sha256(str(ROOT).encode()).hexdigest()[:12]
     return Path(tempfile.gettempdir()) / f"agnes-prototype-artifact-{checkout}"
 
@@ -758,12 +759,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--done", action="append", default=[], help="answer: THREAD_ID=what was worked in (repeatable)")
     parser.add_argument("--skip", action="append", default=[], help="answer: THREAD_ID=why it was not (repeatable)")
     args = parser.parse_args(argv)
-    out = working_folder(args.out, args.command)
+    with ExitStack() as scope:
+        return run(args, working_folder(args.out, args.command, scope))
+
+
+def run(args: argparse.Namespace, out: Path) -> int:
     out.mkdir(parents=True, exist_ok=True)
     recording_path, document_path, html_path = out / "recording.json", out / "document.html", out / "prototype.html"
     times: dict[str, float] = {}
     try:
-        guard_profile(args.profile)
+        if args.command in REMOTE_COMMANDS:
+            guard_profile(args.profile)
         if args.command == "comments":
             show_comments(args.profile)
             return 0
