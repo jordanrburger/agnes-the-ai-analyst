@@ -1,3 +1,4 @@
+import { ORDER_LABELS } from '../../patterns/indexDisplay'
 export type SimpleOrder = 'activity' | 'name'
 
 export interface SimpleDisplay {
@@ -22,8 +23,8 @@ export const DEFAULT_SIMPLE_DISPLAY: SimpleDisplay = {
 }
 
 export const SIMPLE_ORDERINGS = [
-  { value: 'activity', label: 'Recent activity' },
-  { value: 'name', label: 'Name' },
+  { value: 'activity', label: ORDER_LABELS.activity },
+  { value: 'name', label: ORDER_LABELS.name },
 ] as const
 
 export const SIMPLE_FIELDS = [

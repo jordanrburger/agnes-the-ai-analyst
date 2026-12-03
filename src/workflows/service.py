@@ -653,6 +653,7 @@ def list_visible_workflows(
                     "latest_version": row["latest_version"],
                     "active_version": row["active_version"],
                     "paused_reason": row["paused_reason"],
+                    "created_at": row.get("created_at"),
                     "updated_at": row["updated_at"],
                     "runs_visible": deputy or at_least(level, "manage"),
                     "definition_visible": level is not None,

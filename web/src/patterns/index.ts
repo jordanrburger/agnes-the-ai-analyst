@@ -278,6 +278,8 @@ export {
 } from './IndexBody'
 export {
   buildGroups,
+  ORDER_LABELS,
+  SHARED_ORDER,
   type IndexDisplay,
   type IndexGrouping,
   type IndexOrdering,

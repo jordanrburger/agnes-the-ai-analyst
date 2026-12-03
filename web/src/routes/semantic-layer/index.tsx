@@ -23,7 +23,6 @@ import {
   termSearchText,
 } from '../../features/semantic-layer/filter'
 import {
-  LayerSortControl,
   METRIC_COLUMNS,
   MODEL_COLUMNS,
   MetricDetail,
@@ -38,7 +37,6 @@ import {
   useTabLabels,
 } from '../../features/semantic-layer/parts'
 import {
-  LAYER_SORTS,
   LAYER_TABS,
   type LayerSearch,
   type LayerTab,
@@ -54,14 +52,12 @@ function legacyTab(raw: Record<string, unknown>): LayerTab | undefined {
 
 function validateSearch(raw: Record<string, unknown>): LayerSearch {
   const tab = LAYER_TABS.find((t) => t === raw.tab) ?? legacyTab(raw)
-  const sort = LAYER_SORTS.find((s) => s === raw.sort)
   const q = raw.q == null ? '' : String(raw.q)
   const source_ref = raw.source_ref == null ? '' : String(raw.source_ref)
   const from_chat = chatSessionId(raw.from_chat)
   return {
     ...(tab ? { tab } : {}),
     ...(q ? { q } : {}),
-    ...(sort && sort !== 'name_asc' ? { sort } : {}),
     ...(source_ref ? { source_ref } : {}),
     ...(from_chat ? { from_chat } : {}),
   }
@@ -97,8 +93,7 @@ function SemanticLayerRoute() {
     setOpenKey(null)
   }
   const q = search.q ?? ''
-  const sort = search.sort ?? 'name_asc'
-  const lists = useMemo(() => (data ? layerLists(data, sort) : undefined), [data, sort])
+  const lists = useMemo(() => (data ? layerLists(data) : undefined), [data])
   const counts = useMemo(
     () => (lists ? matchCounts(lists, q, selection) : undefined),
     [lists, q, selection],
@@ -152,12 +147,6 @@ function SemanticLayerRoute() {
     others.length > 0 ? (
       <JumpButtons others={others} onJump={openTab} labels={tabLabels} />
     ) : undefined
-  const sortControl = (
-    <LayerSortControl
-      value={sort}
-      onChange={(next) => setSearch({ sort: next === 'name_asc' ? undefined : next }, true)}
-    />
-  )
   const pinned = Boolean(data?.source_filter)
   const openMetric =
     tab === 'all_metrics' ? lists?.metrics.find((m) => `metric:${m.id}` === openKey) : undefined
@@ -175,7 +164,6 @@ function SemanticLayerRoute() {
             ? { label: 'Filter', list: lists.modelFacets, selection, onChange: setSelection }
             : undefined
         }
-        toolbarExtra={sortControl}
         count={{ noun: 'model' }}
         toolbarLabel="Search and filter definitions"
         empty={
@@ -204,7 +192,6 @@ function SemanticLayerRoute() {
             ? { label: 'Filter', list: lists.metricFacets, selection, onChange: setSelection }
             : undefined
         }
-        toolbarExtra={sortControl}
         count={{ noun: 'metric' }}
         toolbarLabel="Search and filter definitions"
         empty={<MetricsEmpty hasModels={(data?.models.length ?? 0) > 0} />}
@@ -229,7 +216,6 @@ function SemanticLayerRoute() {
             ? { label: 'Filter', list: lists.termFacets, selection, onChange: setSelection }
             : undefined
         }
-        toolbarExtra={sortControl}
         count={{ noun: 'term' }}
         toolbarLabel="Search and filter definitions"
         empty={<TermsEmpty />}

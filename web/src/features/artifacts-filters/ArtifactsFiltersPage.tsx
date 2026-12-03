@@ -1415,6 +1415,7 @@ export function ArtifactsFiltersPage({
             patch({ topic: joinValues(next) })
           },
     unpublished,
+    cardDate: sortOf(search) === 'created' ? 'created' : 'edited',
     searchMode: searchMode !== null,
     pageLinks: searchMode !== null && instanceSettings?.space_reader_enabled === true,
     show: (property) =>
