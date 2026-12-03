@@ -13525,8 +13525,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "agent_surface_parity", True),
             "hint": (
-                "Manage agents from the CLI and Claude too: approval level, settings changes and "
-                "connection access requests. ON by default. Takes effect on the next request."
+                "Manage agents from the CLI and Claude too: settings changes and connection access requests, and "
+                "the approval level where approval levels are on. ON by default. Takes effect on the next request."
             ),
         },
         "quick_choices": {
