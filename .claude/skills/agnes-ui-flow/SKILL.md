@@ -96,14 +96,26 @@ counts; the gate prints each exact path. The scripts are in
    new one. The reviewer numbers its findings (`F1`, `F2`, …); a finding you
    did not fix is named by its id under `Known defects:` (or `Existing
    defects:` when it was there before), and the gate refuses a note that
-   leaves one out. At most three rounds of review and fixing per request
-   (`MAX_REVIEW_ROUNDS`): the gate counts the reviewer's runs, refuses a
-   fourth, and no longer asks for a review of what changed after the third.
-   When the third review still has findings, stop fixing, list what is left
-   under `Known defects:` and ask the person what to do with it; their next
-   message starts a new count. Run the code-rules reviewer
-   (`agnes-reviewer-ui`) before the last app review, not after it, so nothing
-   holds the turn once you have written the result.
+   leaves one out. The gate counts the reviewer's runs per request
+   (`MAX_REVIEW_ROUNDS`), refuses one more and no longer asks for a review of
+   what changed after the last; the person's next message starts a new count.
+   - **Prototype mode: two runs.** The first is the full review. After you
+     fix, the second only checks the fixes: give it the line `Verify fixes of
+     <path>` the gate prints (the first review, kept as `review-full.md`). It
+     re-walks the states the first review's findings named and the states
+     added since, writes `Verified F<n>: fixed` or `still there` per finding,
+     and reports no new cosmetic finding, only new defects that block or get
+     in the way. What is still open after it goes under `Known defects:`.
+   - **Implementation mode: three full rounds** of review and fixing. When
+     the third review still has findings, stop fixing, list what is left
+     under `Known defects:` and ask the person what to do with it.
+   - **A state added after the last allowed run** gets no review and does not
+     reopen one: capture it, read its screenshots and layout findings, fix
+     what you can, and write `State <id>: <what you saw>` on its own line in
+     the note. The gate then lets the flow complete.
+   Run the code-rules reviewer (`agnes-reviewer-ui`) before the last app
+   review, not after it, so nothing holds the turn once you have written the
+   result.
    The reviewer may change data while it walks (a sent message, a created
    record). Take `seed-demo.sh --fingerprint` before each review and again
    after it; when they differ, or the review has a `Data changed:` line, undo
