@@ -120934,6 +120934,13 @@
             "title": "Edge Types",
             "type": "object"
           },
+          "example_links": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Example Links",
+            "type": "object"
+          },
           "id": {
             "title": "Id",
             "type": "string"
