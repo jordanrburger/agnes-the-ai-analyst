@@ -65,20 +65,40 @@ def _requeue(pr: int) -> str:
     return f"`gh pr edit {pr} --add-label queue-retry && gh pr merge {pr} --merge --auto`"
 
 
+def _release_cut_step(report: mq.Report) -> str:
+    verdict = report.verdict
+    pr = report.pr
+    queue = (
+        f"queue it with `gh pr merge {pr} --merge --match-head-commit <approved sha>` only once every required check "
+        "is green on its head (with checks pending that command arms auto-merge instead)"
+    )
+    intro = "This is a release cut: the steps for other PRs do not apply (`docs/RELEASING.md`). "
+    partner = verdict.blocker or verdict.culprit
+    if verdict.cls == mq.QUEUE_CONFLICT and partner is not None:
+        return (
+            intro + f"It conflicts with #{partner}, queued ahead of it: wait until #{partner} has left the queue, "
+            "then check again; " + queue + "."
+        )
+    if verdict.cls == mq.QUEUE_CONFLICT and verdict.conflicts:
+        return intro + (
+            "It conflicts with `main`. Close a cut of an untagged version and re-dispatch `daily-cut.yml`, never "
+            "resolve it by hand. Never close a back-merge of a released version: merge `main` into its branch, "
+            "resolve there, and have a person approve it (*Cutting on a release branch*)."
+        )
+    if report.reason in mq.CI_REASONS:
+        return intro + (
+            "After failed checks, wait for an `ejection-retest` started after this removal to pass on its head, or "
+            "add the one-use `queue-retry` label when a PR queued ahead caused it; then " + queue + "."
+        )
+    return intro + "Once the cause is understood, " + queue + "."
+
+
 def next_step(report: mq.Report, release_cut: bool = False) -> str:
     verdict = report.verdict
     verb, _, detail = verdict.action.partition(": ")
     pr = report.pr
     if release_cut:
-        return (
-            "This is a release cut: the steps for other PRs do not apply (`docs/RELEASING.md`). On a conflict, a cut "
-            "of an untagged version is closed and `daily-cut.yml` re-dispatched, never resolved by hand; a back-merge "
-            "of a released version is never closed: merge `main` into its branch, resolve there, and have a person "
-            "approve it (*Cutting on a release branch*). After failed checks, queue it again only once an "
-            "`ejection-retest` started after this removal has passed on its head, or with the one-use `queue-retry` "
-            "label when a PR queued ahead caused it. A cut goes back in with "
-            f"`gh pr merge {pr} --merge --match-head-commit <approved sha>`, never by armed auto-merge."
-        )
+        return _release_cut_step(report)
     if verb == "fix" and report.state == "queued":
         return (
             "Fix it in this PR. It is in the queue again on the failing head; the queue re-entry guard takes it back "
