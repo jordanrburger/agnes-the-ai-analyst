@@ -487,7 +487,7 @@ describe('Monitored numbers on Home', () => {
             : [],
           limit: 8,
         })
-      if (path === '/api/artifacts/a1/data/revenue_mtd')
+      if (path === '/api/me/home/pins/p1/value')
         return json({
           columns: ['value', 'unit'],
           rows: [[1200, 'EUR']],
@@ -584,7 +584,7 @@ describe('Monitoring line on a pinned number', () => {
       const path = url.pathname
       if (path === '/api/v1/monitoring/brief') return json(briefBody)
       if (path === '/api/me/home/pins') return json(pins)
-      if (path === '/api/artifacts/a1/data/churn')
+      if (path === '/api/me/home/pins/p1/value')
         return json({ columns: ['value'], rows: [[4]], refreshed_at: new Date().toISOString() })
       if (path === '/api/me/home/tile-candidates')
         return json({ candidates: [], usage: [], metrics: [] })
