@@ -129,6 +129,7 @@ class ChatSession:
     thread_closed_at: datetime | None = None
     thread_created_by: str | None = None
     channel_thread_id: str | None = None
+    test_run_id: str | None = None
 
 
 @dataclass

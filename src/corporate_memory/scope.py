@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
+from typing import Any
 from dataclasses import dataclass
 
 import sqlalchemy as sa
 from sqlalchemy.sql.elements import ColumnElement
 
+from src.brain_testing.visibility import visible
+
 ALL = "all"
+SUGGESTED_SCOPE_KEY = "suggested_scope"
 
 KIND_ALL = "all"
 KIND_GROUP = "group"
@@ -84,6 +88,12 @@ def _parse_or_none(value: str) -> Scope | None:
         return Scope.parse(value)
     except ValueError:
         return None
+
+
+def suggested_persona(proposal: Mapping[str, Any]) -> str | None:
+    raw = (proposal.get("payload") or {}).get(SUGGESTED_SCOPE_KEY)
+    scope = _parse_or_none(raw) if isinstance(raw, str) else None
+    return str(scope.user_id) if scope is not None and scope.kind == KIND_USER and scope.user_id else None
 
 
 def widens(current: str, proposed: str) -> bool:
@@ -241,21 +251,30 @@ class MemoryReader:
                 clauses.append(on_agent)
             elif callers:
                 clauses.append(sa.and_(on_agent, items.c.scope_user_id.in_(sorted(callers))))
-        return sa.or_(*clauses) if clauses else sa.false()
+        return sa.and_(sa.or_(*clauses) if clauses else sa.false(), visible(items))
 
     def revision_clause(self, revisions: sa.Table) -> ColumnElement[bool]:
-        return self._string_clause(revisions.c.scope)
+        return sa.and_(self._string_clause(revisions.c.scope), visible(revisions))
 
     def proposal_clause(self, proposals: sa.Table) -> ColumnElement[bool]:
-        return self._string_clause(proposals.c.payload["scope"].astext)
+        scope = proposals.c.payload["scope"].astext
+        if not (self.everyone and self.all_groups):
+            return sa.and_(self._string_clause(scope), visible(proposals))
+        suggested = sa.and_(
+            scope == proposals.c.payload[SUGGESTED_SCOPE_KEY].astext,
+            proposals.c.payload["admin_only"].as_boolean().is_(True),
+        )
+        return sa.and_(sa.or_(self._string_clause(scope), suggested), visible(proposals))
 
     def signal_clause(self, signals: sa.Table) -> ColumnElement[bool]:
         from src.repositories.memory_signals_pg import ROUTED_ORIGINS
 
         if self.personal_signals_of is not None:
-            return signals.c.owner_user_id == self.personal_signals_of
+            return sa.and_(signals.c.owner_user_id == self.personal_signals_of, visible(signals))
         if self.agent_signals_of is not None:
-            return sa.and_(signals.c.origin.in_(AGENT_ROUTER_ORIGINS), signals.c.agent_id == self.agent_signals_of)
+            return sa.and_(
+                signals.c.origin.in_(AGENT_ROUTER_ORIGINS), signals.c.agent_id == self.agent_signals_of, visible(signals)
+            )
         if not self.everyone:
             return sa.false()
-        return sa.and_(signals.c.origin.notin_(ROUTED_ORIGINS), signals.c.owner_user_id.is_(None))
+        return sa.and_(signals.c.origin.notin_(ROUTED_ORIGINS), signals.c.owner_user_id.is_(None), visible(signals))

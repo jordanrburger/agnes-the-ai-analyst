@@ -129,9 +129,10 @@ def is_private_audience(session: Any) -> bool:
 
 
 def is_human_session(session: Any) -> bool:
+    from app.chat.profiles import live_profile
     from src.source_access.session_origin import effective_origin
 
-    if not getattr(session, "agent_id", None) or getattr(session, "profile", None):
+    if not getattr(session, "agent_id", None) or live_profile(session):
         return False
     if getattr(session, "delegated_from", None):
         return False
@@ -157,8 +158,10 @@ def person_id_for(session: Any) -> str | None:
 def for_session(session: Any) -> Snapshot | None:
     if session is None or not settings.enabled():
         return None
+    from app.chat.profiles import live_profile
+
     agent_id = getattr(session, "agent_id", None)
-    if not agent_id or (getattr(session, "profile", None) and not is_action_mode_session(session)):
+    if not agent_id or (live_profile(session) and not is_action_mode_session(session)):
         return None
     try:
         from app.auth.scoring_identity import binding_of_session

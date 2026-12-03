@@ -589,6 +589,22 @@ def resolve_values(specs: list[ParamSpec], values: Any) -> dict[str, Any]:
     return resolved
 
 
+def _uniform_truncs(tree: exp.Expr) -> exp.Expr:
+    tree = tree.copy()
+    for node in reversed(list(tree.find_all(exp.DateTrunc, exp.TimestampTrunc))):
+        unit = node.args.get("unit")
+        extra = {key for key, value in node.args.items() if value is not None} - {"this", "unit"}
+        if (
+            extra
+            or not isinstance(unit, (exp.Literal, exp.Var))
+            or isinstance(unit, exp.Literal)
+            and not unit.is_string
+        ):
+            continue
+        node.replace(exp.TimestampTrunc(this=node.this, unit=exp.Var(this=unit.name.upper())))
+    return tree
+
+
 def bind(
     sql: str,
     specs: list[ParamSpec],
@@ -636,7 +652,7 @@ def bind(
                 column.replace(sqlglot.parse_one(rendered(name, False), read="duckdb"))
     except SqlglotError:
         raise CertifiedQueryError("bind_mismatch", "the bound statement does not match the template") from None
-    if bound_tree != expected:
+    if _uniform_truncs(bound_tree) != _uniform_truncs(expected):
         raise CertifiedQueryError("bind_mismatch", "the bound statement does not match the template")
     return BoundQuery(bound_sql, {k: _json_value(v) for k, v in resolved.items()})
 

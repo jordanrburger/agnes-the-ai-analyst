@@ -1599,7 +1599,9 @@ flowchart LR
   e_apiMcp -->|"shared_with_me, shared_knowledge_search and _read, listed only for a caller…"| e_apiSharedKnowledge
   e_apiSharedKnowledge -->|"knowledge_repository_files, _chunks and _links filtered by effective…"| e_appState
   e_apiSharedKnowledge -->|"Reads shared notes and live labels at the owner's latest commit [git]"| e_stateDisk
-  e_apiBrainScore -->|"Brain Score sets, questions, Expected answers and Personas [SQL]"| e_appState
+  e_apiBrainScore -->|"Brain Score sets, questions, Expected answers, Personas, runs, attempts and…"| e_appState
+  e_apiBrainScore -->|"Queues brain-score-run after the admin confirms the price [job queue]"| e_wkRuntime
+  e_apiMcp -->|"brain_score_sets_list, brain_score_run_show and brain_score_compare over…"| e_apiBrainScore
   e_gwChatApi -->|"Saves a session file or chat upload to the Library [in-process]"| e_apiCollectionsIngest
   e_gwWorkspace -->|"Corporate memory as .claude/rules/km_*.md [in-process]"| e_apiKnowledgeApi
   e_gwWorkspace -->|"Active company decisions as .claude/rules/km_decisions.md [in-process]"| e_apiDecisions
@@ -1682,6 +1684,7 @@ flowchart LR
   e_apiSharepointAccess["SharePoint read scope<br/>[Component in role: api: Python]"]
   e_apiKnowledgeRepositoryGit["Personal Knowledge Repository git<br/>[Component in role: api: FastAPI, git]"]
   e_apiSharedKnowledge["Shared With Me API<br/>[Component in role: api: FastAPI]"]
+  e_apiBrainScore["Brain Score API<br/>[Component in role: api: FastAPI]"]
   e_apiKnowledgeRepository["Personal Knowledge Repository API<br/>[Component in role: api: FastAPI]"]
   e_apiArtifactKnowledgeSpaces["Artifact knowledge spaces<br/>[Component in role: api: FastAPI, Python]"]
   e_apiWorkflows["Workflows API<br/>[Component in role: api: FastAPI]"]
@@ -1757,7 +1760,6 @@ flowchart LR
   e_apiStandingInstructions -->|"standing_instructions and their revisions [SQL]"| e_appState
   e_apiStandingInstructions -->|"Capture context of the executing turn [in-process or Redis]"| e_coordination
   e_apiStandingInstructions -->|"One record per extraction call [in-process]"| e_apiLlmObservability
-  e_apiBuilders -->|"Applies an agent patch through the agent validators [in-process]"| e_apiAgentsApi
   e_apiBuilders -->|"Clamps proposed example questions to the package API's limits [in-process]"| e_apiStackApi
   e_apiBuilders -->|"Reads a candidate table's RBAC-checked columns for the semantic-model builder…"| e_apiCatalog
   e_apiBuilders -->|"Records product events [in-process]"| e_apiProductEvents
@@ -1821,6 +1823,7 @@ flowchart LR
   e_apiMcp -->|"directory_person and directory_unit, listed only while the directory switch is…"| e_apiDirectory
   e_apiMcp -->|"directory_search, directory_units, directory_groups, directory_group…"| e_apiPeople
   e_apiMcpSources -->|"Switches prepared numbers off when the person disconnects a source [in-process]"| e_apiArtifactsPreparedNumbers
+  e_apiMcp -->|"brain_score_sets_list, brain_score_run_show and brain_score_compare over…"| e_apiBrainScore
   e_gwChatManager -->|"Mints the capture context at turn admission, writes the instructions into the…"| e_apiStandingInstructions
   e_gwAgentSessions -->|"Flushes the broker usage ledger before reporting an agent's monthly usage…"| e_apiBroker
   e_gwChatChannels -->|"The channel agent's own resolved authority [in-process]"| e_apiAgentAuthority
@@ -1844,7 +1847,7 @@ flowchart LR
   classDef ephemeral fill:#6a1b9a,stroke:#4a126b,color:#ffffff,stroke-dasharray:5 4
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_spaAdminData,e_spaCatalog,e_spaPersonal,e_apiAppFactory,e_apiConfig,e_apiEgressSafety,e_apiAudit,e_apiAuthProviders,e_apiPatResolver,e_apiAccess,e_apiDirectory,e_apiPeople,e_apiRepoFactory,e_apiPolicies,e_apiCatalog,e_apiSourceConnections,e_apiSharepointAccess,e_apiKnowledgeRepositoryGit,e_apiSharedKnowledge,e_apiKnowledgeRepository,e_apiMonitoring,e_apiConversationalAgents,e_apiAgentsApi,e_apiStandingInstructions,e_apiBuilders,e_apiBroker,e_apiAgentAuthority,e_apiMcp,e_apiMcpSources,e_apiMcpConnector,e_apiArtifactKnowledgeSpaces,e_apiWorkflows,e_apiArtifactsLiveData,e_apiArtifactsPreparedNumbers,e_apiStackApi,e_apiMarketplaceServer,e_apiDataApps,e_apiDataAppViews,e_apiLlmObservability,e_apiProductEvents,e_apiNotify,e_apiWalletAccess,e_apiChatClient,e_gwAgentSessions,e_gwChatManager,e_gwChatChannels,e_gwProvider,e_gwAgentRuns,e_gwToolRuntime,e_gwTurnHandoff,e_wkPersonalAgent,e_wkLlmClient,e_wkMonitoring,e_wkMemoryCapture,e_wkMemoryChecks,e_cliMcp,e_cliAgents,e_cliAdminData component
+  class e_spaAdminData,e_spaCatalog,e_spaPersonal,e_apiAppFactory,e_apiConfig,e_apiEgressSafety,e_apiAudit,e_apiAuthProviders,e_apiPatResolver,e_apiAccess,e_apiDirectory,e_apiPeople,e_apiRepoFactory,e_apiPolicies,e_apiCatalog,e_apiSourceConnections,e_apiSharepointAccess,e_apiKnowledgeRepositoryGit,e_apiSharedKnowledge,e_apiBrainScore,e_apiKnowledgeRepository,e_apiMonitoring,e_apiConversationalAgents,e_apiAgentsApi,e_apiStandingInstructions,e_apiBuilders,e_apiBroker,e_apiAgentAuthority,e_apiMcp,e_apiMcpSources,e_apiMcpConnector,e_apiArtifactKnowledgeSpaces,e_apiWorkflows,e_apiArtifactsLiveData,e_apiArtifactsPreparedNumbers,e_apiStackApi,e_apiMarketplaceServer,e_apiDataApps,e_apiDataAppViews,e_apiLlmObservability,e_apiProductEvents,e_apiNotify,e_apiWalletAccess,e_apiChatClient,e_gwAgentSessions,e_gwChatManager,e_gwChatChannels,e_gwProvider,e_gwAgentRuns,e_gwToolRuntime,e_gwTurnHandoff,e_wkPersonalAgent,e_wkLlmClient,e_wkMonitoring,e_wkMemoryCapture,e_wkMemoryChecks,e_cliMcp,e_cliAgents,e_cliAdminData component
   class e_appState,e_extracts,e_analytics datastore
   class e_computer,e_sandbox ephemeral
   class e_keboola,e_anthropic,e_vertex,e_openaiApi,e_openaiCompat,e_llmDispatcher,e_llmGateway,e_gitHosts,e_packageIndex,e_externalMcpServers,e_otlpCollector,e_clientApp,e_edgeIdentityProxy,e_mcpClients external
@@ -1977,12 +1980,13 @@ flowchart LR
   e_apiRender -->|"Builds the render image and runs one render job [HTTP]"| e_appsRunner
   e_apiRender -->|"Render jobs, findings and screenshots [SQL]"| e_appState
   e_apiRender -->|"Stores single-use render grants [in-process or Redis]"| e_coordination
+  e_apiRender -->|"Reads each traced number's stored result again under the caller's current…"| e_apiArtifactsLiveData
   e_apiArtifactsReader -->|"Redeems a render grant and holds a render-bound asset token only while the job…"| e_apiRender
   e_apiRender -->|"Takes one artifact preview screenshot at a time and asks for a recycle after a…"| e_appsRunner
   e_apiArtifactsReader -->|"Redeems an identity-less preview grant; preview-bound data and asset tokens…"| e_apiRender
   e_apiArtifactsService -->|"Queues a preview after a live publish or head pin, and cancels previews and…"| e_apiRender
   e_apiArtifactsReader -->|"Audience, secrets and the design kit; renders a working-copy preview with the…"| e_apiArtifactsService
-  e_apiArtifactsReader -->|"Serves live data and queues a refresh [in-process]"| e_apiArtifactsLiveData
+  e_apiArtifactsReader -->|"Serves live data, queues a refresh and streams a per-reader open in one…"| e_apiArtifactsLiveData
   e_apiArtifactsReader -->|"Similar sections: Nearby at section level under the reader's list filters…"| e_apiArtifacts
   e_apiArtifactsReader -->|"Reads current curation and bounded hierarchy snapshots using reader-host…"| e_apiArtifactKnowledgeSpaces
   e_apiArtifactsReader -->|"Resolves the PAT a CLI or agent reader presents; checks PAT expiry and session…"| e_apiPatResolver
@@ -2763,6 +2767,7 @@ flowchart LR
   e_wkProductJobs["Agent, support, voice and wallet jobs<br/>[Component in role: worker: Python]"]
   e_wkLlmClient["LLM extraction client<br/>[Component in role: worker: Python]"]
   e_wkMemoryChecks["Corporate memory checks<br/>[Component in role: worker: Python, LLM]"]
+  e_wkBrainScore["Brain Score runs<br/>[Component in role: worker: Python]"]
   e_xlsxParser["Excel ingest parser<br/>[Container in Agnes: Python, openpyxl, DuckDB]"]
   e_coordination["Coordination backend<br/>[Container in Agnes: in-process #124; Redis]"]
   e_appState[("App state<br/>[Container in Agnes: PostgreSQL #124; DuckDB]")]
@@ -2863,6 +2868,7 @@ flowchart LR
   e_wkRuntime -->|"agent_response and agent-message-deliver run a turn on the live ChatManager…"| e_gwChatManager
   e_wkProductJobs -->|"Runs the agent turn on the live ChatManager [in-process]"| e_gwChatManager
   e_wkMemoryChecks -->|"Runs each check attempt as a headless one-shot turn on the live ChatManager…"| e_gwChatManager
+  e_wkBrainScore -->|"Runs each answer as a headless chat session bound to the Persona on the live…"| e_gwChatManager
   e_cliMcp -->|"chat_upload_file tool [HTTPS]"| e_gwChatApi
   e_cliAgents -->|"Responses and multi-turn sessions streamed as AG-UI SSE [HTTPS]"| e_gwAgentSessions
   e_cliAgents -->|"Chat uploads and sessions [HTTPS]"| e_gwChatApi
@@ -2873,7 +2879,7 @@ flowchart LR
   classDef ephemeral fill:#6a1b9a,stroke:#4a126b,color:#ffffff,stroke-dasharray:5 4
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_spaArtifacts,e_spaPersonal,e_apiAppFactory,e_apiTelemetry,e_apiAccess,e_apiIdentityApi,e_apiSemanticApi,e_apiCollectionsIngest,e_apiSharepointAccess,e_apiKnowledgeRepository,e_apiStandingInstructions,e_apiBroker,e_apiAgentAuthority,e_apiArtifacts,e_apiWorkflows,e_apiArtifactsSharing,e_apiUsage,e_apiSessionPipeline,e_apiLlmObservability,e_apiProductEvents,e_apiNotify,e_apiChatClient,e_gwChatApi,e_gwAgentSessions,e_gwChatManager,e_gwChatChannels,e_gwContributedChannels,e_gwGuardRailGate,e_gwSharingRules,e_gwRouting,e_gwReplay,e_gwNotifications,e_gwProvider,e_gwWorkspace,e_gwFileIntake,e_gwAgentRuns,e_gwGrounding,e_gwArtifactChat,e_gwArtifacts,e_gwTurnHandoff,e_gwSlackBot,e_wkRuntime,e_wkProductJobs,e_wkLlmClient,e_wkMemoryChecks,e_cliSharedContracts,e_cliMcp,e_cliAgents component
+  class e_spaArtifacts,e_spaPersonal,e_apiAppFactory,e_apiTelemetry,e_apiAccess,e_apiIdentityApi,e_apiSemanticApi,e_apiCollectionsIngest,e_apiSharepointAccess,e_apiKnowledgeRepository,e_apiStandingInstructions,e_apiBroker,e_apiAgentAuthority,e_apiArtifacts,e_apiWorkflows,e_apiArtifactsSharing,e_apiUsage,e_apiSessionPipeline,e_apiLlmObservability,e_apiProductEvents,e_apiNotify,e_apiChatClient,e_gwChatApi,e_gwAgentSessions,e_gwChatManager,e_gwChatChannels,e_gwContributedChannels,e_gwGuardRailGate,e_gwSharingRules,e_gwRouting,e_gwReplay,e_gwNotifications,e_gwProvider,e_gwWorkspace,e_gwFileIntake,e_gwAgentRuns,e_gwGrounding,e_gwArtifactChat,e_gwArtifacts,e_gwTurnHandoff,e_gwSlackBot,e_wkRuntime,e_wkProductJobs,e_wkLlmClient,e_wkMemoryChecks,e_wkBrainScore,e_cliSharedContracts,e_cliMcp,e_cliAgents component
   class e_appState,e_stateDisk datastore
   class e_xlsxParser ephemeral
   class e_anthropic,e_vertex,e_llmGateway,e_objectStore,e_clientApp external
@@ -3117,6 +3123,7 @@ flowchart LR
   e_apiCollectionsApi["Collections and fact graph API<br/>[Component in role: api: FastAPI]"]
   e_apiCollectionsIngest["Collections ingestion<br/>[Component in role: api: Python]"]
   e_apiSharepointAccess["SharePoint read scope<br/>[Component in role: api: Python]"]
+  e_apiBrainScore["Brain Score API<br/>[Component in role: api: FastAPI]"]
   e_apiStandingInstructions["Standing instructions<br/>[Component in role: api: Python]"]
   e_apiWorkflows["Workflows API<br/>[Component in role: api: FastAPI]"]
   e_apiArtifactsService["Artifacts service<br/>[Component in role: api: Python]"]
@@ -3156,7 +3163,9 @@ flowchart LR
   e_wkMarketplaceSync["Marketplace sync<br/>[Component in role: worker: Python, git]"]
   e_wkKnowledgeRepositoryIndex["Personal Knowledge Repository index<br/>[Component in role: worker: Python, git, LLM]"]
   e_wkArtifactsJobs["Artifacts maintenance jobs<br/>[Component in role: worker: Python]"]
+  e_wkBrainScore["Brain Score runs<br/>[Component in role: worker: Python]"]
   e_wkBrainPages["Brain pages<br/>[Component in role: worker]"]
+  e_wkBrainTesting["Brain test cleanup<br/>[Component in role: worker]"]
   e_appsRunner["apps-runner<br/>[Container in Agnes: Python]"]
   e_coordination["Coordination backend<br/>[Container in Agnes: in-process #124; Redis]"]
   e_appState[("App state<br/>[Container in Agnes: PostgreSQL #124; DuckDB]")]
@@ -3195,6 +3204,7 @@ flowchart LR
   e_apiVoice -->|"Queues the post-call summary and the sweep [job queue]"| e_wkProductJobs
   e_wkRuntime -->|"Marks SharePoint-origin files and rechecks folder reindex caller access…"| e_apiSharepointAccess
   e_apiPeople -->|"A Correction Report and its decision queue admin-queue-notifications [job queue]"| e_wkRuntime
+  e_apiBrainScore -->|"Queues brain-score-run after the admin confirms the price [job queue]"| e_wkRuntime
   e_gwAgentSessions -->|"Queues an asynchronous response as an agent_response job, and an agent message…"| e_wkRuntime
   e_gwAgentRuns -->|"Immediately queues eligible committed background-result delivery; the periodic…"| e_wkDeliveries
   e_gwAgentRuns -->|"Queues agent_run jobs and bound background result publication at terminal…"| e_wkProductJobs
@@ -3213,6 +3223,8 @@ flowchart LR
   e_wkRuntime -->|"knowledge-packaging [in-process]"| e_wkKnowledgePackaging
   e_wkRuntime -->|"graph-record-reconcile [in-process]"| e_wkGraphRecords
   e_wkRuntime -->|"brain-pages-sync, brain-pages-settle and brain-pages-audit [in-process]"| e_wkBrainPages
+  e_wkRuntime -->|"brain-test-cleanup [in-process]"| e_wkBrainTesting
+  e_wkRuntime -->|"brain-score-run, claimed only by a process that runs chat [in-process]"| e_wkBrainScore
   e_wkRuntime -->|"artifacts blob delete, reconcile, summarize, code-review, usage, visit-closing…"| e_wkArtifactsJobs
   e_wkRuntime -->|"knowledge-repository-index [in-process]"| e_wkKnowledgeRepositoryIndex
   e_wkRuntime -->|"artifacts-refresh under a per-artifact lease [in-process]"| e_apiArtifactsLiveData
@@ -3298,7 +3310,7 @@ flowchart LR
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_apiAppFactory,e_apiConfig,e_apiTelemetry,e_apiEgressSafety,e_apiAuthProviders,e_apiPeople,e_apiCatalog,e_apiManifest,e_apiJiraConnector,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiSharepointAccess,e_apiStandingInstructions,e_apiWorkflows,e_apiArtifactsService,e_apiArtifactsSharing,e_apiArtifactsLiveData,e_apiArtifactsPreparedNumbers,e_apiDataAppTables,e_apiInstanceAdmin,e_apiOnboarding,e_apiLlmObservability,e_apiOpsExport,e_apiIssues,e_apiPushDevices,e_apiNotify,e_apiWalletApi,e_apiWalletPayments,e_apiWalletAccess,e_apiVoice,e_gwAgentSessions,e_gwChatManager,e_gwAgentRuns,e_wkRuntime,e_wkProductJobs,e_wkPersonalAgent,e_wkWorkflowWatcher,e_wkDeliveries,e_wkPush,e_wkProductEventsJobs,e_wkOpsExport,e_wkOrchestrator,e_wkMirror,e_wkCrawler,e_wkSpPermissions,e_wkSpFreshness,e_wkDocumentSources,e_wkFacts,e_wkLlmClient,e_wkMonitoring,e_wkMemoryCapture,e_wkMemoryChecks,e_wkSessionAnalysis,e_wkSessionCollector,e_wkGraphRecords,e_wkKnowledgePackaging,e_wkMarketplaceSync,e_wkKnowledgeRepositoryIndex,e_wkArtifactsJobs,e_wkBrainPages component
+  class e_apiAppFactory,e_apiConfig,e_apiTelemetry,e_apiEgressSafety,e_apiAuthProviders,e_apiPeople,e_apiCatalog,e_apiManifest,e_apiJiraConnector,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiSharepointAccess,e_apiBrainScore,e_apiStandingInstructions,e_apiWorkflows,e_apiArtifactsService,e_apiArtifactsSharing,e_apiArtifactsLiveData,e_apiArtifactsPreparedNumbers,e_apiDataAppTables,e_apiInstanceAdmin,e_apiOnboarding,e_apiLlmObservability,e_apiOpsExport,e_apiIssues,e_apiPushDevices,e_apiNotify,e_apiWalletApi,e_apiWalletPayments,e_apiWalletAccess,e_apiVoice,e_gwAgentSessions,e_gwChatManager,e_gwAgentRuns,e_wkRuntime,e_wkProductJobs,e_wkPersonalAgent,e_wkWorkflowWatcher,e_wkDeliveries,e_wkPush,e_wkProductEventsJobs,e_wkOpsExport,e_wkOrchestrator,e_wkMirror,e_wkCrawler,e_wkSpPermissions,e_wkSpFreshness,e_wkDocumentSources,e_wkFacts,e_wkLlmClient,e_wkMonitoring,e_wkMemoryCapture,e_wkMemoryChecks,e_wkSessionAnalysis,e_wkSessionCollector,e_wkGraphRecords,e_wkKnowledgePackaging,e_wkMarketplaceSync,e_wkKnowledgeRepositoryIndex,e_wkArtifactsJobs,e_wkBrainScore,e_wkBrainPages,e_wkBrainTesting component
   class e_appState datastore
   class e_keboola,e_anthropic,e_vertex,e_llmGateway,e_slack,e_googleChat,e_telegram,e_apns,e_smtpRelay,e_webhookReceivers,e_supportTracker,e_usageReceiver,e_evmChain,e_x402Network external
   class e_appsRunner,e_coordination infra
@@ -3499,6 +3511,7 @@ flowchart LR
   e_wkSessionAnalysis["Session facet analysis<br/>[Component in role: worker: Python, LLM]"]
   e_wkKnowledgePackaging["Knowledge packaging and digests<br/>[Component in role: worker: Python]"]
   e_wkArtifactsJobs["Artifacts maintenance jobs<br/>[Component in role: worker: Python]"]
+  e_wkBrainScore["Brain Score runs<br/>[Component in role: worker: Python]"]
   e_wkBrainPages["Brain pages<br/>[Component in role: worker]"]
   e_documentOcrRunner["Optional document OCR runner<br/>[Container in Agnes: Python, Docling.rs, ONNX Runtime]"]
   e_coordination["Coordination backend<br/>[Container in Agnes: in-process #124; Redis]"]
@@ -3605,12 +3618,13 @@ flowchart LR
   e_wkCrawler -->|"Authorizes folder ACL roots and filters per-caller reindex outcomes [in-process]"| e_apiSharepointAccess
   e_wkCrawler -->|"Folder reindex Graph calls share the resource-unit budget once a permission…"| e_coordination
   e_wkCrawler -->|"Folder reindex hides a rewritten file's ACL Binding and writes it back…"| e_wkSpPermissions
+  e_wkBrainScore -->|"Reads an Expected answer into checks, judges an answer and diagnoses a miss…"| e_wkLlmClient
   e_cliAdminData -->|"agnes admin autodoc generates table descriptions [in-process]"| e_wkLlmClient
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_apiEgressSafety,e_apiAudit,e_apiGrants,e_apiPolicies,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiSharepointAccess,e_apiStandingInstructions,e_apiBuilders,e_apiArtifacts,e_apiArtifactsService,e_apiStore,e_apiUsage,e_apiSessionPipeline,e_apiLlmObservability,e_apiWalletPayments,e_gwGuardRailGate,e_gwFileIntake,e_wkRuntime,e_wkProductJobs,e_wkCrawler,e_wkSpPermissions,e_wkSpFreshness,e_wkDocumentSources,e_wkConvert,e_wkAnonymize,e_wkFacts,e_wkLlmClient,e_wkMemoryCapture,e_wkSessionAnalysis,e_wkKnowledgePackaging,e_wkArtifactsJobs,e_wkBrainPages,e_cliAdminData component
+  class e_apiEgressSafety,e_apiAudit,e_apiGrants,e_apiPolicies,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiSharepointAccess,e_apiStandingInstructions,e_apiBuilders,e_apiArtifacts,e_apiArtifactsService,e_apiStore,e_apiUsage,e_apiSessionPipeline,e_apiLlmObservability,e_apiWalletPayments,e_gwGuardRailGate,e_gwFileIntake,e_wkRuntime,e_wkProductJobs,e_wkCrawler,e_wkSpPermissions,e_wkSpFreshness,e_wkDocumentSources,e_wkConvert,e_wkAnonymize,e_wkFacts,e_wkLlmClient,e_wkMemoryCapture,e_wkSessionAnalysis,e_wkKnowledgePackaging,e_wkArtifactsJobs,e_wkBrainScore,e_wkBrainPages,e_cliAdminData component
   class e_appState,e_stateDisk datastore
   class e_googleDrive,e_sharepoint,e_entra,e_anthropic,e_vertex,e_geminiApi,e_openaiApi,e_openaiCompat,e_confluenceCloud,e_domino external
   class e_documentOcrRunner,e_coordination infra
@@ -3674,7 +3688,9 @@ flowchart LR
         e_wkMarketplaceSync["Marketplace sync<br/>[Component: Python, git]"]
         e_wkKnowledgeRepositoryIndex["Personal Knowledge Repository index<br/>[Component: Python, git, LLM]"]
         e_wkArtifactsJobs["Artifacts maintenance jobs<br/>[Component: Python]"]
+        e_wkBrainScore["Brain Score runs<br/>[Component: Python]"]
         e_wkBrainPages["Brain pages<br/>[Component]"]
+        e_wkBrainTesting["Brain test cleanup<br/>[Component]"]
       end
     end
   end
@@ -3704,6 +3720,8 @@ flowchart LR
   e_wkRuntime -->|"knowledge-packaging [in-process]"| e_wkKnowledgePackaging
   e_wkRuntime -->|"graph-record-reconcile [in-process]"| e_wkGraphRecords
   e_wkRuntime -->|"brain-pages-sync, brain-pages-settle and brain-pages-audit [in-process]"| e_wkBrainPages
+  e_wkRuntime -->|"brain-test-cleanup [in-process]"| e_wkBrainTesting
+  e_wkRuntime -->|"brain-score-run, claimed only by a process that runs chat [in-process]"| e_wkBrainScore
   e_wkRuntime -->|"artifacts blob delete, reconcile, summarize, code-review, usage, visit-closing…"| e_wkArtifactsJobs
   e_wkRuntime -->|"knowledge-repository-index [in-process]"| e_wkKnowledgeRepositoryIndex
   e_wkKnowledgeRepositoryIndex -->|"Reads each person's bare repository at HEAD [git]"| e_stateDisk
@@ -3754,6 +3772,7 @@ flowchart LR
   e_wkBrainPages -->|"Records item_report and explicit_capture signals for classified comments on a…"| e_wkMemoryCapture
   e_wkBrainPages -->|"Subject assignment, page writing and sentence checking, comment classification…"| e_wkLlmClient
   e_wkBrainPages -->|"Subjects, item assignments, restructure history, per-sentence sources, comment…"| e_appState
+  e_wkBrainTesting -->|"Deletes the rows a Brain Score run tagged and marks its test data deleted [SQL]"| e_appState
   e_wkArtifactsJobs -->|"Deletes and lists artifact objects [in-process]"| e_apiArtifactsBlobStore
   e_wkArtifactsJobs -->|"Reads version content and records review state [in-process]"| e_apiArtifactsService
   e_wkArtifactsJobs -->|"Summary and code-review prompts [in-process]"| e_wkLlmClient
@@ -3763,11 +3782,14 @@ flowchart LR
   e_wkArtifactsJobs -->|"artifacts-reconcile lease [in-process or Redis]"| e_coordination
   e_wkArtifactsJobs -->|"Blob-deletion outbox, reserved versions, counters, usage records, the search…"| e_appState
   e_wkArtifactsJobs -->|"Embeds heading sections of home documents and Pages for semantic search…"| e_apiSearchModelClient
+  e_wkBrainScore -->|"Runs each answer as a headless chat session bound to the Persona on the live…"| e_gwChatManager
+  e_wkBrainScore -->|"Reads an Expected answer into checks, judges an answer and diagnoses a miss…"| e_wkLlmClient
+  e_wkBrainScore -->|"Runs, attempts, grades, reserved cost and diagnoses; reads sets, questions and…"| e_appState
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_apiEgressSafety,e_apiRepoFactory,e_apiQuery,e_apiManifest,e_apiSemanticEngine,e_apiKnowledgeApi,e_apiDecisions,e_apiKnowledgeRepository,e_apiMonitoring,e_apiAgentsApi,e_apiBroker,e_apiAgentAuthority,e_apiArtifacts,e_apiArtifactsService,e_apiArtifactsLiveData,e_apiArtifactsBlobStore,e_apiSearchModelClient,e_apiMarketplaceApi,e_apiMarketplaceServer,e_apiBuiltinMarketplace,e_apiInstanceAdmin,e_apiUsage,e_apiSessionTelemetry,e_apiSessionPipeline,e_apiNotify,e_gwChatManager,e_gwToolRuntime,e_wkRuntime,e_wkDeliveries,e_wkAnonymize,e_wkLlmClient,e_wkMonitoring,e_wkMemoryCapture,e_wkMemoryChecks,e_wkSessionAnalysis,e_wkSessionCollector,e_wkCapabilityEvidence,e_wkGraphRecords,e_wkKnowledgePackaging,e_wkMarketplaceSync,e_wkKnowledgeRepositoryIndex,e_wkArtifactsJobs,e_wkBrainPages component
+  class e_apiEgressSafety,e_apiRepoFactory,e_apiQuery,e_apiManifest,e_apiSemanticEngine,e_apiKnowledgeApi,e_apiDecisions,e_apiKnowledgeRepository,e_apiMonitoring,e_apiAgentsApi,e_apiBroker,e_apiAgentAuthority,e_apiArtifacts,e_apiArtifactsService,e_apiArtifactsLiveData,e_apiArtifactsBlobStore,e_apiSearchModelClient,e_apiMarketplaceApi,e_apiMarketplaceServer,e_apiBuiltinMarketplace,e_apiInstanceAdmin,e_apiUsage,e_apiSessionTelemetry,e_apiSessionPipeline,e_apiNotify,e_gwChatManager,e_gwToolRuntime,e_wkRuntime,e_wkDeliveries,e_wkAnonymize,e_wkLlmClient,e_wkMonitoring,e_wkMemoryCapture,e_wkMemoryChecks,e_wkSessionAnalysis,e_wkSessionCollector,e_wkCapabilityEvidence,e_wkGraphRecords,e_wkKnowledgePackaging,e_wkMarketplaceSync,e_wkKnowledgeRepositoryIndex,e_wkArtifactsJobs,e_wkBrainScore,e_wkBrainPages,e_wkBrainTesting component
   class e_appState,e_stateDisk datastore
   class e_sensitivityProvider,e_marketplaceRepos,e_webhookReceivers,e_otlpCollector external
   class e_coordination infra

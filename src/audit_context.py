@@ -349,6 +349,15 @@ def mark_audit_written() -> None:
         counter.n += 1
 
 
+@contextmanager
+def without_write_tracking() -> Iterator[None]:
+    token = _written.set(None)
+    try:
+        yield
+    finally:
+        _written.reset(token)
+
+
 def audit_written_count() -> int:
     """How many audit rows :func:`mark_audit_written` has recorded for this
     request so far. ``0`` outside a request scope."""

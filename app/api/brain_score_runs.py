@@ -4,7 +4,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, Depends, Path, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.api.brain_score import (
@@ -18,7 +18,7 @@ from app.api.brain_score import (
 from app.auth.access import require_admin
 from app.auth.dependencies import require_human_credential
 from src.audit_helpers import log_safe
-from src.brain_score import run_service
+from src.brain_score import review, run_service
 from src.brain_score.service import MAX_PERSONAS
 
 router = APIRouter(
@@ -99,10 +99,24 @@ class BrainScoreGridCellOut(BaseModel):
     status: Literal["waiting", "running", "done", "error", "skipped"]
 
 
+class BrainScoreRunQuestionOut(BaseModel):
+    id: str
+    question: str
+    removed: bool
+
+
+class BrainScoreRunPersonaOut(BaseModel):
+    id: str
+    label: str | None
+    removed: bool
+
+
 class BrainScoreRunDetailOut(BaseModel):
     run: BrainScoreRunOut
     breakdown: BrainScoreBreakdownOut | None
     grid: list[BrainScoreGridCellOut]
+    questions: list[BrainScoreRunQuestionOut]
+    personas: list[BrainScoreRunPersonaOut]
 
 
 class BrainScoreDiagnosisOut(BaseModel):
@@ -110,6 +124,7 @@ class BrainScoreDiagnosisOut(BaseModel):
     explanation: str
     suggested_fix: str
     confidence: str
+    target: Literal["brain", "set"] = "brain"
 
 
 class BrainScoreAttemptOut(BaseModel):
@@ -154,6 +169,11 @@ class BrainScoreDriftDecisionOut(BaseModel):
     attempt_id: str
     drift_state: Literal["open", "confirmed", "rejected"]
     answer_grade: str | None
+
+
+class BrainScoreReviewOut(BaseModel):
+    proposal_id: str
+    proposal_url: str
 
 
 class BrainScoreCompareChangeOut(BaseModel):
@@ -234,8 +254,10 @@ def get_run(run_id: str, admin: dict = Depends(require_admin)):
     """One run with its breakdown and a grid cell per question and persona.
 
     A cell's `grade` and `path` stay null until one of its answers is graded; `change` compares the pair's points
-    with the previous finished run when that run asked the same plan. The grid carries no answer content. Only a
-    read of a run that has ended is audited, so following a running one leaves no trail.
+    with the previous finished run when that run asked the same plan. `questions` and `personas` list every question
+    and persona the run asked, with `removed` set for those no longer in the set, and the question as the run asked
+    it. The grid carries no answer content. Only a read of a run that has ended is audited, so following a running
+    one leaves no trail.
     """
     out = _served(lambda: run_service.run_detail(run_id))
     if out["run"]["status"] not in run_service.ACTIVE_STATUSES:
@@ -282,6 +304,24 @@ def decide_drift(
     )
 
 
+@router.post("/attempts/{attempt_id}/review", response_model=BrainScoreReviewOut)
+def send_to_review(
+    attempt_id: str,
+    admin: dict = Depends(require_admin),
+    _human: dict = Depends(require_human_credential),
+):
+    """Send a miss's diagnosis to Brain review as an improvement proposal, without the answer's figures.
+
+    The proposal waits in Brain's Needs review queue for an admin: its scope is held for the admin to choose who gets
+    it, it carries the person who answered as a suggested scope, applied on approval only when the approving admin may view as them, it is decided by admins only, and it points at the attempt through a reviewer evidence row. `proposal_url` is
+    the page that shows it. A second call returns the same proposal. `404 no_diagnosis`, `403 content_hidden`
+    without the view-as right, `409 diagnosis_targets_set` when the diagnosis says the Brain Score set itself needs
+    the fix, `409 review_in_progress` while another call is sending it. Needs a person's own credential.
+    """
+    proposal_id = _served(lambda: review.send_to_review(attempt_id, user=admin))
+    return {"proposal_id": proposal_id, "proposal_url": review.proposal_url(proposal_id)}
+
+
 @router.get("/compare", response_model=BrainScoreCompareOut, response_model_exclude_unset=True)
 def compare_runs(
     run: str = Query(..., min_length=1, max_length=ID_MAX),
@@ -295,3 +335,25 @@ def compare_runs(
     left out, with `content_hidden`, when the caller may not view as that persona.
     """
     return _served(lambda: run_service.compare_runs(run, against, user=admin), where="query")
+
+
+def _delete_test_data(run_id: str, admin: dict) -> None:
+    from datetime import UTC
+
+    from src.brain_score.service import BrainScoreRefusal
+    from src.brain_testing.cleanup import TestDataNotFound, delete_run_data
+
+    try:
+        delete_run_data(run_id, deleted_by=str(admin.get("id") or ""), now=datetime.now(UTC))
+    except TestDataNotFound:
+        raise BrainScoreRefusal(404, "test_data_not_found", "This run wrote no hidden test data.") from None
+
+
+@router.delete("/runs/{run_id}/test-data", status_code=204, response_class=Response)
+def delete_run_test_data(run_id: str = Path(max_length=ID_MAX), admin: dict = Depends(require_admin)):
+    """Delete the hidden test data a run's story wrote, at once rather than after its 7 days.
+
+    Deleting data that is already gone answers 204 as well. 404 `test_data_not_found` when the run wrote none.
+    """
+    _served(lambda: _delete_test_data(run_id, admin))
+    return Response(status_code=204)

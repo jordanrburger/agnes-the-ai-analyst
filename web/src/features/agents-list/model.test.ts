@@ -285,13 +285,13 @@ describe('copyMadeWords', () => {
         ],
       }).text,
     ).toBe(
-      'Made your own copy, “Pipeline digest (copy)”. Left out: one data package you can’t access, 2 connections you can’t access and one attached item that no longer exists. Attach your own data in Edit agent.',
+      'Made your own copy, “Pipeline digest (copy)”. Left out: one data package you can’t access, 2 connections you can’t access and one attached item that no longer exists. Add your own data with Add in its Works with.',
     )
   })
 
   it('falls back to the count from a server that does not say the kind', () => {
     expect(copyMadeWords({ ...copy, dropped_items: 2 }).text).toBe(
-      'Made your own copy, “Pipeline digest (copy)”. Left out: 2 attached items you can’t access. Attach your own data in Edit agent.',
+      'Made your own copy, “Pipeline digest (copy)”. Left out: 2 attached items you can’t access. Add your own data with Add in its Works with.',
     )
   })
 })

@@ -171,7 +171,7 @@ def test_skills_listing_for_a_human_does_not_take_the_principal_path(client, see
     assert calls == []
 
 
-def test_builder_save_stores_canonical_plugin_scope(client, seeded_app):
+def test_builder_save_stores_canonical_plugin_scope(client, seeded_app, chat_setup_off):
     from src.repositories import marketplace_registry_repo
 
     entity_id = _entity("approved")

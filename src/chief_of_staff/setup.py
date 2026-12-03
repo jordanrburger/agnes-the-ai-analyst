@@ -11,7 +11,7 @@ log = logging.getLogger(__name__)
 
 GUIDE_PATH = Path(__file__).with_name("setup_guide.md")
 CONNECTIONS_PAGE = "/settings/connections"
-SETTINGS_PAGE = "/me/personal-agent"
+SETTINGS_PAGE = "/me/artifact-updates"
 BRIEF_PROMPT = (
     "Write this morning's brief for me. Read my_settings_get for my priorities and tone. From the tools you have, "
     "collect what changed since yesterday's brief in my connected sources (calendar, mail, Slack, Linear, Asana, "
@@ -75,7 +75,7 @@ def person_connections(owner_id: str) -> dict[str, Any]:
     try:
         out["accounts"] = _tool_source_accounts(owner, origin)
     except Exception:
-        log.warning("chief of staff: connections unreadable for %s", owner_id, exc_info=True)
+        log.warning("default agent: connections unreadable for %s", owner_id, exc_info=True)
     return out
 
 
@@ -94,7 +94,7 @@ def guide_section(agent_row: dict[str, Any]) -> str:
         when = WHEN_STARTED if _setup_started(agent_row) else WHEN_NEW
         text = GUIDE_PATH.read_text(encoding="utf-8")
     except Exception:
-        log.warning("chief of staff: setup guide unavailable for %s", agent_row.get("id"), exc_info=True)
+        log.warning("default agent: setup guide unavailable for %s", agent_row.get("id"), exc_info=True)
         return ""
     text = (
         text.replace("{{ when }}", when[0].upper() + when[1:])

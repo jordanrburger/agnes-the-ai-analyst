@@ -52,11 +52,15 @@ def workload_for_surface(surface: Optional[str]) -> str:
 
 
 CHECK_RUN_LABELS = ("corporate_memory", "memory_check_run")
+SCORING_RUN_LABELS = ("brain_score", "answer")
 
 
 def turn_labels(surface: Optional[str], user_email: Optional[str]) -> tuple[str, str]:
+    from app.auth.scoring_identity import is_scoring_runner
     from app.auth.system_users import is_check_runner
 
+    if is_scoring_runner(user_email):
+        return SCORING_RUN_LABELS
     if is_check_runner(user_email):
         return CHECK_RUN_LABELS
     return workload_for_surface(surface), COMPLETION_PURPOSE

@@ -913,6 +913,59 @@ def test_the_schedule_check_names_the_app_the_owner_and_the_agents_standing_writ
     }
 
 
+def test_a_schedule_gets_every_read_of_the_connections_it_uses_but_writes_only_by_name(world, monkeypatch):
+    from app.chat.schedule_tools import check_schedule_tools
+    from src.agent_tool_preflight import ToolRowOut, ToolsetOut
+    from src.repositories import agents_repo
+
+    def row(tool_id, name, source, mutating=False):
+        return ToolRowOut(
+            tool_id=tool_id,
+            name=name,
+            source_id=source.lower(),
+            source_name=source,
+            mutating=mutating,
+            status="limited",
+            code="approval_required",
+        )
+
+    tools = [
+        row("l1", "list_issues", "Linear"),
+        row("l2", "whoami", "Linear"),
+        row("l3", "create_issue", "Linear", mutating=True),
+        row("g1", "search_threads", "Gmail"),
+    ]
+    toolset = ToolsetOut(engine="docker", surface="api", checked_at="now", check="ok", tools=tools)
+    monkeypatch.setattr("src.agent_tool_preflight.resolve_agent_toolset", lambda *a, **k: toolset)
+    agent = agents_repo().get_by_id(world.agent_id)
+
+    checked = check_schedule_tools(agent, "owner1", ["Linear.list_issues"])
+    assert checked.blockers == [] and checked.keys == ["tool:l1", "tool:l2"]
+    assert [bool(g.get("implied")) for g in checked.grants] == [False, True]
+    writes = check_schedule_tools(agent, "owner1", ["Linear.create_issue"])
+    assert writes.keys == ["tool:l1", "tool:l2", "tool:l3"]
+
+
+def test_a_run_nobody_watches_is_not_offered_tools_it_could_only_have_refused(world):
+    from app.chat.tool_approvals import unattended_refused_tool_ids
+    from app.chat.types import Surface
+    from src.repositories import agent_tool_approvals_repo, chat_session_repo
+
+    def entry(tool_id, source_id, name):
+        return SimpleNamespace(tool_id=tool_id, source_id=source_id, source_name=source_id.title(), exposed_name=name)
+
+    entries = [entry("l1", "linear", "list_issues"), entry("l2", "linear", "whoami"), entry("g1", "gmail", "search")]
+    run = chat_session_repo().create_session(user_email=OWNER, surface=Surface.API, agent_id=world.agent_id)
+    chat = chat_session_repo().create_session(user_email=OWNER, surface=Surface.WEB, agent_id=world.agent_id)
+    agent_tool_approvals_repo().replace(world.agent_id, ["tool:l1", "source:gmail"], actor_id="owner1")
+
+    assert unattended_refused_tool_ids(entries, world.agent_id, run.id) == {"l2"}
+    assert unattended_refused_tool_ids(entries, world.agent_id, chat.id) == frozenset()
+    world.flags["approval_level_limit"] = "everything"
+    _level("everything")
+    assert unattended_refused_tool_ids(entries, world.agent_id, run.id) == frozenset()
+
+
 def test_the_agent_tells_its_owner_in_chat_how_its_scheduled_run_went(world):
     from app.auth.access import mint_agent_session_jwt
     from app.chat.types import Surface

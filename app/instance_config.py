@@ -290,6 +290,12 @@ def normalize_renamed_feature_keys(layer: Any) -> Any:
     return {**layer, "features": features}
 
 
+def config_revision() -> tuple[int, tuple[int, int, int, int] | None]:
+    load_instance_config()
+    with _instance_config_lock:
+        return (_reset_generation, _overlay_cache_fingerprint)
+
+
 def _load_instance_config(*, strict: bool = False) -> dict:
     from app.secrets import _state_dir
 
@@ -1373,14 +1379,6 @@ def get_agent_first_prompts_enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("agent_first_prompts"))
-
-
-def get_agent_builder_retired() -> bool:
-    from app.switches import switch_value
-
-    from src.agent_chat_setup.switch import available
-
-    return bool(switch_value("agent_builder_retired")) and available()
 
 
 def get_simple_agents_list_enabled() -> bool:
@@ -3037,6 +3035,13 @@ def get_guardrails_review_model() -> str:
     return resolve_model_tier(raw)
 
 
+GUARDRAILS_REVIEW_MAX_BYTES_BOUNDS = (256 * 1024, 64 * 1024, 1_968_000)
+
+
+def get_guardrails_review_max_bytes() -> int:
+    return _strict_bounded_int("guardrails", "review_max_bytes", GUARDRAILS_REVIEW_MAX_BYTES_BOUNDS)
+
+
 def get_mcp_source_url_strict() -> bool:
     """Whether an MCP source's ``url`` must be https to a public address.
 
@@ -3101,12 +3106,16 @@ COMPANY_DECISIONS_BOUNDS: dict[str, tuple[int, int, int]] = {
 }
 
 
-def _company_decisions_int(key: str) -> int:
-    default, lo, hi = COMPANY_DECISIONS_BOUNDS[key]
-    raw = get_value("company_decisions", key, default=default)
+def _strict_bounded_int(section: str, key: str, bounds: tuple[int, int, int]) -> int:
+    default, lo, hi = bounds
+    raw = get_value(section, key, default=default)
     if not isinstance(raw, int) or isinstance(raw, bool):
         return default
     return max(lo, min(hi, raw))
+
+
+def _company_decisions_int(key: str) -> int:
+    return _strict_bounded_int("company_decisions", key, COMPANY_DECISIONS_BOUNDS[key])
 
 
 def get_company_decisions_request_file_per_minute() -> int:
@@ -3174,9 +3183,7 @@ def get_guardrails_stuck_review_grace_seconds() -> int:
     write, the row would otherwise sit at pending_llm forever — admin
     queue surfaces it indefinitely; submitter never gets a verdict.
 
-    Default 1800s (30 min) comfortably exceeds the Sonnet/Opus p99
-    wall time for the configured ``MAX_REVIEW_BYTES`` payload. Set to
-    0 to disable the reaper entirely.
+    Default 1800s (30 min). Set to 0 to disable the reaper entirely.
     """
     val = get_value("guardrails", "stuck_review_grace_seconds", default=1800)
     try:

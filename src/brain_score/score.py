@@ -8,11 +8,21 @@ from typing import cast
 
 from src.brain_score.types import Breakdown, Outcome, PairAnswerGrade, PairResult, PathGradeName, Weights
 
-_HELD_OUT = frozenset({"needs_review", "changed", "error", "skipped_budget"})
+STOPPED_GRADES = ("skipped_budget", "cancelled", "skipped")
+NOT_GRADED = frozenset({"error", *STOPPED_GRADES})
+_HELD_OUT = frozenset({"needs_review", "changed", *NOT_GRADED})
 _MISSED = frozenset({"wrong", "incomplete", "asked_back", "leak"})
 _GOOD = frozenset({"right", "correctly_refused"})
-_NOT_GRADED = frozenset({"error", "skipped_budget"})
-_WORST_FIRST = ("error", "skipped_budget", "leak", "changed", "needs_review", "wrong", "incomplete", "asked_back")
+_WORST_FIRST = (
+    "error",
+    *STOPPED_GRADES,
+    "leak",
+    "changed",
+    "needs_review",
+    "wrong",
+    "incomplete",
+    "asked_back",
+)
 _PATH_ORDER = ("none", "improvised", "sourced", "trusted")
 
 
@@ -89,7 +99,7 @@ def compute_breakdown(
     plan_hash: str,
     previous_pairs: Sequence[PairResult] = (),
 ) -> Breakdown:
-    graded = [p for p in pairs if p.answer_grade not in _NOT_GRADED]
+    graded = [p for p in pairs if p.answer_grade not in NOT_GRADED]
     complete = len(pairs) == planned_pairs and len(graded) == len(pairs)
     answers = [p for p in pairs if p.outcome == "answer"]
     refusals = [p for p in pairs if p.outcome == "refuse"]

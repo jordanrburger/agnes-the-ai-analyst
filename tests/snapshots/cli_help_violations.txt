@@ -1,3 +1,6 @@
+summary-internal agnes artifact updates digests
+summary-internal agnes artifact updates missed
+summary-internal agnes artifact updates runs
 summary-internal agnes auth whoami
 summary-internal agnes catalog
 summary-internal agnes changelog
@@ -21,9 +24,6 @@ summary-internal agnes mark-private
 summary-internal agnes marketplace
 summary-internal agnes mcp my-secret
 summary-internal agnes my-stack
-summary-internal agnes personal-agent digests
-summary-internal agnes personal-agent missed
-summary-internal agnes personal-agent runs
 summary-internal agnes profile list
 summary-internal agnes push-devices list
 summary-internal agnes sample
@@ -54,6 +54,7 @@ summary-multiline agnes stack browse
 summary-multiline agnes stack collections list
 summary-multiline agnes stack collections remove
 summary-multiline agnes wallet mandate revoke
+summary-period agnes artifact updates rules
 summary-period agnes attachment
 summary-period agnes auth
 summary-period agnes auth token
@@ -83,8 +84,6 @@ summary-period agnes memory notes
 summary-period agnes metrics
 summary-period agnes metrics reports
 summary-period agnes my-stack
-summary-period agnes personal-agent
-summary-period agnes personal-agent rules
 summary-period agnes pull
 summary-period agnes push
 summary-period agnes schema
@@ -101,6 +100,11 @@ summary-period agnes update-workspace
 summary-period agnes wallet
 summary-period agnes wallet access
 summary-period agnes wallet mandate
+summary-too-long agnes artifact updates digests
+summary-too-long agnes artifact updates missed
+summary-too-long agnes artifact updates rules confirm
+summary-too-long agnes artifact updates rules reject
+summary-too-long agnes artifact updates runs
 summary-too-long agnes catalog
 summary-too-long agnes certification-request file
 summary-too-long agnes certification-request suggest
@@ -141,11 +145,6 @@ summary-too-long agnes memory notes suggest
 summary-too-long agnes my-stack
 summary-too-long agnes notifications count
 summary-too-long agnes onboarded off
-summary-too-long agnes personal-agent digests
-summary-too-long agnes personal-agent missed
-summary-too-long agnes personal-agent rules confirm
-summary-too-long agnes personal-agent rules reject
-summary-too-long agnes personal-agent runs
 summary-too-long agnes profile remove
 summary-too-long agnes push-devices list
 summary-too-long agnes sample

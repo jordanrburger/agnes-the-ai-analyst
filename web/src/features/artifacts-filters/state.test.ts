@@ -21,6 +21,7 @@ import {
   splitValues,
   validateSearch,
   withSelection,
+  withoutStatusFilter,
 } from './state'
 
 describe('validateSearch', () => {
@@ -170,6 +171,14 @@ describe('sorting and loading', () => {
 })
 
 describe('filters', () => {
+  it('drops a Draft or Final filter, old ?status= links included, while Draft/Final is off', () => {
+    expect(withoutStatusFilter(validateSearch({ status: 'draft', view: 'mine' }))).toEqual({
+      view: 'mine',
+    })
+    expect(withoutStatusFilter({ state: 'Final,Running' })).toEqual({ state: 'Running' })
+    expect(withoutStatusFilter({ status: 'trashed' })).toEqual({ status: 'trashed' })
+  })
+
   it('maps the URL to a multi-value selection and back', () => {
     const sel = selectionOf({ owner: 'You,Priya Raman', data: 'Live data' })
     expect(sel).toEqual({ data: ['Live data'], owner: ['You', 'Priya Raman'] })
@@ -301,5 +310,40 @@ describe('systems tab', () => {
     const content = [{ ref: 'agnes/data-report@2', kind: 'starter' } as ContentSystemRow]
     expect(findSystem('content:data-report', design, content)?.kind).toBe('content')
     expect(findSystem('design:data-report', design, content)?.kind).toBe('design')
+  })
+})
+
+describe('saved views while Draft/Final is off', () => {
+  it('reads an untouched view as clean and keeps its Draft/Final filter and grouping on save', async () => {
+    const { keepingHiddenStatus, sameDisplay, sameSearch, shownView } = await import('./Views')
+    const stored = {
+      search: { view: 'mine' as const, state: 'Final,Running' },
+      display: { group: 'status' as const, hidden: ['created' as const] },
+    }
+    const shown = shownView(stored, false)
+    expect(shown).toEqual({
+      search: { view: 'mine', state: 'Running' },
+      display: { group: 'none', hidden: ['created'] },
+    })
+    expect(sameSearch(withoutStatusFilter(stored.search), shown.search)).toBe(true)
+    expect(sameDisplay({ ...stored.display, group: 'none' }, shown.display)).toBe(true)
+    expect(shownView(stored, true)).toBe(stored)
+
+    const renamedAsShown = keepingHiddenStatus(shown, stored, false)
+    expect(renamedAsShown).toEqual(stored)
+    const narrowed = keepingHiddenStatus(
+      { search: { view: 'mine' }, display: { group: 'kind', hidden: [] } },
+      stored,
+      false,
+    )
+    expect(narrowed).toEqual({
+      search: { view: 'mine', state: 'Final' },
+      display: { group: 'kind', hidden: [] },
+    })
+    const edited = {
+      search: { view: 'mine' as const },
+      display: { group: 'none' as const, hidden: [] },
+    }
+    expect(keepingHiddenStatus(edited, stored, true)).toBe(edited)
   })
 })

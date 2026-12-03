@@ -2,13 +2,7 @@ import { ButtonInline } from '@keboola/design'
 import { useQueryClient } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
-import {
-  AppLink,
-  matchesAllTerms,
-  NothingFound,
-  PanelFilter,
-  QUICK_FILTER_THRESHOLD,
-} from '../../patterns'
+import { matchesAllTerms, NothingFound, PanelFilter, QUICK_FILTER_THRESHOLD } from '../../patterns'
 import type { AgentSchedulesApi } from '../agent-schedules/api'
 import { cadenceWords } from '../agent-schedules/cadence'
 import type { ScheduleRow } from '../agent-schedules/types'
@@ -28,8 +22,9 @@ export function ScheduleCard({
   onChanged,
   manage,
   runsAvailable,
-  editHref,
   editor,
+  edit,
+  onEditDone,
   title = 'Schedule',
   extra,
 }: {
@@ -41,12 +36,13 @@ export function ScheduleCard({
   onChanged: () => void
   manage: boolean
   runsAvailable: boolean
-  editHref?: string
   editor?: { api: ApiClient; agentId: string }
+  edit?: { id: string; prompt: boolean } | null
+  onEditDone?: () => void
 }) {
   const queryClient = useQueryClient()
   const [query, setQuery] = useState('')
-  const [target, setTarget] = useState<ScheduleTarget | null>(null)
+  const [picked, setTarget] = useState<ScheduleTarget | null>(null)
   const actions = useScheduleActions({
     slug,
     client,
@@ -55,6 +51,11 @@ export function ScheduleCard({
       void queryClient.invalidateQueries({ queryKey: ['agent-panel-activity', slug] }),
   })
   const inPanel = Boolean(editor && manage)
+  const linked: ScheduleTarget | null =
+    edit && inPanel
+      ? { kind: 'edit', id: edit.id, ...(edit.prompt ? { focus: 'prompt' as const } : {}) }
+      : null
+  const target = picked ?? linked
   if (schedules.length === 0 && !inPanel) return null
   const sorted = sortSchedules(schedules)
   const shown = query
@@ -66,6 +67,7 @@ export function ScheduleCard({
     <PanelCard
       card="schedule"
       title={title}
+      expanded={target !== null}
       summary={
         sorted.length === 0
           ? 'None yet'
@@ -90,14 +92,7 @@ export function ScheduleCard({
               ? [
                   ...(inPanel
                     ? [{ label: 'Edit…', onSelect: () => setTarget({ kind: 'edit', id: s.id }) }]
-                    : editHref
-                      ? [
-                          {
-                            label: 'Edit…',
-                            href: `${editHref}&schedule=${encodeURIComponent(s.id)}`,
-                          },
-                        ]
-                      : []),
+                    : []),
                   ...actions.menu(s),
                 ]
               : []
@@ -112,6 +107,7 @@ export function ScheduleCard({
           target={target}
           onDone={(saved) => {
             setTarget(null)
+            onEditDone?.()
             if (saved) onChanged()
           }}
         />
@@ -120,13 +116,6 @@ export function ScheduleCard({
         <div className="sched-list__more">
           <ButtonInline color="link" onClick={() => setTarget({ kind: 'new' })}>
             Add schedule
-          </ButtonInline>
-        </div>
-      ) : null}
-      {editHref && !inPanel ? (
-        <div className="sched-list__more">
-          <ButtonInline color="link" asChild>
-            <AppLink href={editHref}>Manage schedules</AppLink>
           </ButtonInline>
         </div>
       ) : null}

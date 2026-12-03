@@ -272,6 +272,7 @@ class BrainScoreDefinitionListOut(BaseModel):
     data: list[BrainScoreDefinitionOut]
     has_more: bool
     next_cursor: str | None
+    approved_only: bool
 
 
 def _path_sent(body: BrainScoreQuestionIn) -> dict | None:
@@ -280,7 +281,11 @@ def _path_sent(body: BrainScoreQuestionIn) -> dict | None:
 
 @router.get("/summary", response_model=BrainScoreSummaryOut | None)
 def get_summary(admin: dict = Depends(require_admin)):
-    """The pinned set's score, change and what needs attention (the Brain menu line); null with no pinned set."""
+    """The headline set's title, score, change and what needs attention (the Brain menu line).
+
+    The headline set is the pinned set; with none pinned, the set with the most recently finished run, else the
+    oldest set. Null when there is no unarchived set.
+    """
     return service.summary(admin)
 
 
@@ -456,9 +461,11 @@ def find_definitions(
     admin: dict = Depends(require_admin),
     conn: Any = Depends(_get_db),
 ):
-    """Readable approved metrics and certified queries matching `q` (the Should use picker), at most 20.
+    """Definitions matching `q` for the Should use picker, at most 20.
 
-    With `exact=true` only definitions named exactly `q` (ignoring case) are listed, filtered before the cut.
+    With metric governance on (`approved_only`), only approved metrics and certified queries are
+    listed; with it off, every readable metric is. With `exact=true` only definitions named exactly
+    `q` (ignoring case) are listed, filtered before the cut.
     """
     governed = get_metric_governance_enabled()
     search = None if exact else (q or None)
@@ -488,4 +495,81 @@ def find_definitions(
     if exact:
         found = [d for d in found if d["name"].casefold() == q.strip().casefold()]
     found.sort(key=lambda d: (d["name"].casefold(), d["kind"], d["id"]))
-    return {"data": found[:DEFINITIONS_SHOWN], "has_more": len(found) > DEFINITIONS_SHOWN, "next_cursor": None}
+    return {
+        "data": found[:DEFINITIONS_SHOWN],
+        "has_more": len(found) > DEFINITIONS_SHOWN,
+        "next_cursor": None,
+        "approved_only": governed,
+    }
+
+
+class BrainScoreStoryIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    steps: list[dict[str, Any]] = Field(max_length=30)
+
+
+class BrainScoreStoryPersonaOut(BaseModel):
+    id: str
+    label: str | None = None
+
+
+class BrainScoreStoryStepOut(BaseModel):
+    position: int
+    kind: Literal["chat", "brain"]
+    persona: BrainScoreStoryPersonaOut | None = None
+    messages: list[dict[str, str]] | None = None
+    to: str | None = None
+    checks: list[dict[str, Any]] = []
+
+
+class BrainScoreStoryOut(BaseModel):
+    set_id: str
+    digest: str
+    updated_by: str
+    updated_at: datetime
+    steps: list[BrainScoreStoryStepOut]
+
+
+def _story_or_404(set_id: str) -> dict:
+    from src.brain_score import story
+
+    found = story.read_story(set_id)
+    if found is None:
+        raise BrainScoreRefusal(404, "story_not_found", "This set has no story.")
+    return found
+
+
+@router.get("/sets/{set_id}/story", response_model=BrainScoreStoryOut, response_model_exclude_none=True)
+def get_story(set_id: str, admin: dict = Depends(require_admin)):
+    """The set's story: the chats its personas say and the Brain steps a run plays before the questions.
+
+    404 `story_not_found` when the set has none.
+    """
+    return _served(lambda: _story_or_404(set_id))
+
+
+@router.put("/sets/{set_id}/story", response_model=BrainScoreStoryOut, response_model_exclude_none=True)
+def set_story(set_id: str, body: BrainScoreStoryIn, admin: dict = Depends(require_admin)):
+    """Replace the set's story.
+
+    Each step is `{"chat": {"persona", "messages": [{"role", "content"}]}}` or `{"brain": {"to"}}`, with optional
+    `checks`. A persona is named by its id or label and must be one of the set's. A story starts with a chat; a
+    brain step runs the Brain over the chats since the previous one, up to `to` (`analyse`, `capture`, `propose`,
+    `judge`, `store` or `page`, default `store`), and a story that ends on a chat gets one. A check is one of
+    `proposal`, `held`, `stored`, `support`, `decision_request`, `card` or `page`. An invalid story answers 422
+    `invalid_story` with the path of the first problem.
+    """
+    from src.brain_score import story
+
+    document = body.model_dump()
+    return _served(lambda: story.save_story(admin, set_id, document))
+
+
+@router.delete("/sets/{set_id}/story", status_code=204, response_class=Response)
+def remove_story(set_id: str, admin: dict = Depends(require_admin)):
+    """Remove the set's story; its runs ask only the questions again."""
+    from src.brain_score import story
+
+    if not _served(lambda: story.remove_story(admin, set_id)):
+        raise _refusal(BrainScoreRefusal(404, "story_not_found", "This set has no story."), "path")
+    return Response(status_code=204)

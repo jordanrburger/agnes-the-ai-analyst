@@ -1976,8 +1976,17 @@ description: `agnes-config/views.json` read at the app's deployed version (`depl
   `agnes:command` (`{id, target, kind, parameters}`) to the app with the app's origin as target
   origin. When the app's pages are in a left-menu section, the page posts `agnes:menu
   {shown}` so the app can hide its own sidebar; the app posts `agnes:location {tab, title,
-  period, company}` whenever it shows another page, and the page follows it (highlight, `?tab=`
-  replaced, header, Ask context), accepting it only from the framed window and origin. An app
+  period, company, params}` whenever it shows another page, and the page follows it (highlight, `?tab=`
+  replaced, header, Ask context), accepting it only from the framed window and origin. `params`
+  is the app's own plain address parameters for where the person is (a step such as `lens`, a
+  company, a period): the page writes them into its own address with `replace` (no extra history
+  entry, no frame reload), dropping the previous ones, so reload, Back and a shared link reopen the
+  app there. On load, plain extra search parameters of `/apps/view/{slug}` are appended to the tab's
+  path (the tab's own win); a link that changes them on an open page is sent as `agnes:navigate`
+  or reloads the frame. Only lowercase keys up to 32 characters and values of letters, digits and
+  ` ._:+-` up to 128 characters pass, at most five; Agnes's own keys (`tab`, `chat`, `settings`,
+  `ops`, `ask`, `flag`) never reach the app. An app that leaves `params` out keeps the address's
+  parameters on the same page; they never carry over to another page. An app
   whose `agnes:ready` carries `navigate: true` gets `agnes:navigate {tab, path}` when the person
   picks another page in Agnes and should show it with `history.replaceState` (Agnes already
   added the history entry) and answer with `agnes:location`; without an answer for that tab
@@ -2630,6 +2639,10 @@ Which scheduler rows moved to the queue vs. stayed synchronous HTTP, and
 why: [`jobs-classification.md`](jobs-classification.md).
 
 ---
+
+### Brain Score
+
+A confirmed Brain Score run enqueues the chat-bound job `brain-score-run` (`app/worker/kinds_brain_score.py`), which asks every planned question as every persona through `run_one_shot(..., scoring=...)` on the chat loop, one attempt at a time per persona and up to `brain_score.parallel_attempts` personas at once, reserving each attempt's estimated cost against the run budget and charging the attempt its answer, judge and diagnosis calls, revalidating the initiator's authority before every attempt, and grading, drift-checking and diagnosing in the job's own threads (`src/brain_score/runner.py`); a reclaimed job releases every ungraded attempt the lost worker held and runs it again. An answer has two copies, the attempt row (`brain_score_attempts`) and the runner's archived chat session, and both follow the instance's chat retention: purging a session also clears the answer, tools, drift and diagnosis of its attempts, keeping grades, points and cost; removing a set removes its expectations, their history and its attempts through the foreign keys.
 
 ## Coordination Backend
 

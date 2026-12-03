@@ -7,7 +7,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from src.agent_runs import ACTIVE_STATUSES, ATTENTION_STATUSES, end_reason, fix_for, run_report
+from src.agent_runs import ACTIVE_STATUSES, ATTENTION_STATUSES, attention_text, end_reason, fix_for, run_report
 
 logger = logging.getLogger(__name__)
 
@@ -25,12 +25,14 @@ _FILE_KINDS = {
 
 AI_SETUP_FIX = "Ask an admin to connect an AI model"
 INSTANCE_RUN_BUDGET_FIX = "Ask an admin to raise the spending limits for background runs in Instance settings"
+INSTANCE_RUN_BUDGET_REASON = "It hit the spending limit for background runs, set in Instance settings"
 
 _KNOWN_ERRORS: dict[str, tuple[str, str]] = {
     "kai_integration_not_configured": ("The AI service isn't set up on this workspace.", "ai_setup"),
-    "run_budget_exhausted": ("It ran out of its spending limit for one run.", "limit"),
-    "budget_exhausted": ("It used up its monthly token budget.", "limit"),
-    "wait_exhausted": ("It waited too long for an answer and gave up.", "limit"),
+    "run_budget_exhausted": ("It hit its per-run budget.", "limit"),
+    "budget_exhausted": ("It used up its monthly budget.", "limit"),
+    "wait_exhausted": ("It gave up waiting for an answer.", "limit"),
+    "start_deadline_passed": ("It waited too long to start and didn't run.", "unavailable"),
 }
 _AUTH = re.compile(r"unauthori[sz]ed|forbidden|invalid[ _-]?token|\bcredentials?\b|\b40[13]\b", re.I)
 _UNREACHABLE = re.compile(
@@ -40,7 +42,7 @@ _UNREACHABLE = re.compile(
 )
 _MACHINE_LEAD = re.compile(r"^([a-z][\w.-]*:\s*[^.]*\b[45]\d\d\b[^.]*\.)\s+(\S.+)$", re.I | re.S)
 _STATUS_IN_TEXT = re.compile(r"(?:^|:\s*|\bHTTP\s*|\bstatus(?: code)?\s*)([45]\d\d)\b", re.I)
-_GENERIC_FAILURE = "Something went wrong while it ran. Trying again usually helps."
+_GENERIC_FAILURE = "Something went wrong while it ran."
 
 
 def _to_you(text: str) -> str:
@@ -51,6 +53,7 @@ def _to_you(text: str) -> str:
 def _looks_machine(text: str) -> bool:
     return bool(
         re.search(r"\b[a-z0-9]+_[a-z0-9_]+\b", text)
+        or "__" in text
         or re.match(r"^[a-z][\w .-]*:\s", text, re.I)
         or re.search(r"\b[A-Z]\w*(Error|Exception):", text)
         or re.search(r"traceback|exception|\berror:", text, re.I)
@@ -61,14 +64,15 @@ def _looks_machine(text: str) -> bool:
 def _by_status(status: int, ai: bool) -> tuple[str, str]:
     who = "The AI service" if ai else "A service it uses"
     if status in (401, 403):
-        return f"{who} refused its access. A connection or key may need to be set up again.", "auth"
+        fix = "An admin needs to check its key." if ai else "Sign in to it again."
+        return f"{who} refused access. {fix}", "auth"
     if status in (408, 504):
-        return f"{who} took too long to answer. Trying again usually helps.", "unavailable"
+        return f"{who} took too long to answer.", "unavailable"
     if status == 429:
-        return f"{who} was busy and asked it to slow down. Trying again later usually helps.", "unavailable"
+        return f"{who} was busy.", "unavailable"
     if status < 500:
-        return f"{who} turned down its request.", "rejected"
-    return f"{who} didn't answer. Trying again usually helps.", "unavailable"
+        return f"{who} rejected its request.", "rejected"
+    return f"{who} didn't answer.", "unavailable"
 
 
 def plain_error(message: str | None, code: str | None = None) -> dict[str, str] | None:
@@ -198,7 +202,12 @@ def run_fix(row: Mapping[str, Any], agent_id: str | None = None) -> dict[str, An
     budget = (load_effective_profile(agent_id or row.get("agent_id")) or {}).get("run_budget_usd")
     if budget is None:
         if _copilot_background_run(row.get("id")):
-            return {"kind": "admin", "label": INSTANCE_RUN_BUDGET_FIX, "href": None}
+            return {
+                "kind": "admin",
+                "label": INSTANCE_RUN_BUDGET_FIX,
+                "href": None,
+                "reason": INSTANCE_RUN_BUDGET_REASON,
+            }
         return fix
     return {**fix, "label": f"{fix['label']} (now ${float(budget):,.2f} a run)"}
 
@@ -210,12 +219,8 @@ def run_error(
 ) -> dict[str, Any] | None:
     if report_kind not in ("problem", "question") or row.get("status") not in ATTENTION_STATUSES:
         return None
-    question = str(row.get("attention_reason") or "").strip() if report_kind == "question" else ""
-    plain = (
-        None
-        if question
-        else plain_error(row.get("attention_reason") or row.get("error_message"), row.get("error_code"))
-    )
+    question = str(attention_text(row) or "").strip() if report_kind == "question" else ""
+    plain = None if question else plain_error(attention_text(row) or row.get("error_message"), row.get("error_code"))
     text = question or (plain["text"] if plain else "")
     if len(text) > ERROR_TEXT_MAX_CHARS:
         text = text[: ERROR_TEXT_MAX_CHARS - 1].rstrip() + "…"
@@ -231,7 +236,7 @@ def run_error(
     if fix is None:
         section = run_fix(row)
         if section and section.get("href") and section["kind"] == "section":
-            fix = {"label": section["label"], "href": section["href"]}
+            fix = {"label": section["label"], "href": section["href"], "reason": section.get("reason")}
         elif section and section["label"] == INSTANCE_RUN_BUDGET_FIX:
             fix = {"label": section["label"], "href": None}
     return {

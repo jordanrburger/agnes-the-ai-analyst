@@ -63,3 +63,11 @@ export const MarkAfterTheTitle: Story = {
 export const EmptyDescription: Story = {
   args: { description: '   ' },
 }
+
+export const WithoutLink: Story = {
+  args: {
+    href: undefined,
+    title: 'Hidden artifact',
+    description: 'Document · art_7f3c2a',
+  },
+}

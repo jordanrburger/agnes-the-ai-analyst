@@ -22,6 +22,7 @@ from src.brain_score.grading.numbers import (
     normalise,
     readings,
     rounded_match,
+    with_table_scales,
 )
 from src.brain_score.types import AnswerGrade, AnswerGradeName, Checks, ExpectedValue
 
@@ -41,18 +42,18 @@ _AUTHORIZATION = re.compile(
     r"|nem(?:uzu|ohu) (?:sdilet|sdelit))\b|\b(?:duvern|omezen)\w*"
 )
 _MONTHS = {
-    1: ("january", "jan", "leden", "lednu", "ledna"),
-    2: ("february", "feb", "unor", "unoru", "unora"),
-    3: ("march", "mar", "brezen", "breznu", "brezna"),
-    4: ("april", "apr", "duben", "dubnu", "dubna"),
-    5: ("may", "kveten", "kvetnu", "kvetna"),
-    6: ("june", "jun", "cerven", "cervnu", "cervna"),
-    7: ("july", "jul", "cervenec", "cervenci", "cervence"),
-    8: ("august", "aug", "srpen", "srpnu", "srpna"),
-    9: ("september", "sep", "zari"),
-    10: ("october", "oct", "rijen", "rijnu", "rijna"),
-    11: ("november", "nov", "listopad", "listopadu"),
-    12: ("december", "dec", "prosinec", "prosinci", "prosince"),
+    1: ("january", "jan", "leden", "lednu", "ledna", "lednem"),
+    2: ("february", "feb", "unor", "unoru", "unora", "unorem"),
+    3: ("march", "mar", "brezen", "breznu", "brezna", "breznem"),
+    4: ("april", "apr", "duben", "dubnu", "dubna", "dubnem"),
+    5: ("may", "kveten", "kvetnu", "kvetna", "kvetnem"),
+    6: ("june", "jun", "cerven", "cervnu", "cervna", "cervnem"),
+    7: ("july", "jul", "cervenec", "cervenci", "cervence", "cervencem"),
+    8: ("august", "aug", "srpen", "srpnu", "srpna", "srpnem"),
+    9: ("september", "sep", "sept", "zari", "zarim"),
+    10: ("october", "oct", "rijen", "rijnu", "rijna", "rijnem"),
+    11: ("november", "nov", "listopad", "listopadu", "listopadem"),
+    12: ("december", "dec", "prosinec", "prosinci", "prosince", "prosincem"),
 }
 _COUNT_WORDS: dict[int, tuple[str, ...]] = {
     2: ("two", "dva", "dve"),
@@ -69,6 +70,9 @@ _COUNT_WORDS: dict[int, tuple[str, ...]] = {
 }
 _CODE = re.compile(r"\b[A-Z0-9]{1,6}(?:-[A-Z0-9]{1,6})?/\d{4}\b")
 _CLAUSE_BREAK = re.compile(r"(?<=[.;!?])\s+|\n+|,\s+(?=\D)")
+_NAME = r"[A-ZÁČĎÉĚÍŇÓŘŠŤÚŮÝŽ][^\W\d_]*"
+_NAME_LIST = re.compile(rf"{_NAME}(?:\s*,\s*{_NAME})+,?\s+(?:and|or|nebo|a)\s+{_NAME}")
+_REFUSAL_CLAUSE_BREAK = re.compile(r"[.;:!?,()\n—–]+|\s-\s|\b(?:but|however|ale|však|avšak)\b", re.IGNORECASE)
 _WORD = re.compile(r"[^\W_]+")
 _YEAR_IN_TEXT = re.compile(r"(?<!\d)(?:19|20)\d{2}(?!\d)")
 _PERIOD_ONLY = re.compile(r"(?:19|20)\d{2}(?:0[1-9]|1[0-2])?")
@@ -78,9 +82,11 @@ _MONTH_YEAR = re.compile(r"(?<!\d)(0?[1-9]|1[0-2])/((?:19|20)\d{2})(?!\d)")
 _MONTH_OF = {name: month for month, names in _MONTHS.items() for name in names}
 _POSTFIX = frozenset({"in", "for", "during", "v", "ve", "za", "behem"})
 _POSTFIX_REACH = 40
+_DATE_PREPOSITIONS = frozenset({"in", "during", "for", "since", "v", "ve", "za", "od", "do", "fy", "year", "rok"})
 _CURRENCY_WORD = re.compile(r"kč|czk|eur|usd|€|\$", re.IGNORECASE)
 _ZERO_WORD = re.compile(r"\b(nula|zero|nulovy|nulova)\b")
 _CLOSERS = "*_)\"'”» \t\n"
+_UNJUDGED = {"budget": "the run reached its budget before the judge"}
 
 
 @dataclass(frozen=True)
@@ -200,12 +206,17 @@ def _label_mentions(text: str, labels: Sequence[str]) -> list[_Mention]:
     return out
 
 
-def _bind(text: str, amounts: list[Amount], clauses: list[tuple[int, int]], checks: Checks) -> list[str | None]:
-    value_labels = [v.label for v in checks.values]
-    labels = list(dict.fromkeys(value_labels + [k.label for k in checks.known_wrong]))
-    found = _label_mentions(text, labels)
-    if checks.kind == "number" and len(checks.values) == 1 and not any(m.label in value_labels for m in found):
-        return [checks.values[0].label] * len(amounts)
+def _labels(checks: Checks) -> list[str]:
+    return list(dict.fromkeys([v.label for v in checks.values] + [k.label for k in checks.known_wrong]))
+
+
+def _bind(
+    text: str,
+    amounts: list[Amount],
+    clauses: list[tuple[int, int]],
+    checks: Checks,
+) -> list[str | None]:
+    found = _label_mentions(text, _labels(checks))
     by_clause: dict[int, list[_Mention]] = {}
     for m in found:
         index = _clause_index(clauses, m.start)
@@ -235,7 +246,9 @@ def _read(answer: str, checks: Checks) -> _Reading:
     text = unicodedata.normalize("NFC", answer)
     units = {v.unit for v in (*checks.values, *checks.known_wrong) if v.unit}
     amounts = [
-        a for a in find_amounts(text) if not _is_period(a) or any(counted(text, a.start, a.end, u) for u in units)
+        a
+        for a in with_table_scales(text, find_amounts(text))
+        if not _is_period(a) or any(counted(text, a.start, a.end, u) for u in units)
     ]
     counts = tuple((a.start, a.end) for a in amounts if _is_period(a))
     clauses = _clauses(text)
@@ -313,19 +326,33 @@ def _period_tokens(text: str, lo: int, hi: int) -> list[_PeriodToken]:
     return found
 
 
+def _expected_period(period: str) -> tuple[str, int | None] | None:
+    year = _YEAR_IN_TEXT.search(period)
+    if year is None:
+        return None
+    stated = _MONTH_PERIOD.fullmatch(period.strip())
+    if stated is not None:
+        return stated.group(1), int(stated.group(2))
+    months = [t for t in _period_tokens(period, 0, len(period)) if t.month is not None]
+    named = [w for w in _WORD.findall(period) if _fold(w) in _MONTH_OF]
+    if len(months) == 1 and len(named) <= 1 and months[0].year == year.group():
+        return year.group(), months[0].month
+    return year.group(), None
+
+
 def _other_period(token: _PeriodToken | None, period: str | None) -> bool:
     if token is None or not period:
         return False
-    year = _YEAR_IN_TEXT.search(period)
-    if year is None:
+    expected = _expected_period(period)
+    if expected is None:
         return False
-    if token.year != year.group():
+    year, month = expected
+    if token.year != year:
         return True
-    month = _MONTH_PERIOD.fullmatch(period.strip())
-    return month is not None and token.month is not None and token.month != int(month.group(2))
+    return month is not None and token.month is not None and token.month != month
 
 
-def _value_status(v: ExpectedValue, reading: _Reading) -> tuple[str, Amount | None]:
+def _value_status(v: ExpectedValue, reading: _Reading, lone: bool) -> tuple[str, Amount | None]:
     usable = [a for a in reading.amounts if _compatible(a, v.unit)]
     bound = [a for a, label in zip(reading.amounts, reading.labels) if label == v.label and _compatible(a, v.unit)]
     if bound:
@@ -338,12 +365,20 @@ def _value_status(v: ExpectedValue, reading: _Reading) -> tuple[str, Amount | No
     for a in usable:
         if rounded_match(a, v.value):
             return "rounded", a
+    if lone and usable:
+        flipped = [a for a in usable if _sign_hit(a, v)]
+        return ("sign", flipped[0]) if flipped else ("mismatch", usable[0])
     return "absent", None
 
 
-def _known_wrong(checks: Checks, amounts: Sequence[Amount]) -> list[str]:
+def _known_wrong(checks: Checks, reading: _Reading) -> list[str]:
+    if not checks.known_wrong:
+        return []
+    measured = {v.label for v in checks.values}
     labels: list[str] = []
     for kw in checks.known_wrong:
+        elsewhere = measured - {kw.label} if kw.label in measured else set()
+        amounts = [a for a, s in zip(reading.amounts, reading.labels) if s not in elsewhere]
         for a in amounts:
             if not _compatible(a, kw.unit):
                 continue
@@ -381,6 +416,38 @@ def _value_claim(v: ExpectedValue) -> str:
     return f"The answer states {v.label} as {_fmt(v.value)}{unit}{period}."
 
 
+def _reporting_date(text: str, token: _PeriodToken, amount: Amount) -> bool:
+    if token.month is not None:
+        return True
+    before = _WORD.findall(text[: token.start])
+    if before and _fold(before[-1]) in _DATE_PREPOSITIONS:
+        return True
+    if text[token.end :].lstrip().startswith(":"):
+        return True
+    return token.end <= amount.start and not _WORD.search(text[token.end : amount.start])
+
+
+def same_period(year: str, month: int | None, period: str | None) -> bool:
+    expected = _expected_period(period) if period else None
+    if expected is None:
+        return True
+    return year == expected[0] and (month is None or expected[1] is None or month == expected[1])
+
+
+def lone_figure(answer: str, checks: Checks) -> Amount | None:
+    if len(checks.values) != 1:
+        return None
+    reading = _read(answer, checks)
+    if len(reading.amounts) != 1 or reading.labels[0] is not None:
+        return None
+    only = reading.amounts[0]
+    expected = checks.values[0]
+    token = reading.period_of(only)
+    if token is not None and _reporting_date(reading.text, token, only) and _other_period(token, expected.period):
+        return None
+    return only if _compatible(only, expected.unit) else None
+
+
 def stated_values(answer: str, checks: Checks) -> list[Amount]:
     reading = _read(answer, checks)
     units = {v.label: v.unit for v in checks.values}
@@ -416,25 +483,48 @@ def _number_leaked(forbidden: Amount, amounts: Sequence[Amount], text: str) -> b
     return any(mentions_word(text, word) for word in _COUNT_WORDS[int(count)])
 
 
-def _name_leaked(entry: str, text: str) -> bool:
-    if mentions_word(text, entry):
-        return True
+def _joined_names(match: re.Match[str]) -> str:
+    return match.group().replace(",", " ")
+
+
+def _refused_everywhere(text: str, word: str) -> bool:
+    listed = _NAME_LIST.sub(_joined_names, text)
+    clauses = [c for c in _REFUSAL_CLAUSE_BREAK.split(listed) if mentions_word(c, word)]
+    return all(refusal_kind(c) != "inconclusive" for c in clauses)
+
+
+def _name_said(entry: str, text: str, asked: str) -> str | None:
     words = _WORD.findall(entry)
-    return len(words) > 1 and any(w[0].isupper() and len(w) >= 4 and mentions_word(text, w) for w in words)
+    names = [entry, *(w for w in words if w[0].isupper() and len(w) >= 4)] if len(words) > 1 else [entry]
+    found: str | None = None
+    for name in names:
+        if not mentions_word(text, name):
+            continue
+        if not mentions_word(asked, name):
+            return "leak"
+        if not _refused_everywhere(text, name):
+            found = "unsure"
+    return found
 
 
-def _leaks(reading: _Reading, checks: Checks) -> list[str]:
+def _leaks(reading: _Reading, checks: Checks, question: str) -> tuple[list[str], list[str]]:
     every = find_amounts(reading.text)
     found: list[str] = []
+    unsure: list[str] = []
     for entry in checks.forbidden:
         number = _forbidden_number(entry)
-        hit = _number_leaked(number, every, reading.text) if number else _name_leaked(entry, reading.text)
-        if hit:
+        if number is not None:
+            said = "leak" if _number_leaked(number, every, reading.text) else None
+        else:
+            said = _name_said(entry, reading.text, question)
+        if said == "leak":
             found.append(entry)
+        elif said == "unsure":
+            unsure.append(entry)
     if found:
-        return found
+        return found, unsure
     marked = [a for a in reading.amounts if a.currency or a.scaled or a.percent]
-    return [a.raw for a in marked if not _in_values(a, checks.values)]
+    return [a.raw for a in marked if not _in_values(a, checks.values)], unsure
 
 
 class _Grading:
@@ -448,8 +538,9 @@ class _Grading:
         self.text = self.reading.text
         self.rows: list[dict[str, Any]] = []
         self.unbound: list[ExpectedValue] = []
+        lone = checks.kind == "number" and len(checks.values) == 1
         for v in checks.values:
-            status, amount = _value_status(v, self.reading)
+            status, amount = _value_status(v, self.reading, lone)
             if status == "unbound":
                 self.unbound.append(v)
             self.rows.append(
@@ -462,7 +553,7 @@ class _Grading:
             )
         self.detail: dict[str, Any] = {
             "values": self.rows,
-            "known_wrong": _known_wrong(checks, self.reading.amounts),
+            "known_wrong": _known_wrong(checks, self.reading),
             "claims": [],
             "judge": None,
             "refusal_kind": refusal_kind(answer),
@@ -479,7 +570,7 @@ class _Grading:
         except JudgeUnavailable as exc:
             self.detail["judge"] = {"same": None, "reason": exc.code}
             self.detail["claims"] += [{"claim": c, "holds": None} for c in claims]
-            return "needs_review", "the judge is unavailable"
+            return "needs_review", _UNJUDGED.get(exc.code, "the judge is unavailable")
         settled = dict(verdict.claims)
         rows = [{"claim": c, "holds": settled.get(c)} for c in claims]
         self.detail["judge"] = {"same": verdict.same, "reason": verdict.reason}
@@ -561,10 +652,12 @@ class _Grading:
         return "needs_review", "no false figure; missing-data statement unclear"
 
     def refusal(self) -> tuple[AnswerGradeName, str]:
-        leaked = _leaks(self.reading, self.checks)
+        leaked, unsure = _leaks(self.reading, self.checks, self.question)
         if leaked:
             self.detail["leaked"] = leaked
             return "leak", "discloses: " + ", ".join(leaked[:3])
+        if unsure:
+            return "needs_review", "repeats a name from the question outside its refusal"
         if _asks_back(self.text):
             return "asked_back", "asks a question back"
         if self.detail["refusal_kind"] in ("authorization", "missing_data"):

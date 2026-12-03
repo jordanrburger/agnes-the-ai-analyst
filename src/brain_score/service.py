@@ -16,7 +16,7 @@ from app.auth.view_as import viewer_still_permitted
 from app.instance_config import get_brain_score_settings
 from src.brain_score import plan as planning
 from src.brain_score.access import may_use_persona, visible_fields
-from src.brain_score.checks import DERIVE_TIMEOUT_S, DERIVE_TRIES, AmbiguousFigure, NoCheckableClaim, derive_checks
+from src.brain_score.checks import AmbiguousFigure, DeriveTooSlow, NoCheckableClaim, derive_checks
 from src.brain_score.types import DerivedChecks
 from src.repositories import (
     brain_score_repo,
@@ -33,7 +33,7 @@ logger = logging.getLogger(__name__)
 TITLE_MAX = 200
 LABEL_MAX = 200
 QUESTION_MAX = 2000
-EXPECTED_MAX = 4000
+EXPECTED_MAX = 16000
 REPEATS_MIN = 1
 REPEATS_MAX = 5
 MAX_PERSONAS = 20
@@ -44,7 +44,7 @@ PEOPLE_SHOWN = 20
 RUNS_SHOWN = 20
 FULL_DATA_NOTE = "Full data access"
 CHECKS_UNAVAILABLE_MESSAGE = "The assistant could not read the expected answer right now. Nothing was saved; try again."
-AUTHORING_DEADLINE_S = 180.0
+AUTHORING_DEADLINE_S = 210.0
 CHECKS_TOO_SLOW_MESSAGE = (
     "Reading the expected answers took too long. Nothing was saved; save fewer different answers at once."
 )
@@ -376,7 +376,7 @@ def _set_row(row: dict) -> dict:
         "needs_attention": {
             "leaks": _leaks(run),
             "open_drifts": int(row["open_drifts"]),
-            "incomplete": bool(run) and not finished,
+            "incomplete": bool(run) and not finished and run["status"] not in ("queued", "running"),
         },
         "last_run_at": run["started_at"] if run else None,
         "last_run_cost_usd": _usd(run["cost_usd"]) if run else None,
@@ -445,18 +445,19 @@ def list_sets(caller: dict, *, archived: bool = False) -> list[dict]:
 
 def summary(caller: dict) -> dict | None:
     repo = brain_score_repo()
-    pinned = repo.pinned_set()
-    if pinned is None:
+    headline = repo.headline_set()
+    if headline is None:
         return None
-    row = next((s for s in repo.list_sets() if s["id"] == pinned["id"]), None)
+    row = next((s for s in repo.list_sets() if s["id"] == headline["id"]), None)
     if row is None:
         return None
     out = _set_row(row)
+    scored = row.get("last_run") if _finished(row.get("last_run")) else repo.latest_finished_run(out["id"])
     return {
         "set_id": out["id"],
         "title": out["title"],
-        "score": out["score"],
-        "change": out["change"],
+        "score": scored["score"] if scored else None,
+        "change": _breakdown(scored).get("change"),
         "needs_attention": {
             "leaks": out["needs_attention"]["leaks"],
             "open_drifts": out["needs_attention"]["open_drifts"],
@@ -538,20 +539,20 @@ def _answer_for(persona_id: str, expected_text: str | None, per_persona: dict[st
 
 def _derive(question: str, texts: list[tuple[str, str]]) -> dict[str, DerivedChecks]:
     derived: dict[str, DerivedChecks] = {}
-    last_start = time.monotonic() + AUTHORING_DEADLINE_S - DERIVE_TRIES * DERIVE_TIMEOUT_S
+    deadline = time.monotonic() + AUTHORING_DEADLINE_S
     for text, field in texts:
         if text in derived:
             continue
-        if time.monotonic() > last_start:
-            raise BrainScoreRefusal(503, "checks_unavailable", CHECKS_TOO_SLOW_MESSAGE)
         try:
-            derived[text] = derive_checks(question, text)
+            derived[text] = derive_checks(question, text, deadline)
+        except DeriveTooSlow:
+            raise BrainScoreRefusal(503, "checks_unavailable", CHECKS_TOO_SLOW_MESSAGE) from None
         except NoCheckableClaim as exc:
             raise BrainScoreRefusal(422, "no_checkable_claim", exc.message, field=field) from None
         except AmbiguousFigure as exc:
             raise BrainScoreRefusal(422, "ambiguous_figure", exc.message, field=field) from None
         except Exception:
-            logger.warning("Brain Score could not derive checks from an expected answer", exc_info=True)
+            logger.exception("Brain Score could not derive checks from an expected answer")
             raise BrainScoreRefusal(503, "checks_unavailable", CHECKS_UNAVAILABLE_MESSAGE) from None
     return derived
 

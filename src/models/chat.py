@@ -46,9 +46,10 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
+from src.models.brain_testing import TestRunTagged
 
 
-class ChatSession(Base):
+class ChatSession(TestRunTagged, Base):
     """Per-session chat transcript header (v68)."""
 
     __tablename__ = "chat_sessions"
@@ -190,7 +191,7 @@ class AgentThreadPostReceipt(Base):
     __table_args__ = (Index("idx_agent_thread_post_receipts_producer", "producer_id"),)
 
 
-class ChatMessage(Base):
+class ChatMessage(TestRunTagged, Base):
     """Single chat message within a session (v68)."""
 
     __tablename__ = "chat_messages"

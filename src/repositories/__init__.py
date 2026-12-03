@@ -461,6 +461,8 @@ __all__ = [
     "push_deliveries_repo",
     "chat_card_facts_repo",
     "fast_path_decisions_repo",
+    "brain_test_data_repo",
+    "brain_test_held_repo",
     "agent_voice_settings_repo",
     "user_preferences_repo",
     "daily_budget_topups_repo",
@@ -1721,6 +1723,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "fast_path_decisions": {
         PG: ("src.repositories.fast_path_decisions_pg", "FastPathDecisionsPgRepository"),
+    },
+    "brain_test_data": {
+        PG: ("src.repositories.brain_test_data_pg", "BrainTestDataPgRepository"),
+    },
+    "brain_test_held": {
+        PG: ("src.repositories.brain_test_held_pg", "BrainTestHeldPgRepository"),
     },
     "push_deliveries": {
         PG: ("src.repositories.push_deliveries_pg", "PushDeliveriesPgRepository"),
@@ -3213,6 +3221,14 @@ def chat_card_facts_repo() -> Any:
 
 def fast_path_decisions_repo() -> Any:
     return _build("fast_path_decisions")
+
+
+def brain_test_data_repo() -> Any:
+    return _build("brain_test_data")
+
+
+def brain_test_held_repo() -> Any:
+    return _build("brain_test_held")
 
 
 def agent_pauses_repo() -> Any:

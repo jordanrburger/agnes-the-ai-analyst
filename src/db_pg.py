@@ -44,6 +44,7 @@ import sqlalchemy as sa
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from src.audit_context import auto_correlation_id
+from src.brain_testing.context import every_test_run
 from src.observability import worker_load
 
 
@@ -285,6 +286,22 @@ _HOLD_FRAMEWORK_MODULES = frozenset(
 
 
 _reserved_loop: asyncio.AbstractEventLoop | None = None
+_connection_wait_sink: contextvars.ContextVar[Any] = contextvars.ContextVar("pg_connection_wait_sink", default=None)
+
+
+def set_connection_wait_sink(sink: Any) -> contextvars.Token:
+    return _connection_wait_sink.set(sink)
+
+
+def reset_connection_wait_sink(token: contextvars.Token) -> None:
+    _connection_wait_sink.reset(token)
+
+
+def _report_connection_wait(sink: Any, seconds: float) -> None:
+    try:
+        sink.pg_waited(seconds)
+    except Exception:
+        logging.getLogger(__name__).debug("db_pg: a connection wait could not be reported", exc_info=True)
 
 
 def reserve_connections_for_running_loop() -> None:
@@ -420,6 +437,8 @@ class LoopReservedQueuePool(sa.pool.QueuePool):
     def connect(self) -> sa.pool.PoolProxiedConnection:
         holds = self._connection_holds
         hold = holds.begin()
+        sink = _connection_wait_sink.get()
+        asked = time.monotonic() if sink is not None else 0.0
         try:
             connection = self._connect_under_hold(hold)
         except sa.exc.TimeoutError:
@@ -431,6 +450,9 @@ class LoopReservedQueuePool(sa.pool.QueuePool):
         except BaseException:
             holds.end(hold)
             raise
+        finally:
+            if sink is not None:
+                _report_connection_wait(sink, time.monotonic() - asked)
         if worker_load.active():
             worker_load.pool_acquired(hold.since, self.checkedout(), self._load_capacity())
         record_info = connection.record_info
@@ -1368,6 +1390,7 @@ def _apply_renumbered_revision_repair(engine: sa.Engine, current: str) -> None:
             )
 
 
+@every_test_run()
 def ensure_pg_at_head() -> None:
     """Bring the Postgres schema to the head Alembic revision at startup.
 

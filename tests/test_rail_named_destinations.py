@@ -73,7 +73,7 @@ class TestRedirectsOn:
             "/library?section=memory_domain": "/memory",
             "/library?section=skill": "/marketplace?section=skill",
             "/library?section=plugin": "/marketplace?section=plugin",
-            "/library?section=agent": "/agents?view=templates",
+            "/library?section=agent": "/agents",
             "/library?scope=available": "/marketplace",
             "/library?view=connections&sel=mcp_source%3Alinear": "/settings/connections?source=linear",
             "/library?view=connections": "/settings/connections",

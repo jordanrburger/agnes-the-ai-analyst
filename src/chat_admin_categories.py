@@ -115,6 +115,8 @@ ROUTE_CATEGORIES: dict[str, str] = {
     "POST /api/admin/bigquery/test-connection": "secrets_and_sign_in",
     "DELETE /api/admin/brain-score/personas/{persona_id}": "deletes_and_purges",
     "DELETE /api/admin/brain-score/questions/{question_id}": "deletes_and_purges",
+    "DELETE /api/admin/brain-score/runs/{run_id}/test-data": "deletes_and_purges",
+    "DELETE /api/admin/brain-score/sets/{set_id}/story": "deletes_and_purges",
     "POST /api/admin/brain-score/runs/{run_id}/cancel": "other_admin",
     "POST /api/admin/brain-score/sets": "knowledge",
     "PATCH /api/admin/brain-score/sets/{set_id}": "knowledge",
@@ -123,6 +125,7 @@ ROUTE_CATEGORIES: dict[str, str] = {
     "POST /api/admin/brain-score/sets/{set_id}/questions": "knowledge",
     "POST /api/admin/brain-score/sets/{set_id}/questions/reorder": "knowledge",
     "POST /api/admin/brain-score/sets/{set_id}/unarchive": "knowledge",
+    "PUT /api/admin/brain-score/sets/{set_id}/story": "knowledge",
     "POST /api/admin/cache-warmup/run": "tables",
     "POST /api/admin/certification-requests/{request_id}/resolve": "knowledge",
     "POST /api/admin/certified-queries/{query_id}/check": "semantic",
@@ -517,6 +520,7 @@ _DELETES = frozenset(
         "issue-connector-maintenance",
         "artifacts-access-ends",
         "service-account-token-expiry",
+        "brain-test-cleanup",
     }
 )
 
@@ -585,6 +589,7 @@ FIXED_JOB_KINDS: dict[str, str] = {
     "artifacts-reconcile": "internal_job",
     "artifacts-refresh": "internal_job",
     "brain-fast-path": "internal_job",
+    "brain-score-run": "internal_job",
     "session-facets": "break_glass",
     "session-sensitivity-rate": "break_glass",
     "session-taxonomy-name": "break_glass",

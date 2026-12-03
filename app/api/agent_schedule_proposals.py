@@ -181,6 +181,7 @@ class ScheduleToolOut(BaseModel):
     source: str
     mutating: bool
     standing: bool = False
+    implied: bool = False
 
 
 class ScheduleTermsOut(BaseModel):
@@ -576,12 +577,18 @@ def _recheck_tools(
         return None
 
     def added(grants: list[dict[str, Any]]) -> set[str]:
-        return {str(grant["key"]) for grant in grants if not grant.get("standing")}
+        return {str(grant["key"]) for grant in grants if not grant.get("standing") and not grant.get("implied")}
 
-    fresh = _checked_tools(
-        agent, owner_id, list(names), _CONFIRM_MESSAGES, apps=list(proposal.get("tool_apps") or [])
-    ).grants
-    if not added(fresh) <= added(proposal.get("tool_grants") or []):
+    shown = list(proposal.get("tool_grants") or [])
+    read_sources = {grant.get("source_id") for grant in shown if grant.get("implied")}
+    fresh = [
+        grant
+        for grant in _checked_tools(
+            agent, owner_id, list(names), _CONFIRM_MESSAGES, apps=list(proposal.get("tool_apps") or [])
+        ).grants
+        if not grant.get("implied") or grant.get("source_id") in read_sources
+    ]
+    if not added(fresh) <= added(shown):
         raise _err(409, "schedule_tools_changed")
     return fresh
 

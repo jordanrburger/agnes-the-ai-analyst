@@ -58,7 +58,7 @@ receiver can tell instances apart.
 
 - An agent run ends: which agent, how it ended, how long it took, the tokens it
   used and what they cost.
-- A proposal is approved or rejected, either an agent-builder change or a note
+- A proposal is approved or rejected, either a change to an agent or a note
   in an agent's memory.
 
 **Tools**

@@ -11,6 +11,7 @@ from sqlalchemy.exc import IntegrityError
 
 from src.accounts.catalog import fk_user_id_columns
 from src.accounts.errors import is_conflict
+from src.brain_testing.visibility import visible_sql, with_run
 from src.corporate_memory.scope import KIND_AGENT_USER, KIND_USER, Scope
 from src.user_identity import normalize_email
 
@@ -260,6 +261,9 @@ _AGENT_REFS: tuple[Ref, ...] = (
     *_moves("brain_score_expectation_history", "changed_by"),
     *_moves("brain_score_runs", "started_by"),
     *_moves("brain_score_attempts", "drift_decided_by"),
+    *_moves("brain_test_data", "deleted_by"),
+    *_moves("brain_test_held", "recipient"),
+    *_moves("brain_score_stories", "updated_by"),
     *_moves("agent_voice_settings", "updated_by"),
     *_moves("agent_webhooks", "owner_user_id"),
     *_moves("personal_agent_notices", "actor_user_id"),
@@ -537,6 +541,7 @@ _POLYMORPHIC_REFS: tuple[Ref, ...] = (
     *_not_refs("chat_channel_scope_items", "declared_resource_id", "resource_id"),
     *_not_refs("corrections", "subject_id"),
     *_not_refs("improvement_proposals", "target_id"),
+    *_not_refs("brain_test_held", "target_id"),
     *_not_refs("issue_responder_moves", "to_responder_id"),
     *_not_refs("issue_triage", "responder_id"),
     *_not_refs("knowledge_repository_leases", "holder_ref"),
@@ -794,10 +799,11 @@ def _scope_needles(old: str) -> dict[str, Any]:
 def _memory_revision_scope(conn: Connection, old: str, new: str) -> tuple[int, int]:
     rows = conn.execute(
         sa.text(
-            "SELECT id, scope FROM memory_item_revisions WHERE scope = :plain "
-            "OR (scope LIKE 'agent:%' AND right(scope, :n) = :suffix) FOR UPDATE"
+            "SELECT id, scope FROM memory_item_revisions WHERE (scope = :plain "
+            "OR (scope LIKE 'agent:%' AND right(scope, :n) = :suffix)) "
+            f"AND {visible_sql('memory_item_revisions')} FOR UPDATE"
         ),
-        _scope_needles(old),
+        with_run(_scope_needles(old)),
     ).all()
     changed = 0
     for row in rows:
@@ -814,10 +820,11 @@ def _memory_revision_scope(conn: Connection, old: str, new: str) -> tuple[int, i
 def _memory_placement_scope(conn: Connection, old: str, new: str) -> tuple[int, int]:
     rows = conn.execute(
         sa.text(
-            "SELECT signal_id, scope FROM memory_signal_placements WHERE scope = :plain "
-            "OR (scope LIKE 'agent:%' AND right(scope, :n) = :suffix) FOR UPDATE"
+            "SELECT signal_id, scope FROM memory_signal_placements WHERE (scope = :plain "
+            "OR (scope LIKE 'agent:%' AND right(scope, :n) = :suffix)) "
+            f"AND {visible_sql('memory_signal_placements')} FOR UPDATE"
         ),
-        _scope_needles(old),
+        with_run(_scope_needles(old)),
     ).all()
     changed = 0
     for row in rows:
@@ -837,9 +844,10 @@ def _improvement_proposal_scope(conn: Connection, old: str, new: str) -> tuple[i
         sa.text(
             "SELECT id, payload->>'scope' AS scope FROM improvement_proposals "
             "WHERE jsonb_typeof(payload) = 'object' AND (payload->>'scope' = :plain "
-            "OR (payload->>'scope' LIKE 'agent:%' AND right(payload->>'scope', :n) = :suffix)) FOR UPDATE"
+            "OR (payload->>'scope' LIKE 'agent:%' AND right(payload->>'scope', :n) = :suffix)) "
+            f"AND {visible_sql('improvement_proposals')} FOR UPDATE"
         ),
-        _scope_needles(old),
+        with_run(_scope_needles(old)),
     ).all()
     changed = 0
     for row in rows:

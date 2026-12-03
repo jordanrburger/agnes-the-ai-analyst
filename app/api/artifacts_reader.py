@@ -123,9 +123,11 @@ from app.file_response import DisconnectAwareFileResponse
 from src.artifacts import (
     covers,
     engagement,
+    lifecycle,
     original_dates,
     previews,
     recent_opens,
+    refresh_timing,
     row_cap,
     usage_telemetry,
     verified_metrics,
@@ -494,7 +496,9 @@ _LIVE = Depends(live_data_dependency)
 
 
 def _data(request: Request, share_id: str) -> DataContext:
-    return verify_data_token(request, share_id)
+    context = verify_data_token(request, share_id)
+    refresh_timing.token_checked(request)
+    return context
 
 
 _DATA = Depends(_data)
@@ -1070,7 +1074,7 @@ def _meta_payload(ctx: ReaderContext) -> dict:
     payload: dict[str, Any] = {
         "share_id": pub["share_id"],
         "title": pub["title"],
-        "status": pub["status"],
+        "status": lifecycle.visible_status(pub["status"]),
         "visibility": pub["visibility"],
         "head_version": pub["head_version"],
         "head_mode": pub["head_mode"],
@@ -1082,7 +1086,7 @@ def _meta_payload(ctx: ReaderContext) -> dict:
         "content_system": _visible_content_system(pub.get("content_system_ref"), ctx),
         "writing_style": _visible_content_system(pub.get("writing_style_ref"), ctx),
         "protected": password_active(pub),
-        "expires_at": _iso_expiry(pub.get("expires_at")),
+        "expires_at": _iso_expiry(pub.get("expires_at")) if lifecycle.status_enabled() else None,
         "presentation": pub.get("presentation") or "available",
         "updated_at": str(original_dates.effective_updated(pub) or ""),
         "your_level": ctx.level,
@@ -1293,7 +1297,6 @@ def llms_txt() -> Response:
     to know what it is holding. The machine-readable twin is ``/context``.
     """
     from app.instance_config import get_public_url
-    from app.switches import switch_value
 
     base = _host_origin()
     main = get_public_url().rstrip("/")
@@ -1399,8 +1402,7 @@ Before publishing a version (Editors): read /meta and /versions, send the
 is refused with 409 base_not_head: re-read, re-apply, publish), always send `markdown_source` alongside HTML,
 always send a one-to-two sentence `summary` and a few `keywords` (they are
 what the artifacts list shows and searches).
-{"Final marks a completed creation phase; ordinary edit permissions still apply, and updates keep the Final status." if switch_value("artifact_settings_redesign") else 'Stop if the artifact status is "final" (its versions are frozen).'}
-"""
+{_final_instruction()}"""
     if embed_support.embeds_enabled():
         body += (
             "\nEmbeds: in an HTML page, mark a link with the bare attribute data-agnes-embed, "
@@ -2183,9 +2185,7 @@ def _menu_tail(
                         edit_url = manage_url + "?edit=1"
                     else:
                         edit_url = manage_url + "?" + urlencode({"edit": "1", "page": str(page["id"])})
-                    edit_label = (
-                        f"Edit with {get_instance_brand_short()}" if entry.route == "agnes" else "Edit"
-                    )
+                    edit_label = f"Edit with {get_instance_brand_short()}" if entry.route == "agnes" else "Edit"
     context_query = pages.space_context_query(space_parent) if space_parent else {}
     nearby_url = _nearby_url(ctx, page, context_query) if "nearby" not in hidden else None
     from app.artifacts import similar
@@ -2227,8 +2227,8 @@ def _menu_tail(
         selection_comment=knowledge_enabled()
         and (page is not None or number is None or number == pub.get("head_version")),
         presentation=presentation if presentation is not None else str(pub.get("presentation") or "available"),
-        status=str(pub.get("status") or "draft"),
-        expires_at=_iso_expiry(pub.get("expires_at")),
+        status=lifecycle.visible_status(str(pub.get("status") or "draft")),
+        expires_at=_iso_expiry(pub.get("expires_at")) if lifecycle.status_enabled() else None,
         discuss_url=discuss_url,
         ask_url=ask_url,
         version=number if number is not None else pub.get("head_version"),
@@ -2289,7 +2289,7 @@ def _serves_sheet(ctx: ReaderContext, number: Any) -> bool:
 NUMBERS_DATA_MODES = ("shared", "viewer")
 
 
-def verifiable_numbers_capability(artifact: dict, *, signed_in: bool, version: Any = None) -> bool:
+def verifiable_numbers_capability(artifact: dict, *, signed_in: bool, version: Any = None, live: Any = None) -> bool:
     from app.instance_config import get_metric_governance_enabled
 
     if not get_metric_governance_enabled() or not signed_in:
@@ -2302,7 +2302,25 @@ def verifiable_numbers_capability(artifact: dict, *, signed_in: bool, version: A
     from src.repositories import artifacts_repo
 
     row = artifacts_repo().get_version(artifact["id"], int(number))
-    return bool((row or {}).get("queries_metrics"))
+    if not (row or {}).get("queries_metrics"):
+        return False
+    return not _direct_open_offered_for(artifact, live)
+
+
+def _direct_open_offered_for(artifact: dict, live: Any = None) -> bool:
+    from src.artifacts import manifest_cache
+
+    if (artifact.get("data_mode") or "none") != "viewer" or not manifest_cache.enabled():
+        return False
+    if live is None:
+        from src.artifacts.live_data import live_data_service
+
+        live = live_data_service()
+    try:
+        return not _runs_with_own_sign_in(live.manifest(artifact))
+    except Exception:
+        log.warning("artifacts: could not tell whether %s opens directly", artifact.get("id"), exc_info=True)
+        return False
 
 
 def _has_verifiable_numbers(ctx: ReaderContext) -> bool:
@@ -2605,6 +2623,19 @@ def _present_tail(ctx: ReaderContext, *, head: bool = False, entry: str | None =
     return ("\n" + tag).encode("utf-8")
 
 
+def _final_instruction() -> str:
+    from app.switches import switch_value
+
+    if not lifecycle.status_enabled():
+        return ""
+    if switch_value("artifact_settings_redesign"):
+        return (
+            "Final marks a completed creation phase; ordinary edit permissions still apply, and updates keep the "
+            "Final status.\n"
+        )
+    return 'Stop if the artifact status is "final" (its versions are frozen).\n'
+
+
 def _iso_expiry(value: Any) -> str | None:
     """``expires_at`` as a T-separated ISO-8601 string, or ``None``.
 
@@ -2681,13 +2712,14 @@ def _status_tail(ctx: ReaderContext, number: int | None) -> bytes:
     from app.instance_config import artifacts_config
 
     status_bars_cfg = artifacts_config()
+    status_on = lifecycle.status_enabled()
     tag = pages.status_bar_script_tag(
-        status=str(pub.get("status") or "draft"),
+        status=str(pub.get("status") or "draft") if status_on else pages.STATUS_NONE,
         owner_name=owner_name,
         owner_email=owner_email,
         may_finalize=may_finalize,
         detail_url=detail_url,
-        expires_at=_iso_expiry(pub.get("expires_at")),
+        expires_at=_iso_expiry(pub.get("expires_at")) if status_on else None,
         hold_state=hold_state,
         hold_message=hold_message,
         support_url=support_url,
@@ -3001,7 +3033,12 @@ def _guest_validity(pub: dict) -> dict | None:
     from app.switches import switch_value
 
     iso = _iso_expiry(pub.get("expires_at"))
-    if not iso or pub.get("status") == "trashed" or not switch_value("artifact_settings_redesign"):
+    if (
+        not iso
+        or pub.get("status") == "trashed"
+        or not switch_value("artifact_settings_redesign")
+        or not lifecycle.status_enabled()
+    ):
         return None
     try:
         moment = datetime.fromisoformat(iso.replace("Z", "+00:00"))
@@ -3140,7 +3177,7 @@ def _guest_reader(
         page_title=page_title,
         version=shown,
         latest_version=None if page_id else int(head),
-        status=str(pub.get("status") or ""),
+        status=str(lifecycle.visible_status(pub.get("status")) or ""),
         link_ends_at=_iso_expiry(pub.get("public_link_ends_at")),
         valid_until=_guest_validity(pub),
         owner_name=_guest_owner_name(ctx),
@@ -4882,7 +4919,7 @@ def live(ctx: ReaderContext = _META) -> Response:
         "versions_count": len(versions),
         "comment_threads": len(visible),
         "comment_replies": sum(len(thread.get("replies") or []) for thread in visible),
-        "status": ctx.artifact["status"],
+        "status": lifecycle.visible_status(ctx.artifact["status"]),
     }
     response = JSONResponse(payload)
     apply_chrome_headers(response)
@@ -4941,7 +4978,7 @@ def versions(request: Request, format: str = "json", ctx: ReaderContext = _READ)
                 "head_version": head,
                 "reader_version": reader_version_if_behind({**ctx.artifact, "head_version": head}),
                 "head_mode": ctx.artifact["head_mode"],
-                "status": ctx.artifact["status"],
+                "status": lifecycle.visible_status(ctx.artifact["status"]),
                 # Only an Editor publishes; everyone else comments.
                 "may_publish": ctx.actor is not None and at_least(ctx.level, "manage"),
                 "versions": payload,
@@ -5735,7 +5772,7 @@ def list_comments(
     response = JSONResponse(
         {
             "share_id": ctx.share_id,
-            "status": ctx.artifact["status"],
+            "status": lifecycle.visible_status(ctx.artifact["status"]),
             "head_version": ctx.artifact.get("head_version"),
             "comments_open": bool(ctx.artifact.get("comments_open", True)),
             "comments_visible": bool(ctx.artifact.get("comments_visible", True)),
@@ -6103,7 +6140,9 @@ def data_manifest(ctx: DataContext = _DATA_READ, live=_LIVE) -> Response:
         for entry in manifest["queries"]:
             entry["auto_refresh_due"] = False
     manifest["held"] = hold
-    manifest["numbers"] = verifiable_numbers_capability(ctx.artifact, signed_in=ctx.user is not None)
+    manifest["numbers"] = verifiable_numbers_capability(ctx.artifact, signed_in=ctx.user is not None, live=live)
+    if not hold and direct_open_offered(ctx, live):
+        manifest["direct"] = True
     from src.artifacts import prepared_numbers
 
     prepared = None if hold or ctx.user is None else prepared_numbers.manifest_flag(ctx.artifact, ctx.claims, ctx.user)
@@ -6440,6 +6479,7 @@ def data_refresh(request: Request, progressive: bool = False, ctx: DataContext =
     plus ``next_allowed_at``, because the caller is a panel rendering itself,
     and a ``429`` would just make it show nothing.
     """
+    entered = refresh_timing.clock()
     mode = ctx.artifact.get("data_mode") or "none"
     if mode == "none":
         raise ArtifactError("data_disabled", 409, "this artifact does not have live data")
@@ -6456,7 +6496,7 @@ def data_refresh(request: Request, progressive: bool = False, ctx: DataContext =
         if progressive:
             from app.artifacts import viewer_refresh_runs
 
-            run = viewer_refresh_runs.start(ctx, live, request)
+            run = viewer_refresh_runs.start(ctx, live, request, entered)
             if run is not None:
                 return _data_json(
                     {
@@ -6468,10 +6508,28 @@ def data_refresh(request: Request, progressive: bool = False, ctx: DataContext =
                     },
                     status_code=202,
                 )
-        answer = live.refresh_viewer(ctx.artifact, viewer=ctx.user)
-        from src.artifacts import prepared_numbers
+        timing = refresh_timing.begin(
+            "inline_fallback" if progressive else "inline",
+            user_id=ctx.user_id,
+            share_id=str(ctx.artifact.get("share_id") or ""),
+            entered=entered,
+            request=request,
+        )
+        refresh_timing.admitted(timing, entered)
+        status, failure = "failed", None
+        try:
+            with refresh_timing.active(timing):
+                answer = live.refresh_viewer(ctx.artifact, viewer=ctx.user)
+                from src.artifacts import prepared_numbers
 
-        prepared_numbers.keep_after_open(live, ctx.artifact, ctx.user, ctx.claims, request)
+                with refresh_timing.phase("keep_ms"):
+                    prepared_numbers.keep_after_open(live, ctx.artifact, ctx.user, ctx.claims, request)
+            status = "done"
+        except Exception as exc:
+            failure = exc
+            raise
+        finally:
+            refresh_timing.finish(timing, status=status, error_type=refresh_timing.error_code(failure))
         return _data_body(_viewer_refresh_answer(request, ctx, live, answer))
     from src.artifacts.live_data import shared_refresh_pending
 
@@ -6532,6 +6590,129 @@ def data_refresh_progress(
     if (ctx.artifact.get("data_mode") or "none") != "viewer":
         raise ArtifactError("refresh_run_unknown", 404, "no such refresh for this page")
     return _data_body(_viewer_progress_answer(request, ctx, live, run_id, after))
+
+
+def direct_open_offered(ctx: DataContext, live: Any) -> bool:
+    return ctx.user is not None and not render_bound(ctx.claims or {}) and _direct_open_offered_for(ctx.artifact, live)
+
+
+def _direct_unavailable() -> ArtifactError:
+    return ArtifactError(
+        "direct_unavailable", 404, "this report does not open its numbers in one request; use a refresh instead"
+    )
+
+
+def _direct_admissible(ctx: DataContext) -> None:
+    from src.artifacts import manifest_cache
+
+    if (ctx.artifact.get("data_mode") or "none") != "viewer" or ctx.user is None or not manifest_cache.enabled():
+        raise _direct_unavailable()
+    if render_bound(ctx.claims or {}):
+        raise _direct_unavailable()
+
+
+DIRECT_BODY_MAX_BYTES = 65536
+
+
+async def _direct_body(request: Request) -> dict:
+    media_type = (request.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
+    if media_type != "application/json":
+        raise ArtifactError("unsupported_media_type", 415, "the body must be sent as application/json")
+    declared = request.headers.get("content-length")
+    if declared is not None and declared.isdigit() and int(declared) > DIRECT_BODY_MAX_BYTES:
+        raise _direct_body_too_large()
+    received = bytearray()
+    async for chunk in request.stream():
+        received.extend(chunk)
+        if len(received) > DIRECT_BODY_MAX_BYTES:
+            raise _direct_body_too_large()
+    try:
+        payload = json.loads(bytes(received))
+    except ValueError as exc:
+        raise ArtifactError("invalid_body", 400, "a JSON object body is required") from exc
+    if not isinstance(payload, dict):
+        raise ArtifactError("invalid_body", 400, "a JSON object body is required")
+    return payload
+
+
+def _direct_body_too_large() -> ArtifactError:
+    return ArtifactError(
+        "body_too_large", 413, f"the request body is over {DIRECT_BODY_MAX_BYTES} bytes; name fewer queries"
+    )
+
+
+def _direct_plan(request: Request, ctx: DataContext, live: Any, body: dict) -> tuple[list[Any], int, int, str]:
+    from app.artifacts import direct_stream
+
+    generation = body.get("generation")
+    if isinstance(generation, bool) or not isinstance(generation, int) or not 0 <= generation <= 2**31:
+        raise ArtifactError("invalid_body", 400, "generation must be a whole number")
+    hold = _viewer_hold(ctx)
+    if hold:
+        from src.artifacts.code_review import hold_error
+
+        raise hold_error(hold)
+    live.refuse_view_as_passthrough(ctx.artifact, ctx.user)
+    live.require_person_session(ctx.artifact, ctx.user, request)
+    queries = live.direct_queries(ctx.artifact, body.get("queries"))
+    admission = direct_stream.admit(ctx.user_id)
+    try:
+        live.charge_direct_open(ctx.artifact, ctx.user)
+    except BaseException:
+        direct_stream.release(admission)
+        raise
+    return queries, generation, direct_stream.buffered_lines(live.viewer_query_workers()), admission
+
+
+@router.post("/p/{share_id}/data/query", dependencies=[Depends(_require_host_scope)])
+async def data_query(request: Request, ctx: DataContext = _DATA, live=_LIVE) -> Response:
+    """Run the named queries of a per-reader report for this reader and stream each result as it finishes.
+
+    Body ``{queries: [name, ...], generation}``: the queries run with their
+    published defaults, as this reader, at most the reader's live-data query
+    slots at once. The answer is ``application/x-ndjson``: one line per query
+    in the order they finish, ``{name, generation, columns, rows, row_count,
+    truncated, refreshed_at, ms}`` or ``{name, generation, error: {code,
+    status, message}}``, then ``{done: true, generation}``. Nothing is kept on
+    the server. With the ``artifact_live_direct`` switch off, or for a report
+    that is not per-reader, it answers ``404 direct_unavailable`` and the page
+    uses the refresh.
+    """
+    from starlette.concurrency import run_in_threadpool
+
+    from app.artifacts import direct_stream
+
+    entered = refresh_timing.clock()
+    await run_in_threadpool(_direct_admissible, ctx)
+    timing = refresh_timing.begin(
+        "direct",
+        user_id=ctx.user_id,
+        share_id=str(ctx.artifact.get("share_id") or ""),
+        entered=entered,
+        request=request,
+    )
+    try:
+        body = await _direct_body(request)
+        queries, generation, buffered, admission = await run_in_threadpool(_direct_plan, request, ctx, live, body)
+    except Exception as exc:
+        refresh_timing.admitted(timing, entered)
+        await run_in_threadpool(
+            refresh_timing.finish, timing, status="refused", error_type=refresh_timing.error_code(exc)
+        )
+        raise
+    refresh_timing.admitted(timing, entered)
+    run = direct_stream.start(
+        live,
+        ctx,
+        request,
+        queries,
+        generation=generation,
+        timing=timing,
+        buffered=buffered,
+        admission=admission,
+        stall_s=float(max(1, int(live.limits.get("query_timeout_s", 60)))),
+    )
+    return direct_stream.response(run, request)
 
 
 def _prepared_gate(request: Request, ctx: DataContext, live: Any) -> None:

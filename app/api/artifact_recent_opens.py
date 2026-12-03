@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.artifacts.access import require_artifact_level, require_artifacts_enabled
 from app.auth.dependencies import get_current_user
-from src.artifacts import recent_opens
+from src.artifacts import lifecycle, recent_opens
 from src.audit_helpers import log_safe
 
 log = logging.getLogger(__name__)
@@ -280,7 +280,7 @@ def _mark_changed(repo: Any, user_id: str, items: list[dict]) -> list[dict]:
     return items
 
 
-def _item(entry: dict, readable: dict | None, public: dict | None) -> dict:
+def _item(entry: dict, readable: dict | None, public: dict | None, *, status_on: bool) -> dict:
     base = {
         "artifact_id": str(entry["artifact_id"]),
         "last_opened_at": entry["last_opened_at"],
@@ -293,7 +293,7 @@ def _item(entry: dict, readable: dict | None, public: dict | None) -> dict:
             "owner_name": readable.get("owner_name") or readable.get("owner_email"),
             "web_url": "/artifacts/" + quote(str(entry["artifact_id"]), safe=""),
             "reader_url": _reader_url(str(readable["share_id"])) if readable.get("share_id") else None,
-            "status": readable.get("status"),
+            "status": lifecycle.visible_status(readable.get("status"), enabled=status_on),
             "updated_at": readable.get("updated_at"),
             "owner_user_id": str(readable["owner_user_id"]) if readable.get("owner_user_id") else None,
             "content_kind": readable.get("content_kind"),
@@ -308,7 +308,7 @@ def _item(entry: dict, readable: dict | None, public: dict | None) -> dict:
             "accessible": True,
             "title": public.get("title"),
             "reader_url": _reader_url(str(entry["opened_share_id"])),
-            "status": public.get("status"),
+            "status": lifecycle.visible_status(public.get("status"), enabled=status_on),
             "updated_at": public.get("updated_at"),
         }
     return {**base, "accessible": False, "title_seen": entry["title_seen"]}
@@ -360,7 +360,7 @@ def list_recent_artifacts(
     minute after your last open); one you can no
     longer open carries only ``title_seen``, the title it had when you opened
     it. Pass ``next_cursor`` back as ``cursor`` for the next page. Your own
-    personal artifact agent sees only the items within its reach. The sign-in of
+    Artifact updates sees only the items within its reach. The sign-in of
     ``agnes auth login`` and of the iPhone app reads this list with the surface
     it has, and changes nothing in it. Answers ``404 recent_artifacts_disabled``
     while the feature is off.
@@ -399,10 +399,14 @@ def _person_page(
     entries = entries[:limit]
     readable = _readable_rows(caller, [str(e["artifact_id"]) for e in entries])
     public = _public_link_rows([e for e in entries if str(e["artifact_id"]) not in readable])
+    status_on = lifecycle.status_enabled()
     items = _mark_changed(
         repo,
         caller.user_id,
-        [_item(e, readable.get(str(e["artifact_id"])), public.get(str(e["artifact_id"]))) for e in entries],
+        [
+            _item(e, readable.get(str(e["artifact_id"])), public.get(str(e["artifact_id"])), status_on=status_on)
+            for e in entries
+        ],
     )
     return items, (entries[-1] if more and entries else None)
 
@@ -426,7 +430,8 @@ def _agent_page(
     )
     more = len(entries) > limit
     entries = entries[:limit]
-    items = _mark_changed(repo, caller.user_id, [_item(entry, entry, None) for entry in entries])
+    status_on = lifecycle.status_enabled()
+    items = _mark_changed(repo, caller.user_id, [_item(entry, entry, None, status_on=status_on) for entry in entries])
     return items, (entries[-1] if more and entries else None)
 
 
