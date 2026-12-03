@@ -202,6 +202,12 @@ STATE_CASES = [
         State.CI_PENDING,
         Verdict.WAIT,
     ),
+    (
+        {"auto_merge_since": _at(4), "base_changed_at": _at(100), "ci_run_at": _at(110), "checks": ()},
+        130,
+        State.CI_PENDING,
+        Verdict.WAIT,
+    ),
     ({"state": "MERGED"}, 30, State.MERGED, Verdict.DONE),
     ({"state": "CLOSED"}, 30, State.CLOSED, Verdict.DONE),
     ({"is_draft": True}, 30, State.DRAFT, Verdict.ESCALATE),
