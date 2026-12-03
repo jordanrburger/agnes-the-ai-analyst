@@ -72943,10 +72943,17 @@
             "type": "string"
           },
           "name": {
-            "maxLength": 255,
-            "minLength": 1,
-            "title": "Name",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
           },
           "word": {
             "anyOf": [
@@ -72962,9 +72969,6 @@
             "title": "Word"
           }
         },
-        "required": [
-          "name"
-        ],
         "title": "DocumentCountsQuery",
         "type": "object"
       },

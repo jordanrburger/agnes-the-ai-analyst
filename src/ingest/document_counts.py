@@ -34,7 +34,7 @@ _WORD_COUNT_TYPES = PREPARED_TEXT_TYPES | {"log", "text"}
 class DocumentCountsQuery:
     __pydantic_config__ = ConfigDict(extra="forbid")
 
-    name: Annotated[str, Field(min_length=1, max_length=255)]
+    name: Annotated[str, Field(min_length=1, max_length=255)] | None = None
     match: Literal["prefix", "exact"] = "exact"
     date_from: date | None = None
     date_to: date | None = None
@@ -111,7 +111,7 @@ class _IncompleteSelection(Exception):
 
 
 def _select_inventory(principal: Any, collection_id: str, query: DocumentCountsQuery) -> _Inventory:
-    name = _fold(query.name)
+    name = None if query.name is None else _fold(query.name)
     selected: list[tuple[DocumentEntry, date | None]] = []
     revisions = []
     managed = False
@@ -127,7 +127,7 @@ def _select_inventory(principal: Any, collection_id: str, query: DocumentCountsQ
             suffix = PurePath(entry.filename).suffix
             title = entry.filename if suffix[1:].isdecimal() else entry.filename.removesuffix(suffix)
             candidate = _fold(title)
-            if not (candidate == name if query.match == "exact" else candidate.startswith(name)):
+            if name is not None and not (candidate == name if query.match == "exact" else candidate.startswith(name)):
                 continue
             day = _filename_date(title)
             if dated:
@@ -180,7 +180,8 @@ def run_document_counts(
     note_file_revisions: Callable[[tuple[tuple[str, str], ...]], None] | None = None,
     note_managed_file_revisions: Callable[[tuple[tuple[str, str], ...]], None] | None = None,
 ) -> DocumentCountsResult:
-    if query.match not in ("exact", "prefix") or not 0 < len(query.name) <= 255 or not query.name.strip():
+    bad_name = query.name is not None and not (0 < len(query.name) <= 255 and query.name.strip())
+    if query.match not in ("exact", "prefix") or bad_name:
         raise ValueError("Provide a filename or prefix up to 255 characters")
     if query.date_from and query.date_to and query.date_to < query.date_from:
         raise ValueError("The end date must be on or after the start date")
