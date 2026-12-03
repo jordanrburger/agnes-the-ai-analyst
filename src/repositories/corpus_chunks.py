@@ -8,11 +8,11 @@ Template: src/repositories/corpus_files.py.
 
 from __future__ import annotations
 
-import secrets
 from typing import TYPE_CHECKING, Any
 
 import duckdb
 
+from src.search.chunk_ids import chunk_ids
 from src.search.chunk_window import CHUNK_WINDOW_SQL
 from src.search.words import words
 
@@ -135,13 +135,13 @@ class CorpusChunksRepository:
             emb = chunk.get("embedding")
             if emb is not None and len(emb) != _EMBED_DIM:
                 raise ValueError(f"embedding must be {_EMBED_DIM}-dim, got {len(emb)}")
-        for chunk in chunks:
-            chunk_id = "ck_" + secrets.token_hex(8)
+        for chunk_id, chunk in zip(chunk_ids(chunks), chunks):
             self.conn.execute(
                 "INSERT INTO corpus_chunks "
                 "(id, corpus_id, file_id, ordinal, text, embedding, "
                 " section_path, page, bbox, metadata) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT (id) DO UPDATE SET ordinal = EXCLUDED.ordinal, page = EXCLUDED.page",
                 [
                     chunk_id,
                     chunk["corpus_id"],

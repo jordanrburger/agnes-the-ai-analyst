@@ -116,6 +116,29 @@ def test_add_many_then_list_for_file_round_trips(repo):
     assert "Second chunk" in texts
 
 
+def test_a_chunk_keeps_its_id_while_its_section_and_text_do_not_change(repo):
+    def rows(*texts):
+        return [
+            {"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": i, "text": text} for i, text in enumerate(texts)
+        ]
+
+    def ids():
+        return [c["id"] for c in repo.list_for_file(FILE_ID)]
+
+    repo.add_many(rows("alpha", "repeated", "repeated"))
+    first = ids()
+    assert len(set(first)) == 3
+
+    repo.add_many(rows("alpha", "repeated", "repeated"))
+    assert ids() == first
+
+    repo.delete_for_file(FILE_ID)
+    repo.add_many(rows("alpha changed", "repeated", "repeated"))
+    after = ids()
+    assert after[1:] == first[1:]
+    assert after[0] != first[0]
+
+
 def test_ordinal_ordering_preserved(repo):
     chunks = [
         {"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 2, "text": "Third"},

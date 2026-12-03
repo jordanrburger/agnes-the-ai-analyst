@@ -8,7 +8,6 @@ by ``tests/db_pg/test_corpus_chunks_contract.py``.
 from __future__ import annotations
 
 import logging
-import secrets
 import time
 from typing import TYPE_CHECKING, Any
 
@@ -29,6 +28,7 @@ from src.ingest.embeddings import (
     serving_model_key,
 )
 from src.db_pg import exceeded_statement_bound
+from src.search.chunk_ids import chunk_ids
 from src.search.chunk_window import CHUNK_WINDOW_SQL
 from src.search import collection_mirror
 from src.search.index_mirror import mirror_safely
@@ -177,11 +177,9 @@ class CorpusChunksPgRepository:
             embedding = chunk.get("embedding")
             if embedding is not None and len(embedding) != dim:
                 raise ValueError(f"embedding must be {dim}-dim, got {len(embedding)}")
-        added: list[str] = []
+        added = chunk_ids(chunks)
         with self._engine.begin() as conn:
-            for chunk in chunks:
-                chunk_id = "ck_" + secrets.token_hex(8)
-                added.append(chunk_id)
+            for chunk_id, chunk in zip(added, chunks):
                 embedding = chunk.get("embedding")
                 conn.execute(
                     sa.text(
@@ -190,7 +188,8 @@ class CorpusChunksPgRepository:
                         " section_path, page, bbox, metadata) "
                         "VALUES (:id, :corpus_id, :file_id, :ordinal, :text, "
                         f"        to_tsvector('{_FTS_CONFIG}', :tsv_text), :embedding, :embedding_model, "
-                        "        :section_path, :page, :bbox, :metadata)"
+                        "        :section_path, :page, :bbox, :metadata) "
+                        "ON CONFLICT (id) DO UPDATE SET ordinal = EXCLUDED.ordinal, page = EXCLUDED.page"
                     ),
                     {
                         "id": chunk_id,
