@@ -970,12 +970,10 @@ def test_home_page_data_tells_home_which_features_it_can_show(monkeypatch: pytes
 
     monkeypatch.setattr(spa, "_artifacts_available", lambda: False)
     monkeypatch.setattr(spa, "get_agent_profiles_enabled", lambda: True)
-    monkeypatch.setattr(spa, "_home_guided_add_enabled", lambda: False)
     monkeypatch.setattr(spa, "_home_focus_enabled", lambda *_: False)
     assert page_data.home_page_data(PLAIN_USER) == {
         "artifacts": False,
         "agents": True,
-        "guided_add": False,
         "monitored_indicators": False,
         "focus": False,
     }
