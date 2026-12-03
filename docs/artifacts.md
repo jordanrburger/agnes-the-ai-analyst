@@ -709,7 +709,7 @@ An owner webhook can explicitly subscribe to `final` while this feature is enabl
 
 A Final artifact can be added to the Brain as a Brain Artifact: listed on its Brain's page and ranked first in artifact search, with its description. Nothing is pushed into sessions, and no facts are extracted from it. Needs `brain_pages` and corporate memory (`brain.available()`); otherwise Final behaves as before.
 
-State lives in four `artifacts` columns from revision `0732_artifact_brain`: `brain_state` (`added`, `declined` or null; a check constraint), `brain_changed_at`, `brain_changed_by` (a user id, or `backfill`) and `brain_domain_id`. The partial index `ix_artifacts_brain_added` covers `brain_state = 'added'`.
+State lives in four `artifacts` columns from revision `261203_artifact_brain`: `brain_state` (`added`, `declined` or null; a check constraint), `brain_changed_at`, `brain_changed_by` (a user id, or `backfill`) and `brain_domain_id`. The partial index `ix_artifacts_brain_added` covers `brain_state = 'added'`.
 
 - Final adds through `ArtifactsService._write_settings` (`brain` and `brain_description` in the settings body, `agnes artifact settings --status final [--no-brain] [--description]`, MCP `brain`); there is no second write path. The CLI and agents add unless told not to; the web window asks first.
 - A description edited in the window replaces the head version's summary. An artifact without a summary cannot be added by the backfill.
