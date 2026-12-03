@@ -102,9 +102,9 @@ class PartialCandidates(list):
 
 
 def _without_stop_words(terms: list[str]) -> list[str]:
-    from src.ingest.retrieval import _QUERY_STOP_TOKENS
+    from src.ingest.retrieval import _content_words
 
-    return [t for t in terms if t not in _QUERY_STOP_TOKENS]
+    return _content_words(terms)
 
 
 def _any_term_cap() -> int:

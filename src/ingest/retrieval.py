@@ -81,7 +81,7 @@ import math
 import re
 import time
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
 
@@ -271,6 +271,12 @@ BROAD_CORPUS_HINT = (
     "This search spans more chunks than a single query can safely rank — narrow it "
     "with collection_id or path_prefix, or use a more specific (less common) query term."
 )
+
+
+def _content_words(terms: Iterable[str]) -> list[str]:
+    words = list(terms)
+    kept = [t for t in words if t not in _QUERY_STOP_TOKENS]
+    return kept or [t for t in words if t not in _FUNCTION_WORD_TOKENS]
 
 
 def _usable_query_terms(query: str) -> list[str]:
@@ -507,7 +513,7 @@ def rank_chunks(
     # degenerate all-zero-becomes-uniform case in `_minmax_normalize` must
     # never resurrect a chunk with no actual lexical or vector match).
     if relevance_floor:
-        content_terms = q_terms - _QUERY_STOP_TOKENS or q_terms - _FUNCTION_WORD_TOKENS
+        content_terms = set(_content_words(q_terms))
         lex_content = _lexical_scores(content_terms, texts, groups)
         min_lexical = _float_setting("min_lexical", _DEFAULT_MIN_LEXICAL)
         min_cosine = _float_setting("min_cosine", builtin_min_cosine() if builtin_vectors else default_min_cosine())
