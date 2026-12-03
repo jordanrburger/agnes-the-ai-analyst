@@ -65,7 +65,7 @@ rest after triage. Tell the operator about every Urgent child at once.
 ## Before filing: duplicates and merges
 
 1. Map every finding to existing TEAG issues: first the children of every
-   parent labelled `QA`, including the one this run files into (an earlier run
+   top-level issue (parent) labelled `QA`, including the one this run files into (an earlier run
    of the same day may have filed the same defect there) (`linear issue list --team TEAG --all-states
    --label QA`, then each parent's sub-issues, open and closed), then anything
    else (read the issue, not just its title), into
@@ -84,6 +84,14 @@ rest after triage. Tell the operator about every Urgent child at once.
    (first id leads), from the clusters in `triage.md`. Keep a regression out
    of a group of non-regressions, so its Urgent fix can be cherry-picked
    alone.
+
+4. A finding of the deterministic suite names its tests in `tests`
+   (`findings.md`). Its issue ends with the `rc-fingerprint` lines the daily
+   run's reporter (`scripts/rc/linear_report.py`) writes and looks for, so the
+   next run comments on that issue instead of filing it again. `--apply` looks
+   the fingerprints up in Linear and refuses to file a finding that is already
+   open; map it as a `duplicate`. When the issue a suite finding duplicates has
+   no such line, add the line to its description.
 
 ## Filing
 
@@ -122,11 +130,11 @@ from the evidence or reported, never marked done.
 S=.claude/skills/agnes-rc-regression/scripts
 M=$RUN/triage/linear_meta.json
 # during the run: only confirmed Urgent and High findings
-python3 -I $S/linear_issues.py --run-dir $RUN --meta $M --priority urgent --priority high --confirmed-only
-python3 -I $S/linear_issues.py --run-dir $RUN --meta $M --priority urgent --priority high --confirmed-only --apply
+.venv/bin/python -I $S/linear_issues.py --run-dir $RUN --meta $M --priority urgent --priority high --confirmed-only
+.venv/bin/python -I $S/linear_issues.py --run-dir $RUN --meta $M --priority urgent --priority high --confirmed-only --apply
 # after triage: everything not yet filed
-python3 -I $S/linear_issues.py --run-dir $RUN --meta $M
-python3 -I $S/linear_issues.py --run-dir $RUN --meta $M --apply
+.venv/bin/python -I $S/linear_issues.py --run-dir $RUN --meta $M
+.venv/bin/python -I $S/linear_issues.py --run-dir $RUN --meta $M --apply
 ```
 
 Review the printed plan and a few rendered bodies before `--apply`. Before any
@@ -155,8 +163,10 @@ finding, candidate, baseline, parent and release; a summary; a fact table
 result, surface and route, persona, charter); steps, expected and actual; the
 suspected `file:line` at the RC commit, the classification and a suggested
 fix; related issues; the evidence zip in Resources; and a pointer to the
-parent's Prompt. Labels: `Bug`, `Fix` and `Web app` for UI findings or
-`Platform` for the rest. Children are filed unassigned; whoever takes one
+parent's Prompt. Labels: `Bug`, `Fix`, `QA`, `Web app` for UI findings or
+`Platform` for the rest, and one `domain:*` label: the finding's `domain`, else
+the domain of its first test in `tests/remote/domains.yaml`, else the fallback
+`domain:shared`. A merged issue takes the domain of its first finding. Children are filed unassigned; whoever takes one
 assigns it to themselves.
 
 Afterwards rewrite this run's section of the parent's description with the

@@ -28,13 +28,20 @@ def _load(name: str, path: Path):
     if spec is None or spec.loader is None:
         raise SystemExit(f"{path} not found")
     module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
     spec.loader.exec_module(module)
     return module
 
 
 HERE = Path(__file__).resolve()
 classify_regression = _load("build_report", HERE.with_name("build_report.py")).classify_regression
-find_secrets = _load("scan_secrets", HERE.parents[4] / "scripts" / "rc" / "scan_secrets.py").find_secrets
+RC_SCRIPTS = HERE.parents[4] / "scripts" / "rc"
+SUITE_PREFIX = "tests/remote/"
+QA_LABEL = "QA"
+find_secrets = _load("scan_secrets", RC_SCRIPTS / "scan_secrets.py").find_secrets
+domains = _load("rc_domains", RC_SCRIPTS / "domains.py")
+reporter = _load("rc_linear_report", RC_SCRIPTS / "linear_report.py")
+group_key = _load("rc_summarize_junit", RC_SCRIPTS / "summarize_junit.py").group_key
 
 
 def load_jsonl(path: Path) -> list[dict]:
@@ -75,9 +82,40 @@ def priority_of(finding: dict, plain: dict) -> str:
     return "low"
 
 
+def tests_of(finding: dict) -> list[str]:
+    tests = finding.get("tests") or []
+    if not isinstance(tests, list) or not all(isinstance(t, str) and t.strip() for t in tests):
+        raise SystemExit(f"{finding['id']}: tests must be a list of test node ids")
+    return [t.strip().removeprefix(SUITE_PREFIX) for t in tests]
+
+
+def fingerprints_of(finding: dict) -> list[str]:
+    return list(dict.fromkeys(reporter.fingerprint(group_key(test)[0]) for test in tests_of(finding)))
+
+
+def domain_of(finding: dict) -> str:
+    label = finding.get("domain")
+    if label:
+        known = domains.load_domains().labels
+        if label not in known:
+            raise SystemExit(f"{finding['id']}: domain {shown(label)} is not one of {sorted(known)}")
+        return label
+    tests = tests_of(finding)
+    if tests:
+        return domains.domain_for(tests[0])[0]
+    return domains.load_domains().fallback
+
+
 def labels_of(finding: dict) -> list[str]:
     area = "Web app" if finding.get("surface") == "UI" else "Platform"
-    return ["Bug", "Fix", area]
+    return ["Bug", "Fix", QA_LABEL, area, domain_of(finding)]
+
+
+def with_fingerprints(body: str, members: list[dict]) -> str:
+    marks = list(dict.fromkeys(fp for finding in members for fp in fingerprints_of(finding)))
+    if not marks:
+        return body
+    return body.rstrip("\n") + "\n\n" + "\n".join(reporter.FINGERPRINT_PREFIX + fp for fp in marks) + "\n"
 
 
 def shown(value) -> str:
@@ -347,7 +385,7 @@ def merged_row(run, out, meta, group, members, all_findings, plain_all, mapping)
             ),
         ]
     )
-    (out / f"{name}.md").write_text(body + "\n")
+    (out / f"{name}.md").write_text(with_fingerprints(body + "\n", [all_findings[fid] for fid in members]))
     rank = min(PRIORITY[priority_of(all_findings[f], plain_all[f])] for f in members)
     return {
         "finding": name,
@@ -357,6 +395,7 @@ def merged_row(run, out, meta, group, members, all_findings, plain_all, mapping)
         "title": f"{', '.join(members)}: {group['title']}",
         "priority": next(k for k, v in PRIORITY.items() if v == rank),
         "labels": labels_of(first),
+        "fingerprints": list(dict.fromkeys(fp for fid in members for fp in fingerprints_of(all_findings[fid]))),
         "body": str(out / f"{name}.md"),
         "zip": str(archive) if archive else None,
     }
@@ -464,6 +503,7 @@ def plan(args) -> list[dict]:
             assert plain is not None
             title = f"{fid}: {plain['title']['en']}"
             body = issue_body(meta, finding, plain, match, archive.name if archive else None, rel_paths)
+            body = with_fingerprints(body, [finding])
         (out / f"{fid}.md").write_text(body)
         rows.append(
             {
@@ -474,6 +514,7 @@ def plan(args) -> list[dict]:
                 "title": title,
                 "priority": priority_of(finding, plain or {}),
                 "labels": labels_of(finding),
+                "fingerprints": fingerprints_of(finding),
                 "body": str(out / f"{fid}.md"),
                 "zip": str(archive) if archive else None,
             }
@@ -506,6 +547,34 @@ def linear(*argv: str) -> str:
     if result.returncode != 0:
         raise RuntimeError(f"linear {' '.join(argv[:2])} failed: {result.stderr.strip()[:300]}")
     return result.stdout
+
+
+def open_matches(team: str, fp: str) -> list[str]:
+    variables = {
+        "key": team,
+        "text": reporter.FINGERPRINT_PREFIX + fp,
+        "first": reporter.PAGE_SIZE,
+        "comments": reporter.COMMENT_PAGE_SIZE,
+    }
+    answer = json.loads(linear("api", reporter.MATCHES_QUERY, "--variables-json", json.dumps(variables)))
+    data = answer.get("data") or {}
+    if answer.get("errors") or "issues" not in data:
+        raise RuntimeError("linear api gave no issues for the fingerprint lookup")
+    return [issue.identifier for issue in reporter.issues_marked_with(data["issues"]["nodes"], fp) if not issue.closed]
+
+
+def refuse_open_fingerprints(team: str, rows: list[dict]) -> None:
+    hits = []
+    for row in rows:
+        if row["action"] != "create":
+            continue
+        for fp in row["fingerprints"]:
+            hits += [f"{row['finding']} is already open as {issue}" for issue in open_matches(team, fp)]
+    if hits:
+        raise SystemExit(
+            "; ".join(dict.fromkeys(hits)) + ": map it as a duplicate in linear_map.jsonl (and take it out of "
+            "merge.json), then re-run --apply"
+        )
 
 
 def record(ledger: Path, row: dict, issue: str, confirmed: bool, attach_pending: bool) -> None:
@@ -573,6 +642,7 @@ def apply(args, rows: list[dict]) -> None:
             "the line. Then re-run."
         )
     preflight(out, rows, load_ledger(ledger))
+    refuse_open_fingerprints(meta["team"], rows)
     for pending in [r for r in load_ledger(ledger) if r.get("attach_pending")]:
         archive = out / f"{pending['finding']}-evidence.zip"
         if not archive.is_file():
