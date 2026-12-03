@@ -1747,3 +1747,21 @@ def test_a_run_refused_after_its_sql_resolved_but_before_it_executed_gives_back_
     answered = _agent_variant(runs, pub, {"country": ["CZ"]})
     assert (answered["status"], answered["error_code"]) == ("failed", "tables_unverified")
     assert runner.calls == [] and _variant_counts(repos, pub)[2] == 0
+
+
+def test_a_run_whose_answer_is_lost_after_the_query_ran_keeps_its_artifact_hour(
+    svc, repos, metrics, runs, runner, monkeypatch, direct_switch
+):
+    from src.artifacts import compute
+
+    _no_hold(monkeypatch)
+    pub = _filterable_artifact(svc, repos, metrics, mode="viewer")
+
+    def lost(self, *args, **kwargs):
+        raise RuntimeError("the answer could not be encoded")
+
+    monkeypatch.setattr(compute.ArtifactCompute, "_compute_line", lost)
+    with pytest.raises(ArtifactError) as dropped:
+        _agent_variant(runs, pub, {"country": ["CZ"]})
+    assert dropped.value.code == "compute_cancelled" and len(runner.calls) == 1
+    assert _variant_counts(repos, pub)[2] == 1
