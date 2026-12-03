@@ -1999,10 +1999,12 @@ export function useArtifactViewer(
     return showing !== null && head !== null && showing !== head ? `${base}/v/${showing}` : base
   }
   const shareLinkVersion = (() => {
-    const pinned = versionLink(data?.url ?? null, showing ?? 0)
-    if (onPage || showing === null || head === null || showing === head || !pinned) return null
-    const newest = versionRows?.length ? Math.max(...versionRows.map((v) => v.number)) : head
-    return { showing, current: head, currentIsNewest: newest <= head, url: pinned }
+    const reader = versions.data?.readerVersion ?? head
+    if (onPage || showing === null || reader === null || showing === reader || !data?.url)
+      return null
+    const newest = versionRows?.length ? Math.max(...versionRows.map((v) => v.number)) : reader
+    const url = showing < reader ? versionLink(data.url, showing) : null
+    return { showing, current: reader, currentIsNewest: newest <= reader, url }
   })()
   const newTabHref = () => {
     const params = new URLSearchParams(window.location.search)

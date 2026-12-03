@@ -7,7 +7,6 @@ export const copiedLinkMessage = (
 ): string =>
   `${what} Current access: ${savedAudience}.${unsaved ? ' Your sharing changes are not saved.' : ''}`
 
-/** What the plain link opens, said only while another version is on screen. */
 export const linkVersionHint = (v: {
   showing: number
   current: number

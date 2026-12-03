@@ -440,6 +440,7 @@ def test_space_return_position_and_page_are_bounded_presentation_hints(client, p
     copied = urlsplit(menu["data-copy-path"])
     assert copied.path == f"/p/{member['share_id']}"
     assert parse_qs(copied.query) == {
+        "latest": ["1"],
         "space": [parent["share_id"]],
         "space_path": [parent["share_id"]],
         "space_offset": ["50"],

@@ -66,14 +66,10 @@ export interface ShareState {
 }
 
 export interface LinkVersion {
-  /** The version on screen. */
   showing: number
-  /** The version the plain link opens. */
   current: number
-  /** Whether `current` is also the newest version. */
   currentIsNewest: boolean
-  /** The reader link pinned to `showing`. */
-  url: string
+  url: string | null
 }
 
 export interface OpenRequest {
@@ -87,7 +83,6 @@ export interface OpenRequest {
   usable?: boolean
   linkUrl?: string | null
   linkTitle?: string | null
-  /** Set while the person reads a version other than the one the link opens. */
   linkVersion?: LinkVersion | null
   publicLinks?: boolean
   instanceName?: string | null

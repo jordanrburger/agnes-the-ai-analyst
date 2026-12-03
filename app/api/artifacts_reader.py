@@ -2219,11 +2219,12 @@ def _menu_tail(
             sharing_url = manage_url + "#pd-share"
         manage_url += "#pd-sheet"
     if copy_path is None:
-        # Copy link always names the latest version; pinning one is the
-        # version history's "Copy link to this version".
         copy_path = "/p/" + quote(str(pub["share_id"]), safe="")
+        query = {"latest": "1"} if page is None else {}
         if space_parent is not None:
-            copy_path += "?" + urlencode(pages.space_context_query(space_parent))
+            query.update(pages.space_context_query(space_parent))
+        if query:
+            copy_path += "?" + urlencode(query)
     from app.switches import switch_value
 
     open_comments = (
@@ -3136,7 +3137,7 @@ def _guest_reader(
     page_title: str | None = None
     shown = number or int(head)
     markdown_url = f"/p/{share}/export/markdown?v={shown}"
-    copy_path = f"/p/{share}"
+    copy_path = f"/p/{share}?latest=1"
     if page_id:
         _page, row = _reader_page(ctx, page_id, page_version)
         page_title = str(row["title"])

@@ -1277,7 +1277,7 @@ html.agnes-presenting .pubmenu-notice { display: none; }
         "leave comments; " + origin + "/llms.txt is a plain-language orientation.";
       if (pageId) {
         text = (docTitle ? docTitle + "\n" : "") + url + "\n\nRead the Markdown companion at " +
-          origin + base + "/export/markdown" + (version ? "?version=" + encodeURIComponent(version) : "") + ".";
+          origin + base + "/export/markdown.";
       }
       function fallback() {
         /* Clipboard denied (or absent): reveal the text to copy by hand. */

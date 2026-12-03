@@ -357,4 +357,4 @@ def test_copy_link_on_an_older_version_names_the_latest(guest):
 
     body = guest.get(f"/p/{SHARE}/v/1", headers=TAB).text
     copy_url = re.search(r'data-copy-url="([^"]+)"', body).group(1)
-    assert copy_url.endswith(f"/p/{SHARE}")
+    assert copy_url.endswith(f"/p/{SHARE}?latest=1")

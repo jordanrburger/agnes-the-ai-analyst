@@ -1106,10 +1106,7 @@ export function ShareDialog({
           </Modal.Body>
           <Modal.Footer className="tw:flex-wrap">
             {request.linkUrl && request.linkVersion && (
-              <p
-                className="tw:m-0 tw:text-sm"
-                style={{ color: C.textSecondary, flexBasis: '100%' }}
-              >
+              <p className="tw:m-0 tw:basis-full tw:text-sm tw:text-muted-foreground">
                 {linkVersionHint(request.linkVersion)}
               </p>
             )}
@@ -1137,14 +1134,21 @@ export function ShareDialog({
                 Copy link
               </Button>
             )}
-            {request.linkUrl && request.linkVersion && (
+            {request.linkUrl && request.linkVersion?.url && (
               <Button
                 type="button"
                 variant="invisible"
                 disabled={!model}
+                disabledReason={
+                  model
+                    ? undefined
+                    : loadFailed
+                      ? 'Sharing could not be loaded.'
+                      : 'Sharing is still loading.'
+                }
                 onClick={() => {
                   const pinned = request.linkVersion
-                  if (!model || !pinned) return
+                  if (!model || !pinned?.url) return
                   const copied = copiedLinkMessage(
                     savedAudience(model, linkReach),
                     unsaved,

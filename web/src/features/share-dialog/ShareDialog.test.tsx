@@ -1032,9 +1032,12 @@ describe('copying a link while another version is on screen', () => {
     expect(
       await screen.findByText('You’re reading v3. Copy link opens the latest version, v5.'),
     ).toBeTruthy()
-    const pinned = await screen.findByRole('button', { name: 'Copy link to v3' })
-    await waitFor(() => expect((pinned as HTMLButtonElement).disabled).toBe(false))
-    await userEvent.click(pinned)
+    await waitFor(() =>
+      expect(
+        (screen.getByRole('button', { name: 'Copy link to v3' }) as HTMLButtonElement).disabled,
+      ).toBe(false),
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Copy link to v3' }))
     expect(copies.copyTitledLink).toHaveBeenCalledWith(
       'https://hub.example.com/p/s1/v/3',
       'Scratch (v3)',
@@ -1056,6 +1059,17 @@ describe('copying a link while another version is on screen', () => {
     expect(
       await screen.findByText('You’re reading v3. Copy link opens v4, the version readers see.'),
     ).toBeTruthy()
+  })
+
+  it('offers no pinned link to a version readers cannot open yet', async () => {
+    mount(false, {
+      ...link,
+      linkVersion: { showing: 5, current: 4, currentIsNewest: false, url: null },
+    })
+    expect(
+      await screen.findByText('You’re reading v5. Copy link opens v4, the version readers see.'),
+    ).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Copy link to v/ })).toBeNull()
   })
 
   it('stays as it was on the version the link opens', async () => {
