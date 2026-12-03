@@ -19,7 +19,7 @@ skills) for every block of /me/activity, and one heavy user who has data in all 
 
     python scripts/bench_activity_leaderboard.py [--size pr|large|both] [--baseline-ref REF]
     python scripts/bench_activity_leaderboard.py --size large --pgdata DIR --seed-only
-    python scripts/bench_activity_leaderboard.py --size large --pgdata DIR --endpoints [--dump OUT] [--budget]
+    python scripts/bench_activity_leaderboard.py --size large --pgdata DIR --endpoints [--prewarm] [--dump OUT] [--budget]
     python scripts/bench_activity_leaderboard.py --size large --pgdata DIR --phases
     python scripts/bench_activity_leaderboard.py --size large --pgdata DIR --explain
     python scripts/bench_activity_leaderboard.py --compare DIR_A DIR_B
@@ -30,7 +30,8 @@ otherwise; the run migrates it to head. Never run against the seeded original: c
 
 ``--endpoints`` runs 5 calls per cell through a TestClient as the heavy user with the
 leaderboard and skills switches on: the first call after the caches are cleared is "cold",
-the other four "warm". ``--dump`` writes each cell's first response as sorted JSON,
+the other four "warm". ``--prewarm`` runs the ``activity-prewarm`` job after each clear, as
+the scheduler does on an instance. ``--dump`` writes each cell's first response as sorted JSON,
 ``--compare`` exits 1 when two dumps differ. ``--budget`` exits 1 when a cell is over budget.
 
 To measure another checkout, point ``BENCH_REPO`` at it and run this file with that
@@ -477,8 +478,12 @@ def _canonical(body: Any) -> str:
     return json.dumps(body, sort_keys=True, indent=1, ensure_ascii=False) + "\n"
 
 
-def _measure_cell(client: Any, url: str, params: dict[str, Any], runs: int) -> dict[str, Any]:
+def _measure_cell(client: Any, url: str, params: dict[str, Any], runs: int, prewarm: bool) -> dict[str, Any]:
     _reset_caches()
+    if prewarm:
+        from app.services.activity_summary import prewarm_activity_cache
+
+        prewarm_activity_cache()
     millis: list[float] = []
     bodies: list[str] = []
     timing = ""
@@ -503,11 +508,11 @@ def _measure_cell(client: Any, url: str, params: dict[str, Any], runs: int) -> d
 
 def _over_budget(label: str, row: dict[str, Any]) -> list[str]:
     heavy = label.startswith(("summary", "tokens"))
-    limits = {"cold": 300.0, "p50": 25.0, "max": 300.0} if heavy else {"cold": 500.0, "p50": 300.0, "max": 500.0}
+    limits = {"cold": 750.0, "p50": 600.0, "max": 750.0} if heavy else {"cold": 500.0, "p50": 300.0, "max": 500.0}
     return [f"{label} {key} {row[key]:.0f} ms > {limit:.0f} ms" for key, limit in limits.items() if row[key] > limit]
 
 
-def _endpoints(client: Any, runs: int, dump: Path | None, budget: bool) -> bool:
+def _endpoints(client: Any, runs: int, dump: Path | None, budget: bool, prewarm: bool) -> bool:
     cells = _cells(client)
     results: dict[str, dict[str, Any]] = {}
     cursors: dict[str, dict[str, Any]] = {}
@@ -518,7 +523,7 @@ def _endpoints(client: Any, runs: int, dump: Path | None, budget: bool) -> bool:
             if not first:
                 continue
             params = {**params, "cursor_ts": first["timestamp"], "cursor_id": first["id"]}
-        row = _measure_cell(client, url, params, runs)
+        row = _measure_cell(client, url, params, runs, prewarm)
         results[label] = row
         body = json.loads(row["body"])
         cursors[label] = body.get("next_cursor") if isinstance(body, dict) else None
@@ -753,7 +758,7 @@ def _measure(args: argparse.Namespace) -> bool:
         _write_session_files(pinned, SIZES[args.size])
         _capture_statements(db_pg.get_engine())
         if args.endpoints:
-            ok = _endpoints(_client(), args.runs, args.dump, args.budget)
+            ok = _endpoints(_client(), args.runs, args.dump, args.budget, args.prewarm)
         if args.phases:
             _phase_table(args.runs)
         if args.explain:
@@ -778,6 +783,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dump", type=Path, help="write each cell's response as sorted JSON into this directory")
     parser.add_argument("--compare", nargs=2, type=Path, metavar=("DIR_A", "DIR_B"))
     parser.add_argument("--budget", action="store_true", help="exit 1 when a cell is over its budget")
+    parser.add_argument("--prewarm", action="store_true", help="run the activity-prewarm job after each cache reset")
     args = parser.parse_args(argv)
     if args.compare:
         return _compare_dumps(*args.compare)

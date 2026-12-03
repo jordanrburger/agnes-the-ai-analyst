@@ -660,8 +660,8 @@ class UsagePgRepository:
         ctes, params = self._active_session_days(since, user_id)
         rows = self._activity_read(f"WITH {ctes}, {_ACTIVITY_STRIP}", params)
         return (
-            _activity_rows([r[:7] for r in rows if r[7] is None]),
-            _activity_days([r[7:] for r in rows if r[7] is not None]),
+            _activity_rows([r[1:8] for r in rows if r[0] == "total"]),
+            _activity_days([r[8:] for r in rows if r[0] == "day"]),
         )
 
     def summary_slow_actions(self, cutoff: datetime, limit: int = 10) -> list[dict]:
@@ -2348,11 +2348,6 @@ class UsagePgRepository:
         """
         with self._engine.begin() as conn:
             self.upsert_summary_in(conn, summary, processor_version=processor_version)
-
-    def session_owner_in(self, conn: sa.Connection, session_file: str) -> str | None:
-        return conn.execute(
-            sa.text("SELECT user_id FROM usage_session_summary WHERE session_file = :sf"), {"sf": session_file}
-        ).scalar()
 
     def upsert_summary_in(self, conn: sa.Connection, summary: dict, *, processor_version: int) -> None:
         conn.execute(sa.text(_SUMMARY_UPSERT_SQL), _summary_params(summary, processor_version))

@@ -111,12 +111,13 @@ _ACTIVITY_BY_DAY = """
 _ACTIVITY_STRIP = f"""{_ACTIVITY_ROLLUP_CTES},
     strip_rollup AS ({_ACTIVITY_ROLLUP_SELECT}),
     strip_days(day, sessions, prompts, tokens) AS ({_ACTIVITY_BY_DAY})
-    SELECT user_id, active_days, sessions, prompts, prompted_sessions, tools_used, tokens, NULL, NULL, NULL, NULL
+    SELECT 'total', user_id, active_days, sessions, prompts, prompted_sessions, tools_used, tokens,
+           NULL, NULL, NULL, NULL
     FROM strip_rollup
     UNION ALL
-    SELECT NULL, NULL, NULL, NULL, NULL, NULL, NULL, day, sessions, prompts, tokens
+    SELECT 'day', NULL, NULL, NULL, NULL, NULL, NULL, NULL, day, sessions, prompts, tokens
     FROM strip_days
-    ORDER BY 8 NULLS FIRST
+    ORDER BY 9 NULLS FIRST
 """
 
 

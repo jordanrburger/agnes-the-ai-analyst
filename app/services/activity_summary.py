@@ -69,8 +69,6 @@ DEFAULT_PERIOD_DAYS = 30
 _CACHE_FRESH_SECONDS = 600
 _CACHE_KEEP_SECONDS = 26 * 3600
 _CACHE_REFRESH_LEASE_SECONDS = 300
-_SELF_CACHE_FRESH_SECONDS = 60
-_SELF_CACHE_KEEP_SECONDS = 600
 _PREWARM_REFRESH_AFTER_SECONDS = 240
 _CACHE_LOCKS_GUARD = threading.Lock()
 _CACHE_LOCKS: dict[str, threading.Lock] = {}
@@ -187,7 +185,7 @@ def _milestone_rows(active_days: int, period_days: int) -> list[dict]:
     return rows
 
 
-def _claude_accounts(user_id: str, since: datetime, failed: list[str]) -> dict[str, int] | None:
+def _claude_accounts(user_id: str, since: datetime) -> dict[str, int] | None:
     from src.repositories import use_pg
     from src.session_telemetry.account import ACCOUNT_KINDS
 
@@ -197,16 +195,13 @@ def _claude_accounts(user_id: str, since: datetime, failed: list[str]) -> dict[s
         found = usage_repo().sessions_by_claude_account(user_id, since)
     except Exception:
         logger.warning("could not read Claude account split for %s", user_id, exc_info=True)
-        failed.append("claude_accounts")
         return None
     counts = {kind: found.get(kind, 0) for kind in ACCOUNT_KINDS}
     counts["unknown"] = sum(n for kind, n in found.items() if kind not in ACCOUNT_KINDS)
     return counts
 
 
-def build_activity_strip(
-    user_id: str, period_days: int, username: str | None = None, *, failed: list[str] | None = None
-) -> dict:
+def build_activity_strip(user_id: str, period_days: int, username: str | None = None) -> dict:
     """The caller's own "Your activity" strip for ``[now - period_days,
     now)``: active days, sessions, the tools and data they reached for,
     milestones, prompt counts and a per-day series.
@@ -220,14 +215,12 @@ def build_activity_strip(
     failure degrades to the all-zero shape rather than taking the page down.
     """
     since = period_start(period_days)
-    failed = [] if failed is None else failed
 
     day_rows: list[dict[str, Any]] | None = None
     try:
         rows, day_rows = usage_repo().summary_activity_strip(user_id, since)
     except Exception:
         logger.warning("could not read summary_activity_strip for %s", user_id, exc_info=True)
-        failed.append("active_days")
         rows = []
     mine: dict[str, Any] = rows[0] if rows else {}
     active_days = int(mine.get("active_days", 0) or 0)
@@ -260,7 +253,6 @@ def build_activity_strip(
         ]
     except Exception:
         logger.warning("could not read query events for %s", user_id, exc_info=True)
-        failed.append("query_events")
 
     # The tools the caller's sessions actually called, most used first. Read
     # from the per-call event rows the usage processor writes, so — unlike the
@@ -279,7 +271,6 @@ def build_activity_strip(
         top_tools = [{"name": _tool_label(r["tool_name"]), "count": int(r["invocations"])} for r in tool_rows]
     except Exception:
         logger.warning("could not read top tools for %s", user_id, exc_info=True)
-        failed.append("top_tools")
     tools_explored = len(top_tools)
 
     daily: list[dict[str, Any]] = []
@@ -306,7 +297,6 @@ def build_activity_strip(
         daily_available = day_rows is not None
     except Exception:
         logger.warning("could not bucket sessions per day for %s", user_id, exc_info=True)
-        failed.append("daily")
         by_day = {}
 
     today = datetime.now(UTC).date()
@@ -323,7 +313,7 @@ def build_activity_strip(
             }
         )
 
-    claude_accounts = _claude_accounts(user_id, since, failed)
+    claude_accounts = _claude_accounts(user_id, since)
 
     start_date = since.date()
     end_date = datetime.now(UTC).date()
@@ -429,55 +419,42 @@ def _skills_key(period_days: int) -> str:
     return f"activity:skills:{period_days}"
 
 
-_UNAVAILABLE = object()
+class _Cached(NamedTuple):
+    value: Any
+    age_s: float
 
 
-class _Policy(NamedTuple):
-    fresh_s: float
-    keep_s: float
-
-
-_LEADERBOARD_POLICY = _Policy(_CACHE_FRESH_SECONDS, _CACHE_KEEP_SECONDS)
-_SELF_POLICY = _Policy(_SELF_CACHE_FRESH_SECONDS, _SELF_CACHE_KEEP_SECONDS)
-_PREWARM_POLICY = _Policy(_PREWARM_REFRESH_AFTER_SECONDS, _CACHE_KEEP_SECONDS)
-
-
-def _read_entry(
-    key: str, since: datetime, policy: _Policy, dropped_key: str | None = None
-) -> tuple[Any, bool] | object | None:
+def _read_entry(key: str, since: datetime) -> _Cached | None:
     try:
-        raw, dropped = coordination().kv_get_many([key, dropped_key or key])
+        raw = coordination().kv_get(key)
     except CoordinationUnavailable:
         logger.warning("could not read the cached rows", exc_info=True)
-        return _UNAVAILABLE
+        return None
     if raw is None:
         return None
     try:
         entry = json.loads(raw)
-        computed_at = float(entry["computed_at"])
-        if dropped_key and dropped is not None and computed_at < float(dropped):
-            return None
-        fresh = entry.get("since") == since.date().isoformat() and time.time() - computed_at < policy.fresh_s
-        return entry["rows"], fresh
+        same_window = entry.get("since") == since.date().isoformat()
+        return _Cached(entry["rows"], time.time() - float(entry["computed_at"]) if same_window else float("inf"))
     except (ValueError, KeyError, TypeError, AttributeError):
         logger.warning("ignoring an unreadable cached entry", exc_info=True)
         return None
 
 
-def _store_entry(key: str, since: datetime, compute: Callable[[], Any], policy: _Policy) -> Any:
+def _store_entry(key: str, since: datetime, compute: Callable[[], Any]) -> Any:
     started = time.time()
     rows = compute()
     entry = json.dumps({"since": since.date().isoformat(), "computed_at": started, "rows": rows})
     try:
-        coordination().kv_set(key, entry, ttl_s=policy.keep_s)
-    except (CoordinationUnavailable, TypeError):
+        coordination().kv_set(key, entry, ttl_s=_CACHE_KEEP_SECONDS)
+    except CoordinationUnavailable:
         logger.warning("could not cache the rows", exc_info=True)
     return rows
 
 
-def _refresh_entry(key: str, since: datetime, compute: Callable[[], Any], holder: str, policy: _Policy) -> None:
+def _refresh_entry(key: str, since: datetime, compute: Callable[[], Any], holder: str) -> None:
     try:
-        _store_entry(key, since, compute, policy)
+        _store_entry(key, since, compute)
     except Exception:
         logger.warning("could not refresh the cached rows", exc_info=True)
     finally:
@@ -497,94 +474,26 @@ def _take_refresh_lease(key: str) -> str | None:
     return holder if acquired else None
 
 
-def _refresh_in_background(key: str, since: datetime, compute: Callable[[], Any], policy: _Policy) -> None:
+def _refresh_in_background(key: str, since: datetime, compute: Callable[[], Any]) -> None:
     holder = _take_refresh_lease(key)
     if holder:
         threading.Thread(
-            target=_refresh_entry,
-            args=(key, since, compute, holder, policy),
-            name="leaderboard-refresh",
-            daemon=True,
+            target=_refresh_entry, args=(key, since, compute, holder), name="activity-cache-refresh", daemon=True
         ).start()
 
 
-def _cached_value(
-    key: str,
-    since: datetime,
-    compute: Callable[[], Any],
-    policy: _Policy = _LEADERBOARD_POLICY,
-    dropped_key: str | None = None,
-) -> Any:
-    cached = _read_entry(key, since, policy, dropped_key)
-    if cached is _UNAVAILABLE:
-        return _store_entry(key, since, compute, policy)
+def _cached_value(key: str, since: datetime, compute: Callable[[], Any]) -> Any:
+    cached = _read_entry(key, since)
     if cached is None:
         with _CACHE_LOCKS_GUARD:
             lock = _CACHE_LOCKS.setdefault(key, threading.Lock())
         with lock:
-            cached = _read_entry(key, since, policy, dropped_key)
-            if cached is None or cached is _UNAVAILABLE:
-                return _store_entry(key, since, compute, policy)
-    rows, fresh = cached
-    if not fresh:
-        _refresh_in_background(key, since, compute, policy)
-    return rows
-
-
-def _dropped_key(user_id: str) -> str:
-    return f"activity:dropped:{user_id}"
-
-
-def _cached_self(kind: str, user_id: str, days: int, compute: Callable[[], Any]) -> Any:
-    if days not in PERIOD_DAYS_CHOICES:
-        return compute()
-    return _cached_value(
-        f"activity:{kind}:{user_id}:{days}",
-        period_start(days),
-        compute,
-        _SELF_POLICY,
-        _dropped_key(user_id),
-    )
-
-
-class _DegradedStrip(Exception):
-    def __init__(self, strip: dict) -> None:
-        super().__init__("a strip read failed")
-        self.strip = strip
-
-
-def _strict_strip(user_id: str, period_days: int, username: str | None) -> dict:
-    failed: list[str] = []
-    strip = build_activity_strip(user_id, period_days, username, failed=failed)
-    if failed:
-        raise _DegradedStrip(strip)
-    return strip
-
-
-def build_cached_activity_strip(user_id: str, period_days: int, username: str | None = None) -> dict:
-    try:
-        return _cached_self("strip", user_id, period_days, lambda: _strict_strip(user_id, period_days, username))
-    except _DegradedStrip as degraded:
-        return degraded.strip
-
-
-def build_cached_tokens(user_id: str, days: int) -> dict:
-    from app.services.usage_stats import tokens_payload
-
-    return _cached_self("tokens", user_id, days, lambda: tokens_payload(user_id, days))
-
-
-def drop_user_activity_cache(user_id: str | None) -> None:
-    if not user_id:
-        return
-    try:
-        coordination().kv_set(
-            _dropped_key(user_id),
-            repr(time.time()),
-            ttl_s=_SELF_CACHE_KEEP_SECONDS + _CACHE_REFRESH_LEASE_SECONDS,
-        )
-    except Exception:
-        logger.warning("could not drop the cached activity of %s", user_id, exc_info=True)
+            cached = _read_entry(key, since)
+            if cached is None:
+                return _store_entry(key, since, compute)
+    if cached.age_s >= _CACHE_FRESH_SECONDS:
+        _refresh_in_background(key, since, compute)
+    return cached.value
 
 
 def prewarm_activity_cache() -> dict[str, int]:
@@ -600,12 +509,12 @@ def prewarm_activity_cache() -> dict[str, int]:
         if skills_on:
             entries.append((_skills_key(days), lambda s=since: _compute_activity_skills(s)))
         for key, compute in entries:
-            cached = _read_entry(key, since, _PREWARM_POLICY)
-            if cached is _UNAVAILABLE or (isinstance(cached, tuple) and cached[1]):
+            cached = _read_entry(key, since)
+            if cached and cached.age_s < _PREWARM_REFRESH_AFTER_SECONDS:
                 continue
             holder = _take_refresh_lease(key)
             if holder:
-                _refresh_entry(key, since, compute, holder, _LEADERBOARD_POLICY)
+                _refresh_entry(key, since, compute, holder)
                 attempted += 1
     return {"attempted": attempted}
 
@@ -662,9 +571,7 @@ def leaderboard_teams(all_users: list[dict]) -> tuple[list[tuple[str, list[str]]
     if unit_by_user is not None:
         return _directory_teams(all_users, unit_by_user), NOT_IN_DIRECTORY
     groups = [g for g in user_groups_repo().list_all() if not g.get("is_system")]
-    members_by_group = user_group_members_repo().list_active_member_ids_by_group(
-        [g["id"] for g in groups], active_only=False
-    )
+    members_by_group = user_group_members_repo().list_member_ids_by_group([g["id"] for g in groups])
     return _group_teams(groups, members_by_group, all_users), "No team"
 
 

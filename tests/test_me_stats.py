@@ -246,8 +246,6 @@ def test_tokens_endpoint_aggregates(stats_conn):
                   started_sql=f"TIMESTAMP '{first_hour}'",
                   model="claude-sonnet-4-6",
                   input_tokens=10, output_tokens=0)
-    from app.services.activity_summary import drop_user_activity_cache
-    drop_user_activity_cache("ua")
     res_edge = get_tokens(
         response=Response(),
         days=7,

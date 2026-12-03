@@ -520,7 +520,6 @@ def get_activity_summary(
         build_activity_leaderboard,
         build_activity_skills,
         build_activity_strip,
-        build_cached_activity_strip,
         last_session_upload_at,
         period_start,
         record_leaderboard_view,
@@ -533,8 +532,7 @@ def get_activity_summary(
     user_id: str = user["id"]
     clock = PhaseClock(admin_reach(user))
     username = (user.get("email") or "").split("@")[0] or None
-    build = build_activity_strip if is_view_as(user) else build_cached_activity_strip
-    strip = build(user_id, period_days, username=username)
+    strip = build_activity_strip(user_id, period_days, username=username)
     clock.lap("strip")
     leaderboard = build_activity_leaderboard(
         user_id, period_days, lambda: read_seat_tokens_by_email(user, period_days, conn)
@@ -649,18 +647,24 @@ def get_tokens(
     ``usage_session_summary`` (filtered on ``user_id``; no secondary
     index — see ``src/db.py::_v94_to_v95`` for why).
     """
-    from app.services.activity_summary import build_cached_tokens
-
     user_id: str = user["id"]
     clock = PhaseClock(admin_reach(user))
-    if is_view_as(user):
-        payload = usage_stats.tokens_payload(user_id, days)
-    else:
-        payload = build_cached_tokens(user_id, days)
+    canonical = usage_stats.tokens_view(user_id, days)
+    totals = {
+        key: canonical[key]
+        for key in ("input", "output", "cache_read", "cache_creation", "total", "sessions", "cost_usd", "cost_complete")
+    }
+    top_sessions = usage_stats.top_token_sessions(user_id, since_days=days)
     clock.lap("tokens")
     if header := clock.header():
         response.headers["Server-Timing"] = header
-    return payload
+    return {
+        "days": days,
+        "daily": canonical["daily"],
+        "by_model": canonical["by_model"],
+        "top_sessions": top_sessions,
+        "totals": totals,
+    }
 
 
 # ---------------------------------------------------------------------------

@@ -1,15 +1,11 @@
-import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
-import { useEffect, useRef } from 'react'
+import { useEffect } from 'react'
 import {
   meActivityApi,
   PERIOD_CHOICES,
-  queriesPagesQuery,
   SESSIONS_PAGE,
-  sessionsQuery,
   summaryQuery,
-  syncPagesQuery,
-  tokensQuery,
 } from '../../features/me-activity/api'
 import {
   activityNotes,
@@ -69,24 +65,7 @@ function MeActivityRoute() {
   const navigate = Route.useNavigate()
   const { api, bootstrap } = Route.useRouteContext()
   const adminChanges = bootstrap.flags?.guards.chat_admin_writes === true
-  const queryClient = useQueryClient()
   const summary = useQuery(summaryQuery(api, days))
-  const tokens = useQuery(tokensQuery(api, days))
-  const sessions = useQuery(sessionsQuery(api, days, 0))
-  const settled = [summary, tokens, sessions].every((q) => q.isSuccess && !q.isPlaceholderData)
-  const prefetchedDays = useRef<number | null>(null)
-
-  useEffect(() => {
-    if (!settled || prefetchedDays.current === days) return
-    prefetchedDays.current = days
-    for (const other of PERIOD_CHOICES) {
-      if (other === days) continue
-      void queryClient.prefetchQuery(tokensQuery(api, other))
-      void queryClient.prefetchQuery(sessionsQuery(api, other, 0))
-    }
-    void queryClient.prefetchInfiniteQuery(queriesPagesQuery(api, days))
-    void queryClient.prefetchInfiniteQuery(syncPagesQuery(api, days))
-  }, [settled, days, api, queryClient])
 
   useScrollToHash(summary.data !== undefined)
 

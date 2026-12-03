@@ -207,7 +207,6 @@ def _write(
             event_uuids=checkpoint.reopened if checkpoint else (),
         )
         reattributed = usage.reattribute_in(conn, session_file, reattribute) if reattribute is not None else 0
-        previous_owner = usage.session_owner_in(conn, session_file)
         usage.upsert_summary_in(conn, summary, processor_version=USAGE_PROCESSOR_VERSION)
         record_session_summary(summary, client_name=projection["client"], conn=conn)
         if checkpoint is not None:
@@ -217,10 +216,6 @@ def _write(
             else:
                 store.save_projection_checkpoint_in(conn, session["id"], saved)
         store.mark_projected_in(conn, session["id"], session["revision"], clean=checkpoint is not None)
-    from app.services.activity_summary import drop_user_activity_cache
-
-    for owner in {previous_owner, user_id}:
-        drop_user_activity_cache(owner)
     return {**written, "events": len(projection["events"]), "reattributed": reattributed}
 
 

@@ -78,46 +78,6 @@ describe('Activity page', () => {
     await waitFor(() => expect(requested('/api/me/stats/sync', '30')).toHaveLength(1))
   })
 
-  it('prefetches other periods once, never the summary, and retries a failing prefetch only once', async () => {
-    const strip = {
-      active_days: 0,
-      daily: [],
-      daily_available: true,
-      days: 30,
-      distinct_resources: 0,
-      milestones: [],
-      pending_sessions: 0,
-      prompts: { total: 0, prompted_sessions: 0, per_session: null },
-      range_label: 'Oct 28 to Nov 26',
-      resources_sampled: false,
-      sessions: 0,
-      tools_explored: 0,
-      top_resources: [],
-      top_tools: [],
-    }
-    const totals = { input: 0, output: 0, cache_read: 0, cache_creation: 0 }
-    stubFetch((url) => {
-      const days = url.searchParams.get('days')
-      if (url.pathname.endsWith('/summary'))
-        return { days: 30, period_days_choices: [7, 30, 90], strip }
-      if (url.pathname.endsWith('/tokens'))
-        return days === '30'
-          ? { by_model: [], daily: [], days: 30, top_sessions: [], totals }
-          : null
-      if (url.pathname.endsWith('/sessions'))
-        return { limit: 25, offset: 0, rows: [], sensitivity_enabled: false, total: 0 }
-      return { limit: 50, rows: [], next_cursor: null }
-    })
-    const { queryClient } = mount(PATH)
-    await waitFor(() => expect(requested('/api/me/stats/sessions', '90')).toHaveLength(1))
-    await waitFor(() => expect(queryClient.isFetching()).toBe(0))
-    expect(requested('/api/me/stats/summary', '30')).toHaveLength(1)
-    expect(requested('/api/me/stats/summary', '7')).toHaveLength(0)
-    expect(requested('/api/me/stats/summary', '90')).toHaveLength(0)
-    expect(requested('/api/me/stats/tokens', '7')).toHaveLength(2)
-    expect(requested('/api/me/stats/tokens', '90')).toHaveLength(2)
-  })
-
   it.each([
     ['a connection failure', () => Promise.reject(new TypeError('Failed to fetch'))],
     ['a 503 proxy page', () => Promise.resolve(new Response('upstream down', { status: 503 }))],

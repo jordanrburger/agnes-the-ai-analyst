@@ -208,21 +208,6 @@ def tokens_view(user_id: str, days: int) -> dict[str, Any]:
     return {**_fold(rows), "daily": _daily(rows)}
 
 
-def tokens_payload(user_id: str, days: int) -> dict[str, Any]:
-    canonical = tokens_view(user_id, days)
-    totals = {
-        key: canonical[key]
-        for key in ("input", "output", "cache_read", "cache_creation", "total", "sessions", "cost_usd", "cost_complete")
-    }
-    return {
-        "days": days,
-        "daily": canonical["daily"],
-        "by_model": canonical["by_model"],
-        "top_sessions": top_token_sessions(user_id, since_days=days),
-        "totals": totals,
-    }
-
-
 def session_upload_dirs(user_id: str, email_local: str) -> list[Path]:
     """Both ingestion layouts (#640): the legacy collector writes under the
     email LOCAL-PART, the upload API under ``users.id``. ``SESSION_DATA_DIR``
