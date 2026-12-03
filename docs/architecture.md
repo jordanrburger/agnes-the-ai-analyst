@@ -1072,14 +1072,16 @@ answering cards and the first-answer rule work with the switch off.
    runner reports them, before the frame goes out to any client. Writes are best
    effort, in event order on one thread per gateway process, and are dropped
    once 256 wait. The first outcome stays, except that a person's answer
-   replaces `ended`; a conversation that ends after an answer was sent but
-   before its result came back records nothing. An outcome nobody saw (a
+   replaces `ended`; a conversation that ends after an answer was handed over
+   but before its result came back records nothing. An outcome nobody saw (a
    restart, a takeover, a lost write) stays unset and is reported as `unknown`
    once the deadline passed. The answering client comes from the `X-Agnes-Client`
    header (`iphone`, `macos`, `web`, `cli`, anything else `unknown`) on the REST
    answer or on the request that minted the WebSocket ticket; it travels with a
-   forwarded answer, is kept with the answer `CardAnswers` let through, and
-   decides nothing. Every alert carries its `delivery_id`; `POST /api/v1/me/push-deliveries/opened`
+   forwarded answer and is kept with the answer `CardAnswers` let through once
+   that answer is handed over (written to the runner, including the message that
+   resumes a parked approval, or published to the owning gateway), so a failed or
+   losing attempt never sets it. It decides nothing. Every alert carries its `delivery_id`; `POST /api/v1/me/push-deliveries/opened`
    sets `push_deliveries.first_opened_at` once. `GET /api/admin/cards/report`
    (`agnes admin cards report`, MCP `admin_cards_report`) reads both. For a
    question answered on an engine that reports it resolved only after its own
