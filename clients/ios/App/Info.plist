@@ -39,6 +39,10 @@
 	<true/>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Agnes checks that it is you before it opens an approval or a question from a notification.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Agnes uses the microphone only while you dictate a message. Agnes does not keep the audio.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Agnes turns what you dictate into text in the message field. Nothing is sent until you tap Send.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

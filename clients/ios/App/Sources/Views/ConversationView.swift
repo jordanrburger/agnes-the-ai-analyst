@@ -649,6 +649,9 @@ struct ComposerView: View {
           .overlay(RoundedRectangle(cornerRadius: 18).stroke(Paper.border))
           .foregroundStyle(Paper.text)
           .disabled(model.readOnly != nil)
+        DictationButton(text: $model.draft)
+          .disabled(model.readOnly != nil)
+          .id(ObjectIdentifier(model))
         if model.turnRunning {
           Button {
             model.stop()

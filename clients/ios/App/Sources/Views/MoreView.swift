@@ -64,6 +64,7 @@ struct MoreView: View {
             .listRowBackground(Paper.surface)
           }
         }
+        DictationSettingsSection()
         Section {
           ForEach(WebDestination.all) { destination in
             webRow(title: destination.title, symbol: destination.symbol, path: destination.path, primary: false)
