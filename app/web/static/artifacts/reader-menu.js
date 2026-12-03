@@ -596,7 +596,7 @@ html.agnes-presenting .pubmenu-notice { display: none; }
   }
   var linkUrl = copyUrl;
   var suppliedShareUrl = script.getAttribute("data-share-url") || "";
-  if (copyUrl === origin + base && /^https?:\/\/[^\/?#]+\/a\/[a-z]+(?:-[a-z]+){3}$/.test(suppliedShareUrl)) {
+  if ((copyUrl === origin + base || copyUrl === origin + base + "?latest=1") && /^https?:\/\/[^\/?#]+\/a\/[a-z]+(?:-[a-z]+){3}$/.test(suppliedShareUrl)) {
     linkUrl = suppliedShareUrl;
   }
 

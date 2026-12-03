@@ -471,6 +471,20 @@ def test_head_document_streams_with_the_menu_appended(client, published):
     assert response.headers["content-security-policy"].startswith("sandbox allow-scripts")
 
 
+def test_copy_link_opens_the_latest_and_keeps_the_readable_link(client, published, monkeypatch):
+    from bs4 import BeautifulSoup
+
+    from app.api import artifacts_reader
+
+    share = published["artifact"]["share_id"]
+    monkeypatch.setattr(artifacts_reader, "_share_url", lambda pub: "https://agnes.example.com/a/spot-trek-slab-shaft")
+    menu = BeautifulSoup(client.get(f"/p/{share}").text, "html.parser").select_one(
+        'script[src="/_static/reader-menu.js"]'
+    )
+    assert menu["data-copy-path"] == f"/p/{share}?latest=1"
+    assert menu["data-share-url"] == "https://agnes.example.com/a/spot-trek-slab-shaft"
+
+
 def test_direct_grant_new_badge_clears_on_open_even_with_readership_off(client, published, monkeypatch):
     """End to end (fix round 1, CRITICAL 1): a direct grantee's "New" badge
     clears the first time they open the artifact through the reader host,

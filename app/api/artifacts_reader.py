@@ -2259,7 +2259,10 @@ def _menu_tail(
         space_home=space_home,
         copy_path=copy_path,
         share_url=(
-            _share_url(pub) if page is None and copy_path == "/p/" + quote(str(pub["share_id"]), safe="") else None
+            _share_url(pub)
+            if page is None
+            and copy_path in {"/p/" + quote(str(pub["share_id"]), safe="") + tail for tail in ("", "?latest=1")}
+            else None
         ),
         open_comments=open_comments,
         xlsx=page is None and _serves_sheet(ctx, number if number is not None else pub.get("head_version")),

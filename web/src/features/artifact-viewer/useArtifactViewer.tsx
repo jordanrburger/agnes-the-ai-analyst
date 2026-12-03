@@ -2003,7 +2003,8 @@ export function useArtifactViewer(
     if (onPage || showing === null || reader === null || showing === reader || !data?.url)
       return null
     const newest = versionRows?.length ? Math.max(...versionRows.map((v) => v.number)) : reader
-    const url = showing < reader ? versionLink(data.url, showing) : null
+    const awaitingReview = versions.data?.readerVersion != null && showing > reader
+    const url = awaitingReview ? null : versionLink(data.url, showing)
     return { showing, current: reader, currentIsNewest: newest <= reader, url }
   })()
   const newTabHref = () => {
