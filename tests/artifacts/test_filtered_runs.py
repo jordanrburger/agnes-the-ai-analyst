@@ -1732,3 +1732,18 @@ def test_a_base_metric_read_resolves_and_reports_one_run_date(
     served = _agent_open(runs.live, pub)
     assert clocks and {clock.date() for clock in clocks} == {started.date()}
     assert served.get("run_date") in (None, started.date().isoformat())
+
+
+def test_a_run_refused_after_its_sql_resolved_but_before_it_executed_gives_back_its_artifact_hour(
+    svc, repos, metrics, runs, runner, monkeypatch, direct_switch
+):
+    _no_hold(monkeypatch)
+    pub = _filterable_artifact(svc, repos, metrics, mode="viewer")
+
+    def unresolvable(sql, viewer):
+        raise RuntimeError("the catalog is unreachable")
+
+    monkeypatch.setattr(runs.live, "_dependencies", unresolvable)
+    answered = _agent_variant(runs, pub, {"country": ["CZ"]})
+    assert (answered["status"], answered["error_code"]) == ("failed", "tables_unverified")
+    assert runner.calls == [] and _variant_counts(repos, pub)[2] == 0
