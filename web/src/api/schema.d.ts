@@ -34211,6 +34211,7 @@ export interface components {
             drift_decided_by: string | null;
             drift_state: ("open" | "confirmed" | "rejected") | null;
             error: string | null;
+            error_message?: string | null;
             expectation_version: number | null;
             expected_text?: string | null;
             finished_at: string | null;
@@ -34286,6 +34287,7 @@ export interface components {
         };
         BrainScoreCoverageOut: {
             done: number;
+            ended: number;
             planned: number;
         };
         BrainScoreDefinitionListOut: {

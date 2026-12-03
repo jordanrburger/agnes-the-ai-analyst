@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -44,6 +45,10 @@ WORKLOAD = "brain_score"
 CANCELLED_ERROR = "cancelled"
 ATTEMPT_FAILED = "attempt_failed"
 RUN_ENDED = "run_ended"
+CAPACITY_ERRORS = frozenset({"sandbox_full", "concurrency_cap"})
+CAPACITY_RETRIES = 3
+CAPACITY_BACKOFF_S = 30.0
+ERROR_MESSAGE_MAX = 500
 BUDGET = "budget"
 _MICRO = Decimal("0.000001")
 _DIAGNOSED = frozenset({"wrong", "leak", "incomplete", "needs_review", "changed", "asked_back"})
@@ -64,6 +69,7 @@ class AttemptOutcome:
     timed_out: bool
     error: str | None
     cost_usd: Decimal
+    error_message: str | None = None
 
 
 class AttemptExecutor(Protocol):
@@ -129,6 +135,9 @@ class _Stop:
                 self.status, self.reason = status, reason
         self._event.set()
 
+    def wait(self, seconds: float) -> None:
+        self._event.wait(seconds)
+
     def is_set(self) -> bool:
         return self._event.is_set()
 
@@ -148,6 +157,8 @@ class _Run:
     stop: _Stop = field(default_factory=_Stop)
     personas: dict[str, dict] = field(default_factory=dict)
     questions: dict[str, dict] = field(default_factory=dict)
+    capacity_retries: dict[str, int] = field(default_factory=dict)
+    cool_until: float = 0.0
 
     @property
     def run_id(self) -> str:
@@ -197,7 +208,11 @@ def _result(run_id: str) -> dict:
 
 def _coverage(run_id: str, planned: int) -> dict:
     attempts = brain_score_repo().list_attempts(run_id)
-    return {"done": sum(1 for a in attempts if a["status"] == "done"), "planned": planned}
+    return {
+        "done": sum(1 for a in attempts if a["status"] == "done"),
+        "ended": sum(1 for a in attempts if a["status"] in ("done", "error", "skipped")),
+        "planned": planned,
+    }
 
 
 def _recover_reclaim(ctx: _Run) -> None:
@@ -424,6 +439,24 @@ def _error_reason(ctx: _Run, outcome: AttemptOutcome) -> str | None:
     return outcome.error
 
 
+def _error_message(outcome: AttemptOutcome) -> str | None:
+    if not outcome.error_message:
+        return None
+    return outcome.error_message[:ERROR_MESSAGE_MAX]
+
+
+def _capacity_refused(ctx: _Run, slot: dict, outcome: AttemptOutcome) -> bool:
+    if outcome.error not in CAPACITY_ERRORS or outcome.messages:
+        return False
+    tries = ctx.capacity_retries.get(str(slot["id"]), 0)
+    if tries >= CAPACITY_RETRIES:
+        return False
+    ctx.capacity_retries[str(slot["id"])] = tries + 1
+    ctx.cool_until = max(ctx.cool_until, time.monotonic() + CAPACITY_BACKOFF_S)
+    logger.info("brain score: no room for attempt %s (%s), asking again later", slot["id"], outcome.error)
+    return True
+
+
 def _write_coverage(ctx: _Run) -> None:
     try:
         brain_score_repo().transition_run(
@@ -468,6 +501,7 @@ def _record(ctx: _Run, slot: dict, persona: dict, outcome: AttemptOutcome) -> No
         error=None
         if graded.status == "done" or graded.answer_grade == "skipped_budget"
         else _error_reason(ctx, outcome),
+        error_message=_error_message(outcome) if graded.status == "error" else None,
         finished_at=_now(),
     )
     if _over_budget(ctx):
@@ -475,7 +509,7 @@ def _record(ctx: _Run, slot: dict, persona: dict, outcome: AttemptOutcome) -> No
     _write_coverage(ctx)
 
 
-def _fail_attempt(ctx: _Run, slot: dict) -> None:
+def _fail_attempt(ctx: _Run, slot: dict, message: str | None = None) -> None:
     repo = brain_score_repo()
     try:
         chat_id = (repo.get_attempt(slot["id"]) or {}).get("chat_id")
@@ -489,6 +523,7 @@ def _fail_attempt(ctx: _Run, slot: dict) -> None:
             answer_grade="error",
             original_answer_grade="error",
             error=ATTEMPT_FAILED,
+            error_message=message[:ERROR_MESSAGE_MAX] if message else None,
             finished_at=_now(),
         )
         if not recorded:
@@ -525,57 +560,65 @@ def _attempt(ctx: _Run, persona: dict, slot: dict) -> None:
         outcome = _answered(ctx, slot, binding, ctx.questions[slot["question_id"]]["question"], hold)
         if outcome.chat_id and not hold.lost and _covered(slot, outcome.chat_id, hold) == OVER_BUDGET:
             ctx.stop.set("stopped_budget", BUDGET)
-        if ctx.lease_lost() or hold.lost:
+        if ctx.lease_lost() or hold.lost or _capacity_refused(ctx, slot, outcome):
             _release_own(ctx, slot, outcome.chat_id)
             return
         _record(ctx, slot, persona, outcome)
     except _ClaimLost:
         logger.info("brain score: attempt %s is no longer held by this job", slot["id"])
-    except Exception:
+    except Exception as exc:
         logger.exception("brain score: attempt %s failed", slot["id"])
         if ctx.lease_lost():
             _release_own(ctx, slot, hold.chat_id)
             return
         ctx.stop.set("incomplete", ATTEMPT_FAILED)
-        _fail_attempt(ctx, slot)
+        _fail_attempt(ctx, slot, f"{type(exc).__name__}: {exc}")
 
 
-def _persona_loop(ctx: _Run, persona_id: str) -> None:
+def _cool_down(ctx: _Run) -> None:
+    remaining = ctx.cool_until - time.monotonic()
+    if remaining > 0:
+        ctx.stop.wait(remaining)
+
+
+def _worker(ctx: _Run) -> None:
     repo = brain_score_repo()
-    persona = ctx.personas[persona_id]
     while not ctx.stop.is_set() and not ctx.lease_lost():
+        _cool_down(ctx)
+        if ctx.stop.is_set() or ctx.lease_lost():
+            return
         try:
-            slot = repo.claim_next_slot(ctx.run_id, persona_id)
+            slot = repo.claim_next_slot(ctx.run_id)
         except Exception:
             logger.exception("brain score: claiming the next answer of run %s failed", ctx.run_id)
             ctx.stop.set("incomplete", ATTEMPT_FAILED)
             return
         if slot is None:
             return
-        _attempt(ctx, persona, slot)
+        persona_id = str(slot["persona_id"])
+        _attempt(ctx, ctx.personas.get(persona_id) or {"id": persona_id, "user_id": "", "label": ""}, slot)
 
 
-def _dispatch(ctx: _Run, persona_ids: list[str]) -> None:
-    workers = max(1, min(instance_config.get_brain_score_settings().parallel_attempts, len(persona_ids)))
+def _dispatch(ctx: _Run) -> None:
+    workers = max(1, min(instance_config.get_brain_score_settings().parallel_attempts, len(ctx.plan.slots)))
     with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="brain-score") as pool:
-        for future in [pool.submit(_persona_loop, ctx, persona_id) for persona_id in persona_ids]:
+        for future in [pool.submit(_worker, ctx) for _ in range(workers)]:
             future.result()
 
 
-def _skip_rest(ctx: _Run, persona_ids: list[str]) -> None:
+def _skip_rest(ctx: _Run) -> None:
     repo = brain_score_repo()
     grade = _stop_grade(ctx)
     budget = grade == "skipped_budget"
-    for persona_id in persona_ids:
-        while (slot := repo.claim_next_slot(ctx.run_id, persona_id)) is not None:
-            repo.record_attempt(
-                slot["id"],
-                status="skipped",
-                answer_grade=grade,
-                original_answer_grade=grade,
-                error=None if budget else ctx.stop.reason,
-                finished_at=_now(),
-            )
+    while (slot := repo.claim_next_slot(ctx.run_id)) is not None:
+        repo.record_attempt(
+            slot["id"],
+            status="skipped",
+            answer_grade=grade,
+            original_answer_grade=grade,
+            error=None if budget else ctx.stop.reason,
+            finished_at=_now(),
+        )
 
 
 def _reconcile(run_id: str) -> None:
@@ -665,12 +708,11 @@ def run_brain_score(
         return _result(run_id)
     ctx = _context(run, executor, judge, diagnoser, job_id, current_claim_lost_event())
     _recover_reclaim(ctx)
-    persona_ids = list(ctx.personas)
     if run.get("stop_reason"):
         ctx.stop.set(stop_status(str(run["stop_reason"])), str(run["stop_reason"]))
     else:
         try:
-            _dispatch(ctx, persona_ids)
+            _dispatch(ctx)
         except Exception:
             logger.exception("brain score: run %s failed while answering", run_id)
             ctx.stop.set("incomplete", ATTEMPT_FAILED)
@@ -678,5 +720,5 @@ def run_brain_score(
         return _result(run_id)
     if ctx.stop.is_set() and ctx.stop.reason is not None:
         repo.transition_run(run_id, ("running",), "running", stop_reason=ctx.stop.reason)
-        _skip_rest(ctx, persona_ids)
+        _skip_rest(ctx)
     return _finish(ctx)

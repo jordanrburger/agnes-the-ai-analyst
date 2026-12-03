@@ -87,6 +87,7 @@ _ATTEMPT_FIELDS = frozenset(
         "answer_detail",
         "drift_state",
         "error",
+        "error_message",
         "started_at",
         "finished_at",
     }
@@ -893,17 +894,17 @@ class BrainScoreRepository:
         with self._engine.begin() as conn:
             conn.execute(pg_insert(self._attempts).on_conflict_do_nothing(), rows)
 
-    def claim_next_slot(self, run_id: str, persona_id: str) -> dict | None:
+    def claim_next_slot(self, run_id: str) -> dict | None:
         with self._engine.begin() as conn:
             return _one(
                 conn.execute(
                     sa.text(
                         "UPDATE brain_score_attempts SET status = 'running', started_at = now() "
                         "WHERE id = (SELECT id FROM brain_score_attempts "
-                        "WHERE run_id = :r AND persona_id = :p AND status = 'pending' "
+                        "WHERE run_id = :r AND status = 'pending' "
                         "ORDER BY slot_order LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING *"
                     ),
-                    {"r": run_id, "p": persona_id},
+                    {"r": run_id},
                 )
             )
 

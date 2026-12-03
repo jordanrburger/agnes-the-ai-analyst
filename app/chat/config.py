@@ -12,7 +12,7 @@ import yaml
 
 from app.auth.scoring_identity import is_scoring_runner
 from app.auth.system_users import is_check_runner
-from app.instance_config import coerce_flag_value, get_memory_config, get_value
+from app.instance_config import coerce_flag_value, get_brain_score_settings, get_memory_config, get_value
 
 logger = logging.getLogger(__name__)
 
@@ -441,7 +441,7 @@ def concurrency_cap(config: ChatConfig) -> int:
 def concurrency_cap_for(config: ChatConfig, user_email: str) -> int:
     cap = concurrency_cap(config)
     if is_scoring_runner(user_email):
-        return max(cap, SCORING_RUNNER_MIN_CONCURRENCY)
+        return max(cap, SCORING_RUNNER_MIN_CONCURRENCY, get_brain_score_settings().parallel_attempts)
     if not is_check_runner(user_email):
         return cap
     memory = get_memory_config() or {}

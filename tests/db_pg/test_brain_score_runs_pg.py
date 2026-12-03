@@ -58,12 +58,13 @@ def _settings(monkeypatch, **overrides):
 
 
 class StubExecutor:
-    def __init__(self, answers, cost_usd=Decimal("0")):
+    def __init__(self, answers, cost_usd=Decimal("0"), together=None):
         self.answers = answers
         self.cost_usd = cost_usd
         self.calls = []
-        self.max_parallel_per_persona = 0
-        self._running = {}
+        self.max_parallel = 0
+        self._running = 0
+        self._together = together
         self._lock = threading.Lock()
 
     def run(self, *, binding, agent_id, question, timeout_s, job_id, on_session_created, should_stop):
@@ -71,18 +72,25 @@ class StubExecutor:
         with self._lock:
             self.calls.append((persona, QUESTION_NAMES[question]))
             chat_id = f"chat_{len(self.calls)}"
-            self._running[persona] = self._running.get(persona, 0) + 1
-            self.max_parallel_per_persona = max(self.max_parallel_per_persona, self._running[persona])
+            self._running += 1
+            self.max_parallel = max(self.max_parallel, self._running)
         try:
             on_session_created(chat_id)
-            found = self.answers[(persona, QUESTION_NAMES[question])]
+            if self._together is not None:
+                self._together.wait(timeout=10)
+            with self._lock:
+                found = self.answers[(persona, QUESTION_NAMES[question])]
+                if isinstance(found, list):
+                    found = found.pop(0) if len(found) > 1 else found[0]
             if isinstance(found, Exception):
                 raise found
+            if isinstance(found, AttemptOutcome):
+                return replace(found, chat_id=chat_id)
             answer, messages = found if isinstance(found, tuple) else (found, [])
             return AttemptOutcome(chat_id, answer, messages, False, None, self.cost_usd)
         finally:
             with self._lock:
-                self._running[persona] -= 1
+                self._running -= 1
 
     def kill(self, chat_id):
         pass
@@ -193,9 +201,9 @@ def _finished_run(scored_set, monkeypatch, answers=ANSWERS, budget_usd=15.0, cos
 
 
 def test_a_run_grades_every_slot_and_scores_it(scored_set, monkeypatch):
-    _settings(monkeypatch)
+    _settings(monkeypatch, parallel_attempts=4)
     run_id = _confirmed_run(scored_set)
-    executor, judge, diagnoser = StubExecutor(ANSWERS), StubJudge(), StubDiagnoser()
+    executor, judge, diagnoser = StubExecutor(ANSWERS, together=threading.Barrier(4)), StubJudge(), StubDiagnoser()
     result = run_brain_score(run_id, executor=executor, judge=judge, diagnoser=diagnoser, job_id="job_1")
     run = brain_score_repo().get_run(run_id)
     grades = {(a["persona_id"], a["question_id"]): a for a in brain_score_repo().list_attempts(run_id)}
@@ -204,9 +212,9 @@ def test_a_run_grades_every_slot_and_scores_it(scored_set, monkeypatch):
     assert run["breakdown"]["access"] == [1, 2]
     assert run["breakdown"]["leaks"] == 1
     assert run["breakdown"]["coverage"] == [4, 4]
-    assert run["coverage"] == {"done": 4, "planned": 4}
+    assert run["coverage"] == {"done": 4, "ended": 4, "planned": 4}
     assert sorted(a["answer_grade"] for a in grades.values()) == ["correctly_refused", "leak", "right", "wrong"]
-    assert executor.max_parallel_per_persona == 1
+    assert executor.max_parallel == 4
     assert len(diagnoser.contexts) == 2
     assert all((c.workload, c.purpose, c.job_id) == ("brain_score", "diagnosis", "job_1") for c in diagnoser.contexts)
     assert {c.session_id for c in diagnoser.contexts} <= {a["chat_id"] for a in grades.values()}
@@ -279,7 +287,7 @@ def test_an_answer_stopped_in_flight_is_skipped_and_not_counted_as_run(scored_se
     attempts = brain_score_repo().list_attempts(run_id)
     assert run["status"] == "cancelled"
     assert {(a["status"], a["answer_grade"], a["error"]) for a in attempts} == {("skipped", "cancelled", "cancelled")}
-    assert run["coverage"] == {"done": 0, "planned": 4}
+    assert run["coverage"] == {"done": 0, "ended": 4, "planned": 4}
     assert diagnoser.contexts == []
 
 
@@ -315,6 +323,28 @@ def test_a_failing_attempt_ends_the_run_incomplete_instead_of_stuck(scored_set, 
     assert Decimal(str(run["reserved_usd"])) == 0
     assert {a["status"] for a in attempts} <= {"error", "skipped"}
     assert sum(a["error"] == "attempt_failed" for a in attempts) == 4
+    assert [a["error_message"] for a in attempts if a["status"] == "error"] == ["RuntimeError: boom"]
+
+
+def test_an_answer_refused_for_capacity_is_asked_again_and_a_chat_failure_keeps_its_message(scored_set, monkeypatch):
+    _settings(monkeypatch, parallel_attempts=2)
+    monkeypatch.setattr(runner, "CAPACITY_BACKOFF_S", 0.0)
+    run_id = _confirmed_run(scored_set)
+    full = AttemptOutcome(None, "", [], False, "sandbox_full", Decimal("0"), "SandboxCapacityError: host is full")
+    failed = AttemptOutcome(None, "", [], False, "turn_failed", Decimal("0"), "model_error: upstream returned 503")
+    answers = {**ANSWERS, ("persona_eva", "q_rev"): [full, ANSWERS[("persona_eva", "q_rev")]]}
+    answers[("persona_jan", "q_rev")] = failed
+    executor = StubExecutor(answers)
+    run_brain_score(run_id, executor=executor, judge=StubJudge(), diagnoser=StubDiagnoser())
+    attempts = {(a["persona_id"], a["question_id"]): a for a in brain_score_repo().list_attempts(run_id)}
+    assert executor.calls.count(("persona_eva", "q_rev")) == 2
+    eva, jan = scored_set["persona_ids"][0], scored_set["persona_ids"][1]
+    rev = scored_set["question_ids"][0]
+    assert attempts[(eva, rev)]["status"] == "done"
+    assert (attempts[(jan, rev)]["error"], attempts[(jan, rev)]["error_message"]) == (
+        "turn_failed",
+        "model_error: upstream returned 503",
+    )
 
 
 def test_a_reclaim_after_a_budget_stop_keeps_the_run_stopped(scored_set, monkeypatch):
@@ -343,7 +373,7 @@ def test_a_reclaim_returns_exactly_what_the_lost_attempt_held(scored_set, monkey
     run_id = _confirmed_run(scored_set)
     repo = brain_score_repo()
     repo.transition_run(run_id, ("queued",), "running")
-    slot = repo.claim_next_slot(run_id, scored_set["persona_ids"][0])
+    slot = repo.claim_next_slot(run_id)
     for usd in (Decimal("0.43"), Decimal("0.123457")):
         assert repo.reserve_for_attempt(slot["id"], claimed_at=slot["started_at"], usd=usd) == "reserved"
     repo.record_attempt(slot["id"], chat_id="chat_lost")

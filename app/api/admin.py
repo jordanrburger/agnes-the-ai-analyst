@@ -6667,8 +6667,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "parallel_attempts": {
             "kind": "int",
-            "default": 2,
-            "hint": "How many people Brain Score asks at once. Between 1 and 4. Read on every call.",
+            "default": 8,
+            "hint": (
+                "How many Brain Score answers run at once, across questions and people. Between 1 and 25. "
+                "Each answer holds one sandbox, so keep it within the host's sandbox limit. Read on every call."
+            ),
         },
         "attempt_timeout_s": {
             "kind": "int",

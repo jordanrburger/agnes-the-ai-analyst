@@ -1143,7 +1143,7 @@ keeps the version 1 prompt and pays for no re-analysis.
 | Points for a right answer from nothing stored | `brain_score.weights.improvised` | `0.5` (clamped `0`-`1`) | `get_brain_score_settings()` |
 | Points for a wrong answer | `brain_score.weights.wrong` | `0.0` (clamped `0`-`1`) | `get_brain_score_settings()` |
 | Run budget, USD | `brain_score.default_budget_usd` | `15.0` (clamped `0`-`1000`) | `get_brain_score_settings()` |
-| People asked at once | `brain_score.parallel_attempts` | `2` (clamped `1`-`4`) | `get_brain_score_settings()` |
+| Brain Score answers at once, across questions and people | `brain_score.parallel_attempts` | `8` (clamped `1`-`25`) | `get_brain_score_settings()`; the scoring runner's chat concurrency cap is raised to it. Each answer holds a sandbox, so the host's `docker_max_total_sandboxes`, its memory and the model provider's rate limits bound what helps |
 | Time limit per question, seconds | `brain_score.attempt_timeout_s` | `600` (clamped `60`-`3600`) | `get_brain_score_settings()` |
 
 The `brain_score` switch (`features.brain_score`, on by default) turns the

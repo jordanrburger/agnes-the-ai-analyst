@@ -337,7 +337,11 @@ def _finished(run: dict | None) -> bool:
 def _coverage(run: dict) -> dict:
     found = run.get("coverage")
     coverage = found if isinstance(found, dict) else {}
-    return {"done": int(coverage.get("done") or 0), "planned": int(coverage.get("planned") or 0)}
+    return {
+        "done": int(coverage.get("done") or 0),
+        "ended": int(coverage.get("ended") or 0),
+        "planned": int(coverage.get("planned") or 0),
+    }
 
 
 def _run_out(run: dict, open_drifts: int, started_by_name: str | None) -> dict:
