@@ -245,6 +245,10 @@ class TestValidation:
             "kind": "passthrough",
             "run_names": ["gh.t_gh_pr_exposed", "gh_t_gh_pr_exposed"],
         }
+        _seed_passthrough_tool(granted_to_user=None, tool_id="gh_pr", source_id="src_gh_t")
+        available = c.get(_url(agent_id), headers=_h(token)).json()["available"]
+        item = next(i for i in available if i["key"] == "tool:t_gh_pr")
+        assert item["run_names"] == ["gh.t_gh_pr_exposed"]
         r = c.put(_url(agent_id), json={"approvals": ["tool:t_gh_pr", "source:src_gh"]}, headers=_h(token))
         assert r.status_code == 200, r.text
         assert r.json()["approvals"] == ["source:src_gh", "tool:t_gh_pr"]

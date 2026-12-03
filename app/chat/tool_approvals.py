@@ -182,6 +182,16 @@ def agnes_passthrough_matches(
     return {t["tool_id"]: t for t in rows if rest in agnes_passthrough_names(t["source_name"], t["exposed_name"])}
 
 
+def agnes_run_names(tool_id: str, source_name: str, exposed_name: str, index: list[dict[str, Any]]) -> list[str]:
+    names = agnes_passthrough_names(source_name, exposed_name)
+    if not names:
+        return []
+    dotted, underscore = names
+    if set(agnes_passthrough_matches(underscore, lambda: index)) == {tool_id}:
+        return [dotted, underscore]
+    return [dotted]
+
+
 def _read_only_match(tool_name: Any, index: list[dict[str, Any]]) -> str | None:
     if not isinstance(tool_name, str):
         return None

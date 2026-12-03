@@ -60,10 +60,17 @@ describe('matchTool', () => {
         run_names: ['src_a.search_items', 'src_a_search_items'],
       },
       { key: 'tool:src_b_id__search', label: 'search', source: 'src_b', run_names: [] },
+      {
+        key: 'tool:tracker_list',
+        label: 'list__items',
+        source: 'tracker',
+        run_names: ['tracker.list__items', 'tracker_list__items'],
+      },
     ] as never
     for (const name of ['mcp__agnes__src_a_search_items', 'mcp__agnes__src_a.search_items']) {
       expect(matchTool(available, name)?.key).toBe('tool:src_a_id__search_items')
     }
+    expect(matchTool(available, 'mcp__agnes__tracker_list__items')?.key).toBe('tool:tracker_list')
     expect(matchTool(available, 'mcp__other__src_a_search_items')).toBeNull()
   })
 
