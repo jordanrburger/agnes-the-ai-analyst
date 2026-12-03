@@ -1004,8 +1004,12 @@ jobs:
         env:
           COUNT: ${{ steps.failed.outputs.count }}
           SCAN: ${{ steps.scan.outputs.status }}
+          FINISHED: ${{ steps.pytest.outputs.finished }}
         run: |
           set -euo pipefail
+          mkdir -p "${RESULT_DIR}"
+          jq -n --arg failed "${COUNT:-}" --arg finished "${FINISHED:-}" --arg scan "${SCAN:-}" \
+            '$ARGS.named' > "${RESULT_DIR}/outcome.json"
           echo "S4 rerun on ${INSTANCE} ${SHARD}: ${COUNT:-0} failure(s) of the candidate left to re-run (up to twice, skipping outcomes already settled), report ${SCAN}" >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Keep the re-run results
@@ -1257,8 +1261,12 @@ jobs:
         env:
           COUNT: ${{ steps.failed.outputs.count }}
           SCAN: ${{ steps.scan.outputs.status }}
+          FINISHED: ${{ steps.pytest.outputs.finished }}
         run: |
           set -euo pipefail
+          mkdir -p "${RESULT_DIR}"
+          jq -n --arg failed "${COUNT:-}" --arg finished "${FINISHED:-}" --arg scan "${SCAN:-}" \
+            '$ARGS.named' > "${RESULT_DIR}/outcome.json"
           echo "S4 rerun on ${INSTANCE} ${SHARD}: ${COUNT:-0} failure(s) of the candidate left to re-run (up to twice, skipping outcomes already settled), report ${SCAN}" >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Keep the re-run results
