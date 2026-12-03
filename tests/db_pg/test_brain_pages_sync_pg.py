@@ -8,6 +8,7 @@ from collections import Counter
 
 import pytest
 
+from src.artifacts.errors import ArtifactError
 from tests.artifacts.fakes import FakeObjectStore
 from tests.db_pg._memory_delivery_util import memory_world
 
@@ -1147,7 +1148,7 @@ def test_company_brain_lists_a_brain_artifact_shared_with_everyone_only(world):
     assert everyone in members
     assert narrow not in members
     other = {"id": "fin1", "email": "fin1@example.com", "is_admin": False}
-    with pytest.raises(Exception):
+    with pytest.raises(ArtifactError):
         spaces.service().put_member(user=other, artifact_id=home, member_artifact_id=narrow)
 
 
