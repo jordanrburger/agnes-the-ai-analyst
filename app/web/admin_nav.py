@@ -310,6 +310,14 @@ ADMIN_NAV_SECTIONS: list[dict] = [
         ],
     },
     {
+        "key": "brain",
+        "label": "Brain",
+        "icon": "compass",
+        "href": "/admin/brain",
+        "when": "can_brain_home",
+        "match": ["/admin/brain"],
+    },
+    {
         "key": "improvement",
         "label": "Improvement",
         "icon": "memory",

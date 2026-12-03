@@ -1226,6 +1226,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "brain_score_sets_list",
     "brain_score_run_show",
     "brain_score_compare",
+    "brain_overview",
     "server_info",
     "catalog",
     "collections_list",
@@ -2983,6 +2984,14 @@ def feature_hidden_tool_names() -> frozenset[str]:
         brain_page_on = False
     if not brain_page_on:
         hidden.add("brain_page")
+    try:
+        from app.api.brain_overview import brain_home_enabled
+
+        brain_home_on = brain_home_enabled()
+    except Exception:  # noqa: BLE001
+        brain_home_on = False
+    if not brain_home_on:
+        hidden.add("brain_overview")
     try:
         from src.artifacts.audience import data_approvals_enabled
 
@@ -5172,6 +5181,25 @@ def register_foundation_tools(
             )
             _raise_for_status_with_detail(r)
         return ensure_output_size(r.json(), "brain_score_compare", hint="compare runs of one set")
+
+    @tool(read_only=True)
+    async def brain_overview() -> dict:
+        """Show what the caller's Brain holds, part by part, and what waits for them on Needs review.
+
+        Scope is the caller's own reach, always on the server (the Brain is never pulled locally): parts
+        (``conversations``, ``learning``, ``your_brain``, ``answers``) with each page's id, label, link and a count
+        with its noun where one exists (company memory facts that reach the caller, their notes, metrics, terms,
+        models, certified queries, Brain pages); ``waiting`` with what waits on Needs review by kind; ``domains``
+        with their facts and metrics. Admins also get ``admin``: totals across all people, the headline Brain
+        Score and the conversations analysed. To read the facts themselves use ``knowledge_search`` or
+        ``brain_page``. Fails with ``brain_home_disabled`` while the ``brain_home`` switch is off.
+
+        Mirrors ``GET /api/brain/overview`` and ``agnes brain overview``.
+        """
+        async with _self_call_client() as c:
+            r = await c.get(f"{base_url}/api/brain/overview", headers=headers_fn(), timeout=60)
+            _raise_for_status_with_detail(r)
+        return ensure_output_size({**r.json(), "origin": "server"}, "brain_overview", hint="ask about one part")
 
     @tool(read_only=True)
     async def cant_answer_reports_list(limit: int = 50, offset: int = 0) -> dict:

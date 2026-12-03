@@ -11,7 +11,13 @@ import {
   type ReviewGroup,
   type ReviewItem,
 } from '../../features/knowledge/reviewItems'
-import { StackedStatus, statusColumn, type ColumnMark } from '../../features/knowledge/columns'
+import {
+  StackedStatus,
+  openOnPlainClick,
+  statusColumn,
+  type ColumnMark,
+} from '../../features/knowledge/columns'
+import { useBrainHomeReview, type BrainHomeReview } from '../../features/knowledge/brainHomeReview'
 import { knowledgeHeader } from '../../features/knowledge/tabs'
 import { useUrlSearchTerm } from '../../patterns/listState'
 
@@ -57,7 +63,7 @@ const GROUPINGS: readonly IndexGrouping<ReviewItem>[] = [
   { id: 'none', label: 'No grouping' },
 ]
 
-const columns: Column<ReviewItem>[] = [
+const columnsFor = (brain: BrainHomeReview): Column<ReviewItem>[] => [
   {
     id: 'name',
     header: 'Waiting on you',
@@ -68,6 +74,7 @@ const columns: Column<ReviewItem>[] = [
         tone={GLYPH[row.group].tone as never}
         title={row.title}
         href={row.href}
+        linkProps={brain.opens(row) ? openOnPlainClick(row, brain.open) : undefined}
         meta={row.sub ? <span title={row.sub}>{row.sub}</span> : undefined}
         detail={<StackedStatus mark={MARK[row.mark]} />}
       />
@@ -83,6 +90,7 @@ function ReviewRoute() {
   const { term: q, setTerm: setQ } = useUrlSearchTerm()
   const [selection, setSelection] = useState<FacetSelection>({})
   const [grouping, setGrouping] = useState(GROUPINGS[0]!.id)
+  const brain = useBrainHomeReview(api, bootstrap, items)
 
   return (
     <IndexPage
@@ -109,16 +117,19 @@ function ReviewRoute() {
         changed: grouping !== GROUPINGS[0]!.id,
         onReset: () => setGrouping(GROUPINGS[0]!.id),
       }}
-      aside={{ open: false, label: 'Item', onClose: () => undefined, title: '', content: null }}
+      aside={brain.aside}
       query={{ data: pending ? undefined : items, isPending: pending, isError: false }}
       body={{
-        columns,
+        columns: columnsFor(brain),
         rowKey: (row: ReviewItem) => row.key,
         rowActions: {
           menu: (row: ReviewItem) => [{ label: row.action, href: row.href }],
           label: (row: ReviewItem) => `Actions for ${row.title}`,
         },
-        onRowActivate: (row: ReviewItem) => void navigate({ href: row.href }),
+        onRowActivate: (row: ReviewItem) => {
+          if (!brain.open(row)) void navigate({ href: row.href })
+        },
+        selectedKey: brain.selectedKey,
         sharedCells: true,
         hideLoneHeader: true,
         messages: {
@@ -131,6 +142,8 @@ function ReviewRoute() {
           failed: 'This list could not load. Reload the page to try again.',
         },
       }}
-    />
+    >
+      {brain.dialogs}
+    </IndexPage>
   )
 }

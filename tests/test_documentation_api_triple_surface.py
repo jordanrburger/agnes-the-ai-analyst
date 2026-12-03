@@ -30,6 +30,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/admin/brain-score/sets": ("brain-score sets list", "brain_score_sets_list"),
     "/api/admin/brain-score/runs/{run_id}": ("brain-score runs show", "brain_score_run_show"),
     "/api/admin/brain-score/compare": ("brain-score compare", "brain_score_compare"),
+    "/api/brain/overview": ("brain overview", "brain_overview"),
     "/api/v1/monitoring/sets": ("monitoring sets list", "monitoring_sets"),
     "/api/v1/agent-flags": ("agent flag list", "flags_list"),
     "/api/v1/agent-flags/{flag_id}": ("agent flag show", "flag_get"),

@@ -12127,6 +12127,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/brain/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["brain_overview_api_brain_overview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/broker/agnes-api": {
         parameters: {
             query?: never;
@@ -34318,6 +34334,65 @@ export interface components {
             refused?: number | null;
             removed: number;
             settled: number;
+        };
+        BrainOverviewAdminOut: {
+            brain_score?: components["schemas"]["BrainOverviewScoreOut"] | null;
+            conversations_analysed?: number | null;
+            totals: components["schemas"]["BrainOverviewTotalsOut"];
+        };
+        BrainOverviewDomainOut: {
+            facts: number;
+            href: string;
+            metrics: number;
+            name: string;
+            slug: string;
+        };
+        BrainOverviewOut: {
+            admin?: components["schemas"]["BrainOverviewAdminOut"] | null;
+            domains: components["schemas"]["BrainOverviewDomainOut"][];
+            parts: components["schemas"]["BrainOverviewPartOut"][];
+            waiting: components["schemas"]["BrainOverviewWaitingOut"];
+        };
+        BrainOverviewPageOut: {
+            count?: number | null;
+            href: string;
+            id: string;
+            label: string;
+            noun?: string | null;
+            sub_pages?: components["schemas"]["BrainOverviewSubPageOut"][];
+        };
+        BrainOverviewPartOut: {
+            id: "conversations" | "learning" | "your_brain" | "answers";
+            label: string;
+            pages: components["schemas"]["BrainOverviewPageOut"][];
+        };
+        BrainOverviewScoreOut: {
+            change: number | null;
+            score: number | null;
+            set_id: string;
+            title: string;
+        };
+        BrainOverviewSubPageOut: {
+            count?: number | null;
+            href: string;
+            id: string;
+            label: string;
+            noun?: string | null;
+        };
+        BrainOverviewTotalsOut: {
+            brain_pages?: number | null;
+            domains?: number | null;
+            facts?: number | null;
+            proposals_waiting?: number | null;
+        };
+        BrainOverviewWaitingOut: {
+            conflicts: number;
+            count: number;
+            decisions: number;
+            definitions: number;
+            href: string;
+            learned: number;
+            questions: number;
         };
         BrainPageEntryOut: {
             id: string;
@@ -100361,6 +100436,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BrainPageReadOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    brain_overview_api_brain_overview_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrainOverviewOut"];
                 };
             };
             401: {

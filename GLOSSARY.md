@@ -1125,6 +1125,14 @@ The one place, behind the `knowledge` switch, where people see what Agnes knows 
 The rail destination that gathers what Agnes knows about the business, grouped into Topics. It replaces Library and Decisions in the menu while the `knowledge` switch is on; its address stays `/knowledge`.
 _Avoid_: Knowledge (as the page name), knowledge base, Library (for the whole place)
 
+**Your Brain**:
+The overview a person's Brain opens on behind the `brain_home` switch: a search, every Brain page on the map of its Brain parts with a count where one exists, counted only from what that person may read, and what waits for them on Needs Review. Admins also see totals across all people. Agents read the same overview with `agnes brain overview` or the `brain_overview` MCP tool.
+_Avoid_: Brain dashboard, home page, Knowledge overview
+
+**Brain part**:
+One of the four columns of the Brain map, in order: Conversations, Learning, Your Brain and Answers. Every Brain page belongs to exactly one part; the Brain menu, the map on Your Brain and the admin map on Admin › Brain are built from one list of Brain pages.
+_Avoid_: section, area, Brain Space (a different thing)
+
 **Topic**:
 One business concept in Brain, such as ARR or Churn, with the definitions, Company Decisions, Memory Items, Certified Queries and data packages that belong to it. Topics are built once from everything in Brain, and each viewer gets only the items they may see.
 _Avoid_: Concept page, entry, Conversation Topic or Agent Topic (different things)

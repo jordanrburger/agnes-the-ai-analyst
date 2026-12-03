@@ -5387,6 +5387,16 @@ FIELDS: dict[str, _Field] = {
         "fact there. Needs Brain pages. Off by default.",
         "control": "toggle",
     },
+    "features.brain_home": {
+        "label": "Brain home",
+        "area": "knowledge",
+        "group": "Company memory",
+        "tier": "advanced",
+        "help": "Brain opens on Your Brain: an overview of what each person's Brain holds, the parts map with every "
+        "Brain page, and what waits for them. Adds the new Brain menu and Admin › Brain. Needs Brain (knowledge) on. "
+        "Off by default.",
+        "control": "toggle",
+    },
     "features.memory_team_hint_scope": {
         "label": "Keep one team's knowledge with that team",
         "area": "knowledge",

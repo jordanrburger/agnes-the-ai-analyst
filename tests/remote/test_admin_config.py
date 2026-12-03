@@ -565,6 +565,11 @@ SWEEP: dict[str, SweptFlag] = {
             "artifact_knowledge_spaces",
         ),
     ),
+    "brain_home": SweptFlag(
+        ("features", "brain_home"),
+        (StatusProbe("analyst_a", "/api/brain/overview", (404,), (200,), off_code="brain_home_disabled"),),
+        surface_needs_on=("knowledge",),
+    ),
     "memory_use_judge": SweptFlag(("corporate_memory_v2", "use_judge"), inert_while_off=("corporate_memory_v2",)),
     "memory_use_report": SweptFlag(("corporate_memory_v2", "use_report"), inert_while_off=("corporate_memory_v2",)),
     "memory_question_routing": SweptFlag(
