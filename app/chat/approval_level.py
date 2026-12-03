@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from collections.abc import Callable
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -229,12 +230,6 @@ def opens_sharing(tool: Any, arguments: dict | None, command: Any = None) -> boo
 
 
 _CALL_SHAPE = re.compile(r"\A[\w.\-]+\((?P<args>\{.*\})\)\Z", re.DOTALL)
-_SHELL_OR_FILE_TOOL = re.compile(
-    r"bash|shell|exec|terminal|command|script|\bsh\b|(^|_)(sh|cmd|run)(_|$)"
-    r"|(write|edit|create|delete|move|copy|append|patch|upload)_?(file|files|notebook|dir|directory)"
-    r"|(file|notebook)_?(write|edit|create|delete|move|append|patch|upload)",
-    re.IGNORECASE,
-)
 
 
 def frame_arguments(frame: dict) -> dict | None:
@@ -254,6 +249,36 @@ def frame_arguments(frame: dict) -> dict | None:
     return parsed if isinstance(parsed, dict) else None
 
 
+def _always(_arguments: dict) -> bool:
+    return True
+
+
+def _private_artifact(arguments: dict) -> bool:
+    visibility = arguments.get("visibility")
+    if visibility is None or (isinstance(visibility, str) and not visibility.strip()):
+        visibility = _default_visibility()
+    return isinstance(visibility, str) and visibility.strip().casefold() == "private"
+
+
+def _personal_note(arguments: dict) -> bool:
+    scope = arguments.get("scope")
+    return scope is None or scope == "personal"
+
+
+NOTIFICATION_DECIDABLE: dict[str, tuple[str, Callable[[dict], bool]]] = {
+    "artifact_create": ("Create an artifact", _private_artifact),
+    "artifact_follow_add": ("Follow an artifact", _always),
+    "artifact_follow_remove": ("Stop following an artifact", _always),
+    "data_app_create_draft": ("Create a data app draft", _always),
+    "monitoring_follow": ("Follow a monitored indicator", _always),
+    "monitoring_snooze": ("Snooze a monitoring finding", _always),
+    "notification_mark_read": ("Mark a notification as read", _always),
+    "notification_mark_unread": ("Mark a notification as unread", _always),
+    "remember": ("Remember a note", _personal_note),
+}
+NOTIFICATION_TARGETS = {"artifact_create": "title"}
+
+
 def decidable_from_notification(frame: Any) -> bool:
     try:
         if not isinstance(frame, dict) or frame.get("type") != "approval_request":
@@ -261,11 +286,13 @@ def decidable_from_notification(frame: Any) -> bool:
         tool = frame.get("tool")
         if not isinstance(tool, str) or not tool.strip() or frame.get("plan") or frame.get("always_asks"):
             return False
-        if tool in _FILE_TOOLS or _SHELL_OR_FILE_TOOL.search(bare_name(tool)):
+        name = first_party_name(tool)
+        entry = NOTIFICATION_DECIDABLE.get(name) if name else None
+        if entry is None:
             return False
         command = frame.get("command")
         arguments = frame_arguments(frame)
-        if arguments is None:
+        if arguments is None or not entry[1](arguments):
             return False
         return not is_critical(tool, arguments, command) and not opens_sharing(tool, arguments, command)
     except Exception:
@@ -365,6 +392,8 @@ __all__ = [
     "FIRST_PARTY_SERVERS",
     "LEVELS",
     "LIMIT_SWITCH",
+    "NOTIFICATION_DECIDABLE",
+    "NOTIFICATION_TARGETS",
     "SWITCH",
     "bare_name",
     "capped",

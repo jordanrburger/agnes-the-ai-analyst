@@ -12771,10 +12771,11 @@ An alert carries the agent's name and one of "Answered", "Needs your approval",
 never message content. It also carries its `delivery_id`. A phone with `structured_v1` gets the line as the subtitle and the conversation title as the
 body, plus `category`, `relevance-score` and, for a card, `deadline` (epoch seconds) and the Inbox item's `notification_id`, and also an alert per Inbox
 notification: `kind` `inbox`, `notification_id`, `notification_generation`, `delivery_id`, the registration fields, the badge fields and
-`deadline` when the item has one. A phone that also registered `approval_actions_v1` gets, for an approval, a body saying what is
-being approved (the card's one-line description, else its reason, else the tool's name, secrets removed, at most 120 characters)
-and, only when the server classified the request as not critical, category `AGNES_APPROVAL` and `"actions": "decide"`; it answers
-with `POST /api/v1/sessions/{session_id}/approvals/{request_id}`. Critical or unclassified approvals and questions keep
+`deadline` when the item has one. A phone that also registered `approval_actions_v1` gets, for an approval, a body naming the action,
+written by the server from known fields only (a fixed phrase for an allowlisted tool plus, for creating an artifact, its title cut
+and scrubbed; else the tool's name; never the card's reason or any other text the agent wrote; at most 120 characters) and, only for
+a request on the server's allowlist of reversible actions inside Agnes, category `AGNES_APPROVAL` and `"actions": "decide"`; it answers
+with `POST /api/v1/sessions/{session_id}/approvals/{request_id}`. Every other approval and every question keeps
 `AGNES_NEEDS_YOU`. When that item is read, handled or deleted it gets a background push with `kind`
 `retract`, `notification_id` and `notification_generation`. Beyond `push.inbox_burst_limit` per minute a phone gets
 one alert of `kind` `inbox_summary`, with a count and no `notification_id`. Audit actions `push.device.register` (environment, whether
