@@ -675,3 +675,32 @@ def test_with_the_switch_off_the_agent_data_read_answers_the_bytes_fastapi_would
     reference.get("/r", response_model=ArtifactQueryResult, response_model_exclude_unset=True)(lambda: answered[0])
     expected = Plain(reference).get("/r")
     assert served.content == expected.content
+
+
+def test_agent_data_reads_through_the_apps_middleware_never_wait_on_their_own_watcher(shared_app, monkeypatch):
+    import threading
+
+    from fastapi.testclient import TestClient as Plain
+
+    from app.api import artifacts
+    from app.artifacts import access as pub_access
+    from app.auth.dependencies import get_current_user
+
+    user = {"id": "viewer1", "email": "viewer@test.com"}
+    pub = {"id": "a1", "share_id": "a1", "data_mode": "viewer", "head_version": 1, "title": "t"}
+    monkeypatch.setattr("src.artifacts.agent_access.read_query", lambda artifact, name, **kwargs: _fresh_result(name))
+    monkeypatch.setattr(artifacts, "_require_reader_data_parity", lambda user, pub: None)
+    shared_app.dependency_overrides[get_current_user] = lambda: user
+    shared_app.dependency_overrides[pub_access.require_artifacts_enabled] = lambda: None
+    shared_app.dependency_overrides[artifacts._require_agent_read] = lambda: (user, pub, "read")
+    client = Plain(shared_app)
+    answered: list[int] = []
+
+    def read_many() -> None:
+        for _ in range(150):
+            answered.append(client.get("/api/artifacts/a1/data/q").status_code)
+
+    reader = threading.Thread(target=read_many, daemon=True)
+    reader.start()
+    reader.join(60)
+    assert not reader.is_alive() and answered == [200] * 150
