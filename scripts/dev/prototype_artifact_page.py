@@ -161,7 +161,7 @@ def branch_commits() -> list[str]:
     base = git("config", "--get", f"branch.{branch}.agnesprotobase") or git("merge-base", "HEAD", "origin/main")
     if not base:
         return []
-    subjects = git("log", "--no-merges", "--format=%s", f"{base}..HEAD").splitlines()
+    subjects = git("log", "--no-merges", "--first-parent", "--format=%s", f"{base}..HEAD").splitlines()
     return [f"- {subject}" for subject in subjects[:12] if not subject.lower().startswith(("chore: save work", "wip"))]
 
 
