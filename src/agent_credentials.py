@@ -151,6 +151,30 @@ def agent_mcp_credential(agent_id: str | None, source_id: str | None) -> str | N
         raise AgentCredentialUnavailable(agent_id, source_id) from exc
 
 
+class McpSourceGone(LookupError):
+    pass
+
+
+def apply_mcp_source_update(fields: dict[str, Any], *, drop_credentials: bool) -> int:
+    from src.repositories import RequiresPostgresBackend, agent_credentials_repo, mcp_sources_repo
+
+    sources = mcp_sources_repo()
+    credentials = None
+    if drop_credentials:
+        try:
+            credentials = agent_credentials_repo()
+        except RequiresPostgresBackend:
+            credentials = None
+    if credentials is None:
+        if not sources.update(**fields):
+            raise McpSourceGone(fields["id"])
+        return 0
+    with credentials.begin() as conn:
+        if not sources.update(**fields, conn=conn):
+            raise McpSourceGone(fields["id"])
+        return credentials.delete_for_binding(BINDING_MCP_SOURCE, fields["id"], conn=conn)
+
+
 def drop_mcp_source_credentials(source_id: str) -> int:
     from src.repositories import RequiresPostgresBackend, agent_credentials_repo
 

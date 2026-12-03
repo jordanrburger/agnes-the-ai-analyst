@@ -24,6 +24,8 @@ from __future__ import annotations
 import json
 import logging
 import uuid
+from collections.abc import Callable
+from contextlib import AbstractContextManager
 from typing import Any
 
 import sqlalchemy as sa
@@ -104,6 +106,9 @@ class AgentCredentialsPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
 
+    def begin(self) -> AbstractContextManager[Connection]:
+        return self._engine.begin()
+
     def upsert(
         self,
         agent_id: str,
@@ -113,6 +118,7 @@ class AgentCredentialsPgRepository:
         *,
         config: dict[str, Any] | None = None,
         actor_id: str,
+        accept_source: Callable[[dict[str, Any] | None], None] | None = None,
     ) -> None:
         """Store or rotate the credential for one binding.
 
@@ -128,6 +134,16 @@ class AgentCredentialsPgRepository:
             raise ValueError("binding ref must not be empty")
         token = encrypt_secret(_envelope(agent_id, kind, ref, value))
         with self._engine.begin() as conn:
+            if accept_source is not None:
+                source = (
+                    conn.execute(
+                        sa.text("SELECT id, auth_method FROM mcp_sources WHERE id = :ref FOR SHARE"),
+                        {"ref": ref},
+                    )
+                    .mappings()
+                    .first()
+                )
+                accept_source(dict(source) if source else None)
             conn.execute(
                 sa.text(
                     """INSERT INTO agent_credentials
@@ -241,10 +257,10 @@ class AgentCredentialsPgRepository:
             )
         return result.rowcount or 0
 
-    def delete_for_binding(self, kind: str, ref: str) -> int:
-        with self._engine.begin() as conn:
-            result = conn.execute(
-                sa.text("DELETE FROM agent_credentials WHERE binding_kind = :kind AND binding_ref = :ref"),
-                {"kind": kind, "ref": ref},
-            )
-        return result.rowcount or 0
+    def delete_for_binding(self, kind: str, ref: str, *, conn: Connection | None = None) -> int:
+        statement = sa.text("DELETE FROM agent_credentials WHERE binding_kind = :kind AND binding_ref = :ref")
+        params = {"kind": kind, "ref": ref}
+        if conn is not None:
+            return conn.execute(statement, params).rowcount or 0
+        with self._engine.begin() as own:
+            return own.execute(statement, params).rowcount or 0

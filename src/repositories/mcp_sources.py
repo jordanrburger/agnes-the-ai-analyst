@@ -147,6 +147,64 @@ class MCPSourceRepository:
             ],
         )
 
+    def update(
+        self,
+        *,
+        id: str,
+        name: str,
+        transport: str,
+        command: Optional[str] = None,
+        args: Optional[List[str]] = None,
+        env: Optional[Dict[str, str]] = None,
+        url: Optional[str] = None,
+        auth_method: Optional[str] = None,
+        auth_secret_env: Optional[str] = None,
+        enabled: bool = True,
+        scope: str = "shared",
+        connect_hint: Optional[str] = None,
+        display_name: Optional[str] | _KeepDisplayName = KEEP_DISPLAY_NAME,
+    ) -> bool:
+        validate_source_fields(
+            transport=transport,
+            command=command,
+            url=url,
+            auth_method=auth_method,
+            scope=scope,
+        )
+        row = self.conn.execute(
+            """UPDATE mcp_sources SET
+                   name = ?,
+                   transport = ?,
+                   command = ?,
+                   args = ?,
+                   env = ?,
+                   url = ?,
+                   auth_method = ?,
+                   auth_secret_env = ?,
+                   enabled = ?,
+                   scope = ?,
+                   connect_hint = ?,
+                   updated_at = ?
+               WHERE id = ?
+               RETURNING id""",
+            [
+                name,
+                transport,
+                command,
+                json.dumps(args) if args is not None else None,
+                json.dumps(env) if env is not None else None,
+                url,
+                auth_method,
+                auth_secret_env,
+                enabled,
+                scope,
+                connect_hint,
+                datetime.now(timezone.utc),
+                id,
+            ],
+        ).fetchone()
+        return row is not None
+
     def get(self, source_id: str) -> Optional[Dict[str, Any]]:
         row = self.conn.execute("SELECT * FROM mcp_sources WHERE id = ?", [source_id]).fetchone()
         cols = [d[0] for d in self.conn.description] if row else []

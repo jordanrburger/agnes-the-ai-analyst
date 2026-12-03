@@ -90,6 +90,18 @@ def test_upsert_then_get_returns_same_shape(repo):
     assert row["scope"] == "shared"
 
 
+def test_update_changes_an_existing_row_and_never_creates_one(repo):
+    fields = {"id": "s1", "name": "crm", "transport": "http", "url": "https://a.example.com/mcp"}
+
+    assert repo.update(**fields) is False
+    assert repo.get("s1") is None
+
+    repo.upsert(**fields)
+    assert repo.update(**{**fields, "url": "https://b.example.com/mcp", "enabled": False}) is True
+    row = repo.get("s1")
+    assert (row["url"], row["enabled"]) == ("https://b.example.com/mcp", False)
+
+
 def test_env_round_trips_on_both_backends(repo):
     """Per-source non-secret env survives upsert→get as a dict on both engines."""
     repo.upsert(

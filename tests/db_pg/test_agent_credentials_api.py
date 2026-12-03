@@ -221,6 +221,85 @@ class TestOwnerLifecycle:
         rows, _ = audit_repo().query(action="mcp_source.update", limit=5)
         assert "agent_credentials" in repr(rows[0]["params"])
 
+    @pytest.mark.parametrize(
+        ("auth_method", "change"),
+        [("bearer", {"url": "https://moved.example.com/mcp"}), ("oauth", {"auth_method": "bearer"})],
+        ids=["url_change", "oauth_to_bearer"],
+    )
+    def test_repointing_or_leaving_oauth_removes_the_agents_credential(self, pg, auth_method, change):
+        from src.repositories import agent_credentials_repo, audit_repo
+
+        c = pg["client"]
+        agent_id = _create_agent(c, pg["owner"])
+        sid = _source(auth_method=auth_method, scope="per_user")
+        agent_credentials_repo().upsert(agent_id, "mcp_source", sid, _SECRET, actor_id="owner1")
+
+        r = c.put(f"/api/admin/mcp-sources/{sid}", json=change, headers=_auth(pg["admin"]))
+        assert r.status_code == 200, r.text
+
+        assert agent_credentials_repo().list_for_agent(agent_id) == []
+        rows, _ = audit_repo().query(action="mcp_source.update", limit=5)
+        assert "agent_credentials" in repr(rows[0]["params"])
+
+    def test_updating_a_source_deleted_meanwhile_does_not_recreate_it(self, pg, monkeypatch):
+        import app.api.admin_mcp as admin_mcp
+        from src.repositories import mcp_sources_repo
+
+        sid = _source()
+        validate = admin_mcp.validate_source_fields
+
+        def delete_then_validate(**fields):
+            mcp_sources_repo().delete(sid)
+            validate(**fields)
+
+        monkeypatch.setattr(admin_mcp, "validate_source_fields", delete_then_validate)
+        r = pg["client"].put(f"/api/admin/mcp-sources/{sid}", json={"enabled": False}, headers=_auth(pg["admin"]))
+
+        assert r.status_code == 404, r.text
+        assert r.json()["detail"] == "mcp_source_not_found"
+        assert mcp_sources_repo().get(sid) is None
+
+    @pytest.mark.parametrize(
+        ("change", "status", "kept"),
+        [({"url": "https://moved.example.com/mcp"}, 204, 1), ({"auth_method": "oauth"}, 409, 0)],
+        ids=["url_change", "to_oauth"],
+    )
+    def test_a_credential_stored_during_a_source_change_waits_and_meets_the_new_source(self, pg, change, status, kept):
+        import threading
+
+        from src.repositories import agent_credentials_repo, mcp_sources_repo
+
+        c = pg["client"]
+        agent_id = _create_agent(c, pg["owner"])
+        sid = _source(scope="per_user")
+        credentials, sources = agent_credentials_repo(), mcp_sources_repo()
+        fields = {
+            "id": sid,
+            "name": f"name-{sid}",
+            "transport": "http",
+            "url": "https://mcp.example.com/mcp",
+            "auth_method": "bearer",
+            "scope": "per_user",
+            **change,
+        }
+        answers: list[int] = []
+        writer = threading.Thread(
+            target=lambda: answers.append(
+                _put(c, pg["owner"], agent_id, "mcp_source", sid, {"value": _SECRET}).status_code
+            )
+        )
+
+        with credentials.begin() as conn:
+            assert sources.update(**fields, conn=conn)
+            writer.start()
+            writer.join(0.25)
+            assert writer.is_alive()
+        writer.join(10)
+
+        assert answers == [status]
+        assert len(credentials.list_for_agent(agent_id)) == kept
+        assert credentials.get_secret(agent_id, "mcp_source", sid) == (_SECRET if kept else None)
+
 
 class TestValidation:
     def test_oauth_source_is_refused(self, pg):
