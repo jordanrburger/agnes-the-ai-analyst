@@ -28,11 +28,13 @@ from pydantic import BaseModel, Field
 
 from app.auth.access import require_admin
 from app.services.admin_dashboard import (
-    nav_waiting,
+    nav_signals,
+    nav_waiting_sections,
+    rail_waiting,
     resolve_journey,
     resolve_needs_fixing,
     resolve_needs_you,
-    tab_waiting,
+    tab_counts,
 )
 from app.services.server_resources import collect_resources
 from app.web.admin_signals import ZONE_NEEDS_FIXING
@@ -111,6 +113,11 @@ class TabWaiting(BaseModel):
     label: str
 
 
+class RailWaiting(BaseModel):
+    attention: dict[str, int]
+    hints: dict[str, str]
+
+
 class DashboardOverviewResponse(BaseModel):
     needs_you: list[DashboardSignal]
     setup: Optional[SetupChain] = None
@@ -125,6 +132,7 @@ class DashboardOverviewResponse(BaseModel):
         description="The admin section tabs' waiting counts: each tab with something waiting, its href, its count "
         "and the label that names what waits. They add up to the section's badge in `nav`.",
     )
+    rail_waiting: RailWaiting | None = None
 
 
 class DiskUsageModel(BaseModel):
@@ -186,12 +194,15 @@ def dashboard_overview(_admin: dict = Depends(require_admin)) -> dict:
     from app.switches import switch_value
 
     needs_you = resolve_needs_you()
+    signals = nav_signals(needs_you)
+    attention, hints = rail_waiting(signals)
     return {
         "needs_you": [r.as_dict() for r in needs_you],
         "setup": resolve_journey().get("setup"),
         "server_resources": bool(switch_value("admin_server_resources")),
-        "nav": nav_waiting(needs_you),
-        "tabs": tab_waiting(needs_you),
+        "nav": nav_waiting_sections(attention, hints),
+        "tabs": tab_counts(signals),
+        "rail_waiting": {"attention": attention, "hints": hints},
     }
 
 

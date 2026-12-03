@@ -38150,6 +38150,7 @@ export interface components {
         DashboardOverviewResponse: {
             nav?: components["schemas"]["NavWaiting"][];
             needs_you: components["schemas"]["DashboardSignal"][];
+            rail_waiting?: components["schemas"]["RailWaiting"] | null;
             server_resources: boolean;
             setup?: components["schemas"]["SetupChain"] | null;
             tabs?: components["schemas"]["TabWaiting"][];
@@ -49548,6 +49549,14 @@ export interface components {
             session_id: string;
             title?: string | null;
             unread: boolean;
+        };
+        RailWaiting: {
+            attention: {
+                [key: string]: number;
+            };
+            hints: {
+                [key: string]: string;
+            };
         };
         RateRequest: {
             vote: number;

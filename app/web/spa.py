@@ -32,6 +32,7 @@ from dataclasses import dataclass
 from functools import cache
 from html.parser import HTMLParser
 from pathlib import Path
+from time import perf_counter, thread_time
 from typing import Any, Final, Literal
 from urllib.parse import quote, urlencode, urlsplit
 
@@ -107,6 +108,7 @@ from app.web.route_helpers import access_view_target, detail_back, instance_init
 from app.web.router import _build_context
 from app.web.shell_templates import templates
 from app.web.static_assets import static_url
+from src.audit_context import auto_duration_ms
 from src.corporate_memory.scope import MemoryReader
 from src.request_memo import ensure_request_memo
 from src.service_accounts import is_service_account, service_accounts_v2_enabled
@@ -2714,6 +2716,21 @@ def _artifact_open(request: Request, user: dict | None, route: SpaRoute) -> dict
     return artifact_open.prepare_artifact_open(request, user, _framed(request))
 
 
+def _show_admin_rail_attention(request: Request, ctx: Mapping[str, Any]) -> bool:
+    if ctx.get("nav_style") == "topbar":
+        return False
+    path = request.url.path
+    from_admin = next(iter(request.query_params.getlist("from")), None) == "admin"
+    if path == "/inbox":
+        return from_admin
+    if path != "/admin" and not path.startswith("/admin/"):
+        return False
+    builder = (
+        path.endswith("/new") and path.startswith(("/admin/mcp-sources", "/admin/data-packages"))
+    ) or path.startswith("/admin/linked-apps")
+    return from_admin or not builder
+
+
 def render_shell(
     request: Request,
     user: dict | None,
@@ -2722,18 +2739,24 @@ def render_shell(
     error_page: Mapping[str, Any] | None = None,
     not_found: bool = False,
 ) -> Response:
+    started = perf_counter()
+    cpu_started = thread_time()
+    pre_shell = auto_duration_ms()
     with ensure_request_memo():
         token = get_or_mint_web_csrf(request)
         ctx = _build_context(request, user=user)
+        context_at = perf_counter()
         dev_server = dev_server_from_env()
         siblings = literal_siblings_map(request.app, routes)
         serving_from_dev = dev_server is not None and _dev_server_base(dev_server) is not None
         react_chrome = user is not None and route.chrome != "bare"
         chrome = "app" if react_chrome and route.chrome == "admin" else route.chrome
-        nav = rail_model(ctx, admin_attention=True) if react_chrome else None
+        nav = rail_model(ctx, admin_attention=_show_admin_rail_attention(request, ctx)) if react_chrome else None
+        nav_at = perf_counter()
         renders_page = not not_found and not error_page
         first_page = _artifacts_first_page(request, user, route) if renders_page else None
         artifact_open = _artifact_open(request, user, route) if renders_page else None
+        data_at = perf_counter()
         ctx.update(
             spa_react_chrome=react_chrome,
             spa_admin_styles=react_chrome,
@@ -2771,12 +2794,25 @@ def render_shell(
         if _url_carries_link_token(request, route):
             ctx["custom_scripts"] = []
         status_code = error_page["code"] if error_page else 404 if not_found else 200
+        bootstrap_at = perf_counter()
         response = templates.TemplateResponse(
             request,
             _DOCUMENT_TEMPLATES[chrome],
             ctx,
             status_code=status_code,
         )
+        if nav and nav["user"]["admin"]:
+            timings = [
+                ("document_context", (context_at - started) * 1000),
+                ("document_nav", (nav_at - context_at) * 1000),
+                ("document_page_data", (data_at - nav_at) * 1000),
+                ("document_bootstrap", (bootstrap_at - data_at) * 1000),
+                ("document_template", (perf_counter() - bootstrap_at) * 1000),
+                ("document_shell_cpu", (thread_time() - cpu_started) * 1000),
+            ]
+            if pre_shell is not None:
+                timings.insert(0, ("document_before_shell", pre_shell))
+            response.headers["Server-Timing"] = ", ".join(f"{name};dur={duration:.1f}" for name, duration in timings)
         set_web_csrf_cookie(response, request, token)
         if route.private:
             response.headers["Referrer-Policy"] = "no-referrer"

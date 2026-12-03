@@ -101,6 +101,20 @@ class FileCorporaPgRepository:
             ).all()
         return {r[0]: r[1] for r in rows}
 
+    def names_for_ids(self, corpus_ids: list[str]) -> dict[str, str]:
+        if not corpus_ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(f"""
+                    SELECT id, COALESCE(NULLIF(name, ''), slug, '')
+                    FROM file_corpora
+                    WHERE id = ANY(:ids) AND {_NOT_ANCHOR} AND deleted_at IS NULL
+                    """),
+                {"ids": corpus_ids},
+            ).all()
+        return {corpus_id: name for corpus_id, name in rows}
+
     def list(
         self,
         *,
