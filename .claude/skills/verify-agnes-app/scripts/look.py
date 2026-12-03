@@ -248,6 +248,13 @@ def capture_cell(
         settle(page, idle)
         landed_url = page.url
         stem = f"{slug_for(path)}-{width}-{theme}"
+        if args.frame and not args.steps:
+            try:
+                find_frame(page, args.frame)
+            except LookError as exc:
+                shot = out_dir / f"{stem}-failed.png"
+                page.screenshot(path=str(shot), full_page=True, animations="disabled")
+                raise LookError(f"{exc} at {width} px {theme}; the page at that moment: {shot}") from exc
         for step in args.steps:
             try:
                 run_step(page, step, idle, args.frame)
