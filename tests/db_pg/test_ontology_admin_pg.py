@@ -566,6 +566,7 @@ def test_auto_proposal_fills_a_draft_then_only_suggests(tmp_path, monkeypatch, p
     after = client.post(f"{base}/{ids['vendor']}/dismiss", headers=headers).json()
     assert after["node_types"]["app"] == {"description": "Edited by hand."}
     assert set(after["node_types"]) == {"app", "team"} and set(after["edge_types"]) == {"owned_by"}
+    assert after["node_types"]["team"]["builder_accepted"] is True
     assert after["suggestions"] == []
 
     _add_document(corpus_id, "invoice.md", "An invoice.")

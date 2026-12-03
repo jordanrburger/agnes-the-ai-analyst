@@ -4086,24 +4086,6 @@ p.connection__result {
   padding-left: 22px;
 }
 
-.collapsible-list__row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.collapsible-list__row > .collapsible-list__summary {
-  flex: 1;
-  width: auto;
-}
-
-.collapsible-list__action {
-  display: flex;
-  flex: none;
-  gap: 4px;
-  padding-block: 4px;
-}
-
 .collapsible-list__toggle {
   cursor: pointer;
   background: none;

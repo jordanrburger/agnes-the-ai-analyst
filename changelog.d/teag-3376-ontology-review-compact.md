@@ -1,5 +1,5 @@
 ### Changed
-- **The ontology builder's Review step is a compact list.** Each type and each
-  suggested type is one line; its detail and actions open on click, so a long
-  draft no longer takes many screens and suggestion text no longer runs under
-  the Add and Dismiss buttons.
+- **The ontology builder's Review step is a short queue.** Counters switch
+  between suggested, to-review and done types; three cards are open at a time,
+  and a handled type moves to a compact done list. Adding a suggested type
+  counts as accepting it.

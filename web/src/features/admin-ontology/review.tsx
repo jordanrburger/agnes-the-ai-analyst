@@ -1,4 +1,4 @@
-import { Button, Checkbox, FormGroup, Label, Textarea, TextInput } from '@keboola/design'
+import { Button, Card, Checkbox, FormGroup, Label, Textarea, TextInput } from '@keboola/design'
 import { useId, useState, type ReactNode } from 'react'
 import { humanError } from '../../api/errorMessages'
 import { ApiError } from '../../api/errors'
@@ -8,11 +8,16 @@ import {
   ConfirmAction,
   DialogShell,
   ListSearch,
+  LoadMore,
   Note,
+  OverflowMenu,
   StateView,
-  StatusMark,
+  ViewTabs,
 } from '../../patterns'
 import type { FormPageSection } from '../../patterns/FormPage'
+import { GroupHeading } from '../../patterns/GroupHeading'
+import { ReadMore } from '../../patterns/ReadMore'
+import { formatNumber } from '../../patterns/numberFormat'
 import { pluralize } from '../../patterns/pluralize'
 import { matchesAllTerms, QUICK_FILTER_THRESHOLD } from '../../patterns/quickFilter'
 import { toast } from '../../patterns/toast'
@@ -38,6 +43,8 @@ import {
 import { StepButton } from './StepButton'
 import { TextRows } from './TextRows'
 import { reported } from './useDraftWriter'
+
+const PAGE = 3
 
 const KIND_WORD: Record<TypeKind, string> = {
   entity: 'entity type',
@@ -287,7 +294,7 @@ async function undo(deps: StepDeps, operationId: string) {
   }
 }
 
-function TypeCard({ deps, kind, name }: { deps: StepDeps; kind: TypeKind; name: string }) {
+function useTypeActions(deps: StepDeps, kind: TypeKind, name: string) {
   const [dialog, setDialog] = useState<'edit' | 'merge' | null>(null)
   const defs = kind === 'entity' ? nodeTypes(deps.draft) : edgeTypes(deps.draft)
   const spec = defs[name] ?? {}
@@ -330,6 +337,33 @@ function TypeCard({ deps, kind, name }: { deps: StepDeps; kind: TypeKind; name: 
     )
   }
 
+  const dialogs = (
+    <>
+      {dialog === 'edit' && (
+        <TypeDialog deps={deps} kind={kind} name={name} onClose={() => setDialog(null)} />
+      )}
+      {dialog === 'merge' && (
+        <MergeDialog
+          deps={deps}
+          kind={kind}
+          name={name}
+          others={others}
+          onClose={() => setDialog(null)}
+        />
+      )}
+    </>
+  )
+  const noMerge =
+    others.length === 0 ? `There is no other ${KIND_WORD[kind]} to merge into` : undefined
+  return { spec, accepted, setAccepted, drop, setDialog, noMerge, dialogs }
+}
+
+function TypeDetail({ deps, kind, name }: { deps: StepDeps; kind: TypeKind; name: string }) {
+  const { spec, accepted, setAccepted, drop, setDialog, noMerge, dialogs } = useTypeActions(
+    deps,
+    kind,
+    name,
+  )
   return (
     <>
       <TextRows
@@ -353,10 +387,8 @@ function TypeCard({ deps, kind, name }: { deps: StepDeps; kind: TypeKind; name: 
           type="button"
           variant="secondary"
           aria-label={`Merge ${name}`}
-          disabled={others.length === 0}
-          disabledReason={
-            others.length === 0 ? `There is no other ${KIND_WORD[kind]} to merge into` : undefined
-          }
+          disabled={noMerge !== undefined}
+          disabledReason={noMerge}
           onClick={() => setDialog('merge')}
         >
           Merge
@@ -378,18 +410,7 @@ function TypeCard({ deps, kind, name }: { deps: StepDeps; kind: TypeKind; name: 
           {accepted ? 'Mark to review' : 'Accept'}
         </Button>
       </div>
-      {dialog === 'edit' && (
-        <TypeDialog deps={deps} kind={kind} name={name} onClose={() => setDialog(null)} />
-      )}
-      {dialog === 'merge' && (
-        <MergeDialog
-          deps={deps}
-          kind={kind}
-          name={name}
-          others={others}
-          onClose={() => setDialog(null)}
-        />
-      )}
+      {dialogs}
     </>
   )
 }
@@ -419,31 +440,94 @@ function AddTypes({ deps, onAdded }: { deps: StepDeps; onAdded: () => void }) {
   )
 }
 
-function suggestionText(suggestion: Suggestion): string {
-  const spec = suggestion.spec as Record<string, unknown>
-  const example = exampleOf(spec)
-  return [
-    typeDescription(spec),
-    suggestion.kind === 'relationship'
-      ? `Connects ${String(spec.src || '?')} → ${String(spec.dst || '?')}.`
-      : synonymsOf(spec).length
-        ? `Also called ${synonymsOf(spec).join(', ')}.`
-        : '',
-    example ? `“${example.quote}” (${example.document})` : '',
-  ]
-    .filter(Boolean)
-    .join(' ')
-}
-
-function rowSummary(name: string, text: string, status?: ReactNode) {
+function rowSummary(name: string, text: string) {
   return (
     <span title={text ? `${name} · ${text}` : name}>
-      {name} {status} <small className="tw:text-muted-foreground">{text}</small>
+      {name} <small className="tw:text-muted-foreground">{text}</small>
     </span>
   )
 }
 
-function SuggestionList({ deps, search }: { deps: StepDeps; search: TypeSearch }) {
+function specLines(kind: TypeKind, spec: Record<string, unknown>) {
+  return typeRows(kind, spec).filter((row) => row.label !== 'In plain words')
+}
+
+function QueueCard({
+  name,
+  kind,
+  spec,
+  actions,
+}: {
+  name: string
+  kind: TypeKind
+  spec: Record<string, unknown>
+  actions: ReactNode
+}) {
+  return (
+    <Card bordered padding="small">
+      <div className="tw:flex tw:h-full tw:min-w-0 tw:flex-col tw:gap-2">
+        <p className="tw:m-0 tw:break-words tw:text-sm tw:font-medium">
+          {name} <span className="tw:text-muted-foreground">· {KIND_WORD[kind]}</span>
+        </p>
+        <ReadMore lines={3}>
+          <p className="tw:m-0 tw:break-words tw:text-sm">
+            {typeDescription(spec) || 'No description yet.'}
+          </p>
+          {specLines(kind, spec).map((row) => (
+            <p key={row.label} className="tw:m-0 tw:break-words tw:text-sm">
+              <span className="tw:text-muted-foreground">{row.label}:</span> {row.value}
+            </p>
+          ))}
+        </ReadMore>
+        <div className="tw:mt-auto tw:flex tw:flex-wrap tw:items-center tw:justify-end tw:gap-2">
+          {actions}
+        </div>
+      </div>
+    </Card>
+  )
+}
+
+function ReviewCard({ deps, kind, name }: { deps: StepDeps; kind: TypeKind; name: string }) {
+  const { spec, setAccepted, drop, setDialog, noMerge, dialogs } = useTypeActions(deps, kind, name)
+  return (
+    <>
+      <QueueCard
+        name={name}
+        kind={kind}
+        spec={spec}
+        actions={
+          <>
+            <OverflowMenu
+              label={`More actions for ${name}`}
+              items={[
+                { label: 'Rename or edit', onSelect: () => setDialog('edit') },
+                {
+                  label: 'Merge',
+                  disabled: noMerge !== undefined,
+                  disabledReason: noMerge,
+                  onSelect: () => setDialog('merge'),
+                },
+                { label: 'Drop', danger: true, onSelect: () => void drop() },
+              ]}
+            />
+            <Button
+              type="button"
+              variant="secondary"
+              size="small"
+              aria-label={`Accept ${name}`}
+              onClick={() => void setAccepted()}
+            >
+              Accept
+            </Button>
+          </>
+        }
+      />
+      {dialogs}
+    </>
+  )
+}
+
+function SuggestionCards({ deps, shown }: { deps: StepDeps; shown: Suggestion[] }) {
   const [busy, setBusy] = useState<string | null>(null)
   const [dismissing, setDismissing] = useState<Suggestion | null>(null)
   const decide = async (suggestion: Suggestion, accept: boolean) => {
@@ -462,76 +546,44 @@ function SuggestionList({ deps, search }: { deps: StepDeps; search: TypeSearch }
       setDismissing(null)
     }
   }
-  const all = deps.draft.suggestions ?? []
-  const shown = all.filter((suggestion) =>
-    matchesAllTerms(
-      [suggestion.name, KIND_WORD[suggestion.kind], suggestionText(suggestion)],
-      search.term,
-    ),
-  )
-  const list = (
-    <CollapsibleList
-      label="Suggested types"
-      initialCount={shown.length}
-      items={shown.map((suggestion) => ({
-        id: suggestion.id,
-        summary: rowSummary(
-          suggestion.name,
-          [KIND_WORD[suggestion.kind], typeDescription(suggestion.spec)]
-            .filter(Boolean)
-            .join(' · '),
-        ),
-        detail: <p>{suggestionText(suggestion)}</p>,
-        action: (
-          <>
-            <Button
-              type="button"
-              variant="secondary"
-              size="small"
-              aria-label={`Dismiss ${suggestion.name}`}
-              disabled={busy !== null}
-              disabledReason={busy !== null ? 'Saving your last choice' : undefined}
-              onClick={() => setDismissing(suggestion)}
-            >
-              Dismiss
-            </Button>
-            <Button
-              type="button"
-              variant="secondary"
-              size="small"
-              aria-label={`Add ${suggestion.name}`}
-              disabled={busy !== null}
-              disabledReason={busy !== null ? 'Saving your last choice' : undefined}
-              onClick={() => void decide(suggestion, true)}
-            >
-              Add
-            </Button>
-          </>
-        ),
-      }))}
-    />
-  )
   return (
     <>
-      {(all.length > QUICK_FILTER_THRESHOLD || search.term.trim()) && (
-        <ListSearch
-          count={all.length}
-          noun={{ one: 'suggestion', other: 'suggestions' }}
-          value={search.term}
-          onChange={search.setTerm}
-        />
-      )}
-      {shown.length === 0 ? (
-        <StateView
-          state="nothing_found"
-          message="No suggested type matches. Clear the search to see every one."
-          action={
-            <StepButton kind="secondary" label="Clear search" onClick={() => search.setTerm('')} />
-          }
-        />
-      ) : (
-        list
-      )}
+      <CardGrid label="Suggested types">
+        {shown.map((suggestion) => (
+          <QueueCard
+            key={suggestion.id}
+            name={suggestion.name}
+            kind={suggestion.kind}
+            spec={suggestion.spec}
+            actions={
+              <>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="small"
+                  aria-label={`Dismiss ${suggestion.name}`}
+                  disabled={busy !== null}
+                  disabledReason={busy !== null ? 'Saving your last choice' : undefined}
+                  onClick={() => setDismissing(suggestion)}
+                >
+                  Dismiss
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="small"
+                  aria-label={`Add ${suggestion.name}`}
+                  disabled={busy !== null}
+                  disabledReason={busy !== null ? 'Saving your last choice' : undefined}
+                  onClick={() => void decide(suggestion, true)}
+                >
+                  Add
+                </Button>
+              </>
+            }
+          />
+        ))}
+      </CardGrid>
       {dismissing && (
         <ConfirmAction
           open
@@ -547,17 +599,16 @@ function SuggestionList({ deps, search }: { deps: StepDeps; search: TypeSearch }
   )
 }
 
-function suggestionSections(deps: StepDeps, search: TypeSearch): FormPageSection[] {
-  if (!deps.draft.suggestions?.length) return []
-  return [
-    {
-      id: 'review-suggestions',
-      title: 'Suggested types',
-      description:
-        'Types the ontology does not have yet, found in your documents. Add the ones you want and edit them below. A dismissed type is not suggested again.',
-      body: () => <SuggestionList deps={deps} search={search} />,
-    },
-  ]
+function CardGrid({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div
+      role="group"
+      aria-label={label}
+      className="tw:grid tw:gap-3 tw:md:grid-cols-2 tw:lg:grid-cols-3"
+    >
+      {children}
+    </div>
+  )
 }
 
 export function unreviewedCount(draft: Draft): number {
@@ -571,76 +622,153 @@ export interface TypeSearch {
   setTerm: (term: string) => void
 }
 
+type Entry = { kind: TypeKind; name: string; spec: Record<string, unknown> }
+
+type QueueView = 'suggested' | 'review' | 'done'
+
+const EMPTY_VIEW: Record<QueueView, string> = {
+  suggested: 'No suggested types are waiting. New ones appear after documents are imported.',
+  review: 'Nothing left to review. Continue to Test.',
+  done: 'Nothing is done yet. Accept a type to move it here.',
+}
+
+function ReviewQueue({
+  deps,
+  view,
+  search,
+}: {
+  deps: StepDeps
+  view: TypeSearch
+  search: TypeSearch
+}) {
+  const types: Entry[] = [
+    ...Object.entries(nodeTypes(deps.draft)).map(([name, spec]): Entry => ({
+      kind: 'entity',
+      name,
+      spec: spec ?? {},
+    })),
+    ...Object.entries(edgeTypes(deps.draft)).map(([name, spec]): Entry => ({
+      kind: 'relationship',
+      name,
+      spec: spec ?? {},
+    })),
+  ]
+  const suggestions = deps.draft.suggestions ?? []
+  const waiting = types.filter((type) => !isAccepted(type.spec))
+  const done = types.filter((type) => isAccepted(type.spec))
+  const views: { id: QueueView; label: string; count: number }[] = [
+    { id: 'suggested', label: 'Suggested', count: suggestions.length },
+    { id: 'review', label: 'To review', count: waiting.length },
+    { id: 'done', label: 'Done', count: done.length },
+  ]
+  const current =
+    views.find((entry) => entry.id === view.term)?.id ??
+    (suggestions.length ? 'suggested' : 'review')
+  const key = `${current}|${search.term}`
+  const [page, setPage] = useState({ key, limit: PAGE })
+  const limit = page.key === key ? page.limit : PAGE
+
+  const matches = (name: string, spec: Record<string, unknown>) =>
+    matchesAllTerms([name, typeDescription(spec), ...synonymsOf(spec)], search.term)
+  const shownSuggestions = suggestions.filter((item) => matches(item.name, item.spec))
+  const shownWaiting = waiting.filter((type) => matches(type.name, type.spec))
+  const shownDone = done.filter((type) => matches(type.name, type.spec))
+  const total = types.length + suggestions.length
+  const found = { suggested: shownSuggestions, review: shownWaiting, done: shownDone }[current]
+  const left = current === 'done' ? 0 : Math.max(found.length - limit, 0)
+  const searching = search.term.trim() !== ''
+  const nothingFound = searching && found.length === 0 && shownDone.length === 0
+
+  const doneList = (initialCount: number) => (
+    <CollapsibleList
+      label="Done"
+      initialCount={initialCount}
+      items={shownDone.map((type) => ({
+        id: `${type.kind}-${type.name}`,
+        summary: rowSummary(type.name, KIND_WORD[type.kind]),
+        detail: <TypeDetail deps={deps} kind={type.kind} name={type.name} />,
+      }))}
+    />
+  )
+
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-3">
+      <ViewTabs
+        views={views.map((entry) => ({
+          ...entry,
+          href: `?step=review&review_view=${entry.id}`,
+        }))}
+        activeId={current}
+        onSelect={view.setTerm}
+      />
+      <AddTypes deps={deps} onAdded={() => search.setTerm('')} />
+      {(total > QUICK_FILTER_THRESHOLD || search.term.trim()) && (
+        <ListSearch
+          count={total}
+          noun={{ one: 'type', other: 'types' }}
+          value={search.term}
+          onChange={search.setTerm}
+        />
+      )}
+      {nothingFound ? (
+        <StateView
+          state="nothing_found"
+          message="No type matches. Clear the search to see every type."
+          action={
+            <StepButton kind="secondary" label="Clear search" onClick={() => search.setTerm('')} />
+          }
+        />
+      ) : (
+        found.length === 0 && <StateView state="empty" message={EMPTY_VIEW[current]} />
+      )}
+      {current === 'suggested' && (
+        <SuggestionCards deps={deps} shown={shownSuggestions.slice(0, limit)} />
+      )}
+      {current === 'review' && (
+        <CardGrid label="Types to review">
+          {shownWaiting.slice(0, limit).map((type) => (
+            <ReviewCard
+              key={`${type.kind}-${type.name}`}
+              deps={deps}
+              kind={type.kind}
+              name={type.name}
+            />
+          ))}
+        </CardGrid>
+      )}
+      <LoadMore
+        hasMore={left > 0}
+        label={
+          left > PAGE
+            ? `Show next ${PAGE} of ${formatNumber(left)}`
+            : `Show ${formatNumber(left)} more`
+        }
+        onLoad={() => setPage({ key, limit: limit + PAGE })}
+      />
+      {current === 'done'
+        ? shownDone.length > 0 && doneList(shownDone.length)
+        : shownDone.length > 0 && (
+            <>
+              <GroupHeading label="Done" count={shownDone.length} level="h3" />
+              {doneList(5)}
+            </>
+          )}
+    </div>
+  )
+}
+
 export function reviewSections(
   deps: StepDeps,
   search: TypeSearch,
-  suggestionSearch: TypeSearch,
+  view: TypeSearch,
 ): FormPageSection[] {
-  const entities = Object.entries(nodeTypes(deps.draft))
-  const relationships = Object.entries(edgeTypes(deps.draft))
-  const total = entities.length + relationships.length
-  const matches = ([name, spec]: [string, Record<string, unknown>]) =>
-    matchesAllTerms([name, typeDescription(spec ?? {}), ...synonymsOf(spec ?? {})], search.term)
-  const shownEntities = entities.filter(matches)
-  const shownRelationships = relationships.filter(matches)
-  const nothingFound = total > 0 && shownEntities.length + shownRelationships.length === 0
-  const row =
-    (kind: TypeKind, group: string) =>
-    ([name, spec]: [string, Record<string, unknown>]) => ({
-      id: `type-${kind}-${name}`,
-      group,
-      summary: rowSummary(
-        name,
-        typeDescription(spec ?? {}),
-        isAccepted(spec ?? {}) ? undefined : <StatusMark tone="needs-you" label="To review" />,
-      ),
-      detail: <TypeCard deps={deps} kind={kind} name={name} />,
-    })
-  const rows = [
-    ...shownEntities.map(row('entity', 'Entity types')),
-    ...shownRelationships.map(row('relationship', 'Relationship types')),
-  ]
   return [
-    ...suggestionSections(deps, suggestionSearch),
     {
       id: 'review-types',
       title: '4. Review: keep only what your questions need',
       description:
-        'Accept, rename, merge or drop each type. Every change is saved to the draft at once and costs nothing. An attribute is a value stored about a thing; allowed values are the only answers it takes. Keep relationship types few and specific.',
-      body: () => (
-        <>
-          <p>
-            {pluralize(entities.length, 'entity type')},{' '}
-            {pluralize(relationships.length, 'relationship type')}, {unreviewedCount(deps.draft)}{' '}
-            still to review.
-          </p>
-          <AddTypes deps={deps} onAdded={() => search.setTerm('')} />
-          {(total > QUICK_FILTER_THRESHOLD || search.term.trim()) && (
-            <ListSearch
-              count={total}
-              noun={{ one: 'type', other: 'types' }}
-              value={search.term}
-              onChange={search.setTerm}
-            />
-          )}
-          {nothingFound && (
-            <StateView
-              state="nothing_found"
-              message="No type matches. Clear the search to see every type."
-              action={
-                <StepButton
-                  kind="secondary"
-                  label="Clear search"
-                  onClick={() => search.setTerm('')}
-                />
-              }
-            />
-          )}
-          {rows.length > 0 && (
-            <CollapsibleList label="Types" initialCount={rows.length} items={rows} />
-          )}
-        </>
-      ),
+        'Accept, rename, merge or drop each type, and add or dismiss the suggested ones. Every change is saved to the draft at once and costs nothing. Keep relationship types few and specific.',
+      body: () => <ReviewQueue deps={deps} view={view} search={search} />,
     },
   ]
 }
