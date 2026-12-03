@@ -35,13 +35,11 @@ tests/test_alembic_revision_ratchet.py enforces this from both directions:
 scripts/verify_syncmap.py rejects deleting or renaming a marker.
 
 Add a marker with: touch migrations/shipped/<revision_id>
-Insert new revisions at the HEAD of the chain - never renumber or reuse an id
-that main already has. An id only on an unmerged branch has not reached
-production, but once pushed its dev image may have migrated a database with
-it. When main moves under a branch, python3 scripts/dev/renumber_migration.py
-re-parents and renumbers only the branch's own revisions (never one main has),
-moves their markers here, rewrites migrations/HEAD, and for every old id a
-remote branch carries writes the boot repair migrations/renumbered/<old id>.json
-- see docs/migrations.md -> "Two pull requests on the same parent". Older collisions kept both ids, which is why
+Create a revision with python3 scripts/dev/new_migration.py <slug>: it names the
+id YYMMDD_<slug>, follows every head of your tree and adds the marker. Never
+rename, renumber or reuse an id: once pushed, its dev image may have migrated a
+database with it, and several heads are normal - see docs/migrations.md ->
+"Two pull requests that add a migration". Ids made before that change are
+numbered NNNN_name and keep their boot repairs in migrations/renumbered/. Older collisions kept both ids, which is why
 0045/0049/0051/0057/0059/0085/0086/0087/0088/0094/0096 share a numeric prefix.
 README is the only non-marker file here.

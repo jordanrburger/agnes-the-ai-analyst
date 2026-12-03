@@ -862,6 +862,28 @@ appended as one JSON line to
 (`git rev-parse --git-common-dir`), shared by all worktrees and never
 committed; that log is how the gate's effect is measured.
 
+The gate also reports, without ever refusing a command, the scenario evidence
+the change needs (`scripts/ci/pr_evidence.py`, rules in
+`scripts/ci/pr_evidence.json`). From the diff against `origin/main` it lists
+the surfaces the change reaches (web, API, CLI, MCP, chat, background, the iOS
+and macOS apps, deployment) by changed path and by what the lines the diff
+adds to a changelog fragment or user docs name. The bar is the change's main scenario
+run on the last commit with its observed result: the Validation section names
+the commit and says what the run returned or showed. A named commit older than
+the last one still counts when the commits after it change no behaviour path;
+otherwise the report names the surfaces those commits touch, since only the
+scenarios through them need a new run. Before the pull request exists (a push
+with none open) it prints what will be needed; at `gh pr create` it reads the
+`--body`, `--body-file` or `$(cat <<'EOF' …)` description from the command, and
+at `gh pr ready` or a push to a branch with an open pull request it reads that
+pull request's description. Statuses: `missing` (no filled-in Validation or
+Evidence section), `no revision named`, `run on an older commit`, `no observed
+result recognised` (it cannot judge the wording, so it reports instead of
+guessing), `present`. Whether the run is the main scenario stays a reviewer's
+call. The `PR evidence` CI job runs the same report on every pull request
+description. The gate's message reaches a Claude Code agent through the hook's
+`additionalContext` and a Codex agent through `scripts/codex_hook.py`.
+
 ### Test lanes — what to run locally, and what CI runs
 
 **Broad suites are CI's job, not yours.** The full suite is ~65 000 tests: 10
@@ -1038,7 +1060,7 @@ mirror is missing.
 | New app-state repo (PG-first ratchet, A3 — DuckDB app-state is frozen) | `src/repositories/<name>_pg.py` ONLY, registered `PG`-only in the `_REGISTRY` factory table — no DuckDB module, no DuckDB `_REGISTRY` entry | BLOCKING | `tests/test_repository_registry.py` + `tests/test_repository_registry_pg_first_ratchet.py` + `tests/db_pg/test_repo_module_pg_first_ratchet.py` (all static) |
 | New callsite reading app-state | go through a `*_repo()` factory fn — never direct repo instantiation or raw `get_system_db()` | BLOCKING | `tests/test_backend_split_guard.py` (static) + `tests/db_pg/_parity_sweep_util.py` (dynamic: every parameter-free route answers the same status on both backends and never a raw 500; PG-only routes use the documented `_PG_ONLY_ROUTE_EXEMPTIONS` mechanism, not a bare skip) |
 | New repo method on an EXISTING (frozen pre-A3) pair | extend the matching `tests/db_pg/test_<cluster>_contract.py` | BLOCKING | partial |
-| New schema change (A3 — DuckDB ladder frozen) | Alembic revision ONLY (`migrations/versions/`) on `main`'s head + an empty `migrations/shipped/<revision_id>` marker file + `migrations/HEAD` rewritten to the new id (`python3 scripts/dev/renumber_migration.py` does both, and re-parents only the branch's own revisions when `main` moved, writing a `migrations/renumbered/<old id>.json` boot repair, never deleted, for each old id a remote branch carries) + `src/db_pg.py` `Base.metadata` — no `_vN_to_v(N+1)` step in `src/db.py`; `SCHEMA_VERSION` must stay at `FROZEN_DUCKDB_SCHEMA_VERSION` | BLOCKING | `tests/test_alembic_revision_ratchet.py` (single head named by `migrations/HEAD`, markers) + `scripts/verify_syncmap.py` `migration-head-file`; `tests/test_db_schema_version_frozen.py` (freeze) — `tests/test_db_schema_version.py` remains the integration gate for the frozen ladder's pre-A3 steps |
+| New schema change (A3 — DuckDB ladder frozen) | Alembic revision ONLY (`migrations/versions/`), made with `python3 scripts/dev/new_migration.py <slug>` (id `YYMMDD_<slug>`, never renamed; `down_revision` is every head of your tree; it also creates the empty `migrations/shipped/<revision_id>` marker) + `src/db_pg.py` `Base.metadata` — several heads are normal and `depends_on` orders a revision after one it needs; no `_vN_to_v(N+1)` step in `src/db.py`; `SCHEMA_VERSION` must stay at `FROZEN_DUCKDB_SCHEMA_VERSION` | BLOCKING | `tests/test_alembic_revision_ratchet.py` (markers, single root) + `tests/db_pg/test_alembic_head_order.py` (heads commute); `tests/test_db_schema_version_frozen.py` (freeze) — `tests/test_db_schema_version.py` remains the integration gate for the frozen ladder's pre-A3 steps |
 | `SCHEMA_VERSION` bump in `src/db.py` | the version stated in `docs/runbooks/wal-recovery.md` — it is what an operator compares a recovered database against, so a stale one sends them to restore a database the binary would reject | BLOCKING | `tests/test_runbook_wal_recovery.py` |
 | New `ResourceType` enum value | `ResourceTypeSpec` in `app/resource_types.py` `RESOURCE_TYPES` | BLOCKING | `scripts/verify_syncmap.py` (full sweep) |
 | New entity-scoped endpoint | `Depends(require_admin)` or `require_resource_access(...)` from `app/auth/access.py` | BLOCKING | `tests/test_route_auth_guard.py` (proves *some* auth) + `scripts/verify_syncmap.py` (WARN on authn-only entity routes) |

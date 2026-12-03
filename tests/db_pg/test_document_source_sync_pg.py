@@ -65,7 +65,7 @@ def migrated_repos(pg_engine, monkeypatch, tmp_path):
 
     from tests.db_pg.test_alembic_roundtrip import _alembic_config
 
-    command.upgrade(_alembic_config(str(pg_engine.url)), "head")
+    command.upgrade(_alembic_config(str(pg_engine.url)), "heads")
     return _bind_repos(pg_engine, monkeypatch, tmp_path)
 
 

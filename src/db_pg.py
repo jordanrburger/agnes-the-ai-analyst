@@ -845,15 +845,16 @@ def _pg_revisions() -> _PgRevisions:
     script = _script_directory()
     heads = frozenset(script.get_heads())
 
-    unknown = set()
-    for revision in current:
-        try:
-            script.get_revision(revision)
-        except Exception:
-            unknown.add(revision)
+    known = _revision_closure(script, heads)
+    unknown = current - known
 
-    at_head = bool(current) and not unknown and _revision_closure(script, current) == _revision_closure(script, heads)
-    return _PgRevisions(current, heads, frozenset(unknown), at_head)
+    at_head = bool(current) and not unknown and _revision_closure(script, current) == known
+    return _PgRevisions(current, heads, unknown, at_head)
+
+
+def _is_dated_revision_id(revision_id: str) -> bool:
+    prefix = revision_id[:6]
+    return len(revision_id) > 7 and revision_id[6] == "_" and prefix.isdigit()
 
 
 def _revision_number_prefix(revision_id: str) -> Optional[int]:
@@ -866,6 +867,16 @@ def _revision_number_prefix(revision_id: str) -> Optional[int]:
     if len(revision_id) < 5 or revision_id[4] != "_" or not prefix.isdigit():
         return None
     return int(prefix)
+
+
+def _numbered_head_ref(heads: frozenset[str]) -> str:
+    def numbered_key(revision_id: str) -> tuple[int, str]:
+        return (_revision_number_prefix(revision_id) or -1, revision_id)
+
+    if all(_revision_number_prefix(head) is not None for head in heads):
+        return max(heads, key=numbered_key)
+    shipped = (r.revision for r in _script_directory().walk_revisions("base", "heads"))
+    return max((*heads, *shipped), key=numbered_key)
 
 
 def _unknown_revision_is_stranded(current: str, head: str) -> Optional[bool]:
@@ -887,6 +898,8 @@ def _unknown_revision_is_stranded(current: str, head: str) -> Optional[bool]:
     stamped hex value, for instance), and guessing either way risks sending
     an operator to the wrong remedy with false confidence.
     """
+    if _is_dated_revision_id(current):
+        return False
     current_prefix = _revision_number_prefix(current)
     head_prefix = _revision_number_prefix(head)
     if current_prefix is None or head_prefix is None:
@@ -1051,7 +1064,7 @@ def assert_pg_at_head() -> None:
 
     if revisions.db_ahead:
         current = sorted(revisions.unknown)[0]
-        head_ref = max(heads, key=lambda h: (_revision_number_prefix(h) or -1, h))
+        head_ref = _numbered_head_ref(heads)
         stranded = _unknown_revision_is_stranded(current, head_ref)
 
         if stranded:

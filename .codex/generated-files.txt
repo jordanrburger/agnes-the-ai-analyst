@@ -14,7 +14,7 @@ a535080675369b6ade18514efed650c9f857fecf91ccab22e4ce540c44e1226a  .agents/skills
 229ca95433ac89397a8ff29e25795b96981c49281259bc5d875562b6d81c80b7  .agents/skills/frontend-patterns/SKILL.md
 80608125e13256142ae25f707fc267082bc7a4ef7ddb0bb16397a4eaff1605d1  .agents/skills/hosted-data-apps/SKILL.md
 c4d2d21de9e630cfe45f4f1c80c769b87aacd0920502f0c7ccf4657fcf6d69f7  .agents/skills/llm-cost-accounting/SKILL.md
-b522c468c8376b7e865adb2b18142504e73a9df5efe0194074d07cb1e6819d68  .agents/skills/migrations/SKILL.md
+5ae28fcdc5ad1002f8235eaff2b3e4823bb9a025e74ea27b6770e77ff88b5d5b  .agents/skills/migrations/SKILL.md
 8861c0a845553650f0eba54f92aeceb05c71ac7253996de774ac10495da6817d  .agents/skills/remote-table-support/SKILL.md
 d97ba0c13345567098a0058bb8db7dc3fc116c201bca798caa0c76c8b5c3a8e9  .agents/skills/semantic-layer/SKILL.md
 2c6342a36822352676a2c21f01a643c43ebfe85b1e69efff396c227668efa652  .agents/skills/session-facet-analysis/SKILL.md
