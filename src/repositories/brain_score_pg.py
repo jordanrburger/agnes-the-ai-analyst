@@ -944,7 +944,7 @@ class BrainScoreRepository:
             result = conn.execute(
                 sa.text(
                     "UPDATE brain_score_attempts SET answer = NULL, answer_detail = NULL, tools = NULL, "
-                    "drift = NULL, diagnosis = NULL WHERE chat_id = ANY(:ids)"
+                    "drift = NULL, diagnosis = NULL, error_message = NULL WHERE chat_id = ANY(:ids)"
                 ),
                 {"ids": list(chat_ids)},
             )

@@ -48,6 +48,8 @@ RUN_ENDED = "run_ended"
 CAPACITY_ERRORS = frozenset({"sandbox_full", "concurrency_cap"})
 CAPACITY_RETRIES = 3
 CAPACITY_BACKOFF_S = 30.0
+HOLD_WAIT_S = 5.0
+_WAIT_FOR_HOLDS = ("waiting", "holds")
 ERROR_MESSAGE_MAX = 500
 BUDGET = "budget"
 _MICRO = Decimal("0.000001")
@@ -257,13 +259,23 @@ def _blocked(ctx: _Run, slot: dict, binding: ScoringBinding, hold: _Hold) -> tup
     except ScoringAuthorityLost as lost:
         return "stopped_authority", lost.reason
     first = ctx.plan.per_attempt_usd.quantize(_MICRO, rounding=ROUND_CEILING)
-    state = brain_score_repo().reserve_for_attempt(slot["id"], claimed_at=slot["started_at"], usd=first)
+    repo = brain_score_repo()
+    state = repo.reserve_for_attempt(slot["id"], claimed_at=slot["started_at"], usd=first)
+    if state == OVER_BUDGET and _holds_in_flight(ctx):
+        return _WAIT_FOR_HOLDS
+    if state == OVER_BUDGET:
+        state = repo.reserve_for_attempt(slot["id"], claimed_at=slot["started_at"], usd=first)
     if state == CLAIM_LOST:
         raise _ClaimLost(slot["id"])
     if state == OVER_BUDGET:
         return "stopped_budget", BUDGET
     hold.usd = first
     return None
+
+
+def _holds_in_flight(ctx: _Run) -> bool:
+    run = brain_score_repo().get_run(ctx.run_id)
+    return run is not None and Decimal(str(run["reserved_usd"] or 0)) > 0
 
 
 def _covered(slot: dict, chat_id: str, hold: _Hold) -> str | None:
@@ -553,6 +565,10 @@ def _attempt(ctx: _Run, persona: dict, slot: dict) -> None:
     hold = _Hold()
     try:
         blocked = _blocked(ctx, slot, binding, hold)
+        if blocked == _WAIT_FOR_HOLDS:
+            brain_score_repo().release_slot(slot["id"], claimed_at=slot["started_at"])
+            ctx.stop.wait(HOLD_WAIT_S)
+            return
         if blocked is not None:
             ctx.stop.set(*blocked)
             brain_score_repo().release_slot(slot["id"], claimed_at=slot["started_at"])
@@ -572,7 +588,7 @@ def _attempt(ctx: _Run, persona: dict, slot: dict) -> None:
             _release_own(ctx, slot, hold.chat_id)
             return
         ctx.stop.set("incomplete", ATTEMPT_FAILED)
-        _fail_attempt(ctx, slot, f"{type(exc).__name__}: {exc}")
+        _fail_attempt(ctx, slot, type(exc).__name__)
 
 
 def _cool_down(ctx: _Run) -> None:

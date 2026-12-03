@@ -25,8 +25,7 @@ CLOSE_TIMEOUT_S = 60
 
 
 def _exception_message(exc: BaseException) -> str:
-    text = str(exc).strip()
-    return f"{type(exc).__name__}: {text}" if text else type(exc).__name__
+    return type(exc).__name__
 
 
 def _result_message(error: object) -> str | None:

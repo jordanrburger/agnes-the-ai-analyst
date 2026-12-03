@@ -323,7 +323,18 @@ def test_a_failing_attempt_ends_the_run_incomplete_instead_of_stuck(scored_set, 
     assert Decimal(str(run["reserved_usd"])) == 0
     assert {a["status"] for a in attempts} <= {"error", "skipped"}
     assert sum(a["error"] == "attempt_failed" for a in attempts) == 4
-    assert [a["error_message"] for a in attempts if a["status"] == "error"] == ["RuntimeError: boom"]
+    assert [a["error_message"] for a in attempts if a["status"] == "error"] == ["RuntimeError"]
+
+
+def test_a_parallel_run_waits_for_held_reservations_instead_of_stopping_at_the_budget(scored_set, monkeypatch):
+    _settings(monkeypatch, parallel_attempts=2)
+    monkeypatch.setattr(runner, "HOLD_WAIT_S", 0.05)
+    run_id = _confirmed_run(scored_set, budget_usd=0.60)
+    executor = StubExecutor(ANSWERS, cost_usd=Decimal("0.03"))
+    run_brain_score(run_id, executor=executor, judge=StubJudge(), diagnoser=StubDiagnoser())
+    run = brain_score_repo().get_run(run_id)
+    assert (run["status"], run["stop_reason"], len(executor.calls)) == ("finished", None, 4)
+    assert Decimal(str(run["reserved_usd"])) == 0
 
 
 def test_an_answer_refused_for_capacity_is_asked_again_and_a_chat_failure_keeps_its_message(scored_set, monkeypatch):
@@ -588,7 +599,7 @@ def test_only_an_expired_transcript_in_the_chat_owners_folder_scrubs_its_scoring
     session = chat_session_repo().create_session(user_email="scorer@test.com", surface=Surface.API)
     repo = brain_score_repo()
     scored, kept = repo.list_attempts(run_id)[:2]
-    repo.record_attempt(scored["id"], chat_id=session.id)
+    repo.record_attempt(scored["id"], chat_id=session.id, error_message="model_error: upstream returned 503")
     name = f"chat-{session.id}.jsonl"
     c, h = scored_set["client"], scored_set["admin_headers"]
     assert c.delete(f"/api/upload/sessions/{name}", headers=h).json()["removed"]["brain_score_answers"] == 0
@@ -602,8 +613,9 @@ def test_only_an_expired_transcript_in_the_chat_owners_folder_scrubs_its_scoring
         transcript.write_text("{}\n")
         os.utime(transcript, (long_ago, long_ago))
         report = session_purge.purge_expired_transcripts(30)
-        scrubbed.append((report.brain_score_answers, repo.get_attempt(scored["id"])["answer"] is None))
-    assert scrubbed == [(0, False), (1, True)]
+        after = repo.get_attempt(scored["id"])
+        scrubbed.append((report.brain_score_answers, after["answer"] is None, after["error_message"] is None))
+    assert scrubbed == [(0, False, False), (1, True, True)]
     assert repo.get_attempt(kept["id"])["answer"]
 
 
