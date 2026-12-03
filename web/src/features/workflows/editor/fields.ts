@@ -1795,6 +1795,7 @@ export function stepControls(
           ),
         ]
       if (kind === 'human' && field.key === 'fallback') return []
+      if (kind === 'human' && field.key === 'output_schema' && body.answer === 'none') return []
       return fieldControls(field, body, ctx)
     }),
     ...yamlOnlyControls(entry.yaml_only, body, ctx.definition),
