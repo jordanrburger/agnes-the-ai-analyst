@@ -5,6 +5,7 @@ import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { serializeContent } from '../document'
 import { MATH_NODES } from '../mathNodes'
 import { emphasisNodes } from './emphasis'
+import { currentBrand } from '../../../brand'
 
 let documentCharLimit = 16000
 
@@ -17,7 +18,8 @@ export function maxDocumentChars(): number {
 }
 export const TOO_LONG =
   'This document is too long for a summary. Select a part and use the selection actions.'
-export const NOTHING_TO_SUMMARIZE = 'Write something first, then ask Agnes for a summary.'
+export const nothingToSummarize = (brand: string) =>
+  `Write something first, then ask ${brand} for a summary.`
 
 const DROPPED: ReadonlySet<string> = new Set(['codeBlock', 'opaqueBlock', 'horizontalRule'])
 const KEEP_EMPTY: ReadonlySet<string> = new Set(['paragraph', 'heading'])
@@ -90,7 +92,7 @@ function visible(node: JSONContent, separator = ' '): JSONContent[] {
 export function documentText(editor: Editor): DocumentText {
   const content = (editor.getJSON().content ?? []).flatMap((node) => visible(node))
   const text = serializeContent(editor, { type: 'doc', content }, false)
-  if (!text.trim()) return { ok: false, reason: NOTHING_TO_SUMMARIZE }
+  if (!text.trim()) return { ok: false, reason: nothingToSummarize(currentBrand().full) }
   if (Array.from(text).length > documentCharLimit) return { ok: false, reason: TOO_LONG }
   return { ok: true, text }
 }

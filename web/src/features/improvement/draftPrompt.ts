@@ -62,7 +62,7 @@ function build(
     '1. Draft answer: short, plain language, ready to paste into the answer box.',
     '2. Sources: the table, metric, document or conversation behind each claim. Say plainly when you found none; never invent one.',
     '3. Fact or decision: say whether this is a fact that can be looked up or a decision nobody has made yet. If it is a decision, do not invent an answer; say who should decide and that I should use Request a decision.',
-    `The question in Agnes: ${link}`,
+    `The question in the app: ${link}`,
   ].join('\n')
 }
 

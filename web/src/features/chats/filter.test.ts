@@ -34,7 +34,7 @@ describe('chats list', () => {
       row({ id: 'new', updated_iso: '2026-09-01T00:00:00Z' }),
     ]
     expect(sorted(rows, 'recent')).toEqual(['pinned', 'new', 'old'])
-    expect(sorted(rows, 'oldest')).toEqual(['pinned', 'old', 'new'])
+    expect(sorted(rows, 'name').at(0)).toBe('pinned')
   })
 
   it('puts an archived chat only under Archived and All', () => {

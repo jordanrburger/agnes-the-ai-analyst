@@ -11,11 +11,13 @@ import { hasParams } from '../job-params/jobParams'
 import { JOB_RUN_QUERY_KEY, JOB_RUNS_QUERY_KEY, JOBS_QUERY_KEY } from '../data-app-detail/keys'
 import { jobRunMark } from '../data-app-detail/present'
 import type { DataAppDetail, DataAppJob } from '../data-app-detail/types'
+import { useBrand } from '../../brand'
 
 const POLL_MS = 3000
 const TAIL_CHARS = 2000
 
-export const OUTSIDE_WRITES_WARNING = 'Anything it sends outside Agnes happens for real.'
+export const outsideWritesWarning = (brand: string) =>
+  `Anything it sends outside ${brand} happens for real.`
 
 function LastRun({ api, slug, job }: { api: ApiClient; slug: string; job: DataAppJob }) {
   const client = useMemo(() => dataAppDetailApi(api), [api])
@@ -56,6 +58,7 @@ export function DraftJobs({
   app: DataAppDetail
   liveApp?: DataAppDetail
 }) {
+  const brand = useBrand()
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const queryClient = useQueryClient()
   const place = useAppDetailPlace()
@@ -127,7 +130,7 @@ export function DraftJobs({
         <JobRunDialog
           job={asking}
           title={`Run ${asking.name} in the draft`}
-          lead={OUTSIDE_WRITES_WARNING}
+          lead={outsideWritesWarning(brand.full)}
           runLabel="Run in draft"
           busy={start.isPending}
           error={start.isError ? humanError(start.error) : undefined}
@@ -141,7 +144,7 @@ export function DraftJobs({
       <ConfirmAction
         open={asking !== null && !hasParams(asking.params)}
         title={`Run ${asking?.name ?? ''} in the draft?`}
-        body={OUTSIDE_WRITES_WARNING}
+        body={outsideWritesWarning(brand.full)}
         confirmLabel="Run in draft"
         busyLabel="Starting…"
         busy={start.isPending}

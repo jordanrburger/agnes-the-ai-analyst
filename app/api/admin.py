@@ -986,13 +986,15 @@ def _validate_provider_block(name: Any, block: Any, *, runtime_on: bool) -> None
 
 
 def _refuse_unpinning_chat_models(before_ai: dict, after_ai: dict, prospective: dict) -> None:
+    from app.chat.config import _resolve_chat_harness
     from app.chat.copilot_providers import provider_models
     from src.repositories import agents_repo
 
     served_before, served_after = provider_models(before_ai), provider_models(after_ai)
     lost = served_before.keys() - served_after.keys()
     chat = prospective.get("chat")
-    if not lost or not isinstance(chat, dict) or chat.get("harness") != "copilot":
+    chat = chat if isinstance(chat, dict) else {}
+    if not lost or _resolve_chat_harness(chat) != "copilot":
         return
     settings = chat.get("copilot")
     settings = settings if isinstance(settings, dict) else {}
@@ -1450,7 +1452,7 @@ def _validate_chat_llm_route(before: dict, prospective: dict) -> None:
 
 
 def _chat_claude_needs(config: dict) -> list:
-    from app.chat.config import _raw_str, _resolve_chat_provider
+    from app.chat.config import _resolve_chat_harness, _resolve_chat_provider
     from app.chat.copilot_providers import claude_needs
     from app.instance_config import coerce_flag_value
     from app.switches import get_switch, switch_value
@@ -1468,7 +1470,7 @@ def _chat_claude_needs(config: dict) -> list:
 
     return claude_needs(
         _resolve_chat_provider(chat),
-        _raw_str(chat, "harness", "claude-code"),
+        _resolve_chat_harness(chat),
         chat.get("copilot"),
         _ai_block(config),
         switch,
@@ -5225,7 +5227,7 @@ def _validate_chat_section(sections: dict[str, dict[str, Any]]) -> None:
 
 
 def _validate_copilot_activation(before: dict, prospective: dict) -> None:
-    from app.chat.config import _resolve_chat_enabled, _resolve_chat_provider
+    from app.chat.config import _resolve_chat_enabled, _resolve_chat_harness, _resolve_chat_provider
     from app.chat.copilot_choice import listed_models
     from app.chat.copilot_policy import (
         SUPPORTED_MODELS,
@@ -5264,8 +5266,8 @@ def _validate_copilot_activation(before: dict, prospective: dict) -> None:
     chat = prospective.get("chat")
     chat = chat if isinstance(chat, dict) else {}
     old_controls, new_controls = controls(before), controls(prospective)
-    old_selection = (_resolve_chat_enabled(previous), _resolve_chat_provider(previous), previous.get("harness"))
-    selection = (_resolve_chat_enabled(chat), _resolve_chat_provider(chat), chat.get("harness"))
+    old_selection = (_resolve_chat_enabled(previous), _resolve_chat_provider(previous), _resolve_chat_harness(previous))
+    selection = (_resolve_chat_enabled(chat), _resolve_chat_provider(chat), _resolve_chat_harness(chat))
     policy_changed = previous.get("copilot") != chat.get("copilot")
     selected = selection[0] and selection[2] == "copilot"
     was_active = old_selection == (True, "docker", "copilot") and all(old_controls.values())
@@ -6941,9 +6943,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "string",
             "default": "claude-code",
             "hint": (
-                "Chat engine inside Docker sandboxes: claude-code or copilot. Copilot requires Postgres, "
-                "the copilot_conversations rollout switch and its durable-turn, agent-job "
-                "and cancellation prerequisites. Changing the engine needs a restart. On copilot a marketplace "
+                "Chat engine inside Docker sandboxes: claude-code or copilot. Unset, it is copilot on Postgres "
+                "and claude-code otherwise. Copilot requires Postgres, the copilot_conversations rollout switch "
+                "and its durable-turn, agent-job and cancellation prerequisites. Changing the engine needs a restart. On copilot a marketplace "
                 "plugin contributes its skills, its slash commands, its agents, its MCP servers and its PreToolUse, "
                 "PostToolUse, PostToolUseFailure, UserPromptSubmit and SessionStart hooks, which Agnes runs before "
                 "its approval gate, so a hook can block a call but never approve one. Its hooks for other events "
@@ -7015,8 +7017,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                                 },
                             }
                             for tier, model, effort in (
-                                ("light", "claude-haiku-5-5", "low"),
-                                ("standard", "claude-sonnet-5-5", "medium"),
+                                ("light", "claude-opus-5-5", "high"),
+                                ("standard", "claude-opus-5-5", "high"),
                                 ("heavy", "claude-opus-5-5", "high"),
                             )
                         },
@@ -7032,7 +7034,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         },
                     }
                     for purpose, model, effort, hint in (
-                        ("conversation", "claude-sonnet-5-5", "low", "Interactive conversation model."),
+                        ("conversation", "claude-opus-5-5", "high", "Interactive conversation model."),
                         ("work", "claude-opus-5-5", "high", "Unattended and delegated work model."),
                     )
                 },
@@ -16039,6 +16041,7 @@ def _known_fields_resolved() -> dict:
     import copy
 
     from app.api.query import _default_max_query_rows
+    from app.chat.config import _resolve_chat_harness
     from app.instance_config import MCP_OAUTH_REDIRECT_URI_DEFAULTS, preset_flag_default, preset_knob_default
 
     fields = copy.deepcopy(_KNOWN_FIELDS)
@@ -16046,6 +16049,7 @@ def _known_fields_resolved() -> dict:
     fields["mcp"]["oauth_redirect_uri_allowlist"]["default"] = list(MCP_OAUTH_REDIRECT_URI_DEFAULTS)
     fields["features"]["stack_auto_membership"]["default"] = preset_flag_default("stack_auto_membership")
     fields["instance"]["theme"]["default"] = preset_knob_default("theme")
+    fields["chat"]["harness"]["default"] = _resolve_chat_harness({})
     # Same one-tier-up failure for the Keboola multi-project mode: the
     # recommended deployment sets it ONLY via env
     # (AGNES_KEBOOLA_MULTI_PROJECT_MODE=auto), so the unset key rendered the
@@ -23535,7 +23539,7 @@ def preview_table_policy(
     row = table_registry_repo().get(table_id)
     if not row:
         raise HTTPException(status_code=404, detail="Table not found")
-    refuse_unsupported_bigquery_path(user, hint=POLICY_PREVIEW_PASSTHROUGH_HINT, row=row)
+    refuse_unsupported_bigquery_path(user, hint=POLICY_PREVIEW_PASSTHROUGH_HINT, row=row, variant="policy_preview")
 
     if request.as_user and request.as_groups is not None:
         raise HTTPException(
@@ -23851,7 +23855,7 @@ def preview_table_policy_all_groups(
     row = table_registry_repo().get(table_id)
     if not row:
         raise HTTPException(status_code=404, detail="Table not found")
-    refuse_unsupported_bigquery_path(user, hint=POLICY_PREVIEW_PASSTHROUGH_HINT, row=row)
+    refuse_unsupported_bigquery_path(user, hint=POLICY_PREVIEW_PASSTHROUGH_HINT, row=row, variant="policy_preview")
 
     is_candidate = request.sql is not None
     policy_sql = request.sql if is_candidate else row.get("access_policy_sql")
@@ -24242,7 +24246,7 @@ def preview_table_policy_matrix(
     row = table_registry_repo().get(table_id)
     if not row:
         raise HTTPException(status_code=404, detail="Table not found")
-    refuse_unsupported_bigquery_path(user, hint=POLICY_PREVIEW_PASSTHROUGH_HINT, row=row)
+    refuse_unsupported_bigquery_path(user, hint=POLICY_PREVIEW_PASSTHROUGH_HINT, row=row, variant="policy_preview")
 
     if request.limit is not None and not (1 <= request.limit <= _POLICY_PREVIEW_MATRIX_MAX_GROUP_SETS):
         raise HTTPException(

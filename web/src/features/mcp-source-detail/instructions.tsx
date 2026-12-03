@@ -10,6 +10,7 @@ import {
 } from '../../patterns'
 import { sourceLabel } from '../mcp-sources/displayName'
 import type { MCPSourceDetail, MCPSourceInstructions } from './types'
+import { currentBrand } from '../../brand'
 
 export interface InstructionsContext {
   busy: boolean
@@ -17,8 +18,8 @@ export interface InstructionsContext {
   onRevoke: () => void
 }
 
-const DESCRIPTION =
-  'What this source’s server tells the model when Agnes connects to it, such as which tool to call first. The model receives it only after you approve this exact text, labelled as coming from this source, and only for people who can use the source’s tools.'
+const description = (brand: string) =>
+  `What this source’s server tells the model when ${brand} connects to it, such as which tool to call first. The model receives it only after you approve this exact text, labelled as coming from this source, and only for people who can use the source’s tools.`
 
 export function instructionsState(view: MCPSourceInstructions): string {
   if (!view.available) return 'Unavailable'
@@ -84,7 +85,7 @@ function body(source: MCPSourceDetail, view: MCPSourceInstructions) {
   const changed = view.approved && !view.approved_is_current
   return (
     <>
-      <p className="tw:text-sm tw:text-muted-foreground">{DESCRIPTION}</p>
+      <p className="tw:text-sm tw:text-muted-foreground">{description(currentBrand().full)}</p>
       {changed && (
         <Note tone="warn" heading="The source now sends different instructions">
           The text you approved earlier is still delivered. The changes are marked below; approve

@@ -93,6 +93,7 @@ WEBHOOK_KINDS: tuple[str, ...] = ("read", "version", "comment")
 #: comments alike. An author withdrawing their own open comment lands on
 #: ``dismissed`` with a note; nothing is ever deleted by a status change.
 COMMENT_STATUSES: tuple[str, ...] = ("open", "addressed", "dismissed")
+COMMENT_REACTIONS: tuple[str, ...] = ("up", "down", "heart")
 
 
 class Artifact(Base):
@@ -515,6 +516,29 @@ class ArtifactCommentMention(Base):
     __table_args__ = (
         UniqueConstraint("target_id", "mentioned_user_id", name="uq_artifact_comment_mentions_target_user"),
         Index("ix_artifact_comment_mentions_thread", "thread_id"),
+    )
+
+
+class ArtifactCommentReaction(Base):
+    __tablename__ = "artifact_comment_reactions"
+
+    target_id: Mapped[str] = mapped_column(String, primary_key=True)
+    user_id: Mapped[str] = mapped_column(String, primary_key=True)
+    thread_id: Mapped[str] = mapped_column(
+        String, ForeignKey("artifact_comment_threads.id", ondelete="CASCADE"), nullable=False
+    )
+    reply_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("artifact_comment_replies.id", ondelete="CASCADE"), nullable=True
+    )
+    reaction: Mapped[str] = mapped_column(String, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+
+    __table_args__ = (
+        CheckConstraint("reaction IN ('up', 'down', 'heart')", name="ck_artifact_comment_reactions_reaction"),
+        Index("ix_artifact_comment_reactions_thread", "thread_id"),
+        Index("ix_artifact_comment_reactions_reply", "reply_id"),
     )
 
 

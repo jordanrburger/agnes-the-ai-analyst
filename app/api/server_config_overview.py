@@ -387,7 +387,7 @@ def _restart_state() -> RestartState:
 
 
 def _chat_enabled(merged: dict[str, Any]) -> tuple[bool, SimpleNamespace]:
-    from app.chat.config import _raw_str, _resolve_chat_enabled, _resolve_chat_provider
+    from app.chat.config import _resolve_chat_enabled, _resolve_chat_harness, _resolve_chat_provider
     from app.chat.llm_main import chat_llm_route
 
     section = merged.get("chat")
@@ -399,7 +399,7 @@ def _chat_enabled(merged: dict[str, Any]) -> tuple[bool, SimpleNamespace]:
     cfg = SimpleNamespace(
         enabled=enabled,
         provider=_resolve_chat_provider(raw),
-        harness=_raw_str(raw, "harness", "claude-code"),
+        harness=_resolve_chat_harness(raw),
         llm_auth=str(llm.get("auth") or "api_key").strip().lower(),
         llm_provider=route.provider,
         follows_main=route.follows_main,

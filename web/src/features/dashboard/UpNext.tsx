@@ -42,6 +42,7 @@ import { WeekOfWork } from './WeekOfWork'
 import { inboxKind, needsYouTrack } from './homeEvents'
 import { entryCount, entryItems, groupWaiting, type WaitingEntry } from './flagGroups'
 import { AgentFlagsCard, CloseCard } from './FlagCards'
+import { currentBrand, useBrand } from '../../brand'
 
 export const NEEDS_SHOWN = 5
 export const TODAY_SHOWN = 5
@@ -545,6 +546,7 @@ function ConfirmDetails({
   decisionId: string
   fallback: ReactNode
 }) {
+  const brand = useBrand()
   const decision = useQuery({
     queryKey: ['decisions', 'detail', decisionId],
     queryFn: () => decisionsApi(api).detail(decisionId),
@@ -571,7 +573,7 @@ function ConfirmDetails({
       </SidePanelSection>
       <SidePanelSection title="If you confirm">
         <p className="up-next__panel-text">
-          Agnes and your agents treat this as settled
+          {brand.full} and your agents treat this as settled
           {row.domain_name ? ` and use it in answers about ${row.domain_name}` : ''}. You can retire
           or replace it later from Decisions.
         </p>
@@ -1093,7 +1095,7 @@ function WaitingEntries({
 
 export function WhatsNext({
   newcomer = false,
-  brand = 'Agnes',
+  brand = currentBrand().full,
 }: {
   newcomer?: boolean
   brand?: string
@@ -1308,6 +1310,7 @@ function ToolConnect({ group }: { group: DayGroup }) {
 }
 
 function YourTools() {
+  const brand = useBrand()
   const { tasks, tools, pending, rows, showDrawer, onPage, onRetryTasks } = useTriage()
   useRememberShape('tools', pending ? undefined : Math.min(tools.length, TOOLS_SHOWN))
   const remembered = lastShape('tools')
@@ -1323,7 +1326,7 @@ function YourTools() {
       <LandingSkeletonRows rows={Math.max(remembered ?? 1, 1)} />
     ) : tasks.unreadable ? (
       <p className="whats-next__quiet">
-        {name} is connected, but Agnes can’t read your items there yet.
+        {name} is connected, but {brand.full} can’t read your items there yet.
       </p>
     ) : tools.length === 0 ? (
       <p className="whats-next__quiet">Nothing overdue or due today in {name}.</p>

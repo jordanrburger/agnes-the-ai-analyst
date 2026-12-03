@@ -350,10 +350,10 @@ describe('ArtifactsFiltersPage', () => {
     await user.click(screen.getByRole('button', { name: /^Display/ }))
     expect(screen.getByRole('combobox', { name: 'Ordering' })).toHaveTextContent('Last edited')
     await user.click(screen.getByRole('combobox', { name: 'Ordering' }))
-    await user.click(await screen.findByRole('option', { name: 'Title' }))
+    await user.click(await screen.findByRole('option', { name: 'Name' }))
     await waitFor(() => expect(history.location.search).toContain('sort=title'))
-    expect(screen.getByRole('combobox', { name: 'Ordering' })).toHaveTextContent('Title')
-    expect(screen.getByText('Sorted by title')).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Ordering' })).toHaveTextContent('Name')
+    expect(screen.getByText('Sorted by name')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Reset to default' }))
     await waitFor(() => expect(history.location.search).not.toContain('sort='))
   })
@@ -660,7 +660,7 @@ describe('ArtifactsFiltersPage', () => {
     const details = await screen.findByRole('complementary', {
       name: 'Design system',
     })
-    expect(within(details).getByText(/Agnes design system exec-report/)).toBeInTheDocument()
+    expect(within(details).getByText(/\(design system exec-report\)/)).toBeInTheDocument()
     expect(within(details).getByText('Source Serif 4')).toBeInTheDocument()
     for (const link of within(details).getAllByRole('link', {
       name: /Open style guide/,

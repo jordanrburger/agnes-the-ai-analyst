@@ -4977,6 +4977,11 @@ CATALOG: dict[str, AuditEvent] = {
         "artifact.comment.reply", "mutation", "A reply was added to a comment thread."
     ),
     "artifact.comment.delete": AuditEvent("artifact.comment.delete", "mutation", "A comment thread was deleted."),
+    "artifact.comment.react": AuditEvent(
+        "artifact.comment.react",
+        "mutation",
+        "A person set, changed or took back their reaction on someone else's comment or reply.",
+    ),
     "artifact.comment.image_upload": AuditEvent(
         "artifact.comment.image_upload",
         "mutation",

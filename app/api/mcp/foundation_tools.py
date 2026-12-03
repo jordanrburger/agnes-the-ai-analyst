@@ -19010,7 +19010,7 @@ def register_foundation_tools(
         if isinstance(payload.get("data"), list):
             payload = {
                 **payload,
-                "data": [fence_comment_thread(t) for t in payload["data"]],
+                "data": await asyncio.to_thread(list, map(fence_comment_thread, payload["data"])),
                 "untrusted": True,
                 "notice": COMMENT_UNTRUSTED_NOTICE,
             }
@@ -19036,7 +19036,8 @@ def register_foundation_tools(
         )
         if not isinstance(thread, dict):
             return thread
-        return {**fence_comment_thread(thread), "untrusted": True, "notice": COMMENT_UNTRUSTED_NOTICE}
+        fenced = await asyncio.to_thread(fence_comment_thread, thread)
+        return {**fenced, "untrusted": True, "notice": COMMENT_UNTRUSTED_NOTICE}
 
     # "comment" is not in _TITLE_VERBS — "add" is.
     @tool(read_only=False, title="Add Artifact Comment")
@@ -19301,7 +19302,9 @@ def register_foundation_tools(
         "snapshots": {<name>: {"columns", "rows", "row_count",
         "refreshed_at", ...} | null}}``. ``snapshots`` is populated only in
         ``"shared"`` data mode — a ``"viewer"``-mode result belongs to one
-        signed-in reader's own refresh and has no single value here. With
+        signed-in reader's own refresh and has no single value here; with
+        ``computed_on_read`` true each read computes the caller's numbers, so
+        no refresh is offered and ``artifact_query`` reads them. With
         MCP tool fetches, ``fetches`` lists them and each query over fetches
         carries your own ``complete``, ``completeness``, ``stale``,
         ``run_date`` and ``refusal``. ``audience_exceeded`` with ``reason``
@@ -19342,10 +19345,12 @@ def register_foundation_tools(
         agent), ``held``, ``no_live_data``, ``no_kept_result`` (your own
         results: nothing ran yet or what ran has expired) or
         ``version_not_current`` (live data belongs to ``served_version``, not
-        the version asked for). A ``withheld`` query exists but is not shown
+        the version asked for) or ``computed_on_read`` (each read computes your
+        numbers and nothing is kept). A ``withheld`` query exists but is not shown
         to you, so its counts and timing are hidden.
         ``state`` is ``ready``,
-        ``withheld``, ``failed``, ``refused`` or ``not_run``.
+        ``withheld``, ``failed``, ``refused``, ``not_run`` or
+        ``computed_on_read``.
         ``result_duration_ms`` is how long the run behind the result shown
         took; ``last_attempt_duration_ms`` and ``last_attempt_status`` describe
         the latest attempt, failed ones included; ``null`` when not measured.
@@ -19476,8 +19481,8 @@ def register_foundation_tools(
         type per key, no nulls, no duplicates); ``time_range`` is
         ``{"from": "YYYY-MM-DD", "to": "YYYY-MM-DD"}`` (UTC, ``to`` exclusive)
         within the entry's own range. The call waits for the run and returns
-        the same shape plus ``run_key``, ``result_id`` and the effective
-        ``filters``; a viewer-mode result stays unverified. Mirrors
+        the same shape plus ``run_key`` and the effective ``filters`` (and
+        ``result_id`` where the result is kept). Mirrors
         ``POST /api/artifacts/{id}/data/{name}/runs``.
 
         Pass ``params`` to run a sql entry that declares parameters (its
@@ -19493,12 +19498,20 @@ def register_foundation_tools(
         leave out take their defaults. The result is the author's own SQL,
         so it stays unverified.
 
-        In ``"viewer"`` data mode, a caller's FIRST read of a query
-        computes it fresh under that caller's own access (cooldown-gated
-        against repeated re-runs); later reads answer from that kept result
-        and never refresh it. ``as_of`` says when its numbers were fetched
-        and ``due`` is true once it is older than one refresh period or from
-        an earlier UTC day; opening the report in the browser refreshes it.
+        In ``"viewer"`` data mode, where the instance computes on read
+        (``artifact_data`` shows ``computed_on_read``), every read and every
+        filtered run computes the numbers fresh under the caller's own access
+        and keeps nothing: a read costs one of the caller's daily opens of the
+        report, a call with ``filters``, ``time_range`` or ``params`` one of the
+        caller's daily filtered runs of it plus the caller's and the report's
+        hourly filtered runs, a repeat or a retry included, so read a query
+        once and reuse the answer. Otherwise a caller's FIRST read of a query computes it
+        fresh (cooldown-gated against repeated re-runs); later reads answer
+        from that kept result and never refresh it. ``as_of`` says when its
+        numbers were current and ``due`` (kept results only) is true once it
+        is older than one refresh period or from an earlier UTC day; opening
+        the report in the browser refreshes it. ``artifact_refresh`` refreshes
+        only ``"shared"``-mode data.
         Use ``artifact_data`` to list a document's query names.
         ``audience_exceeded`` with ``reason`` ``"reader"`` means only the
         people behind this call may not get the numbers; ``"artifact"``
@@ -19529,9 +19542,9 @@ def register_foundation_tools(
         no longer holds (``lapsed``); only quote a number as verified when it is.
         ``verification.missing_columns`` (``{input: [columns]}``) names input columns
         of a certified query that no row of the caller's answer had. Mirrors
-        ``GET /api/artifacts/{id}/data/{name}``. A first read in
-        ``"viewer"`` mode may take a while (up to minutes): it runs the
-        artifact's queries to compute the caller's own rows.
+        ``GET /api/artifacts/{id}/data/{name}``. A read in ``"viewer"`` mode
+        may take a while (up to minutes): it runs the artifact's queries to
+        compute the caller's own rows.
         """
         from src.artifacts.agent_access import UNTRUSTED_QUERY_NOTICE
 
@@ -23292,7 +23305,7 @@ def register_foundation_tools(
                                    that incorporated it.
             note:                 Optional note (max 500 characters).
 
-        Returns the updated thread. Mirrors
+        Returns the updated thread, the text people wrote fenced as untrusted. Mirrors
         ``PATCH /api/artifacts/{id}/comments/{thread_id}`` and
         ``agnes artifact comment-status``.
         """
@@ -23302,9 +23315,15 @@ def register_foundation_tools(
             payload["addressed_in_version"] = addressed_in_version
         if note is not None:
             payload["note"] = note
-        return await _artifact_call(
+        from src.artifacts.agent_access import COMMENT_UNTRUSTED_NOTICE, fence_comment_thread
+
+        thread = await _artifact_call(
             "patch", f"/api/artifacts/{_path_segment(artifact_id)}/comments/{_path_segment(thread_id)}", json=payload
         )
+        if not isinstance(thread, dict):
+            return thread
+        fenced = await asyncio.to_thread(fence_comment_thread, thread)
+        return {**fenced, "untrusted": True, "notice": COMMENT_UNTRUSTED_NOTICE}
 
     @tool(read_only=False, destructive=True, idempotent=True, title="Delete Artifact Comment Thread")
     async def artifact_comment_delete(artifact_id: str, thread_id: str) -> dict:

@@ -491,12 +491,13 @@ against `APPROVED_HARNESSES` at boot (unknown explicit values refuse
 chat), passed to the runner as `AGNES_HARNESS`, and resolved there
 against the runner's own id→loop registry (an *inherited* unknown id —
 version-skewed sandbox — degrades to the default with a stderr warning
-instead of crashing). `claude-code` uses the Claude Agent SDK. The optional
+instead of crashing). `claude-code` uses the Claude Agent SDK. The
 `copilot` adapter uses the pinned GitHub Copilot SDK and its native runtime,
-with model requests still passing through the Agnes broker. Select
-`chat.provider: docker` and `chat.harness: copilot`, enable the default-off
-`copilot_conversations` rollout and the existing independent durable-turn,
-durable-agent-job and run-cancellation switches. Saved questions during startup,
+with model requests still passing through the Agnes broker. An unset
+`chat.harness` resolves to `copilot` on Postgres app-state and to `claude-code`
+on DuckDB app-state, and the `copilot_conversations` rollout and the
+independent durable-turn, durable-agent-job and run-cancellation switches are
+on by default. An explicit `chat.harness: claude-code` keeps the Claude engine. Saved questions during startup,
 preparation, model routing and background work belong to this one rollout. Copilot
 requires Postgres with its durable-turn and agent-job schema, plus sandbox
 contract `10` or newer; startup refuses an unsupported or incomplete selection. See
@@ -2884,12 +2885,19 @@ return to light for routine work. The internal `request_model_tier` tool
 selects a tier for the next provider request within the same native turn;
 it neither starts another user turn nor repeats a completed business tool.
 It adds no separate classifier inference. The default tier settings under
-`chat.copilot.routing` are Haiku 5.5/low, Sonnet 5.5/medium and Opus 5.5/high;
+`chat.copilot.routing` are Opus 5.5/high for all three tiers, and
+`chat.copilot.conversation` and `chat.copilot.work` default to Opus 5.5/high
+too, so an instance that sets nothing runs every conversation on Opus 5.5.
+Tiered routing starts when an administrator sets the tiers to different
+models, such as Haiku 5.5/low, Sonnet 5.5/medium and Opus 5.5/high;
 the tiers can be named providers' models instead, see
 [a named provider's model](#llm-provider-a-named-providers-model-copilot-engine).
 All requests retain adaptive thinking and the native message history,
 including opaque signed thinking blocks. An explicit agent model disables
-automatic choice. The maximum number of accepted tier requests is eight
+automatic choice. An agent pinned to a Claude model the Copilot engine does not
+run (an older Claude, or Fable) runs on the Claude 5.5 model of its family:
+Haiku on Haiku 5.5, Sonnet on Sonnet 5.5, everything else on Opus 5.5. A pin
+that is neither such a model nor a named provider's model counts as no pin. The maximum number of accepted tier requests is eight
 per turn by default; requests from the same provider round choose the
 strongest tier, and a later round can downgrade. Routing state resets on
 the next turn and Stop.

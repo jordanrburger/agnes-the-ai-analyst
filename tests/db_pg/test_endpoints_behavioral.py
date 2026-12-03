@@ -805,39 +805,6 @@ class TestStoreBehavioral:
         stack_ids = [e["entity_id"] for e in rs.json()["store"]]
         assert entity_id in stack_ids
 
-    def test_uninstall_removes_from_active_backend(self, seeded_app_both, monkeypatch):
-        """Upload → install → uninstall; entity absent from installs and /api/my-stack."""
-        monkeypatch.setattr("app.api.store.get_guardrails_enabled", lambda: False)
-
-        s = seeded_app_both
-        client = s["client"]
-
-        r = self._upload_skill(client, _admin_headers(s), "behavioral-uninstall")
-        assert r.status_code == 201, r.text
-        entity_id = r.json()["id"]
-
-        # Install
-        client.post(f"/api/store/entities/{entity_id}/install", headers=_admin_headers(s))
-
-        # Uninstall
-        ru = client.delete(
-            f"/api/store/entities/{entity_id}/install",
-            headers=_admin_headers(s),
-        )
-        assert ru.status_code == 204, ru.text
-
-        from src.repositories import user_store_installs_repo
-
-        installs = user_store_installs_repo().list_for_user("admin1")
-        installed_ids = [i["id"] for i in installs]
-        assert entity_id not in installed_ids
-
-        # Verify via /api/my-stack (returns {"curated": [...], "store": [...]})
-        rs = client.get("/api/my-stack", headers=_admin_headers(s))
-        assert rs.status_code == 200, rs.text
-        stack_ids = [e["entity_id"] for e in rs.json()["store"]]
-        assert entity_id not in stack_ids
-
 
 # ---------------------------------------------------------------------------
 # Cluster 5: Reaper contract

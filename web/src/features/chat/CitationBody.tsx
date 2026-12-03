@@ -6,7 +6,7 @@ import { SidePanelSection } from '../../patterns/SidePanel'
 import {
   ambiguousTitle,
   missingTitle,
-  USED_BUT_UNLISTED,
+  usedButUnlistedText,
   refsLabel,
   termClaim,
   verdictCopy,
@@ -66,7 +66,7 @@ export const CitationBody = ({
           ))}
         </p>
       )}
-      {usedButUnlisted && <ChatNotice tone="info">{USED_BUT_UNLISTED}</ChatNotice>}
+      {usedButUnlisted && <ChatNotice tone="info">{usedButUnlistedText()}</ChatNotice>}
       {citation.status === 'missing' && !usedButUnlisted && (
         <ChatNotice tone="info">
           <strong>{missingTitle(citation.kind)}</strong> {citation.detail ?? ''}

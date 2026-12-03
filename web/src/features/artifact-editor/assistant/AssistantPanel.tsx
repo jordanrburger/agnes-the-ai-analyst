@@ -44,6 +44,7 @@ import {
   type TranscriptEntry,
 } from './store'
 import { pluralize } from '../../../patterns/pluralize'
+import { useBrand } from '../../../brand'
 
 const CHIP_CHARS = 90
 const CONTEXT_CHARS = 80
@@ -76,6 +77,7 @@ function WaitingRow({
   onCancel: () => void
   onGrow: () => void
 }) {
+  const brand = useBrand()
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000)
@@ -89,7 +91,7 @@ function WaitingRow({
   return (
     <div className="tw:flex tw:flex-col tw:gap-1">
       <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
-        <ThinkingIndicator label="Agnes is working on it" />
+        <ThinkingIndicator label={`${brand.full} is working on it`} />
         <span aria-hidden="true" style={{ fontSize: 12, color: 'var(--ds-text-muted)' }}>
           · {seconds} s
         </span>
@@ -114,10 +116,12 @@ function WaitingRow({
 }
 
 function SentComment({ comment }: { comment: { body: string; truncated: boolean } }) {
+  const brand = useBrand()
   return (
     <div className="tw:flex tw:flex-col tw:gap-1">
       <Label>
-        Comment sent to Agnes{comment.truncated ? ' (shortened to 2,000 characters)' : ''}
+        Comment sent to {brand.full}
+        {comment.truncated ? ' (shortened to 2,000 characters)' : ''}
       </Label>
       <blockquote
         data-testid="sent-comment"
@@ -496,6 +500,7 @@ export function AssistantPanel({
   context: EditorSlotContext
   configured: boolean
 }) {
+  const brand = useBrand()
   const store = storeFor(context.editor)
   const state = useSyncExternalStore(store.subscribe, store.get)
   const reading = useEditorState({
@@ -650,11 +655,11 @@ export function AssistantPanel({
     ? 'Ask for a change to this summary'
     : conversing
       ? 'Ask for a change to this proposal'
-      : 'Or tell Agnes what to do'
+      : `Or tell ${brand.full} what to do`
   const placeholder = summarizing
     ? 'For example: make it shorter, or less formal.'
     : !reading.ok && !conversing
-      ? 'Ask Agnes about the document, or ask her to add something'
+      ? `Ask ${brand.full} about the document, or ask her to add something`
       : 'For example: make it friendlier, or explain it to a new colleague.'
   const stack = { display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' } as const
   const row = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 } as const
@@ -741,7 +746,7 @@ export function AssistantPanel({
             </Note>
           )}
           {empty && (
-            <SectionEmpty icon={<SparklesIcon />} title="Ask Agnes about this document">
+            <SectionEmpty icon={<SparklesIcon />} title={`Ask ${brand.full} about this document`}>
               She answers questions, writes new parts and rewrites text you select. Nothing changes
               until you accept it.
             </SectionEmpty>
@@ -1012,8 +1017,9 @@ export function AssistantPanel({
           {state.phase === 'slides' && state.slides && (
             <>
               <span style={{ fontSize: 13 }}>
-                Agnes marked {pluralize(state.slides.breaks, 'page break')} in the document, which
-                makes {state.slides.slides} slides. Accepting also switches the page to Slides.
+                {brand.full} marked {pluralize(state.slides.breaks, 'page break')} in the document,
+                which makes {state.slides.slides} slides. Accepting also switches the page to
+                Slides.
               </span>
               {!breaksShown && !state.applyNote && (
                 <Note tone="warn">The document changed, so these page breaks no longer fit.</Note>
@@ -1120,11 +1126,11 @@ export function AssistantPanel({
           >
             {contextLine}
           </span>
-          <InfoTip label="What is sent to Agnes">
+          <InfoTip label={`What is sent to ${brand.full}`}>
             <span style={{ ...stack, gap: 6, maxWidth: 300, textAlign: 'left' }}>
               <span>
-                Agnes reads the document as text with your selection. Embedded drawings and images
-                are not sent.
+                {brand.full} reads the document as text with your selection. Embedded drawings and
+                images are not sent.
               </span>
               <span>
                 Split into slides only picks where slides start. Your text stays the same.
@@ -1194,7 +1200,7 @@ export function AssistantPanel({
         </div>
         {!canSummarize && (
           <span style={{ fontSize: 12, color: 'var(--ds-text-muted)' }}>
-            Write something first, then ask Agnes for a summary.
+            Write something first, then ask {brand.full} for a summary.
           </span>
         )}
       </div>

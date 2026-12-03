@@ -94,6 +94,7 @@ import {
   waitsForApproval,
 } from './tileView'
 import { HOME_ITEM_NUMBER } from './homeEvents'
+import { currentBrand } from '../../brand'
 
 const REPORT_TRACK = { item: HOME_ITEM_NUMBER, kind: 'agent' }
 
@@ -1161,7 +1162,7 @@ export function Tiles({
   isAdmin = false,
   editing = false,
   results = [],
-  brand = 'Agnes',
+  brand = currentBrand().full,
   onTrack,
   byAttention = false,
   agents,

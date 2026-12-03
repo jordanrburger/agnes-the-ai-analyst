@@ -699,6 +699,7 @@ class LiveDataService:
             raise SourceAccessRefusal(
                 "passthrough_path_unsupported",
                 hint=stored_result_hint(row.get("source_bases"), self._table_rows(tables or [])),
+                variant="stored_result",
             )
         refreshed = _aware(row.get("refreshed_at"))
         query = manifest.get(name)
@@ -2307,7 +2308,9 @@ class LiveDataService:
         from src.source_access.refusals import SHARED_IDENTITY_HINT, SourceAccessRefusal
 
         if self._shared_bigquery_refused(artifact):
-            raise SourceAccessRefusal("passthrough_path_unsupported", hint=SHARED_IDENTITY_HINT)
+            raise SourceAccessRefusal(
+                "passthrough_path_unsupported", hint=SHARED_IDENTITY_HINT, variant="shared_identity"
+            )
 
     def _reads_passthrough_bigquery(self, artifact: dict) -> bool:
         return bool(self.passthrough_query_names(artifact))
@@ -2595,13 +2598,13 @@ class LiveDataService:
 
         run_unnarrowed(run)
 
-    def _resolve_executable(self, query: Any) -> tuple[str, Any]:
+    def _resolve_executable(self, query: Any, clock: datetime | None = None) -> tuple[str, Any]:
         if getattr(query, "over_fetches", False):
             raise _fetch_execution_refusal()
         if query.metric is None and query.certified is None:
             return (reader_params.default_sql(query) if query.parameters else query.sql), None
         try:
-            resolution = self._resolve_entry(query, datetime.now(UTC))
+            resolution = self._resolve_entry(query, clock or datetime.now(UTC))
         except CompileError as exc:
             raise ArtifactError("invalid_queries", 422, exc.message) from exc
         if resolution.lapse is not None:

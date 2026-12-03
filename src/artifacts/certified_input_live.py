@@ -8,6 +8,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from collections.abc import Callable
 from typing import Any, NamedTuple
 from uuid import uuid4
 
@@ -857,12 +858,24 @@ def direct_recheck(query: Any, direct: Direct, viewer: Any) -> Failure | None:
 
 
 def direct_deliverable(
-    live: Any, artifact: dict, query: Any, direct: Direct, viewer: Any, computed_at: datetime
+    live: Any,
+    artifact: dict,
+    query: Any,
+    direct: Direct,
+    viewer: Any,
+    computed_at: datetime,
+    *,
+    entitled: Callable[[dict], dict] | None = None,
 ) -> Failure | None:
     failure = direct_recheck(query, direct, viewer)
     if failure is not None:
         return failure
-    found = fetch_live.fresh(lambda: live.repo.get(artifact["id"]))
+
+    def entitled_row() -> dict | None:
+        row = live.repo.get(artifact["id"])
+        return entitled(row) if row is not None and entitled is not None else row
+
+    found = fetch_live.fresh(entitled_row)
     if found is None or _identity(found) != _identity(artifact):
         return Failure(
             CHANGED,

@@ -2,11 +2,12 @@ import { Button } from '@keboola/design'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useMemo, useRef } from 'react'
+import { useBrand } from '../../brand'
 import type { IndexPageBase, IndexPageSingle } from '../../patterns'
 import { matchesAllTerms } from '../../patterns/quickFilter'
 import { peopleApi, peopleKey, searchAll, SEARCH_EVERY_BOUND, unitsKey } from './api'
 import {
-  ACCOUNTS_ONLY,
+  accountsOnly,
   AccountsOnlyNote,
   PEOPLE_SUBTITLE,
   emptyMessage,
@@ -84,6 +85,7 @@ export function usePeopleListPage({
   enabled: boolean
   layer: GroupsLayer
 }): IndexPageBase & IndexPageSingle<PeopleSearchRow> {
+  const brand = useBrand()
   const navigate = useNavigate()
   const searchRef = useRef<HTMLInputElement | null>(null)
   const go = (next: PeopleSearch) =>
@@ -244,7 +246,7 @@ export function usePeopleListPage({
     header: {
       title: 'People',
       menu: [{ label: 'Groups', href: GROUPS_PATH }],
-      subtitle: directoryEmpty && !isAdmin && !nobody ? ACCOUNTS_ONLY : PEOPLE_SUBTITLE,
+      subtitle: directoryEmpty && !isAdmin && !nobody ? accountsOnly(brand.full) : PEOPLE_SUBTITLE,
       count: nobody ? undefined : 'auto',
     },
     tabs: nobody ? (

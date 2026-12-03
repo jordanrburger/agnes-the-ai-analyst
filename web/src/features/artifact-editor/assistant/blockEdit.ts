@@ -1,5 +1,6 @@
 import { Fragment, type Node as PmNode } from '@tiptap/pm/model'
 import { wordDiff } from '../../../patterns/lineDiff'
+import { currentBrand } from '../../../brand'
 import { blockLabel, clip, figureOf, isReplaceable, plainOf } from './outline'
 
 export const MAX_EDIT_OPERATIONS = 200
@@ -152,10 +153,11 @@ export function buildCandidate(
   source: CandidateSource,
 ): Candidate {
   const count = original.childCount
+  const brand = currentBrand().full
   if (count === 0) return failure('The document is empty, so there is nothing to change.')
-  if (operations.length === 0) return failure('Agnes did not propose any change.')
+  if (operations.length === 0) return failure(`${brand} did not propose any change.`)
   if (operations.length > MAX_EDIT_OPERATIONS) {
-    return failure(`Agnes proposed more than ${MAX_EDIT_OPERATIONS} changes at once.`)
+    return failure(`${brand} proposed more than ${MAX_EDIT_OPERATIONS} changes at once.`)
   }
   const subjects = new Set<number>()
   const gone = new Set<number>()
@@ -170,30 +172,30 @@ export function buildCandidate(
   for (const operation of operations) {
     const kind = operation.kind
     if (kind !== 'move' && kind !== 'delete' && kind !== 'replace' && kind !== 'insert') {
-      return failure('Agnes proposed a change the editor does not know.')
+      return failure(`${brand} proposed a change the editor does not know.`)
     }
     let block: number | null = null
     let after: number | null = null
     if (kind !== 'insert') {
       block = whole(operation.block, 0, count - 1)
       if (block === null)
-        return failure('Agnes pointed at a part of the document that is not there.')
-      if (subjects.has(block)) return failure('Agnes proposed two changes to the same part.')
+        return failure(`${brand} pointed at a part of the document that is not there.`)
+      if (subjects.has(block)) return failure(`${brand} proposed two changes to the same part.`)
       subjects.add(block)
     }
     if (kind === 'move' || kind === 'insert') {
       after = whole(operation.after, -1, count - 1)
       if (after === null)
-        return failure('Agnes pointed at a place in the document that is not there.')
+        return failure(`${brand} pointed at a place in the document that is not there.`)
       if (kind === 'move' && after === block)
-        return failure('Agnes proposed moving a part onto itself.')
+        return failure(`${brand} proposed moving a part onto itself.`)
     }
     if ((kind === 'move' || kind === 'delete') && block !== null) gone.add(block)
     staged.push({ kind, block, after })
   }
   for (const item of staged) {
     if (item.after !== null && gone.has(item.after)) {
-      return failure('Agnes placed something after a part that it also moves or deletes.')
+      return failure(`${brand} placed something after a part that it also moves or deletes.`)
     }
   }
 
@@ -203,14 +205,14 @@ export function buildCandidate(
     if (!item || (item.kind !== 'replace' && item.kind !== 'insert')) continue
     if (item.kind === 'replace' && item.block !== null) {
       if (!isReplaceable(original.child(item.block))) {
-        return failure('Agnes tried to rewrite a part the editor can only move or delete.')
+        return failure(`${brand} tried to rewrite a part the editor can only move or delete.`)
       }
     }
     const text = typeof operation.markdown === 'string' ? operation.markdown : ''
-    if (!text.trim()) return failure('Agnes proposed a change with no text.')
+    if (!text.trim()) return failure(`${brand} proposed a change with no text.`)
     const nodes = source.parse(text)
     if (nodes === null || nodes.length === 0) {
-      return failure('The editor could not read the text Agnes wrote.')
+      return failure(`The editor could not read the text ${brand} wrote.`)
     }
     parsed.set(index, nodes)
     if (item.kind === 'replace' && item.block !== null) replaced.set(item.block, nodes)

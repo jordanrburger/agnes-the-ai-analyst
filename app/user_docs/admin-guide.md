@@ -1407,7 +1407,8 @@ Under the list, the area says which model does what:
   and checks. It does not change chat.
 - **Model for chat** depends on the chat engine of your instance. On the
   Copilot engine it is a picker whose first option is **Automatic**:
-  {{ brand }} picks the light, standard or heavy tier for each message. The
+  {{ brand }} picks the light, standard or heavy tier for each message. All
+  three tiers are Claude Opus 5.5 until you set them to other models. The
   other options are models of your other providers; picking one runs every
   conversation on that one model. An agent set to its own model keeps it. On the
   other engines it is one line that says which model chat runs on, if

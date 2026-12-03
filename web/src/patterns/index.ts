@@ -278,6 +278,8 @@ export {
 } from './IndexBody'
 export {
   buildGroups,
+  ORDER_LABELS,
+  SHARED_ORDER,
   type IndexDisplay,
   type IndexGrouping,
   type IndexOrdering,
@@ -421,8 +423,12 @@ export {
 } from './Note'
 export { OverflowMenu, type OverflowMenuItem, type OverflowMenuProps } from './OverflowMenu'
 export {
+  commentReactionsHost,
+  CommentReactionsBar,
   CommentThread,
   type CommentPerson,
+  type CommentReaction,
+  type CommentReactions,
   type CommentReplyItem,
   type CommentThreadProps,
 } from './CommentThread'

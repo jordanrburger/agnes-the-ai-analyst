@@ -10,6 +10,7 @@ import { NativePage } from './NativePage'
 import { PANE_ID } from './InboxPane'
 import { paneContent, type PaneRoute } from './paneContent'
 import { PaneSkeleton } from './skeletons'
+import { currentBrand } from '../../brand'
 
 export type SignalDay = Extract<DayItem, { kind: 'signal' }>
 
@@ -30,7 +31,8 @@ export const CLEARED_TEXT = 'This check is clear now.'
 
 export function signalWhy(day: SignalDay, cleared = false): string {
   if (cleared) return CLEARED_TEXT
-  if (day.signal.failed) return 'Agnes couldn’t run this check. Open it in Admin to see why.'
+  if (day.signal.failed)
+    return `${currentBrand().full} couldn’t run this check. Open it in Admin to see why.`
   return day.signal.blurb
 }
 

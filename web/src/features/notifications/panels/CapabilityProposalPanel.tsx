@@ -11,6 +11,7 @@ import { CapabilityDialog } from '../../people/CapabilityDialog'
 import { holderName, personHref, type CapabilityOut } from '../../people/model'
 import type { NotificationItem } from '../api'
 import { InboxMark } from '../InboxMark'
+import { currentBrand } from '../../../brand'
 
 export interface CapabilityProposalPanelProps {
   item: NotificationItem
@@ -21,7 +22,7 @@ export interface CapabilityProposalPanelProps {
 export function proposalLine(capability: CapabilityOut): string | null {
   if (capability.state === 'proposed') return null
   if (capability.state === 'dismissed')
-    return 'Dismissed. Agnes proposes it again only once twice as many people have confirmed it.'
+    return `Dismissed. ${currentBrand().full} proposes it again only once twice as many people have confirmed it.`
   if (capability.state === 'retired') return 'Retired. It is no longer on your card.'
   return `${capability.name} is on your card now.`
 }

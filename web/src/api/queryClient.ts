@@ -3,6 +3,7 @@ import { toast } from '../patterns/toast'
 import { humanError } from './errorMessages'
 import { ApiError, errorCode } from './errors'
 import { serverIsBack } from './reloadWhenBack'
+import { currentBrand } from '../brand'
 
 declare module '@tanstack/react-query' {
   interface Register {
@@ -52,7 +53,7 @@ export function reloadQueriesWhenServerIsBack(client: QueryClient): () => void {
 export const restartingMutationCopy = (brand: string) =>
   `That didn't go through because ${brand} isn't answering right now. Try again in a minute.`
 
-export function createQueryClient(brand = 'Agnes'): QueryClient {
+export function createQueryClient(brand?: string): QueryClient {
   return new QueryClient({
     defaultOptions: {
       queries: {
@@ -71,7 +72,9 @@ export function createQueryClient(brand = 'Agnes'): QueryClient {
       onError: (error, _variables, _context, mutation) => {
         if (mutation.options.onError || mutation.meta?.errorShownInline) return
         if (serverUnavailable(error)) {
-          toast.warning(restartingMutationCopy(brand), { id: 'server-unavailable' })
+          toast.warning(restartingMutationCopy(brand || currentBrand().full), {
+            id: 'server-unavailable',
+          })
           return
         }
         toast.error(

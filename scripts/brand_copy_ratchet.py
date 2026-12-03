@@ -35,6 +35,8 @@ def _skipped(path: Path) -> bool:
         return True
     if SKIP_DIRS.intersection(path.relative_to(REPO).parts):
         return True
+    if path.suffix == ".md" and path.is_relative_to(REPO / "web" / "src"):
+        return True
     return path.name.startswith("test_") or path.name.endswith(
         (".test.ts", ".test.tsx", ".stories.tsx", ".min.js", "_test.py")
     )

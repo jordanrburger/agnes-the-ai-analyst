@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Note, Timestamp } from '../../patterns'
 import { pluralize } from '../../patterns/pluralize'
 import type { OutsideContentState, OutsideSource } from './model'
+import { useBrand } from '../../brand'
 
 const KIND_WORDS: Readonly<Record<string, string>> = {
   web: 'Web page',
@@ -67,6 +68,7 @@ export const OutsideContentBanner = ({
   state: OutsideContentState
   onClear: () => Promise<void>
 }) => {
+  const brand = useBrand()
   const [busy, setBusy] = useState(false)
   if (!state.tainted) return null
   const count = state.sources.length
@@ -74,7 +76,7 @@ export const OutsideContentBanner = ({
     <Note
       tone="warn"
       role="status"
-      heading="This conversation read content from outside Agnes"
+      heading={`This conversation read content from outside ${brand.full}`}
       details={
         count > 0
           ? {

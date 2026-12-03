@@ -1,4 +1,5 @@
 import type { SettingItem, SettingOption, SettingValue } from '../../../patterns/settingsParts'
+import { currentBrand } from '../../../brand'
 import type { OverviewResponse } from '../api'
 import { modelName } from '../copy'
 
@@ -17,7 +18,7 @@ const tierEffort = (tier: string) => `chat.copilot.routing.${tier}.reasoning_eff
 
 interface Placement {
   label: string
-  help: string
+  help: string | ((brandName: string) => string)
   essential?: number
 }
 
@@ -39,7 +40,8 @@ const EFFORT_HELP =
 export const CHAT_SETTINGS: Record<string, Placement> = {
   [CONVERSATION]: {
     label: 'Model for chat',
-    help: 'The model chat answers with. Automatic lets Agnes pick the light, standard or heavy tier for each message. Pick a model from another provider to run every conversation on that one model. An agent set to its own model keeps it.',
+    help: (brandName) =>
+      `The model chat answers with. Automatic lets ${brandName} pick the light, standard or heavy tier for each message. Pick a model from another provider to run every conversation on that one model. An agent set to its own model keeps it.`,
     essential: 6.5,
   },
   [WORK]: {
@@ -87,13 +89,14 @@ export function placeChatSetting(item: SettingItem): SettingItem {
     area: 'ai',
     group: CHAT_MODELS_GROUP,
     label: place.label,
-    help: place.help,
+    help: typeof place.help === 'string' ? place.help : place.help(currentBrand().full),
     essential: place.essential ?? null,
   }
 }
 
 const AUTOMATIC = 'Automatic'
-const AUTOMATIC_HELP = 'Agnes picks the light, standard or heavy tier as the work needs.'
+const automaticHelp = (brandName: string): string =>
+  `${brandName} picks the light, standard or heavy tier as the work needs.`
 const NOT_SERVED = 'No provider serves this model to chat now. Pick another.'
 const EFFORTS = ['low', 'medium', 'high', 'max'] as const
 const OTHER_PROVIDER_EFFORTS = 'Max is only for Claude models.'
@@ -143,7 +146,7 @@ function fixedModel(item: SettingItem, chat: ChatModels): SettingItem {
       {
         value: automatic,
         label: AUTOMATIC,
-        description: AUTOMATIC_HELP,
+        description: automaticHelp(currentBrand().full),
         unavailable: chat.automatic_unavailable ?? undefined,
       },
       ...named.map(optionOf),

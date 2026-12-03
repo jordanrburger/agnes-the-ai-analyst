@@ -14,7 +14,7 @@ import type {
 
 export const NEW_ARTIFACT_PATH = '/artifacts?new=1'
 export const NEW_REPORT_PROMPT =
-  'Build a decision report from the Agnes report starter. A decision report brings together a decision, the numbers supporting it, and the next action. First discover the catalog entries I can read and suggest decisions from them, naming the metric behind each suggestion, then ask me which decision to report on. Read the starter with artifact_starter_get, publish it with artifact_create (starter "report"), replace every "not configured" number with a query on approved data, switch the report to viewer data (each reader sees the numbers their own access allows; use shared data only if I name a service account covering the audience) and give me the link.'
+  'Build a decision report from the report starter. A decision report brings together a decision, the numbers supporting it, and the next action. First discover the catalog entries I can read and suggest decisions from them, naming the metric behind each suggestion, then ask me which decision to report on. Read the starter with artifact_starter_get, publish it with artifact_create (starter "report"), replace every "not configured" number with a query on approved data, switch the report to viewer data (each reader sees the numbers their own access allows; use shared data only if I name a service account covering the audience) and give me the link.'
 export const NEW_REPORT_PATH = `/chat?q=${encodeURIComponent(NEW_REPORT_PROMPT)}`
 export const WATCHES_PATH = '/me/artifact-watches?from=artifacts'
 

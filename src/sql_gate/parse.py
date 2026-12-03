@@ -149,6 +149,23 @@ def _keywords() -> frozenset[str]:
     return _KEYWORDS
 
 
+_RESERVED_KEYWORDS: frozenset[str] | None = None
+
+
+def reserved_keywords() -> frozenset[str]:
+    global _RESERVED_KEYWORDS
+    if _RESERVED_KEYWORDS is None:
+        cursor = _connection().cursor()
+        try:
+            rows = cursor.execute(
+                "SELECT keyword_name FROM duckdb_keywords() WHERE keyword_category = 'reserved'"
+            ).fetchall()
+        finally:
+            cursor.close()
+        _RESERVED_KEYWORDS = frozenset(str(row[0]).lower() for row in rows)
+    return _RESERVED_KEYWORDS
+
+
 def _keyword_aliases(sql: str, document: dict[str, Any]) -> list[str]:
     aliases: list[str] = []
     for _ in range(_MAX_KEYWORD_ALIASES):
@@ -280,7 +297,9 @@ class _NotRemembered(Exception):
 
 
 def _cacheable_text(sql: str) -> bool:
-    return len(sql) <= _INSPECTED_MAX_SQL_BYTES and len(sql.encode("utf-8", "surrogatepass")) <= _INSPECTED_MAX_SQL_BYTES
+    return (
+        len(sql) <= _INSPECTED_MAX_SQL_BYTES and len(sql.encode("utf-8", "surrogatepass")) <= _INSPECTED_MAX_SQL_BYTES
+    )
 
 
 def _inspect_uncached(sql: str) -> _Inspection:

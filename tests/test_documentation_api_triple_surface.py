@@ -3316,6 +3316,8 @@ _EXEMPT: dict[str, str] = {
     "/api/me/home/pins/app": "pins a number a hosted app declares as a metric to the caller's own Home from the Add numbers dialog - Home page only",
     "/api/me/home/apps/{slug}/numbers/{metric}": "one hosted-app number for a Home tile - the CLI and MCP already read the same data through the app's own views and read-only actions",
     "/api/me/home/pins/usage": "pins a counted usage number to the caller's own Home from the Add numbers dialog - Home page only",
+    "/api/me/home/candidates/{artifact_id}/{name}/value": "one number previewed in Add a number on Home - the CLI and MCP read the same query with agnes artifact query and artifact_query",
+    "/api/me/home/pins/{pin_id}/value": "one pinned artifact number for a Home tile - the CLI and MCP read the same query with agnes artifact query and artifact_query",
     "/api/me/home/usage/{key}": "one usage number for a Home tile - the same counts are on the admin Adoption page and /me/activity, which the CLI already reads",
     "/api/me/preferences/language": (
         "caller's own preferred language for the phone-number verification "
@@ -5989,6 +5991,12 @@ _EXEMPT: dict[str, str] = {
         "web comment composers only: a person pastes, drops or picks an image while writing a comment, and the "
         "browser streams the raw bytes. A CLI or MCP caller writes the comment text through artifact comment / "
         "artifact_comment; image upload from those surfaces is out of scope (TEAG-1935)"
+    ),
+    "/api/artifacts/{artifact_id}/comments/{thread_id}/reactions": (
+        "web comment panel only: a Reaction is a person's own one-click signal on someone else's comment, and an "
+        "agent or a script acting for that person must not cast it in their name, so the service refuses agent "
+        "principals. The counts and names are read through artifact comments --json / artifact_comments and "
+        "artifact_comment_get, which carry `reactions` on every thread and reply"
     ),
     "/api/artifacts/{artifact_id}/comments/{thread_id}/images/{sha256}": (
         "web comment views only: a browser image request for an image shown inside a comment, which an agent or "

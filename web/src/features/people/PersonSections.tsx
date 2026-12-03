@@ -1,4 +1,5 @@
 import { AgentAvatar } from '../../patterns/AgentAvatar'
+import { currentBrand } from '../../brand'
 import { Badge, Button } from '@keboola/design'
 import {
   AppLink,
@@ -295,7 +296,7 @@ export function personSections(person: DirectoryPerson, actions: PersonActions):
   if (person.also_owns.length > 0)
     sections.push({
       id: 'also-owns',
-      title: 'Also owns in Agnes',
+      title: `Also owns in ${currentBrand().full}`,
       frame: false,
       body: (
         <>
