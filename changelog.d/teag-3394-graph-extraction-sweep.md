@@ -3,8 +3,8 @@
   by themselves.** Every 10 minutes runs are queued for Collections shared with a
   group that have new or changed documents, none while two such runs wait or
   run, including everything already there when the upgrade lands. The daily
-  spend cap stops new work; a batch already submitted can still exceed it, as in
-  any run.
+  spend cap stops new work. Submitted batches are not reserved against it, so a
+  day can end above the cap by at most two runs' document limit.
   Collections fed by SharePoint keep being read after their crawl; private and
   managed document Collections are not read by themselves.
 

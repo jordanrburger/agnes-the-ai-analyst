@@ -7,6 +7,7 @@ RETRY = timedelta(hours=24)
 MAX_IN_FLIGHT = 2
 PRIORITY = -2
 _SEEN: dict[str, tuple[str, int, datetime | None]] = {}
+_SUBMITTED: set[str] = set()
 
 
 def _eligible_collections() -> list[str]:
@@ -19,6 +20,14 @@ def _eligible_collections() -> list[str]:
     position = {collection_id: index for index, collection_id in enumerate(_SEEN)}
     found = [c["id"] for c in file_corpora_repo().list_all() if c["id"] in eligible]
     return sorted(found, key=lambda collection_id: position.get(collection_id, -1))
+
+
+def _enqueue(key: str, pending: int, **extra: Any) -> list[dict[str, Any]]:
+    from connectors.sharepoint.facts_extraction import enqueue_facts_extraction_passes
+
+    return enqueue_facts_extraction_passes(
+        key, extra_payload={"sweep": True, **extra}, pending=pending, priority=PRIORITY
+    )
 
 
 def may_run(key: str) -> bool:
@@ -34,7 +43,6 @@ def _remember(collection_id: str, change: str, pending: int, wait_until: datetim
 
 def run() -> dict[str, Any]:
     from connectors.sharepoint.facts_counts import count_pending_documents
-    from connectors.sharepoint.facts_extraction import enqueue_facts_extraction_passes
     from connectors.sharepoint.facts_gate import streamed_pass_ready
     from connectors.sharepoint.facts_pass_limits import batch_results_in_flight
     from src.facts.collection_scope import KEY_PREFIX, ledger_key
@@ -50,10 +58,18 @@ def run() -> dict[str, Any]:
     busy = {str((job.get("payload_json") or {}).get("connection_id")) for job in live}
     slots = MAX_IN_FLIGHT - len(live)
     queued: list[str] = []
+    eligible = _eligible_collections()
+    for key in sorted(_SUBMITTED - busy):
+        if may_run(key) and batch_results_in_flight(key):
+            _enqueue(key, 0, max_documents=0)
+            queued.append(key)
+            busy.add(key)
+            slots -= 1
+        else:
+            _SUBMITTED.discard(key)
     if slots <= 0:
         return {"queued": queued}
 
-    eligible = _eligible_collections()
     changes = corpus_file_sources_repo().latest_indexed_changes(eligible)
     now = datetime.now(UTC)
     for collection_id in eligible:
@@ -73,12 +89,11 @@ def run() -> dict[str, Any]:
             _remember(collection_id, change, pending, now + RETRY)
             continue
         if pending:
-            jobs = enqueue_facts_extraction_passes(
-                key, extra_payload={"sweep": True}, pending=pending, priority=PRIORITY
-            )
+            jobs = _enqueue(key, pending)
             if all(job["deduped"] for job in jobs):
                 continue
             queued.append(key)
+            _SUBMITTED.add(key)
             slots -= len(jobs)
         _remember(collection_id, change, pending)
     return {"queued": queued}

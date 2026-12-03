@@ -712,11 +712,12 @@ def test_a_collection_key_drives_the_counts_the_job_queue_and_the_ledger_cleanup
 def test_the_sweep_queues_one_pass_per_changed_collection_and_misses_no_file_added_while_it_runs(pg_env, monkeypatch):
     from connectors.sharepoint.facts_extraction import load_state, run_facts_extraction
     from src.facts.collection_scope import ledger_key
-    from src.graph_extraction_sweep import _SEEN, run
+    from src.graph_extraction_sweep import _SEEN, _SUBMITTED, run
     from src.repositories import jobs_repo
 
     monkeypatch.setenv("AGNES_EXTRACTION_FACTS_ENABLED", "1")
     _SEEN.clear()
+    _SUBMITTED.clear()
     key = ledger_key(CORPUS_A)
     _seed_collection()
     _seed_ontology()
@@ -796,10 +797,11 @@ def _share_with_a_group(collection_id: str) -> None:
 
 
 def test_the_sweep_keeps_two_collection_passes_in_flight_and_waits_at_the_spend_cap(pg_env, monkeypatch):
-    from src.graph_extraction_sweep import _SEEN, run
+    from src.graph_extraction_sweep import _SEEN, _SUBMITTED, run
 
     monkeypatch.setenv("AGNES_EXTRACTION_FACTS_ENABLED", "1")
     _SEEN.clear()
+    _SUBMITTED.clear()
     _seed_ontology()
     for n in (1, 2, 3):
         _seed_collection(f"col_{n}")
@@ -828,6 +830,17 @@ def test_the_sweep_keeps_two_collection_passes_in_flight_and_waits_at_the_spend_
     after_reset = run()["queued"]
     assert len(after_reset) == 2
     assert {ledger_key(f"col_{n}") for n in (1, 2, 3)} - set(first) <= set(after_reset)
+
+    from connectors.sharepoint.state_store import merge_docs
+
+    for key in after_reset:
+        job = jobs_repo().claim_next(kinds=["sharepoint-facts-extraction"], worker_id="w1")
+        jobs_repo().complete(job["id"], "w1", job["lease_token"])
+        file_id = f"cf_{key.rsplit('_', 1)[1]}"
+        merge_docs("facts", key, set_entries={file_id: {"status": "batch-submitted", "batch_id": "b1"}})
+    assert sorted(run()["queued"]) == sorted(after_reset)
+    waiting = jobs_repo().list(kind="sharepoint-facts-extraction", status="queued")
+    assert [job["payload_json"]["max_documents"] for job in waiting] == [0, 0]
 
 
 def test_a_full_listing_then_a_change_leaves_the_same_ledger_as_a_full_re_listing(pg_env):
