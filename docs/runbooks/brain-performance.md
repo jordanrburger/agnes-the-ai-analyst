@@ -16,7 +16,9 @@ cookie and as a bearer token), opens the Brain's start page (`/knowledge`),
 takes every page in its side menu plus one detail page of each kind (a topic,
 a subject, a definition, a Brain Score set, a memory domain), and loads each
 `--runs` times in headless Chromium: the first load cold, the rest warm. Then it
-calls each API endpoint those pages used on its own, `--api-repeats` times.
+calls each GET API URL those pages used on its own, `--api-repeats` times
+(POST calls, such as a stream ticket, are timed only in the page). A run that
+lands on the sign-in page stops with an error instead of timing it.
 It needs the Python Playwright browser once: `.venv/bin/playwright install
 chromium --only-shell`, or `.venv/bin/playwright install chromium` for
 `--headed`, which opens a visible window and closes it at the end. Prod load

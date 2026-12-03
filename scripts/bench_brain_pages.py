@@ -63,7 +63,10 @@ ID_SEGMENT = re.compile(r"^(?:\d+|[0-9a-f]{8,}|[0-9a-f-]{32,36}|[A-Za-z0-9_-]{20
 
 
 def load_profile(profile: str) -> tuple[str, str]:
-    base = pathlib.Path.home() / ".config" / "agnes" / "profiles" / profile
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+    from cli.profile import profile_config_dir
+
+    base = profile_config_dir(profile)
     data = json.loads((base / "token.json").read_text())
     server = data.get("server") or ""
     if not server:
@@ -71,7 +74,11 @@ def load_profile(profile: str) -> tuple[str, str]:
             if line.startswith("server:"):
                 server = line.split(":", 1)[1].strip()
                 break
-    return server.rstrip("/"), data["access_token"]
+    origin = server.rstrip("/")
+    parts = urllib.parse.urlsplit(origin)
+    if parts.scheme != "https" and parts.hostname not in ("localhost", "127.0.0.1", "::1"):
+        raise SystemExit(f"refusing to send the token over {parts.scheme}: {origin}")
+    return origin, data["access_token"]
 
 
 def template_of(url: str) -> str:
@@ -136,6 +143,7 @@ class Quiet:
     def __init__(self, page: Any, origin: str) -> None:
         self.open: dict[Any, float] = {}
         self.long_lived: set[str] = set()
+        self.not_get: set[str] = set()
         self.origin = origin
         page.on("request", self._start)
         page.on("requestfinished", self._end)
@@ -146,6 +154,8 @@ class Quiet:
             self.long_lived.add(template_of(request.url))
         elif request.url.startswith(self.origin):
             self.open[request] = time.perf_counter()
+            if request.method != "GET":
+                self.not_get.add(request.url[len(self.origin) :])
 
     def _end(self, request: Any) -> None:
         self.open.pop(request, None)
@@ -188,9 +198,12 @@ def measure_page(context: Any, url: str, origin: str, settle_ms: int) -> dict[st
     result = summarize_load(raw, origin, wall)
     result["status"] = response.status if response else None
     result["final_path"] = final_url[len(origin) :]
+    if urllib.parse.urlsplit(final_url).path != urllib.parse.urlsplit(url).path:
+        errors.append(f"redirected to {result['final_path']}")
     result["console_errors"] = errors
     result["failed_requests"] = failed
     result["long_lived_requests"] = sorted(quiet.long_lived)
+    result["not_get_requests"] = sorted(quiet.not_get)
     return result
 
 
@@ -199,6 +212,9 @@ def discover(context: Any, origin: str, start: str, settle_ms: int) -> list[str]
     quiet = Quiet(page, origin)
     page.goto(origin + start, wait_until="load", timeout=120_000)
     quiet.wait(page, settle_ms, 60_000)
+    landed = urllib.parse.urlsplit(page.url).path
+    if landed != urllib.parse.urlsplit(origin + start).path:
+        raise SystemExit(f"{start} redirected to {landed}: sign in again with `agnes --profile <name> login`")
     details: dict[str, str] = {}
 
     def sample(hrefs: list[str]) -> list[str]:
@@ -212,6 +228,8 @@ def discover(context: Any, origin: str, start: str, settle_ms: int) -> list[str]
         return rest
 
     hrefs = [page_key(h) for h in page.evaluate(NAV_LINKS) if h.startswith("/")]
+    if not hrefs:
+        raise SystemExit(f"no Brain side menu on {start}: is the knowledge switch on and the token valid?")
     pages = list(dict.fromkeys([start, *sample(hrefs)]))
     for path in pages:
         print(f"  discovering {path}", file=sys.stderr)
@@ -263,7 +281,7 @@ def median_of(loads: list[dict[str, Any]], key: str) -> float | None:
 
 def build_markdown(report: dict[str, Any], previous: dict[str, Any] | None) -> str:
     prev_pages = {p["path"]: p for p in (previous or {}).get("pages", [])}
-    prev_api = {a["template"]: a for a in (previous or {}).get("api_probes", [])}
+    prev_api = {a["path"]: a for a in (previous or {}).get("api_probes", [])}
 
     def delta(now: float | None, before: float | None) -> str:
         if now is None or before is None or before == 0:
@@ -299,9 +317,9 @@ def build_markdown(report: dict[str, Any], previous: dict[str, Any] | None) -> s
         "|---|---|---|---|---|",
     ]
     for probe in sorted(report["api_probes"], key=lambda a: -a["ttfb_ms_median"]):
-        before = prev_api.get(probe["template"])
+        before = prev_api.get(probe["path"])
         lines.append(
-            f"| `{probe['template']}` | {probe['ttfb_ms_median']}"
+            f"| `{probe['path']}` | {probe['ttfb_ms_median']}"
             f"{delta(probe['ttfb_ms_median'], before and before['ttfb_ms_median'])} "
             f"| {probe['ttfb_ms_max']} | {probe['kb_gzip']} | {probe['status']} |"
         )
@@ -374,16 +392,10 @@ def main() -> int:
             )
         browser.close()
 
-    api_paths = sorted({a["url"] for p in pages_out for a in p["loads"][-1]["api"]})
-    probes = []
-    seen_templates: set[str] = set()
-    for path in api_paths:
-        template = template_of(origin + path)
-        if template in seen_templates:
-            continue
-        seen_templates.add(template)
-        probes.append(probe_api(origin, token, path, args.api_repeats))
-    probes.append(probe_api(origin, token, args.start, args.api_repeats) | {"template": f"{args.start} (HTML)"})
+    not_get = {u for p in pages_out for load in p["loads"] for u in load["not_get_requests"]}
+    api_paths = sorted({a["url"] for p in pages_out for a in p["loads"][-1]["api"]} - not_get)
+    probes = [probe_api(origin, token, path, args.api_repeats) for path in api_paths]
+    probes.append(probe_api(origin, token, args.start, args.api_repeats) | {"path": f"{args.start} (HTML)"})
 
     stamp = datetime.now(UTC).strftime("%Y-%m-%dT%H%M%SZ")
     report = {
