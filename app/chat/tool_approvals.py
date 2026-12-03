@@ -173,10 +173,13 @@ def stdio_tool_name(rest: str) -> bool:
     return "." not in rest and (not names or rest in names)
 
 
-def agnes_passthrough_matches(rest: str, index: Callable[[], list[dict[str, Any]]]) -> dict[str, dict[str, Any]]:
+def agnes_passthrough_matches(
+    rest: str, index: Callable[[], list[dict[str, Any]]] | None = None
+) -> dict[str, dict[str, Any]]:
     if stdio_tool_name(rest):
         return {}
-    return {t["tool_id"]: t for t in index() if rest in agnes_passthrough_names(t["source_name"], t["exposed_name"])}
+    rows = (index or _passthrough_index)()
+    return {t["tool_id"]: t for t in rows if rest in agnes_passthrough_names(t["source_name"], t["exposed_name"])}
 
 
 def _read_only_match(tool_name: Any, index: list[dict[str, Any]]) -> str | None:
@@ -199,6 +202,8 @@ def _read_only_match(tool_name: Any, index: list[dict[str, Any]]) -> str | None:
         return None
     from app.chat.approval_level import is_critical
 
+    if server == AGNES_MCP_SERVER:
+        tool_name = f"mcp__{server}__{tool['source_name']}.{tool['exposed_name']}"
     return None if is_critical(tool_name, None) else tool["tool_id"]
 
 
@@ -249,7 +254,7 @@ def tool_approval_keys_for_frame(tool_name: Any, agent_id: str | None, *, engine
         if rest in approvable_agnes_tool_names(False):
             foundation = rest
         else:
-            passthrough = agnes_passthrough_matches(rest, _passthrough_index)
+            passthrough = agnes_passthrough_matches(rest)
     elif server == FOUNDATION_MCP_SERVER:
         if _is_foundation_namespace_name(rest):
             if rest in approvable_native_foundation_tool_names():

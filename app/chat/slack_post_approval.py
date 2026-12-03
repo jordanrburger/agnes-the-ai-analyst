@@ -100,6 +100,8 @@ def frame_digest(frame: dict[str, Any]) -> str | None:
         catalog = passthrough_catalog()
         tool = catalog.serveable.get(exposed)
         source = catalog.sources.get(tool["source_id"]) if tool else None
+        if tool is None or source is None or not is_slack_post(source, tool):
+            return None
     elif server == "agnes":
         posts = _agnes_slack_posts(exposed)
         if not posts:
@@ -108,8 +110,6 @@ def frame_digest(frame: dict[str, Any]) -> str | None:
             return ""
         ((source, tool),) = posts
     else:
-        return None
-    if tool is None or source is None or not is_slack_post(source, tool):
         return None
     if not has_personal_post_credential(source):
         from app.api.mcp_policy import SlackPostPersonalSignInRequired

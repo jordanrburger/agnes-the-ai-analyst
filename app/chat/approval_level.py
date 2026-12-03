@@ -188,12 +188,12 @@ def _sends_mail(name: str) -> bool:
 
 
 def _dotted_names(tool: Any) -> list[str]:
-    prefix = "mcp__agnes__"
+    from app.chat.tool_approvals import AGNES_MCP_SERVER, agnes_passthrough_matches
+
+    prefix = f"mcp__{AGNES_MCP_SERVER}__"
     if not isinstance(tool, str) or not tool.startswith(prefix) or "." in tool:
         return []
-    from app.chat.tool_approvals import _passthrough_index, agnes_passthrough_matches
-
-    matches = agnes_passthrough_matches(tool[len(prefix) :], _passthrough_index)
+    matches = agnes_passthrough_matches(tool[len(prefix) :])
     return [f"{prefix}{t['source_name']}.{t['exposed_name']}" for t in matches.values()]
 
 

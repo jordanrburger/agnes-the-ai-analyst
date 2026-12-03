@@ -136,6 +136,7 @@ class TestRoundTrip:
             "source": "agnes",
             "mutating": True,
             "kind": "agnes",
+            "run_names": [],
         }
 
     @pytest.mark.pg_only
@@ -242,6 +243,7 @@ class TestValidation:
             "source": "gh",
             "mutating": True,
             "kind": "passthrough",
+            "run_names": ["gh.t_gh_pr_exposed", "gh_t_gh_pr_exposed"],
         }
         r = c.put(_url(agent_id), json={"approvals": ["tool:t_gh_pr", "source:src_gh"]}, headers=_h(token))
         assert r.status_code == 200, r.text
