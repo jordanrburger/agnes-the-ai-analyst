@@ -12,7 +12,7 @@ import yaml
 
 from app.auth.scoring_identity import is_scoring_runner
 from app.auth.system_users import is_check_runner
-from app.instance_config import coerce_flag_value, get_memory_config, get_value
+from app.instance_config import BRAIN_SCORE_PARALLEL_BOUNDS, coerce_flag_value, get_memory_config, get_value
 
 logger = logging.getLogger(__name__)
 
@@ -20,7 +20,6 @@ logger = logging.getLogger(__name__)
 #: applies to an unset key, and the floor :func:`concurrency_cap` falls back to
 #: when every other source says something it must not honour.
 DEFAULT_CONCURRENCY_PER_USER = 3
-SCORING_RUNNER_MIN_CONCURRENCY = 4
 
 #: ``chat.max_session_tokens`` at or below this is one model context window —
 #: the pre-0.96 example value that tripped mid-conversation (TCRD-291); the
@@ -441,7 +440,7 @@ def concurrency_cap(config: ChatConfig) -> int:
 def concurrency_cap_for(config: ChatConfig, user_email: str) -> int:
     cap = concurrency_cap(config)
     if is_scoring_runner(user_email):
-        return max(cap, SCORING_RUNNER_MIN_CONCURRENCY)
+        return max(cap, BRAIN_SCORE_PARALLEL_BOUNDS[2])
     if not is_check_runner(user_email):
         return cap
     memory = get_memory_config() or {}

@@ -4643,7 +4643,7 @@ def _clamped_float(raw: object, *, default: float, lo: float, hi: float) -> floa
 
 
 BRAIN_SCORE_BUDGET_BOUNDS = (15.0, 0.0, 1000.0)
-BRAIN_SCORE_PARALLEL_BOUNDS = (2, 1, 4)
+BRAIN_SCORE_PARALLEL_BOUNDS = (8, 1, 25)
 BRAIN_SCORE_TIMEOUT_BOUNDS = (600, 60, 3600)
 BRAIN_SCORE_WEIGHT_DEFAULTS: dict[str, float] = {"trusted": 1.0, "sourced": 0.75, "improvised": 0.5, "wrong": 0.0}
 

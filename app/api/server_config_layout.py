@@ -3952,11 +3952,14 @@ FIELDS: dict[str, _Field] = {
         "help": "How much one Brain Score run may spend by default. Between 0 and 1000.",
     },
     "brain_score.parallel_attempts": {
-        "label": "People asked at once",
+        "label": "Answers at once",
         "area": "knowledge",
         "group": "Brain Score",
         "tier": "advanced",
-        "help": "How many personas Brain Score asks at the same time. Between 1 and 4.",
+        "help": (
+            "How many Brain Score answers run at the same time, across questions and people. Between 1 and 25. "
+            "Each answer holds one sandbox, so keep it within the host's sandbox limit."
+        ),
     },
     "brain_score.attempt_timeout_s": {
         "label": "Time limit per question",
