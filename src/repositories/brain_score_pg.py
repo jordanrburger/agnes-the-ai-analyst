@@ -538,6 +538,13 @@ class BrainScoreRepository:
                 )
         return self.get_story(set_id) or {}
 
+    def raise_cost_to(self, run_id: str, total_usd: Decimal) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE brain_score_runs SET cost_usd = GREATEST(cost_usd, :total) WHERE id = :id"),
+                {"id": run_id, "total": total_usd},
+            )
+
     def story_results(self, run_id: str) -> list[dict]:
         with self._engine.connect() as conn:
             return _rows(
