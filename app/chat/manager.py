@@ -13529,12 +13529,12 @@ class ChatManager:
                 await self._settle_pending_refusal(chat_id, row, reason)
                 continue
             deadline = datetime.fromisoformat(row["admission_payload"]["start_deadline_at"])
+            if not renewal_tried:
+                renewal_tried = True
+                await self._renew_segment_before_dispatch(chat_id)
             try:
                 try:
                     async with asyncio.timeout(max((deadline - datetime.now(UTC)).total_seconds(), 0.0)):
-                        if not renewal_tried:
-                            renewal_tried = True
-                            await self._renew_segment_before_dispatch(chat_id)
                         async with self._get_session_lock(chat_id):
                             live = await self._ensure_live_locked(chat_id)
                 except TimeoutError as exc:
