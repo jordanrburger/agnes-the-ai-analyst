@@ -1049,7 +1049,7 @@ def _readable_link_outcome(words: str, user: Any, host: str, lang: str | None = 
         artifact,
         readable_url=f"{origin}/a/{canonical}",
         origin=origin,
-        reader_target=viewer_links.reader_url(artifacts_origin(host), share, place),
+        reader_target=readable_link.reader_target(artifacts_origin(host), share, place),
     )
 
 
