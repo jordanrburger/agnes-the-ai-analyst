@@ -2534,12 +2534,13 @@ live data, who opened it and notifications; each change applies as soon as
 you make it, with no Save button.
 
 Under every comment and every reply you can give a Reaction: thumbs up, thumbs
-down or a heart. Reactions someone has given show with their count; the others
-appear when you point at the comment or move to it with the keyboard (on a
-touch screen they always show). You give one Reaction per comment; click it
-again to take it back, or click another to switch. Rest the pointer on a count
+down or a heart. All three always show under every comment and reply: a
+Reaction nobody gave is a faint grey icon, and once someone gives it, it turns
+amber (the thumbs) or red (the heart) with its count, and yours is also shown
+pressed. You give one Reaction per comment; click it again to take it back, or
+click another to switch. Rest the pointer on a count
 to see who reacted. Anyone who may reply can react, on open and resolved
-comments alike, but never to their own comment, where the counts only show.
+comments alike, but never to their own comment, where they only show.
 Nobody is notified of a Reaction, and deleting a comment removes its Reactions.
 You can always take back a Reaction you gave, even after comments close. Only
 you, in your own browser, can react: a token, the command line or an assistant

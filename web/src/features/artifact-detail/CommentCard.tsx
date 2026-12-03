@@ -1,12 +1,6 @@
 import { Badge, Button, Select } from '@keboola/design'
 import { useState } from 'react'
-import {
-  AppLink,
-  commentReactionsHost,
-  CommentReactionsBar,
-  type CommentReactions,
-  Timestamp,
-} from '../../patterns'
+import { AppLink, CommentReactionsBar, type CommentReactions, Timestamp } from '../../patterns'
 import { ProseBlock } from '../../patterns/ProseView'
 import { resolveCommentImages } from './commentImages'
 import type { CommentThread } from './api'
@@ -53,7 +47,7 @@ export function CommentCard({
   const [version, setVersion] = useState(String(liveVersions[0] ?? ''))
   const isOpen = row.status === 'open' || !row.status
   return (
-    <li className={`${commentReactionsHost} tw:flex tw:flex-col tw:gap-2 tw:border-b tw:py-3`}>
+    <li className="tw:flex tw:flex-col tw:gap-2 tw:border-b tw:py-3">
       <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
         <span className="tw:font-semibold tw:wrap-anywhere">{commentHeading(row)}</span>
         <Badge variant="pill" color="gray-inverse">
