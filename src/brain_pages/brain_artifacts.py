@@ -15,14 +15,19 @@ def brain_of(domain_id: str | None, sharing: Any) -> Audience:
 
 
 def covers(artifact: Mapping[str, Any], audience: Audience) -> bool:
-    if artifact.get("visibility") == "public" or artifact.get("instance_audience") == "everyone":
-        return True
-    if audience.everyone:
-        return False
-    from app.services.library_sharing import current_share_group_ids
+    from app.artifacts.access import everyone_column_active
+    from src.repositories import artifacts_repo
 
-    granted = current_share_group_ids("artifact", str(artifact["id"]))
-    return set(audience.group_ids) <= granted
+    repo = artifacts_repo()
+    artifact_id = str(artifact["id"])
+    full = dict(artifact) if "everyone_ended" in artifact else (repo.get(artifact_id) or {})
+    if everyone_column_active(full):
+        return True
+    if repo.has_read_grant(artifact_id, [], include_everyone=True):
+        return True
+    if audience.everyone or not audience.group_ids:
+        return False
+    return all(repo.has_read_grant(artifact_id, [group_id], include_everyone=False) for group_id in audience.group_ids)
 
 
 def members_for(audience: Audience, sharing: Any) -> list[tuple[str, str]]:

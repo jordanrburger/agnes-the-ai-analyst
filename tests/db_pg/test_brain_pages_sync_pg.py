@@ -1111,7 +1111,7 @@ def test_agent_artifact_reach_does_not_list_brain_artifacts(world, monkeypatch):
     assert not brain & identity_ids_for_type("reader1", "artifact")
 
 
-def _brain_artifact(title: str, audience: str) -> str:
+def _brain_artifact(title: str, audience: str, visibility: str = "instance") -> str:
     import sqlalchemy as sa
 
     from src.db_pg import get_engine
@@ -1120,7 +1120,7 @@ def _brain_artifact(title: str, audience: str) -> str:
         actor=_admin(),
         title=title,
         content={"html": "<html><head><title>T</title></head><body><p>x</p></body></html>", "markdown_source": "x"},
-        visibility="instance",
+        visibility=visibility,
         instance_audience=audience,
         reader_menu=True,
         password=None,
@@ -1141,12 +1141,14 @@ def test_company_brain_lists_a_brain_artifact_shared_with_everyone_only(world):
 
     everyone = _brain_artifact("Everyone Brain Artifact", "everyone")
     narrow = _brain_artifact("Narrow Brain Artifact", "shared")
+    link_only = _brain_artifact("Public link Brain Artifact", "shared", visibility="public")
     for _ in range(2):
         assert _sync(world.extractor)["failed"] == 0
     home = _areas()[HOME_SLUG]["artifact_id"]
     members = {m["member_artifact_id"] for m in artifact_spaces_repo().list_members(home)}
     assert everyone in members
     assert narrow not in members
+    assert link_only not in members
     other = {"id": "fin1", "email": "fin1@example.com", "is_admin": False}
     with pytest.raises(ArtifactError):
         spaces.service().put_member(user=other, artifact_id=home, member_artifact_id=narrow)
