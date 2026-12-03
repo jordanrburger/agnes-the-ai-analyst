@@ -384,7 +384,14 @@
 }
 
 .composer-toolbar__end {
+  flex-wrap: wrap;
+  justify-content: flex-end;
   margin-left: auto;
+}
+
+.composer-toolbar__end > * {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .composer-shell--stacked > form div:has(> button[type='submit']) {
@@ -480,10 +487,20 @@
   display: none;
 }
 
-:root[data-look='next'] .composer-shell > form button[aria-label='Stop']::after {
+:root[data-look='next'] .composer-shell > form button[aria-label='Stop']::before {
   content: '';
   width: 10px;
   height: 10px;
   border-radius: 2px;
   background: currentColor;
+}
+
+@media (forced-colors: active) {
+  :root[data-look='next'] .composer-shell > form button[aria-label='Stop'] > svg {
+    display: block;
+  }
+
+  :root[data-look='next'] .composer-shell > form button[aria-label='Stop']::before {
+    content: none;
+  }
 }
