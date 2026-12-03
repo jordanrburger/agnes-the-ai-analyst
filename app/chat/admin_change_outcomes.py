@@ -18,7 +18,7 @@ HEAD = (
 )
 
 RESUME_PROMPT = (
-    "[Agnes: The person decided on the admin change card you stopped for; the note above says what happened. "
+    "[The person decided on the admin change card you stopped for; the note above says what happened. "
     "Carry on from where you stopped.]"
 )
 
