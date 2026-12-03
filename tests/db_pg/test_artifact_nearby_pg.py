@@ -1260,6 +1260,12 @@ def _found(c, tok, query: str) -> list[tuple[str, str]]:
     return [(row["id"], row["best_section"]["snippet"]) for row in r.json()["data"] if row.get("best_section")]
 
 
+def _listed(c, tok, query: str) -> set[str]:
+    r = c.get("/api/artifacts", params={"q": query, "sort": "relevance"}, headers=tok)
+    assert r.status_code == 200, r.text
+    return {row["id"] for row in r.json()["data"]}
+
+
 def test_search_and_nearby_from_the_one_index_answer_the_same_for_each_reader(
     state_backend, seeded_app_both, monkeypatch
 ):
@@ -1374,7 +1380,7 @@ def test_search_and_nearby_from_the_one_index_answer_the_same_for_each_reader(
         assert "Copy" in matched_headings(_nearby(c, other, source).json())
         with engine.begin() as conn:
             conn.execute(sa.text(f"DELETE FROM search_vectors WHERE doc_id IN ({shared_docs})"), {"id": shared})
-        assert shared in {i for i, _ in _found(c, other, "alpha")}
+        assert shared in _listed(c, other, "alpha")
 
         sections.sync_search_index([shared])
         with engine.begin() as conn:
@@ -1395,16 +1401,23 @@ def test_search_and_nearby_from_the_one_index_answer_the_same_for_each_reader(
 
         real = artifacts_pg._semantic_candidates_sql
 
-        def slow_exact(where, dims, **kw):
+        def no_exact(where, dims, **kw):
             return real(where, dims, **kw) if dims else "SELECT pg_sleep(3)"
 
-        with monkeypatch.context() as slow:
-            slow.setattr(artifacts_pg, "_semantic_candidates_sql", slow_exact)
-            slow.setattr(semantic_search, "deadline_ms", lambda: 2000)
-            body = c.get("/api/artifacts", params={"q": "alpha", "sort": "relevance"}, headers=me).json()
-            assert (body["search_mode"], body["partial"]) == ("semantic", True)
-            assert {row["id"] for row in body["data"]} == {source, secret, shared, far}
-            slow.setattr(artifacts_pg, "_ANN_MAX_INDEX_SECTIONS", 1)
+        with monkeypatch.context() as nearest_only:
+            nearest_only.setattr(artifacts_pg, "_semantic_candidates_sql", no_exact)
+            with bounded_statements(1500):
+                found = artifacts_repo().semantic_candidates(
+                    "analyst1",
+                    query_vector="[1,0,0,0]",
+                    fingerprint=config.fingerprint,
+                    dimensions=config.dimensions,
+                    index_model=config.fingerprint,
+                    ann_enough=30,
+                    include_everyone=False,
+                )
+            assert len(found) == 4
+            nearest_only.setattr(artifacts_pg, "_ANN_MAX_INDEX_SECTIONS", 1)
             with pytest.raises(sa.exc.DBAPIError) as cut, bounded_statements(1000):
                 artifacts_repo().semantic_candidates(
                     "other1",
@@ -1417,32 +1430,9 @@ def test_search_and_nearby_from_the_one_index_answer_the_same_for_each_reader(
                 )
             assert exceeded_statement_bound(cut.value)
 
-        with monkeypatch.context() as enough:
-            enough.setattr(artifacts_pg, "_semantic_candidates_sql", slow_exact)
-            enough.setattr(semantic_search, "ANN_ENOUGH", 2)
-            enough.setattr(semantic_search, "deadline_ms", lambda: 2000)
-            body = c.get("/api/artifacts", params={"q": "alpha", "sort": "relevance"}, headers=me).json()
-            assert (body["search_mode"], body["partial"]) == ("semantic", False)
-            assert {row["id"] for row in body["data"]} == {source, secret, shared, far}
-            cut_again = []
-            with bounded_statements(1500):
-                found = artifacts_repo().semantic_candidates(
-                    "analyst1",
-                    query_vector="[1,0,0,0]",
-                    fingerprint=config.fingerprint,
-                    dimensions=config.dimensions,
-                    index_model=config.fingerprint,
-                    limit=2,
-                    ann_enough=30,
-                    on_exact_cut=lambda: cut_again.append(1),
-                    include_everyone=False,
-                )
-            assert len(found) == 2
-            assert cut_again == []
-
         with engine.begin() as conn:
             conn.execute(sa.text("DELETE FROM search_documents WHERE owner_ref = :id"), {"id": shared})
-        assert shared in {i for i, _ in _found(c, other, "zebra")}
+        assert shared in _listed(c, other, "alpha")
 
     assert sections.ensure_vector_index(config.dimensions)
     theirs, found, _ = answers()[1]

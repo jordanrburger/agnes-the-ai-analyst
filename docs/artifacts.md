@@ -3817,12 +3817,12 @@ nearest sections of the index (`hnsw.ef_search` set for the transaction), the ca
 access predicate is applied to that small set, and every section of the surviving
 artifacts is scored exactly; when fewer than 30 readable artifacts survive, it retries
 with the 1,000 nearest sections (2,000 with `features.artifact_search_index`, where
-`hnsw.ef_search` stays at 1,000) and then falls back to the exact scan under the access
-predicate, so no unreadable artifact ever reaches re-ranking or the answer. The
-candidates are what the nearest pass found, at least 30 when it stops there, so
-paging can end before 200 results. When the nearest passes found readable artifacts (word matches alone do not count), the exact scan gets half of the time left; if the
-deadline cuts it, those artifacts answer with `partial: true`. Without the index the exact
-scan runs directly. The one search index only picks the nearest sections: every score comes
+`hnsw.ef_search` stays at 1,000). The exact scan under the access predicate runs only when
+the nearest passes found no readable artifact (word matches alone do not count), and
+without the index it runs directly; either way no unreadable artifact reaches re-ranking
+or the answer. The candidates are what the nearest pass found, even when that is fewer
+than 30, so a search in a narrow view can list fewer artifacts than the view holds and
+paging can end before 200 results. The one search index only picks the nearest sections: every score comes
 from the section table. The nearest pass of Nearby and Similar sections still leaves out an
 outdated copy. With `search.reranker.*` set, the best `top_n` are
 re-ranked on their title and best section, plus the second-best section only when both
