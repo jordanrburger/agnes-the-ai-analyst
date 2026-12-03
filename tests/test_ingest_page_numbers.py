@@ -320,7 +320,7 @@ def test_ingested_sharepoint_conversion_keeps_pages_only_on_an_identical_reinges
     assert ingest_file(crawled) == "indexed"
     reingest_rows = corpus_chunks_repo().list_for_file(crawled)
     assert [(r["text"], r["page"]) for r in reingest_rows] == [(r["text"], r["page"]) for r in crawl_rows]
-    assert not {r["id"] for r in reingest_rows} & {r["id"] for r in crawl_rows}
+    assert [r["id"] for r in reingest_rows] == [r["id"] for r in crawl_rows]
 
     windows = chunk_text(ExtractResult(full_text=markdown, page_starts=pdf_page_starts(markdown)))
     corpus_chunks_repo().delete_for_file(crawled)

@@ -31,6 +31,7 @@ belongs in the edit loop instead:
 * a deleted or renamed ``migrations/shipped/<revision_id>`` marker (append-only)
 * (WARN) a new entity-scoped endpoint carrying authn but no authz dependency
 * (WARN) a LIKE or ILIKE pattern from a bound value without an ESCAPE clause
+* (WARN) an added test assertion that compares user-visible prose (REVIEW.md section 7)
 
 Usage::
 
@@ -875,6 +876,14 @@ def _repo_calls_on_loop(
     return found
 
 
+def _new_route_repo_calls(node: ast.AsyncFunctionDef, added_linenos: set[int]) -> list[ast.Call]:
+    if not any(_route_path(d) is not None for d in node.decorator_list):
+        return []
+    if not {node.lineno, *(d.lineno for d in node.decorator_list)} & added_linenos:
+        return []
+    return _repo_calls_on_loop(node, _local_helpers(node))
+
+
 def check_async_route_blocking_repo(added: dict[str, list[tuple[int, str]]], sources: dict[str, str]) -> list[Finding]:
     findings: list[Finding] = []
     for path, lines in added.items():
@@ -887,12 +896,7 @@ def check_async_route_blocking_repo(added: dict[str, list[tuple[int, str]]], sou
         for node in ast.walk(tree):
             if not isinstance(node, ast.AsyncFunctionDef):
                 continue
-            if not any(_route_path(d) is not None for d in node.decorator_list):
-                continue
-            signature_lines = {node.lineno, *(d.lineno for d in node.decorator_list)}
-            if not signature_lines & added_linenos:
-                continue
-            calls = _repo_calls_on_loop(node, _local_helpers(node))
+            calls = _new_route_repo_calls(node, added_linenos)
             if not calls:
                 continue
             findings.append(
@@ -910,6 +914,181 @@ def check_async_route_blocking_repo(added: dict[str, list[tuple[int, str]]], sou
                     mirror="starlette.concurrency.run_in_threadpool",
                 )
             )
+    return findings
+
+
+_LOOP_SCAN_PREFIXES = ("app/", "src/", "services/", "connectors/")
+_BLOCKING_NAMES = frozenset({"open", "get_system_db", "urlopen"})
+_BLOCKING_ATTRS = frozenset(
+    {
+        "read_text",
+        "read_bytes",
+        "write_text",
+        "write_bytes",
+        "iterdir",
+        "rglob",
+        "unlink",
+        "mkdir",
+        "stat",
+        "execute",
+        "executemany",
+        "fetchall",
+        "fetchone",
+        "fetchdf",
+        "fetch_arrow_table",
+        "commit",
+        "acquire",
+    }
+)
+_AWAITABLE_CONSUMERS = frozenset({"wait_for", "gather", "shield"})
+_BLOCKING_MODULES = frozenset({"requests", "shutil", "subprocess"})
+_BLOCKING_MODULE_CALLS = frozenset(
+    {
+        ("time", "sleep"),
+        ("duckdb", "connect"),
+        ("zipfile", "ZipFile"),
+        ("os", "walk"),
+        ("os", "listdir"),
+        ("os", "scandir"),
+        ("os", "remove"),
+        ("os", "unlink"),
+        ("os", "rename"),
+        ("os", "replace"),
+        ("os", "makedirs"),
+        ("os", "stat"),
+        ("httpx", "get"),
+        ("httpx", "post"),
+        ("httpx", "put"),
+        ("httpx", "patch"),
+        ("httpx", "delete"),
+        ("httpx", "request"),
+        ("httpx", "stream"),
+        ("httpx", "Client"),
+    }
+)
+
+
+def _blocking_call_name(call: ast.Call) -> str | None:
+    func = call.func
+    if isinstance(func, ast.Name):
+        return func.id if func.id.endswith("_repo") or func.id in _BLOCKING_NAMES else None
+    if not isinstance(func, ast.Attribute):
+        return None
+    if func.attr.endswith("_repo"):
+        return func.attr
+    if isinstance(func.value, ast.Name):
+        module = func.value.id
+        if module in _BLOCKING_MODULES or (module, func.attr) in _BLOCKING_MODULE_CALLS:
+            return f"{module}.{func.attr}"
+    if func.attr == "acquire" and _non_blocking_acquire(call):
+        return None
+    if func.attr in _BLOCKING_ATTRS:
+        return f".{func.attr}"
+    return None
+
+
+def _non_blocking_acquire(call: ast.Call) -> bool:
+    flags = [*call.args[:1], *(k.value for k in call.keywords if k.arg == "blocking")]
+    return any(isinstance(f, ast.Constant) and f.value is False for f in flags)
+
+
+def _calls_left_on_loop(node: ast.AST) -> list[ast.Call]:
+    awaited: set[int] = set()
+    found: list[ast.Call] = []
+
+    def visit(parent: ast.AST) -> None:
+        for child in ast.iter_child_nodes(parent):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+                continue
+            if isinstance(child, ast.Await) and isinstance(child.value, ast.Call):
+                awaited.add(id(child.value))
+                if _call_name(child.value) in _AWAITABLE_CONSUMERS:
+                    awaited.update(id(arg) for arg in child.value.args if _is_acquire(arg))
+            if isinstance(child, ast.AsyncWith):
+                awaited.update(id(item.context_expr) for item in child.items if _is_acquire(item.context_expr))
+            if isinstance(child, ast.Call) and id(child) not in awaited:
+                found.append(child)
+            visit(child)
+
+    visit(node)
+    return found
+
+
+def _is_acquire(node: ast.expr) -> bool:
+    return isinstance(node, ast.Call) and _call_name(node) == "acquire"
+
+
+def _blocking_via(
+    defs: dict[str, ast.FunctionDef], name: str, memo: dict[str, str | None], entered: frozenset[str] = frozenset()
+) -> str | None:
+    if name in memo:
+        return memo[name]
+    memo[name] = None
+    for call in _calls_left_on_loop(defs[name]):
+        direct = _blocking_call_name(call)
+        callee = call.func.id if isinstance(call.func, ast.Name) else None
+        if direct is None and callee in defs and callee not in entered | {name}:
+            inner = _blocking_via(defs, callee, memo, entered | {name})
+            direct = f"{callee}() -> {inner}" if inner else None
+        if direct:
+            memo[name] = direct
+            break
+    return memo[name]
+
+
+def check_async_blocking_on_added_lines(
+    added: dict[str, list[tuple[int, str]]], sources: dict[str, str]
+) -> list[Finding]:
+    findings: list[Finding] = []
+    for path, lines in added.items():
+        if not path.startswith(_LOOP_SCAN_PREFIXES) or not path.endswith(".py") or "/tests/" in path:
+            continue
+        tree = _parse(sources.get(path))
+        if tree is None:
+            continue
+        added_linenos = {lineno for lineno, _ in lines}
+        module_defs = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.AsyncFunctionDef):
+                continue
+            if _first_added_line(node.lineno, node.end_lineno, added_linenos) is None:
+                continue
+            if path.startswith("app/") and _new_route_repo_calls(node, added_linenos):
+                continue
+            defs = {**module_defs, **_local_helpers(node)}
+            memo: dict[str, str | None] = {}
+            reported: set[tuple[int, str]] = set()
+            for call in _calls_left_on_loop(node):
+                callee_end = call.func.end_lineno or call.lineno
+                line = (
+                    callee_end
+                    if callee_end in added_linenos
+                    else _first_added_line(call.lineno, callee_end, added_linenos)
+                )
+                if line is None:
+                    continue
+                name = _blocking_call_name(call)
+                if name is None and isinstance(call.func, ast.Name) and call.func.id in defs:
+                    via = _blocking_via(defs, call.func.id, memo)
+                    name = f"{call.func.id}() -> {via}" if via else None
+                if name is None or (line, name) in reported:
+                    continue
+                reported.add((line, name))
+                findings.append(
+                    Finding(
+                        file=path,
+                        line=line,
+                        severity=WARN,
+                        rule="Added line → no blocking call on the event loop",
+                        message=(
+                            f"`async def {node.name}` calls `{name}` on the event loop without `await` or a "
+                            f"thread hop; a synchronous wait there stalls every other request in the process. "
+                            f"Move it into `await asyncio.to_thread(...)` / `run_in_threadpool(...)` (the factory "
+                            f"call included), or make the function a plain `def`."
+                        ),
+                        mirror="docs/event-loop.md#how-to-offload",
+                    )
+                )
     return findings
 
 
@@ -1083,6 +1262,108 @@ def check_raw_page_headings(added: dict[str, list[tuple[int, str]]]) -> list[Fin
                     f"pick the level from the layout and take their look from a class."
                 ),
                 mirror="web/src/patterns/README.md#headings",
+            )
+        )
+    return findings
+
+
+_PINNED_COPY_TEST_PATH_RE = re.compile(
+    r"^(tests/.*\.py|connectors/.*/tests/.*\.py|.*\.test\.tsx?|.*\.spec\.tsx?|web/e2e/.*|.*\.stories\.tsx"
+    r"|clients/ios/Tests/.*\.swift)$"
+)
+_STRING_LITERAL_RE = re.compile(r""""(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`""")
+_PROSE_SQL_RE = re.compile(r"\b(SELECT|FROM|WHERE|INSERT|UPDATE|DELETE|CREATE)\b")
+_PROSE_WORD_RE = re.compile(r"[A-Za-z][A-Za-z'’-]*")
+_PROSE_WORD_STRIP = ".,!?:;()\"'"
+_PROSE_FINAL_PUNCTUATION = (".", "!", "?", ":")
+_PROSE_MIN_WORDS = 3
+_PROSE_MIN_WORDS_PUNCTUATED = 2
+_PY_ASSERT_MARKERS = ("match=", "assertIn", "assertEqual", ".assert_")
+_TS_ASSERT_RE = re.compile(
+    r"getByText|findByText|queryByText|getAllByText|findAllByText|queryAllByText|toHaveTextContent|toContain"
+    r"|toBe\(|toEqual|toStrictEqual|toMatch|getByLabelText|getByPlaceholderText|toHaveAccessibleName|getByTitle"
+)
+_TS_ROLE_NAME_RE = re.compile(r"(getByRole|findByRole|queryByRole|getAllByRole).*name:")
+_SWIFT_ASSERT_MARKER = "XCTAssert"
+_PINNED_COPY_SHOWN = 15
+
+
+def _is_prose(text: str) -> bool:
+    if text.startswith(("http://", "https://")) or _PROSE_SQL_RE.search(text):
+        return False
+    words = [t for t in text.split() if _PROSE_WORD_RE.fullmatch(t.strip(_PROSE_WORD_STRIP))]
+    if len(words) >= _PROSE_MIN_WORDS:
+        return True
+    return len(words) >= _PROSE_MIN_WORDS_PUNCTUATED and text.rstrip().endswith(_PROSE_FINAL_PUNCTUATION)
+
+
+def _has_prose_literal(line: str) -> bool:
+    return any(_is_prose(m.group(0)[1:-1]) for m in _STRING_LITERAL_RE.finditer(line))
+
+
+def _bracket_balance(line: str) -> int:
+    return sum(line.count(c) for c in "([{") - sum(line.count(c) for c in ")]}")
+
+
+def _python_assertion_starts(lines: list[tuple[int, str]]) -> dict[int, int]:
+    starts: dict[int, int] = {}
+    open_start: int | None = None
+    depth = 0
+    for lineno, line in lines:
+        stripped = line.strip()
+        opens_assert = stripped.startswith("assert")
+        if opens_assert:
+            open_start, depth = lineno, 0
+        if open_start is not None:
+            depth += _bracket_balance(line)
+            starts[lineno] = open_start
+        elif any(marker in line for marker in _PY_ASSERT_MARKERS):
+            starts[lineno] = lineno
+        if open_start is not None and depth <= 0 and (opens_assert or stripped):
+            open_start = None
+    return starts
+
+
+def _pinned_copy_assertions(path: str, lines: list[tuple[int, str]], source: str | None) -> list[int]:
+    added = {n for n, _ in lines}
+    text = dict(lines)
+    if path.endswith(".py"):
+        scanned = list(enumerate(source.splitlines(), start=1)) if source is not None else lines
+        starts = _python_assertion_starts(scanned)
+        text = dict(scanned)
+    elif path.endswith(".swift"):
+        starts = {n: n for n, line in lines if _SWIFT_ASSERT_MARKER in line}
+    else:
+        starts = {n: n for n, line in lines if _TS_ASSERT_RE.search(line) or _TS_ROLE_NAME_RE.search(line)}
+    hits: dict[int, int] = {}
+    for n in sorted(added):
+        if n in starts and _has_prose_literal(text.get(n, "")):
+            hits.setdefault(starts[n], n)
+    return sorted(hits.values())
+
+
+def check_pinned_copy(added: dict[str, list[tuple[int, str]]], sources: dict[str, str]) -> list[Finding]:
+    findings: list[Finding] = []
+    for path, lines in added.items():
+        if not _PINNED_COPY_TEST_PATH_RE.match(path):
+            continue
+        hits = _pinned_copy_assertions(path, lines, sources.get(path))
+        if not hits:
+            continue
+        shown = ", ".join(str(n) for n in hits[:_PINNED_COPY_SHOWN]) + (", …" if len(hits) > _PINNED_COPY_SHOWN else "")
+        subject = "1 added assertion compares" if len(hits) == 1 else f"{len(hits)} added assertions compare"
+        findings.append(
+            Finding(
+                file=path,
+                line=hits[0],
+                severity=WARN,
+                rule="Tests do not pin user-visible copy",
+                message=(
+                    f"{subject} prose text (line(s) {shown}). A rewording with no behaviour "
+                    f"change would fail the test: assert the state, status, id or key instead, or locate the "
+                    f"element by test id. Advisory; review flags it under REVIEW.md section 7."
+                ),
+                mirror="REVIEW.md#7-tests-are-the-exception-not-the-default",
             )
         )
     return findings
@@ -1955,7 +2236,8 @@ def _added_from_untracked(paths: list[str]) -> dict[str, list[tuple[int, str]]]:
     added: dict[str, list[tuple[int, str]]] = {}
     for path in paths:
         candidate = REPO_ROOT / path
-        if not candidate.is_file() or candidate.suffix not in {".py", ".md", *_WHOLE_LINE_COMMENT_BY_SUFFIX}:
+        scanned = candidate.suffix in {".py", ".md", *_WHOLE_LINE_COMMENT_BY_SUFFIX}
+        if not candidate.is_file() or not (scanned or _PINNED_COPY_TEST_PATH_RE.match(path)):
             continue
         try:
             text = candidate.read_text(encoding="utf-8", errors="ignore")
@@ -2033,9 +2315,11 @@ def collect_findings(base: str, *, agent_rules_only: bool = False) -> list[Findi
     agent_rule_findings = [
         *check_code_comments(added, sources),
         *check_raw_page_headings(added),
+        *check_pinned_copy(added, sources),
         *check_cloud_provider_dependencies(added, sources),
         *check_new_env_reads(added, _env_name_exists_at(base), sources),
         *check_async_route_blocking_repo(added, sources),
+        *check_async_blocking_on_added_lines(added, sources),
         *check_markitdown_imports(added, sources),
         *check_stale_model_ids(added, latest_models(_read_or_empty(REPO_ROOT / LATEST_MODELS_PATH))),
         *check_cli_click_imports(added, sources),

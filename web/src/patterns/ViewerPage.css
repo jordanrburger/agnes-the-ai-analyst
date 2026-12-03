@@ -242,6 +242,23 @@ body:has(.viewer-page[data-page-scroll]) {
   }
 }
 
+/* An app page that lives in the sidebar reads like any other Agnes page: the shared page header,
+   with the same left edge and top space as an index page. */
+.viewer-page__native {
+  flex: none;
+  padding: 24px 32px 4px;
+}
+
+.viewer-page__native .page-header {
+  margin-bottom: 0;
+}
+
+@media (max-width: 767px) {
+  .viewer-page__native {
+    padding: 16px 16px 4px;
+  }
+}
+
 @media (max-width: 1024px) {
   .viewer-page > .record-bar {
     transition:

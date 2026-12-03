@@ -7,6 +7,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -26,6 +27,10 @@ REVIEWER = "agnes-reviewer-ui"
 JOURNEY_BRIEF = "Journey walkthrough"
 APP_REVIEWERS = ("agnes-app-reviewer", "agnes-prototype-reviewer")
 REVIEWER_AGENTS = (REVIEWER, *APP_REVIEWERS)
+_REVIEWER_NAMES = "|".join(re.escape(name) for name in REVIEWER_AGENTS)
+REVIEWER_BRIEF = re.compile(
+    rf"\bYou are (?:the |an? )?[`*\"']*(?:{_REVIEWER_NAMES})\b|agents/(?:{_REVIEWER_NAMES})\.(?:md|toml)\b"
+)
 STATE_DIR = Path(tempfile.gettempdir()) / "agnes-ui-review-gate"
 BLOB_DIR = STATE_DIR / "blobs"
 CACHED = "c:"
@@ -561,9 +566,9 @@ def ui_flow():
 
 def is_person_prompt(payload: dict) -> bool:
     prompt = payload.get("prompt")
-    if not isinstance(prompt, str) or payload.get("wakeupSource"):
+    if not isinstance(prompt, str) or payload.get("wakeupSource") or actor_of(payload) != "main":
         return False
-    return not prompt.lstrip().startswith("<") and not any(name in prompt for name in REVIEWER_AGENTS)
+    return not prompt.lstrip().startswith("<") and not REVIEWER_BRIEF.search(prompt)
 
 
 def flow_stop(root: Path, branch_name: str, session_edited_ui: bool) -> dict | None:

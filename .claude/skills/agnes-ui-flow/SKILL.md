@@ -202,8 +202,11 @@ of finished work. They do nothing technical: no git, no setup, no code.
   per page to the inventory and compare its before and after captures; a
   page behind a switch that is off is turned on for the captures in the local
   admin server-config editor, not left unchecked. Name
-  each edited pattern under `Proposals:` with the pages that use it (the gate
-  refuses a note that leaves one out). Only the source of an existing
+  each edited pattern under `Proposals:` with the pages that use it, one entry
+  per pattern that starts with its name (the gate refuses a note that leaves
+  one out); a pattern changed in a stylesheet several patterns share, such
+  as `patterns.css`, is written with that file in parentheses right after
+  its name: `Note (patterns.css): Chat, Handover`. Only the source of an existing
   pattern is open (`web/src/patterns/<Name>.tsx`, `.ts`, `.css`): its
   catalogue, guards, baselines, fixtures and stories stay closed, and no
   pattern file is added or removed. A

@@ -193,6 +193,28 @@ def test_a_prototype_keeps_rules_but_may_fix_a_pattern_it_names_as_a_proposal(sa
         flow.pattern_proposal_todo(flow.PROTOTYPE, [PATTERN_FILE], "Proposals: ListRow, used by Inbox\n", "x") is None
     )
     assert flow.pattern_proposal_todo(flow.IMPLEMENTATION, [PATTERN_FILE], "Proposals: none\n", "x") is None
+    lowercase = "web/src/patterns/toast.tsx"
+    assert flow.pattern_proposal_todo(flow.PROTOTYPE, [lowercase], "Proposals: toast, used by Chat\n", "x") is None
+    only_mentioned = flow.pattern_proposal_todo(
+        flow.PROTOTYPE,
+        [PATTERN_FILE, lowercase],
+        "Proposals: ListRow, used by Inbox; the undo toast still works\n",
+        "x",
+    )
+    assert only_mentioned is not None and "toast" in only_mentioned.text
+    shared = "web/src/patterns/patterns.css"
+    by_pattern_only = flow.pattern_proposal_todo(flow.PROTOTYPE, [shared], "Proposals: Note, used by Chat\n", "x")
+    assert by_pattern_only is not None and "patterns.css" in by_pattern_only.text
+    assert flow.pattern_proposal_todo(flow.PROTOTYPE, [shared], "Proposals: Note (patterns.css), Chat\n", "x") is None
+    both = [shared, "web/src/patterns/agents.css"]
+    assert (
+        flow.pattern_proposal_todo(flow.PROTOTYPE, both, "Proposals: Note (patterns.css, agents.css): Chat\n", "x")
+        is None
+    )
+    by_file = "Proposals: 1. ListRow.tsx: Inbox\n2. Note (web/src/patterns/patterns.css): Chat\n"
+    assert flow.pattern_proposal_todo(flow.PROTOTYPE, [PATTERN_FILE, shared], by_file, "x") is None
+    in_another_entry = "Proposals: ListRow, Inbox, compared with patterns.css before\n"
+    assert flow.pattern_proposal_todo(flow.PROTOTYPE, [shared], in_another_entry, "x") is not None
     (sandbox.root / PATTERN_FILE).unlink()
     assert sandbox.codes() == ["protected"]
 

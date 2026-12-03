@@ -41,7 +41,6 @@ from src.artifacts.links import SNIPPET_START, SNIPPET_STOP
 from src.artifacts.properties import as_map
 from src.artifacts.snippet_text import plain_markdown
 from src.artifacts.topics import normalize_topic
-from src.db_pg import capped_statements, exceeded_statement_bound, statement_budget_ms
 from src.repositories.artifact_previews_pg import rendered_lateral
 from src.request_memo import memoized_repo_read
 
@@ -1769,7 +1768,6 @@ class ArtifactsPgRepository:
         memory_deadline: float | None = None,
         windows: int = CANDIDATE_WINDOWS,
         index_model: str | None = None,
-        on_exact_cut: Callable[[], None] | None = None,
         **filters: Any,
     ) -> list[dict[str, Any]]:
         from src.repositories.artifact_search_sections_pg import (
@@ -1826,18 +1824,9 @@ class ArtifactsPgRepository:
                     rows = conn.execute(sa.text(statement), {**params, "ann": ann}).mappings().all()
                     if sum(1 for r in rows if r["in_top"] and r["rn"] == 1) >= enough:
                         return _semantic_entries(rows)
-            statement = _semantic_candidates_sql(where, None, pages=include_pages)
-            remaining = statement_budget_ms()
-            has_nearest = any(r["in_top"] for r in rows)
-            cap = max(1, remaining // 2) if has_nearest and remaining is not None else 0
-            try:
-                with capped_statements(cap):
-                    rows = conn.execute(sa.text(statement), params).mappings().all()
-            except sa.exc.DBAPIError as exc:
-                if not cap or not exceeded_statement_bound(exc):
-                    raise
-                if on_exact_cut is not None:
-                    on_exact_cut()
+            if not any(r["in_top"] for r in rows):
+                statement = _semantic_candidates_sql(where, None, pages=include_pages)
+                rows = conn.execute(sa.text(statement), params).mappings().all()
         return _semantic_entries(rows)
 
     def _nearby_where(self, user_id: str, scope: dict[str, Any]) -> tuple[str, dict[str, Any]]:

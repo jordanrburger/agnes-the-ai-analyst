@@ -142,6 +142,7 @@ class MemorySignalPlacementsPgRepository:
             "ms.signal_kind, ms.subject, ms.statement, ms.audience_hint, ms.entities, ms.origin, "
             f"{question_key_sql('ms.subject')} AS k FROM memory_signals ms "
             f"WHERE {visible_sql('ms')} AND ms.signal_kind = 'knowledge_missing' AND ms.origin = 'session_analysis' "
+            "AND ms.mirrored_from IS NULL "
             "AND ms.withdrawn_at IS NULL AND ms.owner_user_id IS NULL AND ms.prompt_version <= :pv "
             "AND ms.prompt_version = coalesce((SELECT max(c.prompt_version) FROM memory_signal_captures c "
             f"WHERE {visible_sql('c')} AND c.source = ms.source AND c.thread_id = ms.thread_id "

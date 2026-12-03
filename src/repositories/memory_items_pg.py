@@ -35,14 +35,15 @@ _DUE_FOR_RECHECK = sa.text(
     "SELECT i.id, i.current_revision AS revision, r.scope, i.recheck_requested_at IS NOT NULL AS requested "
     "FROM memory_items i JOIN memory_item_revisions r ON r.item_id = i.id AND r.revision = i.current_revision "
     f"AND {visible_sql('r')} "
-    f"WHERE {visible_sql('i')} AND i.status = 'active' AND i.scope_kind IN ('all', 'group') "
-    "AND EXISTS (SELECT 1 FROM memory_checks c WHERE c.item_id = i.id AND c.status = 'active') "
+    f"WHERE {visible_sql('i')} AND i.mirrored_from IS NULL AND i.status = 'active' AND i.scope_kind IN ('all', 'group') "
+    "AND EXISTS (SELECT 1 FROM memory_checks c WHERE c.item_id = i.id AND c.status = 'active' "
+    "AND c.mirrored_from IS NULL) "
     "AND (i.recheck_requested_at IS NOT NULL OR (:interval > 0 AND "
     "COALESCE(i.last_checked_at, i.updated_at) < CAST(:now AS timestamptz) - make_interval(days => :interval))) "
     "ORDER BY (i.recheck_requested_at IS NULL), COALESCE(i.last_checked_at, i.updated_at), i.id LIMIT :limit"
 )
 _STALE_WHERE = (
-    "i.status = 'active' AND i.scope_kind IN ('all', 'group') AND i.updated_at < :cutoff "
+    "i.mirrored_from IS NULL AND i.status = 'active' AND i.scope_kind IN ('all', 'group') AND i.updated_at < :cutoff "
     f"AND NOT EXISTS (SELECT 1 FROM memory_item_usage u WHERE u.item_id = i.id AND u.first_seen_at >= :cutoff "
     f"AND {visible_sql('u')}) "
     "AND NOT EXISTS (SELECT 1 FROM memory_check_evaluations e WHERE e.item_id = i.id AND e.trigger = 'recheck' "
@@ -57,7 +58,7 @@ _STALE_CANDIDATES = sa.text(
 )
 _STILL_STALE = sa.text(f"SELECT 1 FROM memory_items i WHERE i.id = :item_id AND {visible_sql('i')} AND {_STALE_WHERE}")
 _WITHOUT_CHECKS_WHERE = (
-    "i.status = 'active' AND i.scope_kind IN ('all', 'group') "
+    "i.mirrored_from IS NULL AND i.status = 'active' AND i.scope_kind IN ('all', 'group') "
     "AND NOT EXISTS (SELECT 1 FROM memory_checks c WHERE c.item_id = i.id AND c.status = 'active') "
     "AND NOT EXISTS (SELECT 1 FROM memory_check_evaluations e WHERE e.item_id = i.id AND e.trigger = 'recheck' "
     "AND e.item_revision = i.current_revision AND e.reason = :not_drafted)"
@@ -575,7 +576,7 @@ class MemoryItemsPgRepository:
             .subquery()
         )
         stmt = (
-            sa.select(ranked, items.c.status.label("item_status"), items.c.private_source_at)
+            sa.select(ranked, items.c.status.label("item_status"), items.c.private_source_at, items.c.mirrored_from)
             .join(items, items.c.id == ranked.c.item_id)
             .where(
                 ranked.c.created_at >= since,

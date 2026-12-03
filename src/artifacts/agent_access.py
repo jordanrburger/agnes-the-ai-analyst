@@ -509,9 +509,10 @@ def read_query(
 
     artifact = as_seen_at(artifact, level)
     if live is None:
+        from src.artifacts.ledger_access import attribute
         from src.artifacts.live_data import live_data_service
 
-        live = live_data_service()
+        live = attribute(live_data_service(), "agent_access")
 
     mode = artifact.get("data_mode") or "none"
     if mode == "none":

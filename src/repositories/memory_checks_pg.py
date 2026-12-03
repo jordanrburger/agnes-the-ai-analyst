@@ -12,6 +12,7 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection, Engine
 
+from src.instance_mirror.gate import own_clause
 from src.brain_testing.visibility import visible
 from src.corporate_memory.candidates import candidate_item_id
 from src.corporate_memory.check_budget import CHECK_DRAFT_PURPOSE, CHECK_WORKLOAD
@@ -207,7 +208,12 @@ class MemoryChecksPgRepository:
                 .over(partition_by=checks.c.item_id, order_by=(checks.c.created_at.desc(), checks.c.id))
                 .label("_rank"),
             )
-            .where(checks.c.item_id.in_(wanted), checks.c.status == CHECK_ACTIVE, _visible_source(reader, checks))
+            .where(
+                checks.c.item_id.in_(wanted),
+                checks.c.status == CHECK_ACTIVE,
+                _visible_source(reader, checks),
+                own_clause(checks),
+            )
             .subquery()
         )
         stmt = (

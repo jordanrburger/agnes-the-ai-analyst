@@ -734,7 +734,7 @@ def test_a_picked_run_result_resolves_without_an_ordinary_snapshot(world, monkey
     runs = type("Runs", (), {"action_result": lambda self, artifact, rid, reader, **kw: run if rid == "r1" else None})
     monkeypatch.setattr(_Manifest, "names", frozenset({*ROWS, "lazy"}), raising=False)
     monkeypatch.setattr(_Manifest, "get", lambda self, name: _Query(name))
-    monkeypatch.setattr("src.artifacts.filtered_runs.filtered_runs", lambda: runs())
+    monkeypatch.setattr("src.artifacts.filtered_runs.filtered_runs", lambda consumer: runs())
     cell = {"query": "lazy", "field": "value", "result": "r1", "source": "component", "text": "7"}
 
     picked = ground_rich(
@@ -756,7 +756,7 @@ def test_a_picked_filtered_cell_brings_the_rows_of_its_own_result(world, monkeyp
     run = {"state": "ready", "query": "revenue_by_region", "columns": ["region", "revenue"], "rows": [["DE", 20]]}
     runs = type("Runs", (), {"action_result": lambda self, artifact, rid, reader, **kw: run if rid == "r1" else None})
     monkeypatch.setattr(_Manifest, "names", frozenset(ROWS), raising=False)
-    monkeypatch.setattr("src.artifacts.filtered_runs.filtered_runs", lambda: runs())
+    monkeypatch.setattr("src.artifacts.filtered_runs.filtered_runs", lambda consumer: runs())
     cell = {
         "query": "revenue_by_region",
         "field": "revenue",

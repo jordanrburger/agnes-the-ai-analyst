@@ -694,15 +694,38 @@ def note_todos(sandbox: Sandbox, mode: str, changed_at: float, changed: list[str
     return todos + ([proposal] if proposal else []), screenshots_enough
 
 
+def proposal_name(pattern_file: str) -> str:
+    name = Path(pattern_file).name
+    return name if name[:1].islower() and name.endswith(".css") else name.split(".")[0]
+
+
+ENTRY_SUBJECT = re.compile(r"[`*\s]*(?P<name>[\w./-]+)[`*]*\s*(?:\((?P<files>[^)]*)\))?")
+ENTRY_MARKER = re.compile(r"^\s*(?:[-*]|\d+[.)])\s+")
+
+
+def proposal_entries(note: str) -> list[str]:
+    lines = (ENTRY_MARKER.sub("", line) for line in field_block(note, "Proposals:"))
+    return [entry.strip() for line in lines for entry in line.split(";")]
+
+
+def entry_names(entry: str, pattern_file: str) -> bool:
+    subject = ENTRY_SUBJECT.match(entry)
+    if subject is None:
+        return False
+    aliases = {proposal_name(pattern_file), Path(pattern_file).name, pattern_file}
+    listed = re.split(r"[\s,`*]+", subject.group("files") or "")
+    return not aliases.isdisjoint((subject.group("name").rstrip("."), *listed))
+
+
 def pattern_proposal_todo(mode: str, changed: list[str], note: str, where: str) -> Todo | None:
     if mode != PROTOTYPE:
         return None
-    proposals = " ".join(field_block(note, "Proposals:"))
+    entries = proposal_entries(note)
     unnamed = sorted(
         {
-            name
-            for name in (Path(p).name.split(".")[0] for p in changed if p.startswith(PATTERNS_PREFIX))
-            if not re.search(rf"\b{re.escape(name)}\b", proposals)
+            proposal_name(p)
+            for p in changed
+            if p.startswith(PATTERNS_PREFIX) and not any(entry_names(entry, p) for entry in entries)
         }
     )
     if not unnamed:
@@ -710,7 +733,9 @@ def pattern_proposal_todo(mode: str, changed: list[str], note: str, where: str) 
     return Todo(
         "pattern-proposal",
         f"this prototype changes shared patterns the note does not name ({', '.join(unnamed)}): name each under "
-        f"`Proposals:` in {where} with the pages that use it and that they look and behave as before",
+        f"`Proposals:` in {where}, one entry per pattern that starts with its name, then the pages that use it and "
+        "that they look and behave as before; a pattern changed in a stylesheet several patterns share is written "
+        "with that file in parentheses right after its name, as in `Note (patterns.css): Chat, Handover`",
     )
 
 

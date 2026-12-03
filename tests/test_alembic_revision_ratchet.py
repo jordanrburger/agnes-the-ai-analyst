@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -7,6 +8,11 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[1]
 MANIFEST_PATH = REPO_ROOT / "migrations" / "shipped"
 MANIFEST_README = "README"
+LAST_NUMBERED_ON_MAIN = 731
+NUMBERED_STILL_IN_REVIEW = frozenset(
+    {"0732_agent_flag_details", "0732_brain_test_real_rows", "0732_package_access_proposals"}
+)
+SHIPPED_REDUNDANT_PARENTS = ["0211_wallet_scan_failure"]
 
 
 def _script_directory():
@@ -94,6 +100,43 @@ def test_migration_chain_has_a_single_root():
     script = _script_directory()
 
     assert script.get_bases() == ["0001_baseline"], script.get_bases()
+
+
+def _redundant_parents(graph) -> list[str]:
+    from scripts.ops.alembic_downgrade import closure
+
+    return sorted(
+        revision
+        for revision, parents in graph.items()
+        if len(parents) > 1 and any(parent in closure(graph, parents - {parent}) for parent in parents)
+    )
+
+
+def test_no_revision_names_a_parent_that_another_parent_already_includes():
+    from scripts.ops.alembic_downgrade import local_graph
+
+    assert _redundant_parents({"a": frozenset(), "b": frozenset("a"), "c": frozenset("ab")}) == ["c"]
+    assert _redundant_parents(local_graph(_script_directory())) == SHIPPED_REDUNDANT_PARENTS, (
+        "down_revision must not list a revision that another listed parent descends from: drop the older one"
+    )
+
+
+def test_no_revision_uses_depends_on():
+    script = _script_directory()
+
+    assert [r.revision for r in script.walk_revisions("base", "heads") if r.dependencies] == []
+
+
+def test_a_new_revision_has_a_dated_id():
+    def allowed(revision: str) -> bool:
+        numbered = re.match(r"(\d{4})_", revision)
+        if numbered:
+            return int(numbered[1]) <= LAST_NUMBERED_ON_MAIN or revision in NUMBERED_STILL_IN_REVIEW
+        return re.match(r"\d{6}_", revision) is not None
+
+    offenders = sorted(r for r in _chain_ids(_script_directory()) if not allowed(r))
+
+    assert not offenders, f"create revisions with scripts/dev/new_migration.py <slug>, not by hand: {offenders}"
 
 
 @pytest.mark.parametrize(

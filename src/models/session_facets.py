@@ -34,6 +34,7 @@ from src.models.brain_testing import TestRunTagged
 
 class SessionFacet(TestRunTagged, Base):
     __tablename__ = "session_facets"
+    mirrored_from: Mapped[str | None] = mapped_column(String, nullable=True)
 
     source: Mapped[str] = mapped_column(String, primary_key=True)
     thread_id: Mapped[str] = mapped_column(String, primary_key=True)

@@ -28,13 +28,27 @@ def _load(name: str, path: Path):
     if spec is None or spec.loader is None:
         raise SystemExit(f"{path} not found")
     module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
     spec.loader.exec_module(module)
     return module
 
 
 HERE = Path(__file__).resolve()
 classify_regression = _load("build_report", HERE.with_name("build_report.py")).classify_regression
-find_secrets = _load("scan_secrets", HERE.parents[4] / "scripts" / "rc" / "scan_secrets.py").find_secrets
+RC_SCRIPTS = HERE.parents[4] / "scripts" / "rc"
+SUITE_PREFIX = "tests/remote/"
+QA_LABEL = "QA"
+SUITE_CHARTER = "baseline"
+FAILING = ("failed", "xfailed")
+NOT_FAILING_CLASS = "known_now_passing"
+CLOSED_STATES = ("Done", "Canceled", "Duplicate")
+EVIDENCE_DIRS = {"evidence", "shots"}
+UPGRADE_DOMAIN = "domain:operation"
+find_secrets = _load("scan_secrets", RC_SCRIPTS / "scan_secrets.py").find_secrets
+domains = _load("rc_domains", RC_SCRIPTS / "domains.py")
+reporter = _load("rc_linear_report", RC_SCRIPTS / "linear_report.py")
+domain_for_key = reporter.with_upgrade_domain(domains.domain_for, UPGRADE_DOMAIN)
+summary = _load("rc_summarize_junit", RC_SCRIPTS / "summarize_junit.py")
 
 
 def load_jsonl(path: Path) -> list[dict]:
@@ -54,6 +68,10 @@ def findings(run: Path) -> dict[str, dict]:
     for override in load_jsonl(run / "triage" / "lead.jsonl"):
         if override["id"] in out:
             out[override["id"]].update({k: v for k, v in override.items() if k not in ("id", "charter")})
+    if any(finding.get("key") is not None or finding.get("tests") is not None for finding in out.values()):
+        keys = suite_keys(run)
+        for finding in out.values():
+            finding["suite_keys"] = keys
     return out
 
 
@@ -75,9 +93,83 @@ def priority_of(finding: dict, plain: dict) -> str:
     return "low"
 
 
+def is_baseline_instance(path: Path) -> bool:
+    return SUITE_CHARTER in path.parts[:-1] or SUITE_CHARTER in re.split(r"[.-]", path.stem)
+
+
+def suite_keys(run: Path) -> dict[str, str]:
+    keys: dict[str, str] = {}
+    root = run / SUITE_CHARTER
+    reports = [path for path in sorted(root.rglob("*")) if EVIDENCE_DIRS.isdisjoint(path.relative_to(root).parts[:-1])]
+    for path in reports:
+        if path.suffix != ".xml" or is_baseline_instance(path.relative_to(root)):
+            continue
+        try:
+            cases = summary.parse_junit(path)
+        except summary.InputError as error:
+            raise SystemExit(f"{path.relative_to(run)}: unreadable junit ({type(error).__name__})") from None
+        keys.update({case.node_id: summary.group_key(case.node_id)[0] for case in cases if case.outcome in FAILING})
+    for path in reports:
+        if path.name != "result.json" or is_baseline_instance(path.relative_to(root)):
+            continue
+        for found in json.loads(path.read_text()).get("findings") or []:
+            if found.get("class") == NOT_FAILING_CLASS:
+                continue
+            keys[found["key"]] = found["key"]
+            keys.update(dict.fromkeys(found.get("node_ids") or [], found["key"]))
+    return keys
+
+
+def suite_names(finding: dict) -> list[str]:
+    key, tests = finding.get("key"), finding.get("tests")
+    names = ([] if key is None else [key]) + ([] if tests is None else tests if isinstance(tests, list) else [tests])
+    if not all(isinstance(name, str) and name.strip() for name in names):
+        raise SystemExit(f"{finding['id']}: key must be text and tests a list of test node ids")
+    return [name.strip().removeprefix(SUITE_PREFIX) for name in names]
+
+
+def keys_of(finding: dict) -> list[str]:
+    names = suite_names(finding)
+    known = finding.get("suite_keys") or {}
+    unknown = [name for name in names if name not in known]
+    if unknown:
+        raise SystemExit(
+            f"{finding['id']}: {shown(unknown)} is in no result.json or junit under {SUITE_CHARTER}/; copy the name "
+            "from there (re-run the test with --junitxml when there is none)"
+        )
+    return list(dict.fromkeys(known[name] for name in names))
+
+
+def fingerprints_of(finding: dict) -> list[str]:
+    keys = keys_of(finding)
+    if finding["charter"] == SUITE_CHARTER and not keys:
+        raise SystemExit(f"{finding['id']}: a finding of the deterministic suite needs tests (or key) to be filed")
+    return list(dict.fromkeys(reporter.fingerprint(key) for key in keys))
+
+
+def domain_of(finding: dict) -> str:
+    label = finding.get("domain")
+    if label is not None:
+        known = domains.load_domains().labels
+        if not isinstance(label, str) or label not in known:
+            raise SystemExit(f"{finding['id']}: domain {shown(label)} is not one of {sorted(known)}")
+        return label
+    keys = keys_of({**finding, "key": None}) or keys_of(finding)
+    if keys:
+        return domain_for_key(keys[0])[0]
+    return domains.load_domains().fallback
+
+
 def labels_of(finding: dict) -> list[str]:
     area = "Web app" if finding.get("surface") == "UI" else "Platform"
-    return ["Bug", "Fix", area]
+    return ["Bug", "Fix", QA_LABEL, area, domain_of(finding)]
+
+
+def with_fingerprints(body: str, members: list[dict]) -> str:
+    marks = list(dict.fromkeys(fp for finding in members for fp in fingerprints_of(finding)))
+    if not marks:
+        return body
+    return body.rstrip("\n") + "\n\n" + "\n".join(reporter.FINGERPRINT_PREFIX + fp for fp in marks) + "\n"
 
 
 def shown(value) -> str:
@@ -249,8 +341,12 @@ def comment_body(meta: dict, finding: dict, mapping: dict, has_zip: bool) -> str
 
 def is_reuse(match: dict) -> bool:
     return match.get("relation") == "duplicate" or (
-        match.get("relation") == "incomplete-fix" and match.get("match_state") not in ("Done", "Canceled")
+        match.get("relation") == "incomplete-fix" and match.get("match_state") not in CLOSED_STATES
     )
+
+
+def closed_matches(matches: dict[str, dict]) -> dict[str, str]:
+    return {fid: match["match"] for fid, match in matches.items() if match.get("relation") == "incomplete-fix"}
 
 
 def eligible(fid: str, finding: dict | None, plain: dict | None, args, match: dict | None = None) -> bool:
@@ -312,7 +408,6 @@ def filed_members(ledger_rows: list[dict]) -> dict[str, str]:
 
 
 def merged_row(run, out, meta, group, members, all_findings, plain_all, mapping) -> dict:
-    first = all_findings[members[0]]
     rel_paths = [p for fid in members for p in evidence_paths(run, all_findings[fid])]
     name = "+".join(members)
     archive = build_zip(run, out, name, rel_paths)
@@ -347,7 +442,8 @@ def merged_row(run, out, meta, group, members, all_findings, plain_all, mapping)
             ),
         ]
     )
-    (out / f"{name}.md").write_text(body + "\n")
+    (out / f"{name}.md").write_text(with_fingerprints(body + "\n", [all_findings[fid] for fid in members]))
+    labels, *_ = [labels_of(all_findings[fid]) for fid in members]
     rank = min(PRIORITY[priority_of(all_findings[f], plain_all[f])] for f in members)
     return {
         "finding": name,
@@ -356,7 +452,9 @@ def merged_row(run, out, meta, group, members, all_findings, plain_all, mapping)
         "target": None,
         "title": f"{', '.join(members)}: {group['title']}",
         "priority": next(k for k, v in PRIORITY.items() if v == rank),
-        "labels": labels_of(first),
+        "labels": labels,
+        "fingerprints": {fid: fingerprints_of(all_findings[fid]) for fid in members},
+        "closed_matches": closed_matches({fid: mapping.get(fid, {}) for fid in members}),
         "body": str(out / f"{name}.md"),
         "zip": str(archive) if archive else None,
     }
@@ -464,6 +562,7 @@ def plan(args) -> list[dict]:
             assert plain is not None
             title = f"{fid}: {plain['title']['en']}"
             body = issue_body(meta, finding, plain, match, archive.name if archive else None, rel_paths)
+            body = with_fingerprints(body, [finding])
         (out / f"{fid}.md").write_text(body)
         rows.append(
             {
@@ -474,6 +573,8 @@ def plan(args) -> list[dict]:
                 "title": title,
                 "priority": priority_of(finding, plain or {}),
                 "labels": labels_of(finding),
+                "fingerprints": {fid: fingerprints_of(finding)},
+                "closed_matches": {} if reuse else closed_matches({fid: match}),
                 "body": str(out / f"{fid}.md"),
                 "zip": str(archive) if archive else None,
             }
@@ -506,6 +607,153 @@ def linear(*argv: str) -> str:
     if result.returncode != 0:
         raise RuntimeError(f"linear {' '.join(argv[:2])} failed: {result.stderr.strip()[:300]}")
     return result.stdout
+
+
+OPEN_MATCHES_QUERY = """
+query($key: String!, $text: String!, $closed: [String!]!, $first: Int!, $after: String) {
+  issues(first: $first, after: $after, filter: {
+    team: {key: {eq: $key}}, description: {contains: $text}, state: {type: {nin: $closed}}
+  }) {
+    nodes { id identifier url createdAt archivedAt description state { type } comments(first: 1) { nodes { body } } }
+    pageInfo { hasNextPage endCursor }
+  }
+}
+"""
+
+
+def open_matches(team: str, fp: str) -> list[str]:
+    variables: dict = {
+        "key": team,
+        "text": reporter.FINGERPRINT_PREFIX + fp,
+        "closed": list(reporter.CLOSED_STATE_TYPES),
+        "first": reporter.PAGE_SIZE,
+    }
+    nodes: list[dict] = []
+    page = {"hasNextPage": True, "endCursor": None}
+    while page["hasNextPage"]:
+        variables["after"] = page["endCursor"]
+        answer = json.loads(linear("api", OPEN_MATCHES_QUERY, "--variables-json", json.dumps(variables)))
+        issues = (answer.get("data") or {}).get("issues")
+        if answer.get("errors") or not issues:
+            raise RuntimeError("linear api gave no issues for the fingerprint lookup")
+        nodes += issues["nodes"]
+        page = issues["pageInfo"]
+    return [issue.identifier for issue in reporter.issues_marked_with(nodes, fp) if not issue.closed]
+
+
+TARGET_QUERY = "query($id: String!) { issue(id: $id) { archivedAt team { key } state { type } } }"
+
+
+def target_state(issue: str) -> tuple[str, bool]:
+    answer = json.loads(linear("api", TARGET_QUERY, "--variables-json", json.dumps({"id": issue})))
+    node = (answer.get("data") or {}).get("issue")
+    if answer.get("errors") or not node:
+        raise RuntimeError(f"linear api gave no issue {issue}")
+    is_open = not node["archivedAt"] and node["state"]["type"] not in reporter.CLOSED_STATE_TYPES
+    return node["team"]["key"], is_open
+
+
+def refuse_stale_matches(team: str, rows: list[dict]) -> None:
+    targets = {row["target"]: row["finding"] for row in rows if row["action"] == "comment"}
+    closed = [f"{finding} is mapped to {issue}" for issue, finding in targets.items() if target_state(issue) != (team, True)]
+    if closed:
+        raise SystemExit(
+            f"{closed}: the issue is closed or not in team {team}. Wrong team: correct the issue. Closed: map it as "
+            "related (or incomplete-fix with its match_state) and, when the finding's status is duplicate, set it "
+            "back to confirmed in triage/lead.jsonl. Then re-run --apply"
+        )
+    reopened = [
+        f"{member} continues {issue}"
+        for row in rows
+        for member, issue in row["closed_matches"].items()
+        if target_state(issue) != (team, False)
+    ]
+    if reopened:
+        raise SystemExit(f"{reopened}: the issue is open again or not in team {team}; refresh its mapping, then re-run --apply")
+
+
+def refuse_duplicates(team: str, rows: list[dict]) -> None:
+    owners: dict[str, dict[str, str]] = {}
+    creating: dict[str, set[str]] = {}
+    for row in rows:
+        for member, marks in row["fingerprints"].items():
+            for fp in marks:
+                owners.setdefault(fp, {})[member] = row["target"] or row["finding"]
+                if row["action"] == "create":
+                    creating.setdefault(fp, set()).add(member)
+    problems = []
+    open_owners = {fp: open_matches(team, fp) for fp in owners}
+    owned = {
+        (member, issue)
+        for fp, members in owners.items()
+        for member in members
+        for issue in open_owners[fp]
+    }
+    for fp, members in owners.items():
+        if len(set(members.values())) > 1 and (fp in creating or not open_owners[fp]):
+            problems.append(
+                f"{sorted(members)} are the same failure: merge them in merge.json, map them to the same issue, "
+                "or list the tests of one in the tests of the other and close it as resolved"
+            )
+        found = open_owners[fp]
+        if len(found) > 1:
+            problems.append(f"{sorted(members)} is open more than once, as {sorted(found)}: keep its rc-fingerprint line on one")
+        if fp in creating:
+            problems += [
+                f"{sorted(creating[fp])} already open as {issue}: map each as a duplicate in linear_map.jsonl"
+                for issue in found
+            ]
+        elif found and all((member, target) in owned for member, target in members.items()):
+            for member, target in members.items():
+                if target not in found:
+                    print(
+                        f"{member} is commented on {target}; its other test is open as {sorted(found)}",
+                        file=sys.stderr,
+                    )
+        elif found and set(members.values()) - set(found):
+            problems.append(
+                f"{sorted(members)} mapped to {sorted(set(members.values()))} but already open as {sorted(found)}: "
+                "correct linear_map.jsonl"
+            )
+        elif not found:
+            for target in sorted(set(members.values())):
+                problems.append(
+                    f"{sorted(members)}: add the line '{reporter.FINGERPRINT_PREFIX}{fp}' to the description of {target}"
+                )
+    if problems:
+        raise SystemExit("; ".join(problems) + "; then re-run --apply")
+
+
+def refuse_unmarked(team: str, run: Path, ledger_rows: list[dict]) -> None:
+    known = findings(run)
+    problems = []
+    for row in ledger_rows:
+        members = [known[m] for m in members_of(row) if m in known]
+        if not any(m["charter"] == SUITE_CHARTER or suite_names(m) for m in members):
+            continue
+        marks = list(dict.fromkeys(fp for member in members for fp in fingerprints_of(member)))
+        owner_team, is_open = target_state(row["issue"])
+        if owner_team != team:
+            problems.append(f"{row['finding']} is filed as {row['issue']}, which is not in team {team}")
+            continue
+        for fp in marks:
+            found = open_matches(team, fp)
+            if not found and not is_open:
+                continue
+            if not found and not row.get("attach_pending"):
+                print(
+                    f"{row['finding']}: no open issue carries '{reporter.FINGERPRINT_PREFIX}{fp}'; add the line to "
+                    f"{row['issue']} unless its finding was moved or fixed",
+                    file=sys.stderr,
+                )
+            elif not found:
+                problems.append(
+                    f"add the line '{reporter.FINGERPRINT_PREFIX}{fp}' to the description of {row['issue']}"
+                )
+            elif len(found) > 1 or (row.get("attach_pending") and found != [row["issue"]]):
+                problems.append(f"{row['finding']} is filed as {row['issue']} but open as {sorted(found)}: keep its rc-fingerprint line on one")
+    if problems:
+        raise SystemExit("; ".join(problems) + "; then re-run --apply")
 
 
 def record(ledger: Path, row: dict, issue: str, confirmed: bool, attach_pending: bool) -> None:
@@ -573,6 +821,18 @@ def apply(args, rows: list[dict]) -> None:
             "the line. Then re-run."
         )
     preflight(out, rows, load_ledger(ledger))
+    unfit = [
+        r["issue"]
+        for r in load_ledger(ledger)
+        if r.get("attach_pending") and target_state(r["issue"]) != (meta["team"], True)
+    ]
+    if unfit:
+        raise SystemExit(
+            f"{unfit} wait for evidence but are closed or not in team {meta['team']}; correct the issue in filed.jsonl"
+        )
+    refuse_unmarked(
+        meta["team"], Path(args.run_dir), [r for r in load_ledger(ledger) if r.get("attach_pending")]
+    )
     for pending in [r for r in load_ledger(ledger) if r.get("attach_pending")]:
         archive = out / f"{pending['finding']}-evidence.zip"
         if not archive.is_file():
@@ -583,6 +843,9 @@ def apply(args, rows: list[dict]) -> None:
         attach(out, pending["issue"], str(archive))
         record(ledger, pending, pending["issue"], confirmed=True, attach_pending=False)
         print(f"{pending['finding']}: attachment completed on {pending['issue']}")
+    refuse_unmarked(meta["team"], Path(args.run_dir), load_ledger(ledger))
+    refuse_stale_matches(meta["team"], rows)
+    refuse_duplicates(meta["team"], rows)
     for row in rows:
         if row["action"] == "create":
             argv = ["issue", "create", "--team", meta["team"], "--no-use-default-template", "-t", row["title"], "--description-file", row["body"]]

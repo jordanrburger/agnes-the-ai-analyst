@@ -472,7 +472,7 @@ def test_undo_refuses_while_a_message_is_landing_on_the_agent(creation_world, mo
     assert agents_repo().get_by_id(made["agent_id"])["deleted_at"] is None
 
 
-def test_a_greeting_leads_the_open_check_and_a_settled_agent_asks_nothing(creation_world):
+def test_a_new_agent_opens_with_its_greeting_alone(creation_world):
     from src.repositories import agent_conversation_repo, agents_repo, chat_message_repo
 
     world = creation_world
@@ -496,8 +496,8 @@ def test_a_greeting_leads_the_open_check_and_a_settled_agent_asks_nothing(creati
     assert main.thread_agent_post_seq > main.thread_read_seq
     assert agent_conversation_repo().main_summaries_for_user(OWNER)[main.id].last_inbound_at is not None
 
-    _agent, asked = opened(key="check-open", name="Check Open", greeting=greeting)
-    assert len(asked) == 1 and asked[0].startswith(greeting) and "check with you before acting" in asked[0]
+    _agent, unchecked = opened(key="check-open", name="Check Open", greeting=greeting)
+    assert unchecked == [greeting]
 
 
 @pytest.mark.parametrize("choice", ["writes", "outside", "deletes", "every_step"])
@@ -522,16 +522,16 @@ def test_check_before_settles_the_check_at_creation(creation_world, choice):
     assert [m.content for m in messages] == [greeting]
 
 
-def test_unknown_check_before_is_refused_and_absent_keeps_the_question(creation_world):
+def test_unknown_check_before_is_refused_and_absent_asks_nothing(creation_world):
     from src.repositories import chat_message_repo
 
     refused = _create(creation_world, _live_turn(creation_world), key="check-bad", check_before="never")
     assert refused.status_code == 422 and refused.json()["detail"]["code"] == "invalid_check_before"
 
-    asked = _create(creation_world, _live_turn(creation_world), key="check-absent", check_before="  ")
-    assert asked.status_code == 201, asked.text
-    messages = chat_message_repo().list_recent_messages(asked.json()["conversation_id"])
-    assert len(messages) == 1 and "check with you before acting" in messages[0].content
+    absent = _create(creation_world, _live_turn(creation_world), key="check-absent", check_before="  ")
+    assert absent.status_code == 201, absent.text
+    messages = chat_message_repo().list_recent_messages(absent.json()["conversation_id"])
+    assert len(messages) == 1 and "check with you before acting" not in messages[0].content
 
 
 def test_check_before_keeps_the_template_job(creation_world):

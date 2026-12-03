@@ -24,6 +24,7 @@ from src.artifacts import (
     run_dispatch,
 )
 from src.artifacts.errors import ArtifactError
+from src.artifacts.ledger_access import attributed_to
 from src.artifacts.fetch_live import (
     BUDGET_EXHAUSTED,
     BUSY,
@@ -257,6 +258,7 @@ def _rows_key(key: str, run_id: str) -> str:
     return f"{key}:rows:{run_id}"
 
 
+@attributed_to("certified_input")
 def with_rows(live: Any, artifact: dict, viewer: Any, name: str, entry: dict) -> dict | None:
     base = _key(artifact, live.manifest(artifact), viewer, name)
     raw = live.cache.kv_get(_rows_key(base, str(entry[ROWS_OF])))
@@ -298,6 +300,7 @@ def _key(artifact: dict, manifest: Any, viewer: dict, name: str) -> str:
     return f"{KEY_PREFIX}:{artifact['id']}:{person_id(viewer)}:g{generation}:{mode}:{manifest.hash}:{name}"
 
 
+@attributed_to("certified_input")
 def _load(live: Any, key: str) -> dict | None:
     raw = live.cache.kv_get(key)
     try:
@@ -614,6 +617,7 @@ def _remaining_s(entry: dict) -> int:
     return max(1, int((expires - datetime.now(UTC)).total_seconds()))
 
 
+@attributed_to("certified_input")
 def _commit(run: Run, query: Any, key: str, entry: dict, lines: list[str] | None) -> dict:
     live = run.live
     ledger_key = live._viewer_ledger_key(run.artifact, run.viewer)
@@ -688,6 +692,7 @@ def _identity(artifact: dict) -> tuple[int, str, Any]:
     )
 
 
+@attributed_to("certified_input")
 def _release(live: Any, key: str) -> None:
     gone = _load(live, key)
     if gone is not None and gone.get("run_id"):

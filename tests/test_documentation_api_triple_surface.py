@@ -3757,6 +3757,45 @@ _EXEMPT: dict[str, str] = {
         "MCP-exposed per the 'admin credential-provisioning writes' standing "
         "exemption in CONTRIBUTING.md: the request body carries the Storage token"
     ),
+    "/api/instance-mirror/manifest": (
+        "instance mirror export, source side — read only by a target instance's "
+        "mirror job with a `read:instance-mirror` service account token; a person, "
+        "an admin included, is refused, so no CLI command or MCP tool can call it"
+    ),
+    "/api/instance-mirror/rows": (
+        "instance mirror export page of sessions and Brain rows — machine-to-machine "
+        "for a target's mirror job only (scoped service account token); a bulk "
+        "export of other people's conversations is never an agent tool"
+    ),
+    "/api/instance-mirror/children": (
+        "instance mirror export of child rows — machine-to-machine for a target's "
+        "mirror job only (scoped service account token), same reasoning as /rows"
+    ),
+    "/api/instance-mirror/eligible": (
+        "instance mirror reconcile ids — machine-to-machine for a target's mirror "
+        "job only (scoped service account token), same reasoning as /rows"
+    ),
+    "/api/admin/instance-mirror/status": (
+        "instance mirror health on the target — CLI-reachable via `agnes admin "
+        "mirror status`, deliberately never MCP-exposed per the 'operator "
+        "security-posture diagnostics' standing exemption in CONTRIBUTING.md"
+    ),
+    "/api/admin/instance-mirror/runs": (
+        "queues an instance mirror sync or reset — CLI-reachable via `agnes admin "
+        "mirror run|reset`, never MCP-exposed per the 'admin credential-provisioning "
+        "writes' standing exemption: an operator action on the pipeline the token "
+        "write provisions, copying or deleting another instance's data in bulk"
+    ),
+    "/api/admin/instance-mirror/sample": (
+        "releases copied sessions for a deliberate paid re-run — CLI-reachable via "
+        "`agnes admin mirror sample add|clear`, never MCP-exposed: it lifts a cost "
+        "gate, an operator decision about spend"
+    ),
+    "/api/admin/instance-mirror/token": (
+        "the instance mirror source token presence/set/clear — write-only vault "
+        "write; CLI-reachable via `agnes admin mirror token set|clear|status`, "
+        "never MCP-exposed (same reasoning as `/api/admin/ops-export/token`)"
+    ),
     "/api/me/home-events": (
         "the Home page's own channel for reporting that a person opened Home or "
         "opened a number or a Needs you item from it — no CLI command and no MCP "
@@ -4067,6 +4106,18 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/agent-tasks/{task_id}/retry": _AGENT_TASK_OWNER_REASON,
     "/api/v1/agent-tasks/continue": _AGENT_TASK_SESSION_REASON,
     "/api/v1/agent-tasks/ask": _AGENT_QUESTION_ASK_REASON,
+    "/api/data-apps/{slug}/progress/{report}": (
+        "Home's report card reads an app's own progress for a month; an agent reads the same through the app's "
+        "declared read action with `data_app_action_call`, so no separate tool or command"
+    ),
+    "/api/v1/agent-flags/{flag_id}/dismiss": (
+        "a person's decision on a flag an agent raised, reachable as `agnes agent flag dismiss`; no MCP tool, "
+        "so an agent can't set aside its own findings on the person's behalf"
+    ),
+    "/api/v1/agent-flags/{flag_id}/undo-dismiss": (
+        "the person's own undo of their dismissal, reachable as `agnes agent flag undo-dismiss`; no MCP tool, "
+        "for the same reason as dismiss"
+    ),
     "/api/v1/agent-flags/{flag_id}/resolve": (
         "the running agent's own `flag_resolve` tool: only a run or conversation of the agent that raised the "
         "flag may resolve it, and the agent comes from the session, so it has no CLI verb"

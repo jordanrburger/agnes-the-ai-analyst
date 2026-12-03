@@ -709,6 +709,67 @@ def test_semantic_search_degrades_at_once_when_every_model_slot_is_busy(
     assert [r["id"] for r in body["data"]] == [one["id"]]
 
 
+def test_a_cut_word_fallback_answers_from_the_word_matches_already_found(
+    state_backend, seeded_app_both, monkeypatch, model_server
+):
+    _skip_unless_pg(state_backend)
+    import json
+    import threading
+
+    import sqlalchemy as sa
+
+    from src import db_pg
+    from src.artifacts import semantic_search
+    from src.artifacts.search_models import EmbeddingsConfig
+
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    _switches_on(monkeypatch, "better_search")
+    sections, config = _vector_sections(monkeypatch)
+    one = _create(c, me, "Notes", "The narwhal budget was approved.")["id"]
+    _index()
+
+    def answer(handler):
+        body = json.dumps({"data": [{"index": 0, "embedding": [1.0, 0.0, 0.0, 0.0]}]}).encode()
+        handler.send_response(200)
+        handler.send_header("Content-Type", "application/json")
+        handler.send_header("Content-Length", str(len(body)))
+        handler.end_headers()
+        handler.wfile.write(body)
+
+    url, seen = model_server(answer)
+    monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "127.0.0.1")
+    asked = EmbeddingsConfig(url=url, model="m", dimensions=4, timeout_ms=5000, batch=8)
+    monkeypatch.setattr(semantic_search, "embeddings_config", lambda: asked)
+    monkeypatch.setattr(semantic_search, "deadline_ms", lambda: 1500)
+    engine = db_pg.get_engine()
+    word_queries: list[str] = []
+
+    with engine.connect() as sections_holder, engine.connect() as words_holder:
+
+        def record(conn, cursor, statement, parameters, context, executemany):
+            if "ts_rank" in statement:
+                word_queries.append(statement)
+            elif "scored AS" in statement:
+                words_holder.execute(sa.text("LOCK TABLE artifact_search_index IN ACCESS EXCLUSIVE MODE"))
+
+        sections_holder.execute(sa.text("LOCK TABLE artifact_search_sections IN ACCESS EXCLUSIVE MODE"))
+        released = [threading.Timer(4.0, holder.rollback) for holder in (words_holder, sections_holder)]
+        sa.event.listen(engine, "before_cursor_execute", record)
+        try:
+            for timer in released:
+                timer.start()
+            body = c.get("/api/artifacts", params={"q": "narwhal"}, headers=me).json()
+        finally:
+            sa.event.remove(engine, "before_cursor_execute", record)
+            for timer in released:
+                timer.join()
+
+    assert [r["path"] for r in seen] == ["/v1/embeddings"]
+    assert (body["search_mode"], body["partial"], body["total"]) == ("degraded", True, 1)
+    assert [row["id"] for row in body["data"]] == [one]
+    assert len(word_queries) == 2
+
+
 def test_a_failed_section_embedding_marks_the_artifact_for_the_sweep(
     state_backend, seeded_app_both, pg_engine, monkeypatch
 ):
