@@ -350,3 +350,11 @@ def test_a_repeated_or_malformed_language_stays_off_the_guest_frame(guest, query
     _path, frame_query = _attribute_query(body, r'<iframe[^>]* src="([^"]+)"')
     assert "lang" not in dict(frame_query)
     assert _attribute_query(body, r'href="([^"]+)">Sign in</a>') == (f"/p/{SHARE}/signin", [])
+
+
+def test_copy_link_on_an_older_version_names_the_latest(guest):
+    import re
+
+    body = guest.get(f"/p/{SHARE}/v/1", headers=TAB).text
+    copy_url = re.search(r'data-copy-url="([^"]+)"', body).group(1)
+    assert copy_url.endswith(f"/p/{SHARE}")

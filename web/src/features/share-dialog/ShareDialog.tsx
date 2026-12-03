@@ -15,7 +15,7 @@ import type { ApiClient } from '../../api/client'
 import { agentsListApi } from '../agents-list/api'
 import { toast } from '../../patterns/toast'
 import { copyText, copyTitledLink } from '../../patterns/useCopy'
-import { copiedLinkMessage, currentInstanceName } from './copiedLink'
+import { copiedLinkMessage, currentInstanceName, linkVersionHint } from './copiedLink'
 import { dialogOpener, useDiscardGuard } from '../../patterns/DialogShell'
 import { IconButton, Note, PersonAvatar } from '../../patterns'
 import {
@@ -1105,6 +1105,14 @@ export function ShareDialog({
             )}
           </Modal.Body>
           <Modal.Footer className="tw:flex-wrap">
+            {request.linkUrl && request.linkVersion && (
+              <p
+                className="tw:m-0 tw:text-sm"
+                style={{ color: C.textSecondary, flexBasis: '100%' }}
+              >
+                {linkVersionHint(request.linkVersion)}
+              </p>
+            )}
             {request.linkUrl && (
               <Button
                 type="button"
@@ -1127,6 +1135,29 @@ export function ShareDialog({
               >
                 <LinkIcon aria-hidden size={16} />
                 Copy link
+              </Button>
+            )}
+            {request.linkUrl && request.linkVersion && (
+              <Button
+                type="button"
+                variant="invisible"
+                disabled={!model}
+                onClick={() => {
+                  const pinned = request.linkVersion
+                  if (!model || !pinned) return
+                  const copied = copiedLinkMessage(
+                    savedAudience(model, linkReach),
+                    unsaved,
+                    `Link to v${pinned.showing} copied.`,
+                  )
+                  void (request.linkTitle === undefined
+                    ? copyText(pinned.url, { copied })
+                    : copyTitledLink(pinned.url, `${request.linkTitle} (v${pinned.showing})`, {
+                        copied,
+                      }))
+                }}
+              >
+                {`Copy link to v${request.linkVersion.showing}`}
               </Button>
             )}
             <span

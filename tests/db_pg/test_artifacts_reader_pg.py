@@ -438,7 +438,7 @@ def test_space_return_position_and_page_are_bounded_presentation_hints(client, p
     assert menu["data-space-title"] == parent["title"]
     assert menu["data-space-return"] == anchor["href"]
     copied = urlsplit(menu["data-copy-path"])
-    assert copied.path == path
+    assert copied.path == f"/p/{member['share_id']}"
     assert parse_qs(copied.query) == {
         "space": [parent["share_id"]],
         "space_path": [parent["share_id"]],
@@ -922,7 +922,7 @@ def test_html_page_reader_uses_page_versions_and_never_parent_capabilities(
     document = BeautifulSoup(response.text, "html.parser")
     menu = document.select_one('script[src="/_static/reader-menu.js"]')
     assert menu["data-page"] == page["id"] and menu["data-version"] == "1"
-    assert menu["data-copy-path"] == base + "/v/1"
+    assert menu["data-copy-path"] == base
     assert not any(menu.has_attr(name) for name in ("data-ask", "data-discuss", "data-numbers", "data-edit"))
     assert menu["data-may-comment"] == "0"
     assert not menu.has_attr("data-open-comments")

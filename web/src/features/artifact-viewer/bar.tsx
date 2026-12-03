@@ -296,6 +296,7 @@ export function VersionChip({
   onPick,
   onCompare,
   onAll,
+  onCopyLink,
 }: {
   versions: VersionRow[]
   head: number | null
@@ -305,6 +306,7 @@ export function VersionChip({
   onPick: (n: number) => void
   onCompare: (from: number, to: number) => void
   onAll: () => void
+  onCopyLink?: (n: number) => void
 }) {
   if (showing === null || versions.length < 2) return null
   const sorted = [...versions].sort((a, b) => b.number - a.number)
@@ -347,6 +349,11 @@ export function VersionChip({
           Compare versions…
         </DropdownMenu.Item>
         <DropdownMenu.Item onSelect={onAll}>All versions…</DropdownMenu.Item>
+        {onCopyLink && showing !== head && (
+          <DropdownMenu.Item onSelect={() => onCopyLink(showing)}>
+            {`Copy link to v${showing}`}
+          </DropdownMenu.Item>
+        )}
       </DropdownMenu.Content>
     </DropdownMenu>
   )
@@ -461,6 +468,7 @@ export interface MenuHandlers {
   learnedHref?: string
   editInMenu?: boolean
   shownUrl?: string | null
+  versionLink?: { number: number; href: string | null } | null
   newTabHref?: string
   printUrl?: string | null
   chatHref?: string | null
@@ -499,7 +507,7 @@ export function ownLink(
   shownUrl?: string | null,
 ): { href: string; own: boolean } {
   const base = String(artifact.url ?? '').replace(/\/+$/, '')
-  const shown = shownUrl || artifact.url || ''
+  const shown = (shownUrl || artifact.url || '').replace(/\/v\/\d+\/?$/, '')
   const own = shown.replace(/\/+$/, '') === base
   return { href: own && artifact.share_url ? artifact.share_url : shown, own }
 }
@@ -558,6 +566,12 @@ export function viewerMenu(
         onSelect: () =>
           link.own ? on.copy(link.href, 'Link', artifact.title) : on.copy(link.href, 'Link'),
       })
+      const pinned = on.versionLink
+      if (pinned?.href)
+        share.push({
+          label: `Copy link to v${pinned.number}`,
+          onSelect: () => on.copy(pinned.href!, `Link to v${pinned.number}`),
+        })
     }
     const more: OverflowMenuItem[] = []
     if (artifact.review_url && !hides.has('comment')) {

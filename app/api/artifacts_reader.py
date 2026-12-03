@@ -2219,9 +2219,9 @@ def _menu_tail(
             sharing_url = manage_url + "#pd-share"
         manage_url += "#pd-sheet"
     if copy_path is None:
+        # Copy link always names the latest version; pinning one is the
+        # version history's "Copy link to this version".
         copy_path = "/p/" + quote(str(pub["share_id"]), safe="")
-        if number is not None and not head:
-            copy_path += f"/v/{int(number)}"
         if space_parent is not None:
             copy_path += "?" + urlencode(pages.space_context_query(space_parent))
     from app.switches import switch_value
@@ -3147,7 +3147,6 @@ def _guest_reader(
         copy_path = _page_path(ctx, page_id)
     elif number:
         frame_query["v"] = str(number)
-        copy_path = f"/p/{share}/v/{number}"
     else:
         frame_query["v"] = str(shown)
         frame_query["latest"] = "1"
@@ -3418,7 +3417,7 @@ def _page_response(request: Request, ctx: ReaderContext, page_id: str, number: i
         _linked(stream, ctx.artifact, row.get("source_type", "markdown")), ctx, int(row["number"]), ref.canonical_id
     )
     parent = resolve_space_context(request, ctx)
-    path = _context_path(_page_path(ctx, page_id, number), parent)
+    path = _context_path(_page_path(ctx, page_id), parent)
     from src.artifacts import page_tree
     from src.repositories import artifact_pages_repo, artifact_spaces_repo
 

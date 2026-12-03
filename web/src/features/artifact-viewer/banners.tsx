@@ -9,7 +9,7 @@ export interface BannerInput {
   draftBar?: string | null
   showing: number | null
   head: number | null
-  showingNote?: string | null
+  newest?: number | null
   onBackToCurrent: () => void
   versionShut?: boolean
   onDismissVersion?: () => void
@@ -166,22 +166,25 @@ function versionItem(input: BannerInput): NoteItem | null {
       title: input.published.by
         ? `${input.published.by} published v${input.published.version}`
         : `v${input.published.version} has been published`,
-      detail: `You are reading v${input.showing}.`,
+      detail: `You’re reading v${input.showing}.`,
       action: { label: 'Show it', onClick: input.published.onShow },
     }
   }
   const viewingOld = input.showing !== null && input.head !== null && input.showing !== input.head
   if (viewingOld) {
     if (input.versionShut) return null
+    const showing = input.showing!
+    const head = input.head!
+    const latest = showing < head && (input.newest ?? head) <= head
     return {
       id: 'older',
       tone: 'neutral',
-      title: `Viewing v${input.showing}`,
-      detail: input.showingNote || `The current version is v${input.head}.`,
-      action: { label: `Back to v${input.head}`, onClick: input.onBackToCurrent },
+      title: `You’re reading v${showing}`,
+      detail: latest ? `The latest is v${head}.` : `Readers see v${head} at the artifact’s link.`,
+      action: { label: latest ? 'Open latest' : `Open v${head}`, onClick: input.onBackToCurrent },
       secondary: {
-        label: `Compare with v${input.head}`,
-        onClick: () => input.showing !== null && input.onCompareOlder(input.showing),
+        label: `Compare with v${head}`,
+        onClick: () => input.onCompareOlder(showing),
       },
       onDismiss: input.onDismissVersion,
     }
