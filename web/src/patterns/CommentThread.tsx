@@ -16,7 +16,7 @@ export interface CommentReaction {
   names: string[]
   mine: boolean
   locked?: boolean
-  tone?: 'warn' | 'danger'
+  tone: 'warn' | 'danger'
 }
 
 export interface CommentReactions {
@@ -130,9 +130,7 @@ export function CommentReactionsBar({ reactions }: { reactions: CommentReactions
                 }}
                 icon={
                   <span
-                    className={`comment-reactions__icon comment-reactions__icon--${
-                      reaction.count > 0 ? (reaction.tone ?? 'given') : 'none'
-                    }`}
+                    className={`comment-reactions__icon comment-reactions__icon--${reaction.count > 0 ? reaction.tone : 'none'}`}
                   >
                     {reaction.icon}
                   </span>

@@ -166,6 +166,10 @@
   color: var(--ds-accent-danger-line);
 }
 
+:root[data-theme='paper'] .comment-reactions__icon--danger {
+  color: var(--ds-accent-danger-ink);
+}
+
 .comment-reactions__icon:not(.comment-reactions__icon--none) svg {
   fill: currentColor;
 }
