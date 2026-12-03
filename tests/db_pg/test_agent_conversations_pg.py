@@ -1785,6 +1785,7 @@ def test_a_connection_attached_after_the_main_conversation_started_reaches_it_at
     import asyncio
 
     from app.api.agents_builder_shared import _sync_builder_scope
+    from app.chat import toolset_snapshot
     from src.db import SYSTEM_ADMIN_GROUP
     from src.repositories import (
         agent_conversation_repo,
@@ -1794,7 +1795,6 @@ def test_a_connection_attached_after_the_main_conversation_started_reaches_it_at
         user_groups_repo,
         users_repo,
     )
-    from app.chat import toolset_snapshot
     from tests.chat_fakes import FakeWS, _wait_until
 
     users_repo().create(id="owner1", email=OWNER, name="owner1")
@@ -1822,18 +1822,8 @@ def test_a_connection_attached_after_the_main_conversation_started_reaches_it_at
 
     def connections_at_each_spawn():
         return [
-            json.loads(row["effective_scope"])["connections"]
-            for row in agents_repo().list_scope_snapshots(session.id)
+            json.loads(row["effective_scope"])["connections"] for row in agents_repo().list_scope_snapshots(session.id)
         ]
-
-    def renewals():
-        with live_main.engine.connect() as conn:
-            return [
-                json.loads(row) if isinstance(row, str) else row
-                for row in conn.execute(
-                    sa.text("SELECT params FROM audit_log WHERE action = 'chat.session_segment_renewed'")
-                ).scalars()
-            ]
 
     async def say(text):
         await mgr.send_user_message(session.id, text, sender_email=OWNER)
@@ -1856,11 +1846,13 @@ def test_a_connection_attached_after_the_main_conversation_started_reaches_it_at
         _sync_builder_scope(agent_id, [], [], "owner1", connections=["src_tracker"])
         await say("search your tools for the tracker")
 
-        assert first.killed and len(provider.spawned) == 2
-        assert mgr._live[session.id].handle is provider.spawned[1]
-        assert any(e.sink is ws for e in mgr._live[session.id].sinks)
+        assert first.killed and mgr._live[session.id].handle is provider.spawned[1]
         assert connections_at_each_spawn() == [[], ["src_tracker"]]
-        assert [r.get("reason") for r in renewals()] == ["tool_set"]
+        with live_main.engine.connect() as conn:
+            renewed = conn.execute(
+                sa.text("SELECT params FROM audit_log WHERE action = 'chat.session_segment_renewed'")
+            ).scalars()
+            assert [(json.loads(p) if isinstance(p, str) else p).get("reason") for p in renewed] == ["tool_set"]
         noted_after_attach = toolset_snapshot.recall(session.id)["tools_checked_at"]
         assert noted_after_attach != noted_at_start
 

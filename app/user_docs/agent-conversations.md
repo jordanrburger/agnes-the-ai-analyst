@@ -56,11 +56,11 @@ agent's notes about you carry over. Very old details may not be remembered
 exactly, so say again what matters.
 
 The sandbox is also renewed when what the agent works with changes while its
-conversation is open: a connection, data, a plugin or a memory domain attached
-or removed in **Works with**, by `agnes agent update`, or from the chat. Your
-next message in that conversation starts on a fresh sandbox that has the new
-set, for example the tools of a connection you just attached, with the recent
-messages restored the same way.
+conversation is open: a connection, a plugin or a memory domain attached or
+removed in **Works with**, by `agnes agent update`, or from the chat. Your next
+message in that conversation in the web starts on a fresh sandbox that has the
+new set, for example the tools of a connection you just attached, with the
+recent messages restored the same way.
 
 ## In the web
 

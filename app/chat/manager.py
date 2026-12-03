@@ -607,13 +607,10 @@ def _current_tool_fingerprint(agent_id: str | None = None) -> str | None:
         from app.api.mcp.foundation_tools import feature_tool_fingerprint
 
         features = feature_tool_fingerprint()
-        if not agent_id:
+        agent = agents_repo().get_by_id(agent_id, include_managed=True) if agent_id else None
+        if agent is None:
             return features
-        from app.chat.agent_profile import scope_fingerprint
-        from src.repositories import agents_repo
-
-        agent = agents_repo().get_by_id(agent_id, include_managed=True) or {"id": agent_id}
-        return f"{features}:{scope_fingerprint(agent)}"
+        return f"{features}:{agent_profile.scope_fingerprint(agent)}"
     except Exception:
         logger.warning("tool-set fingerprint unavailable", exc_info=True)
         return None
@@ -3933,15 +3930,16 @@ class ChatManager:
                 if not time_due and (live is not None or session.sandbox_id is not None):
                     time_due = (datetime.now(UTC) - started).total_seconds() > seconds_cap
             tools_due = False
-            if live is not None:
+            if (
+                live is not None
+                and not tokens_due
+                and not time_due
+                and (live.tool_set_fingerprint is not None or live.completed_turn_seen)
+                and bool(live.sinks)
+                and not live.turns_undone
+            ):
                 current_tools = await asyncio.to_thread(_current_tool_fingerprint, session.agent_id)
-                tools_due = (
-                    current_tools is not None
-                    and live.tool_set_fingerprint != current_tools
-                    and (live.tool_set_fingerprint is not None or live.completed_turn_seen)
-                    and bool(live.sinks)
-                    and not live.turns_undone
-                )
+                tools_due = current_tools is not None and live.tool_set_fingerprint != current_tools
             if not tokens_due and not time_due and not tools_due:
                 return False
             sinks = list(live.sinks) if live is not None else []
