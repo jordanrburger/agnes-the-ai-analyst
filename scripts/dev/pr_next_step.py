@@ -404,12 +404,15 @@ RULES: tuple[Rule, ...] = (
             and s.base_ref == s.default_branch
             and s.base_changed_at is not None
             and s.base_changed_at > s.pushed_at
-            and not any(c.name in REQUIRED_CHECKS for c in s.checks)
+            and not any(
+                c.name in REQUIRED_CHECKS and (c.started_at is None or c.started_at >= s.base_changed_at)
+                for c in s.checks
+            )
         ),
         "Retargeted to {default} after your last push, and a base change starts no CI. Push to start it: "
         "git fetch origin && git merge origin/{default}, resolve, git push (merge, never rebase). If the merge "
-        "leaves the head unchanged, push an empty commit instead: git commit --allow-empty -m 'Start CI after "
-        "retarget' && git push. Devin reviews "
+        "leaves the head unchanged, run git commit --allow-empty -m 'Start CI after retarget', then git push as a "
+        "separate command. Devin reviews "
         "this PR again after the retarget, so expect one more round of findings. Arm auto-merge only when this "
         "command says so after that push.",
     ),
