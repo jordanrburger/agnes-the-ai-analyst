@@ -937,6 +937,7 @@ _BLOCKING_ATTRS = frozenset(
         "acquire",
     }
 )
+_AWAITABLE_CONSUMERS = frozenset({"wait_for", "gather", "shield"})
 _BLOCKING_MODULES = frozenset({"requests", "shutil", "subprocess"})
 _BLOCKING_MODULE_CALLS = frozenset(
     {
@@ -998,7 +999,7 @@ def _calls_left_on_loop(node: ast.AST) -> list[ast.Call]:
                 continue
             if isinstance(child, ast.Await) and isinstance(child.value, ast.Call):
                 awaited.add(id(child.value))
-                if _call_name(child.value) == "wait_for":
+                if _call_name(child.value) in _AWAITABLE_CONSUMERS:
                     awaited.update(id(arg) for arg in child.value.args if _is_acquire(arg))
             if isinstance(child, ast.AsyncWith):
                 awaited.update(id(item.context_expr) for item in child.items if _is_acquire(item.context_expr))
@@ -1053,18 +1054,23 @@ def check_async_blocking_on_added_lines(
                 continue
             defs = {**module_defs, **_local_helpers(node)}
             memo: dict[str, str | None] = {}
-            reported: set[int] = set()
+            reported: set[tuple[int, str]] = set()
             for call in _calls_left_on_loop(node):
-                line = _first_added_line(call.lineno, call.func.end_lineno, added_linenos)
-                if line is None or line in reported:
+                callee_end = call.func.end_lineno or call.lineno
+                line = (
+                    callee_end
+                    if callee_end in added_linenos
+                    else _first_added_line(call.lineno, callee_end, added_linenos)
+                )
+                if line is None:
                     continue
                 name = _blocking_call_name(call)
                 if name is None and isinstance(call.func, ast.Name) and call.func.id in defs:
                     via = _blocking_via(defs, call.func.id, memo)
                     name = f"{call.func.id}() -> {via}" if via else None
-                if name is None:
+                if name is None or (line, name) in reported:
                     continue
-                reported.add(line)
+                reported.add((line, name))
                 findings.append(
                     Finding(
                         file=path,

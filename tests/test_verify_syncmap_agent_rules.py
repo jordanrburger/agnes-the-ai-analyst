@@ -460,6 +460,7 @@ async def handle(thing_id):
         ("_lock.acquire(blocking=False)", False),
         ("await asyncio.wait_for(_slots.acquire(), timeout=4)", False),
         ("await asyncio.to_thread(record, _lock.acquire())", True),
+        ("await asyncio.gather(_a.acquire(), _b.acquire())", False),
     ],
 )
 def test_added_blocking_call_in_async_def_warns(line: str, flagged: bool):
@@ -496,6 +497,13 @@ def test_a_multiline_blocking_call_warns_on_whichever_line_was_added(added_line:
     source = _ASYNC_BODY.replace("{line}", "return (path\n        .read_bytes())")
     added, sources = _py("src/things.py", source, added=[added_line])
     assert [f.line for f in check_async_blocking_on_added_lines(added, sources)] == [added_line]
+
+
+def test_each_blocking_call_of_an_added_chain_warns_on_its_own_line():
+    source = _ASYNC_BODY.replace("{line}", "return (cursor\n        .execute(query)\n        .fetchall())")
+    added, sources = _py("src/things.py", source, added=[13, 14, 15])
+    findings = check_async_blocking_on_added_lines(added, sources)
+    assert sorted((f.line, f.message.split("`")[3]) for f in findings) == [(14, ".execute"), (15, ".fetchall")]
 
 
 @pytest.mark.parametrize(
