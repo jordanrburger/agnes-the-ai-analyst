@@ -678,7 +678,27 @@ def _literal(value: str, quoted: bool = False) -> str | None:
     return None if "$" in value or "`" in value else value
 
 
+def _create_tokens(args: tuple[str, ...], command: str) -> tuple[str, ...]:
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=PUNCTUATION)
+    lexer.whitespace = " \t\r"
+    lexer.whitespace_split = True
+    try:
+        tokens = list(lexer)
+    except ValueError:
+        return args
+    for index in range(len(tokens) - 2):
+        if tokens[index : index + 2] == ["pr", "create"]:
+            out = []
+            for token in tokens[index + 2 :]:
+                if token and set(token) <= set(PUNCTUATION) and not set(token) <= {SUBSHELL_OPEN, SUBSHELL_CLOSE}:
+                    break
+                out.append(token)
+            return tuple(out)
+    return args
+
+
 def create_body(args: tuple[str, ...], directory: Path, command: str = "") -> tuple[str | None, str]:
+    args = _create_tokens(args, command) if command else args
     index = 0
     while index < len(args):
         token = args[index]
@@ -754,7 +774,11 @@ def evidence_report(root: Path, rev: str, found: Match, cwd: Path) -> str:
     note = ""
     if found.trigger == "gh pr create":
         body, note = create_body(found.args, cwd / found.directory, found.command)
-        head = None if CURRENT_BRANCH_HEAD.search(found.command) else create_head(found.args)
+        head = (
+            None
+            if CURRENT_BRANCH_HEAD.search(found.command)
+            else create_head(_create_tokens(found.args, found.command))
+        )
         if head and _literal(head) is None:
             return (
                 "\n\npre-push gate: `--head` is a shell expression the gate does not evaluate, so the evidence check "

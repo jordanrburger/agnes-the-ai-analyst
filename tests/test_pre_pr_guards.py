@@ -192,6 +192,7 @@ def test_failed_ids_reads_the_pytest_short_summary():
         ("gh pr create --body \"$(cat <<'EOF'\n## Validation\n\nran it\nEOF\n)\"", "## Validation\n\nran it"),
         ('gh pr create --body "$BODY"', None),
         ("gh pr create --fill", None),
+        ("gh pr create --head $(git branch --show-current) --body 'ran it'", "ran it"),
         ("gh pr create --body 'On abc1234 `agnes ask` printed $5'", "On abc1234 `agnes ask` printed $5"),
         ("gh pr create --body-file body.md", "from a file"),
     ],
