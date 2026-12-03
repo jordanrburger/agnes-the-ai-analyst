@@ -53,10 +53,11 @@ def message(result: BrainResult, artifact_id: str) -> str:
         return f"Not in the Brain. Add it later: agnes artifact brain add {artifact_id}"
     text = f"Added to the Brain · {result.domain_label or 'Company'}."
     if result.description:
-        text += f' Search shows: "{result.description}".'
-    text += f" Remove: agnes artifact brain remove {artifact_id}"
+        shown = result.description.rstrip()
+        text += f' Search shows: "{shown}"' + ("" if shown.endswith((".", "!", "?")) else ".")
     if not result.listed_on_brain_page:
         text += " Not listed on the Brain page: not everyone there can open it."
     if not result.description:
         text += f' Add a description so search can show it: agnes artifact brain add {artifact_id} --description "..."'
+    text += f" Remove: agnes artifact brain remove {artifact_id}"
     return text
