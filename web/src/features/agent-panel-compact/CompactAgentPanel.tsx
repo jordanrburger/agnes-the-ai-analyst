@@ -325,7 +325,7 @@ export function CompactAgentPanel({
               />
             )}
             {canManage ? <ReachCard api={panelApi.client} agentId={agent.id} /> : null}
-            <BudgetCard api={panelApi} agentId={agent.id} />
+            <BudgetCard api={panelApi} agentId={agent.id} recipient={recipient} />
             {peopleAvailable() && !agent.is_default ? (
               <PlaceAbout
                 withResponsibilities={false}

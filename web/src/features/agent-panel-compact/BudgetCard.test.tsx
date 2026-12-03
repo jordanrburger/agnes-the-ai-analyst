@@ -1,0 +1,119 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it, vi } from 'vitest'
+import type { ApiClient } from '../../api/client'
+import { ApiError } from '../../api/errors'
+import type { Mandate } from '../agent-settings/spendingModel'
+import type { CompactPanelApi } from './api'
+import { BudgetCard } from './BudgetCard'
+
+const MANDATE = {
+  id: 'm1',
+  agent_id: 'a1',
+  amount_usd: '5',
+  created_at: '2026-10-01T00:00:00Z',
+  expires_at: '2099-11-30T23:59:59Z',
+  funding_user_id: 'u1',
+  per_purchase_cap_usd: null,
+  period: 'none',
+  revision: 3,
+  session_id: null,
+  status: 'active',
+  task: 'Buy weather data',
+  settled_usd: '1',
+  pending_usd: '0',
+} as unknown as Mandate
+
+const ok = (data?: unknown) => ({ data, response: { ok: true, status: 200 } })
+
+function setup({
+  rows = [] as Mandate[],
+  budgetsFail,
+  funding,
+  recipient = false,
+}: {
+  rows?: Mandate[]
+  budgetsFail?: ApiError
+  funding?: { source: 'own' | 'shared' | 'none'; payer_name?: string }
+  recipient?: boolean
+} = {}) {
+  const client = {
+    POST: vi.fn().mockResolvedValue(ok({ ...MANDATE, id: 'm2' })),
+    PATCH: vi.fn().mockResolvedValue(ok(MANDATE)),
+    DELETE: vi.fn().mockResolvedValue(ok()),
+    GET: vi.fn().mockResolvedValue(ok(funding ?? { source: 'none' })),
+  }
+  const api = {
+    client: client as unknown as ApiClient,
+    budgets: vi.fn(() => (budgetsFail ? Promise.reject(budgetsFail) : Promise.resolve(rows))),
+  } as unknown as CompactPanelApi
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <BudgetCard api={api} agentId="a1" recipient={recipient} />
+    </QueryClientProvider>,
+  )
+  return client
+}
+
+describe('BudgetCard', () => {
+  it('stays hidden when the wallet is not available to this person', async () => {
+    const api = setup({ budgetsFail: new ApiError('no', 404) })
+    await waitFor(() => expect(api.GET).not.toHaveBeenCalled())
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(screen.queryByText('Spending')).toBeNull()
+  })
+
+  it('sets a budget when there is none', async () => {
+    const client = setup()
+    await userEvent.click(await screen.findByRole('button', { name: 'Set a budget' }))
+    await userEvent.type(screen.getByLabelText('Amount in USD'), '7.5')
+    await userEvent.type(screen.getByLabelText('What it is for'), 'Buy weather data')
+    await userEvent.click(screen.getByRole('button', { name: 'Set budget' }))
+    await waitFor(() => expect(client.POST).toHaveBeenCalled())
+    expect(client.POST.mock.calls[0]?.[1].body).toMatchObject({
+      agent_id: 'a1',
+      amount_usd: '7.5',
+      period: 'none',
+      task: 'Buy weather data',
+    })
+  })
+
+  it('shows the missing task at its field and sends nothing', async () => {
+    const client = setup()
+    await userEvent.click(await screen.findByRole('button', { name: 'Set a budget' }))
+    await userEvent.type(screen.getByLabelText('Amount in USD'), '7.5')
+    await userEvent.click(screen.getByRole('button', { name: 'Set budget' }))
+    expect(await screen.findByText('Describe what the budget is for.')).toBeInTheDocument()
+    expect(client.POST).not.toHaveBeenCalled()
+  })
+
+  it('edits only what changed', async () => {
+    const client = setup({ rows: [MANDATE] })
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+    const amount = screen.getByLabelText('Amount in USD')
+    await userEvent.clear(amount)
+    await userEvent.type(amount, '9')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(client.PATCH).toHaveBeenCalled())
+    expect(client.PATCH.mock.calls[0]?.[1].body).toEqual({ expected_revision: 3, amount_usd: '9' })
+  })
+
+  it('revokes only after the person confirms', async () => {
+    const client = setup({ rows: [MANDATE] })
+    await userEvent.click(await screen.findByRole('button', { name: 'Revoke' }))
+    expect(client.DELETE).not.toHaveBeenCalled()
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText(/cannot be turned back on/)).toBeInTheDocument()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Revoke budget' }))
+    await waitFor(() => expect(client.DELETE).toHaveBeenCalled())
+  })
+
+  it('says who pays when the owner pays for a recipient, and offers their own budget', async () => {
+    setup({ recipient: true, funding: { source: 'shared', payer_name: 'Ada' } })
+    expect(await screen.findByText('Paid by Ada.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Use my own budget' }))
+    expect(screen.getByLabelText('Amount in USD')).toBeInTheDocument()
+  })
+})

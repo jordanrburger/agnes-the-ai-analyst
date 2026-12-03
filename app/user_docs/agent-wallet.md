@@ -567,6 +567,10 @@ budget belongs to one agent and one task.
 - **In the agent's chat.** Open [Agents](/agents), pick the agent and ask it to set an
   amount, the task the money is for, an optional
   per-purchase ceiling and an expiry.
+- **In the agent panel.** Open [Agents](/agents), pick the agent and open the Spending card in
+  its panel. With no budget it offers Set a budget (amount, one-off or monthly, expiry, an
+  optional cap per purchase and what it is for). With a budget it shows what is spent and
+  offers Edit and Revoke; a revoked budget cannot be turned back on, so you set a new one.
 - **For an agent shared with you.** When someone shares an agent with you, its
   Spending card in the agent panel appears for you too. The budget you set there is your own:
   it pays for your runs of that agent, comes out of your own spending allowance,

@@ -1,4 +1,8 @@
+import { ApiError } from '../../api/errors'
 import type { components } from '../../api/schema'
+import { formatUsd } from '../../patterns/numberFormat'
+import { calendarDay, dayDate } from '../../patterns/moment'
+import { errorCode } from './autonomyModel'
 
 export type Mandate = components['schemas']['MandateView']
 export type MandateCreate = components['schemas']['MandateCreateBody']
@@ -52,6 +56,47 @@ export const SPENDING_MESSAGES: Record<string, string> = {
 
 const message = (code: string): string => SPENDING_MESSAGES[code] ?? ''
 
+export const NO_POSTGRES =
+  'Agent spending needs the Postgres app-state backend, which this instance does not run.'
+
+export function spendingError(failure: unknown): string {
+  if (failure instanceof ApiError) {
+    const code = errorCode(failure)
+    if (failure.status === 501 || code === 'requires_postgres_backend') return NO_POSTGRES
+    if (SPENDING_MESSAGES[code]) return message(code)
+    const detail = failure.detail
+    if (typeof detail === 'string' && detail) return detail
+    if (detail && typeof detail === 'object' && 'message' in detail) {
+      const text = detail.message
+      if (typeof text === 'string' && text) return text
+    }
+  }
+  return 'Something went wrong. Try again.'
+}
+
+export const isRevisionConflict = (failure: unknown): boolean =>
+  failure instanceof ApiError && errorCode(failure) === 'mandate_revision_conflict'
+
+export type BudgetField = 'amount' | 'expires' | 'cap' | 'task'
+
+export const SERVER_FIELD: Record<BudgetField, string> = {
+  amount: 'amount_usd',
+  expires: 'expires_at',
+  cap: 'per_purchase_cap_usd',
+  task: 'task',
+}
+
+export const SERVER_FIELD_CODES: Record<string, readonly string[]> = {
+  amount_usd: ['invalid_amount', 'amount_below_usage'],
+  expires_at: ['expires_in_the_past'],
+  per_purchase_cap_usd: [],
+  task: ['task_required', 'task_is_placeholder', 'task_too_long'],
+  period: ['invalid_period'],
+}
+
+export const fieldMessage = (failure: unknown, placed: string | undefined): string | undefined =>
+  placed ? (SPENDING_MESSAGES[errorCode(failure)] ?? placed) : undefined
+
 export const parseUsd = (raw: string): string | null => {
   const value = raw.trim()
   return /^\d+(\.\d{1,6})?$/.test(value) ? value : null
@@ -71,6 +116,14 @@ export interface BudgetForm {
   task: string
 }
 
+export const blankBudget = (now: number): BudgetForm => ({
+  amount: '',
+  period: 'none',
+  expires: isoDay(now, 30),
+  cap: '',
+  task: '',
+})
+
 export interface EditForm {
   amount: string
   cap: string
@@ -78,15 +131,27 @@ export interface EditForm {
   task: string
 }
 
-type Checked = { amount: string; cap: string | null; error?: never } | { error: string }
+export const editFormOf = (mandate: Mandate): EditForm => ({
+  amount: mandate.amount_usd,
+  cap: mandate.per_purchase_cap_usd ?? '',
+  expires: mandate.expires_at.slice(0, 10),
+  task: mandate.task,
+})
+
+export interface Refusal {
+  error: string
+  field: BudgetField | null
+}
+
+type Checked = { amount: string; cap: string | null; error?: never } | Refusal
 
 function check(form: Pick<EditForm, 'amount' | 'cap' | 'task' | 'expires'>): Checked {
   const amount = parseUsd(form.amount)
   const cap = form.cap.trim() ? parseUsd(form.cap) : null
-  if (!amount || Number(amount) <= 0) return { error: message('invalid_amount') }
-  if (form.cap.trim() && !cap) return { error: message('invalid_amount') }
-  if (!form.task.trim()) return { error: message('task_required') }
-  if (!form.expires) return { error: message('expires_in_the_past') }
+  if (!amount || Number(amount) <= 0) return { error: message('invalid_amount'), field: 'amount' }
+  if (form.cap.trim() && !cap) return { error: message('invalid_amount'), field: 'cap' }
+  if (!form.task.trim()) return { error: message('task_required'), field: 'task' }
+  if (!form.expires) return { error: message('expires_in_the_past'), field: 'expires' }
   return { amount, cap }
 }
 
@@ -95,9 +160,9 @@ const endOfDay = (day: string): string => `${day}T23:59:59Z`
 export function createRequest(
   form: BudgetForm,
   agentId: string,
-): { body: MandateCreate; error?: never } | { error: string; body?: never } {
+): { body: MandateCreate; error?: never } | (Refusal & { body?: never }) {
   const checked = check(form)
-  if (checked.error !== undefined) return { error: checked.error }
+  if (checked.error !== undefined) return { error: checked.error, field: checked.field }
   return {
     body: {
       agent_id: agentId,
@@ -114,18 +179,34 @@ export function createRequest(
 export function updateRequest(
   form: EditForm,
   mandate: Mandate,
-): { body: MandateUpdate; error?: never } | { error: string; body?: never } {
+): { body: MandateUpdate; error?: never } | (Refusal & { body?: never }) {
   const checked = check(form)
-  if (checked.error !== undefined) return { error: checked.error }
+  if (checked.error !== undefined) return { error: checked.error, field: checked.field }
   const body: MandateUpdate = { expected_revision: mandate.revision }
   if (form.task.trim() !== mandate.task) body.task = form.task.trim()
   if (checked.amount !== mandate.amount_usd) body.amount_usd = checked.amount
   if (checked.cap !== (mandate.per_purchase_cap_usd || null))
     body.per_purchase_cap_usd = checked.cap
   if (form.expires !== mandate.expires_at.slice(0, 10)) body.expires_at = endOfDay(form.expires)
-  if (Object.keys(body).length === 1) return { error: message('no_changes') }
+  if (Object.keys(body).length === 1) return { error: message('no_changes'), field: null }
   return { body }
 }
+
+export const activeMandate = (rows: readonly Mandate[], agentId: string): Mandate | null =>
+  rows.find((row) => row.agent_id === agentId && !row.session_id && row.status === 'active') ?? null
+
+const money = (raw: string): string => formatUsd(Number(raw))
+
+const dayLabel = (day: string): string => {
+  const at = calendarDay(day)
+  return at ? dayDate(at) : day
+}
+
+export const mandateHeadline = (mandate: Mandate): string =>
+  `${money(mandate.amount_usd)} ${mandate.period === 'monthly' ? 'per month' : 'one-off'}`
+
+export const mandateExpiry = (mandate: Mandate): string =>
+  `Expires ${dayLabel(mandate.expires_at.slice(0, 10))}${mandate.per_purchase_cap_usd ? ` · at most ${money(mandate.per_purchase_cap_usd)} per purchase` : ''}`
 
 export const TOKEN_DAYS = [
   { value: '30', label: '30 days' },
