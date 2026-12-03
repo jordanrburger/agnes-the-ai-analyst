@@ -3,6 +3,7 @@ import { useNavigate } from '@tanstack/react-router'
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
 import type { Bootstrap } from '../../bootstrap'
+import { brandNames } from '../../brand'
 import {
   IndexCardLink,
   IndexSection,
@@ -82,18 +83,19 @@ export function BrainHomePages({
   onTermChange,
 }: {
   api: ApiClient
-  bootstrap: Pick<Bootstrap, 'switches' | 'nav'>
+  bootstrap: Pick<Bootstrap, 'switches' | 'nav' | 'instance'>
   term: string
   onTermChange: (term: string) => void
 }) {
   const navigate = useNavigate()
   const pages = useBrainPages(api, bootstrap)
   const rows = pages.data ?? []
+  const brand = brandNames(bootstrap.instance).short
   if (!brainPagesOn(bootstrap) || (pages.isSuccess && rows.length === 0)) return null
   return (
     <IndexSection
       title="Brain pages"
-      meta="One per domain, written from its facts and kept up to date as Agnes learns. Agnes reads them when it answers you."
+      meta={`One per domain, written from its facts and kept up to date as ${brand} learns. ${brand} reads them when it answers you.`}
       query={pages}
       search={
         rows.length > QUICK_FILTER_THRESHOLD

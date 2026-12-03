@@ -1,8 +1,9 @@
 import type { Bootstrap } from '../../bootstrap'
+import { brandNames } from '../../brand'
 import { brainScoreAvailable } from '../brain-score/api'
 import { decisionsAvailable } from './tabs'
 
-export type BrainBootstrap = Pick<Bootstrap, 'switches' | 'user' | 'nav' | 'flags'>
+export type BrainBootstrap = Pick<Bootstrap, 'switches' | 'user' | 'nav' | 'flags' | 'instance'>
 
 export type BrainPartId = 'conversations' | 'learning' | 'brain' | 'answers'
 
@@ -19,28 +20,28 @@ export const BRAIN_PARTS: readonly BrainPart[] = [
     id: 'conversations',
     title: 'Your conversations',
     adminTitle: 'Conversations',
-    step: 'Agnes listens',
+    step: '{brand} listens',
     adminStep: 'Everyone, every surface',
   },
   {
     id: 'learning',
     title: 'Learning',
     adminTitle: 'Learning',
-    step: 'Agnes notices what you teach it',
+    step: '{brand} notices what you teach it',
     adminStep: 'All domains',
   },
   {
     id: 'brain',
     title: 'Your Brain',
     adminTitle: 'The Brain',
-    step: 'What Agnes knows',
+    step: 'What {brand} knows',
     adminStep: 'Everything stored',
   },
   {
     id: 'answers',
     title: 'Your answers',
     adminTitle: 'Answers',
-    step: 'Agnes uses it',
+    step: '{brand} uses it',
     adminStep: 'How well it works',
   },
 ]
@@ -77,7 +78,7 @@ export const BRAIN_PAGES: readonly BrainPage[] = [
     id: 'home',
     label: 'Your Brain',
     href: '/knowledge',
-    description: 'Everything Agnes uses when it answers you, part by part.',
+    description: 'Everything {brand} uses when it answers you, part by part.',
     home: 'user',
     menu: 'main',
     available: knowledgeOn,
@@ -107,7 +108,7 @@ export const BRAIN_PAGES: readonly BrainPage[] = [
     id: 'learned',
     label: 'What the Brain learned',
     href: '/brain/learned',
-    description: 'What Agnes learned from people, what changed and what it retired.',
+    description: 'What {brand} learned from people, what changed and what it retired.',
     part: 'learning',
     menu: 'main',
     available: (b) => guard(b, 'brain_learned'),
@@ -117,7 +118,7 @@ export const BRAIN_PAGES: readonly BrainPage[] = [
     id: 'score',
     label: 'Brain Score',
     href: '/knowledge/score',
-    description: 'How well Agnes answers the question sets, run after run.',
+    description: 'How well {brand} answers the question sets, run after run.',
     part: 'answers',
     menu: 'main',
     available: brainScoreAvailable,
@@ -127,7 +128,7 @@ export const BRAIN_PAGES: readonly BrainPage[] = [
     id: 'my-memory',
     label: 'My memory',
     href: '/settings/memory',
-    description: 'What Agnes remembers about you. Only you see it.',
+    description: 'What {brand} remembers about you. Only you see it.',
     part: 'brain',
     menu: 'stores',
     available: (b) => b.flags?.guards.user_memory !== false,
@@ -138,7 +139,7 @@ export const BRAIN_PAGES: readonly BrainPage[] = [
     id: 'company-memory',
     label: 'Company memory',
     href: '/knowledge/memory',
-    description: 'What your company taught Agnes, written up as one Brain page per domain.',
+    description: 'What your company taught {brand}, written up as one Brain page per domain.',
     part: 'brain',
     menu: 'stores',
     available: knowledgeOn,
@@ -177,7 +178,7 @@ export const BRAIN_PAGES: readonly BrainPage[] = [
     id: 'domains',
     label: 'Your domains',
     href: '/knowledge/subjects',
-    description: 'What Agnes knows in each domain: its facts, metrics and terms.',
+    description: 'What {brand} knows in each domain: its facts, metrics and terms.',
     part: 'brain',
     menu: 'domains',
     available: knowledgeOn,
@@ -197,7 +198,7 @@ export const BRAIN_PAGES: readonly BrainPage[] = [
     id: 'skills',
     label: 'Your skills',
     href: '/marketplace?view=skills',
-    description: 'How Agnes does certain jobs for you, in the Marketplace.',
+    description: 'How {brand} does certain jobs for you, in the Marketplace.',
     part: 'brain',
     available: knowledgeOn,
     routes: [],
@@ -207,7 +208,7 @@ export const BRAIN_PAGES: readonly BrainPage[] = [
     id: 'documents',
     label: 'Documents',
     href: '/library?view=files',
-    description: 'Files Agnes can read when it answers, in the Library.',
+    description: 'Files {brand} can read when it answers, in the Library.',
     part: 'brain',
     available: knowledgeOn,
     routes: [],
@@ -227,7 +228,7 @@ export const BRAIN_PAGES: readonly BrainPage[] = [
     id: 'improvement',
     label: 'Improvement',
     href: '/admin/improvement',
-    description: 'Proposals Agnes drafted and tested, and how the loop runs.',
+    description: 'Proposals {brand} drafted and tested, and how the loop runs.',
     part: 'learning',
     adminOnly: true,
     available: (b) => isAdmin(b) && guard(b, 'corporate_memory_v2'),
@@ -296,7 +297,7 @@ export const BRAIN_PAGES: readonly BrainPage[] = [
     id: 'decisions',
     label: 'Decisions',
     href: '/knowledge/decisions',
-    description: 'What your company agreed. Agnes follows these before anything else.',
+    description: 'What your company agreed. {brand} follows these before anything else.',
     part: 'brain',
     available: (b) => knowledgeOn(b) && decisionsAvailable(b),
     routes: ['/knowledge/decisions'],
@@ -306,7 +307,7 @@ export const BRAIN_PAGES: readonly BrainPage[] = [
     id: 'topics',
     label: 'Topics',
     href: '/knowledge/topics',
-    description: 'Everything Agnes knows about one subject, gathered in one place.',
+    description: 'Everything {brand} knows about one subject, gathered in one place.',
     part: 'brain',
     available: knowledgeOn,
     routes: ['/knowledge/topics/**'],
@@ -346,18 +347,21 @@ export interface MapPart {
   pages: BrainPage[]
 }
 
+export const withBrand = (text: string, brand: string) => text.replaceAll('{brand}', brand)
+
 export function brainMap(bootstrap: BrainBootstrap, admin: boolean): MapPart[] {
+  const brand = brandNames(bootstrap.instance).short
   return BRAIN_PARTS.map((part) => ({
     part,
-    title: admin ? part.adminTitle : part.title,
-    step: admin ? part.adminStep : part.step,
+    title: withBrand(admin ? part.adminTitle : part.title, brand),
+    step: withBrand(admin ? part.adminStep : part.step, brand),
     pages: BRAIN_PAGES.filter(
       (page) =>
         page.part === part.id &&
         onMap(page) &&
         (admin || !page.adminOnly) &&
         page.available(bootstrap),
-    ),
+    ).map((page) => ({ ...page, description: withBrand(page.description, brand) })),
   })).filter((column) => column.pages.length > 0)
 }
 

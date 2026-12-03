@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } 
 import { unwrap } from '../../api/errors'
 import type { ApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
+import { brandNames } from '../../brand'
 import { UiIcon } from '../../chrome/railIcons'
 import { AppLink, DeltaChip, StateView, StatusMark, foldText, formatNumber } from '../../patterns'
 import { brainScoreAvailable, useBrainScoreSummary } from '../brain-score/api'
@@ -432,7 +433,7 @@ function BrainNav({ api, bootstrap }: { api: ApiClient; bootstrap: BrainBootstra
   return (
     <NavFrame here={here} narrowOpen={narrowOpen} setNarrowOpen={setNarrowOpen} navRef={navRef}>
       <div className="knav-group">{main.map((p) => placeItem(p, pathname, search))}</div>
-      <p className="sidenav__title">What Agnes knows</p>
+      <p className="sidenav__title">{`What ${brandNames(bootstrap.instance).short} knows`}</p>
       <div className="knav-group">{stores.map((p) => placeItem(p, pathname, search))}</div>
       {domainsOn ? (
         <>

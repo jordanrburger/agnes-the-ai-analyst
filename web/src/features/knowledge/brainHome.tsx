@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useMemo, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
+import { brandNames } from '../../brand'
 import {
   AppLink,
   DebouncedSearchInput,
@@ -147,13 +148,13 @@ function searchExamples(subjects: Subject[]): string[] {
 
 const allKnowledgeHref = (q: string) => `/knowledge/all?q=${encodeURIComponent(q)}`
 
-function BrainSearch() {
+function BrainSearch({ brand }: { brand: string }) {
   const navigate = useNavigate()
   return (
     <DebouncedSearchInput
       q={undefined}
-      label="Ask what Agnes knows"
-      placeholder="Search what Agnes knows: a term, a metric, a fact…"
+      label={`Ask what ${brand} knows`}
+      placeholder={`Search what ${brand} knows: a term, a metric, a fact…`}
       onCommit={(next) => {
         if (next) void navigate({ href: allKnowledgeHref(next) })
       }}
@@ -201,13 +202,13 @@ export function useBrainHomePage(
 ): Omit<DetailPageProps<TopicShape[]>, 'nav'> {
   const shapes = useTopicShapes(api, bootstrap)
   const review = useReviewItems()
+  const brand = brandNames(bootstrap.instance).short
   return {
     query: shapes,
     wide: true,
     header: () => ({
       title: 'Your Brain',
-      subtitle:
-        'Everything Agnes uses when it answers you: your own notes, your company’s knowledge and the definitions behind your numbers.',
+      subtitle: `Everything ${brand} uses when it answers you: your own notes, your company’s knowledge and the definitions behind your numbers.`,
     }),
     sections: (data) => {
       const subjects = subjectsOf(data)
@@ -216,9 +217,9 @@ export function useBrainHomePage(
       return [
         {
           id: 'search',
-          title: 'Ask what Agnes knows',
+          title: `Ask what ${brand} knows`,
           meta: 'Facts, metrics, terms and your notes. Results say where each one lives.',
-          body: <BrainSearch />,
+          body: <BrainSearch brand={brand} />,
           footer: examples.length > 0 ? <SearchExamples examples={examples} /> : undefined,
         },
         {
