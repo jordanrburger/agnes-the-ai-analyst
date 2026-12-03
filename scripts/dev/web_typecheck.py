@@ -11,8 +11,8 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
 STATE_NAME = "agnes-web-typecheck"
 WEB_PATHSPECS = (
@@ -31,8 +31,7 @@ MANUAL = "pnpm --dir web typecheck"
 Runner = Callable[..., subprocess.CompletedProcess]
 
 
-@dataclass(frozen=True)
-class Paths:
+class Paths(NamedTuple):
     pending: Path
     state: Path
     build_info: Path
@@ -41,9 +40,7 @@ class Paths:
 def run_process(
     command: Sequence[str], cwd: Path, timeout: float | None = None, env: dict[str, str] | None = None
 ) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        list(command), cwd=cwd, capture_output=True, text=True, check=False, timeout=timeout, env=env
-    )
+    return subprocess.run(list(command), cwd=cwd, capture_output=True, text=True, check=False, timeout=timeout, env=env)
 
 
 def git_out(run: Runner, root: Path, *args: str) -> str:

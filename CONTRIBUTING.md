@@ -1307,7 +1307,14 @@ Agnes ESLint rules, tsc, vitest, vite build; `pnpm --dir web precheck` applies
 the fixes). The post-edit hook runs eslint and oxlint `--fix` on every edited
 `web/src/**/*.ts(x)` and the pinned oxfmt on every edited file under `web/`
 (CSS, JSON, Markdown, YAML, HTML and scripts too; oxfmt skips what
-`web/.oxfmtrc.json` ignores), so `Web static` does not fail on format. A file
+`web/.oxfmtrc.json` ignores), so `Web static` does not fail on format. It does
+not run tsc: a whole-project typecheck took about 50 s per edit. Instead the
+`Stop` hook (`scripts/dev/web_typecheck.py`) runs `tsr generate` and an
+incremental `tsc --noEmit` once at the end of a turn that edited web
+TypeScript, skips it when the web TypeScript is unchanged since the last clean
+run, and reports the result to the person without blocking; a typecheck that
+cannot run says so instead of passing. Its build-info and state files live in
+the worktree's git directory, never in the tracked tree. A file
 oxfmt cannot parse blocks the edit. The tools run from `web/node_modules/.bin`,
 not through pnpm, and `node` comes from `PATH` or, failing that, `fnm env`.
 Without `web/node_modules` or `node` the hook prints a one-line hint and exits

@@ -12,6 +12,7 @@ the main checkout's venv, or none) without depending on the host's tools.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import pathlib
@@ -236,3 +237,73 @@ def test_web_file_is_formatted_by_pinned_oxfmt(tmp_path, repo_with_worktree, nod
     else:
         assert not log.exists()
         assert "node >= 22 not found" in result.stderr
+
+
+def _web_typecheck_module():
+    spec = importlib.util.spec_from_file_location("web_typecheck", REPO_ROOT / "scripts" / "dev" / "web_typecheck.py")
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _fake_web_toolchain(tmp_path, worktree, tsc_output: str, tsc_exit: int) -> pathlib.Path:
+    log = tmp_path / "tsc.log"
+    bins = worktree / "web" / "node_modules" / ".bin"
+    bins.mkdir(parents=True)
+    for name, body in (
+        ("tsr", "exit 0\n"),
+        ("tsc", f'echo "$@" >> "{log}"\nprintf \'%s\\n\' "{tsc_output}"\nexit {tsc_exit}\n'),
+        ("eslint", "exit 0\n"),
+        ("oxlint", "exit 0\n"),
+        ("oxfmt", "exit 0\n"),
+    ):
+        (bins / name).write_text(f"#!/bin/sh\n{body}", encoding="utf-8")
+        (bins / name).chmod(0o755)
+    (worktree / "web" / "package.json").write_text('{"engines": {"node": ">=22"}}\n', encoding="utf-8")
+    node = tmp_path / "sealed-bin" / "node"
+    node.write_text("#!/bin/sh\necho 24\n", encoding="utf-8")
+    node.chmod(0o755)
+    return log
+
+
+@pytest.mark.parametrize(
+    ("tsc_output", "tsc_exit", "reported", "still_pending"),
+    [
+        ("src/a.ts(1,7): error TS2322: Type 'string' is not assignable to type 'number'.", 2, "1 type error", False),
+        ("Killed: 9", 137, "did not run", True),
+    ],
+)
+def test_ts_edit_defers_tsc_to_the_stop_hook(
+    tmp_path, repo_with_worktree, monkeypatch, tsc_output, tsc_exit, reported, still_pending
+):
+    _, worktree = repo_with_worktree
+    env = _sealed_env(tmp_path, worktree)
+    log = _fake_web_toolchain(tmp_path, worktree, tsc_output, tsc_exit)
+    target = worktree / "web" / "src" / "a.ts"
+    target.parent.mkdir(parents=True)
+    target.write_text("export const a: number = 'x'\n", encoding="utf-8")
+    assert run_hook_for(str(target), env, cwd=worktree).returncode == 0
+    assert not log.exists()
+    monkeypatch.setenv("PATH", env["PATH"])
+    web_typecheck = _web_typecheck_module()
+    message = web_typecheck.stop(worktree)
+    assert reported in message
+    assert web_typecheck.state_paths(web_typecheck.run_process, worktree).pending.exists() is still_pending
+
+
+def test_stop_typecheck_runs_once_per_change_and_never_without_a_ts_edit(tmp_path, repo_with_worktree, monkeypatch):
+    _, worktree = repo_with_worktree
+    env = _sealed_env(tmp_path, worktree)
+    log = _fake_web_toolchain(tmp_path, worktree, "", 0)
+    monkeypatch.setenv("PATH", env["PATH"])
+    web_typecheck = _web_typecheck_module()
+    assert web_typecheck.stop(worktree) is None
+    target = worktree / "web" / "src" / "a.ts"
+    target.parent.mkdir(parents=True)
+    target.write_text("export const a = 1\n", encoding="utf-8")
+    run_hook_for(str(target), env, cwd=worktree)
+    assert "clean" in web_typecheck.stop(worktree)
+    run_hook_for(str(target), env, cwd=worktree)
+    assert web_typecheck.stop(worktree) is None
+    assert len(log.read_text(encoding="utf-8").splitlines()) == 1

@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # Post-edit quality gate on the single file just edited: for Python, ruff
 # fix/format (blocking) + mypy (advisory); for TypeScript under web/, eslint
-# and oxlint --fix (blocking) + oxfmt, with tsc deferred to the Stop hook
-# (scripts/dev/web_typecheck.py); for a template or design-system CSS, the
-# design-system contract tests (blocking). Invoked by
+# --fix (blocking) + prettier --write; for a template or
+# design-system CSS, the design-system contract tests (blocking). Invoked by
 # Claude Code's PostToolUse hook (.claude/settings.json) after
 # Edit/Write/MultiEdit. Reads the tool-input JSON from stdin (Claude Code hook
 # contract).

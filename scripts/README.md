@@ -50,7 +50,7 @@ One-line purposes quoted from each script's header docstring.
 | `verify_everyone_scope_migration.py` | Snapshot who can see what, on a real instance, either side of migration 0098 |
 | `verify_syncmap.py` | Deterministic verifier for the `CONTRIBUTING.md` sync-map rows CI does not guard |
 | `install-adbc-driver.sh` | Copy the already-installed ADBC Snowflake driver into DuckDB's extension directory; refuses when the locked dependencies are missing |
-| `post-edit-quality.sh` | Post-edit quality gate: ruff fix/format (blocking; a missing ruff blocks too) + mypy (advisory) on the single project Python file just edited; eslint/oxlint on edited TypeScript and the pinned oxfmt on any edited file under `web/` |
+| `post-edit-quality.sh` | Post-edit quality gate: ruff fix/format (blocking; a missing ruff blocks too) + mypy (advisory) on the single project Python file just edited; eslint/oxlint on edited TypeScript and the pinned oxfmt on any edited file under `web/`; tsc runs once per turn instead, from the `Stop` hook `scripts/dev/web_typecheck.py` |
 | `run-local-dev.sh` / `run-local-dev.ps1` | Run Agnes locally with auth bypass + dev-mode magic links (PowerShell sibling for Windows) |
 | `smoke-test.sh` | Agnes smoke test — verifies a running instance is functional |
 | `smoke_route_sweep.py` | Called by `smoke-test.sh`: GETs every parameter-free route of the OpenAPI document and the SPA route table as admin and as analyst, fails on any unexpected 5xx (an expected status from the config, or a typed 501 `requires_postgres_backend` on DuckDB, passes); exclusions, expected statuses and timeout in `smoke-route-sweep.json` |
