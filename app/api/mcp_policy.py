@@ -1390,6 +1390,15 @@ def _failure_reason(diag: Any, source_id: str) -> str:
             f"Agnes could not load the credential for this source right now ({diag.error_class}). "
             "This is a temporary problem in Agnes, not with your sign-in; try again shortly."
         )
+    if diag.agent_credential:
+        return (
+            f"the agent's own credential for this source was rejected (HTTP {diag.http_status}). "
+            "The agent uses it instead of its owner's sign-in, so reconnecting your sign-in will not fix it. "
+            "The agent's owner removes it with "
+            f"`agnes agent credential remove <agent> --mcp-source {source_id}`, after which the agent uses "
+            "the owner's sign-in, or replaces it with "
+            f"`agnes agent credential set <agent> --mcp-source {source_id}`."
+        )
     if diag.personal_credential and diag.fresh_credential_refused:
         return (
             f"the source refused a sign-in it issued moments ago (HTTP {diag.http_status}), "
@@ -1465,7 +1474,7 @@ def upstream_failure_text(exc: BaseException, source: dict[str, Any], *, is_admi
     diag = getattr(exc, "mcp_diagnosis", None) or mcp_source_health.diagnose(exc)
     if diag is None:
         diag = mcp_source_health.Diag(outcome=None, phase="call", error_class="Other")
-    remedy = _slack_connection_remedy(source, diag.message or "")
+    remedy = None if diag.agent_credential else _slack_connection_remedy(source, diag.message or "")
     return remedy or connection_error_text(
         source, diag, mcp_source_health.last_ok_at(source.get("id")), is_admin=is_admin
     )

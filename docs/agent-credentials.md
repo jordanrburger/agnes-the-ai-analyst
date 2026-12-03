@@ -66,6 +66,15 @@ someone other than the owner drives the agent, the call also needs that
 person's own tool grant, and their own `allow_mutating` grant for a tool that
 changes data.
 
+The agent's credential is sent even when its owner holds a sign-in of their
+own for the source, including an OAuth sign-in on a source that signs in with
+OAuth. When the upstream refuses it (HTTP 401 or 403), the call fails with a
+message that names the agent's own credential, not the owner's sign-in, and
+gives the command that removes it (`agnes agent credential remove <agent>
+--mcp-source <source id>`) or replaces it (`agnes agent credential set`):
+reconnecting the owner's sign-in cannot help while the agent's credential
+exists. Once it is removed, the next call uses the owner's sign-in.
+
 This applies wherever the agent's calls are forwarded: the REST passthrough
 (`POST /api/mcp/passthrough/tools/{tool_id}/call`, which the chat
 sandbox reaches through the secret broker) and the Streamable MCP transport
