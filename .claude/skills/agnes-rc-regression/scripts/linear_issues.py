@@ -86,6 +86,7 @@ def priority_of(finding: dict, plain: dict) -> str:
 
 
 def keys_of(finding: dict) -> list[str]:
+    keys = []
     key = finding.get("key")
     if key is not None:
         if not isinstance(key, str) or not key.strip():
@@ -96,7 +97,7 @@ def keys_of(finding: dict) -> list[str]:
             is_node and (domains.normalize(key) != SUITE_PREFIX + key or group_key(key)[0] != key)
         ):
             raise SystemExit(f"{finding['id']}: key is not a key of result.json; put node ids in tests")
-        return [key]
+        keys.append(key)
     tests = finding.get("tests")
     if tests is None:
         tests = []
@@ -106,7 +107,8 @@ def keys_of(finding: dict) -> list[str]:
     outside = [node for node in nodes if not node.startswith(SUITE_PREFIX)]
     if outside:
         raise SystemExit(f"{finding['id']}: {shown(outside)} is not under {SUITE_PREFIX}")
-    return [group_key(node.removeprefix(SUITE_PREFIX))[0] for node in nodes]
+    keys += [group_key(node.removeprefix(SUITE_PREFIX))[0] for node in nodes]
+    return list(dict.fromkeys(keys))
 
 
 def fingerprints_of(finding: dict) -> list[str]:
@@ -651,6 +653,8 @@ def refuse_duplicates(team: str, rows: list[dict]) -> None:
                 "or close one as resolved"
             )
         found = open_matches(team, fp)
+        if len(found) > 1:
+            problems.append(f"{sorted(members)} is open more than once, as {sorted(found)}: close all but one")
         if fp in creating:
             problems += [
                 f"{sorted(creating[fp])} already open as {issue}: map each as a duplicate in linear_map.jsonl"
