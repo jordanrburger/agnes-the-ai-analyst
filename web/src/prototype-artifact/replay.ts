@@ -5,6 +5,8 @@ import { explainLockedComposers } from './composerNote'
 import { createMissing } from './missing'
 import { createReplay, type Recording, type Replay } from './recording'
 import { createStage } from './stage'
+import { installStageGeometry, realRect } from './geometry'
+import { isWordKey, word } from './words'
 
 const RECORDING_ID = 'agnes-prototype-recording'
 const MISSING_IMAGE = 'data:,'
@@ -159,14 +161,10 @@ const shimStreams = (marks: Marks) => {
     constructor(url: string | URL, opens: boolean) {
       super()
       this.url = String(url)
-      marks.add(
-        'simulated',
-        'live answers are off in the prototype, so chat and agents cannot reply',
-        {
-          quiet: !userJustActed(),
-          detail: new URL(this.url, document.baseURI).pathname,
-        },
-      )
+      marks.add('simulated', 'mark.live-off', {
+        quiet: !userJustActed(),
+        detail: new URL(this.url, document.baseURI).pathname,
+      })
       if (opens) window.setTimeout(() => this.open(), 0)
     }
     private open() {
@@ -189,7 +187,7 @@ const shimStreams = (marks: Marks) => {
     }
     send(data?: unknown) {
       const message = typeof data === 'string' && USER_MESSAGE.test(data)
-      marks.add('simulated', 'this needs a live server, so nothing was sent or saved', {
+      marks.add('simulated', 'mark.live-server', {
         quiet: !message,
         detail: `live connection ${new URL(this.url, document.baseURI).pathname}`,
       })
@@ -237,7 +235,7 @@ const frameAttribute = (element: Element, name: string) =>
 const blockFrame = (frame: HTMLIFrameElement, value: string, marks: Marks) => {
   const url = sameHostPath(value)
   frame.dataset.prototypeBlocked = value
-  marks.add('not-recorded', 'an embedded document cannot be shown in the prototype', {
+  marks.add('not-recorded', 'mark.frame', {
     detail: url?.pathname ?? 'frame',
   })
 }
@@ -308,7 +306,7 @@ const stayInPlace = (recording: Recording, marks: Marks) => {
     const href = recording.redirects[asked] ?? recording.redirects[url.pathname] ?? asked + url.hash
     const now = Date.now()
     if (href === last.href && now - last.at < LEAVE_LOOP_MS) {
-      marks.add('not-recorded', 'this page is not part of the prototype', {
+      marks.add('not-recorded', 'mark.page', {
         detail: url.pathname,
       })
       return
@@ -317,7 +315,7 @@ const stayInPlace = (recording: Recording, marks: Marks) => {
     window.agnesPrototype?.navigate?.(href)
   }
   window.agnesPrototypeReload = () => {
-    marks.add('simulated', 'reloading is off in the prototype; the screen stays as it is')
+    marks.add('simulated', 'mark.reload')
   }
 }
 
@@ -331,10 +329,7 @@ const holdSuccess = (replay: Replay, marks: Marks) => {
     let dismiss: (() => void) | null = null
     let cancelled = false
     if (undo) {
-      marks.add(
-        'simulated',
-        `the app would confirm "${text}", but nothing is saved, so it is put back`,
-      )
+      marks.add('simulated', 'mark.confirm-undo', { values: { text } })
       window.setTimeout(() => {
         undo()
         window.setTimeout(() => window.agnesPrototype?.refresh?.(), UNDO_AFTER_MS)
@@ -347,7 +342,7 @@ const holdSuccess = (replay: Replay, marks: Marks) => {
         dismiss = show()
         return
       }
-      marks.add('simulated', `the app would confirm "${text}", but nothing was saved`)
+      marks.add('simulated', 'mark.confirm', { values: { text } })
     }, SUCCESS_HOLD_MS)
     return () => {
       cancelled = true
@@ -357,9 +352,12 @@ const holdSuccess = (replay: Replay, marks: Marks) => {
 }
 
 const install = () => {
+  installStageGeometry()
+  window.agnesPrototypeWord = (key) => (isWordKey(key) ? word(key) : key)
+  window.agnesPrototypeRealRect = realRect
   const recording = readRecording()
-  const stage = createStage()
-  const marks = createMarks(recording, stage)
+  createStage()
+  const marks = createMarks(recording)
   const missing = createMissing(recording)
   const replay = createReplay(recording, marks, missing.seen)
   holdSuccess(replay, marks)

@@ -32,6 +32,24 @@ const holdSuccessToasts = (code: string) =>
   TOAST_SHOW.test(code) ? code.replace(TOAST_SHOW, 'function shownNow(') + HELD_SHOW : code
 
 const SCRIPT = /\.[cm]?[jt]sx?(?:\?|$)/
+const CHAT_COPY_MODULE = '/web/src/features/chat/errorCopy.ts'
+const UNDELIVERED = /\bundeliveredSubmit: `/
+const DELIVERY_MODULE = /\/node_modules\/@keboola\/design\/dist\/AIKit-[^/]+\.js/
+const FAILED_TO_SEND = /children: \["Failed to send",/
+
+const simulatedWords = (code: string, id: string) => {
+  if (id.endsWith(CHAT_COPY_MODULE))
+    return code.replace(
+      UNDELIVERED,
+      "undeliveredSubmit: window.agnesPrototypeWord?.('chat.undelivered') ?? `",
+    )
+  if (DELIVERY_MODULE.test(id))
+    return code.replace(
+      FAILED_TO_SEND,
+      'children: [window.agnesPrototypeWord?.("chat.not-sent") ?? "Failed to send",',
+    )
+  return code
+}
 
 export const leaveInPlace = (): Plugin => ({
   name: 'agnes-prototype-leave-in-place',
@@ -42,7 +60,8 @@ export const leaveInPlace = (): Plugin => ({
     const router = /\/node_modules\/@tanstack\/(?:router-core|react-router)\//.test(id)
     const staged = rewriteStage(code)
     const moved = ownCode || router ? rewriteLocation(staged) : staged
-    const next = id.endsWith(TOAST_MODULE) ? holdSuccessToasts(moved) : moved
+    const worded = simulatedWords(moved, id)
+    const next = id.endsWith(TOAST_MODULE) ? holdSuccessToasts(worded) : worded
     return next === code ? null : { code: next, map: null }
   },
 })

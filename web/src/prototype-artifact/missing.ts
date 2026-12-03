@@ -1,6 +1,7 @@
 import './host'
 import type { Recording } from './recording'
 import { localRect } from './stage'
+import { onLanguage, word } from './words'
 
 export interface Missing {
   at: (href: string) => void
@@ -58,7 +59,7 @@ export const createMissing = (recording: Recording): Missing => {
   let here = recording.start
   const host = document.createElement('agnes-prototype-missing')
   const root = host.attachShadow({ mode: 'open' })
-  const back = element('button', 'Back', 'back')
+  const back = element('button', '', 'back')
   const screens = element('ul')
   for (const page of recording.pages.slice(0, LISTED_SCREENS)) {
     const item = element('li')
@@ -70,17 +71,20 @@ export const createMissing = (recording: Recording): Missing => {
   }
   back.addEventListener('click', () => window.agnesPrototype?.back?.())
   const card = element('div', '', 'card')
-  card.append(
-    element('span', 'Not recorded', 'mark'),
-    element('h2', 'This screen is not part of the prototype'),
-    element(
-      'p',
-      'Only the screens this prototype is about were recorded, so this one cannot be shown. Nothing is wrong with it in the real app.',
-    ),
-    back,
-    element('h3', 'Recorded screens'),
-    screens,
-  )
+  const mark = element('span', '', 'mark')
+  const heading = element('h2')
+  const body = element('p')
+  const screensHeading = element('h3')
+  const showWords = () => {
+    mark.textContent = word('kind.not-recorded')
+    heading.textContent = word('missing.heading')
+    body.textContent = word('missing.body')
+    back.textContent = word('missing.back')
+    screensHeading.textContent = word('missing.screens')
+  }
+  showWords()
+  onLanguage(showWords)
+  card.append(mark, heading, body, back, screensHeading, screens)
   root.append(element('style', STYLE), card)
   host.hidden = true
 

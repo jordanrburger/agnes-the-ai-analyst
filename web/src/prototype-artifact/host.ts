@@ -11,6 +11,8 @@ declare global {
     agnesPrototype?: PrototypeHost
     agnesPrototypeLeave?: (href: string | URL) => void
     agnesPrototypeReload?: () => void
+    agnesPrototypeWord?: (key: string) => string
+    agnesPrototypeRealRect?: (element: Element) => DOMRect
     agnesPrototypeBody?: () => HTMLElement
     agnesPrototypeTop?: (element: Element) => number
     agnesPrototypeScrollTo?: (...args: [ScrollToOptions?] | [number, number]) => void

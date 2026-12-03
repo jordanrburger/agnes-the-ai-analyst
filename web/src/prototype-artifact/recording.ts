@@ -104,7 +104,7 @@ export const createReplay = (recording: Recording, marks: Marks, onMissing: () =
     const url = new URL(href, document.baseURI)
     const upper = method.toUpperCase()
     if (url.host !== location.host) {
-      marks.add('not-recorded', 'other sites cannot be reached from the prototype', {
+      marks.add('not-recorded', 'mark.other-sites', {
         detail: url.host,
       })
       return explain(502, 'not-recorded', 'This prototype cannot reach other sites.')
@@ -116,21 +116,21 @@ export const createReplay = (recording: Recording, marks: Marks, onMissing: () =
       !userJustActed() || BACKGROUND_WRITES.some((prefix) => url.pathname.startsWith(prefix))
     if (recorded) {
       if (!READS.has(upper))
-        marks.add('simulated', 'answered from the recording; nothing was saved', {
+        marks.add('simulated', 'mark.answered', {
           quiet: true,
           detail: `${upper} ${url.pathname}`,
         })
       return toResponse(recorded)
     }
     if (READS.has(upper)) {
-      marks.add('not-recorded', 'this part was not recorded, so it shows no data', {
+      marks.add('not-recorded', 'mark.part-missing', {
         quiet,
         detail: url.pathname,
       })
       if (!quiet) onMissing()
       return explain(404, 'not-recorded', `Not recorded in this prototype: ${url.pathname}`)
     }
-    marks.add('simulated', 'this needs a live server, so nothing was sent or saved', {
+    marks.add('simulated', 'mark.live-server', {
       quiet,
       detail: `${upper} ${url.pathname}`,
     })

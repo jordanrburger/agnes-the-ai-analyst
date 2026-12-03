@@ -1,43 +1,50 @@
 import './host'
 import type { Recording } from './recording'
-import type { Stage } from './stage'
+import { onLanguage, word, type WordKey } from './words'
 
 export type MarkKind = 'not-recorded' | 'simulated'
 
 export interface MarkOptions {
   quiet?: boolean
   detail?: string
+  values?: Record<string, string>
 }
 
 export interface Marks {
-  add: (kind: MarkKind, text: string, options?: MarkOptions) => void
+  add: (kind: MarkKind, key: WordKey, options?: MarkOptions) => void
   mount: () => void
 }
 
-const KIND_WORD: Record<MarkKind, string> = {
-  'not-recorded': 'Not recorded',
-  simulated: 'Simulated',
+interface Mark {
+  kind: MarkKind
+  key: WordKey
+  values: Record<string, string>
+  count: number
+  detail: string
 }
 
+const KIND_KEY: Record<MarkKind, WordKey> = {
+  'not-recorded': 'kind.not-recorded',
+  simulated: 'kind.simulated',
+}
+
+const SLOT = '[data-prototype-marks]'
 const LATEST_SHOWN_MS = 10000
 
 const STYLE = `
-:host { all: initial; position: fixed; left: 12px; bottom: 96px; z-index: 2147483647; font: 13px/1.4 var(--ds-font, system-ui), sans-serif; color: var(--ds-text-primary, CanvasText); }
-.bar { display: flex; flex-direction: column-reverse; align-items: flex-start; gap: 6px; width: max-content; max-width: calc(100vw - 24px); }
-button { font: inherit; color: inherit; cursor: pointer; border: 1px solid var(--ds-border, transparent); border-radius: var(--ds-radius-pill); padding: 4px 12px; min-height: 28px; background: var(--ds-surface, Canvas); box-shadow: var(--ds-shadow-sm); text-align: left; }
+:host { all: initial; position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; font: 14px/1.4 var(--pa-font, system-ui), sans-serif; color: var(--pa-text, CanvasText); }
+button { font: inherit; color: inherit; cursor: pointer; border: 0; border-radius: 8px; padding: 8px 12px; min-height: 36px; background: var(--pa-surface, Canvas); text-align: left; }
 button:hover { background: var(--ds-state-hover, Canvas); }
-button:focus-visible { outline: var(--ds-focus-outline, 2px solid Highlight); outline-offset: 2px; }
-.latest { background: linear-gradient(var(--ds-warn-bg, Mark), var(--ds-warn-bg, Mark)), var(--ds-surface, Canvas); color: var(--ds-warn-ink, MarkText); border-color: transparent; max-width: min(420px, calc(100vw - 24px)); overflow-wrap: anywhere; border-radius: var(--ds-radius-card); }
-.panel { background: var(--ds-surface, Canvas); border: 1px solid var(--ds-border, transparent); border-radius: var(--ds-radius-card); box-shadow: var(--ds-shadow-md); padding: 12px; max-height: min(60vh, 520px); overflow: auto; width: min(420px, calc(100vw - 24px)); box-sizing: border-box; }
+button:focus-visible { outline: 2px solid var(--pa-accent, Highlight); outline-offset: 2px; }
+.latest { background: linear-gradient(var(--ds-warn-bg, Mark), var(--ds-warn-bg, Mark)), var(--pa-bg, Canvas); color: var(--ds-warn-ink, MarkText); overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
+.panel { position: absolute; top: calc(100% + 6px); left: 0; z-index: 2147483001; background: var(--pa-bg, Canvas); border: 1px solid var(--pa-border, GrayText); border-radius: 10px; box-shadow: var(--ds-shadow-md, 0 8px 24px rgba(0,0,0,.16)); padding: 12px; max-height: min(60vh, 520px); overflow: auto; width: min(440px, calc(100vw - 32px)); box-sizing: border-box; overscroll-behavior: contain; }
 .panel p { margin: 0 0 12px; }
 .panel h2 { font-size: 13px; font-weight: 600; margin: 0 0 6px; }
 .panel ul { list-style: none; margin: 0 0 12px; padding: 0; }
 .panel li { margin: 0 0 4px; overflow-wrap: anywhere; }
-.panel li button { box-shadow: none; border: 0; padding: 4px 8px; min-height: 28px; width: 100%; border-radius: var(--ds-radius-md); background: transparent; }
+.panel li button { padding: 6px 8px; min-height: 32px; width: 100%; background: transparent; }
 .panel li button:hover { background: var(--ds-state-hover, Canvas); }
-
-.back { font-weight: 600; }
-.muted { color: var(--ds-text-muted, GrayText); }
+.muted { color: var(--pa-muted, GrayText); }
 [hidden] { display: none !important; }
 `
 
@@ -47,6 +54,9 @@ const element = <K extends keyof HTMLElementTagNameMap>(tag: K, text = '', class
   if (className) node.className = className
   return node
 }
+
+const markText = (mark: Pick<Mark, 'kind' | 'key' | 'values'>) =>
+  `${word(KIND_KEY[mark.kind])}: ${word(mark.key, mark.values)}`
 
 const screenList = (recording: Recording, onPick: () => void) => {
   const screens = element('ul')
@@ -69,40 +79,45 @@ const screenList = (recording: Recording, onPick: () => void) => {
   return screens
 }
 
-export const createMarks = (recording: Recording, stage: Stage): Marks => {
-  const seen = new Map<string, { count: number; detail: string }>()
+export const createMarks = (recording: Recording): Marks => {
+  const seen = new Map<string, Mark>()
   const host = document.createElement('agnes-prototype-marks')
   const root = host.attachShadow({ mode: 'open' })
   const panel = element('section', '', 'panel')
+  const intro = element('p', '', 'muted')
+  const screensHeading = element('h2')
+  const marksHeading = element('h2')
   const markList = element('ul')
   const latest = element('button', '', 'latest')
-  const toggleButton = element('button')
-  const backButton = element('button', '', 'back')
+  const toggleButton = element('button', '', 'toggle')
   let open = false
   let hideLatest = 0
-  let latestKind: MarkKind = 'not-recorded'
+  let latestMark: Mark | null = null
 
   const showMarks = () => {
     markList.replaceChildren(
       ...(seen.size === 0
-        ? [element('li', 'Nothing yet.')]
-        : [...seen.entries()].reverse().map(([text, mark]) => {
-            const item = element('li', `${text}${mark.count > 1 ? ` (${mark.count}×)` : ''}`)
+        ? [element('li', word('menu.nothing'))]
+        : [...seen.values()].reverse().map((mark) => {
+            const item = element(
+              'li',
+              `${markText(mark)}${mark.count > 1 ? ` (${mark.count}×)` : ''}`,
+            )
             if (mark.detail) item.append(element('div', mark.detail, 'muted'))
             return item
           })),
     )
-    toggleButton.textContent = `Prototype${seen.size ? ` · ${seen.size} not real` : ''} ${open ? '▾' : '▴'}`
-    toggleButton.setAttribute(
-      'aria-label',
-      `Prototype on recorded data, ${seen.size} simulated or not recorded`,
-    )
-    toggleButton.title = 'Prototype on recorded data'
+    toggleButton.textContent = `${seen.size ? word('menu.button', { count: String(seen.size) }) : word('menu.button-empty')} ${open ? '▾' : '▸'}`
     toggleButton.setAttribute('aria-expanded', String(open))
+    toggleButton.title = word('menu.label')
+    panel.setAttribute('aria-label', word('menu.label'))
+    intro.textContent = word('menu.intro')
+    screensHeading.textContent = word('menu.screens')
+    marksHeading.textContent = word('menu.marks')
+    latest.title = word('menu.show')
+    latest.textContent = latestMark ? markText(latestMark) : ''
+    latest.hidden = !latestMark || open
     panel.hidden = !open
-    latest.hidden = !latest.textContent || open
-    backButton.hidden = !stage.expanded()
-    backButton.textContent = `${stage.labels().back} (Esc)`
   }
 
   const toggle = (next: boolean) => {
@@ -112,26 +127,15 @@ export const createMarks = (recording: Recording, stage: Stage): Marks => {
     else toggleButton.focus()
   }
 
-  panel.setAttribute('aria-label', 'Prototype on recorded data')
   panel.append(
-    element(
-      'p',
-      'This is a prototype on recorded data from the demo world. Nothing you do here is saved. Chat and agents cannot reply, and parts that were not recorded show no data; each such moment is listed below.',
-      'muted',
-    ),
-    element('h2', 'Screens'),
+    intro,
+    screensHeading,
     screenList(recording, () => toggle(false)),
-    element('h2', 'Simulated or not recorded'),
+    marksHeading,
     markList,
   )
-  latest.title = 'Show what this prototype simulates'
   latest.addEventListener('click', () => toggle(true))
   toggleButton.addEventListener('click', () => toggle(!open))
-  backButton.addEventListener('click', () => stage.collapse())
-  stage.onChange(() => {
-    showMarks()
-    if (stage.expanded()) backButton.focus()
-  })
   root.addEventListener('keydown', (event) => {
     if (!(event instanceof KeyboardEvent) || event.key !== 'Escape' || !open) return
     event.preventDefault()
@@ -147,22 +151,28 @@ export const createMarks = (recording: Recording, stage: Stage): Marks => {
     },
     { capture: true },
   )
-  const bar = element('div', '', 'bar')
-  bar.append(backButton, toggleButton, latest, panel)
-  root.append(element('style', STYLE), bar)
+  onLanguage(showMarks)
+  root.append(element('style', STYLE), toggleButton, latest, panel)
   showMarks()
 
-  const add = (kind: MarkKind, text: string, options: MarkOptions = {}) => {
-    const word = `${KIND_WORD[kind]}: ${text}`
-    const mark = seen.get(word)
-    seen.set(word, { count: (mark?.count ?? 0) + 1, detail: options.detail ?? mark?.detail ?? '' })
-    const keepsSimulated = latestKind === 'simulated' && kind !== 'simulated' && latest.textContent
+  const add = (kind: MarkKind, key: WordKey, options: MarkOptions = {}) => {
+    const values = options.values ?? {}
+    const id = `${kind} ${key} ${JSON.stringify(values)}`
+    const previous = seen.get(id)
+    const mark: Mark = {
+      kind,
+      key,
+      values,
+      count: (previous?.count ?? 0) + 1,
+      detail: options.detail ?? previous?.detail ?? '',
+    }
+    seen.set(id, mark)
+    const keepsSimulated = latestMark?.kind === 'simulated' && kind !== 'simulated'
     if (!options.quiet && !keepsSimulated) {
-      latest.textContent = word
-      latestKind = kind
+      latestMark = mark
       window.clearTimeout(hideLatest)
       hideLatest = window.setTimeout(() => {
-        latest.textContent = ''
+        latestMark = null
         showMarks()
       }, LATEST_SHOWN_MS)
     }
@@ -170,9 +180,10 @@ export const createMarks = (recording: Recording, stage: Stage): Marks => {
   }
 
   const mount = () => {
-    const attach = () => (window.agnesPrototypeBody?.() ?? document.body).append(host)
-    if (document.body) attach()
-    else document.addEventListener('DOMContentLoaded', attach, { once: true })
+    const attach = () => (document.querySelector(SLOT) ?? document.body).append(host)
+    if (document.readyState === 'loading')
+      document.addEventListener('DOMContentLoaded', attach, { once: true })
+    else attach()
   }
 
   return { add, mount }

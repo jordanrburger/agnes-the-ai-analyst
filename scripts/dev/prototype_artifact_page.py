@@ -36,17 +36,21 @@ LABELS: dict[str, dict[str, str]] = {
         "about": (
             "This is a clickable prototype on recorded demo data. Nothing you do in it is saved. "
             "Parts the recording does not hold say Not recorded, and anything that would save says Simulated; "
-            "the Prototype button inside the window lists every screen and every such moment."
+            "What is simulated, above the window, lists every recorded screen and every such moment."
+        ),
+        "plain": (
+            "Saving, sending, deleting and anything else that would change data are simulated: "
+            "the screen answers the way the recording did, but nothing is saved or sent. "
+            "A message you send is marked as not sent, and chat and agents cannot reply."
         ),
         "open": "Open the changed screen",
         "window": "Prototype window",
         "recorded": "Recorded from the demo world",
         "branch": "Branch",
         "expand": "Expand",
-        "collapse": "Back to the document",
+        "collapse": "Back to the document (Esc)",
         "back": "Back to the document",
         "language": "Language",
-        "nothing": "Nothing is simulated beyond what the recording cannot answer.",
         "recorded_only": "Only these screens were recorded: {screens}. Anything else shows Not recorded.",
         "recorded_all": "The whole app was recorded ({count} screens); parts it does not hold show Not recorded.",
     },
@@ -57,20 +61,24 @@ LABELS: dict[str, dict[str, str]] = {
         "simulated": "Co je simulované",
         "about": (
             "Tohle je proklikávací prototyp nad nahranými demo daty. Nic, co v něm uděláte, se neuloží. "
-            "Části, které nahrávka nemá, říkají Not recorded, a co by se ukládalo, říká Simulated; "
-            "tlačítko Prototype v okně vypíše všechny obrazovky a všechna taková místa."
+            "Části, které nahrávka nemá, říkají Nenahráno, a co by se ukládalo, říká Simulováno; "
+            "Co je simulované nad oknem vypíše všechny nahrané obrazovky a všechna taková místa."
+        ),
+        "plain": (
+            "Ukládání, odesílání, mazání a cokoli dalšího, co by měnilo data, je simulované: "
+            "obrazovka odpoví tak, jak odpověděla při nahrávání, ale nic se neuloží ani neodešle. "
+            "Odeslaná zpráva se označí jako neodeslaná a chat ani agenti neodpovídají."
         ),
         "open": "Otevřít změněnou obrazovku",
         "window": "Okno prototypu",
         "recorded": "Nahráno z demo světa",
         "branch": "Větev",
         "expand": "Zvětšit",
-        "collapse": "Zpět do dokumentu",
+        "collapse": "Zpět do dokumentu (Esc)",
         "back": "Zpět do dokumentu",
         "language": "Jazyk",
-        "nothing": "Nic není simulované kromě toho, na co nahrávka nemá odpověď.",
-        "recorded_only": "Nahrané jsou jen tyto obrazovky: {screens}. Cokoli jiného ukáže Not recorded.",
-        "recorded_all": "Nahraná je celá aplikace ({count} obrazovek); co nahrávka nemá, ukáže Not recorded.",
+        "recorded_only": "Nahrané jsou jen tyto obrazovky: {screens}. Cokoli jiného ukáže Nenahráno.",
+        "recorded_all": "Nahraná je celá aplikace ({count} obrazovek); co nahrávka nemá, ukáže Nenahráno.",
     },
 }
 
@@ -286,7 +294,7 @@ def language_body(language: str, sections: dict[str, list[str]], start: str, cov
     words = LABELS.get(language, LABELS["en"])
     parts = []
     for key in SECTION_KEYS:
-        lines = sections.get(key) or ([words["nothing"]] if key == "simulated" else [])
+        lines = ([words["plain"]] if key == "simulated" else []) + sections.get(key, [])
         if lines:
             parts.append(f"<h2>{html.escape(words[key])}</h2>{blocks(lines)}")
         if key == "simulated":
@@ -355,6 +363,7 @@ def window_open(description: Description, start: str) -> str:
     return (
         f'<section id="agnes-prototype-window" aria-label="{html.escape(LABELS[languages[0] if languages[0] in LABELS else "en"]["window"])}">'
         f'<div class="pa-bar"><span class="pa-bar-title">{both("window", languages)}</span>'
+        f'<span class="pa-bar-marks" data-prototype-marks></span>'
         f'<span class="pa-bar-actions">'
         f'<button type="button" class="pa-primary" data-prototype-expand aria-expanded="false" aria-controls="{STAGE_ID}">'
         f"<span data-expand-word>{html.escape(LABELS.get(languages[0], LABELS['en'])['expand'])}</span></button></span></div>"
@@ -391,6 +400,7 @@ html:has(body.agnes-prototype-page),body.agnes-prototype-page{margin:0;backgroun
 #agnes-prototype-window{display:block;margin:16px auto 48px;padding:0 16px;color:var(--pa-text)}
 #agnes-prototype-window>.pa-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;max-width:var(--pa-window-width,none);margin:0 auto 8px;font:14px/1.4 var(--pa-font);color:var(--pa-text)}
 #agnes-prototype-window>.pa-bar .pa-bar-title{font-weight:600}
+#agnes-prototype-window>.pa-bar .pa-bar-marks{flex:1 1 240px;min-width:0;display:flex}
 #agnes-prototype-window>.pa-bar .pa-bar-actions{display:flex;gap:8px;flex-wrap:wrap}
 #agnes-prototype-window>.pa-bar .pa-primary{background:var(--pa-accent);color:var(--pa-on-accent);font-weight:600}
 #agnes-prototype-window>.pa-bar button.pa-primary:hover,#agnes-prototype-window>.pa-bar button.pa-primary:focus-visible{background:var(--pa-accent);color:var(--pa-on-accent);filter:brightness(1.1)}
@@ -399,7 +409,8 @@ html:has(body.agnes-prototype-page),body.agnes-prototype-page{margin:0;backgroun
 #agnes-prototype-stage{width:100%;height:100%;position:absolute;top:0;left:0;transform-origin:0 0;overflow:auto;margin:0}
 html.agnes-prototype-expanded,html.agnes-prototype-expanded body{overflow:hidden}
 html.agnes-prototype-expanded #agnes-prototype-window{position:fixed;inset:0;margin:0;padding:0;z-index:2147483000;background:var(--pa-bg)}
-html.agnes-prototype-expanded #agnes-prototype-window>.pa-bar{display:none}
+html.agnes-prototype-expanded #agnes-prototype-window{display:flex;flex-direction:column;align-items:center}
+html.agnes-prototype-expanded #agnes-prototype-window>.pa-bar{width:100%;max-width:none;margin:0;padding:8px 16px}
 html.agnes-prototype-expanded #agnes-prototype-window>.pa-viewport{border:0;border-radius:0;box-shadow:none}
 @media (max-width:640px){#agnes-prototype-doc{padding:24px 16px 4px}#agnes-prototype-doc h1{font-size:26px}#agnes-prototype-window{padding:0 12px}}
 """

@@ -1,4 +1,6 @@
 import './host'
+import { realRect } from './geometry'
+import { setLanguage } from './words'
 
 export interface StageLabels {
   back: string
@@ -30,8 +32,10 @@ const OPEN_LAYERS =
 const ENGLISH: StageLabels = {
   back: 'Back to the document',
   expand: 'Expand',
-  collapse: 'Back to the document',
+  collapse: 'Back to the document (Esc)',
 }
+
+const BAR = '.pa-bar'
 
 const readConfig = (): DocumentConfig => {
   const text = document.getElementById(CONFIG_ID)?.textContent
@@ -57,32 +61,28 @@ const visible = (element: Element) => element.getClientRects().length > 0
 const tabbable = (root: ParentNode) =>
   [...root.querySelectorAll<HTMLElement>(TABBABLE)].filter(visible)
 
-const markButtons = (stage: HTMLElement) => {
-  const host = stage.querySelector('agnes-prototype-marks')
-  return { host, buttons: host?.shadowRoot ? tabbable(host.shadowRoot) : [] }
+const focusOrder = (frame: HTMLElement): HTMLElement[] =>
+  [...frame.querySelectorAll('*')].flatMap((node) => {
+    if (node.shadowRoot) return tabbable(node.shadowRoot)
+    return node instanceof HTMLElement && node.matches(TABBABLE) && visible(node) ? [node] : []
+  })
+
+const focused = () => {
+  const active = document.activeElement
+  return active?.shadowRoot?.activeElement ?? active
 }
 
-const keepFocusInStage = (event: KeyboardEvent, stage: HTMLElement) => {
-  const items = tabbable(stage)
-  const { host, buttons } = markButtons(stage)
-  const first = items[0] ?? buttons[0]
-  const lastMark = buttons.at(-1)
-  const active = document.activeElement
-  if (!first) return
-  const inMarks = active !== null && active === host
-  const shadowActive = inMarks ? host?.shadowRoot?.activeElement : null
-  const leaving =
-    !active || !stage.contains(active)
-      ? true
-      : event.shiftKey
-        ? active === items[0]
-        : inMarks
-          ? shadowActive === lastMark
-          : !lastMark && active === items.at(-1)
-  if (!leaving) return
+const keepFocusInWindow = (event: KeyboardEvent, frame: HTMLElement) => {
+  const items = focusOrder(frame)
+  const first = items[0]
+  const last = items.at(-1)
+  if (!first || !last) return
+  const active = focused()
+  const inside = items.some((item) => item === active)
+  const edge = event.shiftKey ? first : last
+  if (inside && active !== edge) return
   event.preventDefault()
-  const target = event.shiftKey && stage.contains(active) ? (lastMark ?? items.at(-1)) : first
-  target?.focus()
+  ;(event.shiftKey ? last : first).focus()
 }
 
 const layerOpen = () => [...(stageElement()?.querySelectorAll(OPEN_LAYERS) ?? [])].some(shown)
@@ -97,18 +97,18 @@ const scrollStage = (...args: [ScrollToOptions?] | [number, number]) => {
 
 const topInStage = (element: Element) => {
   const stage = stageElement()
-  const box = element.getBoundingClientRect()
+  const box = realRect(element)
   if (!stage || !stage.contains(element)) return box.top + window.scrollY
-  const frame = stage.getBoundingClientRect()
+  const frame = realRect(stage)
   const scale = stage.offsetHeight ? frame.height / stage.offsetHeight : 1
   return (box.top - frame.top) / (scale || 1) + stage.scrollTop
 }
 
 export const localRect = (element: Element) => {
   const stage = stageElement()
-  const box = element.getBoundingClientRect()
+  const box = realRect(element)
   if (!stage) return { left: box.left, top: box.top, width: box.width, height: box.height }
-  const frame = stage.getBoundingClientRect()
+  const frame = realRect(stage)
   const scale = stage.offsetWidth ? frame.width / stage.offsetWidth || 1 : 1
   return {
     left: (box.left - frame.left) / scale,
@@ -142,8 +142,9 @@ export const createStage = (): Stage => {
     const frame = document.getElementById(WINDOW_ID)
     const viewport = stage?.parentElement
     if (!stage || !frame || !viewport) return
+    const bar = frame.querySelector<HTMLElement>(BAR)
     const width = window.innerWidth
-    const height = window.innerHeight
+    const height = Math.max(1, window.innerHeight - (bar?.offsetHeight ?? 0))
     const style = getComputedStyle(frame)
     const padding = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight)
     const room = frame.clientWidth ? frame.clientWidth - padding : width
@@ -188,12 +189,14 @@ export const createStage = (): Stage => {
     config = readConfig()
     language = pickLanguage(config.languages)
     showLanguage(language)
+    setLanguage(language)
     fit()
     announce()
     for (const button of document.querySelectorAll<HTMLElement>('[data-prototype-lang]'))
       button.addEventListener('click', () => {
         language = button.dataset.prototypeLang ?? language
         showLanguage(language)
+        setLanguage(language)
         announce()
       })
     for (const button of document.querySelectorAll<HTMLElement>('[data-prototype-expand]'))
@@ -206,8 +209,8 @@ export const createStage = (): Stage => {
 
   window.addEventListener('resize', fit)
   window.addEventListener('keydown', (event) => {
-    const stage = stageElement()
-    if (event.key === 'Tab' && expanded && stage) keepFocusInStage(event, stage)
+    const frame = document.getElementById(WINDOW_ID)
+    if (event.key === 'Tab' && expanded && frame) keepFocusInWindow(event, frame)
   })
   window.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape' || !expanded || event.defaultPrevented) return
