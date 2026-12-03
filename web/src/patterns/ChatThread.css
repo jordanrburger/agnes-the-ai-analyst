@@ -1057,3 +1057,35 @@ a.chat-agent-chip:focus-visible {
 .chat-step-row[data-failed] > div > div:first-child > div:nth-child(2) {
   color: var(--ds-text-primary);
 }
+
+/* An app write's facts on its approval card: label over value in a tinted panel (tinted, so no border). */
+.approval-facts {
+  padding: 12px 14px;
+  border-radius: var(--ds-radius-md, 8px);
+  background: var(--ds-surface-sunken);
+}
+
+.approval-facts .pattern-facts[data-layout='grid'] {
+  gap: 10px 24px;
+}
+
+.approval-facts .pattern-facts__value {
+  color: var(--ds-text-primary);
+}
+
+.approval-note {
+  margin: 0;
+  font-size: var(--fs-12, 12px);
+  line-height: var(--lh-12, 16px);
+  color: var(--ds-text-muted);
+}
+
+.approval-facts {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.approval-facts__wide .pattern-facts[data-layout='grid'] {
+  grid-template-columns: minmax(0, 1fr);
+}

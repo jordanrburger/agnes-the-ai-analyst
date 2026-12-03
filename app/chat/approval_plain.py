@@ -582,7 +582,24 @@ def build_plain_preview(
         args = _with_agent_names(name, args, user_email)
     describe = _describer(origin, source, name)
     headline, sentence = describe(args, source) if describe else _generic(_strip_source(name, source), source, args)
-    sentence.text(".")
+    facts: list[dict[str, str]] = []
+    allow_label: str | None = None
+    app_label: str | None = None
+    if origin == "agnes" and _first_party_name(name) == "data_app_action_call":
+        from src.data_apps.views_service import action_approval_preview
+
+        wording = action_approval_preview(args.get("slug"), args.get("action"), args.get("parameters"), user_email)
+        if wording:
+            headline = wording["headline"]
+            sentence = _Sentence().strong(headline)
+            facts = list(wording["facts"])
+            allow_label = wording["allow_label"]
+            app_label = wording["app"]
+            for note in wording["notes"]:
+                sentence.notes.append(note)
+            sentence.notes.append(f"Runs in {wording['app']} as you.")
+    if not headline.endswith("?"):
+        sentence.text(".")
     return {
         "kind": "action",
         "tool": name or "tool",
@@ -592,7 +609,9 @@ def build_plain_preview(
         "artifact_title": None,
         "artifact_url": None,
         "sentence": sentence.parts,
-        "facts": [],
+        "facts": facts,
+        "allow_label": allow_label,
+        "app_label": app_label,
         "warnings": [],
         "refusals": [],
         "notes": sentence.notes,

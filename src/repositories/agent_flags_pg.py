@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 import uuid
+from datetime import UTC, datetime
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -8,9 +10,10 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
 _COLUMNS = (
-    "id, agent_id, flag_key, kind, title, body, link, document_number, report, line, recipient_user_id, "
+    "id, agent_id, flag_key, kind, title, body, link, document_number, report, line, report_label, documents, "
+    "amounts, check_label, period, blocks_close, action_label, action_link, entity, entity_label, recipient_user_id, "
     "recipient_group_id, raised_for_user_id, run_id, session_id, created_at, updated_at, resolved_at, resolution, "
-    "resolved_by_user_id"
+    "resolved_by_user_id, last_dismissal"
 )
 CONTENT_FIELDS = (
     "kind",
@@ -20,10 +23,24 @@ CONTENT_FIELDS = (
     "document_number",
     "report",
     "line",
+    "report_label",
+    "documents",
+    "amounts",
+    "check_label",
+    "period",
+    "blocks_close",
+    "action_label",
+    "action_link",
+    "entity",
+    "entity_label",
     "recipient_user_id",
     "recipient_group_id",
 )
 STATES = ("open", "resolved", "all")
+
+
+def _json(value: Any) -> str | None:
+    return None if value is None else json.dumps(value)
 
 
 class AgentFlagsPgRepository:
@@ -81,33 +98,46 @@ class AgentFlagsPgRepository:
         session_id: str | None,
     ) -> tuple[dict[str, Any], str]:
         params = {k: fields.get(k) for k in CONTENT_FIELDS}
+        params["blocks_close"] = bool(params["blocks_close"])
+        stored = {**params, "documents": _json(params["documents"]), "amounts": _json(params["amounts"])}
         run = {"u": raised_for_user_id, "r": run_id, "s": session_id}
         if before is None:
             flag_id = f"flag_{uuid.uuid4().hex[:20]}"
             conn.execute(
                 sa.text(
                     "INSERT INTO agent_flags (id, agent_id, flag_key, kind, title, body, link, document_number, "
-                    "report, line, recipient_user_id, recipient_group_id, raised_for_user_id, run_id, session_id) "
+                    "report, line, report_label, documents, amounts, check_label, period, blocks_close, "
+                    "action_label, action_link, entity, entity_label, recipient_user_id, recipient_group_id, "
+                    "raised_for_user_id, run_id, session_id) "
                     "VALUES (:id, :a, :k, :kind, :title, :body, :link, :document_number, :report, :line, "
-                    ":recipient_user_id, :recipient_group_id, :u, :r, :s)"
+                    ":report_label, CAST(:documents AS jsonb), CAST(:amounts AS jsonb), :check_label, :period, "
+                    ":blocks_close, :action_label, :action_link, :entity, :entity_label, :recipient_user_id, :recipient_group_id, "
+                    ":u, :r, :s)"
                 ),
-                {"id": flag_id, "a": agent_id, "k": flag_key, **params, **run},
+                {"id": flag_id, "a": agent_id, "k": flag_key, **stored, **run},
             )
             outcome = "created"
         else:
             flag_id = str(before["id"])
             reopened = before["resolved_at"] is not None
-            if not reopened and all(before[k] == params[k] for k in CONTENT_FIELDS):
+            same = all(before[k] == params[k] for k in CONTENT_FIELDS)
+            if not reopened and same:
                 return dict(before), "unchanged"
+            if reopened and same and before.get("resolved_by_user_id"):
+                return dict(before), "kept_dismissed"
             conn.execute(
                 sa.text(
                     "UPDATE agent_flags SET kind = :kind, title = :title, body = :body, link = :link, "
                     "document_number = :document_number, report = :report, line = :line, "
+                    "report_label = :report_label, documents = CAST(:documents AS jsonb), "
+                    "amounts = CAST(:amounts AS jsonb), check_label = :check_label, period = :period, "
+                    "blocks_close = :blocks_close, action_label = :action_label, action_link = :action_link, "
+                    "entity = :entity, entity_label = :entity_label, "
                     "recipient_user_id = :recipient_user_id, recipient_group_id = :recipient_group_id, "
                     "raised_for_user_id = :u, run_id = :r, session_id = :s, updated_at = now(), "
                     "resolved_at = NULL, resolution = NULL, resolved_by_user_id = NULL WHERE id = :id"
                 ),
-                {"id": flag_id, **params, **run},
+                {"id": flag_id, **stored, **run},
             )
             outcome = "reopened" if reopened else "updated"
         row = self.get_on(conn, flag_id)
@@ -121,9 +151,61 @@ class AgentFlagsPgRepository:
             conn.execute(
                 sa.text(
                     "UPDATE agent_flags SET resolved_at = now(), updated_at = now(), resolution = :res, "
-                    f"resolved_by_user_id = :by WHERE id = :id AND resolved_at IS NULL RETURNING {_COLUMNS}"
+                    "resolved_by_user_id = :by, last_dismissal = NULL "
+                    f"WHERE id = :id AND resolved_at IS NULL RETURNING {_COLUMNS}"
                 ),
                 {"id": flag_id, "res": resolution, "by": by_user_id},
+            )
+            .mappings()
+            .first()
+        )
+        return dict(row) if row else None
+
+    def dismiss_on(self, conn: Connection, flag_id: str, reason: str, by_user_id: str) -> dict[str, Any] | None:
+        row = (
+            conn.execute(
+                sa.text(
+                    "UPDATE agent_flags SET resolved_at = now(), updated_at = now(), resolution = :res, "
+                    "resolved_by_user_id = :by, last_dismissal = CAST(:last AS jsonb) "
+                    f"WHERE id = :id AND resolved_at IS NULL RETURNING {_COLUMNS}"
+                ),
+                {
+                    "id": flag_id,
+                    "res": reason,
+                    "by": by_user_id,
+                    "last": _json(
+                        {"by": by_user_id, "reason": reason, "at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")}
+                    ),
+                },
+            )
+            .mappings()
+            .first()
+        )
+        return dict(row) if row else None
+
+    def clear_dismissal_on(self, conn: Connection, flag_id: str, resolution: str) -> dict[str, Any] | None:
+        row = (
+            conn.execute(
+                sa.text(
+                    "UPDATE agent_flags SET resolution = :res, resolved_by_user_id = NULL, last_dismissal = NULL, "
+                    f"updated_at = now() WHERE id = :id AND resolved_at IS NOT NULL RETURNING {_COLUMNS}"
+                ),
+                {"id": flag_id, "res": resolution},
+            )
+            .mappings()
+            .first()
+        )
+        return dict(row) if row else None
+
+    def undo_dismiss_on(self, conn: Connection, flag_id: str, by_user_id: str) -> dict[str, Any] | None:
+        row = (
+            conn.execute(
+                sa.text(
+                    "UPDATE agent_flags SET resolved_at = NULL, resolution = NULL, resolved_by_user_id = NULL, "
+                    "last_dismissal = NULL, updated_at = now() "
+                    f"WHERE id = :id AND resolved_at IS NOT NULL AND resolved_by_user_id = :by RETURNING {_COLUMNS}"
+                ),
+                {"id": flag_id, "by": by_user_id},
             )
             .mappings()
             .first()

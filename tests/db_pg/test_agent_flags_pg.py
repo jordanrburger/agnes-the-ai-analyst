@@ -183,3 +183,95 @@ def test_another_persons_flag_stays_theirs_and_the_inbox_follows_the_flag(world)
     assert item["target_id"] == group["id"] and not item["needs_you"]
     kept = world.client.get(f"/api/v1/agent-flags/{group['id']}", headers=world.owner).json()
     assert kept["state"] == "resolved" and kept["resolution"] == "The group this was sent to was deleted"
+
+
+def test_a_flag_names_its_company_on_the_flag_and_in_the_inbox(world):
+    raised = world.client.post(
+        "/api/v1/agent-flags",
+        json=_flag(entity="ACME-CZ", entity_label="Acme CZ", check="Bank"),
+        headers=world.session,
+    ).json()
+    assert (raised["entity"], raised["entity_label"]) == ("ACME-CZ", "Acme CZ")
+    [item] = _inbox(world.client, world.owner)
+    # The company leads the Inbox title; the line under it names the agent and the document.
+    assert item["title"].startswith("Acme CZ · ")
+    assert item["body"].startswith("Close · FV-2026-1042")
+
+
+def test_a_person_dismisses_with_a_reason_and_it_stays_dismissed_until_it_changes(world):
+    flag = world.client.post("/api/v1/agent-flags", json=_flag(to_group=world.finance), headers=world.session).json()
+    gone = world.client.post(
+        f"/api/v1/agent-flags/{flag['id']}/dismiss", json={"reason": "Fixed at the source"}, headers=world.controller
+    )
+    assert gone.status_code == 200, gone.text
+    body = gone.json()
+    assert (body["outcome"], body["state"], body["resolution"]) == ("dismissed", "resolved", "Fixed at the source")
+    assert body["resolved_by"] == {"type": "person", "id": CONTROLLER_ID, "name": "Cora Controller"}
+    [item] = _inbox(world.client, world.controller)
+    assert not item["needs_you"] and item["resolution"] == "Dismissed by Cora Controller: Fixed at the source"
+
+    same = world.client.post("/api/v1/agent-flags", json=_flag(to_group=world.finance), headers=world.session).json()
+    assert (same["outcome"], same["state"], same["resolution"]) == ("kept_dismissed", "resolved", "Fixed at the source")
+    assert not _inbox(world.client, world.controller)[0]["needs_you"]
+
+    changed = world.client.post(
+        "/api/v1/agent-flags", json=_flag(to_group=world.finance, body="It is still unpaid."), headers=world.session
+    ).json()
+    assert (changed["outcome"], changed["state"]) == ("reopened", "open")
+    assert changed["back_again"]["reason"] == "Fixed at the source"
+    assert changed["back_again"]["by"]["name"] == "Cora Controller"
+    assert _inbox(world.client, world.controller)[0]["needs_you"]
+
+    world.client.post(f"/api/v1/agent-flags/{flag['key']}/resolve", json={}, headers=world.session)
+    later = world.client.post("/api/v1/agent-flags", json=_flag(to_group=world.finance), headers=world.session).json()
+    assert later["outcome"] == "reopened" and later["back_again"] is None
+
+
+def test_undo_reopens_only_for_the_person_who_dismissed(world):
+    flag = world.client.post("/api/v1/agent-flags", json=_flag(to_group=world.finance), headers=world.session).json()
+    world.client.post(f"/api/v1/agent-flags/{flag['id']}/dismiss", json={"reason": "Not a problem"}, headers=world.controller)
+    not_mine = world.client.post(f"/api/v1/agent-flags/{flag['id']}/undo-dismiss", headers=world.owner)
+    assert not_mine.status_code == 404
+    back = world.client.post(f"/api/v1/agent-flags/{flag['id']}/undo-dismiss", headers=world.controller)
+    assert back.status_code == 200, back.text
+    assert (back.json()["outcome"], back.json()["state"], back.json()["back_again"]) == ("reopened", "open", None)
+    assert _inbox(world.client, world.controller)[0]["needs_you"]
+    twice = world.client.post(f"/api/v1/agent-flags/{flag['id']}/undo-dismiss", headers=world.controller)
+    assert twice.status_code == 409 and twice.json()["detail"]["code"] == "flag_not_dismissed_by_you"
+
+
+def test_a_blocker_cant_be_dismissed_and_strangers_cant_touch_it(world):
+    blocker = world.client.post(
+        "/api/v1/agent-flags", json=_flag(key="data:2026-11:gap", blocks_close=True), headers=world.session
+    ).json()
+    refused = world.client.post(
+        f"/api/v1/agent-flags/{blocker['id']}/dismiss", json={"reason": "Not a problem"}, headers=world.owner
+    )
+    assert refused.status_code == 409 and refused.json()["detail"]["code"] == "flag_blocks_close"
+    plain = world.client.post("/api/v1/agent-flags", json=_flag(), headers=world.session).json()
+    stranger = world.client.post(
+        f"/api/v1/agent-flags/{plain['id']}/dismiss", json={"reason": "Not a problem"}, headers=world.stranger
+    )
+    assert stranger.status_code == 404
+    empty = world.client.post(f"/api/v1/agent-flags/{plain['id']}/dismiss", json={"reason": " "}, headers=world.owner)
+    assert empty.status_code == 422
+
+
+def test_an_agent_session_cant_dismiss_on_the_persons_behalf(world):
+    flag = world.client.post("/api/v1/agent-flags", json=_flag(), headers=world.session).json()
+    refused = world.client.post(
+        f"/api/v1/agent-flags/{flag['id']}/dismiss", json={"reason": "Not a problem"}, headers=world.session
+    )
+    assert refused.status_code == 403 and refused.json()["detail"]["code"] == "flags_require_person"
+    undo = world.client.post(f"/api/v1/agent-flags/{flag['id']}/undo-dismiss", headers=world.session)
+    assert undo.status_code == 403
+
+
+def test_the_agent_resolving_clears_a_dismissal_so_a_later_return_reaches_people(world):
+    flag = world.client.post("/api/v1/agent-flags", json=_flag(), headers=world.session).json()
+    world.client.post(f"/api/v1/agent-flags/{flag['id']}/dismiss", json={"reason": "Not a problem"}, headers=world.owner)
+    gone = world.client.post(f"/api/v1/agent-flags/{flag['key']}/resolve", json={"resolution": "Paid"}, headers=world.session)
+    assert gone.status_code == 200 and gone.json()["resolved_by"] == {"type": "agent", "id": None, "name": None}
+    again = world.client.post("/api/v1/agent-flags", json=_flag(), headers=world.session).json()
+    assert (again["outcome"], again["state"], again["back_again"]) == ("reopened", "open", None)
+    assert _inbox(world.client, world.owner)[0]["needs_you"]

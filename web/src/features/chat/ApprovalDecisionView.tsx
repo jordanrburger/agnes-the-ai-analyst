@@ -4,7 +4,7 @@ import {
   type ToolCallApprovalAction,
   type ToolCallApprovalNoticeItem,
 } from '@keboola/design'
-import { Hand } from '@keboola/design/icons'
+import { Hand, LayoutDashboard } from '@keboola/design/icons'
 import { ChatCardEyebrow, CodeBlock, FactList } from '../../patterns'
 import { ProseInline } from '../../patterns/ProseView'
 import {
@@ -187,7 +187,13 @@ export const ApprovalDecisionView = ({
     <ToolCallApproval
       status="pending"
       eyebrow={
-        <ChatCardEyebrow icon={<Hand aria-hidden />}>{`${brand} needs your OK`}</ChatCardEyebrow>
+        view.preview?.appLabel ? (
+          <ChatCardEyebrow icon={<LayoutDashboard aria-hidden />}>
+            {`${brand} · runs in ${view.preview.appLabel} as you`}
+          </ChatCardEyebrow>
+        ) : (
+          <ChatCardEyebrow icon={<Hand aria-hidden />}>{`${brand} needs your OK`}</ChatCardEyebrow>
+        )
       }
       title={view.question}
       notices={notices(view.warnings, view.refusal)}
