@@ -598,6 +598,7 @@ def build_claude_md_context(
         "quick_choices": {"enabled": _quick_choices_enabled()},
         "agent_chat_setup": {
             "enabled": _agent_chat_setup_enabled(),
+            "opens_ready": True,
             "card_rails": _settings_card_rails(),
         },
         "chief_of_staff": {"enabled": _chief_of_staff_enabled()},
