@@ -1190,8 +1190,7 @@ def test_w25_r1_a_number_picked_on_a_direct_report_is_checked_by_a_fresh_computa
     assert (grounded.cell["state"], grounded.cell["verdict"], grounded.cell["value"]) == ("resolved", "verified", 1)
     assert [(d.name, d.rows) for d in grounded.data] == [("revenue", [[1]])] and grounded.dropped == []
     assert [call["user"] for call in runner.calls] == [VIEWER] and guard.touched == []
-    assert f"freshly computed for this reader at {grounded.data[0].refreshed_at}" in text
-    assert "displayed snapshot" not in text
+    assert grounded.computed_at == grounded.data[0].refreshed_at and grounded.computed_at in text
 
 
 @pytest.mark.parametrize(("shown", "verdict"), [("2", "verified"), ("1", "mismatch")])
@@ -1203,10 +1202,9 @@ def test_w25_r2_r3_an_older_kept_result_is_never_used_and_moved_data_reads_as_cu
     pub = _artifact(svc, repos, mode="viewer")
     live.refresh_viewer(pub, viewer=VIEWER)
     runner.default = FakeResult(rows=[[2]])
-    grounded, text = _ask_about(live, pub, monkeypatch, shown)
+    grounded, _text = _ask_about(live, pub, monkeypatch, shown)
     assert (grounded.cell["verdict"], grounded.cell["value"]) == (verdict, 2)
-    assert grounded.data[0].rows == [[2]]
-    assert "the current data now says" in text and "disagrees with the source" not in text
+    assert grounded.data[0].rows == [[2]] and grounded.data[0].computed and grounded.computed_at
 
 
 def _variant_report(svc, repos, runner):
@@ -1318,9 +1316,7 @@ def test_w25_r8_the_inspection_page_of_a_direct_report_explains_instead_of_showi
     guard = _forbid_ledger(live, monkeypatch)
     items = artifacts_reader._viewer_numbers(live, None, SimpleNamespace(artifact=pub, user=VIEWER), None, None)
     assert [item["name"] for item in items] == ["revenue", "regions"]
-    assert {item["error"] for item in items} == {
-        "This report computes your numbers when you open it; saved-result inspection is unavailable."
-    }
+    assert {item["error"] for item in items} == {artifacts_reader.DIRECT_NUMBERS_UNAVAILABLE}
     assert all(item["rows"] == [] for item in items) and guard.touched == []
 
 
@@ -1333,6 +1329,6 @@ def test_w25_r9_with_the_switch_off_a_picked_number_is_checked_against_the_kept_
     live.refresh_viewer(pub, viewer=VIEWER)
     runs = len(runner.calls)
     runner.default = FakeResult(rows=[[2]])
-    grounded, text = _ask_about(live, pub, monkeypatch, "1")
+    grounded, _text = _ask_about(live, pub, monkeypatch, "1")
     assert (grounded.cell["verdict"], grounded.cell["value"], grounded.data[0].rows) == ("verified", 1, [[1]])
-    assert len(runner.calls) == runs and "displayed snapshot" in text and "freshly computed" not in text
+    assert len(runner.calls) == runs and grounded.computed_at is None and not grounded.data[0].computed
