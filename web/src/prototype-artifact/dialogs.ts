@@ -9,6 +9,13 @@ const STYLE = `
 const BACKDROP_EVENTS = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'] as const
 
 const nativeShowModal = HTMLDialogElement.prototype.showModal
+const nativeClose = HTMLDialogElement.prototype.close
+const releases = new WeakMap<HTMLDialogElement, () => void>()
+
+const settle = (dialog: HTMLDialogElement) => {
+  releases.get(dialog)?.()
+  releases.delete(dialog)
+}
 
 const shelter = (dialog: HTMLDialogElement, stage: HTMLElement, backdrop: HTMLElement) => {
   const covered = [...stage.children].filter(
@@ -44,16 +51,12 @@ const showInStage = (dialog: HTMLDialogElement, stage: HTMLElement) => {
   const forward = forwardToDialog(dialog)
   dialog.addEventListener('keydown', escape)
   for (const type of BACKDROP_EVENTS) backdrop.addEventListener(type, forward)
-  dialog.addEventListener(
-    'close',
-    () => {
-      dialog.removeAttribute(MODAL)
-      dialog.removeEventListener('keydown', escape)
-      backdrop.remove()
-      release()
-    },
-    { once: true },
-  )
+  releases.set(dialog, () => {
+    dialog.removeAttribute(MODAL)
+    dialog.removeEventListener('keydown', escape)
+    backdrop.remove()
+    release()
+  })
 }
 
 export const keepDialogsInStage = () => {
@@ -65,5 +68,9 @@ export const keepDialogsInStage = () => {
     if (!stage || !stage.contains(this)) return nativeShowModal.call(this)
     if (this.open) return
     showInStage(this, stage)
+  }
+  HTMLDialogElement.prototype.close = function close(this: HTMLDialogElement, value?: string) {
+    settle(this)
+    nativeClose.call(this, value)
   }
 }
