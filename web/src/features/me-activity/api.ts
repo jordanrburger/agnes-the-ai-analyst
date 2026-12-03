@@ -49,6 +49,13 @@ export function meActivityApi(api: ApiClient) {
       ),
     ratings: (offset: number, limit: number): Promise<RatingsPage> =>
       unwrap(api.GET('/api/me/sessions/ratings', { params: { query: { offset, limit } } })),
+    reportRating: (source: Rating['source'], threadId: string, reason: string) =>
+      unwrap(
+        api.POST('/api/me/sessions/ratings/{source}/{thread_id}/report', {
+          params: { path: { source: source as 'analyst' | 'chat', thread_id: threadId } },
+          body: { reason },
+        }),
+      ),
     queries: (days: number, cursor: AuditCursor | null): Promise<SelfAudit> =>
       unwrap(
         api.GET('/api/me/stats/queries', {

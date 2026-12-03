@@ -12276,6 +12276,14 @@ extras. `404 session_sensitivity_disabled` while the `session_sensitivity` switc
 /api/me/stats/sessions` carries the same `scores` and `rated_at` on each of the caller's rated rows. CLI:
 `agnes sessions ratings`. MCP: `session_ratings`.
 
+`POST /api/me/sessions/ratings/{source}/{thread_id}/report` with `{reason}` (1 to 8000 characters;
+`source` is `analyst` or `chat`) → `201 {id, number, source, thread_id}`. Files an issue of kind
+`wrong_answer` about one of the caller's own ratings, for administrators with transcript access to read;
+the issue carries the decision and rating date, never scores or conversation text. `404
+session_sensitivity_disabled` while the switch is off, `404 rating_not_found` for a missing, unrated or
+someone else's rating, `403` in view-as. Audit `issue.report`. CLI: `agnes sessions report`. MCP:
+`session_rating_report`.
+
 - /api/me
 - /api/me/connections
 - /api/me/display-name — `PATCH` sets the caller's display name: at most 120 characters of plain text (no line break, tab, control or invisible formatting character), otherwise `422`; `PATCH /api/users/{user_id}` holds an admin's `name` change, service accounts included, to the same rule.
@@ -12289,6 +12297,7 @@ extras. `404 session_sensitivity_disabled` while the `session_sensitivity` switc
 - /api/me/profile
 - /api/me/setup-code
 - /api/me/sessions/ratings
+- /api/me/sessions/ratings/{source}/{thread_id}/report
 - /api/me/sharepoint-access/membership-refresh
 - /api/me/stats/claude-enterprise
 - /api/me/stats/queries

@@ -1393,6 +1393,7 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/view-as": "view_as.start",
     # -- app.api.issues (issue reporting, step 1) -------------------------
     "POST /api/issues": "issue.report",
+    "POST /api/me/sessions/ratings/{source}/{thread_id}/report": "issue.report",
     "PUT /api/issues/{issue_id}/screenshot": "issue.screenshot",
     "POST /api/issues/{issue_id}/comments": "issue.comment",
     "POST /api/issues/{issue_id}/comments/{comment_id}/uploads": "issue.comment_upload",
@@ -4176,6 +4177,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     # reporting-step1-design.md) -- same actions as the REST routes each
     # tool self-calls (app/api/issues.py, catalog entries added by Task 2).
     "report_issue": "issue.report",
+    "session_rating_report": "issue.report",
     "list_my_issues": "exempt:ui_support",
     "get_issue": "issue.read",
     "issue_comment": "issue.comment",

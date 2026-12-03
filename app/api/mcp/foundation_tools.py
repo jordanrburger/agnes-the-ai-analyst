@@ -1443,6 +1443,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "admin_session_taxonomy",
     "admin_session_analysis_status",
     "session_ratings",
+    "session_rating_report",
     "admin_session_sensitivity_backfill_estimate",
     "admin_session_analysis_history",
     "documentation_api",
@@ -2589,7 +2590,9 @@ _METRIC_INDEX_FIELDS: frozenset[str] = frozenset(
 #: ``data_apps`` are off until an operator opts in. A shared ``default=False``
 #: would have hidden the agent tools from every instance that simply never
 #: mentions the flag — the common case.
-SESSION_SENSITIVITY_TOOL_NAMES = frozenset({"session_ratings", "admin_session_sensitivity_backfill_estimate"})
+SESSION_SENSITIVITY_TOOL_NAMES = frozenset(
+    {"session_ratings", "session_rating_report", "admin_session_sensitivity_backfill_estimate"}
+)
 PEOPLE_TOOL_NAMES = frozenset(
     {
         "directory_search",
@@ -10246,6 +10249,32 @@ def register_foundation_tools(
             )
             _raise_for_status_with_detail(r)
         return ensure_output_size(r.json(), "session_ratings", hint="pass a smaller `limit`")
+
+    @tool(read_only=False, idempotent=False)
+    async def session_rating_report(thread_id: str, reason: str, source: str = "analyst") -> dict:
+        """Report that the rating of one of your own sessions or chats is wrong.
+
+        Files an issue that administrators with transcript access read; it
+        carries the decision but no scores and no conversation text. Returns
+        ``id``, ``number``, ``source`` and ``thread_id``. Calls
+        ``POST /api/me/sessions/ratings/{source}/{thread_id}/report``; mirrors
+        ``agnes sessions report``. Listed only while the
+        ``session_sensitivity`` switch is on.
+
+        Args:
+            thread_id: The thread id from ``session_ratings``.
+            reason: What is wrong with the rating, 1 to 8000 characters.
+            source: ``analyst`` for a session, ``chat`` for a chat.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/me/sessions/ratings/{_path_segment(source)}/{_path_segment(thread_id)}/report",
+                json={"reason": reason},
+                headers={**headers_fn(), **_ISSUE_HEADERS},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+        return r.json()
 
     @tool(read_only=True)
     async def admin_session_sensitivity_backfill_estimate(window_from: str, window_to: str) -> dict:

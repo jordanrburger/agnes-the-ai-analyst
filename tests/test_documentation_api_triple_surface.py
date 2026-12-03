@@ -912,6 +912,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/chat/agents/{agent_ref}/runs": ("chat conversation-runs", "agent_conversation_runs"),
     "/api/admin/session-analysis/status": ("admin session-analysis status", "admin_session_analysis_status"),
     "/api/me/sessions/ratings": ("sessions ratings", "session_ratings"),
+    "/api/me/sessions/ratings/{source}/{thread_id}/report": ("sessions report", "session_rating_report"),
     "/api/admin/session-analysis/sensitivity/backfill/estimate": (
         "admin sensitivity-backfill",
         "admin_session_sensitivity_backfill_estimate",

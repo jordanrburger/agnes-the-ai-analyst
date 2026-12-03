@@ -18751,6 +18751,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/sessions/ratings/{source}/{thread_id}/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["report_rating_api_me_sessions_ratings__source___thread_id__report_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/setup-code": {
         parameters: {
             query?: never;
@@ -49383,6 +49399,15 @@ export interface components {
             versions: {
                 [key: string]: unknown;
             };
+        };
+        RatingReportBody: {
+            reason: string;
+        };
+        RatingReported: {
+            id: string;
+            number: number;
+            source: string;
+            thread_id: string;
         };
         RatingsPage: {
             limit: number;
@@ -122402,6 +122427,54 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RatingsPage"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    report_rating_api_me_sessions_ratings__source___thread_id__report_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source: "analyst" | "chat";
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RatingReportBody"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RatingReported"];
                 };
             };
             401: {

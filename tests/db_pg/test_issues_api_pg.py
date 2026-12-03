@@ -1033,3 +1033,89 @@ def test_search_narrows_mine_and_the_queue_never_widens_them(state_backend, seed
     monkeypatch.setattr("app.api.issues._reads_session_analysis_issues", lambda _user: False)
     assert ids("/api/admin/issues", admin, "prehled") == {own["id"], theirs["id"]}
     assert c.get("/api/admin/issues", headers=analyst, params={"q": "prehled"}).status_code == 403
+
+
+def _rating_env(monkeypatch, seeded_app_both):
+    from app.api import me_session_ratings
+    from src.repositories import session_classification_repo
+    from src.session_sensitivity.policy import SensitivityConfig
+
+    monkeypatch.setattr(me_session_ratings, "get_session_sensitivity_config", lambda: SensitivityConfig())
+    repo = session_classification_repo()
+
+    def rate(thread_id, user_id, source="analyst", decision="restrict"):
+        repo.save_rating(
+            source,
+            thread_id,
+            user_id=user_id,
+            provider="builtin",
+            status="ok",
+            error=None,
+            categories={"mnpi": {"score": 81.5, "decision": "yes"}},
+            extras={},
+            versions={"model": "m"},
+            checked=[],
+            checked_chars=0,
+            decision=decision,
+            last_event_at=None,
+            chunks=[],
+        )
+
+    return seeded_app_both["client"], _auth(seeded_app_both["analyst_token"]), rate
+
+
+def test_a_wrong_rating_is_filed_as_an_issue_without_scores(state_backend, seeded_app_both, monkeypatch):
+    if state_backend != "pg":
+        pytest.skip("PG-only feature — the DuckDB contract is the typed 501")
+    from src.repositories import session_classification_repo
+
+    c, tok, rate = _rating_env(monkeypatch, seeded_app_both)
+    rate("t-own", "analyst1")
+
+    r = c.post("/api/me/sessions/ratings/analyst/t-own/report", json={"reason": "No secrets here."}, headers=tok)
+    assert r.status_code == 201, r.text
+    assert r.json()["thread_id"] == "t-own"
+    issue = c.get(f"/api/issues/{r.json()['number']}", headers=tok).json()
+    assert issue["title"] == "Wrong session rating: analyst/t-own"
+    assert issue["kind"] == "wrong_answer"
+    assert issue["page_url"].endswith("/admin/session-analysis?view=sensitivity")
+    rating = issue["context_json"]["session_rating"]
+    assert rating["decision"] == "restrict" and rating["rated_at"] and "categories" not in rating
+    assert "categories" not in issue["context_json"]
+
+    rate("t-held", "analyst1", decision="normal")
+    assert session_classification_repo().set_owner_restricted("analyst", "t-held", "analyst1", True)
+    r = c.post("/api/me/sessions/ratings/analyst/t-held/report", json={"reason": "x"}, headers=tok)
+    issue = c.get(f"/api/issues/{r.json()['number']}", headers=tok).json()
+    assert issue["context_json"]["session_rating"]["decision"] == "restrict"
+
+
+def test_a_rating_of_another_user_or_a_made_up_thread_gives_the_same_404(state_backend, seeded_app_both, monkeypatch):
+    if state_backend != "pg":
+        pytest.skip("PG-only feature — the DuckDB contract is the typed 501")
+    c, tok, rate = _rating_env(monkeypatch, seeded_app_both)
+    rate("t-other", "someone-else")
+
+    for thread in ("t-other", "t-made-up"):
+        r = c.post(f"/api/me/sessions/ratings/analyst/{thread}/report", json={"reason": "x"}, headers=tok)
+        assert r.status_code == 404 and r.json()["detail"]["error"] == "rating_not_found"
+    assert c.get("/api/issues/mine", headers=tok).json()["count"] == 0
+
+
+def test_an_unrated_row_an_empty_reason_and_an_unknown_source_are_refused(state_backend, seeded_app_both, monkeypatch):
+    if state_backend != "pg":
+        pytest.skip("PG-only feature — the DuckDB contract is the typed 501")
+    c, tok, rate = _rating_env(monkeypatch, seeded_app_both)
+    from sqlalchemy import text
+
+    from src.repositories import session_classification_repo
+
+    rate("t-unrated", "analyst1")
+    with session_classification_repo()._engine.begin() as conn:
+        conn.execute(text("update session_classification set rated_at = null where thread_id = 't-unrated'"))
+
+    url = "/api/me/sessions/ratings/analyst/t-unrated/report"
+    assert c.post(url, json={"reason": "x"}, headers=tok).json()["detail"]["error"] == "rating_not_found"
+    rate("t-own", "analyst1")
+    assert c.post("/api/me/sessions/ratings/analyst/t-own/report", json={"reason": ""}, headers=tok).status_code == 422
+    assert c.post("/api/me/sessions/ratings/other/t-own/report", json={"reason": "x"}, headers=tok).status_code == 422

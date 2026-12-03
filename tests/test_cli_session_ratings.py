@@ -32,3 +32,18 @@ def test_backfill_shows_the_estimate_and_runs_only_after_yes():
     assert result.exit_code == 0, result.output
     assert post.call_args_list[1].args[0] == "/api/admin/session-analysis/sensitivity/backfill"
     assert post.call_args_list[1].kwargs["json"] == {"from": "2026-01-01", "to": "2026-02-01"}
+
+
+def test_report_posts_the_reason_for_a_chat_and_prints_the_issue_number():
+    filed = {"id": "iss_1", "number": 7, "source": "chat", "thread_id": "abc"}
+    with patch("cli.client.api_post", return_value=_response(201, filed)) as post:
+        result = runner.invoke(app, ["sessions", "report", "chat/abc", "-m", "x"])
+    assert result.exit_code == 0, result.output
+    assert post.call_args.args[0] == "/api/me/sessions/ratings/chat/abc/report"
+    assert post.call_args.kwargs["json"] == {"reason": "x"}
+    assert "Filed #7" in result.output
+    missing = _response(404, {"detail": {"error": "rating_not_found"}})
+    with patch("cli.client.api_post", return_value=missing):
+        result = runner.invoke(app, ["sessions", "report", "nope", "-m", "x"])
+    assert result.exit_code == 1
+    assert "agnes sessions ratings" in result.output

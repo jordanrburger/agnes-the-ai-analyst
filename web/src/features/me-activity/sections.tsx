@@ -1,4 +1,4 @@
-import { Badge, Button, Select } from '@keboola/design'
+import { Badge, Button, Select, Textarea } from '@keboola/design'
 import {
   keepPreviousData,
   useInfiniteQuery,
@@ -38,6 +38,7 @@ import { LeaderboardPerson } from './leaderboardPerson'
 import {
   meActivityApi,
   SESSIONS_PAGE,
+  type Rating,
   type ActivityLeaderboard,
   type ActivitySkills,
   type ActivityStrip,
@@ -1069,6 +1070,22 @@ function QueriesRecord({ api, days }: { api: ApiClient; days: number }) {
 }
 
 function RatingsRecord({ api }: { api: ApiClient }) {
+  const [reporting, setReporting] = useState<Rating | null>(null)
+  const [reason, setReason] = useState('')
+  const [reported, setReported] = useState<ReadonlySet<string>>(new Set())
+  const report = useMutation({
+    mutationFn: (row: Rating) =>
+      meActivityApi(api).reportRating(row.source, row.thread_id, reason.trim()),
+    onSuccess: (_, row) => {
+      setReported((prev) => new Set(prev).add(`${row.source}/${row.thread_id}`))
+      setReporting(null)
+      setReason('')
+      toast.success('Report sent.', {
+        description: <AppLink href="/me/issues">Follow it in your issues</AppLink>,
+      })
+    },
+    onError: (error) => toast.error(`Could not send the report: ${errorDetail(error)}`),
+  })
   return (
     <>
       <Lead>
@@ -1078,7 +1095,22 @@ function RatingsRecord({ api }: { api: ApiClient }) {
       <RatingsTable
         queryKey={['me-activity', 'ratings']}
         load={meActivityApi(api).ratings}
-        columns={ratingColumns({ owner: false })}
+        columns={ratingColumns({
+          owner: false,
+          action: (row) =>
+            reported.has(`${row.source}/${row.thread_id}`) ? (
+              'Reported'
+            ) : (
+              <Button
+                type="button"
+                variant="invisible"
+                size="small"
+                onClick={() => setReporting(row)}
+              >
+                Report a wrong rating
+              </Button>
+            ),
+        })}
         empty="None of your sessions or chats has been rated yet."
         disabledNote={
           <Note tone="neutral" role="status">
@@ -1086,6 +1118,23 @@ function RatingsRecord({ api }: { api: ApiClient }) {
           </Note>
         }
       />
+      <ConfirmAction
+        open={reporting !== null}
+        title="Report a wrong rating"
+        body="Administrators with transcript access read the report. It carries the decision, not the scores or the conversation."
+        confirmLabel="Send report"
+        busyLabel="Sending…"
+        busy={report.isPending}
+        tone="primary"
+        confirmDisabled={reason.trim() === ''}
+        onCancel={() => {
+          setReporting(null)
+          setReason('')
+        }}
+        onConfirm={() => reporting && report.mutate(reporting)}
+      >
+        <Textarea aria-label="What is wrong" value={reason} onValueChange={setReason} minRows={3} />
+      </ConfirmAction>
     </>
   )
 }

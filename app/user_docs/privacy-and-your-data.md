@@ -155,6 +155,13 @@ was rated, and `agnes sessions ratings` lists the same for all your rated sessio
 and chats. Other administrators see only whether a conversation is restricted, to
 be erased or not checked yet, never its scores.
 
+If a rating looks wrong, press "Report a wrong rating" on its row in the Ratings
+view, or run `agnes sessions report <id> -m "what is wrong"` (`chat/<id>` for a
+chat). The report is an issue, listed in [your issues](/me/issues), that
+administrators with transcript access read. It carries the decision, not the
+scores. You can restrict your own session at once yourself, without waiting for
+an answer.
+
 #### When your workspace's export policy is off
 
 When your workspace policy sets `"session_content_export": false`, live

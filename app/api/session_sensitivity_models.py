@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class CategoryScore(BaseModel):
@@ -28,6 +28,17 @@ class RatingsPage(BaseModel):
     offset: int
     limit: int
     rows: list[RatingOut]
+
+
+class RatingReportBody(BaseModel):
+    reason: str = Field(min_length=1, max_length=8000)
+
+
+class RatingReported(BaseModel):
+    id: str
+    number: int
+    source: str
+    thread_id: str
 
 
 def _iso(value: Any) -> Any:

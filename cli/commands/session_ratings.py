@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from enum import StrEnum
 
 import typer
 
@@ -13,10 +14,17 @@ _ALL = "/api/admin/session-analysis/sensitivity/ratings"
 _BACKFILL = "/api/admin/session-analysis/sensitivity/backfill"
 
 
+class RatedSource(StrEnum):
+    analyst = "analyst"
+    chat = "chat"
+
+
 def _fail(resp, context: str) -> None:
     detail = client.error_detail(resp)
     if resp.status_code == 404 and "session_sensitivity_disabled" in detail:
         typer.echo(f"[err] {context}: this server does not rate session sensitivity", err=True)
+    elif resp.status_code == 404 and "rating_not_found" in detail:
+        typer.echo(f"[err] {context}: no rating of yours has that id; list yours with `agnes sessions ratings`", err=True)
     elif resp.status_code == 403:
         typer.echo(f"[err] {context}: needs a super admin while super admin mode is on", err=True)
     else:
@@ -101,3 +109,33 @@ def sensitivity_backfill(
         typer.echo(
             f"Rating queued (job {result.get('job_id')}). It continues by itself until every session in the range is rated."
         )
+
+
+@sessions_app.command("report")
+def report(
+    thread_id: str = typer.Argument(..., help="Thread id from `sessions ratings`; `chat/<id>` names a chat."),
+    source: RatedSource = typer.Option(RatedSource.analyst, "--source", help="Session or chat."),
+    reason: str = typer.Option(..., "-m", "--reason", help="What is wrong with the rating."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Report that the rating of one of your own sessions or chats is wrong.
+
+    Files an issue that administrators with transcript access read
+    (`POST /api/me/sessions/ratings/{source}/{thread_id}/report`). Server-only: the ratings live on the
+    server. Output ends with `source: server`.
+    """
+    prefix, _, rest = thread_id.partition("/")
+    if prefix in RatedSource.__members__ and rest:
+        source, thread_id = RatedSource(prefix), rest
+    resp = client.api_post(
+        f"{_OWN}/{source.value}/{thread_id}/report", json={"reason": reason}, headers={"X-Agnes-Client": "cli"}
+    )
+    if resp.status_code != 201:
+        _fail(resp, "sessions report")
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    typer.echo(f"Filed #{body['number']} ({body['id']})")
+    typer.echo(f"Follow it: agnes issue show {body['number']}")
+    typer.echo("source: server")
