@@ -29,7 +29,10 @@ function connectorProblem(row: IssueConnector, activateHint: string) {
       reason: activateHint,
     }
   if (!row.enabled)
-    return { mark: <StatusMark tone="unavailable" label="Turned off" quiet />, reason: undefined }
+    return {
+      mark: <StatusMark tone="unavailable" label="Turned off" quiet />,
+      reason: 'Turn it on in Edit.',
+    }
   if (row.filing_paused_at)
     return {
       mark: <StatusMark tone="needs-you" label="Filing paused" quiet />,

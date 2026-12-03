@@ -203,7 +203,11 @@ function AdminIssueConnectorsRoute() {
       <ConfirmAction
         open={resyncing !== null}
         title={`Resync ${resyncing?.name ?? ''}?`}
-        body="It reads its feed over from the start and catches up each report’s thread. Nothing is lost."
+        body={
+          resyncing && (!resyncing.enabled || !resyncing.service_account_active)
+            ? 'It reads its feed over from the start once it runs again, then catches up each report’s thread. Nothing is lost.'
+            : 'It reads its feed over from the start and catches up each report’s thread. Nothing is lost.'
+        }
         confirmLabel="Resync"
         busyLabel="Resyncing…"
         busy={resync.isPending}
