@@ -499,7 +499,7 @@ def provider_parts(search: Any) -> dict[str, list[str]]:
 
 def _endpoint(part: str) -> tuple[str, str]:
     url = _text(part, "url")
-    name = picked_provider({"url": url, "provider": _value(part, "provider")})
+    name = "" if url else _text(part, "provider")
     if not name:
         return url, ""
     from app.instance_config import get_value
@@ -510,8 +510,7 @@ def _endpoint(part: str) -> tuple[str, str]:
 
 
 def _unset(part: str) -> bool:
-    url, provider = _endpoint(part)
-    return not (url or provider or _text(part, "model"))
+    return not (_text(part, "url") or _text(part, "provider") or _text(part, "model"))
 
 
 def half_set(part: str) -> bool:

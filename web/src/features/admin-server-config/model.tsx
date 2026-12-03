@@ -205,7 +205,12 @@ function lockReason(s: ApiSetting): string | null {
 function offerSearchProviders(data: SettingsResponse, byKey: Map<string, SettingItem>) {
   const saved = data.settings.find((s) => s.key === 'ai.providers')?.value
   const names = Object.entries((saved ?? {}) as Record<string, { provider?: unknown } | null>)
-    .filter(([, block]) => block?.provider === 'openai_compat')
+    .filter(
+      ([, block]) =>
+        String(block?.provider ?? '')
+          .trim()
+          .toLowerCase() === 'openai_compat',
+    )
     .map(([name]) => name)
     .sort()
   for (const part of ['search.embeddings', 'search.reranker']) {

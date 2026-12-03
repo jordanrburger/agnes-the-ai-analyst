@@ -369,7 +369,9 @@ def test_search_keeps_the_provider_it_uses_and_refuses_an_unsuitable_one(seeded_
     assert not [row["id"] for row in overview["ai_providers"] if row["id"] == "named:eu"]
     assert not [item for item in overview["attention"] if item["id"].startswith("ai_provider_")]
 
-    assert save({"search": {"embeddings": {"provider": ""}}, "ai": {"providers": {"gpu": None}}}).status_code == 200
+    assert save({"search": {"embeddings": typed}}).status_code == 200
+    assert save({"ai": {"providers": {"gpu": None}}}).status_code == 200
+    refused({"search": {"embeddings": {"url": ""}}}, "embeddings")
 
 
 def test_chat_follows_the_main_provider_only_behind_its_switch_and_on_claude(seeded_app, monkeypatch):

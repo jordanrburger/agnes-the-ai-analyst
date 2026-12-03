@@ -28,7 +28,6 @@ KIND_LABELS: dict[str, str] = {
 }
 
 _KEYLESS_KINDS = frozenset({"vertex"})
-_SEARCH_PART_LABELS = {"embeddings": "Embedding model provider", "reranker": "Re-ranking model provider"}
 _ROUTING_LABEL = FIELDS["features.llm_model_routing_enabled"]["label"]
 _RUNTIME_LABEL = FIELDS["features.inprocess_llm_runtime_enabled"]["label"]
 _CHAT_MODEL_SETTINGS: tuple[tuple[tuple[str, ...], str], ...] = (
@@ -292,8 +291,8 @@ def ai_provider_rows(config: Mapping[str, Any], signals: ProviderSignals) -> lis
     for name, parts in sorted(signals.search_providers.items()):
         row = rows.get(f"named:{name}")
         for part in parts if row else ():
-            label = _SEARCH_PART_LABELS[part]
-            add_use(row, AiProviderUse(kind="search", label=label, setting=f"search.{part}.provider"))
+            setting = f"search.{part}.provider"
+            add_use(row, AiProviderUse(kind="search", label=FIELDS[setting]["label"], setting=setting))
 
     if signals.chat_on:
         chat_kind = _chat_kind(config)

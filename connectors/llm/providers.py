@@ -93,11 +93,11 @@ def named_providers(ai_config: dict | None) -> dict[str, NamedProvider]:
     return {provider.name: provider for provider in parsed if provider is not None}
 
 
-def compat_base_url(name: str, ai_config: object) -> str:
+def compat_base_url(name: str, ai_config: object, key: str = "base_url") -> str:
     provider = named_providers(ai_config if isinstance(ai_config, dict) else {}).get(name)
     if provider is None or provider.kind != "openai_compat":
         return ""
-    value = provider.settings.get("base_url")
+    value = provider.settings.get(key)
     return value.strip() if isinstance(value, str) else ""
 
 
