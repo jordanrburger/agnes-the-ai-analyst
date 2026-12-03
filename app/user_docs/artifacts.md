@@ -1814,8 +1814,9 @@ like any other and can be inspected in *Check numbers* while it is kept; the
 filter a reader chose is shown separately from any limit their access puts on
 the data. On a report where each reader sees their own data and that opens
 all its numbers in one request (your admin's faster live-data opening), a
-filtered number or a number for a period you picked shows no verification chip:
-it is computed for you at once and not kept, so it was not checked. From the command line use `agnes artifact query <id> <name>
+filtered number shows the same verification chip it would show otherwise, even
+though it is computed for you at once and not kept; *Check numbers* stays
+hidden on such a report. From the command line use `agnes artifact query <id> <name>
 --filter region=EMEA --from 2026-01-01 --to 2026-04-01`.
 
 **A date range readers pick.** When your admin has turned on reader
@@ -1925,8 +1926,8 @@ Such a query cannot be used with shared data.
 On a report that opens all its numbers in one request (your admin's faster
 live-data opening), such a query is fetched in that request too and nothing is
 kept for the reader on the server: an input that fails shows that query's
-problem instead of the reader's earlier numbers, and these numbers show no
-verification chip there yet.
+problem instead of the reader's earlier numbers, and these numbers show the
+same verification chip as after a refresh.
 When a column the query reads is missing in every row the source returned to a
 reader, that reader still sees the number, but it is *Not verified* and the
 report names the column, for example `sales.amount`. Another reader with a full

@@ -987,7 +987,32 @@ ends; an answer nobody takes for the query timeout stops it the same way. The an
 (`X-Accel-Buffering: no`): one line per query in the order they finish,
 `{name, generation, columns, rows, row_count, truncated, refreshed_at, ms}` or
 `{name, generation, error: {code, status, message}}`, then
-`{done: true, generation}`. A query over MCP fetches, or one with certified
+`{done: true, generation}`. A line of a verified-metric or certified entry also
+carries `verification`, before `rows`, with the same fields and values the
+snapshot of a refresh carries for that reader and query (status, reason, kind,
+attribution, check health, missing columns, `data_as_of`, `expires_at`,
+`checked_at`, `data_mode: viewer`), except that `result_id` is `null`; a plain
+sql line carries none, so its bytes are unchanged.
+
+**The label of a direct line.** The chip comes from the same evaluator a
+refresh's snapshot uses (`verified_metrics.evaluate`, `certified_entries.evaluate`):
+the evidence is built during the run instead of being read from a stored
+result. Before the query runs the core reads the source versions, after it the
+invalid-time count of a metric whose time column is cast and the versions
+again, and it keeps the run's row scope, so a changed source, a remote or
+unknown table, invalid time values, rows narrowed by access policies
+(`verified_narrowed`) and stale data (`data_too_old`, from the data's age and
+the approval's `max_age_s` or the certified 26 hours) give the labels a
+refresh gives; a certified entry with inputs keeps its input fetch time and
+missing columns. Only the requirement of a stored result is replaced, by a
+successful result of this request: the approval, the metric definition, the
+certification and its lock, the check health and the governance setting are
+read again when the label is evaluated, outside the request's caches, so a
+revocation during the run is never covered by what the run captured. A label
+that withholds rows (a revoked approval or certification, a changed
+definition) turns the line into a `metric_lapsed` or `certified_query_lapsed`
+error line without rows. The label is taken from the line actually sent: a
+line refused for its size carries none. A query over MCP fetches, or one with certified
 inputs asked with reader filters or parameters, answers `direct_unsupported` and
 the helper reads it through a refresh.
 
@@ -1010,12 +1035,10 @@ in `reason`), and the other queries still answer; the view-as and
 person-session rules still refuse the whole request. Nothing is written for
 the reader: no `artcert:` entry, row key or lease. The difference to a refresh
 is that a transient input failure answers its failure instead of carrying
-earlier rows forward, because there are no earlier rows on the server. The
-verification label the core keeps for such a line comes from the same
-evaluator the chip of a refresh uses, fed with the run's own evidence; it is
-not sent to the page yet, because the evaluator of metrics and of certified
-entries without inputs still needs a stored result. With the switch off, a
-report with certified inputs refreshes exactly as before.
+earlier rows forward, because there are no earlier rows on the server. Its
+line carries the verification a refresh shows for it, missing input columns
+included. With the switch off, a report with certified inputs refreshes
+exactly as before.
 
 With the
 switch off, or for a report that is not per-reader, the route answers
@@ -1054,9 +1077,10 @@ serving it, table access and access policies first (`access_denied`), then a
 metric whose approval lapsed (`metric_lapsed`) or whose owner removed that
 filter dimension meanwhile (`filter_not_allowed`); each gives an error line and
 no rows. Its line adds `item` (its position in `queries`) and
-`filters`, the echo `/runs` returns (`{filters, time_range}` or `{params}`); it
-carries no verification, evidence or SQL, and the components draw no
-verification chip for it. Nothing is stored: no filtered cache entry, no run
+`filters`, the echo `/runs` returns (`{filters, time_range}` or `{params}`),
+and a metric variant's line carries the `verification` `/runs` returns for the
+same filters (with `result_id` `null`), so the components draw the chip they
+draw for a `/runs` result; it carries no evidence or SQL. Nothing is stored: no filtered cache entry, no run
 key, no result record. Each variant that runs charges one unit of the reader's
 own daily count of direct filtered runs (`max_refreshes_per_day` per reader and
 artifact, kept apart from the count of direct opens, so filtering can never use
@@ -1140,10 +1164,11 @@ unchanged and carries, for in-process callers only, when it was computed, its
 admission, queue, buffer, slot and run times, its definition (artifact,
 rendered version, query, variant run key, a hash of the SQL that actually ran,
 the certified query or approved metric id it ran) and a verification label
-(`verified`, `unverified` or `lapsed` with a reason) taken from that run's own
-resolution and from the line actually sent: a line refused for its size or
-failing to encode is never labelled verified, and a definition that cannot be
-built leaves the line unchanged with an `unverified` label. Only the
+(the status and reason of the line's `verification`, `sql_entry` for a plain
+sql line, the lapse of a certification that moved while it ran) taken from the
+line actually sent: a line refused for its size or failing to encode is
+`unverified` with reason `refused`, and a definition that cannot be built
+leaves the line unchanged with an `unverified` label. Only the
 `interactive` lane runs; the `background` lane is refused until a later change
 adds it. `tests/test_artifact_compute_guard.py` keeps it the only path: it
 reads every production module and fails on any reference, under any import
