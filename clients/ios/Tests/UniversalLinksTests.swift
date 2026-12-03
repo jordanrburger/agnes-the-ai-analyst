@@ -142,7 +142,7 @@ final class UniversalLinksTests: XCTestCase {
 
     let opened = await eventually { self.shown(h.model) == ["art_s1"] }
     XCTAssertTrue(opened)
-    XCTAssertEqual(h.model.tab, .agents)
+    XCTAssertEqual(h.model.tab, .team)
     XCTAssertFalse(h.model.links.isHolding)
   }
 

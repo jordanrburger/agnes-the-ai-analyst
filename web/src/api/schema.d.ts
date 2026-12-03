@@ -52403,6 +52403,7 @@ export interface components {
         SendSessionMessageBody: {
             input: string;
             interactive: boolean;
+            presentation?: string | null;
             response_format?: {
                 [key: string]: unknown;
             } | null;

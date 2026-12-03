@@ -156208,6 +156208,18 @@
             "title": "Interactive",
             "type": "boolean"
           },
+          "presentation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional presentation hint for this message only. \"mobile\" asks for a short answer that fits a phone screen; other values are ignored. Never changes the session's surface or authority.",
+            "title": "Presentation"
+          },
           "response_format": {
             "anyOf": [
               {

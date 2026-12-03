@@ -212,7 +212,7 @@ final class NeedsYouBadgeTests: XCTestCase {
     let backend = FakeNeedsYouBackend(newCount: 4)
     let tray = FakeTray()
     let model = makeModel(backend: backend, tray: tray)
-    model.tab = .agents
+    model.tab = .team
 
     await model.refreshNeedsYou()
 
@@ -230,7 +230,7 @@ final class NeedsYouBadgeTests: XCTestCase {
     await model.refreshNeedsYou()
 
     let calls = await backend.calls
-    XCTAssertEqual(model.tab, .needsYou)
+    XCTAssertEqual(model.tab, .home)
     XCTAssertEqual(calls, ["list", "count"])
     XCTAssertEqual(tray.badge, 4)
   }
@@ -415,10 +415,10 @@ final class NeedsYouBadgeTests: XCTestCase {
     await model.refreshNeedsYou()
     XCTAssertEqual(model.needsYou.marked, ["n1"])
 
-    model.tab = .agents
+    model.tab = .team
     XCTAssertEqual(model.needsYou.marked, [])
 
-    model.tab = .needsYou
+    model.tab = .home
     await backend.arrive("n3")
     await backend.arrived("n3", at: "2026-11-24T10:10:00Z")
     await model.refreshNeedsYou()
@@ -457,7 +457,7 @@ final class NeedsYouBadgeTests: XCTestCase {
     model.setNeedsYouListShowing(false)
     await backend.arrived("n1", at: "2026-11-24T10:00:00Z")
     await model.refreshNeedsYou()
-    model.tab = .agents
+    model.tab = .team
     XCTAssertEqual(model.needsYou.marked, ["n1"])
 
     await backend.set(count: 0, asOf: nil)
