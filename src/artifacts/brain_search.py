@@ -20,6 +20,7 @@ _NARROWING = (
     "report",
     "space",
     "is_space",
+    "in_brain",
 )
 
 

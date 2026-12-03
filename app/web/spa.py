@@ -2618,6 +2618,7 @@ def _sheet_engine_version() -> str:
 def _artifact_settings() -> dict[str, Any]:
     from app.instance_config import artifacts_config, artifacts_origin, get_artifact_viewer_enabled
     from app.switches import switch_value
+    from src.artifacts.brain import available as brain_available
     from src.artifacts.lifecycle import status_enabled
     from src.artifacts.spaces import reader_enabled
 
@@ -2639,6 +2640,7 @@ def _artifact_settings() -> dict[str, Any]:
         "viewer": get_artifact_viewer_enabled(),
         "metric_governance": get_metric_governance_enabled(),
         "status_enabled": status_enabled(),
+        "brain_available": brain_available(),
     }
 
 

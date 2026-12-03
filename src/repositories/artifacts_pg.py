@@ -158,6 +158,7 @@ _PUB_COLS_P = ", ".join(f"p.{c.strip()}" for c in _PUB_COLS_BASE.split(",")) + f
 #: sorts last rather than leaking its rank.
 _LIST_SORT_KEYS = ("updated", "created", "title", "opens", "relevance", "spaces_first")
 _BRAIN_ORIGIN = "brain"
+_BRAIN_ADDED = "COALESCE(p.brain_state = 'added', FALSE)"
 _IS_SPACE = "EXISTS (SELECT 1 FROM artifact_spaces sp WHERE sp.artifact_id = p.id)"
 
 
@@ -168,7 +169,7 @@ def _list_sort(sort: str) -> str:
         "created": f"{original_dates.created_sql()} DESC",
         "title": "lower(p.title) ASC",
         "opens": f"opens_total DESC NULLS LAST, {updated} DESC",
-        "relevance": f"search_rank DESC, {updated} DESC",
+        "relevance": f"search_rank DESC, {_BRAIN_ADDED} DESC, {updated} DESC",
         "spaces_first": f"{_IS_SPACE} DESC, {updated} DESC",
     }[sort]
 
@@ -1505,6 +1506,7 @@ class ArtifactsPgRepository:
         origin: str | None = None,
         brain_ids: Collection[str] = (),
         with_brain: bool = False,
+        in_brain: bool | None = None,
     ) -> tuple[list[dict[str, Any]], int]:
         """One page of the artifacts list, fully decorated, in ONE query.
 
@@ -1575,6 +1577,7 @@ class ArtifactsPgRepository:
             origin=origin,
             brain_ids=brain_ids,
             with_brain=with_brain,
+            in_brain=in_brain,
         )
         params["limit"] = max(1, min(int(limit), 1000))
         params["offset"] = max(0, int(offset))
@@ -1745,7 +1748,7 @@ class ArtifactsPgRepository:
              WHERE {where}
              ORDER BY COALESCE(ts_rank(si.tsv, {_search_tsquery("qraw")}), 0)
                       + CASE WHEN {_folded("p.title")} ILIKE :q ESCAPE '\\' THEN {_TITLE_MATCH_RANK} ELSE 0 END DESC,
-                      {original_dates.content_updated_sql()} DESC, p.id
+                      {_BRAIN_ADDED} DESC, {original_dates.content_updated_sql()} DESC, p.id
              LIMIT :limit
         """
         params["limit"] = max(1, min(int(limit), 1000))
@@ -2343,6 +2346,7 @@ class ArtifactsPgRepository:
         origin: str | None = None,
         brain_ids: Collection[str] = (),
         with_brain: bool = False,
+        in_brain: bool | None = None,
     ) -> tuple[str, dict[str, Any], bool]:
         """The list's visibility predicate plus its structured filters.
 
@@ -2450,6 +2454,8 @@ class ArtifactsPgRepository:
             params["origin"] = origin
         elif not with_brain:
             where += f" AND p.origin <> '{_BRAIN_ORIGIN}'"
+        if in_brain is not None:
+            where += f" AND {_BRAIN_ADDED}" if in_brain else f" AND NOT {_BRAIN_ADDED}"
         if made_by_agents:
             where += " AND p.owner_user_id = :uid AND p.created_by_agent_id IS NOT NULL"
         if report:
@@ -2886,6 +2892,16 @@ class ArtifactsPgRepository:
             ).mappings().all()
             total = conn.execute(sa.text(f"SELECT count(*) {base} AND {summary} IS NOT NULL")).scalar_one()
         return [dict(r) for r in with_summary], [dict(r) for r in without], max(0, int(total) - len(with_summary))
+
+    def brain_added_ids(self, artifact_ids: Collection[str]) -> set[str]:
+        if not artifact_ids:
+            return set()
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT id FROM artifacts WHERE brain_state = 'added' AND id = ANY(:ids)"),
+                {"ids": list(artifact_ids)},
+            ).all()
+        return {str(r[0]) for r in rows}
 
     def brain_description(self, artifact_id: str) -> str | None:
         with self._engine.connect() as conn:

@@ -13,6 +13,7 @@ from cli.commands.admin_sensitivity_key import admin_sensitivity_key_app
 from cli.commands.session_ratings import sensitivity_backfill
 from cli.commands.admin_analytics import analytics_app as admin_analytics_app
 from cli.commands.admin_artifact_guests import admin_artifact_guests_app
+from cli.commands.admin_brain_artifacts import admin_brain_artifacts_app
 from cli.commands.admin_artifacts import admin_artifacts_app
 from cli.commands.admin_ask import ask as admin_ask
 from cli.commands.admin_autodoc import autodoc_tables
@@ -181,6 +182,12 @@ admin_app.add_typer(
     admin_artifact_guests_app,
     name="artifact-guests",
     help="End artifact guest sessions and replace the guest sign-in key.",
+    rich_help_panel=_SECTION_CONTENT,
+)
+admin_app.add_typer(
+    admin_brain_artifacts_app,
+    name="brain-artifacts",
+    help="Add the Final artifacts that were never decided to the Brain, in batches.",
     rich_help_panel=_SECTION_CONTENT,
 )
 admin_app.add_typer(
