@@ -59,6 +59,7 @@ class ArtifactsPageData(BaseModel):
     viewer: bool
     metric_governance: bool
     status_enabled: bool
+    brain_available: bool = False
 
 
 class AutoNotedMemory(BaseModel):
@@ -202,7 +203,6 @@ def chat_page_data(request: Request, user: dict = Depends(get_current_user)):
     from app.chat.agent_conversations import conversations_enabled
     from app.instance_config import chat_message_max_chars, get_agent_profiles_enabled
     from app.switches import switch_value
-    from src.company_decisions.offers import on as decision_offers_on
     from app.web.page_flags import (
         chat_pin_to_home_enabled,
         voice_enabled,
@@ -210,6 +210,7 @@ def chat_page_data(request: Request, user: dict = Depends(get_current_user)):
         web_journey_metrics_enabled,
     )
     from app.web.spa import _artifact_settings, _chat_media_upload, _chat_user_memory, _is_view_as
+    from src.company_decisions.offers import on as decision_offers_on
 
     return {
         "artifacts": _artifact_settings(),

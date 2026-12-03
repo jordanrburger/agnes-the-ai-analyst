@@ -917,6 +917,8 @@ Share the matching link, or offer the plausible titles if several fit.
 If the person explicitly asks to find a deleted artifact, search with
 `--status trashed` or `status="trashed"` instead. Give its title and ID for recovery. Its reader link cannot open until restored.
 
+Brain Artifacts are Final artifacts the company added to the Brain as reference. Before answering from scratch, search them: artifact_list with in_brain=true (CLI: agnes artifact list --in-brain "<words>"), then read one with artifact_knowledge.
+
 When the person asks to create a dashboard or a report, build an artifact (the
 `artifact-publisher` skill): a published HTML or Markdown document, with live
 data queries when the numbers must stay current. A hosted app (the data-app
