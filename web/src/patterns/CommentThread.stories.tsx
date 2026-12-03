@@ -1,7 +1,7 @@
 import { Button } from '@keboola/design'
 import { HeartIcon, ThumbsDownIcon, ThumbsUpIcon } from '@keboola/design/icons'
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import { CommentThread, type CommentReaction } from './CommentThread'
+import { CommentReactionsBar, CommentThread, type CommentReaction } from './CommentThread'
 
 const meta = {
   title: 'Patterns/CommentThread',
@@ -108,4 +108,12 @@ export const WithReactions: Story = {
       },
     ],
   },
+}
+
+export const ReactionsBarOnItsOwn: Story = {
+  render: () => (
+    <CommentReactionsBar
+      reactions={{ items: reactions('heart', ['Ada Owner'], ['You']), onToggle: () => {} }}
+    />
+  ),
 }

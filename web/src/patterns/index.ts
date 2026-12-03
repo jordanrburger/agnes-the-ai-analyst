@@ -421,7 +421,7 @@ export {
 } from './Note'
 export { OverflowMenu, type OverflowMenuItem, type OverflowMenuProps } from './OverflowMenu'
 export {
-  COMMENT_REACTIONS_HOST,
+  commentReactionsHost,
   CommentReactionsBar,
   CommentThread,
   type CommentPerson,

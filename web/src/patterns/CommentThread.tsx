@@ -96,7 +96,7 @@ function reactionName(reaction: CommentReaction): string {
   return reaction.names.length === 0 ? counted : `${counted}: ${reactedBy(reaction)}`
 }
 
-export const COMMENT_REACTIONS_HOST = 'comment-reactions-host'
+export const commentReactionsHost = 'comment-reactions-host'
 
 export function CommentReactionsBar({ reactions }: { reactions: CommentReactions }) {
   const { onToggle, readOnlyReason } = reactions
