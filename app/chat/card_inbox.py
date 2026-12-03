@@ -4,7 +4,7 @@ import asyncio
 import heapq
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import TYPE_CHECKING, Any
@@ -25,6 +25,13 @@ CARD_FRAMES = {"approval_request": APPROVAL, "question_request": QUESTION}
 RESOLVED_FRAMES = {"approval_resolved": APPROVAL, "question_resolved": QUESTION}
 ENDED = "ended"
 GRACE_S = 5
+# How long a card raised while the person is watching the chat waits before it
+# also shows in their Inbox. Answering in the chat inside this window keeps it
+# out of the Inbox entirely; leaving the chat shows it after LEAVE_GRACE_S.
+IN_CHAT_INBOX_DELAY_S = 5 * 60
+# A page reload or a network blip drops the chat socket for a moment; only a
+# person still away after this long has left the chat.
+LEAVE_GRACE_S = 10
 FALLBACK_TTL_S = 30 * 60
 DURABLE_TTL_S = 30 * 24 * 60 * 60
 TOMBSTONE_TTL_S = FALLBACK_TTL_S
@@ -143,6 +150,24 @@ def record_card(card: PendingCard, closed: Callable[[], bool] = lambda: False) -
     )
 
 
+def reveal_card(card: PendingCard, at: datetime) -> None:
+    from src.repositories import RequiresPostgresBackend, notifications_inbox_repo
+
+    try:
+        repo = notifications_inbox_repo()
+    except RequiresPostgresBackend:
+        return
+    repo.show_open_by(INBOX_KINDS[card.kind], card_event_key(card.chat_id, card.kind, card.request_id), at)
+
+
+def _watching(live: LiveSession, recipient: str) -> bool:
+    from app.chat.push_notify import interactive_emails
+
+    if not getattr(live, "sinks", None):
+        return False
+    return recipient.strip().lower() in interactive_emails(live)
+
+
 def close_card(kind: str, target_id: str, resolution: str, closed_at: datetime) -> None:
     from app.notifications import resolve_target_notifications
 
@@ -197,6 +222,8 @@ class ChatCardInbox:
     def __init__(self) -> None:
         self._open = _ExpiringKeys()
         self._closed = _ExpiringKeys(CLOSED_CAP)
+        self._cards: dict[str, dict[str, PendingCard]] = {}
+        self._leave_checks: dict[str, asyncio.Task] = {}
         self._chains: dict[str, asyncio.Task] = {}
         self._tasks: set[asyncio.Task] = set()
 
@@ -222,10 +249,11 @@ class ChatCardInbox:
             kind=kind,
             request_id=str(request_id),
             recipient_email=recipient,
-            visible_after=now + timedelta(seconds=GRACE_S),
+            visible_after=now + timedelta(seconds=IN_CHAT_INBOX_DELAY_S if _watching(live, recipient) else GRACE_S),
             expires_at=now + timedelta(seconds=_deadline(frame)),
         )
         self._open.add(key, card.expires_at)
+        self._cards.setdefault(live.chat_id, {})[key] = card
         self._schedule(key, partial(record_card, card, partial(self._closed.__contains__, key)), insert=True)
 
     def card_resolved(self, live: LiveSession, frame: dict) -> None:
@@ -242,6 +270,7 @@ class ChatCardInbox:
             self._closed.get(key) or closed_at,
         )
         self._open.discard(key)
+        self._cards.get(live.chat_id, {}).pop(key, None)
         self._closed.add(key, keep_until)
         resolution = resolution_for(kind, frame.get("decision"))
         self._schedule(key, partial(close_card, kind, key, resolution, closed_at), insert=False)
@@ -257,9 +286,50 @@ class ChatCardInbox:
         for request_id in list(live.pending_questions):
             self.card_retired(live, "question_resolved", str(request_id))
 
+    def cards_if_recipient_absent(self, live: LiveSession) -> None:
+        if not self._hidden_from_absent(live, _now()):
+            return
+        running = self._leave_checks.get(live.chat_id)
+        if running is not None and not running.done():
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        task = loop.create_task(self._reveal_after_leave_grace(live))
+        self._leave_checks[live.chat_id] = task
+        self._tasks.add(task)
+        task.add_done_callback(partial(self._leave_check_settled, live.chat_id))
+
+    def _hidden_from_absent(self, live: LiveSession, now: datetime) -> list[tuple[str, PendingCard]]:
+        self._forget_expired(now)
+        return [
+            (key, card)
+            for key, card in self._cards.get(live.chat_id, {}).items()
+            if card.visible_after > now and not _watching(live, card.recipient_email)
+        ]
+
+    async def _reveal_after_leave_grace(self, live: LiveSession) -> None:
+        await asyncio.sleep(LEAVE_GRACE_S)
+        now = _now()
+        for key, card in self._hidden_from_absent(live, now):
+            shown = replace(card, visible_after=now)
+            self._cards[live.chat_id][key] = shown
+            self._schedule(key, partial(reveal_card, shown, now), insert=True)
+
+    def _leave_check_settled(self, chat_id: str, task: asyncio.Task) -> None:
+        self._tasks.discard(task)
+        if self._leave_checks.get(chat_id) is task:
+            self._leave_checks.pop(chat_id, None)
+
     def _forget_expired(self, now: datetime) -> None:
         self._open.forget_until(now)
         self._closed.forget_until(now)
+        for chat_id, cards in list(self._cards.items()):
+            for key in [key for key in cards if key not in self._open]:
+                del cards[key]
+            if not cards:
+                del self._cards[chat_id]
 
     def _schedule(self, key: str, work: Callable[[], None], *, insert: bool) -> None:
         try:
