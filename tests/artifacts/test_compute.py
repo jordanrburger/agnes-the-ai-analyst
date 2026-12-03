@@ -33,7 +33,7 @@ def review(monkeypatch) -> dict:
 
     state: dict = {"hold": None, "versions": []}
 
-    def hold(artifact, number, repo=None):
+    def hold(artifact, number, repo=None, schedule=True):
         state["versions"].append(number)
         return state["hold"]
 
@@ -607,6 +607,7 @@ def test_r5_a_fresh_read_needs_a_stated_origin_and_a_chat_session_keeps_the_pers
             )
     with pytest.raises(ValueError):
         agent_access.read_query(pub, "revenue", level="read", viewer=VIEWER, policy="compute")
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: repos["pub"])
     monkeypatch.setattr(live, "_has_fetches", lambda artifact: True)
     monkeypatch.setattr("src.source_access.session_origin._get_session", lambda session_id: None)
     with pytest.raises(SourceAccessRefusal) as over_http:
@@ -679,7 +680,7 @@ def test_r8_each_failure_of_a_fresh_agent_read_answers_its_own_way(
     if case == "slots":
 
         def busy(*args, **kwargs):
-            raise _ViewerQueryBusy("every query slot of this reader is taken")
+            raise _ViewerQueryBusy(4, 60)
 
         monkeypatch.setattr(compute._VIEWER_QUERY_SLOTS, "hold", busy)
     if case == "held":

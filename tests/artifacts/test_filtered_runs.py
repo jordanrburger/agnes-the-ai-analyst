@@ -1480,7 +1480,7 @@ def test_r8_a_filtered_agent_run_refused_before_it_runs_is_an_http_error_and_cos
     if case == "slots":
 
         def busy(*args, **kwargs):
-            raise _ViewerQueryBusy("every query slot of this reader is taken")
+            raise _ViewerQueryBusy(4, 60)
 
         monkeypatch.setattr(compute._VIEWER_QUERY_SLOTS, "hold", busy)
     if case == "quota":
