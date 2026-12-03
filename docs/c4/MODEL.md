@@ -2682,6 +2682,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `wkMemoryChecks` Corporate memory checks — corporate-memory-check and corporate-memory-recheck, claimed only by a process that runs chat [in-process]
   - → `wkSessionCollector` Session collector — session-collector [in-process]
   - → `wkKnowledgePackaging` Knowledge packaging and digests — knowledge-packaging [in-process]
+  - → `wkOntologyProposal` Ontology auto proposal — ontology-auto-proposal [in-process]
   - → `wkGraphRecords` Record Route sweep — graph-record-reconcile [in-process]
   - → `wkBrainPages` Brain pages — brain-pages-sync, brain-pages-settle and brain-pages-audit [in-process]
   - → `wkBrainTesting` Brain test cleanup — brain-test-cleanup [in-process]
@@ -3335,6 +3336,18 @@ capability-evidence, every six hours while the people switch is on: asks the rec
 
 - Uses:
   - → `appState` App state — capabilities and capability_evidence; reads help_records, artifact_reads, agent_questions, delegations, memory items, certification requests, chat_message_feedback and session_topic_assignments; writes capability_evidence Inbox items to notifications_inbox [SQL]
+
+##### Ontology auto proposal — `wkOntologyProposal`
+
+*Component · Python, LLM*
+
+ontology-auto-proposal: hourly and behind a rollout switch, at most one structured LLM call a day over newly indexed documents of Collections shared with everyone, fenced as untrusted data. Fills an empty ontology draft or adds suggested types for an admin to accept; publishes nothing.
+
+- Uses:
+  - → `anthropic` Anthropic API — One structured ontology proposal call [HTTPS]
+  - → `appState` App state — Collection files and chunk text it samples, and the ontology draft it writes [SQL]
+- Used by:
+  - ← `wkRuntime` Job runtime — ontology-auto-proposal [in-process]
 
 ##### Record Route sweep — `wkGraphRecords`
 
@@ -3992,6 +4005,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `wkSessionAnalysis` Session facet analysis — Chat sessions and messages, facets, topics and export watermarks [SQL]
   - ← `wkCapabilityEvidence` Capability evidence — capabilities and capability_evidence; reads help_records, artifact_reads, agent_questions, delegations, memory items, certification requests, chat_message_feedback and session_topic_assignments; writes capability_evidence Inbox items to notifications_inbox [SQL]
   - ← `wkGraphRecords` Record Route sweep — Tables, metrics and artifacts it reads, and the Claims and source anchors it writes [SQL]
+  - ← `wkOntologyProposal` Ontology auto proposal — Collection files and chunk text it samples, and the ontology draft it writes [SQL]
   - ← `wkKnowledgePackaging` Knowledge packaging and digests — Corpus chunks and files, file corpora and knowledge_digests [SQL]
   - ← `wkMarketplaceSync` Marketplace sync — marketplace_registry rows and sync state [SQL]
   - ← `wkBrainPages` Brain pages — Subjects, item assignments, restructure history, per-sentence sources, comment links and audit findings; reads memory items and proposals [SQL]
@@ -4476,7 +4490,7 @@ The cloud computer a Grok Bot works on. It reads skills only from its own skill 
 - **Microsoft Entra ID** — `entra`: Single-tenant OIDC sign-in, Graph group sync at sign-in and from the Entra group source, and app-only tokens for SharePoint. Linked to: `agnes`, `apiAuthProviders`, `apiCollectionsApi`, `apiDirectorySync`, `apiGroupSync`, `apiIdentityApi`, `wkCrawler`, `wkDocumentSources`, `wkSpFreshness`, `wkSpPermissions`.
 - **Google Workspace** — `googleWorkspace`: OIDC sign-in, Admin SDK group sync at sign-in and on a 15-minute staleness check, per-user OAuth for BigQuery passthrough. Linked to: `agnes`, `apiAuthProviders`, `apiDirectorySync`, `apiGroupSync`, `apiSourceAccess`, `apiSourceConnections`.
 - **OIDC identity provider** — `oidcIdp`: Okta or another OIDC provider configured at runtime for sign-in; the Okta Management API for group sync. Linked to: `agnes`, `apiAuthProviders`, `apiDirectorySync`, `apiGroupSync`, `apiIdentityApi`.
-- **Anthropic API** — `anthropic`: Claude models, reached through the broker or by server-side components. Linked to: `agnes`, `apiBroker`, `gwChatManager`, `gwToolRuntime`, `gwTurnHandoff`, `wkAnonymize`, `wkConvert`, `wkFacts`, `wkLlmClient`, `wkPersonalAgent`, `wkWorkflowWatcher`.
+- **Anthropic API** — `anthropic`: Claude models, reached through the broker or by server-side components. Linked to: `agnes`, `apiBroker`, `gwChatManager`, `gwToolRuntime`, `gwTurnHandoff`, `wkAnonymize`, `wkConvert`, `wkFacts`, `wkLlmClient`, `wkOntologyProposal`, `wkPersonalAgent`, `wkWorkflowWatcher`.
 - **Google Vertex AI** — `vertex`: Claude models on Vertex with workload identity, and Gemini models for the in-process LLM runtime. Linked to: `agnes`, `apiBroker`, `gwChatManager`, `gwToolRuntime`, `gwTurnHandoff`, `wkAnonymize`, `wkConvert`, `wkFacts`, `wkLlmClient`, `wkPersonalAgent`, `wkWorkflowWatcher`.
 - **Google Gemini API** — `geminiApi`: Gemini models the in-process LLM runtime reaches with the AI key. Linked to: `agnes`, `wkLlmClient`.
 - **OpenAI API** — `openaiApi`: OpenAI models the in-process LLM runtime reaches with the AI key. Linked to: `agnes`, `apiBroker`, `wkLlmClient`.

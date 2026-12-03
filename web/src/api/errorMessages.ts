@@ -406,6 +406,10 @@ const MESSAGES: Record<string, Message> = {
   brain_score_disabled: (info) =>
     sentence(info.message) || 'Brain Score is switched off on this instance.',
   invalid_content: (info) => sentence(info.message) || 'Check what you entered and try again.',
+  suggestion_conflict: (info) =>
+    sentence(info.message) || 'This suggestion has changed meanwhile. Reload the page.',
+  spend_cap_reached: (info) =>
+    sentence(info.message) || 'The daily spending cap is reached. Try again tomorrow.',
   vault_key_invalid:
     'Secrets cannot be stored because the encryption key on this instance is not valid. Ask an admin to fix it.',
   too_large: (info) =>

@@ -4696,6 +4696,8 @@ materializes it — conversation and import never apply on their own.
 - /api/admin/ontology/drafts/{draft_id}/import
 - /api/admin/ontology/drafts/{draft_id}/propose
 - /api/admin/ontology/drafts/{draft_id}/save
+- /api/admin/ontology/drafts/{draft_id}/suggestions/{suggestion_id}/accept
+- /api/admin/ontology/drafts/{draft_id}/suggestions/{suggestion_id}/dismiss
 - /api/admin/ontology/dry-run
 
 `POST/GET /drafts` create and list drafts; `GET/PUT/DELETE /drafts/{id}` read,
@@ -4710,6 +4712,14 @@ LLM and returns proposed facts/edges plus a **not-captured** block; it is a
 typed `501` when no LLM provider is configured. Admin-only authoring with no
 analyst CLI/MCP analogue (the ontology is consumed as a semantic model, which
 has its own surface).
+
+With `features.ontology_auto_proposal` on, the hourly `ontology-auto-proposal`
+job fills an empty draft, or adds `suggestions` (`id`, `kind`, `name`, `spec`)
+to a draft that has types. `POST …/suggestions/{suggestion_id}/accept` adds that
+type to the draft and answers `409` when a type with its name exists or a
+relationship's entity types are missing; `POST …/dismiss` drops it, and its name
+is not suggested again. `POST …/propose` and `POST /dry-run` answer
+`429 spend_cap_reached` once the daily extraction spend cap is reached.
 
 ### `/api/admin/contributed-skills` — Contributed skill management
 
