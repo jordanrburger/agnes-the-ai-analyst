@@ -42,10 +42,12 @@ const NotConnectedCard = ({
   target,
   sessionId,
   client,
+  offerId,
 }: {
   target: ConnectTarget
   sessionId: string
   client: ChatConnectionsClient
+  offerId: string
 }) => {
   const card = useQuery({
     queryKey: connectionCardKey(sessionId, target.sourceId),
@@ -55,7 +57,7 @@ const NotConnectedCard = ({
   })
   if (card.isError) return <Fallback target={target} sessionId={sessionId} />
   if (!card.data) return null
-  return <ConnectionOfferCard card={card.data} client={client} />
+  return <ConnectionOfferCard card={card.data} client={client} offerId={offerId} />
 }
 
 export const connectTargetsOf = (parts: readonly ToolPart[]): ConnectTarget[] =>
@@ -65,6 +67,11 @@ export const connectTargetsOf = (parts: readonly ToolPart[]): ConnectTarget[] =>
       (target, at, all): target is ConnectTarget =>
         target !== null && all.findIndex((other) => other?.sourceId === target.sourceId) === at,
     )
+
+const offerIdOf = (parts: readonly ToolPart[], target: ConnectTarget): string => {
+  const part = parts.find((each) => notConnectedTarget(each.result)?.sourceId === target.sourceId)
+  return `${part?.tool_use_id ?? ''}|${target.sourceId}`
+}
 
 export const NotConnectedCards = ({
   parts,
@@ -83,6 +90,7 @@ export const NotConnectedCards = ({
           target={target}
           sessionId={sessionId}
           client={client}
+          offerId={offerIdOf(parts, target)}
         />
       ) : (
         <Fallback key={target.sourceId} target={target} sessionId={sessionId} />

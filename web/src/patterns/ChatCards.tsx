@@ -1,8 +1,9 @@
-import { Button, ButtonInline } from '@keboola/design'
+import { ButtonInline } from '@keboola/design'
 import { ChevronDown, ChevronRight, XIcon } from '@keboola/design/icons'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { AgentAvatar, type AgentAvatarState } from './AgentAvatar'
 import { AppLink } from './AppLink'
+import { IconButton } from './IconButton'
 import './ChatCards.css'
 
 export function ChatFold({
@@ -85,16 +86,9 @@ export function ChatCardHead({
       </span>
       {status}
       {onDismiss && (
-        <Button
-          variant="invisible"
-          size="small"
-          className="chat-card__dismiss"
-          aria-label={dismissLabel}
-          title={dismissLabel}
-          onClick={onDismiss}
-        >
+        <IconButton label={dismissLabel} variant="invisible" size="icon-sm" onClick={onDismiss}>
           <XIcon aria-hidden size={16} />
-        </Button>
+        </IconButton>
       )}
     </div>
   )

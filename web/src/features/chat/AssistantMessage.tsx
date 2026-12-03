@@ -56,6 +56,7 @@ import {
 import { QueryAccessOfferCard } from '../package-access/QueryAccessOfferCard'
 import { NotConnectedCards } from '../chat-connections/NotConnectedCards'
 import { connectionCardOf } from '../chat-connections/connectionCardResult'
+import { PICKED_PREFIX } from '../chat-connections/pickedCards'
 import type { WorkflowRunCardClient } from '../workflow-run-card/api'
 import { WorkflowRunCard } from '../workflow-run-card/RunCard'
 import { runCardOf } from '../workflow-run-card/runCardResult'
@@ -725,6 +726,11 @@ export const AssistantMessage = ({
                         key={part.tool_use_id}
                         card={card}
                         client={chatConnections}
+                        offerId={
+                          part.tool_use_id.startsWith(PICKED_PREFIX)
+                            ? `${part.tool_use_id}@${message.createdAt ?? ''}`
+                            : part.tool_use_id
+                        }
                       />,
                     ]
                   : []

@@ -1,8 +1,8 @@
-const STORAGE_KEY = 'agnes:dismissed-connection-cards'
+const STORAGE_KEY = 'agnes:dismissed-connection-offers'
 
 const MAX_ENTRIES = 200
 
-const entryKey = (sessionId: string, ref: string, kind: string) => `${sessionId}|${ref}|${kind}`
+const offerKey = (sessionId: string, offerId: string) => `${sessionId}|${offerId}`
 
 const store = (): Storage | null => {
   try {
@@ -12,26 +12,40 @@ const store = (): Storage | null => {
   }
 }
 
-const readAll = (): string[] => {
+const readAll = (): Record<string, string> => {
   try {
-    const parsed: unknown = JSON.parse(store()?.getItem(STORAGE_KEY) ?? '[]')
-    return Array.isArray(parsed)
-      ? parsed.filter((item): item is string => typeof item === 'string')
-      : []
+    const parsed: unknown = JSON.parse(store()?.getItem(STORAGE_KEY) ?? '{}')
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return {}
+    return Object.fromEntries(
+      Object.entries(parsed).filter(
+        (entry): entry is [string, string] => typeof entry[1] === 'string',
+      ),
+    )
   } catch {
-    return []
+    return {}
   }
 }
 
-export const isCardDismissed = (sessionId: string, ref: string, kind: string): boolean =>
-  readAll().includes(entryKey(sessionId, ref, kind))
-
-export const rememberCardDismissed = (sessionId: string, ref: string, kind: string) => {
-  const key = entryKey(sessionId, ref, kind)
-  const next = [...readAll().filter((item) => item !== key), key].slice(-MAX_ENTRIES)
+const writeAll = (entries: Record<string, string>) => {
   try {
-    store()?.setItem(STORAGE_KEY, JSON.stringify(next))
+    store()?.setItem(STORAGE_KEY, JSON.stringify(entries))
   } catch {
     return
   }
+}
+
+export const dismissedKindOf = (sessionId: string, offerId: string): string | null =>
+  readAll()[offerKey(sessionId, offerId)] ?? null
+
+export const rememberCardDismissed = (sessionId: string, offerId: string, kind: string) => {
+  const key = offerKey(sessionId, offerId)
+  const others = Object.entries(readAll()).filter(([other]) => other !== key)
+  writeAll(Object.fromEntries([...others, [key, kind]].slice(-MAX_ENTRIES)))
+}
+
+export const forgetCardDismissed = (sessionId: string, offerId: string) => {
+  const key = offerKey(sessionId, offerId)
+  const entries = readAll()
+  if (!(key in entries)) return
+  writeAll(Object.fromEntries(Object.entries(entries).filter(([other]) => other !== key)))
 }
