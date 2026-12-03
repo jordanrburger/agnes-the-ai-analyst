@@ -1507,7 +1507,7 @@ def test_a_mixed_direct_request_charges_each_variant_and_records_each_filtered_r
         "surface": "reader_host",
         "mode": "direct",
     }
-    assert "Secret Co" not in json.dumps(rows()[0])
+    assert "Secret Co" not in json.dumps(rows()[0], default=str)
 
 
 def test_a_request_of_only_variants_charges_no_open(data_client, reader_state, live, direct_on):
