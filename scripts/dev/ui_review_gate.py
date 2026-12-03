@@ -583,9 +583,7 @@ def flow_stop(root: Path, branch_name: str, session_edited_ui: bool) -> dict | N
             return None
         held = branch.get("flow_holds")
         holds = held if isinstance(held, int) and branch.get("flow_held_stamp") == stamp else 0
-        last = branch.get("flow_held_at")
-        waited = not isinstance(last, (int, float)) or time.time() - last >= flow.HOLD_SPACING_SECONDS
-        if holds >= flow.MAX_HOLDS and waited:
+        if holds >= flow.MAX_HOLDS:
             branch["flow_released"] = stamp
             branch["flow_holds"] = 0
             return {"systemMessage": flow.unmet_summary(root)}
@@ -593,9 +591,7 @@ def flow_stop(root: Path, branch_name: str, session_edited_ui: bool) -> dict | N
         if reason is None:
             branch["flow_holds"] = 0
             return None
-        if waited or holds == 0:
-            branch["flow_holds"] = holds + 1
-            branch["flow_held_at"] = time.time()
+        branch["flow_holds"] = holds + 1
         branch["flow_held_stamp"] = stamp
     return {"decision": "block", "reason": reason}
 
