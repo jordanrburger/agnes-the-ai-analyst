@@ -20,6 +20,7 @@ MAX_LINE_CHARS = 300
 TIMELINE_ATTEMPTS = 6
 TIMELINE_WAIT_SECONDS = 5
 FENCE = "~~~~"
+RELEASE_CUT_LABEL = "release-cut"
 
 CAUSES = {
     mq.OWN_DEFECT: "a defect in this PR",
@@ -42,7 +43,7 @@ def latest_removal(events: Sequence[dict]) -> LatestRemoval | None:
     queue = [e for e in events if e["__typename"] in ("AddedToMergeQueueEvent", "RemovedFromMergeQueueEvent")]
     if not queue:
         return None
-    last = max(queue, key=lambda e: e["createdAt"])
+    last = max(queue, key=lambda e: (e["createdAt"], e["__typename"] == "RemovedFromMergeQueueEvent"))
     if last["__typename"] != "RemovedFromMergeQueueEvent":
         return None
     return LatestRemoval(last["createdAt"], last.get("reason") or "", ((last.get("actor") or {}).get("login")) or "")
@@ -64,10 +65,18 @@ def _requeue(pr: int) -> str:
     return f"`gh pr edit {pr} --add-label queue-retry && gh pr merge {pr} --merge --auto`"
 
 
-def next_step(report: mq.Report) -> str:
+def next_step(report: mq.Report, release_cut: bool = False) -> str:
     verdict = report.verdict
     verb, _, detail = verdict.action.partition(": ")
     pr = report.pr
+    if release_cut:
+        return (
+            "This is a release cut, which does not follow the steps for other PRs (`docs/RELEASING.md`). A cut of an "
+            "untagged version that conflicts with `main` is closed and `daily-cut.yml` re-dispatched, never resolved "
+            "by hand; a released back-merge is resolved instead. Otherwise, once the cause is understood and its "
+            f"required checks are green, it goes back in with `gh pr merge {pr} --merge --match-head-commit "
+            f"<approved sha>`, never by armed auto-merge. `python3 scripts/dev/pr_next_step.py {pr}` gives the step."
+        )
     if verb == "fix" and report.state == "queued":
         return (
             "Fix it in this PR. It is in the queue again on the failing head; the queue re-entry guard takes it back "
@@ -102,9 +111,15 @@ def next_step(report: mq.Report) -> str:
             "The removed group tested an earlier head of this PR. Queue the current head once `Devin Review` is on it; "
             "do not re-queue on the strength of this removal."
         )
-    if verb == "report" and verdict.cls == mq.UNKNOWN:
+    if verb == "report" and verdict.cls == mq.UNKNOWN and report.runs:
         return (
             "The triage could not tell why. Read the failed merge-group run below before you queue the PR again; "
+            f"`python3 scripts/ci/mq_triage.py triage {pr}` prints the same triage locally."
+        )
+    if verb == "report" and verdict.cls == mq.UNKNOWN:
+        return (
+            "The triage could not tell why, and found no merge-group run for this removal. Look for it with "
+            "`gh run list --workflow ci.yml --event merge_group --limit 10` before you queue the PR again; "
             f"`python3 scripts/ci/mq_triage.py triage {pr}` prints the same triage locally."
         )
     if verb == "report":
@@ -124,7 +139,7 @@ def _clean(text: str) -> str:
     return line if len(line) <= MAX_LINE_CHARS else line[: MAX_LINE_CHARS - 3] + "..."
 
 
-def render_comment(report: mq.Report, marker: str, repo: str, server: str) -> str:
+def render_comment(report: mq.Report, marker: str, repo: str, server: str, release_cut: bool = False) -> str:
     verdict = report.verdict
     cause = CAUSES.get(verdict.cls, CAUSES[mq.UNKNOWN])
     if verdict.cls == mq.CAUSED_BY_AHEAD and verdict.culprit is not None:
@@ -137,7 +152,7 @@ def render_comment(report: mq.Report, marker: str, repo: str, server: str) -> st
         "",
         f"**Cause:** {cause}. Class `{verdict.cls}`, confidence {verdict.confidence}.",
         "",
-        f"**Next step:** {next_step(report)}",
+        f"**Next step:** {next_step(report, release_cut)}",
     ]
     if report.runs:
         links = ", ".join(f"[{run}]({server}/{repo}/actions/runs/{run})" for run in report.runs)
@@ -236,7 +251,9 @@ def main(argv: list[str] | None = None) -> int:
     cfg = mq.load_config(mq.CONFIG_PATH)
     try:
         report = mq.triage(gh, args.pr, None, mq.Identity(author, frozenset()), cfg, mq.REPO_ROOT)
-        body = render_comment(report, marker, args.repo, args.server)
+        labels = gh.rest_lines(f"repos/{args.repo}/issues/{args.pr}/labels?per_page=100", ".[]")
+        release_cut = any(label.get("name") == RELEASE_CUT_LABEL for label in labels)
+        body = render_comment(report, marker, args.repo, args.server, release_cut)
         status = 0
     except (RuntimeError, subprocess.CalledProcessError) as error:
         detail = getattr(error, "stderr", None) or str(error)

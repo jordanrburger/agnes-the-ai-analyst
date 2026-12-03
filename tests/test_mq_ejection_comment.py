@@ -19,7 +19,12 @@ def _removed(at: str, reason: str, actor: str = "someone") -> dict:
 @pytest.mark.parametrize(
     ("events", "state", "comments"),
     [
-        pytest.param([_added("1"), _removed("2", "failed_checks")], "OPEN", True, id="failed-checks"),
+        pytest.param(
+            [_added("0"), _removed("1", "failed_checks"), _removed("2", "merge_conflict"), _added("2")],
+            "OPEN",
+            True,
+            id="ejected-in-the-second-it-entered",
+        ),
         pytest.param([_added("1"), _removed("2", "merged")], "OPEN", False, id="landed"),
         pytest.param([_added("1"), _removed("2", "manual", "author")], "OPEN", False, id="author-removed-it"),
         pytest.param(
