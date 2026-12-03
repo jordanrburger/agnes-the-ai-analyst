@@ -255,5 +255,16 @@
     "\\bhttp(?:/[\\d.]+)?(?: status)?:? [1-5]\\d\\d\\b",
     "\\b[1-5]\\d\\d (?:ok|created|accepted|no content|found|not found|forbidden|unauthorized|conflict)\\b"
   ],
+  "expectation_words": [
+    "expect",
+    "expected",
+    "expecting",
+    "should",
+    "will",
+    "would",
+    "pending",
+    "planned",
+    "to return"
+  ],
   "lookup_timeout_seconds": 20
 }

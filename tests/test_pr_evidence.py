@@ -56,6 +56,12 @@ def test_surfaces_come_from_paths_and_from_the_changelog_text():
         (f"## Validation\n\nCI status pending on {HEAD[:10]}.\n", [], NO_RESULT),
         (f"## Validation\n\nGET /health on {HEAD[:10]}: HTTP status 200.\n", [], PRESENT),
         (
+            f"## Validation\n\n- On {OLDER[:10]} the page showed the list.\n-\n  Rerun on {HEAD[:10]}; expected: 200 OK\n",
+            ["web/src/a.tsx"],
+            STALE,
+        ),
+        (f"## Validation\n\nOn {HEAD[:10]}: expected: 200 OK. Actual: 403 Forbidden.\n", [], PRESENT),
+        (
             f"## Validation\r\n\r\nOn {OLDER[:10]}, the page showed the list.\r\n\r\n Rerun pending on {HEAD[:10]}.\r\n",
             ["web/src/a.tsx"],
             STALE,

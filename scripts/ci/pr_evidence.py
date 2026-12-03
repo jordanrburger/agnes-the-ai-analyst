@@ -23,7 +23,8 @@ NOT_UI = re.compile(r"^[\s`*_]*not a ui change[\s`*_.]*$", re.MULTILINE | re.IGN
 LINK = re.compile(r"\]\([^)]*\)|https?://\S+")
 SHA = re.compile(r"(?<![0-9a-f])[0-9a-f]{7,40}(?![0-9a-f])")
 HEADING_WORDS = re.compile(r"[^a-z ]+")
-LIST_ITEM = re.compile(r"^[ \t]*(?:[-*+]|\d+[.)])\s")
+LIST_ITEM = re.compile(r"^[ \t]*(?:[-*+]|\d+[.)])(?:\s|$)")
+CLAUSE_BREAK = re.compile(r"[.;!?\n]")
 LISTED_PATHS = 3
 
 NOT_NEEDED = "not needed"
@@ -166,10 +167,17 @@ def entries(text: str) -> list[str]:
     return ["\n".join(lines) for lines in out]
 
 
+def _observed_match(text: str, start: int, rules: dict) -> bool:
+    clause = CLAUSE_BREAK.split(text[:start])[-1]
+    return not _mentions(clause, rules["expectation_words"])
+
+
 def states_result(text: str, rules: dict) -> bool:
     lowered = text.lower()
     return _mentions(lowered, rules["result_terms"]) or any(
-        re.search(pattern, lowered) for pattern in rules["result_patterns"]
+        _observed_match(lowered, match.start(), rules)
+        for pattern in rules["result_patterns"]
+        for match in re.finditer(pattern, lowered)
     )
 
 
