@@ -36,6 +36,7 @@ const ENGLISH: StageLabels = {
 }
 
 const BAR = '.pa-bar'
+const BAR_ROOM = 56
 
 const readConfig = (): DocumentConfig => {
   const text = document.getElementById(CONFIG_ID)?.textContent
@@ -144,11 +145,14 @@ export const createStage = (): Stage => {
     if (!stage || !frame || !viewport) return
     const bar = frame.querySelector<HTMLElement>(BAR)
     const width = window.innerWidth
-    const height = Math.max(1, window.innerHeight - (bar?.offsetHeight ?? 0))
+    const height = Math.max(1, window.innerHeight - BAR_ROOM)
     const style = getComputedStyle(frame)
     const padding = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight)
     const room = frame.clientWidth ? frame.clientWidth - padding : width
-    const scale = expanded ? 1 : Math.min(1, room / width, width >= WIDE_SCREEN ? WIDE_SCALE : 1)
+    const below = window.innerHeight - (bar?.offsetHeight ?? 0)
+    const scale = expanded
+      ? Math.min(1, below / height)
+      : Math.min(1, room / width, width >= WIDE_SCREEN ? WIDE_SCALE : 1)
     stage.style.width = `${width}px`
     stage.style.height = `${height}px`
     stage.style.transform = `scale(${scale})`
@@ -204,7 +208,12 @@ export const createStage = (): Stage => {
     for (const button of document.querySelectorAll<HTMLElement>('[data-prototype-go]'))
       button.addEventListener('click', () => go(button.dataset.prototypeGo ?? '/'))
     const frame = document.getElementById(WINDOW_ID)
-    if (frame && 'ResizeObserver' in window) new ResizeObserver(fit).observe(frame)
+    if (frame && 'ResizeObserver' in window) {
+      const watch = new ResizeObserver(fit)
+      watch.observe(frame)
+      const bar = frame.querySelector(BAR)
+      if (bar) watch.observe(bar)
+    }
   }
 
   window.addEventListener('resize', fit)

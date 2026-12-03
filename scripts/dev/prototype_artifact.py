@@ -345,6 +345,7 @@ def record(base: str, start: str, paths: list[str], depth: int, limit: int) -> R
                 continue
             visited.add(path)
             response = page.goto(urljoin(base, path), wait_until="load", timeout=60_000)
+            document = response.text() if response is not None else ""
             settle(page)
             landed = urlsplit(page.url)
             if landed.path.startswith(("/login", "/auth")):
@@ -352,10 +353,10 @@ def record(base: str, start: str, paths: list[str], depth: int, limit: int) -> R
             landed_path = landed.path + (f"?{landed.query}" if landed.query else "")
             if landed_path != path:
                 recording.redirects[path] = landed_path
-            if response is None or 'id="agnes-bootstrap"' not in response.text():
+            if 'id="agnes-bootstrap"' not in document:
                 continue
             if path == start:
-                recording.document = scrub_bootstrap(response.text())
+                recording.document = scrub_bootstrap(document)
             if not page.evaluate("() => (document.getElementById('agnes-spa')?.innerText || '').trim()"):
                 continue
             heading = page.evaluate(SCREEN_HEADING, "?" in path)

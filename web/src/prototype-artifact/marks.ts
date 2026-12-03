@@ -32,11 +32,12 @@ const SLOT = '[data-prototype-marks]'
 const LATEST_SHOWN_MS = 10000
 
 const STYLE = `
-:host { all: initial; position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; font: 14px/1.4 var(--pa-font, system-ui), sans-serif; color: var(--pa-text, CanvasText); }
+:host { all: initial; position: relative; display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; min-width: 0; font: 14px/1.4 var(--pa-font, system-ui), sans-serif; color: var(--pa-text, CanvasText); }
 button { font: inherit; color: inherit; cursor: pointer; border: 0; border-radius: 8px; padding: 8px 12px; min-height: 36px; background: var(--pa-surface, Canvas); text-align: left; }
 button:hover { background: var(--ds-state-hover, Canvas); }
 button:focus-visible { outline: 2px solid var(--pa-accent, Highlight); outline-offset: 2px; }
-.latest { background: linear-gradient(var(--ds-warn-bg, Mark), var(--ds-warn-bg, Mark)), var(--pa-bg, Canvas); color: var(--ds-warn-ink, MarkText); overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
+.toggle { flex: none; white-space: nowrap; }
+.latest { background: linear-gradient(var(--ds-warn-bg, Mark), var(--ds-warn-bg, Mark)), var(--pa-bg, Canvas); color: var(--ds-warn-ink, MarkText); min-width: 0; flex: 0 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .panel { position: absolute; top: calc(100% + 6px); left: 0; z-index: 2147483001; background: var(--pa-bg, Canvas); border: 1px solid var(--pa-border, GrayText); border-radius: 10px; box-shadow: var(--ds-shadow-md, 0 8px 24px rgba(0,0,0,.16)); padding: 12px; max-height: min(60vh, 520px); overflow: auto; width: min(440px, calc(100vw - 32px)); box-sizing: border-box; overscroll-behavior: contain; }
 .panel p { margin: 0 0 12px; }
 .panel h2 { font-size: 13px; font-weight: 600; margin: 0 0 6px; }
@@ -114,8 +115,8 @@ export const createMarks = (recording: Recording): Marks => {
     intro.textContent = word('menu.intro')
     screensHeading.textContent = word('menu.screens')
     marksHeading.textContent = word('menu.marks')
-    latest.title = word('menu.show')
     latest.textContent = latestMark ? markText(latestMark) : ''
+    latest.title = latestMark ? `${markText(latestMark)} · ${word('menu.show')}` : ''
     latest.hidden = !latestMark || open
     panel.hidden = !open
   }
