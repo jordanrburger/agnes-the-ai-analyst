@@ -538,6 +538,7 @@ class ArtifactCommentReaction(Base):
     __table_args__ = (
         CheckConstraint("reaction IN ('up', 'down', 'heart')", name="ck_artifact_comment_reactions_reaction"),
         Index("ix_artifact_comment_reactions_thread", "thread_id"),
+        Index("ix_artifact_comment_reactions_reply", "reply_id"),
     )
 
 

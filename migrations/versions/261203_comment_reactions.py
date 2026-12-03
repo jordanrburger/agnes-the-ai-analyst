@@ -46,8 +46,10 @@ def upgrade() -> None:
         sa.CheckConstraint("reaction IN ('up', 'down', 'heart')", name="ck_artifact_comment_reactions_reaction"),
     )
     op.create_index("ix_artifact_comment_reactions_thread", "artifact_comment_reactions", ["thread_id"])
+    op.create_index("ix_artifact_comment_reactions_reply", "artifact_comment_reactions", ["reply_id"])
 
 
 def downgrade() -> None:
+    op.drop_index("ix_artifact_comment_reactions_reply", table_name="artifact_comment_reactions")
     op.drop_index("ix_artifact_comment_reactions_thread", table_name="artifact_comment_reactions")
     op.drop_table("artifact_comment_reactions")
