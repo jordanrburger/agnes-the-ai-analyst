@@ -11,7 +11,7 @@ describe('a rejected final approval in the status line', () => {
 
   it('names a flag answer with a note field, like the card does', () => {
     expect(answeredNotOk(step({ approved: false, final_reply: 'No match.' }))).toBe(
-      'Rejected at Ask: No match',
+      'Rejected at Ask: No match, the run went on',
     )
   })
 

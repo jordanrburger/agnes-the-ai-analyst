@@ -64,21 +64,24 @@ function whereOf(step: OutcomeStep, titles?: StepTitles): string | null {
     : null
 }
 
+const WENT_ON = ', the run went on'
+
 export function runOutcome(
   run: WorkflowRun,
   steps: readonly OutcomeStep[] | undefined,
   titles?: StepTitles,
 ): string | null {
-  if (run.state !== 'rejected') return null
+  if (run.state !== 'rejected' && run.state !== 'succeeded') return null
+  const went = run.state === 'succeeded' ? WENT_ON : ''
   for (const step of [...(steps ?? [])].reverse()) {
     const approval = step.approval
     if (approval && approval.outcome !== 'approved')
-      return rejectedAt(whereOf(step, titles), approval.reason)
+      return `${rejectedAt(whereOf(step, titles), approval.reason)}${went}`
   }
-  return rejectedAt(null, run.failure_reason)
+  return run.state === 'rejected' ? rejectedAt(null, run.failure_reason) : null
 }
 
-const NOT_OK = new Set(['Reject', 'Rejected', 'Not OK', 'No'])
+const NOT_OK = new Set(['reject', 'rejected', 'not ok', 'no'])
 
 export function answeredNotOk(
   steps: readonly OutcomeStep[] | undefined,
@@ -88,11 +91,11 @@ export function answeredNotOk(
     if (step.state !== 'succeeded') continue
     const answer = personDecisionAnswer(step.output)
     if (!answer) continue
-    if (!NOT_OK.has(answer.verdict)) return null
-    const said = answer.verdict === 'Reject' ? 'Rejected' : answer.verdict
+    if (!NOT_OK.has(answer.verdict.toLowerCase())) return null
+    const said = answer.verdict.toLowerCase() === 'reject' ? 'Rejected' : answer.verdict
     const where = whereOf(step, titles)
     const text = said === 'Rejected' ? rejectedAt(where, answer.note) : null
-    return text ?? `${said}${where ? ` at ${where}` : ''}`
+    return `${text ?? `${said}${where ? ` at ${where}` : ''}`}${WENT_ON}`
   }
   return null
 }

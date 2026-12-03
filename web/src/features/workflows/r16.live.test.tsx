@@ -47,10 +47,16 @@ describe('Design without lanes', () => {
     const model = diagramModel(NESTED, { edit: true, actions: ACTIONS })
     const out = runLanes({ mode: 'none', model, definition: NESTED, design: true, loops: 'back' })
     const layout = await layoutFlow(out.nodes, out.edges, false, false, 1100, [], true)
-    const reading = layout.nodes
+    const roots = layout.nodes
       .filter((n) => n.parent === undefined && n.id.startsWith('n:'))
-      .sort((a, b) => Math.round(a.y / 100) - Math.round(b.y / 100) || a.x - b.x)
-      .map((n) => n.id)
+      .sort((a, b) => a.y - b.y)
+    const rows: (typeof roots)[] = []
+    for (const node of roots) {
+      const row = rows[rows.length - 1]
+      if (row && node.y - (row[0] as (typeof roots)[number]).y < 60) row.push(node)
+      else rows.push([node])
+    }
+    const reading = rows.flatMap((row) => row.sort((a, b) => a.x - b.x)).map((n) => n.id)
     expect(reading).toEqual([
       'n:~trigger',
       'n:s0',
@@ -102,7 +108,7 @@ describe('a rejected approval is worded one way', () => {
         output: { approved: false, note: 'Risks section is too vague' },
       },
     ])
-    expect(handled).toBe(stopped)
+    expect(handled).toBe(`${stopped}, the run went on`)
   })
 })
 

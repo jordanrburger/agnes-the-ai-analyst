@@ -319,7 +319,7 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
     <SkeletonShape size="button" />
   ) : startsFromForm ? (
     <IconButton
-      variant={controls.canActivate ? 'secondary' : 'primary'}
+      variant={controls.canActivate && !stoppable ? 'secondary' : 'primary'}
       label="Fill in the form"
       tooltip="This workflow starts from a form. Fill it in to start a run with your rights."
       onClick={() => void router.navigate({ href: `/workflows/${encodeURIComponent(id)}/form` })}
@@ -328,7 +328,7 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
     </IconButton>
   ) : (
     <IconButton
-      variant={controls.canActivate ? 'secondary' : 'primary'}
+      variant={controls.canActivate && !stoppable ? 'secondary' : 'primary'}
       label="Run now"
       tooltip={
         show?.instance
@@ -371,14 +371,14 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
         runs={runs}
         runIds={lineRunIds}
         href={
-          show?.can_manage && lineRunIds[0]
-            ? workflowRunHref(id, lineRunIds[0], show.instance)
+          show?.can_manage && (waitingPick ?? lineRunIds[0])
+            ? workflowRunHref(id, (waitingPick ?? lineRunIds[0]) as string, show.instance)
             : '/inbox'
         }
       />
     ) : null
   const approvalsTab = tabParam === 'approvals' && show !== undefined && !deputyView
-  const firstWaiting = waiting.runIds[0]
+  const firstWaiting = runToShow(id, runs, waitingPick)
   const opensRuns = show?.can_manage === true
   useEffect(() => {
     if (!approvalsTab || !waiting.settled) return
@@ -605,36 +605,31 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
         ) : runNowAvailable && controls.canActivate ? (
           runNowButton
         ) : undefined,
-        primaryAction: controls.canActivate ? (
-          <IconButton
-            variant="primary"
-            label={controls.activateChecking ? 'Checking readiness…' : controls.activateLabel}
-            disabled={controls.activateChecking}
-            disabledReason={controls.activateBlockedReason}
-            onClick={() => controls.activate()}
-          >
-            {controls.activateLabel}
-          </IconButton>
-        ) : runNowAvailable ? (
-          runNowButton
-        ) : undefined,
+        primaryAction:
+          stoppable && runNowAvailable ? (
+            runNowButton
+          ) : controls.canActivate ? (
+            <IconButton
+              variant="primary"
+              label={controls.activateChecking ? 'Checking readiness…' : controls.activateLabel}
+              disabled={controls.activateChecking}
+              disabledReason={controls.activateBlockedReason}
+              onClick={() => controls.activate()}
+            >
+              {controls.activateLabel}
+            </IconButton>
+          ) : runNowAvailable ? (
+            runNowButton
+          ) : undefined,
         menu: [
           ...(stoppable && controls.canActivate && runNowAvailable
             ? [
-                startsFromForm
-                  ? {
-                      label: 'Start…',
-                      onSelect: () =>
-                        void router.navigate({ href: `/workflows/${encodeURIComponent(id)}/form` }),
-                    }
-                  : {
-                      label: 'Run now',
-                      disabled: runNow.busy || startForm.checking || startProblem !== null,
-                      disabledReason:
-                        startProblem ??
-                        (startForm.checking ? 'Checking how this workflow starts…' : undefined),
-                      onSelect: runNow.start,
-                    },
+                {
+                  label: controls.activateLabel,
+                  disabled: controls.activateChecking || Boolean(controls.activateBlockedReason),
+                  disabledReason: controls.activateBlockedReason ?? undefined,
+                  onSelect: () => controls.activate(),
+                },
               ]
             : []),
           ...(replayable

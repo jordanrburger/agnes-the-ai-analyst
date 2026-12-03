@@ -90,8 +90,8 @@ import {
   isDot,
   laneZoom,
   FIT_FLOOR,
-  LANE_MIN_ZOOM,
   readableFit,
+  laneFit,
   scrollToShow,
   MAX_FRAME,
   layoutFlow,
@@ -810,7 +810,9 @@ function LaneNode({ data }: NodeProps<FlowLaneNode>) {
           <LegendMark glyph={lane?.glyph} />
         )}
         <span className="flow-diagram__lane-text">
-          <span className="flow-diagram__lane-name">{lane?.label}</span>
+          <span className="flow-diagram__lane-name" title={lane?.label}>
+            {lane?.label}
+          </span>
           {lane?.subtitle ? (
             <span className="flow-diagram__lane-subtitle" title={lane.subtitle}>
               {lane.subtitle}
@@ -1483,10 +1485,9 @@ function Canvas({
       width: right - left + inset,
       height: layout.height,
     }
+    if (layout.lanes) return setViewport(laneFit(bounds, width, height), { duration: 0 })
     if (wide) return setViewport(readableFit(bounds, width, height), { duration: 0 })
-    const view = getViewportForBounds(bounds, width, height, LANE_MIN_ZOOM, 1, FIT_PADDING)
-    const overflows = bounds.width * view.zoom > width
-    return setViewport(overflows ? { ...view, x: -bounds.x * view.zoom } : view, { duration: 0 })
+    return fitView({ padding: FIT_PADDING, maxZoom: 1, duration: 0 })
   }
   fitRef.current = fitLanes
   const revealRef = useRef(() => {})
@@ -1540,18 +1541,15 @@ function Canvas({
       const base = pinnedViewport(layout, width)
       const target = !floating && startAt ? absoluteBox(layout, startAt) : undefined
       const edge = width - REVEAL_GAP
-      const right = target ? (target.x + target.width) * base.zoom + base.x : 0
-      const moved = target && right > edge ? { ...base, x: base.x + edge - right } : base
+      const reach = target ? target.x + target.width : 0
       const view =
-        layout.lanes && moved === base
-          ? {
-              ...moved,
-              x: Math.max(
-                moved.x,
-                ((layout.labelWidth ?? 0) - leftmostRoot(layout)) * moved.zoom + REVEAL_GAP,
-              ),
-            }
-          : moved
+        layout.lanes && target && reach * base.zoom > edge
+          ? { x: 0, y: 0, zoom: Math.min(base.zoom, Math.max(FIT_FLOOR, edge / reach)) }
+          : layout.lanes
+            ? base
+            : target && (target.x + target.width) * base.zoom + base.x > edge
+              ? { ...base, x: base.x + edge - (target.x + target.width) * base.zoom - base.x }
+              : base
       void setViewport(view, { duration: 0 }).then(() => revealRef.current())
     } else if (focus) {
       const zoom = Math.min(1, Math.max(0.65, (width - 32) / Math.max(1, focus.width + 32)))
@@ -1722,11 +1720,6 @@ function Canvas({
       </DropContext.Provider>
     </HoverContext.Provider>
   )
-}
-
-function leftmostRoot(layout: FlowLayout): number {
-  const roots = layout.nodes.filter((node) => !node.parent)
-  return roots.length > 0 ? Math.min(...roots.map((node) => node.x)) : 0
 }
 
 function cardAlign(layout: FlowLayout, id: string, width: number): 'start' | 'center' | 'end' {

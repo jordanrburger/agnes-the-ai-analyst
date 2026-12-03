@@ -119,7 +119,7 @@ describe('an answered person step', () => {
       verdict: 'OK',
       note: 'pass it on',
     })
-    expect(personAnswer({ decision: 'ok' })).toEqual({ verdict: 'OK', note: null })
+    expect(personAnswer({ decision: 'ok' })).toEqual({ verdict: 'Ok', note: null })
     expect(personAnswer({ answer: 'Looks fine to me' })).toEqual({
       verdict: 'Looks fine to me',
       note: null,

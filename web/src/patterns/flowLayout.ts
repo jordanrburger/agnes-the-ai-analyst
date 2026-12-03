@@ -829,7 +829,7 @@ export function laneRows(
 export const LANE_MIN_ZOOM = 0.85
 export const FIT_FLOOR = 0.5
 export const FIT_LONG_ZOOM = 0.85
-export const LANE_MIN_FRAME = 260
+export const LANE_MIN_FRAME = 140
 export const LANE_MIN_HEIGHT = 72
 
 export const laneZoom = (layout: Pick<FlowLayout, 'width'>, width: number): number =>
@@ -858,6 +858,23 @@ export function readableFit(
   const zoom = Math.min(FIT_LONG_ZOOM, Math.max(FIT_FLOOR, byHeight))
   const room = Math.max(0, (height - bounds.height * zoom) / 2)
   return { zoom, x: -bounds.x * zoom + 16, y: room - bounds.y * zoom }
+}
+
+export const LANE_FIT_GAP = 16
+
+export function laneFit(
+  bounds: { x: number; y: number; width: number; height: number },
+  width: number,
+  height: number,
+): { x: number; y: number; zoom: number } {
+  const whole = width / Math.max(1, bounds.width + 2 * LANE_FIT_GAP)
+  const zoom = Math.min(1, Math.max(FIT_FLOOR, whole))
+  const x =
+    whole >= FIT_FLOOR
+      ? (width - bounds.width * zoom) / 2 - bounds.x * zoom
+      : -bounds.x * zoom + LANE_FIT_GAP
+  const room = height - bounds.height * zoom
+  return { x, y: (room > 0 ? room / 2 : 0) - bounds.y * zoom, zoom }
 }
 
 export function scrollToShow(input: {
@@ -945,19 +962,33 @@ function columnsOf(roots: readonly PlacedNode[]): { right: number; ids: string[]
 
 type Column = { left: number; right: number; ids: string[] }
 
-function keepUnitsWhole(columns: Column[], roots: readonly PlacedNode[]): Column[] {
+function keepUnitsWhole(
+  columns: Column[],
+  roots: readonly PlacedNode[],
+  edges: readonly PlacedEdge[] = [],
+  room = Infinity,
+): Column[] {
   const unitOf = new Map(
     roots.flatMap((node) => (node.unit ? [[node.id, node.unit] as const] : [])),
   )
   const reach = new Map<string, [number, number]>()
+  const columnOfId = new Map<string, number>()
   columns.forEach((column, index) => {
     for (const id of column.ids) {
+      columnOfId.set(id, index)
       const unit = unitOf.get(id)
       if (!unit) continue
       const [lo, hi] = reach.get(unit) ?? [index, index]
       reach.set(unit, [Math.min(lo, index), Math.max(hi, index)])
     }
   })
+  for (const edge of edges) {
+    const from = columnOfId.get(edge.from)
+    const to = columnOfId.get(edge.to)
+    if (from === undefined || to === undefined || to >= from) continue
+    const span = (columns[from] as Column).right - (columns[to] as Column).left
+    if (span <= room) reach.set(`back:${edge.id}`, [to, from])
+  }
   const out: Column[] = []
   for (let i = 0; i < columns.length; i++) {
     let end = i
@@ -987,7 +1018,7 @@ export function foldRows(row: FlowLayout, width: number): FlowLayout {
   const room = width - 2 * FOLD_EDGE
   const bands: Band[] = []
   const bandOf = new Map<string, number>()
-  for (const column of keepUnitsWhole(columnsOf(roots), roots)) {
+  for (const column of keepUnitsWhole(columnsOf(roots), roots, row.edges, room)) {
     const current = bands[bands.length - 1]
     if (current && column.right - current.left <= room) current.right = column.right
     else

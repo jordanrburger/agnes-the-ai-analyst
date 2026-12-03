@@ -567,11 +567,14 @@ a.flow-diagram__node:focus-visible {
 }
 
 .flow-diagram__lane-name {
+  display: -webkit-box;
   overflow: hidden;
   font-size: var(--fs-13, 13px);
   font-weight: var(--fw-600, 600);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.25;
+  overflow-wrap: break-word;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .flow-diagram__lane-subtitle {

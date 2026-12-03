@@ -328,7 +328,7 @@ export function personAnswer(output: unknown): PersonAnswer | null {
   if (typeof raw !== 'string' || raw.trim() === '') return null
   const text = raw.trim()
   const known = VERDICT_WORDS[text.toLowerCase().replace(/[\s-]+/g, '_')]
-  if (known) return { verdict: known, note: null }
+  if (known) return { verdict: text === text.toLowerCase() ? choiceLabel(text) : known, note: null }
   const head = VERDICT_HEAD.exec(text)
   if (head) {
     const word = head[1] as string
@@ -374,11 +374,11 @@ export function personDecisionAnswer(output: unknown): PersonAnswer | null {
   return { verdict: choiceLabel(String(choice[1])), note: other ? noteOf(other[1]) : null }
 }
 
-const NOT_OK_WORDS = new Set(['Reject', 'Rejected', 'Not OK', 'No'])
+const NOT_OK_WORDS = new Set(['reject', 'rejected', 'not ok', 'no'])
 
 export function notOkAnswer(output: unknown): string | null {
   const answer = personDecisionAnswer(output)
-  return answer && NOT_OK_WORDS.has(answer.verdict) ? answer.verdict : null
+  return answer && NOT_OK_WORDS.has(answer.verdict.toLowerCase()) ? answer.verdict : null
 }
 
 export function answerRows(output: unknown, agentText?: ReadonlySet<string>): AnswerRow[] | null {

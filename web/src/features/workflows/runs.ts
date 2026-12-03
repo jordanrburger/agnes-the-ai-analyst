@@ -8,6 +8,7 @@ import {
 } from '../../patterns'
 import { durationText } from '../../patterns/moment'
 import { humanize, stepTitles, type StepTitles } from './present'
+import { notOkAnswer, personDecisionAnswer } from './taskAnswer'
 import type {
   Definition,
   JobRunRef,
@@ -440,6 +441,13 @@ export function runFailure(
   })
   const refusal = refused ? approvalOf(refused) : null
   const ended = run.state === 'failed' || run.state === 'rejected'
+  const handled = run.state === 'succeeded'
+  const wentOn = ' The workflow went on its “otherwise” path.'
+  const answeredNo = handled
+    ? [...steps]
+        .reverse()
+        .find((step) => step.state === 'succeeded' && notOkAnswer(step.output) !== null)
+    : undefined
   const failed =
     (refusal && ended ? refused : undefined) ??
     steps.find((step) => stepState(step) === 'failed' && !sentBack.has(step.id))
@@ -448,20 +456,27 @@ export function runFailure(
     run.state === 'failed'
       ? steps.find((step) => stepErrorCode(step) === BUDGET_STOP_CODE)
       : undefined
+  const handledRefusal = refusal !== null && refused !== undefined && handled
   const heading =
-    refusal && refused && ended ? approvalHeading(refusal, stepName(refused, titles)) : null
+    refusal && refused && (ended || handled)
+      ? approvalHeading(refusal, stepName(refused, titles))
+      : answeredNo
+        ? `'${stepName(answeredNo, titles)}' was rejected`
+        : null
   const reason =
-    refusal && refused && ended
-      ? approvalReason(refusal)
-      : budgetStep
-        ? `${stepName(budgetStep, titles)} stopped at its budget: ${BUDGET_REASON}`
-        : issue
-          ? failed &&
-            run.state === 'failed' &&
-            (!run.error_code || /budget cannot cover/.test(issue.text))
-            ? failureSentence(stepName(failed, titles), issue.text, titles)
-            : (specificReason(issue.text) ?? plainRunError(issue.text, titles))
-          : null
+    refusal && refused && (ended || handled)
+      ? `${approvalReason(refusal)}${handledRefusal ? wentOn : ''}`
+      : answeredNo
+        ? `${withStop(personDecisionAnswer(answeredNo.output)?.note ?? 'No reason was given.')}${wentOn}`
+        : budgetStep
+          ? `${stepName(budgetStep, titles)} stopped at its budget: ${BUDGET_REASON}`
+          : issue
+            ? failed &&
+              run.state === 'failed' &&
+              (!run.error_code || /budget cannot cover/.test(issue.text))
+              ? failureSentence(stepName(failed, titles), issue.text, titles)
+              : (specificReason(issue.text) ?? plainRunError(issue.text, titles))
+            : null
   return {
     heading,
     step: failed ? stepName(failed, titles) : null,

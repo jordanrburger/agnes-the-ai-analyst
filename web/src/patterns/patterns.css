@@ -7596,7 +7596,11 @@ button.resource-chip:active {
     grid-template-columns: 14px minmax(0, 1fr) minmax(0, 1fr);
   }
 
-  .activity-list-wrap[data-parties] .activity-row__main {
+  .activity-list-wrap[data-parties] .activity-row__main,
+  .activity-list-wrap[data-parties]
+    .activity-row--head
+    .activity-row__toggle--static
+    > :nth-child(4) {
     grid-column: 2 / -1;
   }
 }

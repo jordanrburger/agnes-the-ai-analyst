@@ -173,9 +173,73 @@ export function laneGraph(
     const spec = specs.get(node.id)
     return spec ? [spec] : []
   })
+  const joined = joinMeshes(drawn, wires)
   return {
-    nodes: drawn,
-    edges: wires.map((wire) => wire.edge),
-    origins: wires.map((wire) => wire.origin),
+    nodes: joined.nodes,
+    edges: joined.wires.map((wire) => wire.edge),
+    origins: joined.wires.map((wire) => wire.origin),
   }
+}
+
+function joinMeshes(
+  drawn: FlowNodeSpec[],
+  wires: Wire[],
+): { nodes: FlowNodeSpec[]; wires: Wire[] } {
+  const targets = new Map<string, Wire[]>()
+  for (const wire of wires) {
+    if (wire.back || wire.edge.reference) continue
+    targets.set(wire.edge.from, [...(targets.get(wire.edge.from) ?? []), wire])
+  }
+  const meshes = new Map<string, { sources: string[]; wires: Wire[] }>()
+  for (const [from, out] of targets) {
+    if (out.length < 2) continue
+    const key = out
+      .map((wire) => wire.edge.to)
+      .sort()
+      .join('|')
+    const mesh = meshes.get(key) ?? { sources: [], wires: [] }
+    mesh.sources.push(from)
+    mesh.wires.push(...out)
+    meshes.set(key, mesh)
+  }
+  let nodes = drawn
+  let result = wires
+  for (const mesh of meshes.values()) {
+    if (mesh.sources.length < 2) continue
+    const anchor = mesh.sources[0] as string
+    const join: FlowNodeSpec = {
+      id: `${anchor}~join`,
+      shape: 'pill',
+      tone: 'flow',
+      glyph: 'fork',
+      title: 'All done',
+      unit: anchor,
+    }
+    const meshed = new Set(mesh.wires)
+    const heads = new Map<string, Wire>()
+    const feeds = new Map<string, Wire>()
+    for (const wire of mesh.wires) {
+      if (!heads.has(wire.edge.to)) heads.set(wire.edge.to, wire)
+      if (!feeds.has(wire.edge.from)) feeds.set(wire.edge.from, wire)
+    }
+    const replacement: Wire[] = [
+      ...[...feeds.values()].map((wire) => ({
+        ...wire,
+        edge: { ...withoutInsert(wire.edge), to: join.id },
+      })),
+      ...[...heads.values()].map((wire) => ({
+        ...wire,
+        edge: { ...wire.edge, from: join.id },
+      })),
+    ]
+    const first = result.findIndex((wire) => meshed.has(wire))
+    result = [
+      ...result.slice(0, first),
+      ...replacement,
+      ...result.slice(first).filter((wire) => !meshed.has(wire)),
+    ]
+    const last = Math.max(...mesh.sources.map((id) => nodes.findIndex((node) => node.id === id)))
+    nodes = [...nodes.slice(0, last + 1), join, ...nodes.slice(last + 1)]
+  }
+  return { nodes, wires: result }
 }
