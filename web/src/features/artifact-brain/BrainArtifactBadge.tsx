@@ -5,7 +5,6 @@ import type { ApiClient } from '../../api/client'
 import { humanError } from '../../api/errorMessages'
 import { toast } from '../../patterns/toast'
 import { errorText } from '../artifact-viewer/settings/autosave'
-import type { BrainResult } from './types'
 
 export function BrainArtifactBadge({
   api,
@@ -23,16 +22,13 @@ export function BrainArtifactBadge({
   const remove = async () => {
     setBusy(true)
     try {
-      const { data, error, response } = await api.PUT(
-        '/api/artifacts/{artifact_id}/brain' as never,
-        {
-          params: { path: { artifact_id: id } },
-          body: { added: false },
-        } as never,
-      )
+      const { data, error, response } = await api.PUT('/api/artifacts/{artifact_id}/brain', {
+        params: { path: { artifact_id: id } },
+        body: { added: false },
+      })
       if (error || !response.ok)
         throw new Error(errorText(error, 'It couldn’t be removed from the Brain.'))
-      toast.success((data as BrainResult | undefined)?.message ?? 'Removed from the Brain.')
+      toast.success(data?.message ?? 'Removed from the Brain.')
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['artifact-viewer', id] }),
         queryClient.invalidateQueries({ queryKey: ['artifacts-filters'] }),

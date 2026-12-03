@@ -23,9 +23,9 @@ async function patchFinal(
   const { data, error, response } = await api.PATCH('/api/artifacts/{artifact_id}', {
     params: { path: { artifact_id: id } },
     body: { status: 'final', ...extra },
-  } as never)
+  })
   if (error || !response.ok) throw new Error(errorText(error, 'It couldn’t be marked as Final.'))
-  return ((data as { brain?: BrainResult | null } | undefined)?.brain ?? null) as BrainResult | null
+  return data?.brain ?? null
 }
 
 export function useMarkFinal(

@@ -1,22 +1,16 @@
-export type BrainState = 'added' | 'declined' | null
+import type { components } from '../../api/schema'
 
-export type BrainOutcome = 'added' | 'declined' | 'removed' | 'owner_only' | 'unchanged'
+export type BrainResult = components['schemas']['BrainOut']
 
-export interface BrainResult {
-  state: BrainState
-  result: BrainOutcome
-  domain_id: string | null
-  domain_label: string | null
-  listed_on_brain_page: boolean
-  description: string | null
-  message: string
-}
+export type BrainState = BrainResult['state']
+
+export type BrainOutcome = BrainResult['result']
 
 export interface BrainFields {
   brain_state?: BrainState
   brain_domain_label?: string | null
-  brain_available?: boolean
-  can_add_to_brain?: boolean
+  brain_available?: boolean | null
+  can_add_to_brain?: boolean | null
   head_summary?: string | null
 }
 

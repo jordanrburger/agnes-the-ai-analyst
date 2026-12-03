@@ -126,7 +126,7 @@ import {
   withoutArrival,
 } from './arrival'
 import { BrainArtifactBadge } from '../artifact-brain/BrainArtifactBadge'
-import { detailTarget, type BrainFields } from '../artifact-brain/types'
+import { detailTarget } from '../artifact-brain/types'
 import { useMarkFinal } from '../artifact-brain/useMarkFinal'
 import { useArtifactSave } from './settings/autosave'
 import { ApiError } from '../../api/errors'
@@ -781,7 +781,7 @@ export function useArtifactViewer(
     markHandled.current = true
     router.history.replace(withoutMark())
     if (data.status !== 'draft' || !at(data.viewer?.level, 'manage')) return
-    markFinalOpen([detailTarget(id, data as typeof data & BrainFields)])
+    markFinalOpen([detailTarget(id, data)])
   }, [markAsked, data, id, router, markFinalOpen])
   const [editAsked] = useState(editParam)
   const editHandled = useRef(false)
@@ -2419,12 +2419,12 @@ export function useArtifactViewer(
             designFallback={designFallback}
             space={!!pageFlags?.is_space}
             brain={
-              (a as typeof a & BrainFields).brain_state === 'added' ? (
+              a.brain_state === 'added' ? (
                 <BrainArtifactBadge
                   api={api}
                   id={id}
-                  domainLabel={(a as typeof a & BrainFields).brain_domain_label}
-                  canRemove={(a as typeof a & BrainFields).can_add_to_brain === true && !trashed}
+                  domainLabel={a.brain_domain_label}
+                  canRemove={a.can_add_to_brain === true && !trashed}
                 />
               ) : undefined
             }
@@ -2441,7 +2441,7 @@ export function useArtifactViewer(
                 ? {
                     setStatus: (next) =>
                       next === 'final'
-                        ? markFinalOpen([detailTarget(id, a as typeof a & BrainFields)])
+                        ? markFinalOpen([detailTarget(id, a)])
                         : void saveStatus({ status: next }).catch((e: unknown) =>
                             toast.error(humanError(e)),
                           ),
@@ -2630,8 +2630,7 @@ export function useArtifactViewer(
                           }
                         : {
                             label: 'Mark as final',
-                            onSelect: () =>
-                              markFinalOpen([detailTarget(id, a as typeof a & BrainFields)]),
+                            onSelect: () => markFinalOpen([detailTarget(id, a)]),
                           },
                       { label: 'Set a review date…', onSelect: () => setSettings('lifecycle') },
                     ],
