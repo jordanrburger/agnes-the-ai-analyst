@@ -276,13 +276,12 @@ class TestFencedTrailers:
 
 class TestMessageLimits:
     def test_a_six_thousand_character_message_is_accepted_by_every_builder(self):
-        from app.api.agent_builder import BuilderTurnRequest as AgentTurn
         from app.api.entity_builder import EntityTurnRequest as EntityTurn
         from app.api.mcp_builder import McpTurnRequest as McpTurn
         from app.api.package_builder import PackageTurnRequest as PackageTurn
         from app.api.semantic_model_builder import SemanticModelTurnRequest as SemanticTurn
 
-        for model in (AgentTurn, McpTurn, PackageTurn, SemanticTurn):
+        for model in (McpTurn, PackageTurn, SemanticTurn):
             assert len(model(message="m" * 6000).message) == 6000
         assert len(EntityTurn(type="skill", message="m" * 6000).message) == 6000
 
@@ -290,11 +289,11 @@ class TestMessageLimits:
         import pytest
         from pydantic import ValidationError
 
-        from app.api.agent_builder import BuilderTurnRequest
+        from app.api.mcp_builder import McpTurnRequest
 
-        BuilderTurnRequest(message="m" * builder_core.MAX_MESSAGE_CHARS)
+        McpTurnRequest(message="m" * builder_core.MAX_MESSAGE_CHARS)
         with pytest.raises(ValidationError):
-            BuilderTurnRequest(message="m" * (builder_core.MAX_MESSAGE_CHARS + 1))
+            McpTurnRequest(message="m" * (builder_core.MAX_MESSAGE_CHARS + 1))
 
     def test_a_replayed_turn_keeps_a_long_message_whole_up_to_the_message_limit(self):
         long_text = "h" * builder_core.MAX_MESSAGE_CHARS

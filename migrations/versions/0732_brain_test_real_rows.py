@@ -1,7 +1,7 @@
 """brain test guard: inside a Brain test run real rows are read-only and every insert is tagged
 
-Revision ID: 0731_brain_test_real_rows
-Revises: 0730_brain_score_stories
+Revision ID: 0732_brain_test_real_rows
+Revises: 0731_ontology_draft_auto
 Create Date: 2026-12-02
 """
 
@@ -11,8 +11,8 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "0731_brain_test_real_rows"
-down_revision: str | Sequence[str] | None = "0730_brain_score_stories"
+revision: str = "0732_brain_test_real_rows"
+down_revision: str | Sequence[str] | None = "0731_ontology_draft_auto"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -122,7 +122,7 @@ http://{$AGNES_ARTIFACTS_HOST:artifacts.invalid}:8080 {
 	@metrics path /metrics
 	respond @metrics 404
 
-	@reader_gateway path /p/*/presence/* /p/*/data/refresh /p/*/data/refresh/*
+	@reader_gateway path /p/*/presence/* /p/*/data/refresh /p/*/data/refresh/* /p/*/data/query
 	reverse_proxy @reader_gateway gateway:8000 {
 		health_uri /readyz
 		health_interval 5s

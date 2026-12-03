@@ -259,6 +259,10 @@ def _backing_store(repo: object) -> _Identity | None:
     return None
 
 
+def store_identity(repo: object) -> Hashable:
+    return _backing_store(repo) or _Identity(repo)
+
+
 def memoized_repo_read(
     *tables: str,
 ) -> Callable[[Callable[Concatenate[S, P], T]], Callable[Concatenate[S, P], T]]:

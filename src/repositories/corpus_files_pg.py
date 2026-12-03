@@ -155,6 +155,7 @@ class CorpusFilesPgRepository:
     _ORDER_SQL = {
         "oldest": "created_at ASC, id ASC",
         "newest": "created_at DESC, id ASC",
+        "updated": "updated_at DESC, id ASC",
         "name": "LOWER(filename) ASC, id ASC",
         "size": "size_bytes DESC NULLS LAST, id ASC",
     }

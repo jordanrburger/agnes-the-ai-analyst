@@ -2352,10 +2352,10 @@ def test_create_session_refuses_context_without_a_profile(api_client: TestClient
     assert r.json()["detail"]["kind"] == "profile_context_unexpected"
 
 
-def test_create_session_refuses_a_malformed_builder_context(api_client: TestClient, logged_in_user):
+def test_create_session_refuses_a_malformed_profile_context(api_client: TestClient, logged_in_user):
     r = api_client.post(
         "/api/chat/sessions",
-        json={"surface": "web", "profile": "agent-builder", "profile_context": {"config": {}}},
+        json={"surface": "web", "profile": "workflow-designer", "profile_context": {"config": {}}},
     )
     assert r.status_code == 400
     assert r.json()["detail"]["kind"] == "profile_context_invalid"
@@ -2367,7 +2367,7 @@ def test_create_session_hands_the_rendered_context_to_the_manager(api_client: Te
     monkeypatch.setattr(chat_mod, "render_profile_context", lambda profile, ctx, user: "## Session context\nagent a1")
     r = api_client.post(
         "/api/chat/sessions",
-        json={"surface": "web", "profile": "agent-builder", "profile_context": {"agent_id": "a1"}},
+        json={"surface": "web", "profile": "workflow-designer", "profile_context": {"artifact_id": "a1"}},
     )
     assert r.status_code == 201, r.text
     mgr = api_client.app.state.chat_manager

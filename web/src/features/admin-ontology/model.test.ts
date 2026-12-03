@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { pickDraft, type Draft } from './api'
 import { attributeConflicts, formOf, mergeTypes, saveType, specOf, type Types } from './model'
 
 const types: Types = {
@@ -59,4 +60,28 @@ describe('ontology type edits', () => {
       },
     ])
   })
+})
+
+it('keeps a draft with work in it, else opens a waiting or automatic one, never another person’s', () => {
+  const draft = (id: string, extra: Partial<Draft> = {}) =>
+    ({
+      id,
+      node_types: {},
+      edge_types: {},
+      suggestions: [],
+      name: 'Untitled ontology',
+      created_by: 'admin',
+      ...extra,
+    }) as Draft
+  const empty = draft('empty')
+  const typed = draft('typed', { node_types: { team: {} } })
+  const automatic = draft('auto', { node_types: { team: {} }, created_by: null })
+  const waiting = draft('waiting', {
+    suggestions: [{ id: 's', kind: 'entity', name: 'x', spec: {} }],
+  })
+  expect(pickDraft([empty, typed, waiting], 'typed')?.id).toBe('typed')
+  expect(pickDraft([empty, typed, waiting], 'empty')?.id).toBe('waiting')
+  expect(pickDraft([draft('named', { name: 'ops' }), waiting], 'named')?.id).toBe('named')
+  expect(pickDraft([typed, automatic], null)?.id).toBe('auto')
+  expect(pickDraft([typed], null)).toBeNull()
 })

@@ -5,7 +5,6 @@ import { readBootstrap } from '../../bootstrap'
 import { SettingRow } from '../../patterns/SettingRow'
 import type { AgentAdminTools, CompactPanelApi } from './api'
 import { CardFailed } from './CardFailed'
-import { PanelCard } from './PanelCard'
 
 export const ADMIN_TOOLS_LABEL = 'Admin tools'
 export const ADMIN_TOOLS_HELP =
@@ -90,30 +89,5 @@ export function AdminToolsRow({ api, agentId }: { api: CompactPanelApi; agentId:
       busy={save.isPending}
       onChange={(enabled) => save.mutate(enabled)}
     />
-  )
-}
-
-export function AdminToolsCard({ api, agentId }: { api: CompactPanelApi; agentId: string }) {
-  const { current, save, failed } = useAdminTools(api, agentId)
-  if (failed)
-    return (
-      <PanelCard card="admin" title={ADMIN_TOOLS_LABEL}>
-        <CardFailed
-          message="Admin tools could not be loaded."
-          onRetry={() => void current.refetch()}
-        />
-      </PanelCard>
-    )
-  const admin = current.data
-  if (!admin) return null
-  return (
-    <PanelCard card="admin" title={ADMIN_TOOLS_LABEL} summary={admin.enabled ? 'On' : 'Off'}>
-      <AdminToolsSetting
-        admin={admin}
-        label={admin.available ? 'Use admin tools' : 'Not available for this agent'}
-        busy={save.isPending}
-        onChange={(enabled) => save.mutate(enabled)}
-      />
-    </PanelCard>
   )
 }

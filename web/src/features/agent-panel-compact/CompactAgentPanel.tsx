@@ -5,12 +5,7 @@ import { ConfirmAction, SidePanel, StateView } from '../../patterns'
 import type { AgentSchedulesApi } from '../agent-schedules/api'
 import type { ScheduleRow } from '../agent-schedules/types'
 import type { AgentsListApi } from '../agents-list/api'
-import {
-  agentDisplayName,
-  settingsHref,
-  isRecipient,
-  type AgentIndexRow,
-} from '../agents-list/model'
+import { agentDisplayName, isRecipient, type AgentIndexRow } from '../agents-list/model'
 import type { PanelConversation, PanelFileAction } from '../agent-conversation/model'
 import { PanelSkeleton } from '../agents-list/skeletons'
 import { agentDetailKey } from '../agents-list/agentQueries'
@@ -319,7 +314,6 @@ export function CompactAgentPanel({
                 onChanged={onSchedulesChanged}
                 manage={agent.editable}
                 runsAvailable={schedulesRunsAvailable}
-                editHref={canManage ? settingsHref(agent, 'schedules') : undefined}
                 editor={canManage ? { api: panelApi.client, agentId: agent.id } : undefined}
                 edit={scheduleEdit}
                 onEditDone={onScheduleEditDone}
