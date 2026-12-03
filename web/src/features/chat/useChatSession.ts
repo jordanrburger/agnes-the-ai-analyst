@@ -1616,8 +1616,8 @@ export const useChatSession = ({
   const resend = useCallback(
     (clientMsgId: string) => {
       const text = messageText(live.current.state, clientMsgId)
-      if (!text) return ''
       const extras = submitExtras.current.get(clientMsgId) ?? EMPTY_TAKEN
+      if (!text && extras.artifacts.length === 0) return ''
       const context = submitContext.current.get(clientMsgId) ?? EMPTY_CONTEXT
       dispatch({ type: 'resend', clientMsgId })
       setLine(clearSendLine)
