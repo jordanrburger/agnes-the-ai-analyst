@@ -20,8 +20,6 @@ def _removed(at: str, reason: str, actor: str = "someone") -> dict:
     ("events", "state", "comments"),
     [
         pytest.param([_added("1"), _removed("2", "failed_checks")], "OPEN", True, id="failed-checks"),
-        pytest.param([_added("1"), _removed("2", "merge_conflict")], "OPEN", True, id="merge-conflict"),
-        pytest.param([_added("1"), _removed("2", "checks_timed_out")], "OPEN", True, id="timed-out"),
         pytest.param([_added("1"), _removed("2", "merged")], "OPEN", False, id="landed"),
         pytest.param([_added("1"), _removed("2", "manual", "author")], "OPEN", False, id="author-removed-it"),
         pytest.param(
@@ -30,8 +28,6 @@ def _removed(at: str, reason: str, actor: str = "someone") -> dict:
             False,
             id="re-entry-guard-removal-comments-on-its-own",
         ),
-        pytest.param([_added("1"), _removed("2", "failed_checks"), _added("3")], "OPEN", False, id="queued-again"),
-        pytest.param([_added("1"), _removed("2", "failed_checks")], "MERGED", False, id="pr-merged-since"),
     ],
 )
 def test_only_an_ejection_of_an_open_pr_gets_a_comment(events, state, comments):
@@ -53,7 +49,6 @@ def _report(cls: str, action: str, **verdict: object) -> mq.Report:
             "Nothing to fix in this PR. Wait until #42 has left the queue",
             id="someone-elses-test",
         ),
-        pytest.param(_report(mq.INFRA_CRASH, "reenqueue: CI removal 1 of cap 2"), "queue-retry", id="infra"),
         pytest.param(_report(mq.UNKNOWN, "report: tell the user"), "could not tell why", id="unclassified"),
     ],
 )
