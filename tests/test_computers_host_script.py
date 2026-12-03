@@ -53,7 +53,7 @@ DISK_TOOLS = {
     "timeout": 'shift; exec "$@"',
     "udevadm": "exit 0",
     "sleep": "exit 0",
-    "dpkg-query": "printf 'ii |ii |'",
+    "dpkg-query": "printf 'installed ok|installed ok|'",
     "blkid": 'case "$*" in *"-s UUID"*) echo disk-uuid ;; *) printf "%b" "$BLKID_OUT"; exit "$BLKID_RC" ;; esac',
     "unshare": 'printf "%b" "$LISTING"; exit "$MOUNT_RC"',
     "docker": 'echo "docker $*" >> "$CALLS"; case "$1" in ps) echo running ;; esac',

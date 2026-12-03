@@ -133,7 +133,7 @@ running_incus() {
 }
 
 packages_installed() {
-  type -P incus >/dev/null && [ "$(dpkg-query -W -f '${db:Status-Abbrev}|' incus btrfs-progs 2>/dev/null)" = "ii |ii |" ]
+  type -P incus >/dev/null && [ "$(dpkg-query -W -f '${db:Status-Status} ${db:Status-Eflag}|' incus btrfs-progs 2>/dev/null)" = "installed ok|installed ok|" ]
 }
 
 install_incus() {
@@ -370,7 +370,7 @@ for path in glob.glob("/proc/[0-9]*"):
         args = open(f"/proc/{name}/cmdline", "rb").read().split(b"\0")
         age = time.time() - os.stat(f"/proc/{name}").st_mtime
         here = os.readlink(f"/proc/{name}/ns/net") == os.readlink("/proc/self/ns/net")
-        if not here or os.path.basename(args[0]) != b"dnsmasq" or not wanted.issubset(args):
+        if not here or os.path.basename(os.readlink(f"/proc/{name}/exe")) != "dnsmasq" or not wanted.issubset(args):
             continue
         if which == "orphan" and (int(name) == recorded or age < 30):
             continue
@@ -619,10 +619,8 @@ guard_reset() {
 reset_incus() {
   local units unit target aside attempt mounts sockets=""
   guard_reset
-  units="$({ systemctl list-unit-files --plain --no-legend 'incus*.socket' 'incus*.service' || true; } | awk '$1 !~ /lxcfs/ {print $1}' | LC_ALL=C sort -t. -k2 -r)"
-  if [ -z "$units" ] && ! systemctl list-unit-files --no-legend basic.target >/dev/null; then
-    refuse_reset "systemd does not list its units"
-  fi
+  units="$(systemctl list-unit-files --plain --no-legend | awk '$1 ~ /^incus.*[.](socket|service)$/ && $1 !~ /lxcfs/ {print $1}' | LC_ALL=C sort -t. -k2 -r)" \
+    || refuse_reset "systemd does not list its units"
   log "the setup of the pool agnes was cut off by a restart; it starts over with a clean Incus"
   for unit in $units; do
     case "$unit" in *.socket) systemctl -q is-active "$unit" </dev/null && sockets="$sockets $unit" ;; esac
