@@ -12,16 +12,20 @@ import {
 } from '../../features/mcp-source-builder/storedDraft'
 import { useMcpBuilder } from '../../features/mcp-source-builder/useMcpBuilder'
 import { SaveButton } from '../../features/semantic-model-builder/SaveButton'
+import { useBrand } from '../../brand'
 
 export const Route = createFileRoute('/admin/mcp-sources_/new')({
   component: McpSourceBuilderRoute,
 })
 
-const INTRO = `Hi! I will help you connect an MCP server. Tell me where it runs and how it signs in — for example, "a Jira server over HTTPS with a bearer token" — and I will fill in the connection on the right.
+const intro = (
+  brand: string,
+) => `Hi! I will help you connect an MCP server. Tell me where it runs and how it signs in — for example, "a Jira server over HTTPS with a bearer token" — and I will fill in the connection on the right.
 
-An **MCP source** is an outside server whose tools Agnes offers to agents. You choose which of its tools to turn on and which groups may use them.`
+An **MCP source** is an outside server whose tools ${brand} offers to agents. You choose which of its tools to turn on and which groups may use them.`
 
 function McpSourceBuilderRoute() {
+  const brand = useBrand()
   const { api } = Route.useRouteContext()
   const client = useMemo(() => mcpSourceBuilderApi(api), [api])
   const [restored] = useState(readMcpDraft)
@@ -77,7 +81,7 @@ function McpSourceBuilderRoute() {
         ),
       }}
       conversation={builder.conversation}
-      intro={INTRO}
+      intro={intro(brand.full)}
       placeholder="Tell me about the server you want to connect…"
       config={
         <div className="tw:flex tw:flex-col tw:gap-3">

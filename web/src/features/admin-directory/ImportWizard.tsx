@@ -33,6 +33,7 @@ import {
 import { UploadError, uploadRequest } from './importRequest'
 import { importOutcome, planCounts, revertOutcome } from './importSummary'
 import type { RevertTarget } from './revertTarget'
+import { useBrand } from '../../brand'
 
 const SOURCE_PATTERN = /^(?!admin$)(?!sync:).{1,64}$/s
 const NOT_IMPORTED = '__none'
@@ -251,10 +252,11 @@ export interface ImportWizardProps {
 
 const EMAIL_REQUIRED = 'Choose the column that holds the email address.'
 
-const SOURCE_INVALID =
-  'Name the source with 1 to 64 characters, such as hr. Agnes keeps the name admin and names that start with sync: for itself.'
+const sourceInvalidText = (brand: string) =>
+  `Name the source with 1 to 64 characters, such as hr. ${brand} keeps the name admin and names that start with sync: for itself.`
 
 export function ImportWizard({ open, onOpenChange, revert = null, onRevert }: ImportWizardProps) {
+  const invalidSourceText = sourceInvalidText(useBrand().full)
   const queryClient = useQueryClient()
   const [file, setFile] = useState<File | null>(null)
   const [source, setSource] = useState('')
@@ -345,7 +347,7 @@ export function ImportWizard({ open, onOpenChange, revert = null, onRevert }: Im
     if (!file) return 'Choose a CSV or JSON file.'
     if (!SOURCE_PATTERN.test(name)) {
       setSourceChecked(true)
-      return SOURCE_INVALID
+      return invalidSourceText
     }
     try {
       const read = uploadRequest(file.name, await file.text(), mode, new Date())
@@ -413,7 +415,7 @@ export function ImportWizard({ open, onOpenChange, revert = null, onRevert }: Im
           value={source}
           onValueChange={setSource}
         />
-        {sourceInvalid && <FormGroup.Error role="alert">{SOURCE_INVALID}</FormGroup.Error>}
+        {sourceInvalid && <FormGroup.Error role="alert">{invalidSourceText}</FormGroup.Error>}
         <FormGroup.Help>
           Importing again under the same name updates that source; another name adds a source.
         </FormGroup.Help>
@@ -527,7 +529,7 @@ export function ImportWizard({ open, onOpenChange, revert = null, onRevert }: Im
                 label: 'Upload',
                 body: uploadStep,
                 validate: upload,
-                clearsError: (message: string) => message === SOURCE_INVALID,
+                clearsError: (message: string) => message === invalidSourceText,
                 submitLabel: 'Read the file',
                 busyLabel: 'Reading…',
               },

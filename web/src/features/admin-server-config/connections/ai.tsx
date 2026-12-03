@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useBrand } from '../../../brand'
 import type { ConnectionTone } from '../../../patterns/ConnectionCard'
 import { settingAnchor } from '../../../patterns/settingsParts'
 import { AI_KEY_QUERY_KEY, type ServerConfigApi, type SettingsResponse } from '../api'
@@ -22,6 +23,7 @@ export function AiKeyConnection({
   client: ServerConfigApi
   overrides?: CardOverrides
 }) {
+  const brand = useBrand()
   const queryClient = useQueryClient()
   const saved = useQuery({ queryKey: AI_KEY_QUERY_KEY, queryFn: client.aiKeySaved })
   const setting = data.settings.find((s) => s.key === 'ai.api_key')
@@ -49,7 +51,7 @@ export function AiKeyConnection({
       title={overrides?.title ?? 'AI key'}
       about={
         overrides?.about ??
-        "The key that lets Agnes use the AI company for summaries, analysis and checks. It's billed to your account. Chat has its own key."
+        `The key that lets ${brand.full} use the AI company for summaries, analysis and checks. It's billed to your account. Chat has its own key.`
       }
       facts={overrides?.facts}
       actions={overrides?.actions}
@@ -57,7 +59,7 @@ export function AiKeyConnection({
       status={status}
       note={
         usesGoogle ? (
-          <p>Agnes uses Google Cloud for AI here, so it signs in without a key.</p>
+          <p>{brand.full} uses Google Cloud for AI here, so it signs in without a key.</p>
         ) : undefined
       }
       keyField={

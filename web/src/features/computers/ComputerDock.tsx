@@ -9,11 +9,12 @@ import {
   useScreenPick,
   type ScreenFollow,
 } from './ComputerScreen'
+import { useBrand } from '../../brand'
 import {
-  BROWSER_UNKNOWN_HEADING,
+  browserUnknownHeading,
   BROWSER_UNKNOWN_NOTE,
   NO_BROWSER_HEADING,
-  NO_BROWSER_NOTE,
+  noBrowserNote,
   computerOrigin,
   computerStatus,
   handControl,
@@ -46,6 +47,7 @@ function DockBody({
   follow?: ScreenFollow
   hand: ReturnType<typeof useHand>
 }) {
+  const brand = useBrand()
   const pick = useScreenPick(computer, follow, true)
   const noScreen = pick.followOnly && !pick.shown ? NO_AGENT_SCREEN_TO_TAKE : undefined
   const status = computerStatus(computer, true)
@@ -85,11 +87,11 @@ function DockBody({
       </div>
       {hasNoBrowser(computer) ? (
         <Note tone="warn" heading={NO_BROWSER_HEADING}>
-          {NO_BROWSER_NOTE}
+          {noBrowserNote(brand.full)}
         </Note>
       ) : null}
       {hasUnknownBrowser(computer) ? (
-        <Note tone="neutral" heading={BROWSER_UNKNOWN_HEADING}>
+        <Note tone="neutral" heading={browserUnknownHeading(brand.full)}>
           {BROWSER_UNKNOWN_NOTE}
         </Note>
       ) : null}

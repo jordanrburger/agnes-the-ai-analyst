@@ -1,4 +1,5 @@
 import { AppLink } from '../../../patterns/AppLink'
+import { useBrand } from '../../../brand'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ConnectionTone } from '../../../patterns/ConnectionCard'
 import { SettingsConfirmationRequired } from '../../../patterns/settingsParts'
@@ -25,11 +26,11 @@ interface SourceSpec {
   validate: (value: string) => string | undefined
 }
 
-const SOURCES: SourceSpec[] = [
+const sourceSpecs = (brandName: string): SourceSpec[] => [
   {
     id: 'keboola',
     title: 'Keboola',
-    about: "Agnes reads your tables from a Keboola project's storage.",
+    about: `${brandName} reads your tables from a Keboola project's storage.`,
     secret: 'KEBOOLA_STORAGE_TOKEN',
     keyLabel: 'Storage token',
     placeholder: 'Paste a Keboola storage token',
@@ -47,7 +48,7 @@ const SOURCES: SourceSpec[] = [
   {
     id: 'bigquery',
     title: 'BigQuery',
-    about: 'Agnes reads your tables from Google BigQuery.',
+    about: `${brandName} reads your tables from Google BigQuery.`,
     secret: 'BIGQUERY_SERVICE_ACCOUNT_JSON',
     keyLabel: 'Service account key',
     multiline: true,
@@ -58,8 +59,7 @@ const SOURCES: SourceSpec[] = [
       path: ['bigquery', 'project'],
       placeholder: 'my-project-id',
     },
-    optionalKey:
-      'The key is optional. Without one, Agnes signs in with the Google identity of the server it runs on.',
+    optionalKey: `The key is optional. Without one, ${brandName} signs in with the Google identity of the server it runs on.`,
     validate: (v) => {
       try {
         const parsed = JSON.parse(v) as { type?: unknown }
@@ -86,6 +86,7 @@ function SourceConnection({
   client: ServerConfigApi
   main: boolean
 }) {
+  const brand = useBrand()
   const queryClient = useQueryClient()
   const secret = secrets.secrets.find((s) => s.name === spec.secret)
   const stored = !!secret?.has_value
@@ -117,7 +118,7 @@ function SourceConnection({
           label: spec.where.label,
           value: address,
           placeholder: spec.where.placeholder,
-          hint: 'Syncing uses a new value after Agnes restarts. The test uses it right away.',
+          hint: `Syncing uses a new value after ${brand.full} restarts. The test uses it right away.`,
           onSave: async (value) => {
             try {
               await client.save(
@@ -128,7 +129,7 @@ function SourceConnection({
               const said = err instanceof Error ? err.message : ''
               if (/resolve hostname|not reachable|invalid url|must be https/i.test(said))
                 throw new Error(
-                  `Agnes couldn't use that address. Check the spelling, e.g. ${spec.where.placeholder}.`,
+                  `${brand.full} couldn't use that address. Check the spelling, e.g. ${spec.where.placeholder}.`,
                   { cause: err },
                 )
               if (err instanceof SettingsConfirmationRequired)
@@ -148,7 +149,7 @@ function SourceConnection({
         stored: stored || customEnv,
         validate: spec.validate,
         removeNote: spec.optionalKey
-          ? "Agnes goes back to signing in with the server's own Google identity."
+          ? `${brand.full} goes back to signing in with the server's own Google identity.`
           : undefined,
         multiline: spec.multiline,
         placeholder: spec.placeholder,
@@ -166,8 +167,8 @@ function SourceConnection({
           await client.removeDatasourceSecret(spec.secret)
           await refresh()
           return spec.optionalKey
-            ? `Removed. Agnes signs in to ${spec.title} with the server's Google identity again.`
-            : `Removed. Agnes can't read ${spec.title} until a new key is added.`
+            ? `Removed. ${brand.full} signs in to ${spec.title} with the server's Google identity again.`
+            : `Removed. ${brand.full} can't read ${spec.title} until a new key is added.`
         },
       }}
       test={{
@@ -240,6 +241,7 @@ function DataSourceConnections({
   data: SettingsResponse
   client: ServerConfigApi
 }) {
+  const brand = useBrand()
   const secrets = useQuery({
     queryKey: DATASOURCE_SECRETS_QUERY_KEY,
     queryFn: client.datasourceSecrets,
@@ -265,8 +267,9 @@ function DataSourceConnections({
       />
     )
   const chosen = text(valueOf(data, 'data_source.type'))
-  const main = SOURCES.find((s) => s.id === chosen)
-  const ordered = main ? [main, ...SOURCES.filter((s) => s !== main)] : SOURCES
+  const specs = sourceSpecs(brand.full)
+  const main = specs.find((s) => s.id === chosen)
+  const ordered = main ? [main, ...specs.filter((s) => s !== main)] : specs
   return (
     <div id="card-cfg-s-data_source">
       {!main && (

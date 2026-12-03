@@ -70,6 +70,7 @@ import {
   type HomeLayout,
   type HomeSection,
 } from './homeLayout'
+import { currentBrand } from '../../brand'
 
 type Client = ReturnType<typeof homeDashboardApi>
 
@@ -590,7 +591,7 @@ export function HomeBlocks({
   onLayout,
   onTrack,
   onAsk,
-  brand = 'Agnes',
+  brand = currentBrand().full,
   viewer,
 }: {
   client: Client
@@ -848,7 +849,7 @@ export function HomeColumn({
   editing = false,
   onLayout,
   onTrack,
-  brand = 'Agnes',
+  brand = currentBrand().full,
 }: {
   api: ApiClient
   client: Client

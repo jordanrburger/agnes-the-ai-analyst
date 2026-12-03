@@ -50,6 +50,7 @@ import { SemanticEditChange } from './SemanticEditChange'
 import type { Domain, Item, Proposal, ProposalTopicFinding, SkillProposal } from './types'
 import { decidedByText, viewerNextStep } from './who-decides'
 import { pluralWord } from '../../patterns/pluralize'
+import { currentBrand } from '../../brand'
 
 const REEVALUABLE = ['unverified', 'verified']
 
@@ -494,8 +495,8 @@ function skillApplied(skill: SkillProposal): DetailSection | null {
       body: (
         <>
           <Note tone="neutral">
-            Agnes cannot change a curated marketplace. Give the drafted skill above to its
-            maintainers to apply.
+            {currentBrand().full} cannot change a curated marketplace. Give the drafted skill above
+            to its maintainers to apply.
           </Note>
           <FactList
             facts={[
@@ -737,7 +738,9 @@ export function proposalAside(
             ...reachFacts(proposal, domains, showHint),
             { label: 'Why', value: proposal.effects?.reason ?? whyText(proposal) },
             ...heldFacts(proposal),
-            ...(agnes?.reason ? [{ label: "Agnes's reason", value: agnes.reason }] : []),
+            ...(agnes?.reason
+              ? [{ label: `${currentBrand().full}'s reason`, value: agnes.reason }]
+              : []),
             ...(showsCheck(proposal, skillApply)
               ? [{ label: 'Check', value: <CheckMark proposal={proposal} /> }]
               : []),

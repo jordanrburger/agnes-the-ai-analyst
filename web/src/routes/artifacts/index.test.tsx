@@ -660,7 +660,7 @@ describe('ArtifactsFiltersPage', () => {
     const details = await screen.findByRole('complementary', {
       name: 'Design system',
     })
-    expect(within(details).getByText(/Agnes design system exec-report/)).toBeInTheDocument()
+    expect(within(details).getByText(/\(design system exec-report\)/)).toBeInTheDocument()
     expect(within(details).getByText('Source Serif 4')).toBeInTheDocument()
     for (const link of within(details).getAllByRole('link', {
       name: /Open style guide/,

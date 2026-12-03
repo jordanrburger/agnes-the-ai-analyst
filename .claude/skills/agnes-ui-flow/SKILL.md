@@ -72,8 +72,9 @@ counts; the gate prints each exact path. The scripts are in
    ```
 
    The id is lower case; the rest is what `look.sh` takes (one path, then
-   `--click`, `--press`, `--fill`, `--wait`, `--widths`, `--themes`, `--as`),
-   without `--label`. What follows ` # ` is the setup the state needs (a
+   `--click`, `--press`, `--fill`, `--wait`, `--frame`, `--widths`, `--themes`, `--as`),
+   without `--label`; `--frame artifacts.localhost` runs the steps inside an
+   artifact the reader shows. What follows ` # ` is the setup the state needs (a
    `scenario.sh use`, a seed, a rename): the reviewer runs it before looking,
    and changing it, like changing the steps, asks for a new capture. Cover each control behind a click (popover, menu,
    dialog, panel), long content, empty, loading, error, narrow width, and the

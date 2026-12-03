@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { dataAppCodeApi, type CodeFileChange, type CommitOp } from './api'
 import { CODE_KEY_ROOT } from './keys'
+import { currentBrand } from '../../brand'
 
 export interface TurnChange {
   start: string
@@ -102,8 +103,8 @@ export function useTurnChanges({
     meta: {
       success: (result: unknown) =>
         (result as UndoResult).restored.length > 0
-          ? "Undid Agnes's last turn"
-          : "Kept every file: they changed after Agnes's turn",
+          ? `Undid ${currentBrand().full}'s last turn`
+          : `Kept every file: they changed after ${currentBrand().full}'s turn`,
     },
   })
 

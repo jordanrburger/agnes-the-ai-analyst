@@ -2,6 +2,7 @@ import type { SourceState } from '@keboola/design'
 import { readableName } from './stepLabels'
 import { formatAbsolute } from '../../patterns'
 import type { SourceClaim } from './model'
+import { currentBrand } from '../../brand'
 
 export const CITATION_KINDS = ['table', 'metric', 'glossary', 'document'] as const
 export type CitationKind = (typeof CITATION_KINDS)[number]
@@ -24,7 +25,8 @@ const KIND_WORD: Readonly<Record<string, string>> = {
 
 const RECORD_KINDS: ReadonlySet<string> = new Set(['memory', 'decision'])
 
-export const UNVERIFIED_TITLE = 'The answer mentions this, but Agnes did not look at it.'
+export const unverifiedTitle = (): string =>
+  `The answer mentions this, but ${currentBrand().full} did not look at it.`
 
 export interface AssumptionOrigin {
   label: string
@@ -138,11 +140,11 @@ export const claimState = (claim: SourceClaim): SourceState =>
 export const claimKindWord = (claim: SourceClaim): string => KIND_WORD[claim.kind] ?? claim.kind
 
 export const claimTitle = (claim: SourceClaim): string | undefined => {
-  if (claim.verified === false) return UNVERIFIED_TITLE
+  if (claim.verified === false) return unverifiedTitle()
   if (claim.verified !== true) return undefined
   if (claim.kind === 'artifact') return 'The agent read this artifact in this turn.'
   if (RECORD_KINDS.has(claim.kind)) return `${claim.ref}, available to this conversation.`
-  return 'Agnes looked at this to answer.'
+  return `${currentBrand().full} looked at this to answer.`
 }
 
 export const escapeLinkText = (text: string) => text.replace(/([\\[\]])/g, '\\$1')

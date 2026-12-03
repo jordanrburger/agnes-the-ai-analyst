@@ -57,6 +57,7 @@ import { appHref } from './appTiles'
 import { metricHref } from './metricTiles'
 import { PINS_KEY, type HomePin, type HomePinList } from './api'
 import { HOME_ITEM_NUMBER } from './homeEvents'
+import { currentBrand } from '../../brand'
 
 type Source = components['schemas']['MonitoringSourceOut']
 type Observation = components['schemas']['MonitoringObservationOut']
@@ -399,7 +400,7 @@ export function MonitoringHome({
   api,
   enabled,
   onAsk,
-  brand = 'Agnes',
+  brand = currentBrand().full,
   viewerId,
   query,
   onQuery,

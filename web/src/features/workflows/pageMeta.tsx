@@ -3,6 +3,7 @@ import { AppLink, formatTimestamp } from '../../patterns'
 import { workflowPage } from './paths'
 import { personLabel, triggerText, type WorkflowState } from './present'
 import type { Definition, NextSchedule, Viewer, WorkflowShow } from './types'
+import { currentBrand } from '../../brand'
 
 interface MetaPart {
   id: string
@@ -50,7 +51,7 @@ export function metaParts({
   schedule: NextSchedule | null | undefined
 }): MetaPart[] {
   const parts: MetaPart[] = []
-  if (show.instance) parts.push({ id: 'owner', node: 'runs as Agnes' })
+  if (show.instance) parts.push({ id: 'owner', node: `runs as ${currentBrand().full}` })
   else if (show.owner_user_id && show.owner_user_id !== viewer.id)
     parts.push({
       id: 'owner',

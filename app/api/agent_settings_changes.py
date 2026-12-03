@@ -34,9 +34,6 @@ from app.api.agent_settings_policy import action_tool_choices, grant_key_name, p
 from app.api.agent_topics import require_posting_session, require_reporting_session
 from app.auth.access import is_admin_session, require_agent_profiles_enabled
 from app.auth.agent_surface_parity import (
-    require_enabled as require_surface_parity,
-)
-from app.auth.agent_surface_parity import (
     require_human_credential_to_raise,
     require_person_credential_for_agents,
     require_session_or_person_credential,
@@ -1578,7 +1575,7 @@ def secret_card(
     }
 
 
-@router.get("", response_model=AgentSettingsChangeListOut, dependencies=[Depends(require_surface_parity)])
+@router.get("", response_model=AgentSettingsChangeListOut)
 def list_settings_changes(
     agent_id: str | None = Query(default=None, min_length=1, max_length=200),
     status: Literal["pending", "applied", "declined", "undone", "expired", "failed", "withdrawn"] | None = None,
@@ -1586,7 +1583,7 @@ def list_settings_changes(
     cursor: str | None = Query(default=None, max_length=500),
     user: dict = Depends(require_person_credential_for_agents),
 ) -> dict:
-    """Settings changes made from chat to the caller's own agents, newest first: what changed, and whether it was applied, waits for the owner (`pending`), was declined, undone, `expired` or `failed`. Narrow to one agent with `agent_id` and to one `status`; page with `cursor` from `next_cursor`. With `agent_surface_parity` on, also readable with the CLI login token and the person's Claude connector; never from an agent run. Behind `agent_surface_parity` (`404 agent_surface_parity_disabled`)."""
+    """Settings changes made from chat to the caller's own agents, newest first: what changed, and whether it was applied, waits for the owner (`pending`), was declined, undone, `expired` or `failed`. Narrow to one agent with `agent_id` and to one `status`; page with `cursor` from `next_cursor`. Also readable with the CLI login token and the person's Claude connector; never from an agent run."""
     from app.cursor import decode_id_cursor, encode_id_cursor, raise_invalid_cursor
 
     try:
@@ -1612,7 +1609,7 @@ def list_settings_changes(
 
 @router.get("/{change_id}", response_model=AgentSettingsChangeOut)
 def get_settings_change(change_id: str, user: dict = Depends(require_person_credential_for_agents)) -> dict:
-    """One settings change made from chat to an agent the caller owns: what changed (before and after), whether it was applied, is waiting for the owner (`pending`), was declined, undone or `expired`. Anyone but the owner gets `404 change_not_found`. With `agent_surface_parity` on, also readable with the CLI login token and the person's Claude connector."""
+    """One settings change made from chat to an agent the caller owns: what changed (before and after), whether it was applied, is waiting for the owner (`pending`), was declined, undone or `expired`. Anyone but the owner gets `404 change_not_found`. Also readable with the CLI login token and the person's Claude connector."""
     return change_view(_owned_change(change_id, str(user["id"])))
 
 
@@ -1627,7 +1624,7 @@ def undo_settings_change(
     user: dict = Depends(require_human_credential),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
-    """Undo an applied settings change from the owner's browser, or with `agent_surface_parity` on from their own full-surface personal token (`agnes agent settings-change undo`): the changed fields return to their values before it. `409 changed_since` when one of them was changed again afterwards, `409 change_not_applied` for a change that is pending, declined or already undone, `409 change_not_undoable` for a copy, a template or a delete. A change of the agent's schedules is undone only from the browser (`403 schedule_needs_browser`)."""
+    """Undo an applied settings change from the owner's browser, or from their own full-surface personal token (`agnes agent settings-change undo`): the changed fields return to their values before it. `409 changed_since` when one of them was changed again afterwards, `409 change_not_applied` for a change that is pending, declined or already undone, `409 change_not_undoable` for a copy, a template or a delete. A change of the agent's schedules is undone only from the browser (`403 schedule_needs_browser`)."""
     owned = _owned_change(change_id, str(user["id"]))
     shown = {key for key in owned["patch"].get("values", {}) if not key.startswith("_")}
     if not chat_setup_enabled() and shown != {"responsibilities"}:
@@ -1681,7 +1678,7 @@ def confirm_settings_change(
     user: dict = Depends(require_human_credential),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
-    """Apply a proposed settings change, from the owner's own browser session, or with `agent_surface_parity` on from their own full-surface personal token (`agnes agent settings-change confirm`); never a CLI login token, a Claude connector or an agent run. A change of the agent's schedules is confirmed only from the browser (`403 schedule_needs_browser`). `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired, `400 approval_level_above_instance_limit` (with `limit`; the proposal stays pending) when it sets a `my_approval_level` above the instance limit. The agent's place is checked again as it is applied: a parent that would now make a cycle, a backup since deactivated or a unit since removed is refused with the code the proposal would have got (`400 agent_parent_invalid`, `agent_backup_invalid`, `agent_unit_unknown`, `agent_unit_outside_owner_unit` when the owner's own unit changed since, …), nothing is applied and the proposal stays pending. `revealed` carries what the owner sees once: a new trigger's address and secret, the link to a copy."""
+    """Apply a proposed settings change, from the owner's own browser session, or from their own full-surface personal token (`agnes agent settings-change confirm`); never a CLI login token, a Claude connector or an agent run. A change of the agent's schedules is confirmed only from the browser (`403 schedule_needs_browser`). `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired, `400 approval_level_above_instance_limit` (with `limit`; the proposal stays pending) when it sets a `my_approval_level` above the instance limit. The agent's place is checked again as it is applied: a parent that would now make a cycle, a backup since deactivated or a unit since removed is refused with the code the proposal would have got (`400 agent_parent_invalid`, `agent_backup_invalid`, `agent_unit_unknown`, `agent_unit_outside_owner_unit` when the owner's own unit changed since, …), nothing is applied and the proposal stays pending. `revealed` carries what the owner sees once: a new trigger's address and secret, the link to a copy."""
     user_id = str(user["id"])
     row = _owned_change(change_id, user_id)
     _schedules_in_browser(row, request, user)
@@ -1758,7 +1755,7 @@ def _confirm_locked(row: dict[str, Any], user_id: str, ctx: Ctx) -> dict:
     dependencies=[Depends(require_session_or_person_credential)],
 )
 def decline_settings_change(change_id: str, user: dict = Depends(require_person_credential_for_agents)) -> dict:
-    """Decline a proposed settings change; nothing changes. Only the owner's own browser session, or with `agent_surface_parity` on also their CLI login token or Claude connector; never an agent run. `409 change_not_pending` once it was decided or expired."""
+    """Decline a proposed settings change; nothing changes. Only the owner's own browser session, their CLI login token or Claude connector; never an agent run. `409 change_not_pending` once it was decided or expired."""
     user_id = str(user["id"])
     _owned_change(change_id, user_id)
     claimed = agent_settings_changes_repo().transition(change_id, "pending", "declined", user_id)

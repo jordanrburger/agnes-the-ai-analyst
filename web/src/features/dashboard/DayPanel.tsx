@@ -21,6 +21,7 @@ import { IssueSections } from './IssueDetails'
 import { useLivePins } from './livePins'
 import { meetingFact, taskFact } from './rowFacts'
 import { tileLabel, tileView } from './tileView'
+import { useBrand } from '../../brand'
 
 type Client = ReturnType<typeof homeDashboardApi>
 const dayStamp = (now: Date) =>
@@ -167,6 +168,7 @@ function BriefBody({
   onPrepare: () => void
   item: PanelItem
 }) {
+  const brand = useBrand()
   if (pending)
     return (
       <StateView
@@ -190,7 +192,7 @@ function BriefBody({
       <div className="tw:flex tw:flex-col tw:items-start tw:gap-2">
         <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
           {item.kind === 'meeting'
-            ? 'Agnes reads the last time you met, your related Linear issues and your Home numbers.'
+            ? `${brand.full} reads the last time you met, your related Linear issues and your Home numbers.`
             : 'Where this stands and the next step, from its comments and today’s meetings.'}{' '}
           Only you see it.
         </p>

@@ -2,6 +2,7 @@ import { ButtonInline } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState, type ReactNode } from 'react'
 import { ApiError } from '../../../api/errors'
+import { useBrand } from '../../../brand'
 import type { ConnectionTone } from '../../../patterns/ConnectionCard'
 import {
   PROVIDER_STATUSES_QUERY_KEY,
@@ -76,6 +77,7 @@ function NamedProviderConnection({
   overrides?: CardOverrides
 }) {
   const { name, kind, models, keyOptional } = provider
+  const brand = useBrand()
   const queryClient = useQueryClient()
   const saved = useQuery({
     queryKey: providerKeyQueryKey(name),
@@ -107,7 +109,7 @@ function NamedProviderConnection({
   const notes = [
     keyless &&
       stored &&
-      'Agnes signs in to Google Cloud for this provider, so this saved key is never used.',
+      `${brand.full} signs in to Google Cloud for this provider, so this saved key is never used.`,
     !keyless &&
       !keyOptional &&
       !stored &&

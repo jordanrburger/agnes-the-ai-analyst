@@ -16,10 +16,15 @@ export type ReactionKey = 'up' | 'down' | 'heart'
 export type ReactionChange = { threadId: string; commentId: string; reaction: ReactionKey | null }
 type QueuedChange = ReactionChange & { before: ReactionKey | null }
 
-const REACTIONS: { key: ReactionKey; label: string; icon: ReactNode }[] = [
-  { key: 'up', label: 'Thumbs up', icon: <ThumbsUpIcon aria-hidden size={14} /> },
-  { key: 'down', label: 'Thumbs down', icon: <ThumbsDownIcon aria-hidden size={14} /> },
-  { key: 'heart', label: 'Heart', icon: <HeartIcon aria-hidden size={14} /> },
+const REACTIONS: { key: ReactionKey; label: string; icon: ReactNode; tone: 'warn' | 'danger' }[] = [
+  { key: 'up', label: 'Thumbs up', icon: <ThumbsUpIcon aria-hidden size={14} />, tone: 'warn' },
+  {
+    key: 'down',
+    label: 'Thumbs down',
+    icon: <ThumbsDownIcon aria-hidden size={14} />,
+    tone: 'warn',
+  },
+  { key: 'heart', label: 'Heart', icon: <HeartIcon aria-hidden size={14} />, tone: 'danger' },
 ]
 
 function isThreadList(data: unknown): data is ThreadList {
@@ -128,6 +133,7 @@ export function useCommentReactions({
           key: r.key,
           label: r.label,
           icon: r.icon,
+          tone: r.tone,
           count: comment.reactions?.counts?.[r.key] ?? 0,
           names: comment.reactions?.names?.[r.key] ?? [],
           mine: mine === r.key,

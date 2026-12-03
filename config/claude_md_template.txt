@@ -1472,7 +1472,6 @@ synced into this sandbox.
 - `.claude/CLAUDE.local.md` — your personal notes + workspace customizations. **Never overwritten by `agnes init --force`.** Uploaded to the server on `agnes push`. Put any local-only Claude instructions, project-specific reminders, or temporary notes here — NOT in CLAUDE.md (this file is regenerated from a template).
 {% endif %}
 
-{% if answer_card.enabled %}
 ## Answer card
 
 When the answer is one headline number — a total, a count, a rating or
@@ -1509,7 +1508,6 @@ such an answer:
 Leave the headline, kpi, period, compare and filter lines all out when the answer is a table, a list, a breakdown, a trend,
 several numbers, or text with no figure. A number mentioned in passing gets
 no card.
-{% endif %}
 
 ## When to ask, and how to offer choices
 

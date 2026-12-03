@@ -44,6 +44,7 @@ import {
 } from './connectionTools'
 import type { Control } from './fields'
 import { stepsOf, titleOf, type Titles } from './ops'
+import { currentBrand } from '../../../brand'
 
 export const INSTANCE_ACTIONS: ReadonlySet<string> = new Set(['app.run_job'])
 export const CHECKING = 'Checking your changes…'
@@ -242,7 +243,7 @@ export function kindMenu(options: KindMenuOptions): OverflowMenuItem[] {
     if (!root) return unavailable('A service workflow keeps all its steps in one list.')
     if (actions.length === 0)
       return unavailable(
-        'A service workflow only starts its granted job, and this Agnes offers no job to start.',
+        `A service workflow only starts its granted job, and this ${currentBrand().full} offers no job to start.`,
       )
     return actions
   }
@@ -257,7 +258,11 @@ export function kindMenu(options: KindMenuOptions): OverflowMenuItem[] {
     }
     if (kind !== 'call') return { ...base, onSelect: () => onPick(kind) }
     if (actions.length === 0)
-      return { ...base, disabled: true, disabledReason: 'This Agnes offers no actions yet.' }
+      return {
+        ...base,
+        disabled: true,
+        disabledReason: `This ${currentBrand().full} offers no actions yet.`,
+      }
     return { ...base, items: actions, find: FIND_ACTION }
   })
 }

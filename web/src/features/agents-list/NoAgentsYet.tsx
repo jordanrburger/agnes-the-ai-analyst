@@ -1,11 +1,13 @@
 import { Button } from '@keboola/design'
 import { AskAgnesButton } from '../../patterns/AskAgnesButton'
 import { StateView } from '../../patterns/StateView'
+import { useBrand } from '../../brand'
 import type { AgentView } from './model'
 
 export const AGENT_ASK = 'Set up an agent that sends me a weekly revenue summary every Monday'
 
 export function NoAgentsYet({ onNew, canChat = false }: { onNew: () => void; canChat?: boolean }) {
+  const brand = useBrand()
   return (
     <StateView
       state="empty"
@@ -15,7 +17,9 @@ export function NoAgentsYet({ onNew, canChat = false }: { onNew: () => void; can
           <Button type="button" variant="secondary" onClick={onNew}>
             New agent
           </Button>
-          {canChat && <AskAgnesButton prompt={AGENT_ASK} label="Ask Agnes to set one up" />}
+          {canChat && (
+            <AskAgnesButton prompt={AGENT_ASK} label={`Ask ${brand.full} to set one up`} />
+          )}
         </>
       }
     />

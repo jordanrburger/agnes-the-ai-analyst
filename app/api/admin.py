@@ -13561,28 +13561,12 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "views. OFF by default. Takes effect on the next chat session."
             ),
         },
-        "answer_card": {
-            "kind": "bool",
-            "default": _flag_default("features", "answer_card", True),
-            "hint": (
-                "Answer card: a chat answer with one headline number declares it, with its period, comparison and "
-                "filters, so the chat can show it as a card. ON by default. Takes effect on the next chat session."
-            ),
-        },
         "agent_chat_setup": {
             "kind": "bool",
             "default": _flag_default("features", "agent_chat_setup", True),
             "hint": (
                 "A person asks an agent in a live chat to create a new agent for them, and it is created at once. "
                 "ON by default. Takes effect on the next request."
-            ),
-        },
-        "chat_artifact_sharing": {
-            "kind": "bool",
-            "default": _flag_default("features", "chat_artifact_sharing", True),
-            "hint": (
-                "Share artifacts from chat: in a person's own live chat, sharing with people and groups happens at "
-                "once, with an Undo. ON by default. Takes effect on the next approval card."
             ),
         },
         "approval_levels": {
@@ -13600,14 +13584,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "The highest approval level people may choose: ask, except_critical or everything. "
                 "except_critical by default. Takes effect on the next approval card."
-            ),
-        },
-        "agent_surface_parity": {
-            "kind": "bool",
-            "default": _flag_default("features", "agent_surface_parity", True),
-            "hint": (
-                "Manage agents from the CLI and Claude too: settings changes and connection access requests, and "
-                "the approval level where approval levels are on. ON by default. Takes effect on the next request."
             ),
         },
         "semantic_drafter_access": {
@@ -16580,6 +16556,17 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
     ("features", "quick_choices"): (
         "it is ignored; chat question and approval cards always take the keyboard and the agent always offers "
         "short described choices. Send null to remove a leftover value."
+    ),
+    ("features", "answer_card"): (
+        "it is ignored; a chat answer with one headline number always declares it so the chat can show it as an "
+        "answer card. Send null to remove a leftover value."
+    ),
+    ("features", "chat_artifact_sharing"): (
+        "it is ignored; sharing an artifact from a person's own chat always happens at once, with an Undo. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "agent_surface_parity"): (
+        "it is ignored; agents are always managed from the CLI and Claude too. Send null to remove a leftover value."
     ),
     ("features", "agent_first_prompts"): (
         "it is ignored; an agent you have not talked to yet opens with its greeting and suggested first prompts. "
@@ -23539,7 +23526,7 @@ def preview_table_policy(
     row = table_registry_repo().get(table_id)
     if not row:
         raise HTTPException(status_code=404, detail="Table not found")
-    refuse_unsupported_bigquery_path(user, hint=POLICY_PREVIEW_PASSTHROUGH_HINT, row=row)
+    refuse_unsupported_bigquery_path(user, hint=POLICY_PREVIEW_PASSTHROUGH_HINT, row=row, variant="policy_preview")
 
     if request.as_user and request.as_groups is not None:
         raise HTTPException(
@@ -23855,7 +23842,7 @@ def preview_table_policy_all_groups(
     row = table_registry_repo().get(table_id)
     if not row:
         raise HTTPException(status_code=404, detail="Table not found")
-    refuse_unsupported_bigquery_path(user, hint=POLICY_PREVIEW_PASSTHROUGH_HINT, row=row)
+    refuse_unsupported_bigquery_path(user, hint=POLICY_PREVIEW_PASSTHROUGH_HINT, row=row, variant="policy_preview")
 
     is_candidate = request.sql is not None
     policy_sql = request.sql if is_candidate else row.get("access_policy_sql")
@@ -24246,7 +24233,7 @@ def preview_table_policy_matrix(
     row = table_registry_repo().get(table_id)
     if not row:
         raise HTTPException(status_code=404, detail="Table not found")
-    refuse_unsupported_bigquery_path(user, hint=POLICY_PREVIEW_PASSTHROUGH_HINT, row=row)
+    refuse_unsupported_bigquery_path(user, hint=POLICY_PREVIEW_PASSTHROUGH_HINT, row=row, variant="policy_preview")
 
     if request.limit is not None and not (1 <= request.limit <= _POLICY_PREVIEW_MATRIX_MAX_GROUP_SETS):
         raise HTTPException(

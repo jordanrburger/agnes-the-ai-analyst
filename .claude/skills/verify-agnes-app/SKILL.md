@@ -390,6 +390,11 @@ every capture, after the page settles:
 else a label or the visible text), `--press <keys>` (`Escape`, `Control+K`),
 `--fill '<field label>=<text>'`, `--wait <text>` (until that text is visible).
 A step that finds nothing fails the path with a line naming it.
+`--frame <text>` runs every step inside the frame whose address contains that
+text instead of the page itself, for content the app shows in a frame such as
+an artifact in the reader (`--frame artifacts.localhost`); `--press` first
+gives that frame the focus, unless a control in it already has it. When no
+frame matches, the path fails with a line listing the frames the page has.
 
 The browser is Playwright's bundled Chromium from `.venv`; when it is not
 installed, the system Google Chrome. With neither, it stops with
@@ -407,6 +412,13 @@ a template's detail on an instance with no agents yet:
 ```bash
 .claude/skills/verify-agnes-app/scripts/look.sh --label templates \
   --click "Browse all templates (12)" --click "Anomaly watcher" /agents
+```
+
+An artifact's expanded view, whose button is inside the reader's frame:
+
+```bash
+.claude/skills/verify-agnes-app/scripts/look.sh --label expanded \
+  --frame artifacts.localhost --click "Expand" /artifacts/<id>
 ```
 
 The report then says where the steps ended (`then at

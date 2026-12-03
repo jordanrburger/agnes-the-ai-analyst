@@ -62,6 +62,7 @@ import {
   Timestamp,
   UrlTabs,
 } from '../../patterns'
+import { useBrand } from '../../brand'
 
 export interface WorkflowPage {
   props: Omit<DetailPageProps<WorkflowShow>, 'children'>
@@ -69,6 +70,7 @@ export interface WorkflowPage {
 }
 
 export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
+  const brand = useBrand()
   const { api, bootstrap, embedded } = useRouteContext({ from: '__root__' })
   const client = useMemo(() => workflowsApi(api), [api])
   const viewer = useMemo<Viewer>(
@@ -183,7 +185,7 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
       label="Run now"
       tooltip={
         show?.instance
-          ? 'Starts the workflow now. It runs as Agnes and starts only its granted job.'
+          ? `Starts the workflow now. It runs as ${brand.full} and starts only its granted job.`
           : 'Starts the workflow now with your rights.'
       }
       disabled={runNow.busy || startForm.checking || startProblem !== null}

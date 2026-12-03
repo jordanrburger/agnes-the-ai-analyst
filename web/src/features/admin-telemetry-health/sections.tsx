@@ -17,6 +17,7 @@ import {
 } from '../../patterns'
 import type { StatusTone } from '../../patterns/statusWords'
 import { Button } from '@keboola/design'
+import { currentBrand } from '../../brand'
 import { useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { AssignIdentityDialog, SUGGESTION_REASON } from './AssignIdentity'
@@ -601,7 +602,7 @@ export function healthSections(report: TelemetryHealth, context: HealthContext):
     {
       id: 'blind-spots',
       title: 'What this page cannot see',
-      meta: 'A green page never claims more than Agnes knows',
+      meta: `A green page never claims more than ${currentBrand().full} knows`,
       body: (
         <div className="tw:flex tw:flex-col tw:gap-3">
           {report.blind_spots.map((spot) => (

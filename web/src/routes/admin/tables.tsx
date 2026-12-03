@@ -51,6 +51,7 @@ import type { TableRow } from '../../features/admin-tables/types'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 import { searchFlag } from '../../searchParams'
 import { useValidatedSearch } from '../../useValidatedSearch'
+import { useBrand } from '../../brand'
 
 const KEY = ['admin-tables'] as const
 const FACET_KEYS = ['source', 'project', 'mode', 'package'] as const
@@ -134,6 +135,7 @@ function readDismissed(): boolean {
 }
 
 function AdminTablesRoute() {
+  const brand = useBrand()
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => adminTablesApi(api), [api])
   const policies = useMemo(() => policyApi(api), [api])
@@ -440,8 +442,8 @@ function AdminTablesRoute() {
       tone: 'neutral',
       title: `${drafts}${overview.data?.semantic_draft_pending_overflow ? '+' : ''} ${pluralWord(drafts, 'table awaits', 'tables await')} approval of a suggested model`,
       detail: overview.data?.studio_enabled
-        ? 'Agnes drafted one for each table with no semantic-layer coverage. Nothing it drafts is applied until you approve it.'
-        : 'Agnes drafted one for each table with no semantic-layer coverage. Reviewing them needs the Studio surface — set studio.enabled.',
+        ? `${brand.full} drafted one for each table with no semantic-layer coverage. Nothing it drafts is applied until you approve it.`
+        : `${brand.full} drafted one for each table with no semantic-layer coverage. Reviewing them needs the Studio surface — set studio.enabled.`,
       action: overview.data?.studio_enabled
         ? { label: 'Review the queue', href: '/admin/studio/suggestions' }
         : undefined,
@@ -497,8 +499,7 @@ function AdminTablesRoute() {
       header={{
         eyebrow: 'Data',
         title: 'Tables',
-        subtitle:
-          'Every table Agnes reads from a connected source: how it syncs, which data packages carry it and who it reaches. People reach a table only through the packages that carry it.',
+        subtitle: `Every table ${brand.full} reads from a connected source: how it syncs, which data packages carry it and who it reaches. People reach a table only through the packages that carry it.`,
         menu: [cache.menuItem],
       }}
       tabs={<SectionTabs items={sectionTabsFor(bootstrap, '/admin/tables')} />}

@@ -5,6 +5,7 @@ import { StatusMark } from '../../patterns/StatusMark'
 import { pluralize } from '../../patterns/pluralize'
 import { AppLink } from '../../patterns/AppLink'
 import { TEXT_LINK } from '../../patterns/textLink'
+import { currentBrand } from '../../brand'
 
 function detachedLabel(overview: SemanticModelOverview): string {
   if (overview.source_missing_since) return 'Detached · source no longer has this model'
@@ -17,7 +18,9 @@ export function modelBadges(overview: SemanticModelOverview) {
   return (
     <>
       <Badge variant="pill" color="gray-inverse">
-        {overview.is_imported ? `Imported from ${overview.source_label}` : 'Created in Agnes'}
+        {overview.is_imported
+          ? `Imported from ${overview.source_label}`
+          : `Created in ${currentBrand().full}`}
       </Badge>
       {overview.status === 'invalid' && <StatusMark tone="failed" label="Invalid" />}
       {count > 0 && (
