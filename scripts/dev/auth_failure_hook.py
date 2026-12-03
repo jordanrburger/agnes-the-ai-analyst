@@ -44,7 +44,8 @@ LOGINS = (
     ),
 )
 
-AGNES_PROFILE = re.compile(r"(?:--profile[= ]|\bAGNES_PROFILE=)([a-z0-9][a-z0-9-]{0,31})(?![A-Za-z0-9_.-])")
+AGNES_PROFILE_FLAG = re.compile(r"--profile[= ]([a-z0-9][a-z0-9-]{0,31})(?![A-Za-z0-9_.-])")
+_EMPTY_VALUES = ("", '""', "''")
 
 _MAX_DEPTH = 4
 
@@ -69,9 +70,11 @@ def _command_of(payload: dict) -> str:
 
 def _override(names: tuple[str, ...], command: str) -> tuple[str, str] | None:
     for name in names:
-        if re.search(rf"(?<![A-Za-z0-9_]){name}=", command):
-            return name, "in the command"
-        if os.environ.get(name):
+        inline = re.search(rf"(?<![A-Za-z0-9_]){name}=(\S*)", command)
+        if inline:
+            if inline.group(1) not in _EMPTY_VALUES:
+                return name, "in the command"
+        elif os.environ.get(name):
             return name, "in the environment"
     return None
 
@@ -80,17 +83,18 @@ def _advice(what: str, login: str, overrides: tuple[str, ...], command: str) -> 
     override = _override(overrides, command)
     if override:
         name, where = override
+        retry = f"; rerun the command without the inline `{name}=`" if where == "in the command" else ""
         return (
             f"{what}: `{name}` is set {where} and takes precedence over `{login}`, so a login does not fix it; "
-            f"ask the person to refresh or remove `{name}` (never print its value)"
+            f"ask the person to refresh or remove `{name}` (never print its value){retry}"
         )
     if login == "agnes auth login":
-        profile = AGNES_PROFILE.search(command)
+        profile = AGNES_PROFILE_FLAG.search(command)
         if profile:
             return f"{what}: `agnes --profile {profile.group(1)} auth login`"
         return (
-            f"{what}: `{login}`, run in the same directory as the failing command so it signs in to the same "
-            f"workspace profile"
+            f"{what}: `{login}`, run in the same directory and with the same `AGNES_PROFILE` as the failing command "
+            f"so it signs in to the same profile"
         )
     return f"{what}: `{login}`"
 
