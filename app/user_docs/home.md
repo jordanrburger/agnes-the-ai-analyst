@@ -110,7 +110,7 @@ When your admin has turned metrics on Home on, **Add a number** also has a **Met
 
 ## Usage numbers
 
-When your admin has turned usage numbers on, **Add a number** also has a **Usage** group: counts {{ brand }} already keeps about how it is used, with no artifact behind them. Each one counts the last 30 days and shows the change against the 30 days before.
+Unless your admin has turned usage numbers off, **Add a number** also has a **Usage** group: counts {{ brand }} already keeps about how it is used, with no artifact behind them. Each one counts the last 30 days and shows the change against the 30 days before.
 
 - **Your questions** and **Your finished agent runs** count only you, and the tile says *Just you*.
 - People who can see the usage figures on the admin pages also get **All questions**, **All finished agent runs** and **Active people**, which count everyone and say *Everyone on this instance* on the tile. Active people shows no change, because one person active in both periods can't be split between them.
