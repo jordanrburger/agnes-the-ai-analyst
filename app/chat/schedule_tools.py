@@ -198,6 +198,7 @@ def _check_apps(agent_id: str, owner_user_id: str, apps: list[str], result: Sche
 def check_schedule_tools(
     agent: dict[str, Any], owner_user_id: str, names: list[str], apps: list[str] | None = None
 ) -> ScheduleTools:
+    from app.chat.tool_approvals import agnes_passthrough_names
     from src.agent_tool_preflight import resolve_agent_toolset
 
     wanted = [name for name in dict.fromkeys(n.strip() for n in names if isinstance(n, str)) if name]
@@ -213,10 +214,7 @@ def check_schedule_tools(
     used: set[str] = set()
     for requested in wanted:
         bare = _bare(requested)
-        if "." in bare:
-            rows = [t for t in toolset.tools if bare == f"{t.source_name}.{t.name}"]
-        else:
-            rows = [t for t in toolset.tools if bare == t.name]
+        rows = [t for t in toolset.tools if bare == t.name or bare in agnes_passthrough_names(t.source_name, t.name)]
         if len(rows) > 1:
             result.blockers.append(_blocker(requested, None, "approval_ambiguous", AMBIGUOUS))
         elif rows:

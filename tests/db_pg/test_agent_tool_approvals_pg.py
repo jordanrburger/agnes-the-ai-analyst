@@ -406,3 +406,46 @@ class TestLifecycle:
         assert rows["agnes:issue_comment"]["created_by"] == "second"
         assert repo.delete_for_agent(agent_id) == 2
         assert repo.list_keys(agent_id) == []
+
+
+class TestRuntimeFrameNames:
+    @pytest.fixture
+    def approved(self, pg):
+        from src.repositories import agent_tool_approvals_repo, mcp_sources_repo, tool_registry_repo
+
+        mcp_sources_repo().upsert(
+            id="src_a_id",
+            name="src_a",
+            transport="http",
+            url="https://mcp.example/mcp",
+            auth_method="bearer",
+            scope="shared",
+        )
+        tool_registry_repo().upsert(
+            tool_id="t_search_items",
+            source_id="src_a_id",
+            original_name="searchItems",
+            exposed_name="search_items",
+            mode="passthrough",
+            mutating=False,
+            admin_read_only=True,
+        )
+        agent_id = _create_agent(pg["client"], pg["analyst_token"])
+        agent_tool_approvals_repo().replace(agent_id, ["tool:t_search_items"], actor_id="analyst1")
+        return agent_id
+
+    @pytest.mark.pg_only
+    @pytest.mark.parametrize("frame", ["mcp__agnes__src_a_search_items", "mcp__agnes__src_a.search_items"])
+    def test_a_per_tool_approval_covers_the_name_the_runtime_sends(self, approved, frame):
+        from app.chat.tool_approvals import approved_grant_key_for_frame, read_only_tool_for_frame
+
+        assert approved_grant_key_for_frame(frame, approved) == "tool:t_search_items"
+        assert read_only_tool_for_frame(frame) == "t_search_items"
+
+    @pytest.mark.pg_only
+    def test_a_connection_approval_covers_the_same_name(self, approved):
+        from app.chat.tool_approvals import approved_grant_key_for_frame
+        from src.repositories import agent_tool_approvals_repo
+
+        agent_tool_approvals_repo().replace(approved, ["source:src_a_id"], actor_id="analyst1")
+        assert approved_grant_key_for_frame("mcp__agnes__src_a_search_items", approved) == "source:src_a_id"

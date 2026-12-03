@@ -65,6 +65,23 @@ def _digest(source: dict[str, Any], tool: dict[str, Any], arguments: dict[str, A
     return hashlib.sha256(json.dumps(content, sort_keys=True, separators=(",", ":")).encode("ascii")).hexdigest()
 
 
+def _agnes_slack_posts(rest: str) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+    from app.chat.tool_approvals import agnes_passthrough_names
+    from src.repositories import mcp_sources_repo, tool_registry_repo
+    from src.repositories.tool_registry import PASSTHROUGH
+
+    return [
+        (source, row)
+        for source in mcp_sources_repo().list_all()
+        if is_slack_source(source)
+        for row in tool_registry_repo().list_for_source(source["id"])
+        if row["mode"] == PASSTHROUGH
+        and row.get("enabled", True)
+        and rest in agnes_passthrough_names(source.get("name") or "", row["exposed_name"])
+        and is_slack_post(source, row)
+    ]
+
+
 def frame_digest(frame: dict[str, Any]) -> str | None:
     from app.api.mcp.foundation_tools import is_reserved_tool_name
     from app.api.mcp.tools_generator import passthrough_catalog
@@ -81,22 +98,13 @@ def frame_digest(frame: dict[str, Any]) -> str | None:
         catalog = passthrough_catalog()
         tool = catalog.serveable.get(exposed)
         source = catalog.sources.get(tool["source_id"]) if tool else None
-    elif server == "agnes" and "." in exposed:
-        from src.repositories import mcp_sources_repo, tool_registry_repo
-        from src.repositories.tool_registry import PASSTHROUGH
-
-        source_name, exposed = exposed.split(".", 1)
-        source = mcp_sources_repo().get_by_name(source_name)
-        if source is None or not is_slack_source(source):
+    elif server == "agnes":
+        posts = _agnes_slack_posts(exposed)
+        if not posts:
             return None
-        tool = next(
-            (
-                row
-                for row in tool_registry_repo().list_for_source(source["id"])
-                if row["exposed_name"] == exposed and row["mode"] == PASSTHROUGH and row.get("enabled", True)
-            ),
-            None,
-        )
+        if len(posts) > 1:
+            return ""
+        ((source, tool),) = posts
     else:
         return None
     if tool is None or source is None or not is_slack_post(source, tool):

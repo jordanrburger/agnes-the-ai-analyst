@@ -36,7 +36,15 @@ export function matchTool(available: ToolAvailable[], tool: string): ToolAvailab
   if (exact.length === 1) return exact[0] ?? null
   const hits = available.filter((item) => {
     const key = lower(item.key)
-    return lower(item.label) === tail || key.slice(key.lastIndexOf(':') + 1) === tail
+    const label = lower(item.label)
+    const source = lower(item.source)
+    return (
+      label === tail ||
+      key.slice(key.lastIndexOf(':') + 1) === tail ||
+      (server === 'agnes' &&
+        source !== '' &&
+        [`${source}_${label}`, `${source}.${label}`].includes(tail))
+    )
   })
   if (hits.length <= 1) return hits[0] ?? null
   const fromServer = server

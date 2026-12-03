@@ -160,6 +160,24 @@ def _passthrough_index() -> list[dict[str, Any]]:
     return out
 
 
+def agnes_passthrough_names(source_name: str, exposed_name: str) -> tuple[str, ...]:
+    if not source_name or not exposed_name:
+        return ()
+    return (f"{source_name}.{exposed_name}", f"{source_name}_{exposed_name}")
+
+
+def _stdio_tool_name(rest: str) -> bool:
+    from app.chat.outside_content import stdio_static_tool_names
+
+    return "." not in rest and rest in stdio_static_tool_names()
+
+
+def agnes_passthrough_matches(rest: str, index: Callable[[], list[dict[str, Any]]]) -> dict[str, dict[str, Any]]:
+    if _stdio_tool_name(rest):
+        return {}
+    return {t["tool_id"]: t for t in index() if rest in agnes_passthrough_names(t["source_name"], t["exposed_name"])}
+
+
 def _read_only_match(tool_name: Any, index: list[dict[str, Any]]) -> str | None:
     if not isinstance(tool_name, str):
         return None
@@ -167,8 +185,8 @@ def _read_only_match(tool_name: Any, index: list[dict[str, Any]]) -> str | None:
     if len(parts) != 3 or parts[0] != "mcp" or not parts[2]:
         return None
     server, rest = parts[1], parts[2]
-    if server == AGNES_MCP_SERVER and "." in rest:
-        matches = {t["tool_id"]: t for t in index if rest == f"{t['source_name']}.{t['exposed_name']}"}
+    if server == AGNES_MCP_SERVER:
+        matches = agnes_passthrough_matches(rest, lambda: index)
     elif server == FOUNDATION_MCP_SERVER and not _is_foundation_namespace_name(rest):
         matches = {t["tool_id"]: t for t in index if t["exposed_name"] == rest}
     else:
@@ -227,12 +245,10 @@ def tool_approval_keys_for_frame(tool_name: Any, agent_id: str | None, *, engine
                 if tool["exposed_name"] == rest:
                     passthrough[tool["tool_id"]] = tool
     elif server == AGNES_MCP_SERVER:
-        if "." in rest:
-            for tool in _passthrough_index():
-                if rest == f"{tool['source_name']}.{tool['exposed_name']}":
-                    passthrough[tool["tool_id"]] = tool
-        elif rest in approvable_agnes_tool_names(False):
+        if rest in approvable_agnes_tool_names(False):
             foundation = rest
+        else:
+            passthrough = agnes_passthrough_matches(rest, _passthrough_index)
     elif server == FOUNDATION_MCP_SERVER:
         if _is_foundation_namespace_name(rest):
             if rest in approvable_native_foundation_tool_names():

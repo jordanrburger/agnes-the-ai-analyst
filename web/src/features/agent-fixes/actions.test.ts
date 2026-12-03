@@ -50,6 +50,25 @@ describe('matchTool', () => {
     expect(matchTool(available, 'mcp__teams__post_message')?.key).toBe('teams:post_message')
     expect(matchTool(available, 'post_message')).toBeNull()
   })
+
+  it('resolves the name a run sends for a connection tool to its tool key', () => {
+    const available = [
+      { key: 'tool:src_a_id__search_items', label: 'search_items', source: 'src_a' },
+      { key: 'tool:src_b_id__search', label: 'search', source: 'src_b' },
+    ] as never
+    for (const name of ['mcp__agnes__src_a_search_items', 'mcp__agnes__src_a.search_items']) {
+      expect(matchTool(available, name)?.key).toBe('tool:src_a_id__search_items')
+    }
+    expect(matchTool(available, 'mcp__other__src_a_search_items')).toBeNull()
+  })
+
+  it('refuses an underscore name two connection tools could mean', () => {
+    const available = [
+      { key: 'tool:t_ab_c', label: 'c', source: 'a_b' },
+      { key: 'tool:t_a_bc', label: 'b_c', source: 'a' },
+    ] as never
+    expect(matchTool(available, 'mcp__agnes__a_b_c')).toBeNull()
+  })
 })
 
 describe('applyFix', () => {

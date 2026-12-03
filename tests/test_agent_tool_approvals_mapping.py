@@ -68,9 +68,29 @@ class TestNativeRunnerNames:
         assert ta.tool_approval_keys_for_frame("mcp__agnes__catalog", "ag_1") == []
 
     def test_the_native_runner_never_matches_on_a_bare_segment(self):
-        # Native passthrough names are always `<source>.<exposed>`; a bare
-        # `search` under the agnes server is not a passthrough tool.
         assert ta.tool_approval_keys_for_frame("mcp__agnes__create_pr", "ag_1") == []
+
+    def test_the_underscore_form_of_a_passthrough_name_maps_to_its_keys(self):
+        assert ta.tool_approval_keys_for_frame("mcp__agnes__github_create_pr", "ag_1") == [
+            "tool:t_gh_pr",
+            "source:src_gh",
+        ]
+
+    def test_an_underscore_name_two_tools_could_mean_is_refused(self, monkeypatch):
+        split = [
+            dict(_TOOLS[0], tool_id="t_ab_c", source_id="src_ab", source_name="a_b", exposed_name="c"),
+            dict(_TOOLS[0], tool_id="t_a_bc", source_id="src_a", source_name="a", exposed_name="b_c"),
+        ]
+        monkeypatch.setattr(ta, "_passthrough_index", lambda: split)
+        assert ta.tool_approval_keys_for_frame("mcp__agnes__a_b_c", "ag_1") == []
+        assert ta.tool_approval_keys_for_frame("mcp__agnes__a_b.c", "ag_1") == ["tool:t_ab_c", "source:src_ab"]
+        assert ta.read_only_tool_for_frame("mcp__agnes__a_b_c") is None
+
+    def test_a_stdio_tool_name_is_never_a_passthrough_tool(self, monkeypatch):
+        clash = dict(_TOOLS[0], tool_id="t_clash", source_name="report", exposed_name="issue", read_only=True)
+        monkeypatch.setattr(ta, "_passthrough_index", lambda: [*_TOOLS, clash])
+        assert ta.tool_approval_keys_for_frame("mcp__agnes__report_issue", "ag_1") == ["agnes:report_issue"]
+        assert ta.read_only_tool_for_frame("mcp__agnes__report_issue") is None
 
     def test_another_server_is_not_agnes_on_the_native_runner(self):
         # A plugin's MCP server exposing a same-named tool must not inherit

@@ -944,6 +944,8 @@ def test_a_schedule_gets_every_read_of_the_connections_it_uses_but_writes_only_b
     assert [bool(g.get("implied")) for g in checked.grants] == [False, True]
     writes = check_schedule_tools(agent, "owner1", ["Linear.create_issue"])
     assert writes.keys == ["tool:l1", "tool:l2", "tool:l3"]
+    for name in ("Linear_create_issue", "mcp__agnes__Linear_create_issue"):
+        assert check_schedule_tools(agent, "owner1", [name]).keys == ["tool:l1", "tool:l2", "tool:l3"]
 
 
 def test_a_run_nobody_watches_is_not_offered_tools_it_could_only_have_refused(world):
