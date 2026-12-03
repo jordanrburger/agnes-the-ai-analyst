@@ -10,6 +10,7 @@ import type { PanelConversation, PanelFileAction } from '../agent-conversation/m
 import { PanelSkeleton } from '../agents-list/skeletons'
 import { agentDetailKey } from '../agents-list/agentQueries'
 import { unwrap } from '../../api/errors'
+import { readBootstrap } from '../../bootstrap'
 import { RunDetail } from '../agent-conversation/RunDetail'
 import { PlaceAbout, peopleAvailable } from '../agent-panel/PlaceAbout'
 import { useRunStopping, useStopRun } from '../agents-list/runStop'
@@ -43,6 +44,14 @@ const PANEL_KEYS = new Set([
   'agent-panel-run-files',
 ])
 const PANEL_PARTS = new Set(['place', 'voice', 'credentials', 'triggers'])
+
+function walletOn(): boolean {
+  try {
+    return readBootstrap().switches?.wallet === true
+  } catch {
+    return false
+  }
+}
 
 function SettleProbe({
   quick,
@@ -325,7 +334,12 @@ export function CompactAgentPanel({
               />
             )}
             {canManage ? <ReachCard api={panelApi.client} agentId={agent.id} /> : null}
-            <BudgetCard api={panelApi} agentId={agent.id} recipient={recipient} />
+            <BudgetCard
+              api={panelApi}
+              agentId={agent.id}
+              recipient={recipient}
+              wallet={walletOn()}
+            />
             {peopleAvailable() && !agent.is_default ? (
               <PlaceAbout
                 withResponsibilities={false}

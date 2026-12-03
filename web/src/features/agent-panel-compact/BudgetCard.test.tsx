@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import type { ApiClient } from '../../api/client'
@@ -32,11 +32,13 @@ function setup({
   budgetsFail,
   funding,
   recipient = false,
+  wallet = true,
 }: {
   rows?: Mandate[]
   budgetsFail?: ApiError
   funding?: { source: 'own' | 'shared' | 'none'; payer_name?: string }
   recipient?: boolean
+  wallet?: boolean
 } = {}) {
   const client = {
     POST: vi.fn().mockResolvedValue(ok({ ...MANDATE, id: 'm2' })),
@@ -50,7 +52,7 @@ function setup({
   } as unknown as CompactPanelApi
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <BudgetCard api={api} agentId="a1" recipient={recipient} />
+      <BudgetCard api={api} agentId="a1" recipient={recipient} wallet={wallet} />
     </QueryClientProvider>,
   )
   return client
@@ -62,6 +64,18 @@ describe('BudgetCard', () => {
     await waitFor(() => expect(api.GET).not.toHaveBeenCalled())
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(screen.queryByText('Spending')).toBeNull()
+  })
+
+  it('offers nothing where the wallet is off, and keeps an existing budget read-only', async () => {
+    const off = setup({ wallet: false, recipient: true })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(screen.queryByText('Spending')).toBeNull()
+    expect(off.GET).not.toHaveBeenCalled()
+    cleanup()
+    setup({ wallet: false, rows: [MANDATE] })
+    expect(await screen.findByText('Spending')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Revoke' })).toBeNull()
   })
 
   it('sets a budget when there is none', async () => {

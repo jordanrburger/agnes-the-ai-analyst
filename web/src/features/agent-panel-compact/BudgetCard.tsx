@@ -40,10 +40,12 @@ export function BudgetCard({
   api,
   agentId,
   recipient = false,
+  wallet = false,
 }: {
   api: CompactPanelApi
   agentId: string
   recipient?: boolean
+  wallet?: boolean
 }) {
   const queryClient = useQueryClient()
   const client = useMemo(() => moreApi(api.client), [api.client])
@@ -58,7 +60,7 @@ export function BudgetCard({
   const funding = useQuery({
     queryKey: [...budgetsKey, 'funding'],
     queryFn: () => client.funding(agentId),
-    enabled: recipient,
+    enabled: recipient && wallet,
     retry: false,
   })
   const [draft, setDraft] = useState<Draft | null>(null)
@@ -138,7 +140,9 @@ export function BudgetCard({
         />
       </PanelCard>
     )
-  if (budgets.isError || budgets.isPending || (recipient && funding.isPending)) return null
+  if (budgets.isError || budgets.isPending || (recipient && wallet && funding.isPending))
+    return null
+  if (!wallet && shown.length === 0) return null
   const shared = recipient && !standing && funding.data?.source === 'shared'
   const payer = funding.data?.payer_name || "the agent's owner"
   const first = shown[0]
@@ -196,7 +200,7 @@ export function BudgetCard({
           ))}
         </ul>
       ) : null}
-      {standing && draft?.kind !== 'edit' ? (
+      {wallet && standing && draft?.kind !== 'edit' ? (
         <>
           <p className="agent-panel__quiet">{mandateExpiry(standing)}</p>
           <div className="agent-panel-compact__actions">
@@ -224,7 +228,7 @@ export function BudgetCard({
           </div>
         </>
       ) : null}
-      {!standing && draft?.kind !== 'create' ? (
+      {wallet && !standing && draft?.kind !== 'create' ? (
         <>
           {shared ? (
             <>

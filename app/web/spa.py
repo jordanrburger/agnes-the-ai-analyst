@@ -2423,6 +2423,7 @@ def build_bootstrap(
         "diagram_full_screen": bool(switch_value("diagram_full_screen")),
         "better_search": bool(switch_value("better_search")),
         "brain_score": bool(switch_value("brain_score")),
+        "wallet": bool(switch_value("wallet")),
     }
     if any(switches.values()) or (uid is not None and route.path == "/dashboard"):
         bootstrap["switches"] = switches
