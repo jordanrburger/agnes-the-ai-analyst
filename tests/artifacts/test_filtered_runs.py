@@ -30,6 +30,7 @@ from tests.artifacts.test_live_data import (  # noqa: F401
 from tests.artifacts.test_verified_numbers import (  # noqa: F401
     ENTRY,
     METRIC_ID,
+    TABLE_ROW,
     _metric_governance_on,
     catalog,
     live,
@@ -1119,7 +1120,7 @@ def test_the_reader_host_query_route_answers_exactly_as_before_the_compute_core(
     live = runs.live
     live.manifest(pub)
     if case == "remote":
-        catalog.rows[0]["query_mode"] = "remote"
+        catalog.rows = [{**TABLE_ROW, "query_mode": "remote"}]
     hold = {"state": "pending", "error": "code_review_pending", "message": "after the check"}
     monkeypatch.setattr(code_review, "request_current_review", lambda artifact, version: None)
     monkeypatch.setattr(
@@ -1144,6 +1145,7 @@ def test_the_reader_host_query_route_answers_exactly_as_before_the_compute_core(
     )
     _freeze_direct_clocks(monkeypatch)
     answer = _reader_host_answer(live, pub, {"queries": body, "generation": 7})
+    print("GOLDEN", case, repr(answer))
     wait_until(lambda: _direct_admissions() == 0 and len(finished) == len(timings), timeout=30)
     if isinstance(expected, tuple):
         assert answer == {"refused": expected}
