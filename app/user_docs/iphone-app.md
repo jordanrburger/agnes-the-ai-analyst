@@ -303,6 +303,31 @@ summary and the link. Only the answers to your iPhone messages are shorter:
 when you carry on in the same conversation on the web, the answers there look
 as they always do.
 
+### Dictating a message
+
+Tap the microphone next to the message box and speak; the same microphone is in the **Ask** box. The text appears in the
+box as you talk, after anything you already typed, and you can edit it before
+you send. Only one dictation runs at a time: starting one stops the other. Nothing is sent until you press the send button, and dictation never
+answers an approval or a question card.
+
+- **Stopping.** Tap the microphone again. Dictation also stops after a few
+  seconds of silence, after two minutes, when you leave the conversation or
+  the app, when a call or another app takes the microphone, and when you switch
+  accounts.
+- **Language.** Dictation understands Czech or English. It starts in Czech if
+  your iPhone's first language is Czech, otherwise in English; change it in
+  **More** under **Dictation language**.
+- **On the iPhone or on Apple's servers.** The app recognises speech on the
+  iPhone whenever the iPhone can. On iOS 26 or later the first dictation in a
+  language may download Apple's speech model; the microphone shows the
+  progress. When the iPhone cannot recognise the chosen language itself, the
+  app asks once for that language whether to send your voice to Apple's speech
+  recognition servers or keep typing; change that answer in **More**. The app
+  does not keep the audio.
+- **Permissions.** The first time, iOS asks to let the app use the microphone
+  and speech recognition. If you said no, the app shows a short note with a
+  link to Settings.
+
 ### What an answer can show
 
 Answers look the way they do on the web:
@@ -617,7 +642,8 @@ server's address. **Open {{ brand }} in Safari** opens the server's home
 page; the rows under **On the web** open Settings, your Inbox, your Library,
 Knowledge, Workflows, Channels, the Documentation and What's new in Safari
 with one tap. Safari may ask you to sign in to this server once, because the
-app's sign-in is not shared with Safari. **Sign out** is at the bottom.
+app's sign-in is not shared with Safari. **Dictation language** chooses
+Czech or English for dictating messages. **Sign out** is at the bottom.
 
 ## When the connection drops
 
