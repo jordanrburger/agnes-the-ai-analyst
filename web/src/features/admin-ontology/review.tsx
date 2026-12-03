@@ -727,11 +727,25 @@ function ReviewQueue({
   const [page, setPage] = useState({ key, limit: PAGE })
   const limit = page.key === key ? page.limit : PAGE
 
-  const matches = (name: string, spec: Record<string, unknown>) =>
-    matchesAllTerms([name, typeDescription(spec), ...synonymsOf(spec)], search.term)
-  const shownSuggestions = suggestions.filter((item) => matches(item.name, item.spec))
-  const shownWaiting = waiting.filter((type) => matches(type.name, type.spec))
-  const shownDone = done.filter((type) => matches(type.name, type.spec))
+  const matches = ({ kind, name, spec }: Entry) => {
+    const example = exampleOf(spec)
+    return matchesAllTerms(
+      [
+        name,
+        KIND_WORD[kind],
+        typeDescription(spec),
+        ...synonymsOf(spec),
+        String(spec.src || ''),
+        String(spec.dst || ''),
+        example?.quote ?? '',
+        example?.document ?? '',
+      ],
+      search.term,
+    )
+  }
+  const shownSuggestions = suggestions.filter(matches)
+  const shownWaiting = waiting.filter(matches)
+  const shownDone = done.filter(matches)
   const total = types.length + suggestions.length
   const found = { suggested: shownSuggestions, review: shownWaiting, done: shownDone }[current]
   const left = current === 'done' ? 0 : Math.max(found.length - limit, 0)
