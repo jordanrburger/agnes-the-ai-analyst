@@ -20,6 +20,7 @@ import {
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import {
+  BanIcon,
   CheckIcon,
   CircleAlertIcon,
   LoaderCircleIcon,
@@ -90,6 +91,8 @@ import {
   isDot,
   laneZoom,
   FIT_FLOOR,
+  MAP_HEIGHT,
+  MAP_WIDTH,
   readableFit,
   laneFit,
   scrollToShow,
@@ -356,11 +359,20 @@ function ProblemMark({ problem }: { problem: FlowProblem }) {
   )
 }
 
-export type RunState = 'done' | 'running' | 'failed' | 'needs' | 'stopped' | 'pending' | 'plain'
+export type RunState =
+  | 'done'
+  | 'running'
+  | 'failed'
+  | 'needs'
+  | 'stopped'
+  | 'rejected'
+  | 'pending'
+  | 'plain'
 
 export function runStateOf(status: FlowStatus | undefined): RunState {
   if (!status || status.skipped) return 'pending'
   if (status.finished) return 'done'
+  if (status.rejected) return 'rejected'
   switch (status.tone) {
     case 'failed':
       return 'failed'
@@ -382,6 +394,7 @@ const STATE_GLYPH: Partial<
   failed: XIcon,
   needs: TriangleAlertIcon,
   stopped: OctagonAlertIcon,
+  rejected: BanIcon,
 }
 
 function CompactBody({ spec, state }: { spec: FlowNodeSpec; state: RunState }) {
@@ -872,6 +885,8 @@ export interface FlowDiagramProps {
   compact?: boolean
 }
 
+type FlowBandBox = NonNullable<FlowLayout['lanes']>[number]
+
 interface Overlay {
   statuses: FlowDiagramProps['statuses']
   selectedId: string | null | undefined
@@ -889,6 +904,7 @@ interface Overlay {
   movable?: ReadonlyMap<string, readonly string[]>
   compact?: boolean
   bandWidth?: number
+  bandHeight?: number
 }
 
 function filled(
@@ -957,6 +973,10 @@ function toFlow(
   const byLane = new Map((props.lanes ?? []).map((lane) => [lane.id, lane]))
   const view = props.bandWidth ?? layout.width
   const bandSpan = Math.max(layout.width, view / laneZoom(layout, view)) + CARD_WIDTH
+  const lastBand = (layout.lanes ?? []).reduce<FlowBandBox | null>(
+    (last, band) => (last === null || band.y > last.y ? band : last),
+    null,
+  )?.id
   const bands: Node[] = (layout.lanes ?? []).map(
     (band) =>
       ({
@@ -964,7 +984,10 @@ function toFlow(
         type: 'lane',
         position: { x: -BAND_OVERHANG, y: band.y },
         width: bandSpan + 2 * BAND_OVERHANG,
-        height: band.height,
+        height:
+          band.id === lastBand
+            ? Math.max(band.height, (props.bandHeight ?? 0) - band.y)
+            : band.height,
         zIndex: 1,
         style: { pointerEvents: 'none' },
         draggable: false,
@@ -1390,8 +1413,9 @@ function Canvas({
   const baseWidth = frameWidth - CONTROLS_GUTTER
   const showMap =
     controlled &&
-    (layout.height > MAP_MIN_HEIGHT || layout.lanes !== undefined) &&
-    (layout.width * laneZoom(layout, baseWidth) > baseWidth || layout.height > MAX_FRAME)
+    (layout.lanes !== undefined ||
+      (layout.height > MAP_MIN_HEIGHT &&
+        (layout.width * laneZoom(layout, baseWidth) > baseWidth || layout.height > MAX_FRAME)))
   const gutter = !controlled ? 0 : showMap ? MAP_GUTTER : CONTROLS_GUTTER
   const [zoomHost, setZoomHost] = useState<HTMLDivElement | null>(null)
   const width = frameWidth - gutter
@@ -1444,10 +1468,12 @@ function Canvas({
         movable,
         compact,
         bandWidth: width,
+        bandHeight: layout.lanes && compact ? height / FIT_FLOOR : 0,
       }),
     [
       compact,
       width,
+      height,
       layout,
       specs,
       edges,
@@ -1471,6 +1497,7 @@ function Canvas({
   const zoomFloor = layout.lanes && compact ? FIT_FLOOR : MIN_ZOOM
   const atFloor = useStore((state) => state.transform[2] <= zoomFloor + 0.001)
   const wider = layout.width * laneZoom(layout, width) > width
+  const fadeRoom = gutter > 0 && wider ? FADE_WIDTH : 0
   const fitRef = useRef<(wide?: boolean) => Promise<unknown>>(() => Promise.resolve())
   const fitLanes = (wide = false) => {
     const inset = layout.lanes ? (layout.labelWidth ?? 0) : 0
@@ -1498,7 +1525,7 @@ function Canvas({
     const view = getViewport()
     const left = box.x * view.zoom + view.x
     const right = left + box.width * view.zoom
-    const edge = width - coveredRight - REVEAL_GAP
+    const edge = width - coveredRight - REVEAL_GAP - fadeRoom
     const start = (layout.lanes ? (layout.labelWidth ?? 0) * view.zoom : 0) + REVEAL_GAP
     let shift = right > edge ? edge - right : 0
     if (left + shift < start) shift = start - left
@@ -1540,7 +1567,7 @@ function Canvas({
     if (pinned) {
       const base = pinnedViewport(layout, width)
       const target = !floating && startAt ? absoluteBox(layout, startAt) : undefined
-      const edge = width - REVEAL_GAP
+      const edge = width - REVEAL_GAP - fadeRoom
       const reach = target ? target.x + target.width : 0
       const view =
         layout.lanes && target && reach * base.zoom > edge
@@ -1567,6 +1594,7 @@ function Canvas({
     fitView,
     setViewport,
     layout,
+    fadeRoom,
     settledHeight,
     narrow,
     width,
@@ -1600,7 +1628,7 @@ function Canvas({
                   [-BAND_OVERHANG, -BAND_OVERHANG],
                   [
                     layout.width + BAND_OVERHANG + (gutter > 0 ? CARD_WIDTH : 0),
-                    layout.height + BAND_OVERHANG,
+                    Math.max(layout.height, compact ? height / FIT_FLOOR : 0) + BAND_OVERHANG,
                   ],
                 ]
               : undefined
@@ -1657,7 +1685,7 @@ function Canvas({
                   nodeStrokeColor={miniMapColor}
                   maskStrokeColor="var(--ds-text-primary)"
                   maskStrokeWidth={2}
-                  style={{ width: 120, height: 64 }}
+                  style={{ width: MAP_WIDTH, height: MAP_HEIGHT }}
                 />,
                 zoomHost,
               )
@@ -1763,6 +1791,7 @@ function editable(target: EventTarget | null): boolean {
 }
 
 const REVEAL_GAP = 24
+const FADE_WIDTH = 36
 const CONTROLS_ROOM = 40
 const CONTROLS_GUTTER = 48
 const MAP_GUTTER = 144
@@ -2060,12 +2089,15 @@ function Legend({ lanes }: { lanes: readonly FlowLane[] }) {
   )
 }
 
+const REJECTED_WORD = 'Rejected'
+
 const STATE_KEY: readonly (readonly [RunState, string])[] = [
   ['done', DONE_WORD],
   ['running', STATUS_WORDS.running],
   ['failed', STATUS_WORDS.failed],
   ['needs', STATUS_WORDS['needs-you']],
   ['stopped', STATUS_WORDS.stopped],
+  ['rejected', REJECTED_WORD],
   ['pending', STATUS_WORDS.scheduled],
 ]
 
@@ -2078,11 +2110,13 @@ function StateLegend({
 }) {
   const present = new Set<RunState>()
   const skipped = new Set<string>()
+  let rejectedWord: string = REJECTED_WORD
   for (const node of nodes) {
     if (!['card', 'gate', 'stack'].includes(node.shape)) continue
     const status = statuses[node.id]
     present.add(runStateOf(status))
     if (status?.skipped) skipped.add(status.label)
+    if (status?.rejected) rejectedWord = status.label
   }
   const shown = STATE_KEY.filter(([state]) => present.has(state))
   const pendingWord = skipped.has("Didn't run") ? "Didn't run" : STATUS_WORDS.scheduled
@@ -2091,7 +2125,7 @@ function StateLegend({
       {shown.map(([state, word]) => (
         <span key={state} className="flow-diagram__state" data-state={state}>
           <span className="flow-diagram__state-swatch" />
-          {state === 'pending' ? pendingWord : word}
+          {state === 'pending' ? pendingWord : state === 'rejected' ? rejectedWord : word}
         </span>
       ))}
     </div>

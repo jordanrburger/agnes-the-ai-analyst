@@ -47,6 +47,7 @@ export interface StepCardProps {
   title: string
   kindLabel?: string
   taken?: string
+  asksApproval?: boolean
   status: { tone: StatusTone; label: string }
   steps: readonly RunStep[]
   sentBack: boolean
@@ -205,10 +206,14 @@ function InThisRun({
   from,
   to,
   taken,
+  asksApproval,
   waits,
   person,
   done,
-}: Pick<StepCardProps, 'steps' | 'title' | 'sentBack' | 'finished' | 'from' | 'to' | 'taken'> & {
+}: Pick<
+  StepCardProps,
+  'steps' | 'title' | 'sentBack' | 'finished' | 'from' | 'to' | 'taken' | 'asksApproval'
+> & {
   waits?: ReactNode
   person: boolean
   done: boolean
@@ -241,7 +246,9 @@ function InThisRun({
             </div>
           ) : simulated ? (
             <p className="tw:m-0 tw:text-sm">
-              Test run: nothing was changed, and the approval was simulated, so nobody was asked.
+              {asksApproval
+                ? 'Test run: nothing was changed, and the approval was simulated, so nobody was asked.'
+                : 'Test run: nothing was changed.'}
             </p>
           ) : (
             <>
@@ -279,6 +286,7 @@ export function StepCard({
   title,
   kindLabel,
   taken,
+  asksApproval,
   status,
   steps,
   sentBack,
@@ -365,6 +373,7 @@ export function StepCard({
             from={from}
             to={to}
             taken={taken}
+            asksApproval={asksApproval}
             waits={
               last?.waits_for && titles ? (
                 <StepWaitPanel

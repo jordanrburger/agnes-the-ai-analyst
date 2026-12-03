@@ -82,6 +82,7 @@ export interface FlowStatus {
   label: string
   finished?: boolean
   skipped?: boolean
+  rejected?: boolean
 }
 
 export interface FlowProblem {
@@ -451,10 +452,11 @@ interface LabelBox {
   bottom: number
 }
 
-const LABEL_GAP = 2
+const LABEL_GAP = 4
+const LANE_CLEAR = 4
 const BADGE_ROOM = 10
 const HEADER_BAND = 30
-const LABEL_STOPS = [0.5, 0.3, 0.7, 0.15, 0.85] as const
+const LABEL_STOPS = [0.5, 0.3, 0.7, 0.15, 0.85, 0.4, 0.6, 0.22, 0.78] as const
 
 function labelBox(at: Point, text: string): LabelBox {
   const [width, height] = labelSize(text)
@@ -483,12 +485,28 @@ export function spreadLabels(
     }))
   const taken: LabelBox[] = []
   const free = (box: LabelBox) => !taken.some((other) => clashes(box, other))
+  const lines = edges.flatMap((edge) =>
+    edge.points.slice(1).map((point, i) => {
+      const a = edge.points[i] as Point
+      return {
+        id: edge.id,
+        box: {
+          left: Math.min(a.x, point.x),
+          right: Math.max(a.x, point.x),
+          top: Math.min(a.y, point.y),
+          bottom: Math.max(a.y, point.y),
+        },
+      }
+    }),
+  )
   return edges.map((edge) => {
     if (!edge.label || !edge.labelAt || edge.points.length < 2) return edge
     const text = edge.label
+    const clearOfLines = (box: LabelBox) =>
+      !lines.some((line) => line.id !== edge.id && clashes(box, line.box))
     const fits = (at: Point) => {
       const box = labelBox(at, text)
-      return free(box) && !headers.some((header) => clashes(box, header))
+      return free(box) && clearOfLines(box) && !headers.some((header) => clashes(box, header))
     }
     let at = edge.labelAt
     if (!fits(at)) {
@@ -768,7 +786,22 @@ export function laneRows(
     )
     if (t.x - s.x >= gap && !(between && sameRow(a.id, b.id))) {
       if (s.y === t.y) return [s, t]
-      const mid = s.x + gap / 2
+      const top = Math.min(s.y, t.y)
+      const bottom = Math.max(s.y, t.y)
+      const solid = [...placed.values()].filter((n) => !n.group)
+      const clear = (x: number) =>
+        !solid.some(
+          (n) =>
+            n.x - LANE_CLEAR < x &&
+            x < n.x + n.width + LANE_CLEAR &&
+            n.y < bottom &&
+            top < n.y + n.height,
+        )
+      const stops = [
+        s.x + gap / 2,
+        ...solid.map((n) => n.x + n.width + gap / 2).sort((x, y) => x - y),
+      ].filter((x) => x >= s.x + gap / 2 && x <= t.x - gap / 2)
+      const mid = stops.find(clear) ?? s.x + gap / 2
       return [s, { x: mid, y: s.y }, { x: mid, y: t.y }, t]
     }
     const gutter = trackTop(seat) - pad / 2
@@ -830,7 +863,15 @@ export const LANE_MIN_ZOOM = 0.85
 export const FIT_FLOOR = 0.5
 export const FIT_LONG_ZOOM = 0.85
 export const LANE_MIN_FRAME = 140
-export const LANE_CONTROLS_FRAME = 208
+export const ZOOM_BUTTON_SIZE = 32
+export const ZOOM_GAP = 4
+export const MAP_MARGIN = 8
+export const MAP_WIDTH = 120
+export const MAP_HEIGHT = 64
+export const ZOOM_PAD_BOTTOM = 8
+export const VOICE_ROOM = 72
+export const LANE_CONTROLS_FRAME =
+  3 * ZOOM_BUTTON_SIZE + 3 * ZOOM_GAP + MAP_MARGIN + MAP_HEIGHT + ZOOM_PAD_BOTTOM + VOICE_ROOM
 export const LANE_MIN_HEIGHT = 72
 
 export const laneZoom = (layout: Pick<FlowLayout, 'width'>, width: number): number =>
@@ -869,13 +910,13 @@ export function laneFit(
   height: number,
 ): { x: number; y: number; zoom: number } {
   const whole = width / Math.max(1, bounds.width + 2 * LANE_FIT_GAP)
-  const zoom = Math.min(1, Math.max(FIT_FLOOR, whole))
-  const x =
-    whole >= FIT_FLOOR
-      ? (width - bounds.width * zoom) / 2 - bounds.x * zoom
-      : -bounds.x * zoom + LANE_FIT_GAP
-  const room = height - bounds.height * zoom
-  return { x, y: (room > 0 ? room / 2 : 0) - bounds.y * zoom, zoom }
+  if (whole >= FIT_FLOOR) {
+    const zoom = Math.min(1, whole)
+    return { x: (width - bounds.width * zoom) / 2 - bounds.x * zoom, y: 0 - bounds.y * zoom, zoom }
+  }
+  const byHeight = height / Math.max(1, bounds.height)
+  const zoom = Math.min(FIT_LONG_ZOOM, Math.max(FIT_FLOOR, byHeight))
+  return { x: -bounds.x * zoom + LANE_FIT_GAP, y: 0 - bounds.y * zoom, zoom }
 }
 
 export function scrollToShow(input: {
@@ -1054,6 +1095,7 @@ export function foldRows(row: FlowLayout, width: number): FlowLayout {
   const gapsOf = (edge: PlacedEdge): number[] => {
     const from = bandOf.get(edge.from) as number
     const to = bandOf.get(edge.to) as number
+    if (to < from) return [from, Math.max(0, to - 1)]
     return to > from + 1 ? [from, to - 1] : [Math.max(0, to - 1)]
   }
   const tracks = new Map<number, PlacedEdge[]>()
@@ -1075,7 +1117,8 @@ export function foldRows(row: FlowLayout, width: number): FlowLayout {
     band.dy = cursor - band.top
     cursor = band.bottom + band.dy + gapHeight(index)
   })
-  const height = cursor - gapHeight(bands.length - 1) + FOLD_MARGIN
+  const height =
+    cursor - (tracks.has(bands.length - 1) ? 0 : gapHeight(bands.length - 1)) + FOLD_MARGIN
   const shift = (index: number, point: Point): Point => {
     const band = bands[index] as Band
     return { x: point.x - band.left + FOLD_EDGE, y: point.y + band.dy }

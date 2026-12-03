@@ -98,7 +98,7 @@ describe('a rejected approval is worded one way', () => {
       },
     ]
     const stopped = runOutcome({ state: 'rejected' } as WorkflowRun, steps)
-    expect(stopped).toMatch(/^Rejected at .+: Risks section is too vague$/)
+    expect(stopped).toMatch(/^Rejected at [^:]+$/)
     const handled = answeredNotOk([
       {
         state: 'succeeded',

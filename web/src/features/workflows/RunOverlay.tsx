@@ -101,6 +101,7 @@ export function overlayStatuses(
       statuses[node.id] = {
         tone: 'stopped',
         label: notOkAnswer(newest.output) === 'Reject' ? 'Rejected' : 'Not OK',
+        rejected: true,
       }
     else if (newest && stepState(newest) !== 'succeeded') {
       const approval = approvalOf(newest)
@@ -108,6 +109,7 @@ export function overlayStatuses(
         statuses[node.id] = {
           tone: 'stopped',
           label: approval.outcome === 'expired' ? STATUS_WORDS.stopped : 'Refused',
+          rejected: approval.outcome !== 'expired',
         }
     }
   }
@@ -612,6 +614,7 @@ export function RunOverlayDiagram({
                 (isRepeat ? 'Repeat step' : info.outcomes ? 'Decision' : undefined)
               }
               taken={repeatRounds() ?? takenWords(info, last)}
+              asksApproval={info.gated === true || info.gate === true}
               status={
                 repeatStatus() ??
                 statuses[opened] ?? { tone: 'stopped', label: STATUS_WORDS.stopped }
