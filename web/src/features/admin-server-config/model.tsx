@@ -8,6 +8,7 @@ import {
 import type { ReactNode } from 'react'
 import type { NoteItem } from '../../patterns/Note'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
+import { QUICK_FILTER_THRESHOLD } from '../../patterns/quickFilter'
 import type { AttentionItem, SetupStep } from '../../patterns/SettingsOverview'
 import {
   settingAnchor,
@@ -232,6 +233,10 @@ function offerSearchProviders(data: SettingsResponse, byKey: Map<string, Setting
         unavailable:
           'Turn on “Route AI calls by task”, then add an “Other compatible service” provider on the AI page.',
       })
+    if (item.options.length > QUICK_FILTER_THRESHOLD) {
+      item.control = 'model'
+      item.pickOnly = true
+    }
     if (picked && byKey.get(`${part}.url`)?.value)
       item.warning ??= 'The address below is set, so this provider is not used.'
   }
