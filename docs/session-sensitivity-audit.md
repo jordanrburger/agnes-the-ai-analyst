@@ -71,12 +71,13 @@ A session counts as ended once it has been quiet for `quiet_minutes`.
 1. Agnes reads the session from where it is stored: the session store (live
    telemetry and uploads it has), the uploaded transcript files, or the chat
    messages. It normalises them into events, strips the client's injected
-   reminders, runs the built-in secret scan on each event's text and keeps
-   only whether it found a key or token, then replaces known secret shapes
-   with `<secret>` (in the events and in the raw transcript lines an HTTP
-   provider receives). The scan's result becomes the `secrets` category of
-   the rating. The scan also finds AWS keys and private keys, which the mask
-   does not replace, so the provider still receives those.
+   reminders, replaces every known key shape with `<secret>` (in the events
+   and in the raw transcript lines an HTTP provider receives) and keeps only
+   whether it replaced one. The shapes are the built-in secret scan's (API
+   keys, GitHub and Slack tokens, AWS access keys, whole private key blocks)
+   plus JSON web tokens and shorter `sk-` and `ghp_` keys, so every key the
+   scan finds is masked and every masked key counts. That result becomes the
+   `secrets` category of the rating.
 2. It sends the whole session to the provider: the built-in provider cuts it
    into chunks of up to `seal_chars` characters and sends each chunk it has
    not rated before (same text, model and questions version) to the model

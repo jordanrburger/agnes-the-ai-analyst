@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from src.session_telemetry.clients import STORED_CLIENTS
+from src.store_guardrails.static_scan import SECRET_PATTERNS
 
 STORE_CLIENTS = STORED_CLIENTS
 CHAT_SURFACE_ORIGINS = {
@@ -22,11 +23,18 @@ CHAT_SURFACE_ORIGINS = {
 }
 SUMMARY_PREFIX = "This session is being continued"
 SECRET_PLACEHOLDER = "<secret>"
+# The scanner's key shapes plus wider session ones; every match is masked and
+# counts as a secret. `\b` keeps a word such as task-management-service unmasked.
 _SECRET = re.compile(
-    r"sk-[A-Za-z0-9_\-]{12,}"
-    r"|eyJ[A-Za-z0-9_\-]{5,}\.eyJ[A-Za-z0-9_\-]{5,}\.[A-Za-z0-9_\-]+"
-    r"|ghp_[A-Za-z0-9]{20,}"
-    r"|xox[abprs]-[A-Za-z0-9\-]{10,}"
+    "|".join(
+        [
+            r"\bsk-[A-Za-z0-9_\-]{12,}",
+            r"\beyJ[A-Za-z0-9_\-]{5,}\.eyJ[A-Za-z0-9_\-]{5,}\.[A-Za-z0-9_\-]+",
+            r"\bghp_[A-Za-z0-9]{20,}",
+            r"\bxox[abprs]-[A-Za-z0-9\-]{10,}",
+            *(regex.pattern for regex in SECRET_PATTERNS),
+        ]
+    )
 )
 _INJECTED = re.compile(
     r"<(system-reminder|user-prompt-submit-hook|local-command-caveat)>.*?</\1>",
@@ -62,11 +70,8 @@ def _event(key: str, role: str, text: str, at: datetime | None) -> SessionEvent 
         return None
     if role == "user" and text.startswith(SUMMARY_PREFIX):
         role = "summary"
-    from src.store_guardrails.static_scan import secret_findings
-
-    found = bool(secret_findings(text))
-    text = mask_secrets(text)
-    return SessionEvent(key, role, text, at, hashlib.sha256(f"{role}\n{text}".encode()).hexdigest(), found)
+    text, found = _SECRET.subn(SECRET_PLACEHOLDER, text)
+    return SessionEvent(key, role, text, at, hashlib.sha256(f"{role}\n{text}".encode()).hexdigest(), found > 0)
 
 
 def _tool_call_text(tool_name: str | None, content: str | None, attrs: dict) -> str:

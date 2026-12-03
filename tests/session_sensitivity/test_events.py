@@ -91,21 +91,55 @@ def test_sha_changes_when_text_changes(store):
     assert first.sha256 != second.sha256
 
 
-def test_secret_flag_follows_the_scanner_not_the_mask(store):
-    texts = ["key sk-" + "a" * 32, "key sk-" + "a" * 31, "the task-management-service"]
+AWS = "AKIA" + "ABCDEFGHIJKLMNOP"
+PEM_HEAD = "-----BEGIN " + "RSA PRIVATE KEY-----"
+PEM_FOOT = "-----END " + "RSA PRIVATE KEY-----"
+PEM = f"{PEM_HEAD}\nMIIBOgIBAAJBAKj34GkxFhD90vcNLYLInFEX6Ppy1tPf9Cnzj4p4WGeKLs1Pt8Qu\nKUpRKfFLfRYC9AIKjbJTWit+CqvjWYzvQwECAwEAAQ==\n{PEM_FOOT}"
+
+
+def _texts(store, texts):
     for index, text in enumerate(texts):
         store.append(_row(f"p:{index}", "prompt", text))
-    found, short, word = ev.session_events("t1", "u1")[0]
-    assert (found.has_secret, short.has_secret, word.has_secret) == (True, False, False)
-    assert found.text == "key " + ev.SECRET_PLACEHOLDER
-    assert word.text != texts[2]
-    assert found.sha256 == hashlib.sha256(f"user\n{found.text}".encode()).hexdigest()
+    return ev.session_events("t1", "u1")[0]
 
 
-def test_an_aws_key_is_flagged_but_not_masked(store):
-    store.append(_row("p:0", "prompt", "key AKIAABCDEFGHIJKLMNOP"))
-    (event,) = ev.session_events("t1", "u1")[0]
-    assert event.has_secret and event.text == "key AKIAABCDEFGHIJKLMNOP"
+def test_every_key_the_scan_finds_is_masked_and_counted(store):
+    found = _texts(store, [f"key {AWS}", f"key:\n{PEM}\nthanks", "ok"])
+    assert [(event.text, event.has_secret) for event in found] == [
+        ("key <secret>", True),
+        ("key:\n<secret>\nthanks", True),
+        ("ok", False),
+    ]
+    assert not any("ABCDEFGHIJKLMNOP" in event.text or "MIIBOg" in event.text for event in found)
+    assert found[1].sha256 == hashlib.sha256(f"user\n{found[1].text}".encode()).hexdigest()
+
+
+def test_text_without_a_key_is_unchanged_and_not_counted(store):
+    texts = ["the task-management-service is down", "plain question", "xsk-abcdefghijklmnop and AKIAS3"]
+    found = _texts(store, texts)
+    assert found == [
+        ev.SessionEvent(f"p:{index}", "user", text, T0, hashlib.sha256(f"user\n{text}".encode()).hexdigest(), False)
+        for index, text in enumerate(texts)
+    ]
+
+
+@pytest.mark.parametrize(
+    "text, masked",
+    [
+        ("use ghp_" + "a" * 36, "use <secret>"),
+        ("use ghp_" + "a" * 38, "use <secret>"),
+        ("use sk-" + "a" * 31, "use <secret>"),
+        (f"key {PEM_HEAD}\nMIIBOgIBAAJBAKj34GkxFhD90vcN\nKUpRKfF==", "key <secret>"),
+        (f'{{"text": "{PEM_HEAD}\\nMIIBOgIBAAJBAK\\nKUpRKfF=="}}', '{"text": "<secret>"}'),
+        (f"{AWS} at the start", "<secret> at the start"),
+        (f"at the end {AWS}", "at the end <secret>"),
+        (f"two {AWS} and ghp_{'b' * 36} here", "two <secret> and <secret> here"),
+    ],
+)
+def test_mask_boundaries(store, text, masked):
+    (event,) = _texts(store, [text])
+    assert (event.text, event.has_secret) == (masked, True)
+    assert ev.mask_secrets(text) == masked
 
 
 def test_file_only_session(monkeypatch, tmp_path):

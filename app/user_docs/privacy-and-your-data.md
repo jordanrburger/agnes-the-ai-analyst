@@ -142,8 +142,8 @@ What changes for you:
 - **Rating failures never open anything.** If rating fails, the conversation
   stays as closed as it was until a rating succeeds.
 - **Secrets are masked first.** Known kinds of keys and tokens are replaced
-  before a conversation is sent for rating. AWS keys and private keys are not
-  replaced. Whether a key was found is recorded as the `secrets` category of
+  before a conversation is sent for rating, AWS keys and private keys
+  included. Whether a key was found is recorded as the `secrets` category of
   the rating.
 
 Collaborative channel threads are not rated and are shared as before. You can

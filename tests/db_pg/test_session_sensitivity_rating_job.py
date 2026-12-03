@@ -162,6 +162,20 @@ def test_a_session_with_a_token_stores_secrets_yes_and_the_provider_never_sees_i
     assert job.provider.texts and not any(token in text for text in job.provider.texts)
 
 
+@pytest.mark.parametrize(
+    "key",
+    [
+        "AKIA" + "ABCDEFGHIJKLMNOP",
+        "-----BEGIN " + "PRIVATE KEY-----\nMIIBOgIBAAJBAKj34GkxFhD90vcN\n-----END " + "PRIVATE KEY-----",
+    ],
+)
+def test_an_aws_or_private_key_stores_secrets_yes_and_the_provider_never_sees_it(job, key):
+    _append(job.engine, "s-key", [f"use {key} please", "ok"], ENDED)
+    assert job.run()["rated"] == 1
+    assert job.row("s-key")["categories"]["secrets"]["decision"] == "yes"
+    assert job.provider.texts and not any("ABCDEFGHIJKLMNOP" in t or "MIIBOg" in t for t in job.provider.texts)
+
+
 def test_partial_coverage_never_marks_more_than_covered(job):
     _append(job.engine, "s2", ["a", "b", "c", "d", "e"], ENDED)
     job.provider.covered = 2

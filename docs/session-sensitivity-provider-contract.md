@@ -94,7 +94,8 @@ answers an error, and the round counts as failed.
 What Agnes does to the text before it sends it:
 
 - known secret shapes (API keys, JWTs, personal access tokens, chat bot
-  tokens) are replaced with `<secret>`, in the events and in each line of
+  tokens, AWS access keys, private key blocks from header to footer) are
+  replaced with `<secret>`, in the events and in each line of
   `raw_lines` (the placeholder keeps a line valid JSON);
 - the client's injected reminder and hook blocks are removed from user and
   assistant text;

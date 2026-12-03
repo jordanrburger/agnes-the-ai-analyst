@@ -155,7 +155,12 @@ _RULES: List[tuple[str, str, re.Pattern[str], str]] = [
      re.compile(r"\bxox[baprs]-[A-Za-z0-9\-]{10,}"),
      "Slack token literal"),
     ("medium", "secret_leak",
-     re.compile(r"-----BEGIN (RSA |EC |OPENSSH |)PRIVATE KEY-----"),
+     # The whole block, so a mask built from these rules hides the key body too:
+     # to the footer, or without one over the base64 lines (raw `\n` escapes too).
+     re.compile(
+         r"-----BEGIN (RSA |EC |OPENSSH |)PRIVATE KEY-----"
+         r"(?:[^\"]{0,10000}?-----END (?:RSA |EC |OPENSSH |)PRIVATE KEY-----|[A-Za-z0-9+/=\\\r\n]*)"
+     ),
      "embedded private key"),
 
     # Destructive filesystem ops on user data
@@ -186,6 +191,9 @@ _RULES: List[tuple[str, str, re.Pattern[str], str]] = [
      re.compile(r"\.onion\b"),
      "onion URL"),
 ]
+
+
+SECRET_PATTERNS = tuple(regex for _severity, category, regex, _reason in _RULES if category == "secret_leak")
 
 
 def secret_findings(text: str) -> List[str]:

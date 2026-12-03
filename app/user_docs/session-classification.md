@@ -40,10 +40,10 @@ A Yes on a category with no action restricts. Shipped actions: `personal` and
 ## Secrets
 
 Before a conversation is sent for rating, {{ brand }} looks for known kinds of
-keys and tokens and records whether it found one as `secrets`. API keys,
-GitHub tokens and Slack tokens are replaced with a placeholder before rating.
-AWS keys and private keys are found and recorded, but the rating service still
-receives them.
+keys and tokens and records whether it found one as `secrets`. Every key it
+finds (API keys, JSON web tokens, GitHub tokens, Slack tokens, AWS access keys
+and private key blocks) is replaced with a placeholder before rating, so the
+rating service never receives it.
 
 - **`record` is the shipped action for `secrets`.** It only stores the Yes or
   No. The conversation stays as readable as before.
@@ -53,8 +53,8 @@ receives them.
 - **Neither action removes the key.** The key stays in your conversation as you
   wrote it, and a stored copy of the conversation still holds it. The
   placeholder only protects the copy sent to the rating service.
-- **Not every key is found.** The check knows a fixed list of key shapes. JSON
-  web tokens and short keys are not detected.
+- **Not every key is found.** The check knows a fixed list of key shapes. A
+  password, or a key of another shape, is not detected.
 
 If you pasted a key into a conversation, rotate the key: replace it with a new
 one and revoke the old one. Nothing is erased for you.
