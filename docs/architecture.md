@@ -1068,8 +1068,8 @@ answering cards and the first-answer rule work with the switch off.
    `decide` is computed in the chat process before the card fans out, from the full
    arguments, with `approval_level.decidable_from_notification` (`is_critical` and
    `opens_sharing` both false, independent of the `approval_levels` switch; a missing
-   tool or arguments, a plan, a cut Bash command or a classifier error is not
-   decidable), kept on `LiveSession.decidable_approvals` and carried by `PushIntent`
+   tool or arguments, a plan, a shell or exec-style tool such as `Bash`, a file write
+   or edit tool, or a classifier error is not decidable), kept on `LiveSession.decidable_approvals` and carried by `PushIntent`
    into the ledger row, so a re-armed card keeps it. Questions and every other card
    keep `AGNES_NEEDS_YOU`.
 8. *Measurement.* Independently of push and of the Inbox, `ChatCardFacts`

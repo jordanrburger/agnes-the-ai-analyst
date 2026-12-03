@@ -2154,6 +2154,11 @@ def test_only_a_non_critical_approval_can_be_decided_from_the_notification(pg_on
     assert decidable({"type": "question_request", "request_id": "q-1"}) is False
     assert decidable({**_safe_approval(), "arguments": None, "command": "agent_create(cut"}) is False
     assert decidable({**_safe_approval(), "tool": ""}) is False
+    for command in ("agnes admin user delete x", "rm -rf /tmp/x", "ls"):
+        assert decidable(_approval("appr-sh", "Bash", {"command": command})) is False
+    assert decidable(_approval("appr-write", "Write", {"file_path": "a.txt", "content": "x"})) is False
+    assert decidable(_approval("appr-exec", "mcp__agnes__sandbox_exec", {"cmd": "ls"})) is False
+    assert decidable(_approval("appr-file", "mcp__files__write_file", {"path": "a", "content": "x"})) is False
 
     def broken(*_args, **_kwargs):
         raise RuntimeError("classifier down")

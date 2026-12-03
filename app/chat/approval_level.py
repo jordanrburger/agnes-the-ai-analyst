@@ -229,6 +229,12 @@ def opens_sharing(tool: Any, arguments: dict | None, command: Any = None) -> boo
 
 
 _CALL_SHAPE = re.compile(r"\A[\w.\-]+\((?P<args>\{.*\})\)\Z", re.DOTALL)
+_SHELL_OR_FILE_TOOL = re.compile(
+    r"bash|shell|exec|terminal|command|script|\bsh\b|(^|_)(sh|cmd|run)(_|$)"
+    r"|(write|edit|create|delete|move|copy|append|patch|upload)_?(file|files|notebook|dir|directory)"
+    r"|(file|notebook)_?(write|edit|create|delete|move|append|patch|upload)",
+    re.IGNORECASE,
+)
 
 
 def frame_arguments(frame: dict) -> dict | None:
@@ -255,14 +261,11 @@ def decidable_from_notification(frame: Any) -> bool:
         tool = frame.get("tool")
         if not isinstance(tool, str) or not tool.strip() or frame.get("plan") or frame.get("always_asks"):
             return False
+        if tool in _FILE_TOOLS or _SHELL_OR_FILE_TOOL.search(bare_name(tool)):
+            return False
         command = frame.get("command")
         arguments = frame_arguments(frame)
-        if tool == "Bash":
-            full = arguments.get("command") if arguments and isinstance(arguments.get("command"), str) else None
-            text = full if full is not None else None if frame.get("command_cut") else command
-            if not isinstance(text, str) or not text.strip():
-                return False
-        elif arguments is None:
+        if arguments is None:
             return False
         return not is_critical(tool, arguments, command) and not opens_sharing(tool, arguments, command)
     except Exception:
