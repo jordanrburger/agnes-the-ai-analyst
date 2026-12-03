@@ -42,6 +42,18 @@ def test_a_count_covers_every_readable_document_that_mentions_the_term_and_no_ot
     once = add(open_id, "b.txt", "Incidents are listed monthly.")
     add(open_id, "c.txt", "Nothing relevant here.")
     add(closed_id, "d.txt", "An outage nobody else may see.")
+    tiered_id = corpora.create(name="Tiered", slug="tiered", description=None, created_by="admin1")
+    repos.resource_grants_repo().create(group["id"], "collection", tiered_id, assigned_by="admin1")
+    top = repos.user_groups_repo().create(name="top-readers", description=None, created_by="admin1")
+    repos.source_connections_repo().create(
+        id="tiered-source",
+        name="Tiered source",
+        source_type="sharepoint",
+        config={
+            "scopes": [{"collection_id": tiered_id, "audience_classes": [{"name": "top", "group_ids": [top["id"]]}]}]
+        },
+    )
+    add(tiered_id, "e.txt", "An outage only the top class may read.")
 
     client = seeded_app_both["client"]
 
@@ -91,7 +103,7 @@ def test_a_count_covers_every_readable_document_that_mentions_the_term_and_no_ot
     )
 
     admin = search("admin_token", "outage")
-    assert admin["documents"] == 3 and admin["status"] == "complete"
+    assert admin["documents"] == 4 and admin["status"] == "complete"
     assert admin["counted"] == ["outage", "Incidents"]
     assert [(row["file_id"], row["passages"]) for row in admin["listed"]][0] == (twice, 2)
     assert "outage" in admin["listed"][0]["snippet"]

@@ -45,6 +45,7 @@ def count_mentions(
     formats: list[str] | None = None,
 ) -> dict[str, Any]:
     from app.switches import switch_value
+    from src.audience_classes import text_withheld_collection_ids, tiered_collection_ids
     from src.ingest.retrieval import reaches_collections, source_details_for_files
     from src.repositories import corpus_files_repo, corpus_mentions_repo
 
@@ -54,9 +55,10 @@ def count_mentions(
     out: dict[str, Any] = {"status": "complete", "counted": counted, "note": NOTE}
     if not reaches_collections(scope):
         return {**out, "documents": 0, "unread_files": 0, "listed": []}
+    hidden = text_withheld_collection_ids(scope.principal, tiered_collection_ids())
     try:
         documents, unread, listed = corpus_mentions_repo().find(
-            scope, counted, limit=LISTED, path_prefix=path_prefix, formats=formats
+            scope, counted, limit=LISTED, hidden=sorted(hidden), path_prefix=path_prefix, formats=formats
         )
     except RequiresPostgresBackend:
         return {"status": "unavailable", "reason": "requires_postgres"}

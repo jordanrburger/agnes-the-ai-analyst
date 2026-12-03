@@ -643,7 +643,8 @@ async def search_collections(
     ``complete``, ``incomplete`` (``time_limit``, or ``unread_files`` when some
     files have no text yet, so ``documents`` is a lower bound) or
     ``unavailable`` (``switched_off``, ``requires_postgres``). ``listed`` holds
-    up to 50 of the documents, each with one passage to cite.
+    up to 50 of the documents, each with one passage to cite. Documents whose
+    text is withheld from the caller are neither counted nor listed.
     """
     from starlette.concurrency import run_in_threadpool
 
