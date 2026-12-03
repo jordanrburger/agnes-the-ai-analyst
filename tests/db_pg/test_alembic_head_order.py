@@ -83,7 +83,7 @@ def test_every_order_of_the_heads_reaches_the_same_schema(pg_engine):
 
     assert not different, (
         f"upgrading the heads in the order(s) {different} gives another schema than the first order. "
-        "Add depends_on to the revision that changes what the other head creates or alters."
+        "Point the unmerged revision's down_revision at the sibling it touches the same object as."
     )
 
 

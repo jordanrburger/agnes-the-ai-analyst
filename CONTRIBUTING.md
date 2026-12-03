@@ -575,6 +575,14 @@ head saying the analysis completed (a status saying the review was skipped appro
   merged result once (`ci.yml` runs on `merge_group`), and merges. The merge
   method is the queue's (merge commit), set in the ruleset, not per PR.
   GitHub deletes the head branch after the queue merges it (repo setting *Automatically delete head branches*).
+- **An ejection is posted to the PR.** When the queue removes a PR for failed
+  checks, a timeout or a conflict, `.github/workflows/mq-ejection-comment.yml`
+  runs `scripts/ci/mq_triage.py triage <N>` and comments on the PR, addressed
+  to its author: the cause class, the merge-group runs and failures, and the one
+  next step (fix it here, re-queue, or wait until the PR queued ahead that
+  caused it has left). When the triage cannot classify the removal, the comment
+  says so. A landing or a manual removal posts nothing. The
+  `merge-queue-babysit` skill says what each class allows.
 - **A PR sitting `BEHIND` is normal.** `main` no longer requires an up-to-date
   branch. Do not merge `main` into a PR because `main` moved; the queue tests
   the merged result. Sync before a build wave, before review, and when a
@@ -614,25 +622,43 @@ head saying the analysis completed (a status saying the review was skipped appro
 ### Keep a PR small enough for Devin
 
 Devin skips a diff over its size limit (`Review skipped: diff exceeds the size
-limit`), and then nothing can approve the PR. The limit is not documented: a diff
-of about 7,000 changed lines was analysed and one of about 40,000 was not. Check
-`git diff --shortstat origin/main...HEAD` before opening a PR from a large branch.
+limit`), and then nothing can approve the PR. The limit is not documented and is
+not a line count of the final diff: a PR of about 44,000 changed lines was
+analysed and one of about 35,000 was not. Above about 20,000 lines most PRs were
+skipped. Check `git diff --shortstat origin/main...HEAD` before opening a PR from
+a large branch.
 
 - A long-lived branch, such as one a separate test instance follows, lands on
   `main` in parts while it grows, not in one merge at the end. PRs into such a
   branch do not run the full CI (`ci.yml` runs on PRs into `main`, `integration`
   and `release/**`), so its failures appear only on the way to `main`.
-- Cut along the branch's own first-parent history: each part is `main` plus the
-  branch up to a point where it built. Cutting by directory tends to fail,
-  because imports cross the layers.
-- Stack the parts. Only the bottom one targets `main`; retarget the next one
-  after it merges. When one merged change is too big alone, cut inside its own
-  commits.
-- After retargeting, push a commit, such as a merge of `main`. Changing the base
-  starts no CI, and the old `Devin Review` status stays on the unchanged commit,
-  also when a smaller base has made the diff reviewable.
+- Cut along the branch's own first-parent history
+  (`git log --first-parent --oneline origin/main..HEAD`): each part is `main`
+  plus the branch up to a point where it built and the smoke lane passed, so
+  each part is an ancestor of the part above it
+  (`git merge-base --is-ancestor <lower head> <upper head>`). Parts cut
+  separately are not ancestors, and then the diff against the lower part is as
+  large as the diff against `main`. Cutting by directory tends to fail,
+  because imports cross the layers. When one merged change is too big alone,
+  cut inside its own commits.
+- Put every migration in the bottom part. Migration renumbering only handles
+  PRs into `main`; if a migration cannot go first, the change cannot be
+  stacked, so tell the person you work for.
+- Stack the parts. Only the bottom one targets `main`; each next one targets
+  the branch of the part below it, so `gh pr diff <N> --stat` shows only its
+  own changes. Open every part ready for review: Devin does not review a draft.
+- While a part is stacked it gets no CI: run the impacted lane locally and
+  settle its `Devin Review` status and threads. Never rebase or force-push a
+  part that has a part above it; merge `origin/main` into it instead. Do not
+  arm auto-merge or queue a stacked part: it would merge into the part below.
+- When the part below merges, GitHub retargets the next one to `main`. A base
+  change starts no CI, so push: `git fetch origin && git merge origin/main`,
+  resolve, `git push`; if the merge changes nothing, push an empty commit. Devin reviews the part again after the retarget, on the
+  unchanged commit and after that push: plan one more round of findings per
+  part. Arm auto-merge only after the retarget and that push.
 - Each part passes CI by itself, carries its own migrations in order and ends
-  with a finished `Devin Review` status. Check that status on every part.
+  with a finished `Devin Review` status. Check that status on every part, then
+  close the original PR with a comment linking the parts.
 - Closing and reopening the same diff does not help.
 - Files marked `linguist-generated` in the root `.gitattributes` do not count
   toward the limit. Mark only files a tool generates.
@@ -708,8 +734,9 @@ sweeps. For those, the code or the test is fixed.
 counts test lines or caps how many tests a PR adds.
 `tests/test_test_value_ratchet.py` refuses a new test that asserts nothing,
 copies or nearly copies another test of the same file, reads one source file
-and asserts a string in it, waits with a fixed sleep, starts a process, or
-builds its own app. Existing cases are frozen per file in
+and asserts a string in it, waits with a fixed sleep, starts a process,
+builds its own app, or compares whole rows (`SELECT *`, `to_jsonb(t)`) read
+before a migration call with whole rows read after it. Existing cases are frozen per file in
 `tests/test_value_ratchet_frozen.json` and the counts only go down. Reviewers
 (Devin through `REVIEW.md`, the `/agnes-review` team) point out the rest as a
 recommendation, and the PR description names the exception each new test uses.
@@ -1060,7 +1087,7 @@ mirror is missing.
 | New app-state repo (PG-first ratchet, A3 — DuckDB app-state is frozen) | `src/repositories/<name>_pg.py` ONLY, registered `PG`-only in the `_REGISTRY` factory table — no DuckDB module, no DuckDB `_REGISTRY` entry | BLOCKING | `tests/test_repository_registry.py` + `tests/test_repository_registry_pg_first_ratchet.py` + `tests/db_pg/test_repo_module_pg_first_ratchet.py` (all static) |
 | New callsite reading app-state | go through a `*_repo()` factory fn — never direct repo instantiation or raw `get_system_db()` | BLOCKING | `tests/test_backend_split_guard.py` (static) + `tests/db_pg/_parity_sweep_util.py` (dynamic: every parameter-free route answers the same status on both backends and never a raw 500; PG-only routes use the documented `_PG_ONLY_ROUTE_EXEMPTIONS` mechanism, not a bare skip) |
 | New repo method on an EXISTING (frozen pre-A3) pair | extend the matching `tests/db_pg/test_<cluster>_contract.py` | BLOCKING | partial |
-| New schema change (A3 — DuckDB ladder frozen) | Alembic revision ONLY (`migrations/versions/`), made with `python3 scripts/dev/new_migration.py <slug>` (id `YYMMDD_<slug>`, never renamed; `down_revision` is every head of your tree; it also creates the empty `migrations/shipped/<revision_id>` marker) + `src/db_pg.py` `Base.metadata` — several heads are normal and `depends_on` orders a revision after one it needs; no `_vN_to_v(N+1)` step in `src/db.py`; `SCHEMA_VERSION` must stay at `FROZEN_DUCKDB_SCHEMA_VERSION` | BLOCKING | `tests/test_alembic_revision_ratchet.py` (markers, single root) + `tests/db_pg/test_alembic_head_order.py` (heads commute); `tests/test_db_schema_version_frozen.py` (freeze) — `tests/test_db_schema_version.py` remains the integration gate for the frozen ladder's pre-A3 steps |
+| New schema change (A3 — DuckDB ladder frozen) | Alembic revision ONLY (`migrations/versions/`), made with `python3 scripts/dev/new_migration.py <slug>` (id `YYMMDD_<slug>`, never renamed; `down_revision` is every head of your tree; it also creates the empty `migrations/shipped/<revision_id>` marker) + `src/db_pg.py` `Base.metadata` — several heads are normal and order is written only in `down_revision`, never `depends_on`; no `_vN_to_v(N+1)` step in `src/db.py`; `SCHEMA_VERSION` must stay at `FROZEN_DUCKDB_SCHEMA_VERSION` | BLOCKING | `tests/test_alembic_revision_ratchet.py` (markers, single root, dated ids, no `depends_on` or redundant parent) + `tests/db_pg/test_alembic_head_order.py` (heads commute); `tests/test_db_schema_version_frozen.py` (freeze) — `tests/test_db_schema_version.py` remains the integration gate for the frozen ladder's pre-A3 steps |
 | `SCHEMA_VERSION` bump in `src/db.py` | the version stated in `docs/runbooks/wal-recovery.md` — it is what an operator compares a recovered database against, so a stale one sends them to restore a database the binary would reject | BLOCKING | `tests/test_runbook_wal_recovery.py` |
 | New `ResourceType` enum value | `ResourceTypeSpec` in `app/resource_types.py` `RESOURCE_TYPES` | BLOCKING | `scripts/verify_syncmap.py` (full sweep) |
 | New entity-scoped endpoint | `Depends(require_admin)` or `require_resource_access(...)` from `app/auth/access.py` | BLOCKING | `tests/test_route_auth_guard.py` (proves *some* auth) + `scripts/verify_syncmap.py` (WARN on authn-only entity routes) |
@@ -1073,7 +1100,7 @@ mirror is missing.
 | New code that reads a semantic model's content (`document_json`) — a reader surface, an export, a cache, a projection | read it through `src/semantic/effective.py` (`effective_rows`/`effective_row`, or `effective_scope_documents` at sync) so readers get the effective document with its active semantic annotations; a deliberate read of the stored document (bookkeeping, pruning, an annotation's own base text) is listed in `RAW_READERS` with its reason | BLOCKING | `tests/test_semantic_effective_reads.py` (static) |
 | New audit action string | an entry in `src/audit_events.py`'s `CATALOG` (or a prefix in `DYNAMIC_ACTION_PREFIXES`), and the write goes through `src.audit_helpers.log_safe` — never `audit_repo().log()` directly outside the repo layer | BLOCKING | `tests/test_audit_catalog.py` |
 | Operator-facing text: a switch description, an audit catalog description, a `/admin/server-config` hint | no internal issue number (`#1234`), tracker id (`TEAG-…`, `TCRD-…`, `UT-…`) or Linear/GitHub issue link — it means nothing on a customer's instance; the reference goes in the PR description | BLOCKING | `tests/test_user_visible_text_has_no_tracker_refs.py` (OpenAPI docstrings and runtime error strings: review only) |
-| User-visible behavior change | a CHANGELOG fragment `changelog.d/<slug>.md` (format: `changelog.d/README.md`) — never an inline `[Unreleased]` bullet, never a version bump; the dedicated cut PR folds the fragments in, see `docs/RELEASING.md` | BLOCKING | `scripts/verify_syncmap.py` (skipped on a release-cut) + `tests/test_changelog_integrity.py` (fragment shape, fold rehearsal, no inline bullets) |
+| User-visible behavior change | a CHANGELOG fragment `changelog.d/<slug>.md` (not demanded on a `proto/*` prototype branch, which is never merged; format: `changelog.d/README.md`) — never an inline `[Unreleased]` bullet, never a version bump; the dedicated cut PR folds the fragments in, see `docs/RELEASING.md` | BLOCKING | `scripts/verify_syncmap.py` (skipped on a release-cut) + `tests/test_changelog_integrity.py` (fragment shape, fold rehearsal, no inline bullets) |
 | A merge that touches `CHANGELOG.md` (esp. merging `main` into a long-lived branch) | the released region stays byte-identical — your bullet belongs in a `changelog.d/` fragment, never inside a shipped section. The baseline is `pyproject.toml`'s `[tool.agnes] released_changelog_sha256`, re-stamped only by a real cut; `--rebaseline` is for a deliberate, reviewed edit to shipped notes, not for clearing the guard | BLOCKING | `tests/test_changelog_integrity.py::test_released_region_matches_the_stored_checksum` |
 | A new column in a view the ops export reads (`ops_*` in `migrations/versions/`), a changed meaning of an exported column, or a new table in `src/ops_export/rows.py` | the person was asked whether it goes to telemetry ([Telemetry export](#telemetry-export--ask-before-a-column-or-table-is-exported)); for a yes, a fleet PR adds it to `ops_export_schema.py` in `keboola/agnes-fleet` and this PR names it and the **Ops export tables** run; for a no, the PR says so | BLOCKING | none — review only |
 | New connector extractor | `_meta` table contract (`table_name, description, rows, size_bytes, extracted_at, query_mode`); see `connectors/keboola/extractor.py` as canonical example | BLOCKING | partial |
@@ -1083,7 +1110,7 @@ mirror is missing.
 | New function-scoped test fixture needing a FastAPI app | request the session-shared `shared_app` (or `seeded_app`) — never call `create_app()` per test (~430 ms each) | BLOCKING | `tests/test_shared_app_contract.py` |
 | New web page | React: a `web/src/routes/` file that is exactly one `web/src/patterns/` archetype, a `web/pages/<page>.json` route record, slots from `web/src/patterns/README.md`, no `stylesheets` entry | BLOCKING | `web/src/patterns/archetype-guard.test.ts` + `web/src/design-system-baseline.test.ts` |
 | New or renamed pattern component exported from `web/src/patterns/` | its row in the pattern catalogue `web/src/patterns/README.md` and its story | BLOCKING | `web/src/patterns/catalogue-coverage.test.ts` + `stories-coverage.test.ts` |
-| A UI change under `web/src/`, `app/web/templates/` or `app/web/static/` | built from the catalogue `web/src/patterns/README.md` and the rules in `.claude/rules/frontend-patterns.md`, `frontend-decisions.md` and `ux-principles.md`: one archetype per page, no local one-off for a need a pattern covers, shared status mark and time formatter, `@keboola/design` components as shipped, tokens not literals, empty/loading/failed states, plain copy; a need no pattern covers is composed in the feature or extends the nearest pattern, and a new pattern needs the person's approval (`frontend-patterns.md` → *When nothing fits*) | BLOCKING for a written rule, advisory for a principle to register | partial — the guards under `web/src/patterns/`; the rest by `agnes-reviewer-ui`, which `scripts/dev/ui_review_gate.py` requires before a Claude Code or Codex turn that changed UI files ends |
+| A UI change under `web/src/`, `app/web/templates/` or `app/web/static/` | built from the catalogue `web/src/patterns/README.md` and the rules in `.claude/rules/frontend-patterns.md`, `frontend-decisions.md` and `ux-principles.md`: one archetype per page, no local one-off for a need a pattern covers, shared status mark and time formatter, `@keboola/design` components as shipped, tokens not literals, empty/loading/failed states, plain copy; a need no pattern covers is composed in the feature or extends the nearest pattern, and a new pattern needs the person's approval (`frontend-patterns.md` → *When nothing fits*) | BLOCKING for a written rule, advisory for a principle to register | partial — the guards under `web/src/patterns/`; the rest by `agnes-reviewer-ui`, which `scripts/dev/ui_review_gate.py` requires before a Claude Code or Codex turn that changed UI files ends; seen in the running app state by state through the UI-change flow (`scripts/dev/ui_flow.py`, `.claude/skills/agnes-ui-flow/SKILL.md`), which `gh pr ready` waits for |
 | A template or JS string that renders a cover `<img>` for a grid card or page hero | carries the perf contract for its layout: a grid card (`width:100%` of its column) carries `loading="lazy" decoding="async" width height srcset sizes`; a page hero (fixed-size tile) is eager with `fetchpriority="high"`, never lazy, fetches the fixed 480-px variant directly, and never carries a srcset. Exempt: an external (non-mirrored) cover URL never gets a srcset — there's no `?w=` variant to request for it; a one-off admin upload preview/thumbnail (e.g. `admin_corporate_memory.html`'s `onCoverFilePickedCmd`) isn't a repeated card layout and carries none of this contract | BLOCKING | `tests/test_cover_image_perf_contract.py` (partial — the JS string sites aren't pinned by tests) |
 | New/renamed/removed user-facing web page or admin-nav entry | the chat agent's web-UI guide `app/initial_workspace_default/.claude/skills/agnes-web-guide/` — add/update/remove the page's entry so the agent describes the same product the user sees | BLOCKING | `tests/test_web_guide_skill_sync.py` (both directions: unmentioned live page, mentioned dead path) |
 | A change a user can see — a page, label, button, CLI command or flag, default, or who may do what — that a page in `app/user_docs/` describes | the page itself, in the same PR: those are the user documentation served at `/documentation` on every instance and the text the chat agent answers "how do I…?" from, so a stale page is repeated to users as fact. A new user-facing feature adds or extends a page; one behind a switch declares `requires:`. Rules: [`docs/user-documentation.md`](docs/user-documentation.md) | BLOCKING | partial — `tests/test_user_docs.py` fails a link to a page that no longer exists, a direction by screen position, or an unknown placeholder; whether the prose is still TRUE is review only |

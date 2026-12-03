@@ -82,10 +82,13 @@ tools on `PATH`. From the repository root, with the environment activated:
 .claude/skills/verify-agnes-app/scripts/launch.sh
 ```
 
-Keep it running in one terminal. The launcher builds the actual frontend
+Keep it running in one terminal. The launcher creates the Python environment
+when the checkout has none, builds the actual frontend
 (`pnpm install --frozen-lockfile && pnpm build` in `web/`), initializes a
 private PostgreSQL cluster, migrates it to head and starts the real backend
-at `http://127.0.0.1:9100` with the local `dev@localhost` admin persona.
+with the local `dev@localhost` admin persona, cut off from the network. It
+prints `launch: READY http://127.0.0.1:<port>` once the app answers
+(`9100` unless another instance holds it) or `launch: FAILED <cause>`.
 Do not skip the web build or point this check at an existing database.
 In a second terminal at the same checkout, run:
 
@@ -94,8 +97,12 @@ In a second terminal at the same checkout, run:
 ```
 
 Require `doctor: OK`, schema at head and user `dev@localhost` before driving
-the browser. Use the same `AGNES_VERIFY_PORT` on all helpers if overriding
-the default port; the verification guide explains parallel runs.
+the browser. The helpers find the launcher's port for this checkout by
+themselves; the verification guide explains parallel runs. Without a browser
+of your own (a terminal agent), `.claude/skills/verify-agnes-app/scripts/look.sh
+<path>` saves screenshots at three widths in light and dark and prints the
+page's text, console errors and failed requests; the verification guide's
+*Without the desktop app* section has the steps and the before/after use.
 
 1. Open `/admin/access` on that local instance (the Admin rail's **Access**
    page). In **By group**, click the plus button named **New group** beside

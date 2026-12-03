@@ -1226,8 +1226,12 @@ The action on a selected sentence of a Brain Page that opens a comment starting 
 _Avoid_: Edit statement, propose edit
 
 **Hidden test data**:
-The rows a Brain Score run writes into the Brain's tables while it tests the Brain on a real instance, tagged with the run. Only admins can see them; every other reader of the Brain (Brain Pages, the AI judge, agreement, search, what a session receives, What the Brain learned, cards and notifications) and the telemetry export skip them. While a run is bound, nothing it causes reaches a person or the job queue: every notification, push and follow-up job is held back and recorded with the run instead. They are deleted 7 days after the run, or at once by an admin.
+The rows a Brain Score run writes into the Brain's tables while it tests the Brain on a real instance, tagged with the run. Only admins can see them; every other reader of the Brain (Brain Pages, the AI judge, agreement, search, what a session receives, What the Brain learned, cards and notifications) and the telemetry export skip them. While a run is bound, it cannot change a real row, and nothing it causes reaches a person or the job queue: every notification, push and follow-up job is held back and recorded with the run instead. They are deleted 7 days after the run, or at once by an admin.
 _Avoid_: Test rows (alone), sandbox data, fake data
+
+**Instance mirror**:
+A staging instance's copy of another instance's finished sessions and Brain knowledge: every hour the target asks the source what is new and settled and copies it, so people test on the target with the same data. Private, restricted, erased and memory-off sessions never leave the source, and the target deletes a copy the source no longer lists. Every copy is marked, and no Brain step that calls a model or contacts a person acts on a copy unless an admin releases it as a sample, so the target never pays to analyse what the source already analysed. The two instances are the *source* and the *target*.
+_Avoid_: Sync (alone), replica (the target keeps its own data beside the copies), prod copy, Support Mirror (that one mirrors issue reports to a tracker)
 
 ## Memory
 

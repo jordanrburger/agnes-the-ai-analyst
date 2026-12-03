@@ -25,6 +25,7 @@ from src.models.brain_testing import TestRunTagged
 
 class MemoryItem(TestRunTagged, Base):
     __tablename__ = "memory_items"
+    mirrored_from: Mapped[str | None] = mapped_column(String, nullable=True)
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
     status: Mapped[str] = mapped_column(String, nullable=False, server_default="active")

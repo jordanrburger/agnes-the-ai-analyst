@@ -74,7 +74,7 @@ def _open_proposals(target_kind: str) -> Callable[[], int | None]:
         from src.corporate_memory.scope import MemoryReader
         from src.repositories import improvement_proposals_repo
 
-        return improvement_proposals_repo().count_open(target_kind, reader=MemoryReader.organisation())
+        return improvement_proposals_repo().count_open(target_kind, reader=MemoryReader.organisation(), own_only=True)
 
     return count
 

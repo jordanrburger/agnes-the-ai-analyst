@@ -1,0 +1,12 @@
+{
+ "name": "agent-runs-loading",
+ "description": "Agent runs: listing an agent's runs takes 8 seconds",
+ "rules": [
+  {
+   "method": "GET",
+   "path": "/api/v1/agents/[^/]+/runs",
+   "match": "regex",
+   "delay_ms": 8000
+  }
+ ]
+}

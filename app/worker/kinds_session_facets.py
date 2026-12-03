@@ -1045,8 +1045,10 @@ def chat_capture_records(thread_ids: list[str]) -> dict[str, ConversationRecord]
 def chat_record_now(thread_id: str) -> tuple[ConversationRecord, datetime | None] | None:
     from src.repositories import chat_session_repo
 
+    from src.repositories import instance_mirror_repo
+
     session = chat_session_repo().get_session(thread_id)
-    if session is None or getattr(session, "profile", None):
+    if session is None or getattr(session, "profile", None) or instance_mirror_repo().held_copy("chat", thread_id):
         return None
     for conv in _chat_records([thread_id]):
         record = record_from_conversation(conv)

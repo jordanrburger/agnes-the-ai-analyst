@@ -241,6 +241,7 @@ export const InlineNotice: Story = {
       <ChatInlineNotice tone="stopped" action={{ label: 'Ask again', onClick: () => {} }}>
         Stopped
       </ChatInlineNotice>
+      <ChatInlineNotice tone="waiting">Waiting</ChatInlineNotice>
     </div>
   ),
 }

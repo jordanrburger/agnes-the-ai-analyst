@@ -1,0 +1,767 @@
+{
+  "company": {
+    "name": "Lindenbrook Outdoor",
+    "about": "An invented outdoor-gear retailer with 14 stores and a web shop. Every person, number and document here is made up for the local sandbox.",
+    "domain": "lindenbrook.example"
+  },
+  "switches": {
+    "features": {
+      "knowledge_enabled": true,
+      "people": true,
+      "directory": true,
+      "home_dashboard_enabled": true,
+      "artifact_knowledge_spaces": true,
+      "new_look": "preview",
+      "artifact_web_editor": true,
+      "artifact_viewer": true,
+      "artifact_content_and_design_separation": true,
+      "artifact_agnes_panel": true
+    },
+    "corporate_memory_v2": {
+      "enabled": true
+    }
+  },
+  "groups": [
+    {
+      "key": "sales",
+      "name": "Sales",
+      "description": "Store and web-shop sales"
+    },
+    {
+      "key": "marketing",
+      "name": "Marketing",
+      "description": "Campaigns, brand and the newsletter"
+    },
+    {
+      "key": "finance",
+      "name": "Finance",
+      "description": "Controlling, budgets and month-end close"
+    },
+    {
+      "key": "analytics",
+      "name": "Analytics",
+      "description": "Reporting and data questions"
+    },
+    {
+      "key": "operations",
+      "name": "Operations",
+      "description": "Stores, stock and suppliers"
+    },
+    {
+      "key": "leadership",
+      "name": "Leadership",
+      "description": "The management team"
+    }
+  ],
+  "people": [
+    {
+      "key": "mara",
+      "email": "mara.quell@lindenbrook.example",
+      "name": "Mara Quell",
+      "title": "Head of Sales",
+      "groups": [
+        "sales",
+        "leadership"
+      ]
+    },
+    {
+      "key": "tomas",
+      "email": "tomas.brandt@lindenbrook.example",
+      "name": "Tomas Brandt",
+      "title": "Data analyst",
+      "groups": [
+        "analytics"
+      ]
+    },
+    {
+      "key": "ines",
+      "email": "ines.okafor@lindenbrook.example",
+      "name": "Ines Okafor",
+      "title": "Marketing lead",
+      "groups": [
+        "marketing",
+        "leadership"
+      ]
+    },
+    {
+      "key": "jonah",
+      "email": "jonah.pike@lindenbrook.example",
+      "name": "Jonah Pike",
+      "title": "Finance controller",
+      "groups": [
+        "finance"
+      ]
+    },
+    {
+      "key": "priya",
+      "email": "priya.sandoval@lindenbrook.example",
+      "name": "Priya Sandoval",
+      "title": "Operations manager",
+      "groups": [
+        "operations"
+      ]
+    },
+    {
+      "key": "leo",
+      "email": "leo.varga@lindenbrook.example",
+      "name": "Leo Varga",
+      "title": "Store associate, no extra grants",
+      "groups": []
+    },
+    {
+      "key": "rosa",
+      "email": "rosa.feld@lindenbrook.example",
+      "name": "Rosa Feld",
+      "title": "Former store manager, Linz",
+      "groups": [],
+      "active": false
+    }
+  ],
+  "data_packages": [
+    {
+      "slug": "lb-sales",
+      "name": "Sales",
+      "description": "Orders, order lines and store revenue for every store and the web shop.",
+      "groups": [
+        "sales",
+        "analytics",
+        "leadership"
+      ]
+    },
+    {
+      "slug": "lb-marketing",
+      "name": "Marketing",
+      "description": "Campaigns, newsletter sends and web traffic.",
+      "groups": [
+        "marketing",
+        "analytics"
+      ]
+    },
+    {
+      "slug": "lb-finance",
+      "name": "Finance",
+      "description": "Budgets, cost centres and the monthly close.",
+      "groups": [
+        "finance",
+        "leadership"
+      ]
+    }
+  ],
+  "tables": [
+    {
+      "id": "lb_orders",
+      "bucket": "in.c-lb-sales",
+      "description": "One row per order: store, channel, customer, total in EUR.",
+      "package": "lb-sales"
+    },
+    {
+      "id": "lb_order_lines",
+      "bucket": "in.c-lb-sales",
+      "description": "One row per product on an order, with quantity and discount.",
+      "package": "lb-sales"
+    },
+    {
+      "id": "lb_stores",
+      "bucket": "in.c-lb-sales",
+      "description": "The 14 stores and the web shop, with region and opening date.",
+      "package": "lb-sales"
+    },
+    {
+      "id": "lb_campaigns",
+      "bucket": "in.c-lb-marketing",
+      "description": "Marketing campaigns with budget, channel and dates.",
+      "package": "lb-marketing"
+    },
+    {
+      "id": "lb_web_sessions",
+      "bucket": "in.c-lb-marketing",
+      "description": "Daily web-shop sessions by source.",
+      "package": "lb-marketing"
+    },
+    {
+      "id": "lb_budget",
+      "bucket": "in.c-lb-finance",
+      "description": "Monthly budget per cost centre.",
+      "package": "lb-finance"
+    }
+  ],
+  "glossary": [
+    {
+      "id": "lb-gross-margin",
+      "term": "Gross margin",
+      "definition": "Revenue minus the cost of goods sold, as a share of revenue. Returns are deducted in the month they are booked."
+    },
+    {
+      "id": "lb-active-customer",
+      "term": "Active customer",
+      "definition": "A customer with at least one order in the last 12 months, in any store or the web shop."
+    },
+    {
+      "id": "lb-same-store-sales",
+      "term": "Same-store sales",
+      "definition": "Revenue growth of stores open for at least 13 full months, compared with the same period a year earlier."
+    }
+  ],
+  "memory": [
+    {
+      "id": "lb-mem-fiscal-year",
+      "title": "Fiscal year starts in February",
+      "statement": "Lindenbrook's fiscal year runs from 1 February to 31 January; Q1 is February to April.",
+      "domain": "lb-finance-rules"
+    },
+    {
+      "id": "lb-mem-web-shop-store",
+      "title": "The web shop counts as store 99",
+      "statement": "In lb_orders the web shop has store_id 99; exclude it when someone asks about physical stores.",
+      "domain": "lb-store-data"
+    },
+    {
+      "id": "lb-mem-returns",
+      "title": "Returns window is 60 days",
+      "statement": "Customers may return goods within 60 days; return rates are final only after that window closes.",
+      "domain": "lb-finance-rules"
+    }
+  ],
+  "artifacts": [
+    {
+      "key": "q3-revenue",
+      "title": "Q3 revenue review",
+      "kind": "markdown",
+      "tags": [
+        "finance",
+        "quarterly"
+      ],
+      "versions": [
+        {
+          "note": "First draft",
+          "markdown": "# Q3 revenue review\n\nRevenue for August to October was **EUR 8.4 M**, 6 % above the same quarter last year.\n\n## By channel\n\n| Channel | Revenue (EUR M) | Change |\n|---|---:|---:|\n| Stores | 5.9 | +3 % |\n| Web shop | 2.5 | +14 % |\n\n## Open questions\n\n- Why did the Graz store drop in September?\n"
+        },
+        {
+          "note": "Added margin and the Graz answer",
+          "markdown": "# Q3 revenue review\n\nRevenue for August to October was **EUR 8.4 M**, 6 % above the same quarter last year. Gross margin held at 41 %.\n\n## By channel\n\n| Channel | Revenue (EUR M) | Change |\n|---|---:|---:|\n| Stores | 5.9 | +3 % |\n| Web shop | 2.5 | +14 % |\n\n## Graz\n\nThe Graz store was closed for 9 days in September for the refit; per open day it grew 4 %.\n"
+        },
+        {
+          "note": "Final for the board",
+          "markdown": "# Q3 revenue review\n\nRevenue for August to October was **EUR 8.4 M**, 6 % above the same quarter last year. Gross margin held at 41 %.\n\n## By channel\n\n| Channel | Revenue (EUR M) | Change |\n|---|---:|---:|\n| Stores | 5.9 | +3 % |\n| Web shop | 2.5 | +14 % |\n\n## Graz\n\nThe Graz store was closed for 9 days in September for the refit; per open day it grew 4 %.\n\n## Outlook\n\nWe keep the full-year target of EUR 34 M.\n"
+        }
+      ],
+      "comments": [
+        {
+          "author": "jonah",
+          "title": "Margin source",
+          "body": "Which cost basis is the 41 % margin on, standard or actual?",
+          "status": "open",
+          "replies": [
+            {
+              "author": "admin",
+              "body": "Actual costs from the October close."
+            },
+            {
+              "author": "jonah",
+              "body": "Thanks, then it matches my numbers."
+            }
+          ]
+        },
+        {
+          "author": "mara",
+          "title": "Web shop growth",
+          "body": "Can we split web-shop growth into new and returning customers?",
+          "status": "addressed",
+          "replies": [
+            {
+              "author": "admin",
+              "body": "Not in this review; I added it to the Q4 plan."
+            }
+          ]
+        },
+        {
+          "author": "admin",
+          "title": "Typo",
+          "body": "The Outlook section should say full-year, not full year.",
+          "status": "dismissed"
+        },
+        {
+          "author": "ines",
+          "title": "Campaign effect",
+          "body": "@Admin the September campaign ran in Graz too; worth a line?",
+          "status": "open",
+          "mention_admin": true
+        }
+      ]
+    },
+    {
+      "key": "spring-brief",
+      "title": "Spring campaign brief",
+      "kind": "markdown",
+      "tags": [
+        "marketing"
+      ],
+      "versions": [
+        {
+          "note": "Brief",
+          "markdown": "# Spring campaign brief\n\nGoal: 12 000 newsletter sign-ups between March and May.\n\n- Channels: newsletter, social, in-store posters\n- Budget: EUR 120 k\n"
+        },
+        {
+          "note": "Budget split",
+          "markdown": "# Spring campaign brief\n\nGoal: 12 000 newsletter sign-ups between March and May.\n\n| Channel | Budget (EUR k) |\n|---|---:|\n| Social | 60 |\n| Newsletter | 25 |\n| In-store | 35 |\n"
+        }
+      ],
+      "comments": [
+        {
+          "author": "priya",
+          "title": "Poster delivery",
+          "body": "Stores need the posters by 20 February to put them up in time.",
+          "status": "open"
+        }
+      ]
+    },
+    {
+      "key": "store-traffic",
+      "title": "Store traffic dashboard",
+      "kind": "html",
+      "tags": [
+        "operations"
+      ],
+      "versions": [
+        {
+          "note": "First cut",
+          "html": "<!doctype html><html><head><meta charset=\"utf-8\"><title>Store traffic dashboard</title><style>body{font:15px system-ui;margin:24px}table{border-collapse:collapse}td,th{padding:6px 12px;border-bottom:1px solid #ddd;text-align:left}.bar{background:#4f7cac;height:12px}</style></head><body><h1>Store traffic dashboard</h1><p>Visitors per store, last full week.</p><table><tr><th>Store</th><th>Visitors</th><th></th></tr><tr><td>Vienna Centre</td><td>9 820</td><td><div class=\"bar\" style=\"width:196px\"></div></td></tr><tr><td>Graz</td><td>6 140</td><td><div class=\"bar\" style=\"width:123px\"></div></td></tr><tr><td>Linz</td><td>5 310</td><td><div class=\"bar\" style=\"width:106px\"></div></td></tr></table></body></html>"
+        },
+        {
+          "note": "Added Salzburg",
+          "html": "<!doctype html><html><head><meta charset=\"utf-8\"><title>Store traffic dashboard</title><style>body{font:15px system-ui;margin:24px}table{border-collapse:collapse}td,th{padding:6px 12px;border-bottom:1px solid #ddd;text-align:left}.bar{background:#4f7cac;height:12px}</style></head><body><h1>Store traffic dashboard</h1><p>Visitors per store, last full week.</p><table><tr><th>Store</th><th>Visitors</th><th></th></tr><tr><td>Vienna Centre</td><td>9 820</td><td><div class=\"bar\" style=\"width:196px\"></div></td></tr><tr><td>Graz</td><td>6 140</td><td><div class=\"bar\" style=\"width:123px\"></div></td></tr><tr><td>Salzburg</td><td>5 720</td><td><div class=\"bar\" style=\"width:114px\"></div></td></tr><tr><td>Linz</td><td>5 310</td><td><div class=\"bar\" style=\"width:106px\"></div></td></tr></table></body></html>"
+        }
+      ],
+      "comments": []
+    },
+    {
+      "key": "returns-faq",
+      "title": "Returns policy FAQ",
+      "kind": "markdown",
+      "tags": [
+        "support"
+      ],
+      "versions": [
+        {
+          "note": "FAQ",
+          "markdown": "# Returns policy FAQ\n\n**How long can customers return goods?** 60 days from purchase.\n\n**Do web-shop orders go back to a store?** Yes, any store takes them.\n\n**Sale items?** Returnable within 14 days.\n"
+        }
+      ],
+      "comments": [
+        {
+          "author": "leo",
+          "title": "Gift cards",
+          "body": "Customers ask whether gift cards can be returned. Can we add that?",
+          "status": "open"
+        }
+      ]
+    },
+    {
+      "key": "ops-week-47",
+      "title": "Weekly operations update, week 47",
+      "kind": "markdown",
+      "tags": [
+        "operations",
+        "weekly"
+      ],
+      "versions": [
+        {
+          "note": "Week 47",
+          "markdown": "# Weekly operations update, week 47\n\n- Stock-outs: 38 products, down from 51\n- Two late supplier deliveries (Alpenrad, Nordkamm)\n- Linz store manager on leave until 5 December\n"
+        }
+      ],
+      "comments": []
+    },
+    {
+      "key": "churn",
+      "title": "Customer churn analysis",
+      "kind": "markdown",
+      "tags": [
+        "analytics",
+        "customers"
+      ],
+      "versions": [
+        {
+          "note": "Analysis",
+          "markdown": "# Customer churn analysis\n\nOf 41 200 active customers a year ago, 9 600 did not buy again (23 %).\n\n| Segment | Churn |\n|---|---:|\n| Web shop only | 31 % |\n| Store only | 21 % |\n| Both | 9 % |\n"
+        },
+        {
+          "note": "Recommendations",
+          "markdown": "# Customer churn analysis\n\nOf 41 200 active customers a year ago, 9 600 did not buy again (23 %).\n\n| Segment | Churn |\n|---|---:|\n| Web shop only | 31 % |\n| Store only | 21 % |\n| Both | 9 % |\n\n## What to do\n\nCustomers who buy in both channels churn least: offer web-shop customers a store voucher.\n"
+        }
+      ],
+      "comments": [
+        {
+          "author": "tomas",
+          "title": "Method",
+          "body": "Churn here means no order in the 12 months after the last one, per the glossary.",
+          "status": "addressed"
+        }
+      ]
+    },
+    {
+      "key": "board-pack",
+      "title": "Board pack, December",
+      "kind": "markdown",
+      "audience": "shared",
+      "tags": [
+        "leadership"
+      ],
+      "versions": [
+        {
+          "note": "Draft for the board",
+          "markdown": "# Board pack, December\n\nOnly the owner can open this page: it is the demo world's record for the no-permission state.\n\n- Year to date revenue: EUR 30.9 M\n- Two store openings planned for spring\n"
+        }
+      ],
+      "comments": []
+    },
+    {
+      "key": "planning-hub",
+      "title": "Lindenbrook planning hub",
+      "kind": "space",
+      "tags": [
+        "planning"
+      ],
+      "versions": [
+        {
+          "note": "Hub",
+          "markdown": "# Lindenbrook planning hub\n\nEverything the management team reads before the monthly planning meeting.\n"
+        }
+      ],
+      "members": [
+        "q3-revenue",
+        "spring-brief",
+        "ops-week-47",
+        "churn"
+      ],
+      "comments": []
+    },
+    {
+      "key": "regional-stock",
+      "title": "Regional stock levels",
+      "kind": "html",
+      "tags": [
+        "operations"
+      ],
+      "versions": [
+        {
+          "note": "First cut",
+          "html": "<!doctype html><html><head><meta charset=\"utf-8\"><title>Regional stock levels</title><style>body{font:15px system-ui;margin:24px}table{border-collapse:collapse}td,th{padding:6px 12px;border-bottom:1px solid #ddd;text-align:left}</style></head><body><h1>Regional stock levels</h1><p>Units on hand per region, Monday morning.</p><table><tr><th>Region</th><th>Tents</th><th>Jackets</th><th>Boots</th></tr><tr><td>Vienna</td><td>412</td><td>1 180</td><td>640</td></tr><tr><td>Styria</td><td>233</td><td>705</td><td>388</td></tr><tr><td>Upper Austria</td><td>198</td><td>622</td><td>301</td></tr></table></body></html>"
+        }
+      ],
+      "comments": []
+    },
+    {
+      "key": "winter-clearance",
+      "title": "Lindenbrook Outdoor winter clearance results by store, with buying recommendations for next season",
+      "kind": "markdown",
+      "tags": [
+        "finance",
+        "planning",
+        "stores"
+      ],
+      "versions": [
+        {
+          "note": "First cut",
+          "markdown": "# Lindenbrook Outdoor winter clearance results by store, with buying recommendations for next season\n\nClearance sold 81 % of winter stock across the fourteen stores. Vienna Centre and Graz cleared fastest.\n\n## Recommendation\n\nBuy 10 % fewer insulated jackets and 15 % more rain shells for next winter.\n"
+        }
+      ],
+      "comments": []
+    }
+  ],
+  "agents": [
+    {
+      "slug": "revenue-watcher",
+      "name": "Revenue watcher",
+      "role": "Checks yesterday's revenue every morning and flags stores that fall behind.",
+      "instructions": "Compare yesterday's revenue per store with the same weekday of the last four weeks. Flag any store more than 15 % below.",
+      "schedules": [
+        {
+          "key": "morning",
+          "name": "Morning revenue check",
+          "schedule": "daily 07:00",
+          "prompt": "Check yesterday's revenue per store and flag drops over 15 %."
+        }
+      ],
+      "runs": [
+        {
+          "id": "demo-run-rev-1",
+          "schedule": "morning",
+          "status": "succeeded",
+          "ago": "3d",
+          "minutes": 4,
+          "headline": "All stores within range",
+          "report_kind": "none",
+          "summary": "All 14 stores and the web shop were within 15 % of their four-week average."
+        },
+        {
+          "id": "demo-run-rev-2",
+          "schedule": "morning",
+          "status": "succeeded",
+          "ago": "2d",
+          "minutes": 5,
+          "headline": "Graz 22 % below average",
+          "report_kind": "findings",
+          "summary": "Graz made EUR 9 400, 22 % below its four-week average for a Thursday. The other stores were within range."
+        },
+        {
+          "id": "demo-run-rev-3",
+          "schedule": "morning",
+          "status": "failed",
+          "ago": "1d",
+          "minutes": 1,
+          "error_code": "job_failed",
+          "error_message": "The query on lb_orders timed out after 120 s."
+        },
+        {
+          "id": "demo-run-rev-4",
+          "schedule": "morning",
+          "status": "succeeded",
+          "ago": "3h",
+          "minutes": 6,
+          "headline": "Web shop up 18 %",
+          "report_kind": "findings",
+          "summary": "The web shop made EUR 31 200, 18 % above its four-week average, after the newsletter went out."
+        }
+      ]
+    },
+    {
+      "slug": "stock-scout",
+      "name": "Stock scout",
+      "role": "Watches stock levels and warns before popular products run out.",
+      "instructions": "List products with less than five days of stock in any store, ordered by revenue at risk.",
+      "schedules": [
+        {
+          "key": "hourly",
+          "name": "Midday stock check",
+          "schedule": "daily 12:00",
+          "prompt": "List products with less than five days of stock."
+        }
+      ],
+      "runs": [
+        {
+          "id": "demo-run-stock-1",
+          "schedule": "hourly",
+          "status": "succeeded",
+          "ago": "1d",
+          "minutes": 7,
+          "headline": "12 products low",
+          "report_kind": "findings",
+          "summary": "12 products have less than five days of stock; the largest risk is the Trailhead 40 backpack in Vienna Centre."
+        },
+        {
+          "id": "demo-run-stock-2",
+          "schedule": "hourly",
+          "status": "running",
+          "ago": "3h"
+        }
+      ]
+    },
+    {
+      "slug": "campaign-helper",
+      "name": "Campaign helper",
+      "role": "Drafts the weekly campaign digest for the marketing team.",
+      "instructions": "Summarise last week's campaign results: sign-ups, cost per sign-up, best channel.",
+      "schedules": [
+        {
+          "key": "weekly",
+          "name": "Monday campaign digest",
+          "schedule": "daily 08:30",
+          "prompt": "Summarise last week's campaign results."
+        }
+      ],
+      "runs": [
+        {
+          "id": "demo-run-camp-1",
+          "schedule": "weekly",
+          "status": "succeeded",
+          "ago": "7d",
+          "minutes": 3,
+          "headline": "1 840 sign-ups",
+          "report_kind": "findings",
+          "summary": "1 840 newsletter sign-ups at EUR 6.10 each; social brought 62 %."
+        },
+        {
+          "id": "demo-run-camp-2",
+          "schedule": "weekly",
+          "status": "needs_input",
+          "ago": "5h",
+          "minutes": 2,
+          "attention_reason": "Should the digest count the in-store poster QR codes as social or as in-store?",
+          "summary": "Waiting for an answer before the digest is finished."
+        }
+      ]
+    },
+    {
+      "slug": "close-checker",
+      "name": "Month-end close checker",
+      "role": "Checks the month-end close for missing cost-centre bookings.",
+      "instructions": "List cost centres with no bookings in the closing month.",
+      "schedules": [
+        {
+          "key": "close",
+          "name": "Close check",
+          "schedule": "daily 18:00",
+          "prompt": "List cost centres with no bookings this month."
+        }
+      ],
+      "runs": [
+        {
+          "id": "demo-run-close-1",
+          "schedule": "close",
+          "status": "needs_attention",
+          "ago": "20h",
+          "minutes": 3,
+          "attention_reason": "The run wanted to email the finance team, but nobody was there to approve it.",
+          "attention_tool": "send_email",
+          "summary": "Three cost centres had no bookings: 4100 Linz, 4300 Graz events, 5200 Web marketing."
+        }
+      ]
+    },
+    {
+      "slug": "regional-stock-reconciler",
+      "name": "Regional stock and supplier lead-time reconciliation helper for the operations team",
+      "role": "Compares stock on hand with supplier lead times and flags regions that will run short.",
+      "instructions": "Each Monday, compare units on hand per region with open supplier orders and their lead times; list regions that run short within two weeks.",
+      "schedules": [],
+      "runs": []
+    }
+  ],
+  "chats": [
+    {
+      "id": "demo-chat-revenue-table",
+      "title": "Revenue by store last month",
+      "ago": "2d",
+      "messages": [
+        {
+          "role": "user",
+          "content": "What was revenue by store last month?"
+        },
+        {
+          "role": "assistant",
+          "content": "Revenue in October by store, from `lb_orders` (web shop excluded):\n\n| Store | Revenue (EUR) | vs. September |\n|---|---:|---:|\n| Vienna Centre | 412 300 | +4 % |\n| Graz | 268 900 | -6 % |\n| Salzburg | 251 400 | +2 % |\n| Linz | 233 800 | +1 % |\n| Innsbruck | 198 200 | +7 % |\n\nGraz is the only store below September, which matches the refit closure."
+        }
+      ]
+    },
+    {
+      "id": "demo-chat-web-chart",
+      "title": "Web shop sessions trend",
+      "ago": "1d",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Show web shop sessions per month this year as a chart."
+        },
+        {
+          "role": "assistant",
+          "content": "Web-shop sessions per month, from `lb_web_sessions`:\n\n```flint\n{\"data\": {\"values\": [{\"month\": \"2026-05\", \"sessions\": 182000}, {\"month\": \"2026-06\", \"sessions\": 171500}, {\"month\": \"2026-07\", \"sessions\": 165200}, {\"month\": \"2026-08\", \"sessions\": 190400}, {\"month\": \"2026-09\", \"sessions\": 204800}, {\"month\": \"2026-10\", \"sessions\": 231900}]}, \"chart_spec\": {\"chartType\": \"Line chart\", \"title\": \"Web-shop sessions per month\", \"encodings\": {\"x\": {\"field\": \"month\"}, \"y\": {\"field\": \"sessions\"}}}, \"semantic_types\": {\"sessions\": \"Count\"}}\n```\n\nSessions grew every month since July; October was the highest so far."
+        }
+      ]
+    },
+    {
+      "id": "demo-chat-returns",
+      "title": "Returns window",
+      "ago": "5h",
+      "messages": [
+        {
+          "role": "user",
+          "content": "How long can customers return sale items?"
+        },
+        {
+          "role": "assistant",
+          "content": "Sale items can be returned within **14 days**; everything else within 60 days. Source: *Returns policy FAQ*."
+        }
+      ]
+    }
+  ],
+  "notifications": [
+    {
+      "kind": "agent_task_failed",
+      "key": "demo-note-rev-failed",
+      "title": "Revenue watcher: Morning revenue check failed",
+      "body": "The query on lb_orders timed out after 120 s.",
+      "ago": "1d",
+      "url": "/agents?agent=revenue-watcher",
+      "target_type": "agent",
+      "target_id": "revenue-watcher"
+    },
+    {
+      "kind": "agent_question",
+      "key": "demo-note-camp-question",
+      "title": "Campaign helper asks: QR codes as social or in-store?",
+      "body": "Should the digest count the in-store poster QR codes as social or as in-store?",
+      "ago": "5h",
+      "url": "/agents?agent=campaign-helper",
+      "target_type": "agent",
+      "target_id": "campaign-helper"
+    },
+    {
+      "kind": "knowledge_report",
+      "key": "demo-note-memory-report",
+      "title": "Tomas Brandt reported a problem: Returns window is 60 days",
+      "body": "Sale items have a 14-day window; the item should say so.",
+      "url": "/knowledge/memory",
+      "target_type": "memory_item",
+      "target_id": "lb-mem-returns",
+      "ago": "20h"
+    }
+  ],
+  "many": {
+    "artifacts": {
+      "count": 60,
+      "title": "Store report {n:02d}",
+      "tag": "demo-many"
+    },
+    "agents": {
+      "slug": "kpi-digest-many",
+      "name": "KPI digest (many runs)",
+      "runs": 80,
+      "agents": 24,
+      "agent_slug": "helper-{n:02d}",
+      "agent_name": "Helper {n:02d}"
+    },
+    "inbox": {
+      "count": 120,
+      "kind": "artifact_watch",
+      "key": "demo-many-watch-{n:03d}",
+      "title": "Store report {n:02d} changed",
+      "body": "A new version was published.",
+      "url": "/artifacts",
+      "target_type": "artifact"
+    }
+  },
+  "memory_domains": [
+    {
+      "slug": "lb-finance-rules",
+      "name": "Finance rules",
+      "description": "How Lindenbrook counts money: fiscal year, margins, returns."
+    },
+    {
+      "slug": "lb-store-data",
+      "name": "Store data",
+      "description": "Quirks of the store and web-shop data."
+    }
+  ],
+  "unpublished": [
+    {
+      "kind": "draft",
+      "title": "Holiday staffing plan",
+      "markdown": "# Holiday staffing plan\n\nExtra weekend shifts for the four busiest stores from 14 to 23 December.\n"
+    },
+    {
+      "kind": "changes",
+      "artifact": "regional-stock",
+      "old": "Units on hand per region, Monday morning.",
+      "new": "Units on hand per region, Monday morning, after the weekend restock."
+    },
+    {
+      "kind": "changes",
+      "artifact": "winter-clearance",
+      "old": "Buy 10 % fewer insulated jackets",
+      "new": "Buy 12 % fewer insulated jackets"
+    }
+  ],
+  "pinned_chats": [
+    "demo-chat-revenue-table"
+  ]
+}

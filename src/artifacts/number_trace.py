@@ -401,6 +401,7 @@ def _fetch(
     live: Any,
     version: int | None,
     observed_at: datetime | None,
+    consumer: str = "render_trace",
 ) -> _Fetched:
     from src.artifacts.action_inputs import _from_snapshot
     from src.artifacts.audience import require_audience
@@ -433,7 +434,9 @@ def _fetch(
                 except ArtifactError:
                     found = None
             if found is None:
-                found = filtered_runs().action_result(artifact, binding.result, viewer, disclosed_to=disclosed_to)
+                found = filtered_runs(consumer).action_result(
+                    artifact, binding.result, viewer, disclosed_to=disclosed_to
+                )
             if found is None and mode == "shared":
                 current = _from_snapshot(artifact, binding.query, viewer, live)
                 found = current if (current or {}).get("result_id") == binding.result else None
@@ -473,11 +476,23 @@ def fetch_result(
     disclosed_to: Any = None,
     http_request: Any = None,
     version: int | None = None,
+    consumer: str = "render_trace",
 ) -> dict[str, Any]:
+    from src.artifacts.ledger_access import attribute
     from src.artifacts.live_data import live_data_service
 
     audience = viewer if disclosed_to is None else disclosed_to
-    found = _fetch(artifact, binding, viewer, audience, http_request, live_data_service(), version, None)
+    found = _fetch(
+        artifact,
+        binding,
+        viewer,
+        audience,
+        http_request,
+        attribute(live_data_service(), consumer),
+        version,
+        None,
+        consumer,
+    )
     return {
         "state": found.state,
         "reason": found.reason,
@@ -497,10 +512,12 @@ def resolve(
     version: int | None = None,
     observed_at: datetime | None = None,
     observed_by: str | None = None,
+    consumer: str = "render_trace",
 ) -> list[dict[str, Any]]:
+    from src.artifacts.ledger_access import attribute
     from src.artifacts.live_data import live_data_service
 
-    live = live_data_service()
+    live = attribute(live_data_service(), consumer)
     audience = viewer if disclosed_to is None else disclosed_to
     fetched: dict[tuple[str, str | None], _Fetched] = {}
     out: list[dict[str, Any]] = []
@@ -510,7 +527,9 @@ def resolve(
             continue
         slot = (binding.query, binding.result)
         if slot not in fetched:
-            fetched[slot] = _fetch(artifact, binding, viewer, audience, http_request, live, version, observed_at)
+            fetched[slot] = _fetch(
+                artifact, binding, viewer, audience, http_request, live, version, observed_at, consumer
+            )
         result = fetched[slot]
         if result.state != "resolved":
             out.append(answer(binding, result.state, result.reason, observed_by=observed_by))

@@ -399,6 +399,7 @@ REPOSITORY_FUNCTIONS = frozenset(
         "agnes_ops_label",
         "agnes_ops_model_label",
         "agnes_ops_window_start",
+        "agnes_brain_test_guard",
         "artifact_comment_threads_anchor_guard",
         "artifact_comment_threads_default_page",
         "artifact_page_versions_home_guard",

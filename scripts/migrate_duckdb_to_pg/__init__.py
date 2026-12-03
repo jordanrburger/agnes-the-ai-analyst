@@ -72,6 +72,9 @@ MigrationTask = GenericCopyTask
 # (the inspector would need a live connection), so we maintain an explicit
 # map for tables whose PK is NOT a single column named "id".
 _PK_COLUMNS: dict[str, list[str]] = {
+    "instance_mirror_cursors": ["entity"],
+    "instance_mirror_people": ["source_user_id"],
+    "instance_mirror_samples": ["source", "thread_id"],
     "agent_responsibilities": ["agent_id", "position"],
     "chat_outside_values": ["session_id", "value_hash"],
     "directory_admin_edits": ["person_id", "field"],

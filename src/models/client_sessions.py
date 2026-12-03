@@ -28,6 +28,7 @@ from src.db_pg import Base
 
 class ClientSession(Base):
     __tablename__ = "client_sessions"
+    mirrored_from: Mapped[str | None] = mapped_column(String, nullable=True)
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
     client: Mapped[str] = mapped_column(String, nullable=False)

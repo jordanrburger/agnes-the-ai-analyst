@@ -4775,6 +4775,40 @@ def _refuse_locked_ops_export_destination(patch: dict[str, Any], ops_settings: A
             )
 
 
+def _validate_instance_mirror_section(sections: dict[str, dict[str, Any]]) -> None:
+    patch = sections.get("instance_mirror")
+    if not isinstance(patch, dict):
+        return
+    from src.instance_mirror import settings as mirror_settings
+
+    url = patch.get("source_url")
+    if url is not None:
+        if not isinstance(url, str):
+            raise HTTPException(status_code=422, detail="instance_mirror.source_url must be a string")
+        try:
+            mirror_settings.check_source_url(url)
+        except mirror_settings.SourceRefused as exc:
+            raise HTTPException(status_code=422, detail=f"instance_mirror.{exc}") from None
+    interval = patch.get("interval_minutes")
+    low, high = mirror_settings.INTERVAL_RANGE
+    if interval is not None and (
+        isinstance(interval, bool) or not isinstance(interval, int) or not low <= interval <= high
+    ):
+        raise HTTPException(status_code=422, detail=f"instance_mirror.interval_minutes must be {low} to {high}")
+    entities = patch.get("entities")
+    if entities is not None:
+        unknown = sorted(
+            str(value)
+            for value in (entities if isinstance(entities, list) else [entities])
+            if value not in mirror_settings.ENTITY_NAMES
+        )
+        if not isinstance(entities, list) or unknown:
+            raise HTTPException(
+                status_code=422,
+                detail=f"instance_mirror.entities lists only: {', '.join(mirror_settings.ENTITY_NAMES)}",
+            )
+
+
 def _validate_ops_export_section(sections: dict[str, dict[str, Any]]) -> None:
     if "ops_export" not in sections:
         return
@@ -5848,6 +5882,7 @@ def _apply_extraction_env_locks(fields: dict[str, Any]) -> None:
 # being merged into the YAML root.
 _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "document_sources",
+    "instance_mirror",
     "instance",
     "brain_score",
     "session_telemetry",
@@ -6347,6 +6382,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "support": "live",  # `intake_url` and `cutover_at` are read per send by the API and the worker (app/support_config.py::_setting -> get_value, no cache), and the scheduler re-derives its `support-sync` retry row and cadence (`support.retry_interval`) every minute (services/scheduler/__main__.py::reconcile_tick, #2855), so a save applies within a minute with no restart. An AGNES_SUPPORT_* environment override still needs a restart, but it locks the field read-only in the editor.
     "product_events": "live",
     "ops_export": "live",
+    "instance_mirror": "live",
     "knowledge_repository": "live",
     "capabilities": "live",
     "people": "live",
@@ -8739,6 +8775,32 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "The model that reads a person's own message and picks out the standing instruction in it. It "
                 "sees that message and the person's current instructions only, with no tools. Read on every call."
+            ),
+        },
+    },
+    "instance_mirror": {
+        "source_url": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "Empty by default. The address of the instance this one copies finished sessions and Brain "
+                "knowledge from, for example `https://agnes.example.com`: https, or http on this machine only. The "
+                "source's service account token goes in the vault (`agnes admin mirror token set`), never here. "
+                "With both set, the mirror runs on the schedule below. Read on every scheduler tick."
+            ),
+        },
+        "interval_minutes": {
+            "kind": "int",
+            "default": 60,
+            "hint": "Minutes between syncs, 15 to 1440. A daily reconcile removes copies the source no longer lists.",
+        },
+        "entities": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": (
+                "The kinds to copy; empty copies all of them: client_sessions, chat_sessions, memory_signals, "
+                "memory_items, improvement_proposals, memory_checks, company_decisions, memory_open_questions, memory_open_question_groups."
             ),
         },
     },
@@ -13454,14 +13516,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "once, with an Undo. OFF by default. Takes effect on the next approval card."
             ),
         },
-        "agent_opens_ready": {
-            "kind": "bool",
-            "default": _flag_default("features", "agent_opens_ready", False),
-            "hint": (
-                "A new agent opens with its greeting, ready to use, without asking what to do and what to check "
-                "before acting. OFF by default. Takes effect on the next request."
-            ),
-        },
         "approval_levels": {
             "kind": "bool",
             "default": _flag_default("features", "approval_levels", False),
@@ -16469,6 +16523,10 @@ async def get_server_config_history(
 
 
 _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
+    ("features", "agent_opens_ready"): (
+        "it is ignored; every new agent opens its conversation with its greeting and asks no setup questions. "
+        "Send null to remove a leftover value."
+    ),
     ("features", "settings_card_outcomes"): (
         "it is ignored; agents always learn what happened to the settings cards they proposed and can withdraw "
         "a card proposed by mistake. Send null to remove a leftover value."
@@ -17112,6 +17170,7 @@ def update_server_config(
     _validate_support_section(scrubbed_sections)
     _validate_product_events_section(scrubbed_sections)
     _validate_ops_export_section(scrubbed_sections)
+    _validate_instance_mirror_section(scrubbed_sections)
     _validate_jira_section(scrubbed_sections)
     _validate_sharepoint_section(scrubbed_sections)
     _validate_group_sources_section(scrubbed_sections)

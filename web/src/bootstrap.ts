@@ -294,7 +294,6 @@ export const BootstrapSchema = z.object({
       simple_agents_list: z.boolean().optional(),
       agent_topics: z.boolean().optional(),
       agent_chat_setup: z.boolean().optional(),
-      agent_opens_ready: z.boolean().optional(),
       mcp_display_names: z.boolean().optional(),
       sharepoint_parent_scope_proposal: z.boolean().optional(),
       quick_search: z.boolean().optional(),

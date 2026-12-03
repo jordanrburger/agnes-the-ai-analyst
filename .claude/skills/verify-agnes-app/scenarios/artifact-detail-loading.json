@@ -1,0 +1,12 @@
+{
+ "name": "artifact-detail-loading",
+ "description": "Artifact detail: reading the artifact takes 8 seconds",
+ "rules": [
+  {
+   "method": "GET",
+   "path": "/api/artifacts/(?!facets$|tags$|people$|review$|thumbs$|by-share$|by-code$)[^/]+",
+   "match": "regex",
+   "delay_ms": 8000
+  }
+ ]
+}

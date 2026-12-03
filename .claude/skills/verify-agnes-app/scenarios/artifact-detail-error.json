@@ -1,0 +1,15 @@
+{
+ "name": "artifact-detail-error",
+ "description": "Artifact detail: reading the artifact fails with a server error",
+ "rules": [
+  {
+   "method": "GET",
+   "path": "/api/artifacts/(?!facets$|tags$|people$|review$|thumbs$|by-share$|by-code$)[^/]+",
+   "match": "regex",
+   "status": 500,
+   "json": {
+    "detail": "Simulated failure"
+   }
+  }
+ ]
+}

@@ -23,7 +23,6 @@ export type ChatSettings = Pick<
   | 'agentFirstPrompts'
   | 'agentChatSetup'
   | 'agentTopics'
-  | 'agentOpensReady'
   | 'quickChoices'
   | 'questionOffers'
   | 'adminChanges'
@@ -54,7 +53,6 @@ export const chatSettings = (bootstrap: Bootstrap): ChatSettings => {
     agentFirstPrompts: bootstrap.switches?.agent_first_prompts === true,
     agentChatSetup: bootstrap.switches?.agent_chat_setup === true,
     agentTopics: bootstrap.switches?.agent_topics === true,
-    agentOpensReady: bootstrap.switches?.agent_opens_ready === true,
     quickChoices: bootstrap.chat_quick_choices === true,
     questionOffers: bootstrap.chat_question_offers === true,
     adminChanges: bootstrap.flags?.guards.chat_admin_writes === true,

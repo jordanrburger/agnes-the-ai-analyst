@@ -31,6 +31,7 @@ belongs in the edit loop instead:
 * a deleted or renamed ``migrations/shipped/<revision_id>`` marker (append-only)
 * (WARN) a new entity-scoped endpoint carrying authn but no authz dependency
 * (WARN) a LIKE or ILIKE pattern from a bound value without an ESCAPE clause
+* (WARN) an added test assertion that compares user-visible prose (REVIEW.md section 7)
 
 Usage::
 
@@ -46,6 +47,7 @@ Stdlib only, on purpose — it runs before/independently of the venv.
 
 from __future__ import annotations
 
+import os
 import argparse
 import ast
 import io
@@ -83,6 +85,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 RESOURCE_TYPES_PATH = "app/resource_types.py"
 CHANGELOG_PATH = "CHANGELOG.md"
 FRAGMENTS_DIR = "changelog.d"
+PROTOTYPE_BRANCH_PREFIX = "proto/"
 
 # The SPA's API types are GENERATED from the OpenAPI snapshot by
 # `pnpm --dir web gen:api`, and CI's web job asserts the committed copy is
@@ -1086,6 +1089,108 @@ def check_raw_page_headings(added: dict[str, list[tuple[int, str]]]) -> list[Fin
     return findings
 
 
+_PINNED_COPY_TEST_PATH_RE = re.compile(
+    r"^(tests/.*\.py|connectors/.*/tests/.*\.py|.*\.test\.tsx?|.*\.spec\.tsx?|web/e2e/.*|.*\.stories\.tsx"
+    r"|clients/ios/Tests/.*\.swift)$"
+)
+_STRING_LITERAL_RE = re.compile(r""""(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`""")
+_PROSE_SQL_RE = re.compile(r"\b(SELECT|FROM|WHERE|INSERT|UPDATE|DELETE|CREATE)\b")
+_PROSE_WORD_RE = re.compile(r"[A-Za-z][A-Za-z'’-]*")
+_PROSE_WORD_STRIP = ".,!?:;()\"'"
+_PROSE_FINAL_PUNCTUATION = (".", "!", "?", ":")
+_PROSE_MIN_WORDS = 3
+_PROSE_MIN_WORDS_PUNCTUATED = 2
+_PY_ASSERT_MARKERS = ("match=", "assertIn", "assertEqual", ".assert_")
+_TS_ASSERT_RE = re.compile(
+    r"getByText|findByText|queryByText|getAllByText|findAllByText|queryAllByText|toHaveTextContent|toContain"
+    r"|toBe\(|toEqual|toStrictEqual|toMatch|getByLabelText|getByPlaceholderText|toHaveAccessibleName|getByTitle"
+)
+_TS_ROLE_NAME_RE = re.compile(r"(getByRole|findByRole|queryByRole|getAllByRole).*name:")
+_SWIFT_ASSERT_MARKER = "XCTAssert"
+_PINNED_COPY_SHOWN = 15
+
+
+def _is_prose(text: str) -> bool:
+    if text.startswith(("http://", "https://")) or _PROSE_SQL_RE.search(text):
+        return False
+    words = [t for t in text.split() if _PROSE_WORD_RE.fullmatch(t.strip(_PROSE_WORD_STRIP))]
+    if len(words) >= _PROSE_MIN_WORDS:
+        return True
+    return len(words) >= _PROSE_MIN_WORDS_PUNCTUATED and text.rstrip().endswith(_PROSE_FINAL_PUNCTUATION)
+
+
+def _has_prose_literal(line: str) -> bool:
+    return any(_is_prose(m.group(0)[1:-1]) for m in _STRING_LITERAL_RE.finditer(line))
+
+
+def _bracket_balance(line: str) -> int:
+    return sum(line.count(c) for c in "([{") - sum(line.count(c) for c in ")]}")
+
+
+def _python_assertion_starts(lines: list[tuple[int, str]]) -> dict[int, int]:
+    starts: dict[int, int] = {}
+    open_start: int | None = None
+    depth = 0
+    for lineno, line in lines:
+        stripped = line.strip()
+        opens_assert = stripped.startswith("assert")
+        if opens_assert:
+            open_start, depth = lineno, 0
+        if open_start is not None:
+            depth += _bracket_balance(line)
+            starts[lineno] = open_start
+        elif any(marker in line for marker in _PY_ASSERT_MARKERS):
+            starts[lineno] = lineno
+        if open_start is not None and depth <= 0 and (opens_assert or stripped):
+            open_start = None
+    return starts
+
+
+def _pinned_copy_assertions(path: str, lines: list[tuple[int, str]], source: str | None) -> list[int]:
+    added = {n for n, _ in lines}
+    text = dict(lines)
+    if path.endswith(".py"):
+        scanned = list(enumerate(source.splitlines(), start=1)) if source is not None else lines
+        starts = _python_assertion_starts(scanned)
+        text = dict(scanned)
+    elif path.endswith(".swift"):
+        starts = {n: n for n, line in lines if _SWIFT_ASSERT_MARKER in line}
+    else:
+        starts = {n: n for n, line in lines if _TS_ASSERT_RE.search(line) or _TS_ROLE_NAME_RE.search(line)}
+    hits: dict[int, int] = {}
+    for n in sorted(added):
+        if n in starts and _has_prose_literal(text.get(n, "")):
+            hits.setdefault(starts[n], n)
+    return sorted(hits.values())
+
+
+def check_pinned_copy(added: dict[str, list[tuple[int, str]]], sources: dict[str, str]) -> list[Finding]:
+    findings: list[Finding] = []
+    for path, lines in added.items():
+        if not _PINNED_COPY_TEST_PATH_RE.match(path):
+            continue
+        hits = _pinned_copy_assertions(path, lines, sources.get(path))
+        if not hits:
+            continue
+        shown = ", ".join(str(n) for n in hits[:_PINNED_COPY_SHOWN]) + (", …" if len(hits) > _PINNED_COPY_SHOWN else "")
+        subject = "1 added assertion compares" if len(hits) == 1 else f"{len(hits)} added assertions compare"
+        findings.append(
+            Finding(
+                file=path,
+                line=hits[0],
+                severity=WARN,
+                rule="Tests do not pin user-visible copy",
+                message=(
+                    f"{subject} prose text (line(s) {shown}). A rewording with no behaviour "
+                    f"change would fail the test: assert the state, status, id or key instead, or locate the "
+                    f"element by test id. Advisory; review flags it under REVIEW.md section 7."
+                ),
+                mirror="REVIEW.md#7-tests-are-the-exception-not-the-default",
+            )
+        )
+    return findings
+
+
 _CLOUD_MODULE_PREFIXES = (
     "google.cloud",
     "google.auth",
@@ -1916,6 +2021,11 @@ def _git(*args: str) -> str:
     ).stdout
 
 
+def on_prototype_branch() -> bool:
+    names = (os.environ.get("GITHUB_HEAD_REF", ""), _git_or_empty("rev-parse", "--abbrev-ref", "HEAD").strip())
+    return any(name.startswith(PROTOTYPE_BRANCH_PREFIX) for name in names)
+
+
 def _git_or_empty(*args: str) -> str:
     try:
         return _git(*args)
@@ -1948,7 +2058,8 @@ def _added_from_untracked(paths: list[str]) -> dict[str, list[tuple[int, str]]]:
     added: dict[str, list[tuple[int, str]]] = {}
     for path in paths:
         candidate = REPO_ROOT / path
-        if not candidate.is_file() or candidate.suffix not in {".py", ".md", *_WHOLE_LINE_COMMENT_BY_SUFFIX}:
+        scanned = candidate.suffix in {".py", ".md", *_WHOLE_LINE_COMMENT_BY_SUFFIX}
+        if not candidate.is_file() or not (scanned or _PINNED_COPY_TEST_PATH_RE.match(path)):
             continue
         try:
             text = candidate.read_text(encoding="utf-8", errors="ignore")
@@ -2026,6 +2137,7 @@ def collect_findings(base: str, *, agent_rules_only: bool = False) -> list[Findi
     agent_rule_findings = [
         *check_code_comments(added, sources),
         *check_raw_page_headings(added),
+        *check_pinned_copy(added, sources),
         *check_cloud_provider_dependencies(added, sources),
         *check_new_env_reads(added, _env_name_exists_at(base), sources),
         *check_async_route_blocking_repo(added, sources),
@@ -2049,7 +2161,7 @@ def collect_findings(base: str, *, agent_rules_only: bool = False) -> list[Findi
     findings: list[Finding] = []
     if resource_types_file.is_file():
         findings += check_resource_type_registry(resource_types_file.read_text(encoding="utf-8"))
-    if changelog_file.is_file():
+    if changelog_file.is_file() and not on_prototype_branch():
         findings += check_changelog(
             base_changelog=_git_or_empty("show", f"{base}:{CHANGELOG_PATH}"),
             head_changelog=changelog_file.read_text(encoding="utf-8"),
