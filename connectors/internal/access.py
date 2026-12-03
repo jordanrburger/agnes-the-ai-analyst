@@ -746,8 +746,16 @@ def _visible_columns(table: InternalTable, physical_columns: list[str]) -> list[
     return visible
 
 
+_BUILT_IN_COPY_SCHEMA = "agnes_builtin_copy"
+
+
 def _local_table(table: InternalTable) -> str:
-    return f"{table.registry_id}_rows"
+    return f"{quote_ident(_BUILT_IN_COPY_SCHEMA)}.{quote_ident(f'{table.registry_id}_rows')}"
+
+
+def _local_target(conn, table: InternalTable) -> str:
+    conn.execute(f"CREATE SCHEMA IF NOT EXISTS {quote_ident(_BUILT_IN_COPY_SCHEMA)}")
+    return _local_table(table)
 
 
 # ---------------------------------------------------------------------------
@@ -1300,7 +1308,7 @@ def _create_empty_copy_from_pg(
     definitions = ", ".join(
         f"{quote_ident(name)} {column_type}" for name, column_type in zip(columns, types, strict=True)
     )
-    conn.execute(f"CREATE TABLE {quote_ident(_local_table(table))} ({definitions})")
+    conn.execute(f"CREATE TABLE {_local_target(conn, table)} ({definitions})")
     return True
 
 
@@ -1348,7 +1356,7 @@ def _execute_copy_statement(conn, statement: str, give_up_at: float | None) -> N
 def _copy_rows_from_pg(pg, conn, table: InternalTable, query: str, give_up_at: float | None = None) -> None:
     import pandas as pd
 
-    target = quote_ident(_local_table(table))
+    target = _local_target(conn, table)
     batches: list[tuple[str, set[str]]] = []
     copied = 0
 
@@ -1419,11 +1427,22 @@ def _registered_copy_error(name: str, exc: duckdb.Error) -> InternalAccessError:
     return InternalAccessError(f"registered table {name!r} could not be read for this query")
 
 
+def _registered_cap_error(name: str) -> InternalAccessError:
+    return InternalAccessError(
+        f"registered table {name!r} holds more than {_PG_MATERIALIZE_ROW_CAP} rows, "
+        "which is too many to join with built-in tables in one query"
+    )
+
+
 def _copy_registered_table(conn, source, name: str, give_up_at: float | None, *, empty: bool) -> None:
     relation = quote_ident(name)
     limit = 0 if empty else _PG_MATERIALIZE_ROW_CAP + 1
     deadline = arm_query_deadline(source, _seconds_until(give_up_at))
     try:
+        if empty:
+            bounded = f"SELECT count(*) FROM (SELECT 1 FROM {relation} LIMIT {_PG_MATERIALIZE_ROW_CAP + 1})"
+            if source.execute(bounded).fetchone()[0] > _PG_MATERIALIZE_ROW_CAP:
+                raise _registered_cap_error(name)
         stream = source.execute(f"SELECT * FROM {relation} LIMIT {limit}").to_arrow_reader(_PG_COPY_BATCH_ROWS)
         conn.register("_registered_src", stream)
         try:
@@ -1439,10 +1458,7 @@ def _copy_registered_table(conn, source, name: str, give_up_at: float | None, *,
         if deadline is not None:
             deadline.cancel()
     if conn.execute(f"SELECT count(*) FROM {relation}").fetchone()[0] > _PG_MATERIALIZE_ROW_CAP:
-        raise InternalAccessError(
-            f"registered table {name!r} holds more than {_PG_MATERIALIZE_ROW_CAP} rows, "
-            "which is too many to join with built-in tables in one query"
-        )
+        raise _registered_cap_error(name)
 
 
 def _materialized_internal_duckdb(
@@ -1604,11 +1620,11 @@ def _materialized_internal_duckdb_from_duckdb(
                     raise _materialisation_cap_error(table, filters_narrow=False)
                 if src_df.empty:
                     definitions = ", ".join(f"{quote_ident(name)} {column_type}" for name, column_type in column_types)
-                    mem.execute(f"CREATE TABLE {quote_ident(_local_table(table))} ({definitions})")
+                    mem.execute(f"CREATE TABLE {_local_target(mem, table)} ({definitions})")
                     continue
                 mem.register("_src_df", src_df)
                 _execute_copy_statement(
-                    mem, f"CREATE TABLE {quote_ident(_local_table(table))} AS SELECT * FROM _src_df", give_up_at
+                    mem, f"CREATE TABLE {_local_target(mem, table)} AS SELECT * FROM _src_df", give_up_at
                 )
                 mem.unregister("_src_df")
         finally:
@@ -1767,7 +1783,7 @@ def execute_internal_query(
     for table_id in refs:
         table = INTERNAL_TABLES_BY_ID[table_id]
         where_clause = "" if pg or table_id in shared_tables else where_clauses[table_id]
-        source = quote_ident(_local_table(table)) if pg or restricted else table.source_table
+        source = _local_table(table) if pg or restricted else table.source_table
         # Identical on both backends: the agnes_* alias selects from the source
         # table. On PG that table is a per-request DuckDB copy holding only the
         # caller's RBAC-filtered rows (built by _materialized_internal_duckdb),

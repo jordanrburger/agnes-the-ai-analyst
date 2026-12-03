@@ -125,7 +125,9 @@ def test_registered_tables_the_join_may_not_read_are_refused(joined, monkeypatch
     ungranted = _post(joined, JOIN_SQL.replace("ai_usage c", "ai_usage_ungranted c"))
     source_path = _post(joined, "SELECT * FROM agnes_sessions_everyone s JOIN bq.proj.ds.t c ON c.x = s.username")
     monkeypatch.setattr(access, "_PG_MATERIALIZE_ROW_CAP", 1)
-    over_cap = _post(joined, JOIN_SQL.replace(" ORDER BY", " AND s.username = 'analyst@test.com' ORDER BY"))
+    narrowed = JOIN_SQL.replace(" ORDER BY", " AND s.username = 'analyst@test.com' ORDER BY")
+    over_cap = _post(joined, narrowed)
+    over_cap_planned = _post(joined, narrowed, dry_run=True)
 
     assert policied.status_code == 400, policied.text
     assert "access policy" in policied.json()["detail"]
@@ -134,6 +136,7 @@ def test_registered_tables_the_join_may_not_read_are_refused(joined, monkeypatch
     assert "`bq.*`" in source_path.json()["detail"]
     assert over_cap.status_code == 400, over_cap.text
     assert "'ai_usage' holds more than 1 rows" in over_cap.json()["detail"]
+    assert over_cap_planned.status_code == 400, over_cap_planned.text
 
 
 @pytest.mark.pg_only
