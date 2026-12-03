@@ -70,7 +70,8 @@ The Incus state stays in `/var/lib/incus` on the boot disk. Never move it under 
 1. Turn the Computers switch off. The old script then does nothing.
 2. Upgrade the release.
 3. Run the check above. Go on only if it prints more than 0.
-4. Turn the switch on.
+4. Check where the pool is: `incus storage show agnes`. If its source is under `/var/lib/incus/disks`, leave the switch off and read on.
+5. Turn the switch on.
 
 If the old script already made a pool on the boot disk, the homes on the Computers disk are still there. Files people saved meanwhile are only on the boot disk, which goes with the VM. Their shared folder (`<data>/users/<email>`) is safe on the data disk.
 
@@ -211,9 +212,9 @@ For a host whose pool is already on the boot disk (`incus storage show agnes` sh
 **Replacing the VM deletes its boot disk, and every home in that pool with it.** So the snapshot comes first. Read every `terraform plan` before you apply it, and stop if it replaces the VM and there is no snapshot.
 
 1. Hibernate every computer (`GET /api/admin/computers` shows none running), then turn the Computers switch off.
-2. Stop the VM. Nothing can write to the disks any more.
+2. If a disk of the pool loses its data when the VM stops, copy that disk first, with the pool not in use, and check the copy. Then stop the VM. Nothing can write to the disks any more.
 3. Take a snapshot of the boot disk, of the Computers disk if there is one, and of every other disk that holds the pool (a hand-made ZFS pool can use several; an engineer lists them before step 2). Outside a cloud, make a full copy of these disks. Wait until it is finished. Check that a full copy can be read: compare it with the stopped source, or open it on another VM and see every home.
-4. Keep the snapshots until every owner has checked their files. They hold login tokens: only admins may reach them.
+4. Keep the snapshots until every owner has checked their files. They hold login tokens: only admins may reach them, the full copies, the restored disks and the VM a restored disk is attached to.
 
 The old pool is now safe, and any later mistake can be undone. Moving homes to another pool is a one-off job for an engineer, done from the snapshot. Restore points (snapshots of a computer) and files outside the home do not move with a home volume; tell the owners. The Computers switch stays off until the engineer has checked that every home is in the new pool, because a computer whose home is missing gets a new empty one.
 
