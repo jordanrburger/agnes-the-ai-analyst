@@ -209,7 +209,7 @@ With `max_running` set, capacity is checked under a lock (`admit_start`). Size t
 
 ### Move the pool to a dedicated disk
 
-For a host whose pool is already on the boot disk (`incus storage show agnes` shows a source under `/var/lib/incus/disks`). Retiring a disk and moving a hand-made ZFS pool start with the same four steps. A host that had the disk attached before computers were turned on needs none of this.
+For a host whose pool is already on the boot disk (`incus storage show agnes` shows a source under `/var/lib/incus/disks`). Retiring a disk and moving a hand-made ZFS pool start with the same four steps. A host that had the disk attached before computers were turned on has nothing to move. Retiring its disk still needs these four steps.
 
 **Replacing the VM deletes its boot disk, and every home in that pool with it.** So the snapshot comes first. Read every `terraform plan` before you apply it, and stop if it replaces the VM and there is no snapshot.
 
