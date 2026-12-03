@@ -1784,7 +1784,11 @@ async def update_mcp_source(
     # operator hunting "why did everyone lose access" saw an ordinary field
     # edit (Devin Review on #1124).
     purged: list[str] = []
+    agent_credentials_dropped = 0
     if url_repointed:
+        agent_credentials_dropped = await asyncio.to_thread(drop_mcp_source_credentials, source_id)
+        if not repo.get(source_id):
+            raise HTTPException(status_code=404, detail="mcp_source_not_found")
         # Per-user secrets go through the factory — a raw repo would write to
         # the always-DuckDB connection and orphan rows on a PG instance.
         shared_secrets_repo().delete(source_id)
@@ -1808,8 +1812,6 @@ async def update_mcp_source(
         mcp_oauth_flows_repo().delete_for_source(source_id)
         mcp_source_oauth_clients_repo().delete(source_id)
         purged.append("oauth_client_and_tokens")
-    if (url_repointed or was_oauth != still_oauth) and await asyncio.to_thread(drop_mcp_source_credentials, source_id):
-        purged.append("agent_credentials")
 
     try:
         repo.upsert(**merged)
@@ -1824,6 +1826,10 @@ async def update_mcp_source(
         # runs first, would have reported an internal error for a request that
         # had already dropped the source's credentials (Devin Review on #1124).
         raise HTTPException(status_code=409, detail="name_exists") from err
+    if url_repointed or was_oauth != still_oauth:
+        agent_credentials_dropped += await asyncio.to_thread(drop_mcp_source_credentials, source_id)
+    if agent_credentials_dropped:
+        purged.append("agent_credentials")
     mcp_source_health.reset_for(source_id, previous=existing)
     fresh = repo.get(source_id)
     from src import mcp_source_instructions
