@@ -62,9 +62,11 @@ case "$*" in
   "query /1.0/storage-pools?recursion=1") echo "$POOLS" ;;
   "query /1.0/networks?recursion=1")
     if [ -f "$PID_FILE" ]; then status=Unavailable; else status=Created; fi
-    echo "[{\"name\": \"incusbr0\", \"managed\": true, \"status\": \"$status\"}]" ;;
+    echo "[{\"name\": \"incusbr0\", \"managed\": true, \"config\": {\"ipv4.address\": \"10.77.0.1/24\", \"ipv4.nat\": \"true\", \"ipv6.address\": \"none\"}, \"status\": \"$status\"}]" ;;
   "query /1.0/profiles/default") echo '{"devices": {"eth0": {"type": "nic", "network": "incusbr0"}}}' ;;
   "query /1.0/profiles") echo '[]' ;;
+  "query /1.0") echo '{"config": {}}' ;;
+  "query /1.0/"*) echo '[]' ;;
   *recover/validate*) echo '{"DependencyErrors": ["a profile"], "UnknownVolumes": null}' ;;
   "storage create"*) exit 1 ;;
 esac""",

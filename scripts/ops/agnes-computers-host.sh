@@ -157,8 +157,14 @@ Suites: $VERSION_CODENAME
 Components: main
 Architectures: $(dpkg --print-architecture)
 Signed-By: $ZABBLY_KEY" || true
+  if [ -n "$MARKER_PHASE" ]; then
+    DEBIAN_FRONTEND=noninteractive timeout 300 dpkg --configure -a </dev/null >&2 || true
+  fi
   DEBIAN_FRONTEND=noninteractive apt-get update -qq
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq incus btrfs-progs >/dev/null
+  if ! DEBIAN_FRONTEND=noninteractive apt-get install -y -qq incus btrfs-progs >/dev/null; then
+    log "Incus cannot be installed"
+    exit 1
+  fi
   systemctl enable --now incus.socket incus.service >/dev/null 2>&1
   local attempt
   for attempt in $(seq 1 30); do
@@ -403,9 +409,13 @@ rewrite_env() {
   fi
 }
 
+compose_profiles() {
+  sed -n "s/^COMPOSE_PROFILES=//p" "$ENV_FILE" | tail -n 1 | tr -d "\"' "
+}
+
 hold_sidecar() {
   local containers profiles kept
-  profiles="$(sed -n 's/^COMPOSE_PROFILES=//p' "$ENV_FILE" | tail -n 1)"
+  profiles="$(compose_profiles)"
   case ",$profiles," in
     *,computers,*)
       kept=",$profiles,"
@@ -471,11 +481,20 @@ check_marker_disk() {
 incus_is_empty() {
   python3 -c "$INCUS_PY"'
 held = query("/1.0/storage-pools") + query("/1.0/instances?all-projects=true") + query("/1.0/images?all-projects=true")
-held += [n["name"] for n in query("/1.0/networks?recursion=1") if n["managed"] and n["name"] != "incusbr0"]
-held += [p for p in query("/1.0/profiles") if p.rsplit("/", 1)[1] not in ("default", "agnes-computer")]
+bridge = {"ipv4.address": "10.77.0.1/24", "ipv4.nat": "true", "ipv6.address": "none"}
+for network in query("/1.0/networks?recursion=1"):
+    config = {k: v for k, v in network["config"].items() if not k.startswith("volatile.")}
+    if network["managed"] and (network["name"], config) != ("incusbr0", bridge):
+        held.append(network["name"])
+root = {"type": "disk", "path": "/", "pool": "agnes"}
+nic = {"type": "nic", "network": "incusbr0", "name": "eth0"}
+for profile in query("/1.0/profiles?recursion=1"):
+    computer = profile["name"] == "agnes-computer"
+    devices = {"root": root, "eth0": {**nic, "security.port_isolation": "true"} if computer else nic}
+    ours = all(devices.get(name) == device for name, device in profile["devices"].items())
+    if not ours or profile["name"] not in ("default", "agnes-computer") or set(profile["config"]) - {"boot.autostart"}:
+        held.append(profile["name"])
 held += query("/1.0/certificates") + [k for k in query("/1.0")["config"] or {} if not k.startswith("volatile.")]
-default = query("/1.0/profiles/default")
-held += list(default["config"]) + [d for d in default["devices"] if d not in ("root", "eth0")]
 held += [p for p in query("/1.0/projects") if p.rsplit("/", 1)[1] != "default"]
 sys.exit(1 if held else 0)
 '
@@ -495,12 +514,22 @@ first_entry() {
   fi
 }
 
-guard_reset() {
-  local entry folder source kept
-  kept="$(first_entry "$INCUS_DIR/backups" -mindepth 2)"
-  if [ -n "$kept" ]; then
-    refuse_reset "Incus holds the backup $kept"
+kept_below() {
+  if [ "$2" = 1 ]; then
+    first_entry "$1" -mindepth 1 ! -type d
+  else
+    first_entry "$1" -mindepth 2
   fi
+}
+
+guard_reset() {
+  local entry folder source kept depth
+  for depth in 1 2; do
+    kept="$(kept_below "$INCUS_DIR/backups" "$depth")" || refuse_reset "$INCUS_DIR/backups cannot be read"
+    if [ -n "$kept" ]; then
+      refuse_reset "Incus holds the backup $kept"
+    fi
+  done
   if mountpoint -q "$INCUS_DIR"; then
     refuse_reset "$INCUS_DIR is a mount of its own"
   fi
@@ -512,7 +541,7 @@ guard_reset() {
   for folder in containers containers-snapshots virtual-machines virtual-machines-snapshots; do
     for entry in "$INCUS_DIR/$folder"/*; do
       if [ -L "$entry" ]; then
-        case "$(readlink "$entry")" in "$POOL_DIR"/*) continue ;; esac
+        case "$(readlink -m "$entry")" in "$(readlink -m "$POOL_DIR")"/*) continue ;; esac
       fi
       if [ -e "$entry" ] || [ -L "$entry" ]; then
         refuse_reset "Incus holds $entry, which is not on the Computers disk"
@@ -525,10 +554,12 @@ guard_reset() {
       refuse_reset "$POOL_DIR is mounted from $source"
     fi
   else
-    kept="$(first_entry "$POOL_DIR" -mindepth 1 ! -type d)$(first_entry "$POOL_DIR" -mindepth 2)"
-    if [ -n "$kept" ]; then
-      refuse_reset "$POOL_DIR holds files on the boot disk"
-    fi
+    for depth in 1 2; do
+      kept="$(kept_below "$POOL_DIR" "$depth")" || refuse_reset "$POOL_DIR cannot be read"
+      if [ -n "$kept" ]; then
+        refuse_reset "$POOL_DIR holds $kept on the boot disk"
+      fi
+    done
   fi
 }
 
@@ -571,9 +602,6 @@ reset_incus() {
   mkdir "$INCUS_DIR"
   chmod 0711 "$INCUS_DIR"
   sync "$(dirname "$INCUS_DIR")"
-  if type -P dpkg >/dev/null; then
-    DEBIAN_FRONTEND=noninteractive timeout 300 dpkg --configure -a </dev/null >&2 || true
-  fi
   systemctl reset-failed 'incus*' </dev/null >&2 || true
   write_marker "$MARKER_UUID" "$MARKER_RESET" "$MARKER_PHASE"
   for unit in $sockets; do
@@ -599,7 +627,7 @@ prepare_disk() {
     fi
     return 0
   fi
-  if type -P incus >/dev/null || [ -e "$INCUS_DIR/database" ] || ! udevadm settle --timeout=60; then
+  if type -P incus >/dev/null || [ -n "$(ls -A "$INCUS_DIR" 2>/dev/null)" ] || ! udevadm settle --timeout=60; then
     return 0
   fi
   declare_disk
@@ -613,6 +641,7 @@ prepare_disk() {
 
 settle_devices() {
   if ! udevadm settle --timeout=60; then
+    hold_sidecar
     fail "the host's devices did not settle, so it is not known whether the Computers disk is attached"
   fi
 }
@@ -621,7 +650,7 @@ set_aside_machines() {
   local mount_point
   mount_point="$(mktemp -d)"
   unshare --mount python3 -c "$INCUS_PY"'
-import errno, os, time
+import errno, os, stat, time
 
 import yaml
 
@@ -633,10 +662,12 @@ def folders(*parts):
     path = top
     for part in parts:
         path = os.path.join(path, part)
-        if os.path.islink(path):
-            stop(f"{path} on the Computers disk is a link; nothing is moved")
-    if not os.path.isdir(path):
-        return []
+        try:
+            mode = os.lstat(path).st_mode
+        except FileNotFoundError:
+            return []
+        if not stat.S_ISDIR(mode):
+            stop(f"{path} on the Computers disk is not a folder; nothing is moved")
     return sorted(e.name for e in os.scandir(path) if e.is_dir(follow_symlinks=False))
 
 
@@ -676,12 +707,13 @@ if subprocess.run(["mount", "-o", options, disk, top], stdin=subprocess.DEVNULL)
     stop("the Computers disk cannot be mounted to check its machines")
 try:
     store = os.path.join(top, "agnes-set-aside")
-    folders("agnes-set-aside")
+    for folder in ("agnes-set-aside", "containers-snapshots", "virtual-machines-snapshots", "containers", "virtual-machines"):
+        folders(folder)
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
 
     def move(folder, name):
         source = os.path.join(top, folder, name)
-        if os.path.isdir(source):
+        if name in folders(folder):
             os.makedirs(store, mode=0o700, exist_ok=True)
             os.rename(source, os.path.join(store, f"{stamp}-{folder}-{name}"))
 
@@ -697,6 +729,8 @@ try:
         left = set(folders(folder))
         for name in folders(folder + "-snapshots"):
             if name not in left and folders(folder + "-snapshots", name):
+                if name in known:
+                    stop(f"Incus has the machine {name}, but the Computers disk holds only its snapshots; nothing is moved")
                 move(folder + "-snapshots", name)
                 warn(f"the snapshots of the missing machine {name} were moved to agnes-set-aside on the Computers disk")
     subprocess.run(["btrfs", "filesystem", "sync", top], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, check=True)
@@ -937,6 +971,12 @@ prune_images() {
   done
 }
 
+require_pool_on_disk() {
+  if ! pool_on_disk; then
+    fail "the pool agnes is not on the Computers disk whose recovery was started (its source is ${POOL_SOURCE:-unknown})"
+  fi
+}
+
 finish_recovery() {
   run_incus query -X PATCH /1.0/profiles/agnes-computer -d '{"config":{"boot.autostart":""}}' >/dev/null
   sync -f "$INCUS_DIR"
@@ -957,10 +997,9 @@ recover_pool() {
     fi
   fi
   if [ -n "$POOL_STATUS" ]; then
-    if ! pool_on_disk; then
-      fail "the pool agnes is not on the Computers disk whose recovery was started (its source is ${POOL_SOURCE:-unknown})"
-    fi
+    require_pool_on_disk
     await_pool
+    require_pool_on_disk
   fi
   if [ "$MARKER_UUID" = - ]; then
     DISK_STATE=agnes
@@ -1008,10 +1047,9 @@ pool() {
     settle_devices
   fi
   if [ "$MARKER_PHASE" = verified ]; then
-    if ! pool_on_disk; then
-      fail "the pool agnes is not on the Computers disk that was recovered (its source is ${POOL_SOURCE:-unknown})"
-    fi
+    require_pool_on_disk
     await_pool
+    require_pool_on_disk
     finish_recovery
     grow_pool
   elif [ -n "$MARKER_PHASE" ]; then
@@ -1108,7 +1146,7 @@ env_lines() {
     log "the incus-admin group is missing"
     exit 1
   fi
-  profiles="$(sed -n 's/^COMPOSE_PROFILES=//p' "$ENV_FILE" | tail -n 1)"
+  profiles="$(compose_profiles)"
   case ",$profiles," in
     *,computers,*) wanted="$profiles" ;;
     *) wanted="${profiles:+$profiles,}computers" ;;
