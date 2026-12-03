@@ -140,10 +140,13 @@
 }
 
 .comment-reactions {
+  margin-left: calc(var(--space-2) * -1);
+}
+
+.comment-reactions__row {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-1);
-  margin-left: calc(var(--space-2) * -1);
 }
 
 .comment-reactions__add {

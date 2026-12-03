@@ -81,11 +81,19 @@ function Byline({
 
 const NAMES_SHOWN = 10
 
-function whoReacted(reaction: CommentReaction): string {
-  if (reaction.names.length === 0) return reaction.label
+function reactedBy(reaction: CommentReaction): string {
   const shown = reaction.names.slice(0, NAMES_SHOWN).join(', ')
   const rest = reaction.names.length - NAMES_SHOWN
-  return `${reaction.label}: ${rest > 0 ? `${shown} and ${rest} more` : shown}`
+  return rest > 0 ? `${shown} and ${rest} more` : shown
+}
+
+function whoReacted(reaction: CommentReaction): string {
+  return reaction.names.length === 0 ? reaction.label : `${reaction.label}: ${reactedBy(reaction)}`
+}
+
+function reactionName(reaction: CommentReaction): string {
+  const counted = `${reaction.label}, ${reaction.count}`
+  return reaction.names.length === 0 ? counted : `${counted}: ${reactedBy(reaction)}`
 }
 
 export const COMMENT_REACTIONS_HOST = 'comment-reactions-host'
@@ -97,35 +105,37 @@ export function CommentReactionsBar({ reactions }: { reactions: CommentReactions
   return (
     <TooltipProvider>
       <div className="comment-reactions" role="group" aria-label="Reactions">
-        {items.map((reaction) => (
-          <Tooltip
-            key={reaction.key}
-            tooltip={
-              onToggle
-                ? whoReacted(reaction)
-                : [whoReacted(reaction), readOnlyReason].filter(Boolean).join('. ')
-            }
-            placement="top"
-            triggerAsChild
-          >
-            <Toggle
-              variant="ghost"
-              size="small"
-              className={
-                reaction.count === 0 && !reaction.mine
-                  ? 'comment-reactions__item comment-reactions__add'
-                  : 'comment-reactions__item'
+        <div className="comment-reactions__row">
+          {items.map((reaction) => (
+            <Tooltip
+              key={reaction.key}
+              tooltip={
+                onToggle
+                  ? whoReacted(reaction)
+                  : [whoReacted(reaction), readOnlyReason].filter(Boolean).join('. ')
               }
-              pressed={reaction.mine}
-              aria-label={whoReacted(reaction)}
-              aria-disabled={onToggle ? undefined : true}
-              onPressedChange={() => onToggle?.(reaction.key)}
-              icon={reaction.icon}
+              placement="top"
+              triggerAsChild
             >
-              {reaction.count > 0 ? reaction.count : null}
-            </Toggle>
-          </Tooltip>
-        ))}
+              <Toggle
+                variant="ghost"
+                size="small"
+                className={
+                  reaction.count === 0 && !reaction.mine
+                    ? 'comment-reactions__item comment-reactions__add'
+                    : 'comment-reactions__item'
+                }
+                pressed={reaction.mine}
+                aria-label={reactionName(reaction)}
+                aria-disabled={onToggle ? undefined : true}
+                onPressedChange={() => onToggle?.(reaction.key)}
+                icon={reaction.icon}
+              >
+                {reaction.count > 0 ? reaction.count : null}
+              </Toggle>
+            </Tooltip>
+          ))}
+        </div>
       </div>
     </TooltipProvider>
   )

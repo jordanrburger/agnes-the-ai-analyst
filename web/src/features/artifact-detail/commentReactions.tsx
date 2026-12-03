@@ -21,7 +21,7 @@ const REACTIONS: { key: ReactionKey; label: string; icon: ReactNode }[] = [
 ]
 
 function isThreadList(data: unknown): data is ThreadList {
-  return typeof data === 'object' && data !== null && Array.isArray((data as ThreadList).data)
+  return typeof data === 'object' && data !== null && 'data' in data && Array.isArray(data.data)
 }
 
 function reacted<T extends Comment>(comment: T, reaction: ReactionKey | null): T {
@@ -105,12 +105,15 @@ export function useCommentReactions({
         })),
         onToggle:
           mayReact && !own
-            ? (key) =>
+            ? (key) => {
+                const picked = REACTIONS.find((r) => r.key === key)
+                if (!picked) return
                 mutate({
                   threadId,
                   commentId: comment.id,
-                  reaction: key === mine ? null : (key as ReactionKey),
+                  reaction: picked.key === mine ? null : picked.key,
                 })
+              }
             : undefined,
         readOnlyReason: own
           ? 'You can’t react to your own comment'
