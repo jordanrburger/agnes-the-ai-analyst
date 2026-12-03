@@ -492,13 +492,20 @@ and **Review**. Approve and Deny never go through the tap path:
 `ApprovalActionHandler` resolves the payload's registration id and generation to
 its server and credential, sends one
 `POST /api/v1/sessions/{sid}/approvals/{rid}` with `Idempotency-Key: <rid>:<decision>`
-bounded to 20 seconds, removes the notification and calls the completion handler
-once. A locked Keychain, an unknown binding, a 401, a network failure or a timeout
-posts **Open Agnes to check** without a retry; `already_answered` and
-`unknown_request` post their own notice; a passed `deadline` sends nothing.
-Opening a notification asks for no device check. In the app, approving a card
-that did not arrive as a decidable push runs `deviceOwnerAuthentication` and sends
-only on `.allowed` while the card is still pending. A tap waits until the app is
+bounded to 20 seconds and authorized with that account's own sign-in token,
+removes the notification, posts one notice without actions and calls the
+completion handler once; the whole handler, notice included, is cut off after 25
+seconds. `delivered` posts a quiet **Sent to <agent>**, `409 idempotency_key_reused`
+a quiet **Already decided on this phone**; a locked Keychain, an unknown binding, a
+401 (which signs out only that account), a network failure or a timeout posts
+**Open Agnes to check** without a retry; `already_answered` and `unknown_request`
+post their own notice. The phone's clock never decides that a card expired: the
+server's answer does. Opening a notification asks for no device check. In the
+app, an approval card is one tap when its `approval_request` frame carries
+`decidable: true` or a decide push for the same server, account, session and
+request arrived in this process (kept in memory until the card resolves); any
+other approval runs `deviceOwnerAuthentication` and sends only on `.allowed`
+while the card is still pending. A tap waits until the app is
 active. A tap that arrives before the app has restored its accounts, or while it
 is not active, is kept with its action, binding, generation and sign-in, and is
 dropped when that account signs out or its sign-in is replaced; the account is

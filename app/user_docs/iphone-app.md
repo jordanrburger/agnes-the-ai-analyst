@@ -143,8 +143,9 @@ Press and hold a notification about something that needs you for two choices:
 An approval that the server marks as safe to answer from the notification also
 has **Approve** and **Deny** when you press and hold it, beside **Review**. The
 phone has to be unlocked first. The answer goes to the server the notification
-came from, and the notification disappears once the server took it. That means
-the agent received your answer, not that the action is already done. If the answer
+came from, and once the server took it a quiet **Sent to** notice names the
+agent. That means the agent received your answer, not that the action is already
+done. If the answer
 cannot be sent (no connection, your sign-in ended, or the server did not answer
 within about 20 seconds) the phone shows **Open {{ brand }} to check** instead and
 does not try again. **Already answered — open to check** means someone answered
@@ -154,8 +155,9 @@ can send, share or delete something, or that the server could not classify,
 has only **Review**.
 
 Opening a notification does not ask for Face ID. Approving, in the app, a request
-that can send, share or delete something asks for Face ID, Touch ID or the
-phone's passcode first; nothing is sent if the check is cancelled. On a phone
+that can send, share or delete something, or that the server did not classify,
+asks for Face ID, Touch ID or the phone's passcode first; nothing is sent if the
+check is cancelled. On a phone
 without a passcode such a request can only be approved on the web.
 
 Under **Notifications** in the account menu choose, for each server, **Everything**

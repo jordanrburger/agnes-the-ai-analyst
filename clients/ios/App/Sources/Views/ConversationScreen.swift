@@ -227,7 +227,7 @@ struct ConversationScreen: View {
         }
       },
       onVisibilityChange: { session, visible in setVisible(session, visible) },
-      drafts: drafts, agentName: route.name, approvalCheck: app.approvalCheck(for: api, sessionID: sessionID))
+      drafts: drafts, agentName: route.name, approvalGate: app.approvalGate(for: api, sessionID: sessionID))
   }
 
   private func createTopic() async {

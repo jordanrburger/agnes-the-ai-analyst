@@ -869,14 +869,30 @@ final class PushActionsTests: XCTestCase {
       category: PushCategory.approval, deadline: deadline, decidable: true)
   }
 
+  @MainActor
+  final class DestinationLog {
+    var destinations: [ApprovalDestination] = []
+  }
+
   private func approvals(
-    _ harness: Harness, decider: FakeDecider, tray: FakeTray, timesOut: Bool = false
+    _ harness: Harness, decider: FakeDecider, tray: FakeTray, timesOut: Bool = false,
+    log: DestinationLog? = nil, budget: TimeInterval = ApprovalActionHandler.budget
   ) -> ApprovalActionHandler {
     let model = harness.model
     return ApprovalActionHandler(
-      resolve: { model.approvalTarget(for: $0) }, decider: { _ in decider }, tray: tray,
-      onUnauthorized: { model.expire(origin: $0, credential: $1) }, now: { harness.clock.date },
+      resolve: { model.approvalDestination(for: $0) },
+      decider: { destination in
+        MainActor.assumeIsolated { log?.destinations.append(destination) }
+        return decider
+      }, tray: tray,
+      onUnauthorized: { model.expire(origin: $0, credential: $1) }, budget: budget,
       sleep: { _ in if !timesOut { try await Task.sleep(nanoseconds: 60_000_000_000) } })
+  }
+
+  private func agentContent() -> UNNotificationContent {
+    let content = UNMutableNotificationContent()
+    content.title = "Ana"
+    return content
   }
 
   func testADecisionFromAnOldRegistrationOrALockedPhoneSendsNothing() async {
@@ -897,20 +913,30 @@ final class PushActionsTests: XCTestCase {
     XCTAssertEqual(tray.schedules.map(\.content.body), [PhoneText.decideOpenToCheck, PhoneText.decideOpenToCheck])
   }
 
-  func testARejectedCredentialPostsANoticeAndNeverRetries() async {
+  func testTheAnswerUsesTheSignInTokenAndA401ExpiresOnlyThatAccount() async {
     let harness = await makeHarness()
+    let log = DestinationLog()
     let decider = FakeDecider()
-    await decider.answer(.failure(APIError.unauthorized))
     let tray = FakeTray()
+    let sent = await approvals(harness, decider: decider, tray: tray, log: log).handle(
+      decidable(), decision: .allow, identifier: "push-1", content: agentContent())
+    XCTAssertEqual(sent, .sent)
+    let account = harness.model.accounts.first { $0.origin == originA }
+    XCTAssertEqual(log.destinations.first?.token, "secret-tok-a")
+    XCTAssertEqual(log.destinations.first?.account, account?.credential)
+    XCTAssertNotEqual(log.destinations.first?.token, account?.credential)
+
+    await decider.answer(.failure(APIError.unauthorized))
     let notice = await approvals(harness, decider: decider, tray: tray).handle(
-      decidable(), decision: .allow, identifier: "push-1", content: UNNotificationContent())
+      decidable(), decision: .allow, identifier: "push-2", content: UNNotificationContent())
     XCTAssertEqual(notice, .openToCheck)
     let calls = await decider.calls
-    XCTAssertEqual(calls, ["s1/r1/allow"])
-    XCTAssertEqual(tray.removed, ["push-1"])
-    XCTAssertEqual(tray.schedules.map(\.content.body), [PhoneText.decideOpenToCheck])
-    XCTAssertEqual(tray.schedules.first?.content.categoryIdentifier, PushCategory.update)
+    XCTAssertEqual(calls, ["s1/r1/allow", "s1/r1/allow"])
+    XCTAssertEqual(tray.removed, ["push-1", "push-2"])
+    XCTAssertEqual(tray.schedules.last?.content.body, PhoneText.decideOpenToCheck)
+    XCTAssertEqual(tray.schedules.last?.content.categoryIdentifier, PushCategory.update)
     XCTAssertFalse(harness.model.accounts.contains { $0.origin == originA })
+    XCTAssertTrue(harness.model.accounts.contains { $0.origin == originB })
   }
 
   func testAnAnswerThatLostIsNeverShownAsApproved() async {
@@ -936,23 +962,40 @@ final class PushActionsTests: XCTestCase {
     XCTAssertFalse(body.localizedCaseInsensitiveContains("approved"))
   }
 
-  func testAPassedDeadlineSendsNothing() async {
+  func testSuccessIsAQuietSentNoticeAndAReusedKeyIsDecidedHere() async {
     let harness = await makeHarness()
     let decider = FakeDecider()
     let tray = FakeTray()
+    _ = await approvals(harness, decider: decider, tray: tray).handle(
+      decidable(), decision: .allow, identifier: "push-1", content: agentContent())
+    await decider.answer(.success(.decidedHere))
+    _ = await approvals(harness, decider: decider, tray: tray).handle(
+      decidable(), decision: .allow, identifier: "push-2", content: UNNotificationContent())
+    XCTAssertEqual(tray.schedules.map(\.content.body), [PhoneText.decideSent("Ana"), PhoneText.decideDecidedHere])
+    XCTAssertEqual(tray.schedules.map(\.content.categoryIdentifier), [PushCategory.update, PushCategory.update])
+    XCTAssertEqual(tray.schedules.map(\.content.interruptionLevel), [.passive, .passive])
+    XCTAssertNil(tray.schedules.first?.content.sound)
+    XCTAssertFalse(tray.schedules.contains { $0.content.body.localizedCaseInsensitiveContains("approved") })
+  }
+
+  func testAPassedPhoneDeadlineStillLetsTheServerDecide() async {
+    let harness = await makeHarness()
+    let decider = FakeDecider()
+    await decider.answer(.success(.noLongerWaiting))
+    let tray = FakeTray()
     let notice = await approvals(harness, decider: decider, tray: tray).handle(
-      decidable(deadline: harness.clock.date.addingTimeInterval(-1)), decision: .allow, identifier: "push-1",
+      decidable(deadline: harness.clock.date.addingTimeInterval(-60)), decision: .allow, identifier: "push-1",
       content: UNNotificationContent())
     XCTAssertEqual(notice, .noLongerWaiting)
     let calls = await decider.calls
-    XCTAssertEqual(calls, [])
+    XCTAssertEqual(calls, ["s1/r1/allow"])
     XCTAssertEqual(tray.schedules.map(\.content.body), [PhoneText.decideNoLongerWaiting])
   }
 
   func testTheSystemIsToldOnceWhenTheDecisionSucceedsFailsOrTimesOut() async {
     let harness = await makeHarness()
-    let cases: [(Result<DecideOutcome, Error>, Bool, ApprovalNotice?)] = [
-      (.success(.sent), false, nil),
+    let cases: [(Result<DecideOutcome, Error>, Bool, ApprovalNotice)] = [
+      (.success(.sent), false, .sent),
       (.failure(APIError.transport("offline")), false, .openToCheck),
       (.success(.sent), true, .openToCheck),
     ]
@@ -969,7 +1012,20 @@ final class PushActionsTests: XCTestCase {
       await fulfillment(of: [done], timeout: 5)
       try? await Task.sleep(nanoseconds: 50_000_000)
       XCTAssertEqual(tray.removed, ["push-1"])
-      XCTAssertEqual(tray.schedules.map(\.content.body), expected.map { [$0.text] } ?? [])
+      XCTAssertEqual(tray.schedules.map(\.content.body), [expected.text(agent: "")])
     }
+  }
+
+  func testAStuckNoticeStillCompletesWithinTheBudget() async {
+    let harness = await makeHarness()
+    let tray = FakeTray()
+    tray.whileScheduling = { try? await Task.sleep(nanoseconds: 60_000_000_000) }
+    let done = expectation(description: "completion")
+    done.assertForOverFulfill = true
+    approvals(harness, decider: FakeDecider(), tray: tray, budget: 0.2).respond(
+      decidable(), decision: .allow, identifier: "push-1", content: UNNotificationContent()
+    ) { done.fulfill() }
+    await fulfillment(of: [done], timeout: 5)
+    try? await Task.sleep(nanoseconds: 300_000_000)
   }
 }

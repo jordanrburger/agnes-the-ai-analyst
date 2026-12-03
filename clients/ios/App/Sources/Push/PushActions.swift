@@ -67,6 +67,15 @@ enum DeviceCheck: Equatable, Sendable {
   case refused
 }
 
+struct ApprovalGate {
+  var check: @MainActor (String) async -> DeviceCheck
+  var settled: @MainActor (String) -> Void = { _ in }
+
+  @MainActor static let askOwner = ApprovalGate(check: { _ in
+    await SystemDeviceOwnerCheck().check(reason: PhoneText.approveCheckReason)
+  })
+}
+
 @MainActor
 protocol DeviceOwnerChecking: AnyObject {
   func check(reason: String) async -> DeviceCheck

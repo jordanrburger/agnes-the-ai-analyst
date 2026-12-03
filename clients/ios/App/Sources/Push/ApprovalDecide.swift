@@ -18,9 +18,10 @@ enum DecideOutcome: Equatable, Sendable {
     }
   }
 
-  var notice: ApprovalNotice? {
+  var notice: ApprovalNotice {
     switch self {
-    case .sent, .decidedHere: nil
+    case .sent: .sent
+    case .decidedHere: .decidedHere
     case .alreadyAnswered: .alreadyAnswered
     case .noLongerWaiting: .noLongerWaiting
     case .unconfirmed: .openToCheck
@@ -29,17 +30,29 @@ enum DecideOutcome: Equatable, Sendable {
 }
 
 enum ApprovalNotice: Equatable, Sendable {
+  case sent
+  case decidedHere
   case openToCheck
   case alreadyAnswered
   case noLongerWaiting
 
-  var text: String {
+  func text(agent: String) -> String {
     switch self {
+    case .sent: PhoneText.decideSent(agent.isEmpty ? PhoneText.brand : agent)
+    case .decidedHere: PhoneText.decideDecidedHere
     case .openToCheck: PhoneText.decideOpenToCheck
     case .alreadyAnswered: PhoneText.decideAlreadyAnswered
     case .noLongerWaiting: PhoneText.decideNoLongerWaiting
     }
   }
+
+  var quiet: Bool { self == .sent || self == .decidedHere }
+}
+
+struct ApprovalDestination: Equatable, Sendable {
+  let origin: String
+  let account: String
+  let token: String
 }
 
 protocol ApprovalDeciding: Sendable {
@@ -51,21 +64,22 @@ struct DecideTimedOut: Error {}
 @MainActor
 final class ApprovalActionHandler {
   static let timeout: TimeInterval = 20
+  static let budget: TimeInterval = 25
   static let noticePrefix = "agnes-decide:"
 
-  private let resolve: @MainActor (PushPayload) -> PushRegistrar.Target?
-  private let decider: (PushRegistrar.Target) -> (any ApprovalDeciding)?
+  private let resolve: @MainActor (PushPayload) -> ApprovalDestination?
+  private let decider: (ApprovalDestination) -> (any ApprovalDeciding)?
   private let tray: NotificationTray
-  private let now: () -> Date
   private let sleep: @Sendable (TimeInterval) async throws -> Void
+  private let budget: TimeInterval
   private let onUnauthorized: @MainActor (String, String) -> Void
 
   init(
-    resolve: @escaping @MainActor (PushPayload) -> PushRegistrar.Target?,
-    decider: @escaping (PushRegistrar.Target) -> (any ApprovalDeciding)?,
+    resolve: @escaping @MainActor (PushPayload) -> ApprovalDestination?,
+    decider: @escaping (ApprovalDestination) -> (any ApprovalDeciding)?,
     tray: NotificationTray,
     onUnauthorized: @escaping @MainActor (String, String) -> Void,
-    now: @escaping () -> Date = Date.init,
+    budget: TimeInterval = ApprovalActionHandler.budget,
     sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { seconds in
       try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
     }
@@ -74,15 +88,15 @@ final class ApprovalActionHandler {
     self.decider = decider
     self.tray = tray
     self.onUnauthorized = onUnauthorized
-    self.now = now
+    self.budget = budget
     self.sleep = sleep
   }
 
   static func live(model: AppModel) -> ApprovalActionHandler {
     ApprovalActionHandler(
-      resolve: { [weak model] payload in model?.approvalTarget(for: payload) },
-      decider: { target in
-        URL(string: target.origin).map { AgnesAPI(origin: $0, token: target.credential, timeout: timeout) }
+      resolve: { [weak model] payload in model?.approvalDestination(for: payload) },
+      decider: { destination in
+        URL(string: destination.origin).map { AgnesAPI(origin: $0, token: destination.token, timeout: timeout) }
       },
       tray: model.reconciler.tray,
       onUnauthorized: { [weak model] origin, credential in model?.expire(origin: origin, credential: credential) })
@@ -92,29 +106,33 @@ final class ApprovalActionHandler {
     _ payload: PushPayload, decision: ApprovalDecision, identifier: String, content: UNNotificationContent,
     completion: @escaping () -> Void
   ) {
-    Task { @MainActor in
+    let once = Once(completion)
+    let work = Task { @MainActor in
       _ = await handle(payload, decision: decision, identifier: identifier, content: content)
-      completion()
+      once.run()
+    }
+    let budget = budget
+    once.timer = Task { @MainActor in
+      do { try await Task.sleep(nanoseconds: UInt64(budget * 1_000_000_000)) } catch { return }
+      work.cancel()
+      once.run()
     }
   }
 
   func handle(
     _ payload: PushPayload, decision: ApprovalDecision, identifier: String, content: UNNotificationContent
-  ) async -> ApprovalNotice? {
+  ) async -> ApprovalNotice {
     let notice = await decide(payload, decision: decision)
     tray.remove([identifier])
-    if let notice {
-      _ = await tray.schedule(
-        Self.noticeIdentifier(payload), content: Self.noticeContent(content, notice: notice), after: nil)
-    }
+    _ = await tray.schedule(
+      Self.noticeIdentifier(payload), content: Self.noticeContent(content, notice: notice), after: nil)
     return notice
   }
 
-  private func decide(_ payload: PushPayload, decision: ApprovalDecision) async -> ApprovalNotice? {
+  private func decide(_ payload: PushPayload, decision: ApprovalDecision) async -> ApprovalNotice {
     guard payload.decidable, let sessionID = payload.sessionID, let requestID = payload.requestID else {
       return .openToCheck
     }
-    if let deadline = payload.deadline, deadline <= now() { return .noLongerWaiting }
     guard let target = resolve(payload), let backend = decider(target) else { return .openToCheck }
     do {
       let outcome = try await Self.bounded(Self.timeout, sleep: sleep) {
@@ -122,7 +140,7 @@ final class ApprovalActionHandler {
       }
       return outcome.notice
     } catch APIError.unauthorized {
-      onUnauthorized(target.origin, target.credential)
+      onUnauthorized(target.origin, target.account)
       return .openToCheck
     } catch {
       return .openToCheck
@@ -153,10 +171,11 @@ final class ApprovalActionHandler {
     let content = UNMutableNotificationContent()
     content.title = original.title
     content.subtitle = original.subtitle
-    content.body = notice.text
+    content.body = notice.text(agent: original.title)
     content.threadIdentifier = original.threadIdentifier
     content.categoryIdentifier = PushCategory.update
-    content.sound = .default
+    content.sound = notice.quiet ? nil : .default
+    content.interruptionLevel = notice.quiet ? .passive : .active
     var userInfo: [AnyHashable: Any] = [:]
     for key in Reminder.carried {
       if let value = original.userInfo[key], value is String || value is NSNumber { userInfo[key] = value }
@@ -164,5 +183,21 @@ final class ApprovalActionHandler {
     userInfo["aps"] = ["category": PushCategory.update]
     content.userInfo = userInfo
     return content
+  }
+}
+
+@MainActor
+final class Once {
+  private var action: (() -> Void)?
+  var timer: Task<Void, Never>?
+
+  init(_ action: @escaping () -> Void) { self.action = action }
+
+  func run() {
+    timer?.cancel()
+    timer = nil
+    let pending = action
+    action = nil
+    pending?()
   }
 }

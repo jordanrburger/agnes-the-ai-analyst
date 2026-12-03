@@ -12,6 +12,7 @@ public struct ApprovalRequest: Equatable, Sendable {
   public let reason: String?
   public let plan: String?
   public var preview: String? = nil
+  public var decidable: Bool = false
 
   public static let previewLimit = 240
 
@@ -144,7 +145,8 @@ public enum InteractiveCardDecoder {
         command: event["command"]?.stringValue,
         reason: event["reason"]?.stringValue,
         plan: event["plan"]?.stringValue,
-        preview: ApprovalRequest.previewText(event["preview"]))
+        preview: ApprovalRequest.previewText(event["preview"]),
+        decidable: event["decidable"]?.boolValue == true)
       return .request(
         InteractiveCard(
           requestID: requestID, turnOpID: turnOpID, kind: .approval(request),

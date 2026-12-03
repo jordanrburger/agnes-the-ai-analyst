@@ -24,9 +24,6 @@ final class ConversationModel {
   static let pingInterval: UInt64 = 20
   static let historyPageSize = 50
   static let presentation = "mobile"
-  static let askOwner: @MainActor (String) async -> DeviceCheck = { _ in
-    await SystemDeviceOwnerCheck().check(reason: PhoneText.approveCheckReason)
-  }
 
   let sessionID: String
   let readTarget: AgentThreadTarget
@@ -59,7 +56,7 @@ final class ConversationModel {
   @ObservationIgnored private let onVisibilityChange: (String, Bool) -> Void
   @ObservationIgnored private let drafts: DraftStore?
   @ObservationIgnored private let pause: @Sendable (TimeInterval) async -> Void
-  @ObservationIgnored private let approvalCheck: @MainActor (String) async -> DeviceCheck
+  @ObservationIgnored private let approvalGate: ApprovalGate
   @ObservationIgnored private var checkingApprovals: Set<String> = []
   @ObservationIgnored private var draftOwner = 0
   @ObservationIgnored private var reducer = TranscriptReducer()
@@ -86,11 +83,11 @@ final class ConversationModel {
     onUnauthorized: @escaping () -> Void, onRead: @escaping (String, Int) -> Void,
     onVisibilityChange: @escaping (String, Bool) -> Void = { _, _ in }, drafts: DraftStore? = nil,
     pause: @escaping @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) },
-    agentName: String? = nil, approvalCheck: @escaping @MainActor (String) async -> DeviceCheck = askOwner
+    agentName: String? = nil, approvalGate: ApprovalGate = .askOwner
   ) {
     self.pause = pause
     self.agentName = agentName
-    self.approvalCheck = approvalCheck
+    self.approvalGate = approvalGate
     self.sessionID = sessionID
     self.readTarget = readTarget
     self.api = api
@@ -242,12 +239,12 @@ final class ConversationModel {
   }
 
   func answerApproval(requestID: String, decision: ApprovalDecision) {
-    guard decision != .deny else { return sendApproval(requestID: requestID, decision: decision) }
-    guard items.card(requestID: requestID)?.phase.acceptsInput == true,
-      checkingApprovals.insert(requestID).inserted
-    else { return }
+    guard decision != .deny, let card = items.card(requestID: requestID), case .approval(let request) = card.kind,
+      !request.decidable
+    else { return sendApproval(requestID: requestID, decision: decision) }
+    guard card.phase.acceptsInput, checkingApprovals.insert(requestID).inserted else { return }
     Task {
-      let outcome = await approvalCheck(requestID)
+      let outcome = await approvalGate.check(requestID)
       checkingApprovals.remove(requestID)
       guard items.card(requestID: requestID)?.phase.acceptsInput == true else { return }
       switch outcome {
@@ -811,6 +808,11 @@ final class ConversationModel {
       return
     }
     _ = reducer.apply(event, opID: turnOpID, raw: raw, to: &items)
+    if let requestID = (raw["event"] ?? raw)["request_id"]?.stringValue,
+      let card = items.card(requestID: requestID), !card.phase.isOutstanding
+    {
+      approvalGate.settled(requestID)
+    }
     pairToolResult(event, raw: raw)
     if case .textEnd = event { attachAnswerExtras(raw) }
     if case .runFinished = event { finishTurn() }

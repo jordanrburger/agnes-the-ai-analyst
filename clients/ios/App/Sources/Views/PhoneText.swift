@@ -72,6 +72,8 @@ enum PhoneText {
   static let pushApprove = "Approve"
   static let pushDeny = "Deny"
   static let decideOpenToCheck = "Open \(brand) to check"
+  static let decideDecidedHere = "Already decided on this phone"
+  static func decideSent(_ agent: String) -> String { "Sent to \(agent)" }
   static let decideAlreadyAnswered = "Already answered — open to check"
   static let decideNoLongerWaiting = "No longer waiting"
   static let approveCheckReason = "Confirm it is you to approve this."
