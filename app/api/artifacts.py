@@ -36,10 +36,13 @@ route — one mapping, reused by every surface that calls the service.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
+import threading
 import time
 from collections.abc import Callable, Iterable
+from functools import partial
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -3227,7 +3230,10 @@ def get_data(
     the reader-host counterpart lives under ``/_pub/p/{share_id}/data``.
     ``viewer`` mode has nothing to show here: a viewer-mode snapshot belongs
     to one reader's own refresh, which this route — caller-agnostic by
-    ``require_artifact_level`` — has no single viewer identity for.
+    ``require_artifact_level`` — has no single viewer identity for. Where
+    each read computes the caller's own numbers (``computed_on_read`` true),
+    the answer only describes the queries: no refresh is offered and no
+    personal result state is read; read numbers with ``GET .../data/{name}``.
 
     A ``shared`` artifact answers only while its backing account's audience
     covers the artifact's current audience — the same rule the reader host's
@@ -3250,15 +3256,22 @@ def get_data(
     except ArtifactError as exc:
         raise _translate(exc) from exc
     live = attribute(live_data_service(), "agent_access")
+    from src.artifacts.agent_access import computes_on_read
     from src.artifacts.mcp_fetch_admission import enabled as fetches_enabled
 
+    on_read = computes_on_read(live, pub)
     parsed = live.manifest(pub) if pub.get("data_mode") == "viewer" and fetches_enabled() else None
     has_fetches = bool(getattr(parsed, "fetches", None))
     manifest = live.manifest_for(pub)
     runs_as_reader = has_fetches or any(entry.get("own_sign_in") for entry in manifest["queries"])
     reader = user if runs_as_reader and pub.get("data_mode") == "viewer" and _plain_person(user) else None
-    if reader is not None and _may_see_own_viewer_data(live, pub, reader, request):
+    if reader is not None and not on_read and _may_see_own_viewer_data(live, pub, reader, request):
         manifest = live.manifest_for(pub, viewer=reader)
+    if on_read:
+        manifest.update(can_refresh=False, next_allowed_at=None, computed_on_read=True)
+        for entry in manifest["queries"]:
+            for field in _KEPT_RESULT_FIELDS:
+                entry.pop(field, None)
     for entry in manifest["queries"]:
         entry.pop("own_sign_in", None)
     if has_fetches:
@@ -3293,6 +3306,22 @@ def get_data(
                 (snapshot.get("verification") or {}).get("result_id"),
             )
     return {**manifest, "snapshots": snapshots}
+
+
+_KEPT_RESULT_FIELDS = (
+    "refreshed_at",
+    "stale_seconds",
+    "row_count",
+    "truncated",
+    "last_error",
+    "last_attempt_at",
+    "result_duration_ms",
+    "last_attempt_duration_ms",
+    "last_attempt_status",
+    "auto_refresh_due",
+    "withheld",
+    "result_generation",
+)
 
 
 def _may_see_own_viewer_data(live: Any, pub: dict, reader: dict, request: Request | None) -> bool:
@@ -3445,9 +3474,42 @@ def _require_reader_data_parity(user: Any, pub: dict) -> None:
     audience.require_audience(pub, reader=user, status_code=403)
 
 
+_WATCHERS: set[asyncio.Task] = set()
+
+
+async def _watch_disconnect(request: Request, cancel: threading.Event, finished: threading.Event) -> None:
+    while not (cancel.is_set() or finished.is_set()):
+        message = await request.receive()
+        if message.get("type") == "http.disconnect":
+            if not finished.is_set():
+                cancel.set()
+            return
+
+
+async def _until_disconnected(request: Request, cancel: threading.Event, work: Callable[[], Any]) -> Any:
+    finished = threading.Event()
+    watcher = asyncio.create_task(_watch_disconnect(request, cancel, finished))
+    _WATCHERS.add(watcher)
+    watcher.add_done_callback(_WATCHERS.discard)
+    try:
+        return await run_in_threadpool(work)
+    except BaseException:
+        cancel.set()
+        raise
+    finally:
+        finished.set()
+        watcher.cancel()
+
+
+def _model_response(model: type[BaseModel], content: dict, status_code: int = 200) -> Response:
+    from app.serialization import AgnesJSONResponse
+
+    shaped = model.model_validate(content).model_dump(mode="json", by_alias=True, exclude_unset=True)
+    return AgnesJSONResponse(shaped, status_code=status_code)
+
+
 @router.get("/{artifact_id}/data/{name}", response_model=ArtifactQueryResult, response_model_exclude_unset=True)
-@read_once_per_request
-def get_data_query(
+async def get_data_query(
     name: str,
     request: Request,
     compute: bool = Query(
@@ -3457,31 +3519,53 @@ def get_data_query(
         "has not made, which answers as a normal read does (200 with the connection error and no rows).",
     ),
     ctx: Any = Depends(_require_agent_read),
-) -> dict:
+) -> Response:
     """One published query's current result, as the CALLER would see it.
 
     Declared after ``/data``/``/data/refresh`` so a literal path segment is
     never mistaken for a query ``name``. Mirrors the reader host's
     ``/data/{name}`` gate: a ``shared`` artifact answers only while its
     backing account's audience still covers the current sharing (``409
-    audience_exceeded``); a ``viewer``-mode query answers as the caller's own
-    held/cached result, and a held security check refuses with ``409``
-    (``src/artifacts/code_review.py::hold_error``) before anything runs. A
-    ``viewer``-mode caller's FIRST read (no cached result for them yet)
-    computes that caller's own rows on the spot rather than answering ``404``
-    — it runs the artifact's queries as the caller, subject to the same
-    refresh cooldown and daily refresh cap a manual refresh is (``409`` once
-    the daily cap is exhausted); ``compute=false`` reads only a stored result,
-    runs nothing and requests no security review (a query needing a
-    connection the caller lacks still answers with that error, as by default). ``artifact.data_mode == "none"`` is ``409
-    data_disabled``; an unknown query ``name`` is ``404 no_such_query``; a
-    known query with genuinely no result (after the compute-on-read above has
-    had its chance) is ``404 no_snapshot``. The result's ``error`` field
-    carries a failed or entitlement-denied query's message — such a query
-    still answers ``200`` with its rows emptied out, which without ``error``
-    would read indistinguishably from "the query ran and found nothing"."""
+    audience_exceeded``); a held security check of a ``viewer``-mode version
+    refuses with ``409`` (``src/artifacts/code_review.py::hold_error``)
+    before anything runs. Where the instance computes per-reader numbers on
+    read (``artifact_live_direct``), every ``viewer``-mode read computes the
+    query fresh for the caller and keeps nothing: it costs one open of the
+    caller's daily allowance for the report (``429
+    direct_open_quota_exhausted`` once spent, ``429 direct_open_busy`` while
+    too many of the caller's opens run, ``503 query_slots_busy`` when no query
+    slot frees in time), a repeated or retried read computes and costs again,
+    and a read the caller abandons stops (``409 compute_cancelled``).
+    ``refreshed_at`` is when it was computed; ``stale_seconds`` and ``due``
+    are absent. Otherwise a ``viewer``-mode query answers as the caller's own
+    kept result, and a caller's FIRST read computes it on the spot, subject
+    to the same refresh cooldown and daily refresh cap a manual refresh is
+    (``409`` once the daily cap is exhausted). ``compute=false`` never
+    computes: it reads only a stored result, runs nothing and requests no
+    security review (a query needing a connection the caller lacks still
+    answers with that error, as by default). ``artifact.data_mode ==
+    "none"`` is ``409 data_disabled``; an unknown query ``name`` is ``404
+    no_such_query``; a known query with genuinely no result is ``404
+    no_snapshot``. A query over its row cap is ``422 row_cap_exceeded``. The
+    result's ``error`` field carries a failed or entitlement-denied query's
+    message — such a query still answers ``200`` with its rows emptied out,
+    which without ``error`` would read indistinguishably from "the query ran
+    and found nothing"."""
+    cancel = threading.Event()
+    return await _until_disconnected(
+        request, cancel, partial(_data_query_response, name, request, ctx, cancel, compute)
+    )
+
+
+def _data_query_response(name: str, request: Request, ctx: Any, cancel: threading.Event, compute: bool) -> Response:
+    return _model_response(ArtifactQueryResult, _data_query_answer(name, request, ctx, cancel, compute))
+
+
+@read_once_per_request
+def _data_query_answer(name: str, request: Request, ctx: Any, cancel: threading.Event, compute: bool = True) -> dict:
     from app.artifacts.reader_auth import browser_reader
-    from src.artifacts.agent_access import read_query
+    from src.artifacts.agent_access import FRESH_WHEN_ENABLED, LEGACY_SNAPSHOT, read_query
+    from src.artifacts.compute import HttpOrigin
 
     user, pub, level = ctx
     try:
@@ -3491,10 +3575,13 @@ def get_data_query(
             name,
             level=level,
             viewer=user,
+            policy=FRESH_WHEN_ENABLED if compute else LEGACY_SNAPSHOT,
+            origin=HttpOrigin(request),
             http_request=request,
             compute=compute,
             schedule_review=compute,
             reader=browser_reader(request, user),
+            cancel=cancel,
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc
@@ -3526,36 +3613,87 @@ def _hold_filtered_viewer_data(pub: dict) -> None:
     response_model_exclude_unset=True,
     responses={202: {"model": ArtifactFilteredRun, "description": "The run was queued or is already in flight."}},
 )
-def create_filtered_run(
+async def create_filtered_run(
     artifact_id: str,
     name: str,
     body: ArtifactFilteredRunRequest,
     request: Request,
     response: Response,
     ctx: Any = Depends(_require_agent_read),
-) -> dict:
+) -> Response:
     """Run a verified-metric entry with the caller's own filters, or a sql entry with the caller's own parameters.
 
     `200` with the result when an identical run is cached; `202` with the
     `run_key` and `result_url` to poll when it was queued (`shared` mode) or is
-    already in flight; `viewer` mode runs inline as the caller. Filters must be
-    ones the entry (`reader_filters`), the approved contract and the metric
-    owner's live policy all allow (`403 filter_not_allowed`); values are typed
-    and never coerced (`422 invalid_filters`). A sql entry that declares
-    parameters takes `params` instead (`422 invalid_parameter_value`,
-    `parameter_out_of_range`, `unexpected_parameter`). Counts against the artifact's and
-    the data identity's hourly filtered-run budgets and the daily refresh cap
-    (`429`); a cache hit or a wait on an in-flight run costs nothing.
+    already in flight; `viewer` mode runs inline as the caller. Where the
+    instance computes per-reader numbers on read (`artifact_live_direct`), a
+    `viewer`-mode run is computed fresh and answered at once with `status`
+    `ready` or `failed` (`error`, `error_code`) and nothing is kept: no
+    `result_url`, `expires_at` or `result_id`, and its `run_key` (`fresh-...`)
+    names the variant but cannot be read back. Each such run, a retry
+    included, costs one filtered run of the caller's daily allowance for the
+    report and of the identity's and the artifact's hourly limits (`429`).
+    Filters must be ones the entry (`reader_filters`), the approved contract
+    and the metric owner's live policy all allow (`403 filter_not_allowed`);
+    values are typed and never coerced (`422 invalid_filters`). A sql entry
+    that declares parameters takes `params` instead (`422
+    invalid_parameter_value`, `parameter_out_of_range`, `unexpected_parameter`).
+    Otherwise it counts against the artifact's and the data identity's hourly
+    filtered-run budgets and the daily refresh cap (`429`); a cache hit or a
+    wait on an in-flight run costs nothing.
     """
+    cancel = threading.Event()
+    return await _until_disconnected(
+        request, cancel, partial(_filtered_run_response, artifact_id, name, body, request, ctx, cancel)
+    )
+
+
+def _filtered_run_response(
+    artifact_id: str,
+    name: str,
+    body: ArtifactFilteredRunRequest,
+    request: Request,
+    ctx: Any,
+    cancel: threading.Event,
+) -> Response:
+    status, payload = _filtered_run_answer(artifact_id, name, body, request, ctx, cancel)
+    return _model_response(ArtifactFilteredRun, payload, status)
+
+
+def _filtered_run_answer(
+    artifact_id: str,
+    name: str,
+    body: ArtifactFilteredRunRequest,
+    request: Request,
+    ctx: Any,
+    cancel: threading.Event,
+) -> tuple[int, dict]:
     from app.artifacts.reader_auth import browser_reader
+    from src.artifacts.agent_access import artifact_identity, run_variant
     from src.artifacts.code_review import as_seen_at
+    from src.artifacts.compute import HttpOrigin
     from src.artifacts.filtered_runs import filtered_runs
 
     user, pub, level = ctx
+    head = pub.get("head_version")
     pub = as_seen_at(pub, level)
     try:
         _require_reader_data_parity(user, pub)
         _hold_filtered_viewer_data(pub)
+        fresh = run_variant(
+            pub,
+            name,
+            filters=body.filters,
+            time_range=body.time_range,
+            params=body.params,
+            level=level,
+            viewer=user,
+            origin=HttpOrigin(request),
+            cancel=cancel,
+            head=head,
+        )
+        if fresh is not None:
+            return 200, {**fresh, **artifact_identity(pub)}
         status, payload, plan = filtered_runs("agent_access").admit(
             pub,
             name,
@@ -3582,8 +3720,7 @@ def create_filtered_run(
             "status": payload["status"],
         },
     )
-    response.status_code = status
-    return _run_surface(pub, artifact_id, name, plan.run_key, payload)
+    return status, _run_surface(pub, artifact_id, name, plan.run_key, payload)
 
 
 @router.get(
@@ -3604,8 +3741,11 @@ def get_filtered_run(
     verification projection when ready (or failed, with `error`). Only the
     principal that started the run can read it; an expired run is
     `404 run_not_found`. Every serve re-checks the artifact's access, the
-    approval, the owner's live policy and the identity's table grants."""
+    approval, the owner's live policy and the identity's table grants. A
+    `fresh-...` key names a run computed on read, which is never kept:
+    `404 run_not_found`."""
     from app.artifacts.reader_auth import browser_reader
+    from src.artifacts.agent_access import FRESH_RUN_PREFIX
     from src.artifacts.code_review import as_seen_at
     from src.artifacts.filtered_runs import filtered_runs
 
@@ -3614,6 +3754,13 @@ def get_filtered_run(
     try:
         _require_reader_data_parity(user, pub)
         _hold_filtered_viewer_data(pub)
+        if run_key.startswith(FRESH_RUN_PREFIX):
+            raise ArtifactError(
+                "run_not_found",
+                404,
+                "a run computed on read is not kept, so it cannot be read back",
+                hint="run the filters again to compute a fresh result",
+            )
         payload = filtered_runs("agent_access").result(
             pub,
             name,

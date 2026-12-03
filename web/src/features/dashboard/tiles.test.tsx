@@ -53,6 +53,18 @@ function client(pins: object[] = []): Client {
         refreshed_at: new Date().toISOString(),
       }),
     ),
+    candidateValue: vi.fn().mockImplementation((_id: string, name: string) =>
+      Promise.resolve({
+        columns: ['value', 'unit'],
+        rows: [[name === 'revenue_mtd' ? 1200 : 87, name === 'revenue_mtd' ? 'EUR' : null]],
+        refreshed_at: new Date().toISOString(),
+      }),
+    ),
+    pinValue: vi.fn().mockResolvedValue({
+      columns: ['value'],
+      rows: [[5]],
+      refreshed_at: new Date().toISOString(),
+    }),
   } as unknown as Client
 }
 
@@ -65,6 +77,21 @@ function renderTiles(onTrack = vi.fn(), api: Client = client()) {
   )
   return onTrack
 }
+
+describe('Add a number previews', () => {
+  it('reads each preview through Home, not the artifact data route', async () => {
+    const api = client()
+    renderTiles(vi.fn(), api)
+    await userEvent.click(await screen.findByRole('button', { name: /^Add a number/ }))
+    await waitFor(() => expect(api.candidateValue).toHaveBeenCalledTimes(2))
+    const asked = (api.candidateValue as ReturnType<typeof vi.fn>).mock.calls.map((call) => call[1])
+    expect(asked.sort()).toEqual(['open_receivables', 'revenue_mtd'])
+    const computed = (api.tileData as ReturnType<typeof vi.fn>).mock.calls.filter(
+      (call) => call[2] !== false,
+    )
+    expect(computed).toEqual([])
+  })
+})
 
 describe('Add a number', () => {
   it('shows each number’s current value and which ones are already on Home', async () => {
@@ -166,6 +193,7 @@ describe('a number that fails in Add a number', () => {
         usage: [],
       }),
       tileData,
+      candidateValue: tileData,
       artifactAccess: vi.fn().mockResolvedValue({ canEdit, ownerName: 'Dana Novak' }),
     }) as unknown as Client
 
@@ -225,6 +253,34 @@ describe('Your numbers at the pin limit', () => {
   })
 })
 
+describe('a pinned artifact number', () => {
+  it('reads its value through its own pin, not the artifact data route', async () => {
+    const pins = ['pin-1', 'pin-2', 'pin-3', 'pin-4'].map((id, i) => ({
+      id,
+      kind: 'artifact',
+      artifact_id: 'a1',
+      query_name: `q${i}`,
+      query_description: `Number ${i}`,
+      artifact_title: 'Finance pulse',
+      position: i,
+      available: true,
+    }))
+    const api = client(pins)
+    renderTiles(vi.fn(), api)
+    await waitFor(() => expect(api.pinValue).toHaveBeenCalledTimes(4))
+    expect((api.pinValue as ReturnType<typeof vi.fn>).mock.calls.map((call) => call[0])).toEqual([
+      'pin-1',
+      'pin-2',
+      'pin-3',
+      'pin-4',
+    ])
+    const pinned = new Set(['q0', 'q1', 'q2', 'q3'])
+    expect(
+      (api.tileData as ReturnType<typeof vi.fn>).mock.calls.filter((call) => pinned.has(call[1])),
+    ).toEqual([])
+  })
+})
+
 describe('a pinned number that fails', () => {
   const pin = {
     id: 'pin-1',
@@ -239,7 +295,7 @@ describe('a pinned number that fails', () => {
 
   const failingWith = (value: object) => {
     const api = client([pin])
-    api.tileData = vi.fn().mockResolvedValue({ columns: [], rows: [], ...value })
+    api.pinValue = vi.fn().mockResolvedValue({ columns: [], rows: [], ...value })
     return api
   }
 
@@ -463,7 +519,7 @@ describe('Monitored numbers on Home', () => {
             : [],
           limit: 8,
         })
-      if (path === '/api/artifacts/a1/data/revenue_mtd')
+      if (path === '/api/me/home/pins/p1/value')
         return json({
           columns: ['value', 'unit'],
           rows: [[1200, 'EUR']],
@@ -560,7 +616,7 @@ describe('Monitoring line on a pinned number', () => {
       const path = url.pathname
       if (path === '/api/v1/monitoring/brief') return json(briefBody)
       if (path === '/api/me/home/pins') return json(pins)
-      if (path === '/api/artifacts/a1/data/churn')
+      if (path === '/api/me/home/pins/p1/value')
         return json({ columns: ['value'], rows: [[4]], refreshed_at: new Date().toISOString() })
       if (path === '/api/me/home/tile-candidates')
         return json({ candidates: [], usage: [], metrics: [] })

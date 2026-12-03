@@ -3316,6 +3316,8 @@ _EXEMPT: dict[str, str] = {
     "/api/me/home/pins/app": "pins a number a hosted app declares as a metric to the caller's own Home from the Add numbers dialog - Home page only",
     "/api/me/home/apps/{slug}/numbers/{metric}": "one hosted-app number for a Home tile - the CLI and MCP already read the same data through the app's own views and read-only actions",
     "/api/me/home/pins/usage": "pins a counted usage number to the caller's own Home from the Add numbers dialog - Home page only",
+    "/api/me/home/candidates/{artifact_id}/{name}/value": "one number previewed in Add a number on Home - the CLI and MCP read the same query with agnes artifact query and artifact_query",
+    "/api/me/home/pins/{pin_id}/value": "one pinned artifact number for a Home tile - the CLI and MCP read the same query with agnes artifact query and artifact_query",
     "/api/me/home/usage/{key}": "one usage number for a Home tile - the same counts are on the admin Adoption page and /me/activity, which the CLI already reads",
     "/api/me/preferences/language": (
         "caller's own preferred language for the phone-number verification "

@@ -1782,6 +1782,19 @@ longer than the waiting limit (three minutes unless an admin changed the
 query time limit), the waiting tab stops and shows the numbers it has so far;
 refresh it again once the first refresh is done.
 
+**Numbers an agent reads.** When your admin has turned on the faster
+live-data opening, an agent, `agnes artifact query` or an MCP client reading a
+report where each reader sees their own data computes the numbers fresh for
+you every time it asks, the same way the page does, and keeps nothing. Each
+read counts as one opening of the report against your daily limit for it, so a
+repeated read or a retry counts again; filtering or picking your own dates
+counts against your filter limits. Too many reads at once are refused with a
+note to try again in a moment, and a spent daily limit says when it resets.
+`agnes artifact data` lists such a report's queries as *computed on read*, and
+*Refresh data* there stays for reports with shared data only. Reports that
+read data from connected tools still answer an agent from the numbers last
+computed for you, as before.
+
 **Verified numbers.** A query can name an approved metric instead of
 carrying SQL of its own. {{ brand }} then writes the SQL from the metric's
 approved definition, and each number is marked *verified* only while the

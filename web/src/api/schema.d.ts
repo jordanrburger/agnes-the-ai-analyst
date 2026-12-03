@@ -17999,6 +17999,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/home/candidates/{artifact_id}/{name}/value": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["candidate_value_api_me_home_candidates__artifact_id___name__value_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/home/day/brief": {
         parameters: {
             query?: never;
@@ -18186,6 +18202,22 @@ export interface paths {
         put?: never;
         post?: never;
         delete: operations["delete_pin_api_me_home_pins__pin_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/home/pins/{pin_id}/value": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["pin_value_api_me_home_pins__pin_id__value_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -32146,6 +32178,7 @@ export interface components {
         };
         ArtifactDataResponse: {
             can_refresh: boolean;
+            computed_on_read?: boolean | null;
             fetches?: components["schemas"]["ArtifactDataFetch"][] | null;
             generation: number;
             mode: string;
@@ -32819,7 +32852,7 @@ export interface components {
             result_duration_ms?: number | null;
             row_count?: number | null;
             stale_seconds?: number | null;
-            state: "ready" | "withheld" | "failed" | "refused" | "not_run";
+            state: "ready" | "withheld" | "failed" | "refused" | "not_run" | "computed_on_read";
         };
         ArtifactLiveDataStatus: {
             as_of_due: boolean;
@@ -32841,7 +32874,7 @@ export interface components {
             queries: components["schemas"]["ArtifactLiveDataQueryStatus"][];
             reader: "self" | "view_as" | "non_interactive";
             readers_note?: string | null;
-            reason?: ("no_live_data" | "held" | "not_observable_to_this_credential" | "never_run" | "no_kept_result" | "version_not_current") | null;
+            reason?: ("no_live_data" | "held" | "not_observable_to_this_credential" | "never_run" | "no_kept_result" | "version_not_current" | "computed_on_read") | null;
             refresh?: components["schemas"]["ArtifactDataRefreshState"] | null;
             refresh_min_interval_s?: number | null;
             refreshed_at?: string | null;
@@ -119507,6 +119540,50 @@ export interface operations {
             };
         };
     };
+    candidate_value_api_me_home_candidates__artifact_id___name__value_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactQueryResult"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     day_brief_api_me_home_day_brief_post: {
         parameters: {
             query?: never;
@@ -120148,6 +120225,49 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    pin_value_api_me_home_pins__pin_id__value_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                pin_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactQueryResult"];
+                };
             };
             401: {
                 headers: {

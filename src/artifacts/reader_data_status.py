@@ -31,6 +31,8 @@ REASON_NOT_OBSERVABLE = "not_observable_to_this_credential"
 REASON_NEVER_RUN = "never_run"
 REASON_NO_KEPT_RESULT = "no_kept_result"
 REASON_VERSION_NOT_CURRENT = "version_not_current"
+REASON_COMPUTED_ON_READ = "computed_on_read"
+QUERY_COMPUTED_ON_READ = "computed_on_read"
 
 FRAME_CONNECTED = "connected"
 FRAME_DISCONNECTED = "disconnected"
@@ -294,16 +296,28 @@ def agent_status_for(live: Any, artifact: dict, version: int, caller: Caller, *,
             "reason": REASON_HELD if hold else REASON_VERSION_NOT_CURRENT,
             "served_version": int(served),
         }
-    out = status_for(live, artifact, version, caller, reader=reader, with_queries=True)
+    from src.artifacts.agent_access import computes_on_read
+
+    on_read = computes_on_read(live, reader_pub)
+    out = status_for(live, artifact, version, caller, reader=reader, with_queries=True, on_read=on_read)
     out.setdefault("queries", [])
     out["scope"], out["reason"] = scope_of(out, caller)
+    if on_read and out["scope"] == SCOPE_PERSONAL:
+        out["reason"] = REASON_COMPUTED_ON_READ
     out["served_version"] = int(served) if served is not None else None
     return out
 
 
 @read_once_per_request
 def status_for(
-    live: Any, artifact: dict, version: int, caller: Caller, *, reader: Any, with_queries: bool = False
+    live: Any,
+    artifact: dict,
+    version: int,
+    caller: Caller,
+    *,
+    reader: Any,
+    with_queries: bool = False,
+    on_read: bool = False,
 ) -> dict[str, Any]:
     from app.artifacts.access import at_least
     from app.observability.metrics import artifact_live_phase
@@ -321,6 +335,8 @@ def status_for(
     with artifact_live_phase("hold"):
         hold = _hold(reader_pub, version)
     own = caller.kind == READER_SELF and caller.person is not None
+    if on_read and mode == "viewer":
+        return _computed_on_read(live, artifact, reader_pub, version, caller, hold, own=own, listed=with_queries)
     if mode == "viewer":
         viewer = caller.person if own and hold is None else None
     else:
@@ -359,6 +375,29 @@ def status_for(
         out["refresh"] = {"state": "unobservable"}
     else:
         out["refresh"] = {"state": "idle"}
+    return out
+
+
+def _computed_on_read(
+    live: Any, artifact: dict, reader_pub: dict, version: int, caller: Caller, hold: Any, *, own: bool, listed: bool
+) -> dict[str, Any]:
+    from app.artifacts.access import at_least
+    from src.artifacts.code_review import readers_message
+
+    out: dict[str, Any] = {"mode": "viewer", "version": version, "reader": caller.kind}
+    out["held"] = {"state": hold["state"], "message": hold["message"]} if hold else None
+    out["readers_note"] = (
+        readers_message(artifact, version, hold["state"] if hold else None)
+        if at_least(caller.level, "manage")
+        else None
+    )
+    out["contact"] = _contact(artifact) if hold else None
+    out["can_refresh"] = False
+    out["has_fetches"] = False
+    if listed:
+        shown = own and hold is None
+        names = [query.name for query in live.manifest(reader_pub).queries] if shown else []
+        out["queries"] = [{"name": name, "state": QUERY_COMPUTED_ON_READ} for name in names]
     return out
 
 

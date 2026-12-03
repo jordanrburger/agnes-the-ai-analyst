@@ -1162,10 +1162,11 @@ lives in one module, `src/artifacts/compute.py` (`ArtifactCompute`); the
 reader host's `POST /p/{share}/data/query` is a transport over it that keeps
 only the host scope, the data token, the 64 KiB body read, the mapping of the
 core's refusals to HTTP and the NDJSON stream with its disconnect check. A
-caller hands the core a `ComputeContext`, which only two constructors build:
+caller hands the core a `ComputeContext`, which only three constructors build:
 `ComputeContext.for_reader` takes the `DataContext` a verified data token
-produced (any other object is refused) with its HTTP request, and
-`ComputeContext.in_process` takes an artifact, a user and an explicit origin,
+produced (any other object is refused) with its HTTP request,
+`ComputeContext.for_agent` takes an authenticated main-origin agent read (see
+below), and `ComputeContext.in_process` takes an artifact, a user and an explicit origin,
 either `SessionOrigin` with the id of a chat session or `PersonOrigin`, which
 `PersonOrigin.for_user` gives only to a plain signed-in person, never to an
 agent, channel or data-app principal or a co-session reader. The core trusts
@@ -1209,11 +1210,116 @@ form, receiver or `getattr` literal, `self` in a class other than
 not derive from `LiveDataService`, to `_run`, `_resolve_executable`,
 `_viewer_entry` or `runner.run` outside the existing legacy call sites, to the
 core's private steps, or to `ComputeContext`, `ComputeRun`, the origins,
-`compute` or `compute_one` outside the reader host transport. The same guard
+`compute`, `compute_one` or `for_agent` outside the reader host transport and the agent read in `agent_access`. The same guard
 requires every service built for a consumer that can reach a reader's cached
 results to name that consumer; `agnes_artifact_viewer_ledger_accesses_total`
 then counts each read and write of a per-reader cache key by consumer, the
 measure that later changes bring to zero ([observability](observability.md)).
+
+**Agent reads through the core.** With `artifact_live_direct` on, the agent
+surfaces read a `viewer`-mode report through the core instead of the kept
+per-reader result: `GET /api/artifacts/{id}/data/{name}` (CLI `agnes artifact
+query`, MCP `artifact_query`, and the chat tools that call them through MCP)
+and `POST /api/artifacts/{id}/data/{name}/runs` (filters and parameters).
+`src/artifacts/agent_access.py::read_query` takes an explicit read policy:
+the REST route passes `fresh_when_enabled` with `HttpOrigin(request)`, while
+Home pins and chat grounding pass `legacy_snapshot` and keep the kept result
+until their own migration (Home reads each artifact pin through its own route,
+`GET /api/me/home/pins/{pin_id}/value`, and each Add a number preview through
+`GET /api/me/home/candidates/{artifact_id}/{name}/value`, never through the
+agent data route, so loading Home or browsing the gallery spends no opens and
+never meets the admission cap); `purpose="agent"` is
+attribution only, and a fresh read without a stated origin is refused (no
+person origin is ever derived from a missing request or an agent's owner).
+The stated origin also drives a read that falls back to the kept-result path:
+its request (`HttpOrigin`) or chat session (`SessionOrigin`) is what the
+person-session rule checks there.
+The route builds its context with `ComputeContext.for_agent`, which takes the
+artifact as `as_seen_at` resolved it once (the served version, so the hold,
+the manifest and the run name the same version), the actual head separately
+(for the current version's review), the caller's resolved level and the
+request, and refuses an agent, co-session, channel or data-app
+principal; `read_query` refuses those with `403 principal_not_supported`
+before anything runs, and the public-link parity check
+(`_require_reader_data_parity`, rotated share ids included) runs before it in
+the route. The core then applies the hold, view-as, the person-session rule
+of the request (a chat session carried through the MCP self-call included),
+admission and the charge exactly as for the reader host.
+
+Only a report the core can compute takes the fresh path, the same predicate
+that offers the direct open (`certified_input_live.direct_eligible`): a
+report with MCP tool fetches, or with certified inputs over passthrough
+BigQuery, keeps the kept-result path for agents until a later change, and its
+ledger accesses count under the `agent_unsupported` consumer instead of
+`agent_access`. Plain SQL over passthrough BigQuery is computed on read, as the
+reader host's direct open computes it. The core re-checks every line's table
+access and access policies after the run, outside the refresh auth cache, for
+base queries as for variants, so access revoked while a query runs sends no
+rows on either surface. Before delivering a certified-input line the core
+re-reads the artifact and compares the version the caller is entitled to now
+(`ComputeContext.entitled`: the reader version on the reader host, `as_seen_at`
+for an agent) and its share generation and data mode with what ran, so an
+approved version behind a pending head delivers and a served version that
+moves during the run is refused (`report_changed`). The plain SQL path checks
+the cancel event right before the runner, so a caller who left before the SQL
+started never runs it; a statement already running in the engine is not
+interrupted. The fresh answer has the `ArtifactQueryResult` shape:
+rows, columns, `row_count` and `truncated` from the line; `verification` the
+core's projection for the line (`ComputeMeta.projection`: the transient
+evaluation on a certified or metric line, else the projection of the line's
+label, `sql_entry`, `refused` or the lapse it carried), forwarded unchanged and
+omitted when the core has none; `refreshed_at` the computation time of a
+success and null on a failure; `as_of` the certified or approved `data_as_of`
+where known, else the computation time; `run_date` the UTC date the core
+resolved the query's parameters and relative dates with (`ComputeMeta.run_date`,
+the one timestamp the core passes to resolution, metric relative dates included);
+timing from this attempt; `error_connection` from the refused connection; no
+`stale_seconds`, `due`, `stale`, `attempt` or `verification_detail`. Errors: admission busy is `429
+direct_open_busy`, a spent daily allowance `429 direct_open_quota_exhausted`
+(or `filtered_runs_quota_exhausted` for runs) with its reset hint, no query
+slot in time `503 query_slots_busy`, a caller who leaves `409
+compute_cancelled`, a held version `409`, a row cap `422 row_cap_exceeded`
+and a byte cap `413 result_too_large`; an executed query that fails answers
+`200` with `error` and no rows. One fresh read is one open on the caller's
+daily count for the report, shared with the reader host; there are no free
+repeat reads, and a retry after a lost response computes and charges again.
+A fresh filtered run is planned and refused exactly as before (`403
+filter_not_allowed`, `422 ...`), then computed through the core and answered
+`200` with `status` `ready` or `failed` (string `error`, `error_code`) and its
+effective `filters` (the core's echo of the filters or parameters, on a failed
+run too once they resolved) and `computed_at` (the attempt's time on a failed
+run); it keeps nothing, so it has no
+`result_url`, `expires_at` or `result_id`, and its `run_key` is the variant's
+key with a `fresh-` prefix, which `GET .../runs/{run_key}` answers with `404
+run_not_found` without reading the filtered-run store; genuine earlier runs
+stay readable there. It costs one variant of the caller's daily count, the
+identity's hourly count and, as before, the artifact-wide hourly count
+(`max_filtered_runs_per_hour`), which is given back, in the hour it was
+charged in, whenever the core never invoked the query runner for it
+(`ComputeMeta.executed` false: admission, quota, no query slot, a refusal
+while planning, tables that could not be resolved, a remote-table refusal, a
+caller who left before the query started); a run whose query ran keeps its charge even when its answer is lost afterwards (`ComputeCancelled.executed`). The route plans the run once
+to answer refusals as before; when the core's own plan refuses what the first
+plan allowed (a filter revoked in between), the run answers that refusal as the
+same HTTP error, not as a failed run. The core writes the run's single
+`artifact.data.filtered_run` audit row (`surface: agent_api`) and counts it as
+the request's row, so the route's fallback row is not written twice. The
+route runs the read and the response model in the thread pool, watches the
+request's receive channel and sets the core's cancel event when the caller
+disconnects (behind the app's middleware too) or the request task is
+cancelled. It never waits for the watcher to stop: behind the app's
+`BaseHTTPMiddleware` layers the watcher's receive runs inside a task group
+that can swallow its cancellation, so waiting for it would hold the request
+forever; the watcher ends on its own once the answer is sent. `GET /api/artifacts/{id}/data` answers such a report with
+`computed_on_read: true`, `can_refresh: false` and only the query definitions
+(names, descriptions, parameters, SQL for editors, no refresh times, counts or
+attempts), and `GET .../live-data-status` gives the person in their own
+browser `scope: personal`, `reason: computed_on_read` and each query by name
+with `state: computed_on_read` and nothing else; neither reads a kept result.
+The browser viewer's `GET .../data-status` still answers from the kept result
+until the viewer itself moves.
+`/data/refresh` stays shared-only. With the switch off every one of these
+answers exactly as before.
 
 **Two modes, two different products:**
 
@@ -1252,7 +1358,8 @@ measure that later changes bring to zero ([observability](observability.md)).
   keeps its last rows for up to two cadences. The per-reader
   entry, its result records and the ledger live as long as the longest-lived
   result they hold. Opening the report or a failed refresh never moves that
-  deadline. A read through REST, the CLI (`agnes artifact query`) or MCP
+  deadline. With `artifact_live_direct` off, or for a report the core cannot
+  compute yet, a read through REST, the CLI (`agnes artifact query`) or MCP
   (`artifact_query`) runs the queries only on a miss; otherwise it answers
   from the kept result with `as_of` and `due` (older than one cadence or
   from an earlier UTC day), and opening the report in the browser refreshes

@@ -2595,13 +2595,13 @@ class LiveDataService:
 
         run_unnarrowed(run)
 
-    def _resolve_executable(self, query: Any) -> tuple[str, Any]:
+    def _resolve_executable(self, query: Any, clock: datetime | None = None) -> tuple[str, Any]:
         if getattr(query, "over_fetches", False):
             raise _fetch_execution_refusal()
         if query.metric is None and query.certified is None:
             return (reader_params.default_sql(query) if query.parameters else query.sql), None
         try:
-            resolution = self._resolve_entry(query, datetime.now(UTC))
+            resolution = self._resolve_entry(query, clock or datetime.now(UTC))
         except CompileError as exc:
             raise ArtifactError("invalid_queries", 422, exc.message) from exc
         if resolution.lapse is not None:

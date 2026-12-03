@@ -1844,6 +1844,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/agent-flags": "exempt:self",
     "GET /api/v1/agent-flags/{flag_id}": "exempt:self",
     "GET /api/me/home/tile-candidates": "exempt:self",
+    "GET /api/me/home/pins/{pin_id}/value": "artifact.read",
+    "GET /api/me/home/candidates/{artifact_id}/{name}/value": "artifact.read",
     "GET /api/me/home/usage/{key}": "home.usage.read",
     "GET /api/me/home/metrics/{metric_id:path}": "home.metric.read",
     "GET /api/me/home/apps/{slug}/numbers/{metric}": "home.app_number.read",
