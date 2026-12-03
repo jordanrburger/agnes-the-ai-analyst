@@ -6656,9 +6656,10 @@ def _direct_plan(request: Request, ctx: DataContext, live: Any, body: dict) -> t
     live.require_person_session(ctx.artifact, ctx.user, request)
     queries = live.direct_items(ctx.artifact, ctx.user, body.get("queries"))
     variants = sum(1 for query in queries if query.plan is not None)
+    opens = int(any(query.plan is None and query.refusal is None for query in queries))
     admission = direct_stream.admit(ctx.user_id)
     try:
-        live.charge_direct_open(ctx.artifact, ctx.user, opens=int(variants < len(queries)), variants=variants)
+        live.charge_direct_open(ctx.artifact, ctx.user, opens=opens, variants=variants)
     except BaseException:
         direct_stream.release(admission)
         raise
@@ -6673,7 +6674,9 @@ async def data_query(request: Request, ctx: DataContext = _DATA, live=_LIVE) -> 
     generation}``: a name runs with the published defaults; an object runs a
     sql entry with the reader's own parameters, or a verified-metric entry
     with the reader's own filters, checked exactly as ``/data/{name}/runs``
-    checks them before anything runs. Each runs as this reader, at most the
+    checks them before anything runs; an object refused by those checks gets
+    its own error line and does not run, and objects with the same values run
+    once and answer each of their positions. Each runs as this reader, at most the
     reader's live-data query slots at once. The answer is
     ``application/x-ndjson``: one line per query in the order they finish,
     ``{name, generation, item?, columns, rows, row_count, truncated,

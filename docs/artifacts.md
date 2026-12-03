@@ -1009,32 +1009,50 @@ Each object is checked before anything runs exactly as a filtered run checks
 it (`FilteredRuns.plan`: metric governance, the approved contract, the metric
 owner's live policy and the entry's opt-in, the entry's fixed filters, of which
 a disjoint one matches no rows, its time-range bounds, the parameter
-declarations, types and ranges), and any refusal refuses the whole request with
-the status `/runs` gives it (`403` policy, `409` lapse, `422` values, `400` a
-malformed or repeated item or more than the manifest's query count plus 8
-items). A metric variant runs the SQL the run compiles with the reader's
-filters, a parameter variant its own bound SQL, as the reader through the same
-steps as the defaults. Its line adds `item` (its position in `queries`) and
+declarations, types and ranges). An object those checks refuse gets its own
+error line with the status `/runs` gives it (`403` policy, `409` lapse, `422`
+values) and does not run; the other items still run. Only a malformed body, an
+unknown name, a plain name given twice, more than the manifest's query count
+plus 8 items, or an exhausted budget refuse the whole request. Objects whose
+values normalise to the same run (the same run key `/runs` computes, so `"CZ"`
+and `["CZ"]` are one) run once and answer each of their positions. A metric
+variant runs the SQL the run compiles with the reader's filters, a parameter
+variant its own bound SQL, as the reader through the same steps as the defaults.
+Once it has run, a variant is checked again as `/runs` checks a result before
+serving it: a metric whose approval lapsed or whose owner removed that filter
+dimension meanwhile, or tables or access policies that changed, give an error
+line and no rows. Its line adds `item` (its position in `queries`) and
 `filters`, the echo `/runs` returns (`{filters, time_range}` or `{params}`); it
-carries no verification, evidence or SQL. Nothing is stored: no filtered cache
-entry, no run key, no result record. Each variant charges one unit of the
-reader's daily direct count (a request with defaults keeps its one unit for the
-open) and one unit of the identity's hourly filtered-run limit
-(`max_filtered_runs_per_identity_per_hour`, shared with `/runs`); the report's
-hourly filtered-run budget is left alone. After the answer, each variant writes
-an `artifact.data.filtered_run` row (`mode: direct`, the query, filter keys,
+carries no verification, evidence or SQL, and the components draw no
+verification chip for it. Nothing is stored: no filtered cache entry, no run
+key, no result record. Each variant that runs charges one unit of the reader's
+own daily count of direct filtered runs (`max_refreshes_per_day` per reader and
+artifact, kept apart from the count of direct opens, so filtering can never use
+up opening the report; over it `429 filtered_runs_quota_exhausted`) and one
+unit of the identity's hourly filtered-run limit
+(`max_filtered_runs_per_identity_per_hour`, shared with `/runs`). The report's
+hourly filtered-run budget and its daily refresh count are not drawn by direct
+filtered runs. After the answer, each variant that ran writes an
+`artifact.data.filtered_run` row (`mode: direct`, the query, filter keys,
 whether a time range was set, parameter names and `ready`, `failed` or
-`not_run`; never a value). The helper sends the variants asked in one turn of
-the page in one request, keys every pending promise, line, error and kept
-result by the query name and its canonical variant, answers a repeated variant
-from page memory without a request (at most 64 results and 2 MiB, all dropped
-when the UTC day changes, on a refusal or a disclosure change), and lets a
-component scope its asks: a new selection of one widget settles that widget's
-older ask as `superseded`, without touching an ask another widget still holds,
-and stops a request none of whose asks is still wanted. It falls back to `/runs`
-only on `direct_unavailable`, `direct_open_busy` or a network failure before
-any answer; a refusal or a stream that breaks after it started fails the asks
-without a fallback. Check numbers stays hidden on such a report.
+`not_run`, the outcome of the line actually sent; never a value). The helper
+sends the variants asked in one turn of the page in one request, with filter
+values sorted and single values as one-item lists as the server normalises
+them, and keys every pending promise, line, error and kept result by the query
+name, that canonical variant and the UTC day it was asked. It answers a
+repeated variant from page memory without a request: at most 64 results and
+2 MiB of UTF-8, each for the report's refresh interval at most, all dropped on
+a successful open or refresh, on a refusal or a disclosure change, and every
+kept variant of a query dropped when any line for that query is refused
+(`401`, `403`, `409`). A component scopes its asks: a new selection of one
+widget, or that widget going back to the defaults, settles that widget's older
+ask as `superseded` without touching an ask another widget still holds, stops a
+request none of whose asks is still wanted, and keeps none of its result. A
+variant request answered `direct_open_busy` is sent once more after 1.5 s and
+then fails with that answer; it falls back to `/runs` only on
+`direct_unavailable` or a network failure before any answer, and a refusal or a
+stream that breaks after it started fails the asks without a fallback. Check
+numbers stays hidden on such a report.
 
 **Two modes, two different products:**
 

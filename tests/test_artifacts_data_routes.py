@@ -138,7 +138,10 @@ class FakeLive:
         for position, query in enumerate(queries):
             room.acquire()
             line = {"name": query.query.name, "generation": generation, "columns": ["n"], "rows": [[7]], "row_count": 1}
-            if outcomes is not None:
+            if query.refusal is not None:
+                error = {"code": query.refusal.code, "status": query.refusal.status}
+                line = {"name": query.query.name, "generation": generation, "item": query.item, "error": error}
+            elif outcomes is not None:
                 outcomes[position] = "ready"
             emit(json.dumps(line).encode() + b"\n")
 
@@ -1446,17 +1449,40 @@ def test_w6_a_body_that_is_not_json_is_refused(data_client, reader_state, live, 
 @pytest.mark.parametrize(
     ("status", "code"), [(403, "filter_not_allowed"), (409, "metric_lapsed"), (422, "parameter_out_of_range")]
 )
-def test_a_refused_variant_refuses_the_whole_request_with_the_runs_status_before_any_charge(
+def test_a_refused_variant_answers_its_own_error_line_and_charges_only_the_open(
     data_client, reader_state, live, direct_on, status, code
 ):
-    from app.artifacts import direct_stream
+    from types import SimpleNamespace
+
+    from src.artifacts.live_data import DirectItem
 
     _viewer(reader_state, live)
-    live.item_refusal = ArtifactError(code, status, "refused")
+    revenue = SimpleNamespace(name="revenue")
+    live.planned = [
+        DirectItem(query=revenue),
+        DirectItem(query=revenue, item=1, refusal=ArtifactError(code, status, "no")),
+    ]
     body = {"queries": ["revenue", {"name": "revenue", "filters": {"country": ["CZ"]}}], "generation": 2}
     response = _query(data_client, _token(reader_state["artifact"]), body)
-    assert response.status_code == status and response.json()["error"] == code
-    assert (live.direct_runs, live.direct_charges, direct_stream.admitted()) == ([], 0, 0)
+    assert response.status_code == 200, response.text
+    lines = _ndjson(response)
+    assert {"name": "revenue", "generation": 2, "item": 1, "error": {"code": code, "status": status}} in lines
+    assert live.charged == [(1, 0)]
+
+
+def test_a_request_of_only_refused_variants_charges_nothing(data_client, reader_state, live, direct_on):
+    from types import SimpleNamespace
+
+    from src.artifacts.live_data import DirectItem
+
+    _viewer(reader_state, live)
+    refused = DirectItem(
+        query=SimpleNamespace(name="revenue"), item=0, refusal=ArtifactError("filter_not_allowed", 403, "no")
+    )
+    live.planned = [refused]
+    body = {"queries": [{"name": "revenue", "filters": {"country": ["CZ"]}}], "generation": 2}
+    assert _query(data_client, _token(reader_state["artifact"]), body).status_code == 200
+    assert live.charged == [(0, 0)]
 
 
 def test_with_the_switch_off_a_variant_request_is_unavailable_and_plans_nothing(data_client, reader_state, live):

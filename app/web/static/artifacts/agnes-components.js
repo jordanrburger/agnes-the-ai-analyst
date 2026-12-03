@@ -400,6 +400,7 @@
     }
     return {
       echo: body.filters_echo || null,
+      unchecked: body.checked === false,
       resultId: body.filters_echo ? body.result_id || null : null,
       traceId: typeof body.result_id === "string" ? body.result_id : null,
       ok: true,
@@ -529,7 +530,7 @@
         var mark = unbound ? undefined : BINDING_MARK;
         var options = canon ? runOptions(name, selection) : null;
         if (options && scope) { options.scope = scope; }
-        var request = canon ? window.Agnes.run(name, options, mark) : window.Agnes.data(name, mark);
+        var request = canon ? window.Agnes.run(name, options, mark) : window.Agnes.data(name, mark, scope || undefined);
         request.then(
           function (body) { resolve(normalise(body)); },
           function (error) { resolve(canon || capped(error) ? failure(error, !!canon, null, selection) : unavailable(error)); }
@@ -561,7 +562,7 @@
       var refused = failure({ code: "filter_not_allowed" }, true, refusal);
       return Promise.resolve(refused);
     }
-    if (canon && scope && runsDirect(name)) { return requestQuery(name, selection, canon, unbound, scope); }
+    if (scope && runsDirect(name)) { return requestQuery(name, selection, canon, unbound, scope); }
     var key = canon ? name + "\u0000" + canon : name;
     if (!inflight.has(key)) {
       var pending = requestQuery(name, selection, canon, unbound, null);
@@ -1132,10 +1133,12 @@
       badges.appendChild(statusBadge);
     }
     if (reason) { card.appendChild(node("div", "agnes-note", reason)); }
-    var chip = chipFor(valueResult.verification);
-    var chipBadge = node("span", "agnes-badge agnes-chip-" + chip.key, chip.text);
-    chipBadge.title = chip.note || "Whether the number comes from an approved metric";
-    badges.appendChild(chipBadge);
+    if (!valueResult.unchecked) {
+      var chip = chipFor(valueResult.verification);
+      var chipBadge = node("span", "agnes-badge agnes-chip-" + chip.key, chip.text);
+      chipBadge.title = chip.note || "Whether the number comes from an approved metric";
+      badges.appendChild(chipBadge);
+    }
     card.appendChild(badges);
     replace(el, card);
     scheduleExpiry(valueResult.verification);
@@ -1355,7 +1358,9 @@
       list.appendChild(node("dd", null, detail));
     }
     row("Data as of", formatTime(verification && verification.data_as_of ? verification.data_as_of : result.refreshedAt));
-    row("Status", chip.text + (verification && verification.reason ? " (" + String(verification.reason).replace(/_/g, " ") + ")" : ""));
+    if (!result.unchecked) {
+      row("Status", chip.text + (verification && verification.reason ? " (" + String(verification.reason).replace(/_/g, " ") + ")" : ""));
+    }
     var missing = [];
     var missingColumns = (verification && verification.missing_columns) || {};
     Object.keys(missingColumns).forEach(function (input) {

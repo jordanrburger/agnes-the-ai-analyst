@@ -1812,7 +1812,10 @@ reader's filter narrows what the entry already shows and can never widen it;
 a filter that matches nothing returns no rows. A filtered number is verified
 like any other and can be inspected in *Check numbers* while it is kept; the
 filter a reader chose is shown separately from any limit their access puts on
-the data. From the command line use `agnes artifact query <id> <name>
+the data. On a report where each reader sees their own data and that opens
+all its numbers in one request (your admin's faster live-data opening), a
+filtered number or a number for a period you picked shows no verification chip:
+it is computed for you at once and not kept, so it was not checked. From the command line use `agnes artifact query <id> <name>
 --filter region=EMEA --from 2026-01-01 --to 2026-04-01`.
 
 **A date range readers pick.** When your admin has turned on reader

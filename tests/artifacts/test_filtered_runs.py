@@ -766,7 +766,7 @@ def _refusal(call) -> tuple[int, str]:
         ("filters_on_parameters", (422, "filters_not_allowed")),
     ],
 )
-def test_a_direct_variant_is_refused_exactly_as_the_runs_route_refuses_it_before_anything_runs(
+def test_a_direct_variant_is_refused_exactly_as_the_runs_route_refuses_it_on_its_own_line(
     svc, repos, metrics, runs, runner, case, expected
 ):
     if case in ("out_of_range", "filters_on_parameters"):
@@ -787,9 +787,63 @@ def test_a_direct_variant_is_refused_exactly_as_the_runs_route_refuses_it_before
     via_runs = _refusal(
         lambda: runs.admit(pub, name, filters, None, viewer=VIEWER, reader=VIEWER, requested_by="u2", raw_params=params)
     )
-    direct = _refusal(lambda: runs.live.direct_items(pub, VIEWER, [name, variant]))
-    assert direct == via_runs == expected
-    assert runner.calls == []
+    items, lines, outcomes = _stream(runs, pub, [variant])
+    assert (items[0].plan, items[0].refusal.status, items[0].refusal.code) == (None, *expected)
+    assert [(line["item"], line["error"]["status"], line["error"]["code"]) for line in lines] == [(0, *via_runs)]
+    assert via_runs == expected
+    assert runner.calls == [] and outcomes == {}
+
+
+def test_a_refused_variant_fails_alone_and_its_siblings_still_run(svc, repos, metrics, runs, runner):
+    pub = _filterable_artifact(svc, repos, metrics, mode="viewer")
+    raw = [{"name": NAME, "filters": {"country": ["CZ"]}}, {"name": NAME, "filters": {"region": ["EMEA"]}}]
+    _items, lines, outcomes = _stream(runs, pub, raw)
+    by_item = {line["item"]: line for line in lines}
+    assert by_item[0]["rows"] == [[1]]
+    assert (by_item[1]["error"]["status"], by_item[1]["error"]["code"], "rows" in by_item[1]) == (
+        403,
+        "filter_not_allowed",
+        False,
+    )
+    assert len(runner.calls) == 1 and outcomes == {0: "ready"}
+
+
+def test_variants_written_differently_run_once_and_answer_each_position(svc, repos, metrics, runs, runner):
+    pub = _filterable_artifact(svc, repos, metrics, mode="viewer")
+    raw = [{"name": NAME, "filters": {"country": "CZ"}}, {"name": NAME, "filters": {"country": ["CZ"]}}]
+    items, lines, _outcomes = _stream(runs, pub, raw)
+    assert [(item.item, item.also) for item in items] == [(0, (1,))]
+    assert sorted(line["item"] for line in lines) == [0, 1]
+    assert lines[0]["rows"] == lines[1]["rows"] == [[1]]
+    assert len(runner.calls) == 1
+
+
+@pytest.mark.parametrize("change", ["revoked", "dimension_removed"])
+def test_a_metric_variant_whose_authorization_changes_while_it_runs_is_withheld(
+    svc, repos, metrics, runs, runner, monkeypatch, change
+):
+    pub = _filterable_artifact(svc, repos, metrics, mode="viewer")
+    plain_run = runner.run
+
+    def run(sql, **kwargs):
+        if change == "revoked":
+            metrics["approvals"].revoke_active(METRIC_ID, "u1", "wrong")
+        else:
+            metrics["policies"].set_filter_policy(METRIC_ID, [], False, "u1")
+        return plain_run(sql, **kwargs)
+
+    monkeypatch.setattr(runner, "run", run)
+    _items, lines, outcomes = _stream(runs, pub, [{"name": NAME, "filters": {"country": ["CZ"]}}])
+    expected = (409, "metric_lapsed") if change == "revoked" else (403, "filter_not_allowed")
+    assert (lines[0]["error"]["status"], lines[0]["error"]["code"]) == expected
+    assert "rows" not in lines[0] and outcomes == {0: "failed"} and len(runner.calls) == 1
+
+
+def test_a_variant_whose_line_is_refused_for_size_is_recorded_as_failed(svc, repos, runs, limits):
+    limits["max_result_bytes"] = 60
+    pub = _param_artifact(svc, repos, mode="viewer")
+    _items, lines, outcomes = _stream(runs, pub, [{"name": "orders_in_range", "params": RANGE}])
+    assert lines[0]["error"]["code"] == "result_too_large" and outcomes == {0: "failed"}
 
 
 def test_a_direct_request_names_its_variants_strictly(svc, repos, runs, runner):
@@ -798,14 +852,12 @@ def test_a_direct_request_names_its_variants_strictly(svc, repos, runs, runner):
         pub, VIEWER, [{"name": "orders_in_range", "params": {}}, {"name": "orders_in_range", "params": RANGE}]
     )
     assert [(item.item, item.plan is None) for item in items] == [(0, True), (1, False)]
+    same = runs.live.direct_items(pub, VIEWER, ["orders_in_range", {"name": "orders_in_range"}])
+    assert [(item.item, item.also) for item in same] == [(None, (1,))]
     for raw, code in (
         ([{"name": "orders_in_range", "param": RANGE}], "invalid_body"),
         ([{"params": RANGE}], "invalid_body"),
-        (
-            [{"name": "orders_in_range", "params": RANGE}, {"name": "orders_in_range", "params": dict(RANGE)}],
-            "invalid_body",
-        ),
-        (["orders_in_range", {"name": "orders_in_range"}], "invalid_body"),
+        (["orders_in_range", "orders_in_range"], "invalid_body"),
         (
             [{"name": "orders_in_range", "params": {"from": f"2026-03-{day:02d}"}} for day in range(1, 11)],
             "invalid_body",
@@ -816,8 +868,8 @@ def test_a_direct_request_names_its_variants_strictly(svc, repos, runs, runner):
     assert runner.calls == []
 
 
-def test_direct_variants_draw_the_readers_daily_count_and_the_identity_hourly_limit_only(svc, repos, runs, limits):
-    from src.artifacts.live_data import DIRECT_OPENS_COUNTER
+def test_direct_variants_draw_their_own_daily_count_and_the_identity_hourly_limit_only(svc, repos, runs, limits):
+    from src.artifacts.live_data import DIRECT_OPENS_COUNTER, DIRECT_VARIANTS_COUNTER
 
     limits["max_refreshes_per_day"] = 100
     limits["max_filtered_runs_per_identity_per_hour"] = 3
@@ -826,26 +878,44 @@ def test_direct_variants_draw_the_readers_daily_count_and_the_identity_hourly_li
     now = datetime.now(UTC)
     day, hour = now.strftime("%Y-%m-%d"), now.strftime("%Y-%m-%dT%H")
 
-    def used() -> tuple[int, int, int]:
+    def used() -> tuple[int, int, int, int]:
         read = repos["pub"].read_counter
         return (
             read(DIRECT_OPENS_COUNTER, f"{pub['id']}:u2", day),
+            read(DIRECT_VARIANTS_COUNTER, f"{pub['id']}:u2", day),
             read("filtered_runs_identity", "u2", hour),
             read("filtered_runs", pub["id"], hour),
         )
 
     live.charge_direct_open(pub, VIEWER, opens=1, variants=2)
-    assert used() == (3, 2, 0)
+    assert used() == (1, 2, 2, 0)
     assert _refusal(lambda: live.charge_direct_open(pub, VIEWER, opens=0, variants=2)) == (
         429,
         "filtered_runs_quota_exhausted",
     )
-    assert used() == (3, 2, 0)
+    assert used() == (1, 2, 2, 0)
     live.charge_direct_open(pub, VIEWER, opens=1, variants=0)
-    assert used() == (4, 2, 0)
+    assert used() == (2, 2, 2, 0)
     live.charge_direct_open(pub, VIEWER, opens=0, variants=1)
     assert _refusal(
         lambda: runs.admit(
             pub, "orders_in_range", None, None, viewer=VIEWER, reader=VIEWER, requested_by="u2", raw_params=RANGE
         )
     ) == (429, "filtered_runs_quota_exhausted")
+
+
+def test_heavy_filtering_never_stops_a_reader_opening_the_report(svc, repos, runs, limits):
+    limits["max_refreshes_per_day"] = 2
+    pub = _param_artifact(svc, repos, mode="viewer")
+    live = runs.live
+    live.charge_direct_open(pub, VIEWER, opens=0, variants=2)
+    assert _refusal(lambda: live.charge_direct_open(pub, VIEWER, opens=0, variants=1)) == (
+        429,
+        "filtered_runs_quota_exhausted",
+    )
+    live.charge_direct_open(pub, VIEWER, opens=1, variants=0)
+    live.charge_direct_open(pub, VIEWER, opens=1, variants=0)
+    assert _refusal(lambda: live.charge_direct_open(pub, VIEWER, opens=1, variants=0)) == (
+        429,
+        "direct_open_quota_exhausted",
+    )
