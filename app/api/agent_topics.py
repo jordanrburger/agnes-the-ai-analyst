@@ -156,6 +156,10 @@ def _owned_thread_dep(session_id: str, user: dict = Depends(_conversation_caller
     return user, thread, agent
 
 
+def _thread_key(thread: ChatSession) -> tuple[int, datetime, str]:
+    return (1 if thread.agent_thread == "main" else 0, thread.started_at, thread.id)
+
+
 @router.get("/agents/{agent_id}/threads", response_model=ThreadListOut)
 def list_agent_threads(
     include_closed: bool = False,
@@ -179,26 +183,31 @@ def list_agent_threads(
             after = (int(key[1]), datetime.fromisoformat(key[2]), key[3])
         except ValueError:
             raise_invalid_cursor()
-    rows = agent_conversation_repo().list_threads(
-        user["email"],
-        agent["id"],
-        include_closed=include_closed,
-        closed_only=closed_only,
-        limit=limit + 1,
-        after=after,
-    )
-    more = len(rows) > limit
-    page = rows[:limit]
+    repo = agent_conversation_repo()
+    visible: list[ChatSession] = []
+    while True:
+        rows = repo.list_threads(
+            user["email"],
+            agent["id"],
+            include_closed=include_closed,
+            closed_only=closed_only,
+            limit=limit + 1,
+            after=after,
+        )
+        hidden = session_audience.hidden_ids_under_view_as(rows, user)
+        visible.extend(row for row in rows if row.id not in hidden)
+        if len(visible) > limit or len(rows) <= limit:
+            break
+        after = _thread_key(rows[-1])
+    more = len(visible) > limit
+    page = visible[:limit]
     next_cursor = None
     if more and page:
-        last = page[-1]
-        next_cursor = encode_key_cursor(
-            [mode, "1" if last.agent_thread == "main" else "0", last.started_at.isoformat(), last.id]
-        )
-    hidden = session_audience.hidden_ids_under_view_as(page, user)
+        rank, started_at, last_id = _thread_key(page[-1])
+        next_cursor = encode_key_cursor([mode, str(rank), started_at.isoformat(), last_id])
     return {
         "source": "server",
-        "data": [{**thread_view(thread), "agent_slug": agent["slug"]} for thread in page if thread.id not in hidden],
+        "data": [{**thread_view(thread), "agent_slug": agent["slug"]} for thread in page],
         "has_more": more,
         "next_cursor": next_cursor,
     }

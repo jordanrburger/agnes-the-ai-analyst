@@ -338,7 +338,9 @@ def list_session_admin_changes(
     bound = credential_chat_session_id(request)
     if bound is not None and bound != chat_id:
         raise HTTPException(status_code=404)
-    _refuse_hidden(_session_or_none(chat_id), user)
+    session = _session_or_none(chat_id)
+    if session is not None and session.user_email == person.get("email"):
+        _refuse_hidden(session, user)
     now = _now()
     rows = _changes().list_for_session(chat_id, str(person["id"]))
     return AdminChangeList(changes=[AdminChangeView(**admin_changes.public_view(row, now)) for row in rows])
