@@ -185,7 +185,7 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
   static let clientHeader = "X-Agnes-Client"
   static let clientName = "iphone"
   static let defaultTimeout: TimeInterval = 30
-  static let pushCapabilities = ["structured_v1"]
+  static let pushCapabilities = ["structured_v1", "approval_actions_v1"]
 
 
   let origin: URL
