@@ -14,6 +14,7 @@ type ThreadList = { data: CommentThread[] }
 
 export type ReactionKey = 'up' | 'down' | 'heart'
 export type ReactionChange = { threadId: string; commentId: string; reaction: ReactionKey | null }
+type QueuedChange = ReactionChange & { before: ReactionKey | null }
 
 const REACTIONS: { key: ReactionKey; label: string; icon: ReactNode }[] = [
   { key: 'up', label: 'Thumbs up', icon: <ThumbsUpIcon aria-hidden size={14} /> },
@@ -36,17 +37,23 @@ function reacted<T extends Comment>(comment: T, reaction: ReactionKey | null): T
   }
 }
 
-function withReaction(list: ThreadList, change: ReactionChange): ThreadList {
+function withReaction(
+  list: ThreadList,
+  change: ReactionChange,
+  onlyIf?: ReactionKey | null,
+): ThreadList {
+  const apply = <T extends Comment>(comment: T): T =>
+    onlyIf !== undefined && (comment.reactions?.mine ?? null) !== onlyIf
+      ? comment
+      : reacted(comment, change.reaction)
   return {
     ...list,
     data: list.data.map((t) => {
       if (t.id !== change.threadId) return t
-      if (change.commentId === t.id) return reacted(t, change.reaction)
+      if (change.commentId === t.id) return apply(t)
       return {
         ...t,
-        replies: (t.replies ?? []).map((r) =>
-          r.id === change.commentId ? reacted(r, change.reaction) : r,
-        ),
+        replies: (t.replies ?? []).map((r) => (r.id === change.commentId ? apply(r) : r)),
       }
     }),
   }
@@ -75,7 +82,8 @@ export function useCommentReactions({
   const react = useMutation({
     mutationKey,
     scope: { id: `comment-reaction:${artifactId}` },
-    mutationFn: send,
+    mutationFn: (change: QueuedChange) =>
+      send({ threadId: change.threadId, commentId: change.commentId, reaction: change.reaction }),
     onMutate: async (change) => {
       for (const queryKey of families) {
         await queryClient.cancelQueries({ queryKey })
@@ -91,7 +99,15 @@ export function useCommentReactions({
           isThreadList(data) ? withThread(data, thread) : data,
         )
     },
-    onError: (error) => toast.error(humanError(error)),
+    onError: (error, change) => {
+      toast.error(humanError(error))
+      for (const queryKey of families)
+        queryClient.setQueriesData<unknown>({ queryKey }, (data: unknown) =>
+          isThreadList(data)
+            ? withReaction(data, { ...change, reaction: change.before }, change.reaction)
+            : data,
+        )
+    },
     onSettled: () => {
       if (queryClient.isMutating({ mutationKey }) > 1) return
       for (const queryKey of families) void queryClient.invalidateQueries({ queryKey })
@@ -121,6 +137,7 @@ export function useCommentReactions({
                   threadId,
                   commentId: comment.id,
                   reaction: own || picked.key === mine ? null : picked.key,
+                  before: mine,
                 })
               }
             : undefined,
