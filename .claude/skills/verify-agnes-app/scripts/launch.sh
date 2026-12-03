@@ -50,7 +50,11 @@ port_free_for_us() {
 }
 choose_port() {
   local recorded derived candidate step
-  recorded="$(env -u AGNES_VERIFY_PORT "$SCRIPTS/port.sh")"
+  if [[ -n "$AUTO" ]]; then
+    recorded="$("$SCRIPTS/port.sh")"
+  else
+    recorded="$(env -u AGNES_VERIFY_PORT "$SCRIPTS/port.sh")"
+  fi
   derived="$("$SCRIPTS/port.sh" --derived)"
   for candidate in $recorded 9100 "$derived"; do
     [[ -z "$AUTO" || "$candidate" != 9100 ]] || continue
@@ -114,7 +118,7 @@ while :; do
   TRIED="$TRIED $PORT"
 done
 if [[ -n "$AUTO" ]]; then
-  echo "launch: AGNES_VERIFY_PORT=auto; this checkout uses port $PORT (helpers and the UI flow gate find it from the launch record)"
+  echo "launch: AGNES_VERIFY_PORT=auto; this checkout uses port $PORT (helpers given AGNES_VERIFY_PORT=auto find it from the auto launch record; a launch that is not auto never changes it)"
 elif [[ -z "$PINNED" && "$PORT" != 9100 ]]; then
   echo "launch: port 9100 is held by another instance or checkout; this checkout uses port $PORT (helpers find it without AGNES_VERIFY_PORT)"
 fi
@@ -142,6 +146,7 @@ fi
 [[ "$(cat "$STATE/auth.mode")" == "$AUTH" ]] \
   || die "$RUN_DIR was created in $(cat "$STATE/auth.mode") auth mode; run cleanup.sh before launching with AGNES_VERIFY_AUTH=$AUTH"
 echo "$ROOT" >"$RUN_DIR/owner"
+if [[ -n "$AUTO" ]]; then echo auto; elif [[ -n "$PINNED" ]]; then echo pinned; else echo free; fi >"$RUN_DIR/launch-mode"
 rm -f "$RUN_DIR/scenario.json"
 RECORD="$("$SCRIPTS/port.sh" --record-file)"
 mkdir -p -m 700 "$(dirname "$RECORD")"
@@ -151,6 +156,11 @@ mv -f "$RECORD.$$" "$RECORD"
 RUN_RECORD="$("$SCRIPTS/port.sh" --run-record-file)"
 echo "$RUN_DIR" >"$RUN_RECORD.$$"
 mv -f "$RUN_RECORD.$$" "$RUN_RECORD"
+if [[ -n "$AUTO" ]]; then
+  AUTO_RECORD="$("$SCRIPTS/port.sh" --auto-record-file)"
+  printf '%s\n%s\n' "$PORT" "$RUN_DIR" >"$AUTO_RECORD.$$"
+  mv -f "$AUTO_RECORD.$$" "$AUTO_RECORD"
+fi
 
 if own_orphan "$PORT"; then
   ORPHAN="$(listener_of "$PORT")"

@@ -57,14 +57,19 @@ What the launcher does, in order:
    dir. Every helper (`doctor.sh`, `cli.sh`, `cleanup.sh`, `port.sh`, ...)
    then finds the same port for this checkout without being told.
    `AGNES_VERIFY_PORT=auto` keeps off `9100` (for a second instance beside the
-   Browser pane's): it takes this checkout's last port unless that is `9100`,
-   else the derived one, else the next free one, and helpers given `auto` find
-   the port it took. `AGNES_VERIFY_PORT=<n>` pins it and refuses a taken port
-   instead; pass the same value to every helper. Each launch records its port
-   and run dir in `$TMPDIR/agnes-verify-checkouts/<key>.port` and `.run`
-   (`port.sh --launched` prints both); the UI flow gate reads that record
-   first, so it finds this checkout's running instance whatever
-   `AGNES_VERIFY_PORT` its own environment holds. A uvicorn left on
+   Browser pane's): it takes the port of this checkout's last `auto` launch,
+   else the derived one, else the next free one. `AGNES_VERIFY_PORT=<n>` pins
+   it and refuses a taken port instead; pass the same value to every helper.
+   Two records live in `$TMPDIR/agnes-verify-checkouts/`: every launch
+   writes its port and run dir to `<key>.port` and `.run` (`port.sh
+   --launched`), and only an `auto` launch writes `<key>.auto` (`port.sh
+   --auto`), so a pinned or Browser pane launch never changes what `auto`
+   finds. Helpers given `auto` use the `auto` record; `cleanup.sh` with `auto`
+   stops only that launch and refuses, removing nothing, when none is
+   recorded or its run dir now holds another launch. The UI flow gate reads
+   the records first (the `auto` one when its own environment says `auto`,
+   then the last launch), so it finds this checkout's running instance
+   whatever `AGNES_VERIFY_PORT` its environment holds. A uvicorn left on
    the port by an earlier launch of the same checkout is stopped and replaced.
    Another launch holding the run dir (`launch.lock`) is refused; never run
    cleanup for a run that is not yours.

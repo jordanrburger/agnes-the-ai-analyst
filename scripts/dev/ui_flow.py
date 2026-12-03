@@ -243,8 +243,8 @@ def port_script(root: Path, *args: str) -> tuple[list[str], str | None]:
     return [line.strip() for line in lines], None
 
 
-def launched_sandbox(root: Path) -> Sandbox | None:
-    lines, problem = port_script(root, "--launched")
+def launched_sandbox(root: Path, record: str) -> Sandbox | None:
+    lines, problem = port_script(root, record)
     if problem is not None or len(lines) < 2 or not lines[1]:
         return None
     run_dir = Path(lines[1])
@@ -255,9 +255,11 @@ def launched_sandbox(root: Path) -> Sandbox | None:
 
 
 def sandbox_of(root: Path) -> Sandbox:
-    launched = launched_sandbox(root)
-    if launched is not None:
-        return launched
+    records = ("--auto", "--launched") if os.environ.get("AGNES_VERIFY_PORT") == "auto" else ("--launched",)
+    for record in records:
+        launched = launched_sandbox(root, record)
+        if launched is not None:
+            return launched
     lines, problem = port_script(root)
     if problem is not None:
         return Sandbox(None, None, problem)

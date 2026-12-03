@@ -1,9 +1,19 @@
 #!/usr/bin/env bash
 set -uo pipefail
 
-PORT="$("$(dirname "$0")/port.sh")"
 TMP_ROOT="${TMPDIR:-/tmp}"
-RUN_DIR="${AGNES_VERIFY_RUN_DIR:-${TMP_ROOT%/}/agnes-verify-$PORT}"
+if [[ "${AGNES_VERIFY_PORT:-}" == auto ]]; then
+  TARGET="$("$(dirname "$0")/port.sh" --auto)" || { echo "cleanup: nothing removed; name the instance with AGNES_VERIFY_PORT=<port>" >&2; exit 1; }
+  PORT="$(sed -n 1p <<<"$TARGET")"
+  RUN_DIR="$(sed -n 2p <<<"$TARGET")"
+  if [[ -n "${AGNES_VERIFY_RUN_DIR:-}" && "${AGNES_VERIFY_RUN_DIR%/}" != "${RUN_DIR%/}" ]]; then
+    echo "cleanup: AGNES_VERIFY_RUN_DIR=$AGNES_VERIFY_RUN_DIR is not the run dir of the auto launch ($RUN_DIR); nothing removed" >&2
+    exit 1
+  fi
+else
+  PORT="$("$(dirname "$0")/port.sh")"
+  RUN_DIR="${AGNES_VERIFY_RUN_DIR:-${TMP_ROOT%/}/agnes-verify-$PORT}"
+fi
 RUN_DIR="${RUN_DIR%/}"
 [[ -n "$RUN_DIR" ]] || { echo "cleanup: the run dir resolves to an empty path; nothing removed" >&2; exit 1; }
 ROOT="$(cd "$(dirname "$0")/../../../.." && pwd -P)"
@@ -66,7 +76,9 @@ if [[ -f "$RUN_DIR/state/pg/PG_VERSION" ]]; then
   source "$(dirname "$0")/pg-env.sh"
   LC_ALL=C ${AS_PG[@]+"${AS_PG[@]}"} pg_ctl -D "$RUN_DIR/state/pg" -m fast stop >/dev/null 2>&1 || true
 fi
-rm -rf "$RUN_DIR/state" "$RUN_DIR/env" "$RUN_DIR/launch.pid" "$RUN_DIR/owner" "$RUN_DIR/web-build.log" "$RUN_DIR/web-watch.log" \
+AUTO_RECORD="$("$(dirname "$0")/port.sh" --auto-record-file)"
+if [[ -f "$AUTO_RECORD" && "$(sed -n 2p "$AUTO_RECORD")" == "$RUN_DIR" ]]; then rm -f "$AUTO_RECORD"; fi
+rm -rf "$RUN_DIR/state" "$RUN_DIR/env" "$RUN_DIR/launch.pid" "$RUN_DIR/owner" "$RUN_DIR/launch-mode" "$RUN_DIR/web-build.log" "$RUN_DIR/web-watch.log" \
   "$RUN_DIR/app.log" "$RUN_DIR/offline.log" "$RUN_DIR/offline.armed" "$RUN_DIR/uv-sync.log" "$RUN_DIR/seed.log" "$RUN_DIR/ready" "$RUN_DIR/seeded" \
   "$RUN_DIR/scenario.json"
 
