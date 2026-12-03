@@ -1417,6 +1417,17 @@ colour and tracebacks instead.
   its credentials is not. Alert on a count of these records over a short window to learn
   that users cannot start chats.
 
+For Copilot web and API conversations, a fresh sandbox startup that takes at
+least one second emits a `chat_timing_v1` record with `kind: cold_attach`,
+the surface, and elapsed times from startup. The interval from
+`workspace_lock_wait` to `workspace_lock_acquired` is time waiting for the
+user's workspace lock. From lock acquisition to `workspace_worker_begin`
+is dispatch and executor wait. Each Marketplace export records resolution
+of the permitted plugin set and its contents' fingerprint, collection of
+plugin files, and writing the packaged files. The ordered points show
+whether this work took place in the personal workspace or in the session.
+The record has no plugin names, file contents or chat text.
+
 ### Splitting traffic by environment
 
 Set `AGNES_DEPLOYMENT_ENV` per deployment (`production`, `staging`, a
