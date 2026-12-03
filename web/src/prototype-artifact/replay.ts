@@ -1,4 +1,5 @@
 import './host'
+import { userJustActed } from './activity'
 import { createMarks, type Marks } from './marks'
 import { createReplay, type Recording, type Replay } from './recording'
 
@@ -150,10 +151,14 @@ const shimStreams = (marks: Marks) => {
     constructor(url: string | URL, opens: boolean) {
       super()
       this.url = String(url)
-      marks.add('simulated', 'live updates are off in the prototype', {
-        quiet: true,
-        detail: new URL(this.url, document.baseURI).pathname,
-      })
+      marks.add(
+        'simulated',
+        'live answers are off in the prototype, so chat and agents cannot reply',
+        {
+          quiet: !userJustActed(),
+          detail: new URL(this.url, document.baseURI).pathname,
+        },
+      )
       if (opens) window.setTimeout(() => this.open(), 0)
     }
     private open() {

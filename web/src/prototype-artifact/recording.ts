@@ -113,7 +113,7 @@ export const createReplay = (recording: Recording, marks: Marks): Replay => {
     if (recorded) {
       if (!READS.has(upper))
         marks.add('simulated', 'answered from the recording; nothing was saved', {
-          quiet,
+          quiet: true,
           detail: `${upper} ${url.pathname}`,
         })
       return toResponse(recorded)

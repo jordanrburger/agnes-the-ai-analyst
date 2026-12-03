@@ -21,12 +21,12 @@ const KIND_WORD: Record<MarkKind, string> = {
 const LATEST_SHOWN_MS = 10000
 
 const STYLE = `
-:host { all: initial; position: fixed; top: 8px; left: 50%; transform: translateX(-50%); z-index: 2147483647; font: 13px/1.4 var(--ds-font, system-ui), sans-serif; color: var(--ds-text-primary, CanvasText); }
-.bar { display: flex; flex-direction: column; align-items: center; gap: 6px; width: max-content; max-width: calc(100vw - 24px); }
+:host { all: initial; position: fixed; left: 12px; bottom: 96px; z-index: 2147483647; font: 13px/1.4 var(--ds-font, system-ui), sans-serif; color: var(--ds-text-primary, CanvasText); }
+.bar { display: flex; flex-direction: column-reverse; align-items: flex-start; gap: 6px; width: max-content; max-width: calc(100vw - 24px); }
 button { font: inherit; color: inherit; cursor: pointer; border: 1px solid var(--ds-border, transparent); border-radius: var(--ds-radius-pill); padding: 4px 12px; min-height: 28px; background: var(--ds-surface, Canvas); box-shadow: var(--ds-shadow-sm); text-align: left; }
 button:hover { background: var(--ds-state-hover, Canvas); }
 button:focus-visible { outline: var(--ds-focus-outline, 2px solid Highlight); outline-offset: 2px; }
-.latest { background: var(--ds-warn-bg, Mark); color: var(--ds-warn-ink, MarkText); border-color: transparent; max-width: min(420px, calc(100vw - 24px)); overflow-wrap: anywhere; border-radius: var(--ds-radius-card); text-align: center; }
+.latest { background: var(--ds-warn-bg, Mark); color: var(--ds-warn-ink, MarkText); border-color: transparent; max-width: min(420px, calc(100vw - 24px)); overflow-wrap: anywhere; border-radius: var(--ds-radius-card); }
 .panel { background: var(--ds-surface, Canvas); border: 1px solid var(--ds-border, transparent); border-radius: var(--ds-radius-card); box-shadow: var(--ds-shadow-md); padding: 12px; max-height: min(60vh, 520px); overflow: auto; width: min(420px, calc(100vw - 24px)); box-sizing: border-box; }
 .panel p { margin: 0 0 12px; }
 .panel h2 { font-size: 13px; font-weight: 600; margin: 0 0 6px; }
@@ -88,7 +88,7 @@ export const createMarks = (recording: Recording): Marks => {
             return item
           })),
     )
-    toggleButton.textContent = `Prototype${seen.size ? ` · ${seen.size}` : ''} ${open ? '▴' : '▾'}`
+    toggleButton.textContent = `Prototype${seen.size ? ` · ${seen.size} not real` : ''} ${open ? '▾' : '▴'}`
     toggleButton.setAttribute(
       'aria-label',
       `Prototype on recorded data, ${seen.size} simulated or not recorded`,
@@ -110,7 +110,7 @@ export const createMarks = (recording: Recording): Marks => {
   panel.append(
     element(
       'p',
-      `This is a prototype on recorded data from the demo world. Nothing you do here is saved. Recorded ${recording.recordedAt} from branch ${recording.branch}.`,
+      'This is a prototype on recorded data from the demo world. Nothing you do here is saved. Chat and agents cannot reply, and parts that were not recorded show no data; each such moment is listed below.',
       'muted',
     ),
     element('h2', 'Screens'),
