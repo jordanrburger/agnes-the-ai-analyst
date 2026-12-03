@@ -115182,6 +115182,513 @@
         "title": "MintServiceAccountTokenRequest",
         "type": "object"
       },
+      "MirrorChildrenPage": {
+        "properties": {
+          "child": {
+            "title": "Child",
+            "type": "string"
+          },
+          "entity": {
+            "title": "Entity",
+            "type": "string"
+          },
+          "next": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next"
+          },
+          "refs": {
+            "$ref": "#/components/schemas/MirrorRefs"
+          },
+          "rows": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "wire": {
+            "title": "Wire",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "wire",
+          "entity",
+          "child",
+          "rows",
+          "refs",
+          "next"
+        ],
+        "title": "MirrorChildrenPage",
+        "type": "object"
+      },
+      "MirrorCursor": {
+        "properties": {
+          "at": {
+            "title": "At",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "key"
+        ],
+        "title": "MirrorCursor",
+        "type": "object"
+      },
+      "MirrorEntity": {
+        "properties": {
+          "children": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Children",
+            "type": "array"
+          },
+          "eligible": {
+            "title": "Eligible",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "page_size": {
+            "title": "Page Size",
+            "type": "integer"
+          },
+          "part": {
+            "title": "Part",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "part",
+          "page_size",
+          "children",
+          "eligible"
+        ],
+        "title": "MirrorEntity",
+        "type": "object"
+      },
+      "MirrorIds": {
+        "properties": {
+          "child": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Child"
+          },
+          "entity": {
+            "title": "Entity",
+            "type": "string"
+          },
+          "ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Ids",
+            "type": "array"
+          },
+          "next": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next"
+          },
+          "roots": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Roots"
+          },
+          "wire": {
+            "title": "Wire",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "wire",
+          "entity",
+          "ids",
+          "next"
+        ],
+        "title": "MirrorIds",
+        "type": "object"
+      },
+      "MirrorManifest": {
+        "properties": {
+          "entities": {
+            "items": {
+              "$ref": "#/components/schemas/MirrorEntity"
+            },
+            "title": "Entities",
+            "type": "array"
+          },
+          "facets_prompt_version": {
+            "title": "Facets Prompt Version",
+            "type": "integer"
+          },
+          "instance_id": {
+            "title": "Instance Id",
+            "type": "string"
+          },
+          "switches": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "title": "Switches",
+            "type": "object"
+          },
+          "wire": {
+            "title": "Wire",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "wire",
+          "instance_id",
+          "facets_prompt_version",
+          "switches",
+          "entities"
+        ],
+        "title": "MirrorManifest",
+        "type": "object"
+      },
+      "MirrorRefs": {
+        "properties": {
+          "agents": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Agents",
+            "type": "object"
+          },
+          "domains": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Domains",
+            "type": "object"
+          },
+          "groups": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Groups",
+            "type": "object"
+          },
+          "people": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "People",
+            "type": "object"
+          }
+        },
+        "required": [
+          "people",
+          "groups",
+          "agents",
+          "domains"
+        ],
+        "title": "MirrorRefs",
+        "type": "object"
+      },
+      "MirrorRowsPage": {
+        "properties": {
+          "entity": {
+            "title": "Entity",
+            "type": "string"
+          },
+          "next": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MirrorCursor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "refs": {
+            "$ref": "#/components/schemas/MirrorRefs"
+          },
+          "rows": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "wire": {
+            "title": "Wire",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "wire",
+          "entity",
+          "rows",
+          "refs",
+          "next"
+        ],
+        "title": "MirrorRowsPage",
+        "type": "object"
+      },
+      "MirrorRunAccepted": {
+        "properties": {
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "title": "MirrorRunAccepted",
+        "type": "object"
+      },
+      "MirrorRunBody": {
+        "additionalProperties": false,
+        "properties": {
+          "reconcile": {
+            "default": false,
+            "title": "Reconcile",
+            "type": "boolean"
+          },
+          "reset": {
+            "default": false,
+            "title": "Reset",
+            "type": "boolean"
+          }
+        },
+        "title": "MirrorRunBody",
+        "type": "object"
+      },
+      "MirrorSampleBody": {
+        "additionalProperties": false,
+        "properties": {
+          "threads": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "minItems": 1,
+            "title": "Threads",
+            "type": "array"
+          }
+        },
+        "required": [
+          "threads"
+        ],
+        "title": "MirrorSampleBody",
+        "type": "object"
+      },
+      "MirrorSampleReleased": {
+        "properties": {
+          "released": {
+            "title": "Released",
+            "type": "integer"
+          },
+          "sample": {
+            "title": "Sample",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "released",
+          "sample"
+        ],
+        "title": "MirrorSampleReleased",
+        "type": "object"
+      },
+      "MirrorStatus": {
+        "properties": {
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "copies": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Copies",
+            "type": "object"
+          },
+          "cursors": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Cursors",
+            "type": "object"
+          },
+          "entities": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Entities",
+            "type": "array"
+          },
+          "has_token": {
+            "title": "Has Token",
+            "type": "boolean"
+          },
+          "interval_minutes": {
+            "title": "Interval Minutes",
+            "type": "integer"
+          },
+          "last_reconcile_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Reconcile At"
+          },
+          "last_sync_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Sync At"
+          },
+          "people": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "People",
+            "type": "object"
+          },
+          "runs": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Runs",
+            "type": "array"
+          },
+          "sample": {
+            "title": "Sample",
+            "type": "integer"
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url"
+          },
+          "source_url_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url Error"
+          }
+        },
+        "required": [
+          "configured",
+          "source_url",
+          "source_url_error",
+          "has_token",
+          "interval_minutes",
+          "entities",
+          "copies",
+          "people",
+          "cursors",
+          "sample",
+          "last_sync_at",
+          "last_reconcile_at",
+          "runs"
+        ],
+        "title": "MirrorStatus",
+        "type": "object"
+      },
+      "MirrorTokenBody": {
+        "additionalProperties": false,
+        "properties": {
+          "value": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "title": "MirrorTokenBody",
+        "type": "object"
+      },
+      "MirrorTokenPresence": {
+        "properties": {
+          "has_value": {
+            "title": "Has Value",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "has_value"
+        ],
+        "title": "MirrorTokenPresence",
+        "type": "object"
+      },
       "MissedCreate": {
         "properties": {
           "event_id": {
@@ -197653,7 +198160,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.48.0"
+    "version": "2026.49.8"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -217261,6 +217768,408 @@
         "summary": "Admin Sync If Configured",
         "tags": [
           "initial_workspace"
+        ]
+      }
+    },
+    "/api/admin/instance-mirror/runs": {
+      "post": {
+        "description": "Queue a sync now, ignoring the schedule. `reconcile: true` also checks\nevery copy against the source and deletes the ones it no longer lists.\n`reset: true` first deletes every copy, the cursors and the released\nsample, then copies everything again; people and groups the mirror\ncreated stay.",
+        "operationId": "run_mirror_api_admin_instance_mirror_runs_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/MirrorRunBody"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MirrorRunAccepted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Mirror",
+        "tags": [
+          "instance-mirror"
+        ]
+      }
+    },
+    "/api/admin/instance-mirror/sample": {
+      "delete": {
+        "description": "Put every released copy back behind the cost gate.",
+        "operationId": "clear_mirror_sample_api_admin_instance_mirror_sample_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clear Mirror Sample",
+        "tags": [
+          "instance-mirror"
+        ]
+      },
+      "post": {
+        "description": "Release copied sessions for a deliberate paid re-run: the Brain's\nworkers treat each listed `<source>:<thread id>` as this instance's own\nuntil the sample is cleared.",
+        "operationId": "release_mirror_sample_api_admin_instance_mirror_sample_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MirrorSampleBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MirrorSampleReleased"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Release Mirror Sample",
+        "tags": [
+          "instance-mirror"
+        ]
+      }
+    },
+    "/api/admin/instance-mirror/status": {
+      "get": {
+        "description": "Mirror health on the target: whether it is configured (never the token),\ncopies per kind, people mapped and created, cursors, the released sample\nand the last runs with their reports.",
+        "operationId": "mirror_status_api_admin_instance_mirror_status_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MirrorStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mirror Status",
+        "tags": [
+          "instance-mirror"
+        ]
+      }
+    },
+    "/api/admin/instance-mirror/token": {
+      "delete": {
+        "description": "Delete the token; the mirror stops until a new one is stored. Copies stay.",
+        "operationId": "clear_mirror_token_api_admin_instance_mirror_token_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clear Mirror Token",
+        "tags": [
+          "instance-mirror"
+        ]
+      },
+      "get": {
+        "description": "Presence only, never a value.",
+        "operationId": "get_mirror_token_api_admin_instance_mirror_token_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MirrorTokenPresence"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Mirror Token",
+        "tags": [
+          "instance-mirror"
+        ]
+      },
+      "put": {
+        "description": "Store or rotate the source instance's service account token. Write-only:\nthe value is never returned or audited.",
+        "operationId": "set_mirror_token_api_admin_instance_mirror_token_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MirrorTokenBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Mirror Token",
+        "tags": [
+          "instance-mirror"
         ]
       }
     },
@@ -287381,6 +288290,435 @@
         "summary": "Analyst Applied",
         "tags": [
           "initial_workspace"
+        ]
+      }
+    },
+    "/api/instance-mirror/children": {
+      "get": {
+        "description": "The child rows (messages, events, analysis state, revisions, evidence)\nof up to 50 eligible root rows of `entity`, paged by key.",
+        "operationId": "mirror_children_api_instance_mirror_children_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "entity",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "title": "Entity",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "child",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "title": "Child",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "roots",
+            "required": true,
+            "schema": {
+              "maxLength": 8192,
+              "title": "Roots",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 2048,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "After"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 1000,
+              "maximum": 2000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MirrorChildrenPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mirror Children",
+        "tags": [
+          "instance-mirror"
+        ]
+      }
+    },
+    "/api/instance-mirror/eligible": {
+      "get": {
+        "description": "The ids of every row of `entity` that may still be copied, for the\ntarget's daily reconcile; with `child` and `roots`, the ids of the\neligible child rows of those roots.",
+        "operationId": "mirror_eligible_api_instance_mirror_eligible_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "entity",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "title": "Entity",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "After"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 1000,
+              "maximum": 2000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "child",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Child"
+            }
+          },
+          {
+            "in": "query",
+            "name": "roots",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 8192,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Roots"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MirrorIds"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mirror Eligible",
+        "tags": [
+          "instance-mirror"
+        ]
+      }
+    },
+    "/api/instance-mirror/manifest": {
+      "get": {
+        "description": "The source side of the instance mirror: wire version, this instance's id,\nthe facets prompt version, Brain switch states and the number of eligible\nrows per entity. Only a service account token carrying the\n`read:instance-mirror` scope may call it.",
+        "operationId": "mirror_manifest_api_instance_mirror_manifest_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MirrorManifest"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mirror Manifest",
+        "tags": [
+          "instance-mirror"
+        ]
+      }
+    },
+    "/api/instance-mirror/rows": {
+      "get": {
+        "description": "One keyset page of settled, eligible root rows of `entity`, ordered by\ntheir change time and id, with references resolved to instance-neutral\nvalues (emails, group names, agent owner and slug, domain slugs). With\n`ids` (a JSON list of at most 50), exactly those rows that are settled and\neligible, for the target's daily backfill.",
+        "operationId": "mirror_rows_api_instance_mirror_rows_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "entity",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "title": "Entity",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after_at",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "After At"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after_key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "After Key"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "ids",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 8192,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Ids"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MirrorRowsPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mirror Rows",
+        "tags": [
+          "instance-mirror"
         ]
       }
     },

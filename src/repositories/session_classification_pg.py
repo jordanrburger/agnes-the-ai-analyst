@@ -10,6 +10,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Engine
 
+from src.instance_mirror.gate import own_sql
 from src.brain_testing.visibility import visible_sql, with_run
 from src.models.session_classification import (
     SessionClassification,
@@ -43,6 +44,8 @@ _REQUESTIONED = (
 _WINDOW_REQUESTIONED = (
     "(c.end_at between cast(:window_from as timestamptz) and cast(:window_to as timestamptz) and " + _REQUESTIONED + ")"
 )
+_OWN_STORE = own_sql("s", source="'analyst'", thread="s.client_session_id")
+_OWN_CHAT = own_sql("cs", source="'chat'", thread="cs.id")
 _DUE_CANDIDATES = sa.text(
     "with tracked as (select source, thread_id from session_classification "
     "where source = any(:sources) and purged_at is null and " + _ATTENTION + "), "
@@ -62,7 +65,7 @@ _DUE_CANDIDATES = sa.text(
     "min(coalesce(s.first_event_at, s.first_received_at)) as first_at, "
     "max(coalesce(s.last_event_at, s.last_received_at)) as end_at, max(s.last_received_at) as changed_at "
     "from client_sessions s join store_keys k on k.thread_id = s.client_session_id "
-    "where s.client = any(:clients) and s.owner_user_id is not null "
+    "where s.client = any(:clients) and s.owner_user_id is not null and " + _OWN_STORE + " "
     "group by s.client_session_id), "
     "files as (select cast(:analyst as text) as source, u.session_id as thread_id, min(u.user_id) as user_id, "
     "count(distinct u.user_id) as owners, "
@@ -76,7 +79,7 @@ _DUE_CANDIDATES = sa.text(
     "group by u.session_id), "
     "chats as (select cast(:chat as text) as source, cs.id as thread_id, " + _CHAT_OWNER + " as user_id, 1 as owners, "
     "cs.last_message_at as first_at, cs.last_message_at as end_at, cs.last_message_at as changed_at "
-    "from chat_sessions cs join chat_keys k on k.thread_id = cs.id where " + _CHAT_RATABLE + "), "
+    "from chat_sessions cs join chat_keys k on k.thread_id = cs.id where " + _CHAT_RATABLE + " and " + _OWN_CHAT + "), "
     "sessions as (select * from store union all select * from files "
     "union all select * from chats where user_id is not null) "
     "select c.source, c.thread_id, c.user_id, c.owners, c.first_at, c.end_at, c.changed_at, "

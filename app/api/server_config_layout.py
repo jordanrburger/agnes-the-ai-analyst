@@ -1462,6 +1462,31 @@ FIELDS: dict[str, _Field] = {
         "unit": "days",
         "help": "How long events are kept before the daily clean-up deletes them, sent or not. 7 to 365.",
     },
+    "instance_mirror.source_url": {
+        "label": "Source instance address",
+        "area": "integrations",
+        "group": "Instance mirror",
+        "tier": "advanced",
+        "help": "Empty by default. The address of the instance this one copies finished sessions and Brain "
+        "knowledge from: https, or http on this machine only. Its service account token goes in the vault "
+        "(agnes admin mirror token set). Copies never trigger paid Brain steps or messages to people.",
+    },
+    "instance_mirror.interval_minutes": {
+        "label": "Copy every",
+        "area": "integrations",
+        "group": "Instance mirror",
+        "tier": "advanced",
+        "unit": "minutes",
+        "help": "Minutes between syncs, 15 to 1440. Once a day the sync also removes copies the source no longer lists.",
+    },
+    "instance_mirror.entities": {
+        "label": "Kinds to copy",
+        "area": "integrations",
+        "group": "Instance mirror",
+        "tier": "advanced",
+        "help": "Empty copies everything. Otherwise any of: client_sessions, chat_sessions, memory_signals, "
+        "memory_items, improvement_proposals, memory_checks, company_decisions, memory_open_questions, memory_open_question_groups.",
+    },
     "ops_export.enabled": {
         "label": "Export operating numbers",
         "area": "integrations",

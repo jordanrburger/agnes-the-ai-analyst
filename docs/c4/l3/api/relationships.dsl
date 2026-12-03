@@ -537,6 +537,9 @@ apiProductEvents -> appState "Product events outbox, delivery state and MCP clie
 apiProductEvents -> usageReceiver "Test send" "HTTPS"
 apiProductEvents -> apiConfig "The switch, the settings and the receiver's vault secrets" "in-process"
 
+peerAgnes -> apiInstanceMirror "A target's mirror reads export pages" "HTTPS + scoped service account token"
+apiInstanceMirror -> appState "Reads settled, eligible sessions and Brain rows; mirror status, samples and the source token in the vault; audit" "SQL"
+apiInstanceMirror -> wkRuntime "Queues manual runs and resets as instance-mirror-sync jobs" "job queue"
 apiOpsExport -> appState "Provisioning marker and run state; the Storage token in the vault; audit" "SQL"
 apiOpsExport -> apiConfig "Writes the ops_export overlay section; reads the switch and settings" "in-process"
 apiOpsExport -> wkRuntime "Queues the first run and manual runs as ops-export jobs" "job queue"

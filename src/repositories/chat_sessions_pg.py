@@ -1582,6 +1582,7 @@ class ChatSessionPgRepository:
         'system'`` OR the e-mail on the canonical list, so a row that
         predates the 0098 backfill is still recognised.
         """
+        from src.instance_mirror.gate import own_sql
         from src.service_accounts import SYSTEM_IDENTITY_EMAILS, SYSTEM_IDENTITY_KIND
 
         clauses = [
@@ -1597,6 +1598,7 @@ class ChatSessionPgRepository:
             "profile IS NULL",
             "channel_thread_id IS NULL",
             "private_since IS NULL",
+            own_sql(source="'chat'", thread="chat_sessions.id"),
             "lower(user_email) <> ALL(:system_emails)",
             "NOT EXISTS (SELECT 1 FROM users u WHERE u.email = chat_sessions.user_email AND u.kind = :system_kind)",
             visible_sql("chat_sessions"),

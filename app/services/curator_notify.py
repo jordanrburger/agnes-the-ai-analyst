@@ -109,7 +109,7 @@ def run_curator_notifications(admin_ids: set[str]) -> dict[str, Any]:
     for user_id, domain_id in open_items:
         if domain_id not in curators.get(user_id, frozenset()):
             _close(user_id, domain_id, NOT_YOURS)
-    proposals = open_memory_proposals()
+    proposals = open_memory_proposals(own_only=True)
     names = _domain_names()
     announced = 0
     in_knowledge: dict[str, bool] = {}

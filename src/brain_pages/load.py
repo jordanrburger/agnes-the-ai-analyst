@@ -25,9 +25,11 @@ def domain_names() -> dict[str, str]:
 
 
 def active_org_items() -> list[dict]:
-    from src.repositories import memory_items_repo
+    from src.repositories import instance_mirror_repo, memory_items_repo
 
     rows = memory_items_repo().list_active_for_delivery(reader=org_reader())
+    copied = instance_mirror_repo().copied_ids("memory_items", [str(row["id"]) for row in rows])
+    rows = [row for row in rows if str(row["id"]) not in copied]
     names = domain_names() if rows else {}
     return [
         {
