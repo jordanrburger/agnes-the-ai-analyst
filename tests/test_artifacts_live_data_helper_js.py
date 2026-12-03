@@ -1633,6 +1633,44 @@ Object.assign(scenarios, {
     return {answered, requests: started(), most};
   },
 
+  async a_refresh_waits_for_a_free_direct_slot() {
+    routes = {'GET /': [[200, {...MANIFEST[1], direct: true}]]};
+    const gates = [];
+    routes['POST /query'] = {get length() { return 2; }, shift: () => {
+      const body = JSON.parse(calls[calls.length - 1].body);
+      if (body.queries.every(q => typeof q === 'string')) {
+        return ['stream', body.queries.map(name => ({name, generation: body.generation, columns: ['v'], rows: [['open']], row_count: 1}))
+          .concat([{done: true, generation: body.generation}])];
+      }
+      let open = null;
+      const gate = new Promise(r => { open = r; });
+      gates.push(open);
+      return ['stream', [{wait: gate}].concat(body.queries.map((q, item) =>
+        ({name: q.name, generation: body.generation, item, columns: ['v'], rows: [['run']], row_count: 1})),
+        [{done: true, generation: body.generation}])];
+    }};
+    const Agnes = load();
+    await settle();
+    Agnes.run('a', {filters: {c: ['CZ']}});
+    await runNext();
+    Agnes.run('b', {filters: {c: ['CZ']}});
+    await runNext();
+    await settle();
+    let refreshed = null;
+    Agnes.refresh().then(r => { refreshed = r.status; }, e => { refreshed = e.code; });
+    await settle();
+    const whileFull = {posts: count('POST /query'), refreshed};
+    gates[0]();
+    await settle();
+    let guard = 0;
+    while (guard++ < 5 && timers.some(t => t.kind === 'timeout' && !t.cleared && !t.ran && t.due <= clock) && await runNext()) { }
+    await settle();
+    const afterOne = {posts: count('POST /query'), refreshed};
+    gates[1]();
+    await settle();
+    return {whileFull, afterOne, last: JSON.parse(calls.filter(c => c.key === 'POST /query').slice(-1)[0].body).queries};
+  },
+
   async a_refused_filter_fails_only_its_own_variant() {
     routes = {'GET /': [[200, {...MANIFEST[1], direct: true}]], 'POST /query': [
       ['stream', [{done: true, generation: 1}]],
@@ -4424,6 +4462,13 @@ def test_split_batches_of_one_selection_keep_at_most_two_requests_in_flight():
     assert result["answered"] == 20
     assert result["requests"] >= 4
     assert result["most"] == 2
+
+
+def test_a_refresh_waits_for_a_free_direct_slot_while_two_requests_run():
+    result = _run("a_refresh_waits_for_a_free_direct_slot")
+    assert result["whileFull"] == {"posts": 3, "refreshed": None}
+    assert result["afterOne"] == {"posts": 4, "refreshed": "done"}
+    assert result["last"] == ["a", "b"]
 
 
 def test_a_refused_filter_fails_only_its_own_variant_and_keeps_its_server_code():

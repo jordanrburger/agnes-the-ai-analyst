@@ -104,6 +104,7 @@
   var DIRECT_BODY_BYTES = 60000;
   var DIRECT_IN_FLIGHT = 2;
   var directInFlight = 0;
+  var directWaiters = [];
   var directMemory = new Map();
   var directMemoryBytes = 0;
   var directPending = Object.create(null);
@@ -902,11 +903,40 @@
     return stream;
   }
 
+  function directSlot(stream) {
+    if (directInFlight < DIRECT_IN_FLIGHT && !directWaiters.length) {
+      directInFlight += 1;
+      return Promise.resolve(true);
+    }
+    return new Promise(function (resolve) { directWaiters.push({ stream: stream, resolve: resolve }); });
+  }
+
   function refreshDirect() {
-    directInFlight += 1;
     var stream = directStart();
     var started = Date.now();
-    var run = call("/query", { method: "POST", body: { queries: stream.names, generation: stream.generation }, stream: true })
+    var slotted = false;
+    var run = directSlot(stream).then(function (granted) {
+      if (!granted) {
+        directRelease(stream);
+        return { status: "superseded", error: null, refreshed: false, generation: stream.generation };
+      }
+      slotted = true;
+      started = Date.now();
+      return refreshDirectSend(stream, started);
+    });
+    refreshing = run;
+    var settle = function () {
+      if (refreshing === run) { refreshing = null; }
+      if (slotted) { directFinished(); }
+      refreshState();
+    };
+    run.then(settle, settle);
+    refreshState();
+    return run;
+  }
+
+  function refreshDirectSend(stream, started) {
+    return call("/query", { method: "POST", body: { queries: stream.names, generation: stream.generation }, stream: true })
       .then(function (response) { return directRead(stream, response); })
       .then(function () {
         lastRefreshMs = Date.now() - started;
@@ -937,15 +967,6 @@
         directFailRest(stream, { code: error.code || "refresh_failed", status: error.status || 500, message: error.message }, true);
         throw error;
       });
-    refreshing = run;
-    var settle = function () {
-      if (refreshing === run) { refreshing = null; }
-      directFinished();
-      refreshState();
-    };
-    run.then(settle, settle);
-    refreshState();
-    return run;
   }
 
   function directCanonical(value) {
@@ -1208,12 +1229,21 @@
 
   function directFinished() {
     directInFlight -= 1;
+    while (directWaiters.length && directInFlight < DIRECT_IN_FLIGHT) {
+      var waiter = directWaiters.shift();
+      if (waiter.stream !== direct) {
+        waiter.resolve(false);
+        continue;
+      }
+      directInFlight += 1;
+      waiter.resolve(true);
+    }
     if (directQueue.length && !directFlushTimer) { directFlushTimer = window.setTimeout(directFlush, 0); }
   }
 
   function directFlush() {
     directFlushTimer = null;
-    if (directInFlight >= DIRECT_IN_FLIGHT && directWanted()) { return; }
+    if ((directInFlight >= DIRECT_IN_FLIGHT || directWaiters.length) && directWanted()) { return; }
     var most = Math.max(1, ((manifest && manifest.queries) || []).length + DIRECT_EXTRA_ITEMS);
     var size = 0;
     var take = 0;
