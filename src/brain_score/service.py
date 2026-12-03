@@ -8,8 +8,8 @@ from collections import defaultdict
 from decimal import Decimal
 from typing import Any
 
-from app.api.certified_queries import readable_certified_query
-from app.api.metric_catalog import readable_metric
+from app.api.certified_queries import readable_certified_query, readable_query_ids
+from app.api.metric_catalog import readable_metric, readable_metric_ids
 from app.auth.access import is_user_admin
 from app.auth.super_admin import group_display_name, holds_full_data_access, super_admin_mode
 from app.auth.view_as import viewer_still_permitted
@@ -202,14 +202,6 @@ def _persona_out(row: dict, may_view: bool, run_blocked_reason: str | None) -> d
     }
 
 
-def _definition(kind: str, ident: str) -> dict | None:
-    if kind == "certified_query":
-        found: dict | None = certified_queries_repo().get(ident)
-        return found
-    metric: dict | None = metric_repo().get(ident)
-    return metric
-
-
 def _readable_definition(caller: dict, kind: str, ident: str) -> dict | None:
     if kind == "certified_query":
         return readable_certified_query(ident, caller, None)
@@ -249,23 +241,44 @@ def _stored_path(caller: dict, trusted_path: dict | None) -> dict | None:
     return {key: ident}
 
 
-def _path_name(caller: dict, kind: str, ident: str) -> str:
-    if _definition(kind, ident) is None:
-        return ident
-    return _definition_name(kind, _readable_definition(caller, kind, ident)) or RESTRICTED_DEFINITION
-
-
-def _path_out(stored: dict | None, caller: dict, names: dict[tuple[str, str], str]) -> dict | None:
+def _stored_ref(stored: dict | None) -> tuple[str, str] | None:
     if not stored:
         return None
     for kind, key in _PATH_KEYS.items():
         ident = stored.get(key)
-        if not ident:
-            continue
-        if (kind, ident) not in names:
-            names[(kind, ident)] = _path_name(caller, kind, ident)
-        return {"kind": kind, "id": ident, "name": names[(kind, ident)]}
+        if ident:
+            return kind, str(ident)
     return None
+
+
+def _path_names(caller: dict, rows: list[dict]) -> dict[tuple[str, str], str]:
+    refs = {ref for ref in (_stored_ref(row["trusted_path"]) for row in rows) if ref is not None}
+    queries = certified_queries_repo().get_many(sorted(ident for kind, ident in refs if kind == "certified_query"))
+    metrics = {
+        ident: found
+        for ident in sorted(ident for kind, ident in refs if kind == "metric")
+        if (found := metric_repo().get(ident)) is not None
+    }
+    readable = {
+        "certified_query": readable_query_ids(queries.values(), caller, None),
+        "metric": readable_metric_ids(list(metrics.values()), caller, None),
+    }
+    names: dict[tuple[str, str], str] = {}
+    for kind, ident in refs:
+        found = queries.get(ident) if kind == "certified_query" else metrics.get(ident)
+        if found is None:
+            names[(kind, ident)] = ident
+            continue
+        shown = _definition_name(kind, found) if ident in readable[kind] else None
+        names[(kind, ident)] = shown or RESTRICTED_DEFINITION
+    return names
+
+
+def _path_out(stored: dict | None, names: dict[tuple[str, str], str]) -> dict | None:
+    ref = _stored_ref(stored)
+    if ref is None:
+        return None
+    return {"kind": ref[0], "id": ref[1], "name": names[ref]}
 
 
 def _expectation_out(row: dict, visible: bool) -> dict:
@@ -282,7 +295,6 @@ def _question_out(
     row: dict,
     expectations: list[dict],
     visible: dict[str, bool],
-    caller: dict,
     names: dict[tuple[str, str], str],
 ) -> dict:
     return {
@@ -290,14 +302,14 @@ def _question_out(
         "position": row["position"],
         "question": row["question"],
         "repeats": row["repeats"],
-        "trusted_path": _path_out(row["trusted_path"], caller, names),
+        "trusted_path": _path_out(row["trusted_path"], names),
         "expectations": [_expectation_out(e, visible.get(e["persona_id"], False)) for e in expectations],
     }
 
 
 def _saved_question_out(repo: Any, caller: dict, saved: dict, visible: dict[str, bool]) -> dict:
     expectations = [e for e in repo.list_expectations(saved["set_id"]) if e["question_id"] == saved["id"]]
-    return _question_out(saved, expectations, visible, caller, {})
+    return _question_out(saved, expectations, visible, _path_names(caller, [saved]))
 
 
 def _breakdown(run: dict | None) -> dict:
@@ -468,16 +480,17 @@ def summary(caller: dict) -> dict | None:
 def set_detail(caller: dict, set_id: str) -> dict:
     repo = brain_score_repo()
     found = _set_or_404(repo, set_id)
-    personas = repo.list_personas(set_id)
+    rows = planning.SetRows.load(set_id)
+    personas = rows.personas
     visible = {p["id"]: visible_fields(caller["id"], p["user_id"]) for p in personas}
     by_question: dict[str, list[dict]] = defaultdict(list)
-    for expectation in repo.list_expectations(set_id):
+    for expectation in rows.expectations:
         by_question[expectation["question_id"]].append(expectation)
-    names: dict[tuple[str, str], str] = {}
-    questions = [_question_out(q, by_question[q["id"]], visible, caller, names) for q in repo.list_questions(set_id)]
+    names = _path_names(caller, rows.questions)
+    questions = [_question_out(q, by_question[q["id"]], visible, names) for q in rows.questions]
     runs = repo.list_runs(set_id, limit=RUNS_SHOWN)
     settings = get_brain_score_settings()
-    chosen = planning.select_pairs(set_id, caller_user_id=caller["id"], persona_ids=None)
+    chosen = planning.select_pairs(set_id, caller_user_id=caller["id"], persona_ids=None, rows=rows, may_use=visible)
     per_answer, estimate = planning.estimate_plan(set_id, len(chosen.slots))
     blocked = {b["persona_id"]: b["reason"] for b in chosen.blocked_personas}
     return {
