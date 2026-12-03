@@ -226,8 +226,11 @@ def _first_failed_step(run_id: str, entries: list[dict[str, Any]], stretch: str)
     limit = LOOP.index(stretch) if stretch in LOOP else len(LOOP) - 1
     for step in LOOP[: limit + 1]:
         if not reached[step]:
-            if step in ("judge", "store") and _targets_real_fact(run_id, proposals):
+            undecided = [p for p in proposals if p["status"] in OPEN_STATUSES]
+            if step in ("judge", "store") and _targets_real_fact(run_id, undecided):
                 return REAL_FACT
+            if step == "store" and proposals and all(p["status"] == "rejected" for p in proposals):
+                return "judge"
             return step
     return None
 
@@ -291,8 +294,8 @@ def _speaker(step: dict[str, Any]) -> str:
     return str((brain_score_repo().get_persona(step["persona_id"]) or {}).get("user_id") or "")
 
 
-def _settle(run_id: str, reserved: Decimal, job_id: str | None, since: datetime) -> None:
-    brain_score_repo().settle(run_id, reserved, _cost(job_id, since))
+def _settle(run_id: str, job_id: str | None, since: datetime) -> None:
+    brain_score_repo().settle(run_id, Decimal(0), _cost(job_id, since))
 
 
 def play(run_id: str, story: dict[str, Any], *, job_id: str | None, guard: Guard) -> tuple[str, str] | None:
@@ -309,8 +312,7 @@ def play(run_id: str, story: dict[str, Any], *, job_id: str | None, guard: Guard
                     return stop
                 pending.append(_write_chat(position, step))
                 continue
-            reserved = STORY_CHAT_USD * len(pending)
-            stop = guard(None, reserved)
+            stop = guard(None, STORY_CHAT_USD * len(pending))
             if stop is not None:
                 return stop
             stretch = str(step["stretch_to"])
@@ -318,7 +320,7 @@ def play(run_id: str, story: dict[str, Any], *, job_id: str | None, guard: Guard
             try:
                 entries = _run_brain(pending, stretch)
             finally:
-                _settle(run_id, reserved, job_id, began)
+                _settle(run_id, job_id, began)
             for chat in pending:
                 own = [e for e in entries if e["thread_id"] == chat.thread_id]
                 repo.record_story_result(

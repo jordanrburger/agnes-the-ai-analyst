@@ -567,6 +567,12 @@ def _dispatch(ctx: _Run, persona_ids: list[str]) -> None:
             future.result()
 
 
+def _budget_covers(run_id: str, usd: Decimal) -> bool:
+    run = brain_score_repo().get_run(run_id) or {}
+    spent = Decimal(str(run.get("cost_usd") or 0)) + Decimal(str(run.get("reserved_usd") or 0))
+    return spent + usd <= Decimal(str(run.get("budget_usd") or 0))
+
+
 def _story_guard(ctx: _Run) -> Callable[[str | None, Decimal], tuple[str, str] | None]:
     def guard(persona_user_id: str | None, usd: Decimal) -> tuple[str, str] | None:
         if not switch_value(SWITCH):
@@ -585,7 +591,7 @@ def _story_guard(ctx: _Run) -> Callable[[str | None, Decimal], tuple[str, str] |
                 scoring_identity.revalidate(binding)
             except ScoringAuthorityLost as lost:
                 return "stopped_authority", lost.reason
-        if usd and not brain_score_repo().reserve(ctx.run_id, usd):
+        if usd and not _budget_covers(ctx.run_id, usd):
             return "stopped_budget", BUDGET
         return None
 
