@@ -33,6 +33,8 @@ const ENGLISH = {
   'reply.simulated': 'Simulated in this prototype: nothing was saved.',
   'reply.not-recorded': 'Not recorded in this prototype: {path}',
   'reply.other-sites': 'This prototype cannot reach other sites.',
+  'search.not-recorded':
+    'Not recorded: this search is not part of the prototype, so it finds nothing here.',
   'chat.undelivered':
     'This is a prototype: messages are simulated and never sent, so nobody replies. Retry or Discard changes nothing.',
 } as const
@@ -73,6 +75,7 @@ const CZECH: Record<WordKey, string> = {
   'reply.simulated': 'V prototypu simulované: nic se neuložilo.',
   'reply.not-recorded': 'V prototypu nenahráno: {path}',
   'reply.other-sites': 'Prototyp se nedostane na jiné weby.',
+  'search.not-recorded': 'Nenahráno: toto hledání v prototypu není, takže tady nic nenajde.',
   'chat.undelivered':
     'Tohle je prototyp: zprávy jsou simulované a nikdy se neodešlou, takže nikdo neodpoví. Retry ani Discard nic nezmění.',
 }

@@ -7,6 +7,7 @@ import { createReplay, type Recording, type Replay } from './recording'
 import { createStage } from './stage'
 import { installStageGeometry, realRect } from './geometry'
 import { submitFormsInPlace } from './forms'
+import { keepDialogsInStage } from './dialogs'
 import { isWordKey, word } from './words'
 
 const RECORDING_ID = 'agnes-prototype-recording'
@@ -355,6 +356,7 @@ const holdSuccess = (replay: Replay, marks: Marks) => {
 const install = () => {
   installStageGeometry()
   submitFormsInPlace()
+  keepDialogsInStage()
   window.agnesPrototypeWord = (key) => (isWordKey(key) ? word(key) : key)
   window.agnesPrototypeRealRect = realRect
   window.agnesPrototypeIsSimulated = (text) => text.includes(word('reply.simulated'))

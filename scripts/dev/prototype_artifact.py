@@ -441,6 +441,10 @@ LOCATION_HREF = re.compile(r"(?:window\.)?location\.href\s*=(?!=)\s*([^\n;]+)")
 DOCUMENT_BODY = re.compile(r"(?<![.\w$])(?:window\.)?document\.body\b(?!\s*=[^=])")
 WINDOW_SCROLL = re.compile(r"(?<![.\w$])window\.scroll(?:To)?\(")
 STAGED_BODY = "window.agnesPrototypeBody()"
+SEARCH_FAILURES = {
+    "Some results could not be loaded. Try again.": "search.not-recorded",
+    "Other results could not be loaded. Try again.": "search.not-recorded",
+}
 
 
 def stay_in_place(code: str) -> str:
@@ -449,6 +453,19 @@ def stay_in_place(code: str) -> str:
     code = LOCATION_HREF.sub(r"window.agnesPrototypeLeave(\1)", code)
     code = DOCUMENT_BODY.sub(STAGED_BODY, code)
     return WINDOW_SCROLL.sub("window.agnesPrototypeScrollTo(", code)
+
+
+def in_prototype_words(code: str) -> str:
+    for line, key in SEARCH_FAILURES.items():
+        code = code.replace(
+            json.dumps(line),
+            "(window.agnesPrototypeWord ? window.agnesPrototypeWord("
+            + json.dumps(key)
+            + ") : "
+            + json.dumps(line)
+            + ")",
+        )
+    return code
 
 
 def script_text(text: str) -> str:
@@ -573,7 +590,9 @@ def assemble(recording: dict[str, Any], document: str, base: str, out: Path, pag
             app_placed.append(path)
             deferred.append(f'<script type="module">{script_text(app)}</script>')
             return ""
-        code = f"<script>{script_text(stay_in_place(local_get(base, path).decode('utf-8')))}</script>"
+        code = (
+            f"<script>{script_text(in_prototype_words(stay_in_place(local_get(base, path).decode('utf-8'))))}</script>"
+        )
         if " defer" in attrs or 'type="module"' in attrs:
             deferred.append(code)
             return ""

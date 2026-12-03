@@ -102,6 +102,12 @@ const explain = (status: number, mark: string, detail: string) =>
     headers: { 'content-type': 'application/json', 'x-agnes-prototype': mark },
   })
 
+const simulatedSuccess = () =>
+  new Response('{}', {
+    status: 200,
+    headers: { 'content-type': 'application/json', 'x-agnes-prototype': 'simulated' },
+  })
+
 export const createReplay = (recording: Recording, marks: Marks, onMissing: () => void): Replay => {
   const exact = new Map<string, RecordedAnswer>()
   const byPath = new Map<string, RecordedAnswer[]>()
@@ -163,7 +169,7 @@ export const createReplay = (recording: Recording, marks: Marks, onMissing: () =
       quiet,
       detail: `${upper} ${url.pathname}`,
     })
-    return explain(501, 'simulated', word('reply.simulated'))
+    return simulatedSuccess()
   }
 
   const dataUrl = (pathAndQuery: string) => {
