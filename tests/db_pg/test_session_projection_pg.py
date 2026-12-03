@@ -106,7 +106,8 @@ def test_a_projected_session_counts_the_claude_organization_it_reported(pg_facto
     )
     project_session(sid)
     since = datetime(2020, 1, 1, tzinfo=UTC)
-    assert usage_repo().claude_organization_counts(since, ["u-anna"]) == {"u-anna": 1}
+    assert usage_repo().shared_claude_organization_counts(since, ["u-anna"]) == {"u-anna": 1}
+    assert usage_repo().claude_account_split("u-anna", since)[1] == 1
 
 
 def test_projection_is_idempotent_and_skips_an_unchanged_session(pg_factories):

@@ -191,15 +191,10 @@ def _claude_accounts(user_id: str, since: datetime) -> dict[str, int | None] | N
     if not use_pg():
         return None
     try:
-        found = usage_repo().sessions_by_claude_account(user_id, since)
+        found, organizations = usage_repo().claude_account_split(user_id, since)
     except Exception:
         logger.warning("could not read Claude account split for %s", user_id, exc_info=True)
         return None
-    try:
-        organizations = usage_repo().claude_organization_counts(since, [user_id]).get(user_id)
-    except Exception:
-        logger.warning("could not count Claude organizations for %s", user_id, exc_info=True)
-        organizations = None
     counts: dict[str, int | None] = {kind: found.get(kind, 0) for kind in ACCOUNT_KINDS}
     counts["unknown"] = sum(n for kind, n in found.items() if kind not in ACCOUNT_KINDS)
     counts["organizations"] = organizations
@@ -213,7 +208,7 @@ def _with_claude_organizations(rows: list[dict], since: datetime) -> bool:
     if not rows or not switch_value("activity_leaderboard_organizations") or not use_pg():
         return False
     try:
-        counts = usage_repo().claude_organization_counts(since, [r["user_id"] for r in rows])
+        counts = usage_repo().shared_claude_organization_counts(since, [r["user_id"] for r in rows])
     except Exception:
         logger.warning("could not count Claude organizations for the leaderboard", exc_info=True)
         return False
