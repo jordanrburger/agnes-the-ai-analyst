@@ -90,9 +90,13 @@ def keys_of(finding: dict) -> list[str]:
     if key is not None:
         if not isinstance(key, str) or not key.strip():
             raise SystemExit(f"{finding['id']}: key must be a finding key of result.json")
-        if SUITE_PREFIX in key or group_key(key.strip())[0] != key.strip():
+        key = key.strip()
+        is_node = "::" in key
+        if SUITE_PREFIX in key or (
+            is_node and (domains.normalize(key) != SUITE_PREFIX + key or group_key(key)[0] != key)
+        ):
             raise SystemExit(f"{finding['id']}: key is not a key of result.json; put node ids in tests")
-        return [key.strip()]
+        return [key]
     tests = finding.get("tests")
     if tests is None:
         tests = []
@@ -310,6 +314,10 @@ def is_reuse(match: dict) -> bool:
     )
 
 
+def closed_matches(matches: dict[str, dict]) -> dict[str, str]:
+    return {fid: match["match"] for fid, match in matches.items() if match.get("relation") == "incomplete-fix"}
+
+
 def eligible(fid: str, finding: dict | None, plain: dict | None, args, match: dict | None = None) -> bool:
     if finding is None or not SAFE_ID.match(fid):
         return False
@@ -415,6 +423,7 @@ def merged_row(run, out, meta, group, members, all_findings, plain_all, mapping)
         "priority": next(k for k, v in PRIORITY.items() if v == rank),
         "labels": labels,
         "fingerprints": {fid: fingerprints_of(all_findings[fid]) for fid in members},
+        "closed_matches": closed_matches({fid: mapping.get(fid, {}) for fid in members}),
         "body": str(out / f"{name}.md"),
         "zip": str(archive) if archive else None,
     }
@@ -534,6 +543,7 @@ def plan(args) -> list[dict]:
                 "priority": priority_of(finding, plain or {}),
                 "labels": labels_of(finding),
                 "fingerprints": {fid: fingerprints_of(finding)},
+                "closed_matches": {} if reuse else closed_matches({fid: match}),
                 "body": str(out / f"{fid}.md"),
                 "zip": str(archive) if archive else None,
             }
@@ -604,13 +614,23 @@ def is_open(team: str, issue: str) -> bool:
     return node["team"]["key"] == team and not node["archivedAt"] and node["state"]["type"] not in reporter.CLOSED_STATE_TYPES
 
 
-def refuse_closed_targets(team: str, rows: list[dict]) -> None:
+def refuse_stale_matches(team: str, rows: list[dict]) -> None:
     targets = {row["target"]: row["finding"] for row in rows if row["action"] == "comment"}
     closed = [f"{finding} is mapped to {issue}" for issue, finding in targets.items() if not is_open(team, issue)]
     if closed:
         raise SystemExit(
-            f"{closed}: the issue is closed or not in team {team}; map it as related (or incomplete-fix with its match_state), then re-run --apply"
+            f"{closed}: the issue is closed or not in team {team}. Wrong team: correct the issue. Closed: map it as "
+            "related (or incomplete-fix with its match_state) and, when the finding's status is duplicate, set it "
+            "back to confirmed in triage/lead.jsonl. Then re-run --apply"
         )
+    reopened = [
+        f"{member} continues {issue}"
+        for row in rows
+        for member, issue in row["closed_matches"].items()
+        if is_open(team, issue)
+    ]
+    if reopened:
+        raise SystemExit(f"{reopened}: the issue is open again; refresh its match_state, then re-run --apply")
 
 
 def refuse_duplicates(team: str, rows: list[dict]) -> None:
@@ -724,7 +744,7 @@ def apply(args, rows: list[dict]) -> None:
         attach(out, pending["issue"], str(archive))
         record(ledger, pending, pending["issue"], confirmed=True, attach_pending=False)
         print(f"{pending['finding']}: attachment completed on {pending['issue']}")
-    refuse_closed_targets(meta["team"], rows)
+    refuse_stale_matches(meta["team"], rows)
     refuse_duplicates(meta["team"], rows)
     for row in rows:
         if row["action"] == "create":
