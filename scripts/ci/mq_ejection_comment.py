@@ -85,10 +85,11 @@ def _release_cut_step(report: mq.Report) -> str:
             "resolve it by hand. Never close a back-merge of a released version: merge `main` into its branch, "
             "resolve there, and have a person approve it (*Cutting on a release branch*)."
         )
-    if report.reason in mq.CI_REASONS:
+    if report.reason == "failed_checks":
         return intro + (
-            "After failed checks, wait for an `ejection-retest` started after this removal to pass on its head, or "
-            "add the one-use `queue-retry` label when a PR queued ahead caused it; then " + queue + "."
+            "After failed checks, re-run CI on its head (`gh run rerun` on its latest CI run) and wait for "
+            "`ejection-retest` to pass, or add the one-use `queue-retry` label when a PR queued ahead caused it; "
+            "then " + queue + "."
         )
     return intro + "Once the cause is understood, " + queue + "."
 
