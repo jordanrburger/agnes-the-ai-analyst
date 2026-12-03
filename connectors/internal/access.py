@@ -138,11 +138,9 @@ def _owner_only_audit_rows() -> str:
 
 
 def _private_session_rows(source_table: str) -> str:
-    return (
-        "EXISTS (SELECT 1 FROM private_client_sessions WHERE private_client_sessions.client_session_id IN "
-        f"({source_table}.session_id, "
-        f"regexp_replace(regexp_replace({source_table}.session_file, '^.*/', ''), '[.]jsonl$', '')))"
-    )
+    private = "(SELECT client_session_id FROM private_client_sessions)"
+    file_stem = f"regexp_replace(regexp_replace({source_table}.session_file, '^.*/', ''), '[.]jsonl$', '')"
+    return f"({source_table}.session_id IN {private} OR {file_stem} IN {private})"
 
 
 INTERNAL_TABLES: tuple[InternalTable, ...] = (
