@@ -192,12 +192,13 @@ def list_source_gaps(status: str) -> list[RoutedGap]:
     if status == "open":
         titles = {gap.gap_id: gap.title for gap in gaps}
         wordings = {gap.gap_id: gap.ref().wordings for gap in gaps}
-        complete = strict_gap_merges_on()
-        peers = cluster_peers(wordings, complete=complete)
-        named = {gap.gap_id: gap.domain_id for gap in gaps if gap.domain_id and not gap.domain_suggested}
-        ranked = neighbours(GAP_KIND, list(titles))
-        near = {gap_id: set(others) for gap_id, others in ranked.items()}
         copied = instance_mirror_repo().copied_ids("improvement_proposals", list(titles))
+        own = {gap_id: words for gap_id, words in wordings.items() if gap_id not in copied}
+        complete = strict_gap_merges_on()
+        peers = cluster_peers(own, complete=complete)
+        named = {gap.gap_id: gap.domain_id for gap in gaps if gap.domain_id and not gap.domain_suggested}
+        ranked = neighbours(GAP_KIND, list(own))
+        near = {gap_id: set(others) for gap_id, others in ranked.items()}
 
         def alike_pair(left: str, right: str) -> bool:
             return right in near.get(left, ()) or match_score(wordings[left], wordings[right]) >= MATCH_SCORE
@@ -211,9 +212,7 @@ def list_source_gaps(status: str) -> list[RoutedGap]:
                 if other in alike or (complete and not all(alike_pair(other, member) for member in alike)):
                     continue
                 alike.append(other)
-            gap.suggested_merges = (
-                [] if gap.gap_id in copied else [(other, titles[other]) for other in alike if other not in copied]
-            )
+            gap.suggested_merges = [(other, titles[other]) for other in alike if other in own]
             if gap.domain_id is None:
                 found = domain_from_neighbours([[named[o]] for o in peers.get(gap.gap_id, []) if o in named])
                 if found is not None:
