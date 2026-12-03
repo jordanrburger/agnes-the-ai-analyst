@@ -615,11 +615,11 @@ class ArtifactCompute:
                     "artifacts: could not resolve the tables of direct query %s of %s", query.name, artifact["id"]
                 )
                 return {"error": _direct_error(_tables_unverified())}
-            if proceed is not None and not proceed():
-                raise _ViewerQueryCancelled()
             try:
                 live.assert_remote_at_run(artifact, ran, sql, dependencies["tables"])
                 before = live._read_versions(dependencies) if resolution is not None else None
+                if proceed is not None and not proceed():
+                    raise _ViewerQueryCancelled()
                 with refresh_timing.runner():
                     if trace is not None:
                         trace.executed = True
@@ -632,6 +632,8 @@ class ArtifactCompute:
                     result_records.execution_scope(result.row_scope),
                     lambda check_sql: live._run(ran, viewer, http_request=http_request, sql=check_sql),
                 )
+            except _ViewerQueryCancelled:
+                raise
             except Exception as exc:
                 from src.source_access.refusals import refused_connection
 
