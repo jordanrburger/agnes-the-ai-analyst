@@ -7,6 +7,7 @@ import { notConnectedTarget, type ConnectTarget } from '../chat/toolText'
 import { connectionCardKey, type ChatConnectionsClient } from './api'
 import { ConnectionOfferCard } from './ConnectionOfferCard'
 import { markSignInStarted } from './signInReturn'
+import { useBrand } from '../../brand'
 
 const signInHref = (sourceId: string, sessionId: string) =>
   `/api/mcp/sources/${encodeURIComponent(sourceId)}/oauth/authorize?origin=chat&session=${encodeURIComponent(sessionId)}`
@@ -16,27 +17,32 @@ const logoSlug = (target: ConnectTarget) =>
     ? target.label.toLowerCase().replace(/[^a-z0-9]+/g, '-')
     : target.sourceId
 
-const Fallback = ({ target, sessionId }: { target: ConnectTarget; sessionId?: string }) => (
-  <ChatCard label={`Connection: ${target.label}`}>
-    <ChatCardHead
-      mark={<McpIcon slug={logoSlug(target)} name={target.label} size={32} />}
-      title={`Connect ${target.label} to continue`}
-      sub={`Agnes needs your ${target.label} account for this step.`}
-      status={
-        <Button
-          variant="primary"
-          size="small"
-          onClick={() => {
-            markSignInStarted(sessionId, target.sourceId)
-            window.location.assign(sessionId ? signInHref(target.sourceId, sessionId) : target.href)
-          }}
-        >
-          Connect
-        </Button>
-      }
-    />
-  </ChatCard>
-)
+const Fallback = ({ target, sessionId }: { target: ConnectTarget; sessionId?: string }) => {
+  const brand = useBrand()
+  return (
+    <ChatCard label={`Connection: ${target.label}`}>
+      <ChatCardHead
+        mark={<McpIcon slug={logoSlug(target)} name={target.label} size={32} />}
+        title={`Connect ${target.label} to continue`}
+        sub={`${brand.full} needs your ${target.label} account for this step.`}
+        status={
+          <Button
+            variant="primary"
+            size="small"
+            onClick={() => {
+              markSignInStarted(sessionId, target.sourceId)
+              window.location.assign(
+                sessionId ? signInHref(target.sourceId, sessionId) : target.href,
+              )
+            }}
+          >
+            Connect
+          </Button>
+        }
+      />
+    </ChatCard>
+  )
+}
 
 const NotConnectedCard = ({
   target,

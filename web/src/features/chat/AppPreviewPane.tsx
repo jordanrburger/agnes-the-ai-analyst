@@ -18,6 +18,7 @@ import { dataAppDetailApi } from '../data-app-detail/api'
 import { DETAIL_QUERY_KEY } from '../data-app-detail/keys'
 import type { DataAppDetail } from '../data-app-detail/types'
 import type { AppPreview, AppPreviewState } from './useAppPreview'
+import { useBrand } from '../../brand'
 
 export interface AppPaneHandle {
   hasUnsaved: () => boolean
@@ -100,6 +101,7 @@ function CodePane({
   handleRef?: MutableRefObject<AppPaneHandle | null>
   onDirtyChange?: (dirty: boolean) => void
 }) {
+  const brand = useBrand()
   const detailApi = useMemo(() => dataAppDetailApi(api), [api])
   const [tab, setTab] = useState<'preview' | 'code' | 'changes'>('preview')
   const session = useCodeSession({
@@ -300,7 +302,7 @@ function CodePane({
           >
             {turnInFlight && app.can_edit ? (
               <Note tone="neutral">
-                Agnes is working on the app. You can edit again when she finishes.
+                {brand.full} is working on the app. You can edit again when she finishes.
               </Note>
             ) : null}
             <TurnChangesNote
@@ -324,7 +326,7 @@ function CodePane({
                   slug={session.slug}
                   path={session.openPath}
                   view={viewParam(session.viewing)}
-                  disabledReason={session.locked ? 'Wait until Agnes finishes' : undefined}
+                  disabledReason={session.locked ? `Wait until ${brand.full} finishes` : undefined}
                 />
               }
               fill
