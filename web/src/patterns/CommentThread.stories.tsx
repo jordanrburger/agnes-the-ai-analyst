@@ -110,6 +110,21 @@ export const WithReactions: Story = {
   },
 }
 
+export const ReactionTakeBackOnly: Story = {
+  render: () => (
+    <CommentReactionsBar
+      reactions={{
+        items: reactions('up', ['You', 'Ada Owner'], ['Dana Editor']).map((item) => ({
+          ...item,
+          locked: !item.mine,
+        })),
+        onToggle: () => {},
+        readOnlyReason: 'Commenting is closed here; you can still take back your own Reaction',
+      }}
+    />
+  ),
+}
+
 export const ReactionsBarOnItsOwn: Story = {
   render: () => (
     <CommentReactionsBar
