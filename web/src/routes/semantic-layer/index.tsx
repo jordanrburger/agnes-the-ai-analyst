@@ -36,11 +36,7 @@ import {
   modelCard,
   useTabLabels,
 } from '../../features/semantic-layer/parts'
-import {
-  LAYER_TABS,
-  type LayerSearch,
-  type LayerTab,
-} from '../../features/semantic-layer/types'
+import { LAYER_TABS, type LayerSearch, type LayerTab } from '../../features/semantic-layer/types'
 import { chatSessionId } from '../../features/semantic-model-overview/links'
 import { useValidatedSearch } from '../../useValidatedSearch'
 

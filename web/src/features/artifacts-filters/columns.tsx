@@ -1275,7 +1275,7 @@ function cardFacts(
   const AccessIcon = row.access_label ? ACCESS_ICONS[row.access_label] : null
   const hidden = row.opens_total === null || row.opens_total === undefined
   return [
-    ...(seen(ctx, 'created') && ctx.cardDate !== 'created'
+    ...(seen(ctx, 'created') && !(ctx.cardDate === 'created' && seen(ctx, 'edited'))
       ? [
           {
             key: 'created',
@@ -1605,7 +1605,9 @@ export function ArtifactCard({
         : ownerName(row, ctx.me, ctx.look)
       : null,
     seen(ctx, 'access') ? (accessShort(row) ?? (row.app ? null : '—')) : null,
-    seen(ctx, 'created') && ctx.cardDate !== 'created' ? createdPhrase(created) : null,
+    seen(ctx, 'created') && !(ctx.cardDate === 'created' && seen(ctx, 'edited'))
+      ? createdPhrase(created)
+      : null,
     seen(ctx, 'opens') && row.opens_total !== null && row.opens_total !== undefined
       ? opensText(row).label
       : null,

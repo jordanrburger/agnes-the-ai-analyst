@@ -19,7 +19,11 @@ const row: ArtifactRowData = {
   updated_at: new Date(Date.now() - 2 * DAY).toISOString(),
 } as ArtifactRowData
 
-function card(cardDate?: RowContext['cardDate'], extra: Partial<RowContext> = {}, preview: boolean = true) {
+function card(
+  cardDate?: RowContext['cardDate'],
+  extra: Partial<RowContext> = {},
+  preview: boolean = true,
+) {
   const ctx: RowContext = {
     me: 'me',
     look: true,
@@ -56,7 +60,19 @@ describe('card date', () => {
 
   it('does not repeat the creation date when the Created field is also shown', () => {
     card('created', { show: () => true })
-    expect(screen.getAllByText(/^Created /).filter((el) => !el.className.includes('sr-only'))).toHaveLength(1)
+    expect(
+      screen.getAllByText(/^Created /).filter((el) => !el.className.includes('sr-only')),
+    ).toHaveLength(1)
+  })
+
+  it('keeps the Created field when Edited is hidden', () => {
+    card('created', { show: (field) => field !== 'edited' })
+    expect(screen.getAllByText(/Created/).length).toBeGreaterThan(0)
+  })
+
+  it('keeps the Created field on a card without a cover when Edited is hidden', () => {
+    card('created', { look: false, show: (field) => field !== 'edited' }, false)
+    expect(document.body.textContent).toMatch(/Created/)
   })
 
   it('shows the creation date on a card without a cover too', () => {
