@@ -3943,7 +3943,9 @@ class ChatManager:
             if not tokens_due and not time_due and not tools_due:
                 return False
             sinks = list(live.sinks) if live is not None else []
-            if not await self._restart_runtime_locked(chat_id, session, reason="segment_renewal"):
+            if not await self._restart_runtime_locked(
+                chat_id, session, reason="segment_renewal", revoke_preview_tokens=False
+            ):
                 return False
             await asyncio.to_thread(agent_conversation_repo().start_segment, chat_id, total)
             write_audit(
@@ -3957,11 +3959,13 @@ class ChatManager:
             await self._reseat_sinks_locked(chat_id, sinks)
             return True
 
-    async def _restart_runtime_locked(self, chat_id: str, session: ChatSession, *, reason: str) -> bool:
+    async def _restart_runtime_locked(
+        self, chat_id: str, session: ChatSession, *, reason: str, revoke_preview_tokens: bool = True
+    ) -> bool:
         fixed_retired = _requires_verified_retirement(session)
         if self._live.get(chat_id) is not None:
             try:
-                await self._kill_locked(chat_id, reason=reason)
+                await self._kill_locked(chat_id, reason=reason, revoke_preview_tokens=revoke_preview_tokens)
             except SessionRuntimeUnavailable:
                 if fixed_retired:
                     return False
@@ -3972,7 +3976,7 @@ class ChatManager:
         elif session.sandbox_id is not None:
             owner = await asyncio.to_thread(routing.owner_of, chat_id)
             if owner is not None and owner != routing.this_gateway_id():
-                await self._kill_locked(chat_id, reason=reason)
+                await self._kill_locked(chat_id, reason=reason, revoke_preview_tokens=revoke_preview_tokens)
             else:
                 try:
                     await self._provider.destroy(sandbox_id=session.sandbox_id)
