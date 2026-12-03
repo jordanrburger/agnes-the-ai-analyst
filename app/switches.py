@@ -3088,13 +3088,14 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Deprecated: the ontology is no longer an input of ingestion (crawl, conversion, chunking and "
-            "embedding never read it); this stage stays only until the ontology search map "
-            "(features.ontology_query_map) replaces it, and no new feature builds on it. "
+            "Reads indexed documents into the knowledge graph. Every 10 minutes runs are queued for "
+            "Collections shared with a group that have new or changed documents, none while two such runs wait "
+            "or run, including everything already there when this is turned on. Collections fed by SharePoint "
+            "are read after their crawl instead; private and managed document Collections are not read "
+            "by themselves. "
             "The LLM stage of the built-in extraction pipeline "
-            "(connectors/sharepoint/facts_extraction.py) — after a successful crawl, read "
-            "each newly ingested prose document and turn it into evidence-carrying graph "
-            "facts, shipped through the same POST /api/graph/ingest contract an external "
+            "(connectors/sharepoint/facts_extraction.py): turn each new or changed prose document "
+            "into evidence-carrying graph facts, shipped through the same POST /api/graph/ingest contract an external "
             "producer would use. A COST switch, which is why it is off by default and "
             "separate from `sharepoint.enabled`: this is the only stage that spends model "
             "tokens per document — a live 187-document pass measured $0.0542/document on the "

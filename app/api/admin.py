@@ -12460,7 +12460,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "The LLM stage of the extraction pipeline — turn ingested documents into "
                 "knowledge-graph facts (connectors/sharepoint/facts_extraction.py). Runs "
-                "after a successful crawl, over the documents that crawl just indexed."
+                "after a SharePoint crawl, and every 10 minutes for shared Collections with new documents."
             ),
             "fields": {
                 "enabled": {

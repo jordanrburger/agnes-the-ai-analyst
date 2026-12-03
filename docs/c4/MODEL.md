@@ -2699,6 +2699,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `wkKnowledgePackaging` Knowledge packaging and digests — knowledge-packaging [in-process]
   - → `wkOntologyProposal` Ontology auto proposal — ontology-auto-proposal [in-process]
   - → `wkGraphRecords` Record Route sweep — graph-record-reconcile [in-process]
+  - → `wkExtractionSweep` Graph extraction sweep — graph-extraction-sweep [in-process]
   - → `wkBrainPages` Brain pages — brain-pages-sync, brain-pages-settle and brain-pages-audit [in-process]
   - → `wkBrainTesting` Brain test cleanup — brain-test-cleanup [in-process]
   - → `wkBrainScore` Brain Score runs — brain-score-run, claimed only by a process that runs chat [in-process]
@@ -3379,6 +3380,17 @@ ontology-auto-proposal: hourly and behind a rollout switch, at most one structur
 - Used by:
   - ← `wkRuntime` Job runtime — ontology-auto-proposal [in-process]
 
+##### Graph extraction sweep — `wkExtractionSweep`
+
+*Component · Python*
+
+graph-extraction-sweep: every 10 minutes and only with fact extraction on, with no model call, queues fact-extraction jobs, at most two at once, for plain Collections shared with a group whose indexed files changed. Private, SharePoint-fed and managed Collections are left out.
+
+- Uses:
+  - → `appState` App state — Newest indexed change per Collection, and the job it queues [SQL]
+- Used by:
+  - ← `wkRuntime` Job runtime — graph-extraction-sweep [in-process]
+
 ##### Record Route sweep — `wkGraphRecords`
 
 *Component · Python*
@@ -4040,6 +4052,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `wkSessionAnalysis` Session facet analysis — Chat sessions and messages, facets, topics and export watermarks [SQL]
   - ← `wkCapabilityEvidence` Capability evidence — capabilities and capability_evidence; reads help_records, artifact_reads, agent_questions, delegations, memory items, certification requests, chat_message_feedback and session_topic_assignments; writes capability_evidence Inbox items to notifications_inbox [SQL]
   - ← `wkGraphRecords` Record Route sweep — Tables, metrics and artifacts it reads, and the Claims and source anchors it writes [SQL]
+  - ← `wkExtractionSweep` Graph extraction sweep — Newest indexed change per Collection, and the job it queues [SQL]
   - ← `wkOntologyProposal` Ontology auto proposal — Collection files and chunk text it samples, and the ontology draft it writes [SQL]
   - ← `wkKnowledgePackaging` Knowledge packaging and digests — Corpus chunks and files, file corpora and knowledge_digests [SQL]
   - ← `wkMarketplaceSync` Marketplace sync — marketplace_registry rows and sync state [SQL]
