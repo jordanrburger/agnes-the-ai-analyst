@@ -682,13 +682,20 @@ def refuse_duplicates(team: str, rows: list[dict]) -> None:
                 if row["action"] == "create":
                     creating.setdefault(fp, set()).add(member)
     problems = []
+    open_owners = {fp: open_matches(team, fp) for fp in owners}
+    owned = {
+        (member, issue)
+        for fp, members in owners.items()
+        for member in members
+        for issue in open_owners[fp]
+    }
     for fp, members in owners.items():
         if len(set(members.values())) > 1:
             problems.append(
                 f"{sorted(members)} are the same failure: merge them in merge.json, map them to the same issue, "
                 "or list the tests of one in the tests of the other and close it as resolved"
             )
-        found = open_matches(team, fp)
+        found = open_owners[fp]
         if len(found) > 1:
             problems.append(f"{sorted(members)} is open more than once, as {sorted(found)}: keep its rc-fingerprint line on one")
         if fp in creating:
@@ -696,6 +703,13 @@ def refuse_duplicates(team: str, rows: list[dict]) -> None:
                 f"{sorted(creating[fp])} already open as {issue}: map each as a duplicate in linear_map.jsonl"
                 for issue in found
             ]
+        elif found and all((member, target) in owned for member, target in members.items()):
+            for member, target in members.items():
+                if target not in found:
+                    print(
+                        f"{member} is commented on {target}; its other test is open as {sorted(found)}",
+                        file=sys.stderr,
+                    )
         elif found and set(members.values()) - set(found):
             problems.append(
                 f"{sorted(members)} mapped to {sorted(set(members.values()))} but already open as {sorted(found)}: "
