@@ -960,7 +960,7 @@ Artifact search that ranks by meaning: the current version of each Artifact and 
 _Avoid_: Vector search, AI search, smart search
 
 **Keboola GPU**:
-The choice of search model that uses a model service from Keboola for Semantic search and Collections. Whoever runs the server switches it on and writes its addresses and models into the instance configuration; choosing it copies them into the search settings, and the admin adds only the access key. Text of documents and artifacts is sent to the service. Not a built-in model, which runs inside the instance.
+The choice of search model that uses a model service from Keboola for Semantic search and Collections. Whoever runs the server switches it on and writes its addresses and models into the instance configuration; choosing it copies them into the search settings, and the admin adds only the access key. The service receives the text of documents and artifacts, search queries and the text found for them, and the Brain's open knowledge questions, source gaps and the memory items compared with them. Not a built-in model, which runs inside the instance.
 _Avoid_: Hosted model, GPU model, managed embeddings
 
 **Access end date**:
@@ -1226,8 +1226,12 @@ The action on a selected sentence of a Brain Page that opens a comment starting 
 _Avoid_: Edit statement, propose edit
 
 **Hidden test data**:
-The rows a Brain Score run writes into the Brain's tables while it tests the Brain on a real instance, tagged with the run. Only admins can see them; every other reader of the Brain (Brain Pages, the AI judge, agreement, search, what a session receives, What the Brain learned, cards and notifications) and the telemetry export skip them. While a run is bound, nothing it causes reaches a person or the job queue: every notification, push and follow-up job is held back and recorded with the run instead. They are deleted 7 days after the run, or at once by an admin.
+The rows a Brain Score run writes into the Brain's tables while it tests the Brain on a real instance, tagged with the run. Only admins can see them; every other reader of the Brain (Brain Pages, the AI judge, agreement, search, what a session receives, What the Brain learned, cards and notifications) and the telemetry export skip them. While a run is bound, it cannot change a real row, and nothing it causes reaches a person or the job queue: every notification, push and follow-up job is held back and recorded with the run instead. They are deleted 7 days after the run, or at once by an admin.
 _Avoid_: Test rows (alone), sandbox data, fake data
+
+**Instance mirror**:
+A staging instance's copy of another instance's finished sessions and Brain knowledge: every hour the target asks the source what is new and settled and copies it, so people test on the target with the same data. A start date (`instance_mirror.since`) can limit the sessions to recent ones, while Brain knowledge is always copied in full. Private, restricted, erased and memory-off sessions never leave the source, and the target deletes a copy the source no longer lists. Every copy is marked, and no Brain step that calls a model or contacts a person acts on a copy unless an admin releases it as a sample, so the target never pays to analyse what the source already analysed. The two instances are the *source* and the *target*.
+_Avoid_: Sync (alone), replica (the target keeps its own data beside the copies), prod copy, Support Mirror (that one mirrors issue reports to a tracker)
 
 ## Memory
 
@@ -3122,11 +3126,11 @@ Who answers a given kind of issue report: one of the instance's groups, or the s
 _Avoid_: Assignee (that is a person, a responder is a group or the tracker), owner, queue
 
 **Rubric**:
-The instance's list of issue responders, each with a description of what it takes, together with the coordinators group behind the default responder. While a rubric is on, new reports wait for triage before anything is sent to the support tracker.
+The instance's list of issue responders, each with a description of what it takes, together with the coordinators group behind the default responder and, optionally, a description of what the coordinators take on purpose. While a rubric is on, new reports wait for triage before anything is sent to the support tracker.
 _Avoid_: Routing rules, triage config
 
 **Default Responder**:
-The responder that takes every issue report nobody else does: when triage is unsure or fails, when the chosen responder's group is gone, when the reporter is the only member of the chosen group, or when the report is withheld from outside services. Staffed by the coordinators group, or by the `Admin` group when none is named.
+The responder that takes every issue report nobody else does: when triage is unsure or fails, when the chosen responder's group is gone, when the reporter is the only member of the chosen group, or when the report is withheld from outside services; also the kinds of report the rubric's coordinators description names. Staffed by the coordinators group, or by the `Admin` group when none is named.
 _Avoid_: Fallback queue, catch-all
 
 **Released Key**:

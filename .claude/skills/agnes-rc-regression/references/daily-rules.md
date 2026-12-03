@@ -87,7 +87,8 @@ when the code path did not change in the diff; on changed code,
   new-feature-defect, from the Findings rules above), pr (the PR that changed
   the code path, or null), repro_count, steps, expected, actual, evidence
   (paths under evidence/), suspected_area (file:line), changed_in_diff (true
-  or false), first_seen_utc.
+  or false), domain (optional: the `domain:*` label of the owner, from `labels`
+  in `tests/remote/domains.yaml`), first_seen_utc.
 - evidence/: screenshots and redacted API responses.
 - cleanup.md: every object you created and whether you deleted it.
 - timing.json: {"start": utc, "end": utc, "rows_reached": n, "rows_deferred": n}.

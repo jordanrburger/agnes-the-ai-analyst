@@ -122,6 +122,7 @@ export function AppAskThread({
         }}
         onDiscard={session.discard}
         onContinue={() => session.sendFromCard('continue')}
+        pluginCheck={unavailable === null ? session.pluginCheck : null}
         onFeedback={feedback}
         onAskAgain={unavailable === null ? onAskAgain : null}
         onSetupEngine={onSetupEngine}

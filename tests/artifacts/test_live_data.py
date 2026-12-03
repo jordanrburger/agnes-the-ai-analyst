@@ -3561,21 +3561,33 @@ def test_a_shared_result_past_a_time_bound_hides_its_timing_and_reads_as_withhel
     assert [snapshot[k] for k in timing] == [None, None, None]
 
 
+def _core(live):
+    from src.artifacts.compute import ArtifactCompute
+
+    return ArtifactCompute(live)
+
+
+def _reader(pub, viewer=VIEWER):
+    from src.artifacts.compute import ComputeContext, PersonOrigin
+
+    return ComputeContext.in_process(pub, viewer, origin=PersonOrigin.for_user(viewer))
+
+
 def _direct(live, pub, viewer=VIEWER, names=None, cancelled=None) -> list[dict]:
     import threading
 
-    lines: list[bytes] = []
-    queries = live.direct_items(pub, viewer, names or live.manifest(pub).names)
-    live.run_direct(
-        pub,
-        viewer,
+    lines: list = []
+    core = _core(live)
+    queries = core._compute_items(pub, viewer, names or live.manifest(pub).names)
+    core._compute_run_all(
+        _reader(pub, viewer),
         queries,
         generation=1,
         emit=lines.append,
         cancelled=cancelled or threading.Event(),
         room=threading.Semaphore(100),
     )
-    return [json.loads(line) for line in lines]
+    return [json.loads(line.wire) for line in lines]
 
 
 def _switch_on(monkeypatch) -> None:
@@ -3658,18 +3670,18 @@ def test_w7_a_direct_open_runs_four_at_a_time_and_streams_in_completion_order(sv
                     if state["done"] == 15:
                         others_done.set()
 
-    emitted: list[bytes] = []
+    emitted: list = []
     monkeypatch.setattr(runner, "run", run)
-    live.run_direct(
-        pub,
-        VIEWER,
-        live.direct_items(pub, VIEWER, live.manifest(pub).names),
+    core = _core(live)
+    core._compute_run_all(
+        _reader(pub),
+        core._compute_items(pub, VIEWER, live.manifest(pub).names),
         generation=1,
         emit=emitted.append,
         cancelled=threading.Event(),
         room=threading.Semaphore(100),
     )
-    lines = [json.loads(line) for line in emitted]
+    lines = [json.loads(line.wire) for line in emitted]
     assert state["peak"] <= 4
     assert [line["name"] for line in lines][-1] == "q0"
     assert sorted(line["name"] for line in lines) == sorted(f"q{i}" for i in range(16))
@@ -3815,17 +3827,6 @@ def test_w8_a_cancelled_open_stops_waiting_for_a_query_slot(svc, repos, live, ru
     assert outs == [[]] and runner.calls == []
 
 
-def test_w9_a_certified_query_with_inputs_is_left_to_the_refresh(svc, repos, live, runner, monkeypatch):
-    from src.artifacts import certified_entries
-
-    pub = _artifact(svc, repos, mode="viewer")
-    monkeypatch.setattr(certified_entries, "reads_inputs", lambda query: query.name == "revenue")
-    lines = {line["name"]: line for line in _direct(live, pub)}
-    assert lines["revenue"]["error"]["code"] == "direct_unsupported"
-    assert lines["regions"]["rows"] == [[1]]
-    assert [call["sql"] for call in runner.calls] == ["SELECT 2 AS n FROM orders"]
-
-
 def test_w10_a_direct_open_keeps_nothing_on_the_server(svc, repos, live, runner, store, cache):
     pub = _artifact(svc, repos, mode="viewer")
     objects = set(store.objects)
@@ -3841,7 +3842,7 @@ def test_w6_a_direct_open_names_only_published_queries_once(svc, repos, live):
     pub = _artifact(svc, repos, mode="viewer")
     for names, code in ((["nope"], "no_such_query"), (["revenue", "revenue"], "invalid_body"), ([], "invalid_body")):
         with pytest.raises(ArtifactError) as exc:
-            live.direct_items(pub, VIEWER, names)
+            _core(live)._compute_items(pub, VIEWER, names)
         assert (exc.value.status, exc.value.code) == (400, code)
 
 
@@ -3849,12 +3850,12 @@ def test_a_readers_direct_opens_draw_only_their_own_daily_budget(svc, repos, liv
     monkeypatch.setitem(limits, "max_refreshes_per_day", 2)
     pub = _artifact(svc, repos, mode="viewer")
     other = {"id": "u1", "email": "a@example.com", "groups": []}
-    live.charge_direct_open(pub, VIEWER)
-    live.charge_direct_open(pub, VIEWER)
+    _core(live)._compute_charge(pub, VIEWER)
+    _core(live)._compute_charge(pub, VIEWER)
     with pytest.raises(ArtifactError) as exc:
-        live.charge_direct_open(pub, VIEWER)
+        _core(live)._compute_charge(pub, VIEWER)
     assert (exc.value.status, exc.value.code) == (429, "direct_open_quota_exhausted")
-    live.charge_direct_open(pub, other)
+    _core(live)._compute_charge(pub, other)
     assert live._reserve_daily(pub["id"], 2) == 2
 
 
@@ -3862,25 +3863,25 @@ def test_an_unexpected_query_failure_holds_one_buffer_permit_for_its_one_line(sv
     import threading
 
     pub = _artifact(svc, repos, mode="viewer")
-    plain_entry = live.direct_entry
+    core = _core(live)
+    plain_entry = core._compute_entry
 
     def entry(query, **kwargs):
         if query.name == "revenue":
             raise RuntimeError("boom")
         return plain_entry(query, **kwargs)
 
-    monkeypatch.setattr(live, "direct_entry", entry)
+    monkeypatch.setattr(core, "_compute_entry", entry)
     room = threading.BoundedSemaphore(2)
     lines: list[dict] = []
 
-    def deliver(line: bytes) -> None:
-        lines.append(json.loads(line))
+    def deliver(line) -> None:
+        lines.append(json.loads(line.wire))
         room.release()
 
-    live.run_direct(
-        pub,
-        VIEWER,
-        live.direct_items(pub, VIEWER, ["revenue", "regions"]),
+    core._compute_run_all(
+        _reader(pub),
+        core._compute_items(pub, VIEWER, ["revenue", "regions"]),
         generation=1,
         emit=deliver,
         cancelled=threading.Event(),
@@ -3911,13 +3912,13 @@ def test_a_delivered_line_is_not_kept_while_slower_queries_run(svc, repos, live,
         return plain_run(sql, **kwargs)
 
     monkeypatch.setattr(runner, "run", run)
-    monkeypatch.setattr(live, "direct_line", lambda name, generation, entry, item=None: Line(name))
+    core = _core(live)
+    monkeypatch.setattr(core, "_compute_line", lambda name, generation, entry, item=None: Line(name))
     delivered: list = []
     opened = threading.Thread(
-        target=lambda: live.run_direct(
-            pub,
-            VIEWER,
-            live.direct_items(pub, VIEWER, ["revenue", "regions"]),
+        target=lambda: core._compute_run_all(
+            _reader(pub),
+            core._compute_items(pub, VIEWER, ["revenue", "regions"]),
             generation=1,
             emit=lambda line: delivered.append(weakref.ref(line)),
             cancelled=threading.Event(),
@@ -3935,24 +3936,24 @@ def test_a_delivered_line_is_not_kept_while_slower_queries_run(svc, repos, live,
 
 
 def test_a_large_direct_result_is_encoded_in_bounded_chunks_and_still_size_checked(live, monkeypatch):
-    from src.artifacts import live_data
+    from src.artifacts import compute
 
     rows = [[index, f"row {index}"] for index in range(5000)]
     entry = {"columns": ["n", "label"], "rows": rows, "row_count": len(rows), "truncated": False}
     encoded_lists: list[int] = []
-    plain = live_data._compact_json
+    plain = compute._compact_json
 
     def counted(value):
         if isinstance(value, list):
             encoded_lists.append(len(value))
         return plain(value)
 
-    monkeypatch.setattr(live_data, "_compact_json", counted)
-    line = json.loads(live.direct_line("big", 1, entry))
+    monkeypatch.setattr(compute, "_compact_json", counted)
+    line = json.loads(_core(live)._compute_line("big", 1, entry))
     assert line["rows"] == rows and line["name"] == "big" and line["row_count"] == 5000
     assert encoded_lists and max(encoded_lists) < len(rows)
     monkeypatch.setitem(live.limits, "max_result_bytes", 4096)
-    refused = json.loads(live.direct_line("big", 1, entry))
+    refused = json.loads(_core(live)._compute_line("big", 1, entry))
     assert refused["error"]["code"] == "result_too_large" and "rows" not in refused
 
 
@@ -3960,6 +3961,6 @@ def test_the_direct_size_limit_counts_exactly_the_encoded_result(live, monkeypat
     entry = {"columns": ["v"], "rows": [[1]], "row_count": 1, "truncated": False}
     exact = len(json.dumps({"name": "a", "generation": 1, **entry}, separators=(",", ":")).encode("utf-8"))
     monkeypatch.setitem(live.limits, "max_result_bytes", exact)
-    assert json.loads(live.direct_line("a", 1, entry))["rows"] == [[1]]
+    assert json.loads(_core(live)._compute_line("a", 1, entry))["rows"] == [[1]]
     monkeypatch.setitem(live.limits, "max_result_bytes", exact - 1)
-    assert json.loads(live.direct_line("a", 1, entry))["error"]["code"] == "result_too_large"
+    assert json.loads(_core(live)._compute_line("a", 1, entry))["error"]["code"] == "result_too_large"

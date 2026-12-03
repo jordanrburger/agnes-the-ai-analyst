@@ -1462,6 +1462,39 @@ FIELDS: dict[str, _Field] = {
         "unit": "days",
         "help": "How long events are kept before the daily clean-up deletes them, sent or not. 7 to 365.",
     },
+    "instance_mirror.source_url": {
+        "label": "Source instance address",
+        "area": "integrations",
+        "group": "Instance mirror",
+        "tier": "advanced",
+        "help": "Empty by default. The address of the instance this one copies finished sessions and Brain "
+        "knowledge from: https, or http on this machine only. Its service account token goes in the vault "
+        "(agnes admin mirror token set). Copies never trigger paid Brain steps or messages to people.",
+    },
+    "instance_mirror.interval_minutes": {
+        "label": "Copy every",
+        "area": "integrations",
+        "group": "Instance mirror",
+        "tier": "advanced",
+        "unit": "minutes",
+        "help": "Minutes between syncs, 15 to 1440. Once a day the sync also removes copies the source no longer lists.",
+    },
+    "instance_mirror.since": {
+        "label": "Copy sessions since",
+        "area": "integrations",
+        "group": "Instance mirror",
+        "tier": "advanced",
+        "help": "Empty copies all history. An ISO date such as 2026-11-27 copies only sessions last active on or "
+        "after it, with their analysis and signals; Brain knowledge is always copied in full.",
+    },
+    "instance_mirror.entities": {
+        "label": "Kinds to copy",
+        "area": "integrations",
+        "group": "Instance mirror",
+        "tier": "advanced",
+        "help": "Empty copies everything. Otherwise any of: client_sessions, chat_sessions, memory_signals, "
+        "memory_items, improvement_proposals, memory_checks, company_decisions, memory_open_questions, memory_open_question_groups.",
+    },
     "ops_export.enabled": {
         "label": "Export operating numbers",
         "area": "integrations",
@@ -3927,11 +3960,14 @@ FIELDS: dict[str, _Field] = {
         "help": "How much one Brain Score run may spend by default. Between 0 and 1000.",
     },
     "brain_score.parallel_attempts": {
-        "label": "People asked at once",
+        "label": "Answers at once",
         "area": "knowledge",
         "group": "Brain Score",
         "tier": "advanced",
-        "help": "How many personas Brain Score asks at the same time. Between 1 and 4.",
+        "help": (
+            "How many Brain Score answers run at the same time, across questions and people. Between 1 and 25. "
+            "Each answer holds one sandbox, so keep it within the host's sandbox limit."
+        ),
     },
     "brain_score.attempt_timeout_s": {
         "label": "Time limit per question",
@@ -5602,15 +5638,6 @@ FIELDS: dict[str, _Field] = {
         "is shared at once with an Undo. Sharing with everyone still asks. Off by default.",
         "control": "toggle",
     },
-    "features.agent_opens_ready": {
-        "label": "New agents open ready to use",
-        "area": "ai",
-        "group": "Agents",
-        "tier": "advanced",
-        "help": "A new agent opens its conversation with its greeting instead of asking what to do and what to "
-        "check before acting. A check-before rule is set while creating it or later. Off by default.",
-        "control": "toggle",
-    },
     "features.approval_levels": {
         "label": "Choose how much agents may do without asking",
         "area": "ai",
@@ -6964,7 +6991,7 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Artifact search",
         "tier": "advanced",
-        "help": "A built-in model reads document collections and artifacts when no model address is set below, and always reads notes, corporate memory and session analysis. Keboola GPU fills in the embedding and re-ranking model settings below from this server's setup. Changing the model re-embeds stored texts in the background; until then a text matches by words only.",
+        "help": "A built-in model reads document collections and artifacts when no model address is set below, and always reads notes, session analysis and company memory search. Keboola GPU fills in the embedding and re-ranking model settings below from this server's setup. Changing the model re-embeds stored texts in the background; until then a text matches by words only.",
         "control": "radio",
         "option_labels": {
             "bge-small": [
@@ -6977,7 +7004,7 @@ FIELDS: dict[str, _Field] = {
             ],
             "keboola-gpu": [
                 "Keboola GPU",
-                "A model service from Keboola. You add only its access key (agnes admin search-key set). Text of documents and artifacts is sent to it.",
+                "A model service run by Keboola. You add only its access key (agnes admin search-key set). Sent to it: text of documents and artifacts, search queries and the text found for them, and the Brain's open knowledge questions, source gaps and the memory items compared with them.",
             ],
         },
     },
@@ -7004,7 +7031,7 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Artifact search",
         "tier": "advanced",
-        "help": "Address of an OpenAI-compatible embeddings endpoint. Its host must be on the deployment's allowlist for AI model hosts. Empty, with the model also empty, uses the model built into the image. Set with the model, it serves artifact search and Collections; notes, corporate memory and session analysis stay on the built-in model. Removing it, or pointing it elsewhere, keeps the stored vectors while the model, its vector length and its revision stay the same.",
+        "help": "Address of an OpenAI-compatible embeddings endpoint. Its host must be on the deployment's allowlist for AI model hosts. Empty, with the model also empty, uses the model built into the image. Set with the model, it serves artifact search and Collections. Sent to it: text of documents and artifacts, search queries and, with a bge-m3 model, the Brain's open knowledge questions, source gaps and the memory items compared with them. Notes, session analysis and company memory search stay on the built-in model. Removing it, or pointing it elsewhere, keeps the stored vectors while the model, its vector length and its revision stay the same.",
     },
     "search.embeddings.model": {
         "label": "Embedding model",
@@ -7065,7 +7092,7 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Artifact search",
         "tier": "advanced",
-        "help": "Address of a rerank endpoint (vLLM or Jina shape). Its host must be on the deployment's allowlist for AI model hosts. Empty skips re-ranking.",
+        "help": "Address of a rerank endpoint (vLLM or Jina shape). Its host must be on the deployment's allowlist for AI model hosts. Sent to it: search queries and the text found for them. Empty skips re-ranking.",
     },
     "search.reranker.model": {
         "label": "Re-ranking model",

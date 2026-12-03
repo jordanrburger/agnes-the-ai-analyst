@@ -1965,6 +1965,21 @@
         "additionalProperties": false,
         "description": "A refusal or a failed turn; ``kind`` names which, ``persisted`` whether the submit was kept.",
         "properties": {
+          "actions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Actions"
+          },
           "auto_respawn": {
             "anyOf": [
               {
@@ -1989,6 +2004,18 @@
             "default": null,
             "title": "Card State"
           },
+          "cause": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cause"
+          },
           "client_msg_id": {
             "anyOf": [
               {
@@ -2000,6 +2027,18 @@
             ],
             "default": null,
             "title": "Client Msg Id"
+          },
+          "fixed_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Fixed By"
           },
           "id": {
             "anyOf": [

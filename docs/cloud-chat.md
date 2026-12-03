@@ -1875,8 +1875,44 @@ all deliberate:
   old sandbox or raises a refusal; a released or taken-over claim raises
   `ChatOwnedElsewhere`. A live runner
   that has not paused is not replaced: a message to it is refused when its
-  snapshot is stale, as is any failure of the check itself (no marketplace
-  identity, an unreadable record, a stored fingerprint that is not a string).
+  snapshot is stale.
+- An unreadable or invalid launch record (a foreign or corrupt snapshot file, a
+  fingerprint that is not a string) counts as stale, not as a refusal. The
+  snapshot also records the launch identity (`user:<email>` or
+  `agent:<agent id>:<owner id>`); an agent that moved to a new owner, or a
+  run-as change, makes it stale, so the conversation continues on a fresh
+  sandbox under the new account.
+- When the marketplace identity cannot be resolved (the session's account or
+  the agent's owner deactivated or gone, the agent deleted, or the check itself
+  failing), the check raises `MarketplaceIdentityUnavailable` with that cause.
+  A deleted agent (`agent_unavailable`) is refused with `agent_deleted`
+  (`SessionAgentDeleted`) on the chat WebSocket and `/api/chat` routes, which
+  the web and iOS show read-only, since no choice can make that conversation
+  answer again. The agent-session API (`/api/v1/sessions/{id}/…`) stops
+  earlier: `require_session_principal` answers `404 session_not_found` for a
+  deleted agent's conversation. For every other cause the manager
+  refuses with `session_plugins_unverifiable`, a recoverable
+  refusal carrying `cause`, `fixed_by` and `actions` on the WebSocket error
+  frame and the 409 bodies. `actions` comes from the cause
+  (`_PLUGIN_CHECK_CAUSES`): `continue_without_plugins` and `retry`, except
+  `agent_owner_unavailable`, which offers only `retry`, because the agent
+  stays paused (`agent_run_block` → `agent_owner_deactivated`) and its next
+  turn would be refused anyway. Every surface (web notice, Slack/Teams reply,
+  CLI hint) offers continue-without-plugins only when `actions` lists it. A conversation on a computer in that state keeps `session_plugins_changed`, because the computer's home folder keeps its plugins across a respawn.
+  `POST /api/chat/sessions/{id}/continue-without-plugins` (CLI
+  `agnes chat sessions continue-without-plugins`, MCP
+  `chat_continue_without_plugins`) writes `native_runtime/<chat_id>.without-plugins`,
+  or answers 409 `agent_owner_deactivated` without writing it when the
+  conversation's agent is paused for its owner, and 409 `agent_deleted` when
+  the agent was deleted.
+  While it exists and the identity is unresolved, a runner launched with an
+  empty marketplace (snapshot fingerprint `""`) passes, a paused runner with
+  plugins is replaced through the stale branch, and an idle live runner with
+  plugins is replaced at the turn boundary (`_respawn_native_runner_for_profile_change`);
+  the replacement exports nothing because the identity is unresolved. The first
+  check that resolves the identity again deletes the marker, so the next fresh
+  sandbox gets the plugins back. A live runner launched without plugins keeps
+  running after that, since it cannot load a revoked plugin.
 
 After a host reboot, the next attach to a paused session produces a *fresh*
 sandbox seeded with the restored-conversation transcript — the same path a

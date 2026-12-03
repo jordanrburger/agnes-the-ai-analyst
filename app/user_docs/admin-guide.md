@@ -728,7 +728,10 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   **Set up sign-in**. The button opens the source to change, or another
   source at the same address that already signs in with OAuth but still
   needs its **Member Access**. People who are not admins, and admins who
-  paused Admin mode, don't see this.
+  paused Admin mode, don't see this. Changing a source to sign people in
+  with OAuth removes any credential an agent had of its own for it: from
+  then on each agent uses its owner's sign-in, so the owner connects once
+  under Settings › Connections.
 
   Each source shows its **Last check** on [MCP sources](/admin/mcp-sources),
   on its own page and in `agnes admin mcp source list` / `show`: whether the
@@ -1277,8 +1280,15 @@ its feature is switched on.
 **Search model**, under **Integrations → Advanced settings → Artifact search** in
 [Instance settings](/admin/server-config), picks the model that lets search rank
 by meaning. **BGE-small** and **BGE-M3** are built into {{ brand }} and run on your
-server. **Keboola GPU** is a model service from Keboola: the text of documents and
-artifacts is sent to it.
+server. **Keboola GPU** is a model service run by Keboola.
+
+What is sent to a model server, whether it is Keboola GPU or an address you enter
+yourself:
+
+- **Embedding model address:** the text of documents and artifacts, search
+  queries and, with a bge-m3 model, the Brain's open knowledge questions, source
+  gaps and the memory items compared with them.
+- **Re-ranking model address:** search queries and the text found for them.
 
 **Keboola GPU** is greyed out until whoever runs your server switches it on and
 enters the service's details. The line under it says which of the two is missing,
@@ -1293,8 +1303,7 @@ When you choose it and save, {{ brand }} fills in these settings for you:
   sets them, otherwise the defaults
 
 They replace what you had there. Your built-in model stays as it was, and notes,
-company memory and session analysis keep using it, so their text stays on your
-server.
+session analysis and company memory search keep using it.
 
 The one thing left for you is the access key. This page has no field for it. A
 super admin stores it from the command line:

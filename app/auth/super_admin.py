@@ -316,6 +316,15 @@ def require_transcript_access(
     return _require_right(user, conn, ResourceType.TRANSCRIPT_ACCESS, TRANSCRIPT_ACCESS_REQUIRED)
 
 
+def require_service_transcript_access(
+    user=Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    if super_admin_mode() and (_is_restricted(user) or not holds_right(user["id"], ResourceType.TRANSCRIPT_ACCESS, conn)):
+        _refuse(TRANSCRIPT_ACCESS_REQUIRED)
+    return user
+
+
 def require_audit_log_access(
     user=Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),

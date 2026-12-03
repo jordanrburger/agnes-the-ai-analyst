@@ -12,9 +12,15 @@ failure on the PR head, a conflict between the PR and `main`, and a review
 comment. It never sees inside the merge queue. The queue runs CI on temporary
 `gh-readonly-queue/main/pr-<N>-<sha>` branches, so the PR head stays green
 while the queue removes the PR (`RemovedFromMergeQueueEvent`, reason
-`failed_checks`). GitHub also turns auto-merge off. Nobody is told, and the
-PR stays out of the queue until someone notices. A conflict with a PR queued
-ahead of yours is invisible too, because your PR is clean against `main`.
+`failed_checks`). GitHub also turns auto-merge off, and the PR stays out of
+the queue until someone acts. A conflict with a PR queued ahead of yours is
+invisible too, because your PR is clean against `main`.
+
+`.github/workflows/mq-ejection-comment.yml` runs `mq_triage.py triage <N>` on
+every removal that is not a landing or a manual removal and comments the class,
+the evidence and the next step on the PR, addressed to its author (one comment
+per removal, updated in place when the workflow re-runs). The comment tells a
+person; this skill's loop still reads the queue itself and does not wait for it.
 
 `scripts/ci/mq_triage.py` reads what the monitor does not. This skill runs it
 in a loop over your own PRs and acts on what it finds.

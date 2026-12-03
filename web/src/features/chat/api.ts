@@ -367,6 +367,13 @@ export const chatApi = (api: ApiClient) => {
           },
         }),
       ),
+    continueWithoutPlugins: async (chatId: string): Promise<void> => {
+      await call(
+        api.POST('/api/chat/sessions/{chat_id}/continue-without-plugins', {
+          params: { path: path(chatId) },
+        }),
+      )
+    },
     prepare: async (chatId: string): Promise<void> => {
       await call(
         api.POST('/api/chat/sessions/{chat_id}/prepare', { params: { path: path(chatId) } }),

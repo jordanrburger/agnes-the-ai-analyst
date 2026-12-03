@@ -1205,7 +1205,7 @@ async def create_agent(
         try:
             await run_in_threadpool(_open_setup_conversation, created, user)
         except Exception:
-            logger.warning("agent %s: the setup questions could not be posted", created.get("id"), exc_info=True)
+            logger.warning("agent %s: the opening message could not be posted", created.get("id"), exc_info=True)
     return created
 
 

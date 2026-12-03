@@ -97,13 +97,16 @@ def embed_missing(model: VectorModel, kinds: Sequence[str], *, deadline: float) 
 def refresh_all(*, seconds: float = EMBED_SECONDS) -> dict[str, object]:
     from src.corporate_memory.open_questions import open_groups
     from src.corporate_memory.source_gap_routing import open_gap_texts
+    from src.repositories import instance_mirror_repo
 
     model = vector_model()
     if model is None:
         return {"status": "skipped", "reason": "no embedding model with measured thresholds"}
     deadline = time.monotonic() + seconds
-    questions = refresh(QUESTION_KIND, {str(g.question_id): g.subject for g in open_groups()})
-    gaps = refresh(GAP_KIND, open_gap_texts())
+    groups = open_groups()
+    own = instance_mirror_repo().own_threads([thread for g in groups for thread in g.threads])
+    questions = refresh(QUESTION_KIND, {str(g.question_id): g.subject for g in groups if own & set(g.threads)})
+    gaps = refresh(GAP_KIND, open_gap_texts(own_only=True))
     embedded = embed_missing(model, KINDS, deadline=deadline)
     return {"status": "ok", "questions": questions, "gaps": gaps, "embedded": embedded}
 

@@ -101,7 +101,7 @@ final class ConversationModel {
     drafts?.save(text.map { DraftStore.Entry(text: $0, unconfirmed: unconfirmed) }, for: sessionID, owner: draftOwner)
   }
 
-  static let readOnlyKinds: Set<String> = ["session_plugins_changed", "session_awaiting_import"]
+  static let readOnlyKinds: Set<String> = ["session_plugins_changed", "session_awaiting_import", "agent_deleted"]
 
   private var halted: Bool { readOnly != nil || stopped != nil }
 
@@ -941,6 +941,7 @@ final class ConversationModel {
     switch kind {
     case "session_plugins_changed": return PhoneText.sessionPluginsChanged
     case "session_awaiting_import": return PhoneText.sessionAwaitingImport
+    case "agent_deleted": return PhoneText.agentDeleted
     case "session_runtime_unavailable": return PhoneText.sessionRuntimeUnavailable
     default: return PhoneText.conversationRefused
     }

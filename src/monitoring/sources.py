@@ -58,9 +58,10 @@ def _artifact(artifact_id: str, principal: Any) -> dict:
 
 
 def _live() -> Any:
+    from src.artifacts.ledger_access import attribute
     from src.artifacts.live_data import live_data_service
 
-    return live_data_service()
+    return attribute(live_data_service(), "monitoring")
 
 
 def _metric_dependency_ids(sql: str) -> list[str]:

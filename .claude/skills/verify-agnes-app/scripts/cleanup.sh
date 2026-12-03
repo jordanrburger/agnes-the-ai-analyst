@@ -5,8 +5,9 @@ PORT="$("$(dirname "$0")/port.sh")"
 TMP_ROOT="${TMPDIR:-/tmp}"
 RUN_DIR="${AGNES_VERIFY_RUN_DIR:-${TMP_ROOT%/}/agnes-verify-$PORT}"
 RUN_DIR="${RUN_DIR%/}"
-ROOT="$(cd "$(dirname "$0")/../../../.." && pwd)"
-OWNER="$(cat "$RUN_DIR/owner" 2>/dev/null || true)"
+[[ -n "$RUN_DIR" ]] || { echo "cleanup: the run dir resolves to an empty path; nothing removed" >&2; exit 1; }
+ROOT="$(cd "$(dirname "$0")/../../../.." && pwd -P)"
+OWNER="$("$(dirname "$0")/owner.sh" "$RUN_DIR")"
 if [[ -n "$OWNER" && "$OWNER" != "$ROOT" ]]; then
   echo "cleanup: $RUN_DIR belongs to the launch from $OWNER, not to this checkout; nothing removed" >&2
   exit 1
@@ -43,7 +44,7 @@ stop_recorded web-watch "vite build --watch"
 if [[ -f "$RUN_DIR/uvicorn.pid" ]]; then
   PID="$(cat "$RUN_DIR/uvicorn.pid")"
   LISTENER="$(lsof -nP -iTCP:"$PORT" -sTCP:LISTEN -t 2>/dev/null | head -1)"
-  if [[ "$LISTENER" == "$PID" ]] && ps -p "$PID" -o command= | grep -q "uvicorn app.main:app"; then
+  if [[ "$LISTENER" == "$PID" ]] && ps -p "$PID" -o command= | grep -Eq "uvicorn (app\.main|sandbox_app):app"; then
     kill "$PID"
     for _ in $(seq 1 20); do kill -0 "$PID" 2>/dev/null || break; sleep 0.5; done
     kill -0 "$PID" 2>/dev/null && echo "cleanup: uvicorn $PID still running after 10 s; stop it by hand" >&2
@@ -65,7 +66,9 @@ if [[ -f "$RUN_DIR/state/pg/PG_VERSION" ]]; then
   source "$(dirname "$0")/pg-env.sh"
   LC_ALL=C ${AS_PG[@]+"${AS_PG[@]}"} pg_ctl -D "$RUN_DIR/state/pg" -m fast stop >/dev/null 2>&1 || true
 fi
-rm -rf "$RUN_DIR/state" "$RUN_DIR/env" "$RUN_DIR/launch.pid" "$RUN_DIR/owner" "$RUN_DIR/web-build.log" "$RUN_DIR/web-watch.log"
+rm -rf "$RUN_DIR/state" "$RUN_DIR/env" "$RUN_DIR/launch.pid" "$RUN_DIR/owner" "$RUN_DIR/web-build.log" "$RUN_DIR/web-watch.log" \
+  "$RUN_DIR/app.log" "$RUN_DIR/offline.log" "$RUN_DIR/offline.armed" "$RUN_DIR/uv-sync.log" "$RUN_DIR/seed.log" "$RUN_DIR/ready" "$RUN_DIR/seeded" \
+  "$RUN_DIR/scenario.json"
 
 echo "cleanup: instance and state removed; evidence kept in $RUN_DIR/evidence"
 ls -R "$RUN_DIR/evidence" 2>/dev/null | head -40

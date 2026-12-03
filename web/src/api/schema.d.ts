@@ -3743,6 +3743,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/instance-mirror/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["run_mirror_api_admin_instance_mirror_runs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/instance-mirror/sample": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["release_mirror_sample_api_admin_instance_mirror_sample_post"];
+        delete: operations["clear_mirror_sample_api_admin_instance_mirror_sample_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/instance-mirror/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["mirror_status_api_admin_instance_mirror_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/instance-mirror/token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_mirror_token_api_admin_instance_mirror_token_get"];
+        put: operations["set_mirror_token_api_admin_instance_mirror_token_put"];
+        post?: never;
+        delete: operations["clear_mirror_token_api_admin_instance_mirror_token_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/issue-connectors": {
         parameters: {
             query?: never;
@@ -12767,6 +12831,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/chat/sessions/{chat_id}/continue-without-plugins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["continue_session_without_plugins_api_chat_sessions__chat_id__continue_without_plugins_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/chat/sessions/{chat_id}/cost": {
         parameters: {
             query?: never;
@@ -15897,6 +15977,70 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["analyst_applied_api_initial_workspace_applied_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/instance-mirror/children": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["mirror_children_api_instance_mirror_children_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/instance-mirror/eligible": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["mirror_eligible_api_instance_mirror_eligible_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/instance-mirror/manifest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["mirror_manifest_api_instance_mirror_manifest_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/instance-mirror/rows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["mirror_rows_api_instance_mirror_rows_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -30665,6 +30809,13 @@ export interface components {
             paused_at?: string | null;
             paused_by_user_id?: string | null;
         };
+        AgentPausedDetail: {
+            kind: "agent_owner_deactivated" | "agent_deleted";
+            message: string;
+        };
+        AgentPausedError: {
+            detail: components["schemas"]["AgentPausedDetail"];
+        };
         AgentPostBody: {
             final: boolean;
             key?: string | null;
@@ -34211,6 +34362,7 @@ export interface components {
             drift_decided_by: string | null;
             drift_state: ("open" | "confirmed" | "rejected") | null;
             error: string | null;
+            error_message?: string | null;
             expectation_version: number | null;
             expected_text?: string | null;
             finished_at: string | null;
@@ -34286,6 +34438,7 @@ export interface components {
         };
         BrainScoreCoverageOut: {
             done: number;
+            ended: number;
             planned: number;
         };
         BrainScoreDefinitionListOut: {
@@ -45982,6 +46135,123 @@ export interface components {
             surface: string;
             ttl_seconds?: number | null;
         };
+        MirrorChildrenPage: {
+            child: string;
+            entity: string;
+            next: string[] | null;
+            refs: components["schemas"]["MirrorRefs"];
+            rows: {
+                [key: string]: unknown;
+            }[];
+            wire: number;
+        };
+        MirrorCursor: {
+            at: string;
+            key: string;
+        };
+        MirrorEntity: {
+            children: string[];
+            eligible: number;
+            name: string;
+            page_size: number;
+            part: number;
+        };
+        MirrorIds: {
+            child?: string | null;
+            entity: string;
+            ids: string[];
+            next: string | null;
+            roots?: string[] | null;
+            wire: number;
+        };
+        MirrorManifest: {
+            entities: components["schemas"]["MirrorEntity"][];
+            facets_prompt_version: number;
+            filters: string[];
+            instance_id: string;
+            switches: {
+                [key: string]: boolean;
+            };
+            wire: number;
+        };
+        MirrorRefs: {
+            agents: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
+            domains: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
+            groups: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
+            people: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        MirrorRowsPage: {
+            entity: string;
+            next: components["schemas"]["MirrorCursor"] | null;
+            refs: components["schemas"]["MirrorRefs"];
+            rows: {
+                [key: string]: unknown;
+            }[];
+            wire: number;
+        };
+        MirrorRunAccepted: {
+            job_id: string;
+        };
+        MirrorRunBody: {
+            reconcile: boolean;
+            reset: boolean;
+        };
+        MirrorSampleBody: {
+            threads: string[];
+        };
+        MirrorSampleReleased: {
+            released: number;
+            sample: number;
+        };
+        MirrorStatus: {
+            configured: boolean;
+            copies: {
+                [key: string]: number;
+            };
+            cursors: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
+            entities: string[];
+            has_token: boolean;
+            interval_minutes: number;
+            last_reconcile_at: string | null;
+            last_sync_at: string | null;
+            people: {
+                [key: string]: number;
+            };
+            runs: {
+                [key: string]: unknown;
+            }[];
+            sample: number;
+            since?: string | null;
+            since_error?: string | null;
+            source_url: string | null;
+            source_url_error: string | null;
+        };
+        MirrorTokenBody: {
+            value: string;
+        };
+        MirrorTokenPresence: {
+            has_value: boolean;
+        };
         MissedCreate: {
             event_id: string;
         };
@@ -50397,11 +50667,13 @@ export interface components {
             updated_at?: string | null;
         };
         RubricBody: {
+            coordinators_description?: string | null;
             coordinators_group_id?: string | null;
             enabled: boolean;
             responders?: components["schemas"]["ResponderBody"][];
         };
         RubricView: {
+            coordinators_description: string | null;
             coordinators_group_id: string | null;
             default_group_id: string | null;
             enabled: boolean;
@@ -52626,7 +52898,10 @@ export interface components {
             [key: string]: unknown;
         };
         SessionRuntimeUnavailableDetail: {
-            error: "session_runtime_unavailable" | "session_plugins_changed" | "session_awaiting_import";
+            actions?: string[] | null;
+            cause?: string | null;
+            error: "session_runtime_unavailable" | "session_plugins_changed" | "session_plugins_unverifiable" | "session_awaiting_import" | "agent_deleted";
+            fixed_by?: string | null;
             message: string;
         };
         SessionRuntimeUnavailableError: {
@@ -57155,6 +57430,9 @@ export interface components {
             is_build: boolean;
             sections: components["schemas"]["WhatsNewSectionModel"][];
             version: string;
+        };
+        WithoutPluginsSet: {
+            without_plugins: boolean;
         };
         WorkerLoad: {
             background_thread_cpu_ms: number;
@@ -70330,6 +70608,299 @@ export interface operations {
                 content: {
                     "application/json": unknown;
                 };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_mirror_api_admin_instance_mirror_runs_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["MirrorRunBody"] | null;
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MirrorRunAccepted"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    release_mirror_sample_api_admin_instance_mirror_sample_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MirrorSampleBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MirrorSampleReleased"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_mirror_sample_api_admin_instance_mirror_sample_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mirror_status_api_admin_instance_mirror_status_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MirrorStatus"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_mirror_token_api_admin_instance_mirror_token_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MirrorTokenPresence"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_mirror_token_api_admin_instance_mirror_token_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MirrorTokenBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_mirror_token_api_admin_instance_mirror_token_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             401: {
                 headers: {
@@ -102141,6 +102712,57 @@ export interface operations {
             };
         };
     };
+    continue_session_without_plugins_api_chat_sessions__chat_id__continue_without_plugins_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WithoutPluginsSet"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentPausedError"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     session_cost_api_chat_sessions__chat_id__cost_get: {
         parameters: {
             query?: {
@@ -112520,6 +113142,191 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mirror_children_api_instance_mirror_children_get: {
+        parameters: {
+            query: {
+                entity: string;
+                child: string;
+                roots: string;
+                after?: string | null;
+                limit?: number;
+                since?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MirrorChildrenPage"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mirror_eligible_api_instance_mirror_eligible_get: {
+        parameters: {
+            query: {
+                entity: string;
+                after?: string | null;
+                limit?: number;
+                child?: string | null;
+                roots?: string | null;
+                since?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MirrorIds"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mirror_manifest_api_instance_mirror_manifest_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MirrorManifest"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mirror_rows_api_instance_mirror_rows_get: {
+        parameters: {
+            query: {
+                entity: string;
+                after_at?: string | null;
+                after_key?: string | null;
+                limit?: number;
+                ids?: string | null;
+                since?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MirrorRowsPage"];
                 };
             };
             401: {

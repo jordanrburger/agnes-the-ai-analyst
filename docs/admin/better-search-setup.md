@@ -2,9 +2,11 @@
 
 An instance embeds text with one model at a time. That model serves artifact
 search and document collections. It is either the model built into the image, or a
-model server the instance calls. Notes in the knowledge repository, corporate
-memory and session analysis always use the built-in model in the process, so
-their text never leaves the instance. Nothing here needs a code change or a restart: every setting
+model server the instance calls. A model server receives the text of documents
+and artifacts, search queries (a re-ranker also the text found for them) and,
+with a bge-m3 model, the Brain's open knowledge questions, source gaps and the
+memory items compared with them. Notes in the knowledge repository, session analysis and
+company memory search always use the built-in model in the process. Nothing here needs a code change or a restart: every setting
 is read on every call. The one exception is the allowlist, an environment
 variable: a running container keeps the value it started with. On a Compose
 install, editing `.env` is not enough; recreate the containers that call the

@@ -1,0 +1,15 @@
+{
+ "name": "agent-schedules-error",
+ "description": "Agents > Schedules: listing schedules fails with a server error",
+ "rules": [
+  {
+   "method": "GET",
+   "path": "/api/v1/agent-schedules",
+   "match": "exact",
+   "status": 500,
+   "json": {
+    "detail": "Simulated failure"
+   }
+  }
+ ]
+}

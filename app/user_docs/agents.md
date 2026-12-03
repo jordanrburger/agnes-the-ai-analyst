@@ -61,7 +61,7 @@ The new agent uses only the resources both you and the agent helping you can alr
 ## Creating and setting up an agent
 
 **+** on [Agents](/agents) creates an agent at once and opens its conversation. It is called
-**New agent** and asks what it should do for you and what it should check with you before acting.
+**New agent** and asks what it should do for you.
 When you answer, it names itself after the job, and the answer shows **Rename** and **Undo**.
 A New agent you never wrote to is removed after a day, so a stray click leaves nothing behind.
 Where your administrator turned agent chat setup off, **+** asks for a name instead.
@@ -116,6 +116,12 @@ reach all your data, skills, connections or memory stays that way on the copy, w
 | Triggers | **When it runs** in the panel lists each trigger with its address. Ask the agent in its chat to add or change one. A trigger can run the agent only for the deliveries you want: besides an event filter, **Run only when** takes one condition per line on the delivery's content, such as `data.labels[].name contains bot`, and a delivery that fails one starts no run |
 | Team channels and voice calls | **Where you reach it** in the panel |
 | Unattended approvals, allowed actions, run limits, model and monthly token cap, runtime, tone, greeting | Ask the agent in its chat, or use `agnes agent update` |
+
+A connection, plugin or memory domain you attach or remove in **Works with**
+reaches a conversation that is already open in the web at your next message
+there: the agent then has the tools of a connection you just attached, without
+starting a new conversation (see
+[Long conversations](/documentation/agent-conversations#long-conversations)).
 
 When the agent's data includes a table with an access policy or a SharePoint collection, a schedule, **Run now** or an inbound trigger runs the agent with your access. A table shows only the rows you can see; a SharePoint collection shows all documents in the collection, or, while SharePoint document-level access is on, only the documents you can open in SharePoint.
 

@@ -582,6 +582,7 @@ def attempt_view(attempt_id: str, *, user: dict) -> dict:
             "tools": attempt["tools"],
             "drift": attempt["drift"],
             "diagnosis": attempt["diagnosis"],
+            "error_message": attempt.get("error_message"),
         }
     )
     return out

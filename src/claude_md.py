@@ -314,12 +314,6 @@ def _quick_choices_enabled() -> bool:
     return bool(switch_value("quick_choices"))
 
 
-def _agent_opens_ready() -> bool:
-    from src.agent_chat_setup.switch import opens_ready
-
-    return opens_ready()
-
-
 def _agent_chat_setup_enabled() -> bool:
     from src.agent_chat_setup.switch import available
 
@@ -604,7 +598,7 @@ def build_claude_md_context(
         "quick_choices": {"enabled": _quick_choices_enabled()},
         "agent_chat_setup": {
             "enabled": _agent_chat_setup_enabled(),
-            "opens_ready": _agent_opens_ready(),
+            "opens_ready": True,
             "card_rails": _settings_card_rails(),
         },
         "chief_of_staff": {"enabled": _chief_of_staff_enabled()},

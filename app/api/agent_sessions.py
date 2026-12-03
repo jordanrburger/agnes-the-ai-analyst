@@ -114,6 +114,7 @@ from app.chat.manager import (
     Delivery,
     SessionNotFound,
     SessionRuntimeUnavailable,
+    session_refusal_detail,
     get_current_chat_manager,
     is_blank_message,
 )
@@ -932,7 +933,9 @@ async def post_session_message(
         await manager.attach(session_id, sink)
     except SessionRuntimeUnavailable as exc:
         await _release_lease()
-        raise HTTPException(status_code=409, detail={"code": exc.code, "message": str(exc)}) from exc
+        raise HTTPException(
+            status_code=409, detail={"code": exc.code, "message": str(exc), **session_refusal_detail(exc)}
+        ) from exc
     except SessionNotFound as err:
         # attach() raised before seating the sink (see its docstring: every
         # branch that seats the sink returns immediately after) — nothing to
@@ -967,7 +970,9 @@ async def post_session_message(
             await manager.detach_sink(session_id, sink)
         finally:
             await _release_lease()
-        raise HTTPException(status_code=409, detail={"code": exc.code, "message": str(exc)}) from exc
+        raise HTTPException(
+            status_code=409, detail={"code": exc.code, "message": str(exc), **session_refusal_detail(exc)}
+        ) from exc
     except ConcurrencyCapHit as exc:
         # TEAG-214: this send would have resumed an idle/awaiting-answer
         # session into a running turn while the sender is already at their
@@ -993,7 +998,9 @@ async def post_session_message(
             status = 422 if reason in ("message_too_long", "message_empty") else 429
             raise HTTPException(status_code=status, detail={"code": reason}) from exc
         if isinstance(exc, SessionRuntimeUnavailable):
-            raise HTTPException(status_code=409, detail={"code": exc.code, "message": str(exc)}) from exc
+            raise HTTPException(
+                status_code=409, detail={"code": exc.code, "message": str(exc), **session_refusal_detail(exc)}
+            ) from exc
         raise
     except Exception:
         # Unlike attach() above, the sink IS seated by this point (attach()

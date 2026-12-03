@@ -286,6 +286,11 @@ ROUTE_CATEGORIES: dict[str, str] = {
     "POST /api/admin/ontology/drafts/{draft_id}/suggestions/{suggestion_id}/dismiss": "knowledge",
     "POST /api/admin/ontology/drafts/{draft_id}/save": "knowledge",
     "POST /api/admin/ontology/dry-run": "knowledge",
+    "POST /api/admin/instance-mirror/runs": "deletes_and_purges",
+    "POST /api/admin/instance-mirror/sample": "other_admin",
+    "DELETE /api/admin/instance-mirror/sample": "other_admin",
+    "PUT /api/admin/instance-mirror/token": "secrets_and_sign_in",
+    "DELETE /api/admin/instance-mirror/token": "secrets_and_sign_in",
     "POST /api/admin/ops-export/runs": "audit_trail",
     "POST /api/admin/ops-export/setup": "audit_trail",
     "DELETE /api/admin/ops-export/token": "audit_trail",
@@ -523,6 +528,7 @@ _DELETES = frozenset(
         "artifacts-access-ends",
         "service-account-token-expiry",
         "brain-test-cleanup",
+        "instance-mirror-sync",
     }
 )
 

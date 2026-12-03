@@ -212,7 +212,7 @@ def test_a_cached_filtered_run_is_refused_to_the_uncovered_person(world):
     assert started.status_code == 202, started.text
     refused_first = world.c.post(url, json={"params": {"n": 6}}, headers=_bearer(CAROL))
     assert (refused_first.status_code, len(queued())) == (409, 1)
-    assert filtered_runs().run_job(queued()[0]) == {"status": "ready"}
+    assert filtered_runs("reader_snapshot").run_job(queued()[0]) == {"status": "ready"}
 
     key = started.json()["run_key"]
     assert world.c.get(f"{url}/{key}", headers=_bearer(BOB)).json()["rows"] == [[5]]

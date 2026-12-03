@@ -778,6 +778,7 @@ def evaluate(
     has_object: bool,
     now: datetime,
     mode: str | None = None,
+    transient: bool = False,
 ) -> dict[str, Any]:
     row = row or {}
     evidence = row.get("evidence")
@@ -821,7 +822,7 @@ def evaluate(
             return shown("unverified", CHECK_MISSING, health=view)
         if health.state != HEALTHY:
             return shown("lapsed", _CHECK_LAPSES.get(health.reason or "", CHECK_ERROR), health=view)
-    if not has_object or not (result_id or evidence.get("inputs_fetched_at")):
+    if not has_object or not (result_id or transient or evidence.get("inputs_fetched_at")):
         return shown("unverified", provenance.PROVENANCE_UNKNOWN, health=view)
     if evidence.get("unverified"):
         return shown("unverified", str(evidence["unverified"]), health=view)

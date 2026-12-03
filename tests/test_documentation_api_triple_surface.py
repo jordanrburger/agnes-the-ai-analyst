@@ -905,6 +905,10 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/library/{kind}/{item_id}/membership": ("library add", "library_add"),
     "/api/chat/agents/{agent_ref}/conversation": ("chat conversation show", "agent_conversation_get"),
     "/api/chat/agents/{agent_ref}/conversations": ("chat conversations", "agent_conversations_list"),
+    "/api/chat/sessions/{chat_id}/continue-without-plugins": (
+        "chat sessions continue-without-plugins",
+        "chat_continue_without_plugins",
+    ),
     "/api/chat/agents/{agent_ref}/runs": ("chat conversation-runs", "agent_conversation_runs"),
     "/api/admin/session-analysis/status": ("admin session-analysis status", "admin_session_analysis_status"),
     "/api/me/sessions/ratings": ("sessions ratings", "session_ratings"),
@@ -3756,6 +3760,45 @@ _EXEMPT: dict[str, str] = {
         "CLI-reachable via `agnes admin ops-export setup`, deliberately never "
         "MCP-exposed per the 'admin credential-provisioning writes' standing "
         "exemption in CONTRIBUTING.md: the request body carries the Storage token"
+    ),
+    "/api/instance-mirror/manifest": (
+        "instance mirror export, source side — read only by a target instance's "
+        "mirror job with a `read:instance-mirror` service account token; a person, "
+        "an admin included, is refused, so no CLI command or MCP tool can call it"
+    ),
+    "/api/instance-mirror/rows": (
+        "instance mirror export page of sessions and Brain rows — machine-to-machine "
+        "for a target's mirror job only (scoped service account token); a bulk "
+        "export of other people's conversations is never an agent tool"
+    ),
+    "/api/instance-mirror/children": (
+        "instance mirror export of child rows — machine-to-machine for a target's "
+        "mirror job only (scoped service account token), same reasoning as /rows"
+    ),
+    "/api/instance-mirror/eligible": (
+        "instance mirror reconcile ids — machine-to-machine for a target's mirror "
+        "job only (scoped service account token), same reasoning as /rows"
+    ),
+    "/api/admin/instance-mirror/status": (
+        "instance mirror health on the target — CLI-reachable via `agnes admin "
+        "mirror status`, deliberately never MCP-exposed per the 'operator "
+        "security-posture diagnostics' standing exemption in CONTRIBUTING.md"
+    ),
+    "/api/admin/instance-mirror/runs": (
+        "queues an instance mirror sync or reset — CLI-reachable via `agnes admin "
+        "mirror run|reset`, never MCP-exposed per the 'admin credential-provisioning "
+        "writes' standing exemption: an operator action on the pipeline the token "
+        "write provisions, copying or deleting another instance's data in bulk"
+    ),
+    "/api/admin/instance-mirror/sample": (
+        "releases copied sessions for a deliberate paid re-run — CLI-reachable via "
+        "`agnes admin mirror sample add|clear`, never MCP-exposed: it lifts a cost "
+        "gate, an operator decision about spend"
+    ),
+    "/api/admin/instance-mirror/token": (
+        "the instance mirror source token presence/set/clear — write-only vault "
+        "write; CLI-reachable via `agnes admin mirror token set|clear|status`, "
+        "never MCP-exposed (same reasoning as `/api/admin/ops-export/token`)"
     ),
     "/api/me/home-events": (
         "the Home page's own channel for reporting that a person opened Home or "

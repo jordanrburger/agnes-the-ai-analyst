@@ -182,6 +182,10 @@ webhookReceivers = softwareSystem "Webhook receivers" "Owner-registered agent an
     tags "Vendor"
 }
 
+peerAgnes = softwareSystem "Peer Agnes instance" "Another Agnes instance in an instance mirror: the source a staging instance copies finished sessions and Brain knowledge from, or the target that copies them from this one." {
+    tags "Vendor"
+}
+
 supportTracker = softwareSystem "Support tracker" "External issue tracker that receives mirrored problem reports and pushes status changes back." {
     tags "Vendor"
 }

@@ -19,7 +19,8 @@ import {
 import { pluralize } from '../../patterns/pluralize'
 import { toast } from '../../patterns/toast'
 import { LeaveGuard } from '../../patterns/leaveGuard'
-import { DETAIL_QUERY_KEY } from './keys'
+import { ALERTS_QUERY_KEY, DETAIL_QUERY_KEY } from './keys'
+import { useAlertsQuery } from './queries'
 import type { DataAppDetail } from './types'
 import type { components } from '../../api/schema'
 
@@ -30,7 +31,6 @@ type Webhook = Alerts['webhooks'][number]
 type SlackChannel = Alerts['slack_channels'][number]
 type TestResult = components['schemas']['DataAppTestResultOut']
 
-const ALERTS_KEY = (slug: string) => ['data-app-alerts', slug]
 const DELIVERIES_KEY = (slug: string) => ['data-app-alert-deliveries', slug]
 
 const EVENTS: { id: AlertEvent; label: string }[] = [
@@ -70,11 +70,7 @@ function StatusCell({ status, error }: { status: string; error?: string | null }
 export function AlertsSection({ api, app }: { api: ApiClient; app: DataAppDetail }) {
   const queryClient = useQueryClient()
   const slug = app.slug
-  const alerts = useQuery({
-    queryKey: ALERTS_KEY(slug),
-    queryFn: () => unwrap(api.GET('/api/data-apps/{slug}/alerts', { params: { path: { slug } } })),
-    retry: false,
-  })
+  const alerts = useAlertsQuery(api, slug)
   const deliveries = useQuery({
     queryKey: DELIVERIES_KEY(slug),
     queryFn: () =>
@@ -90,7 +86,7 @@ export function AlertsSection({ api, app }: { api: ApiClient; app: DataAppDetail
 
   const refresh = () =>
     Promise.all([
-      queryClient.invalidateQueries({ queryKey: ALERTS_KEY(slug) }),
+      queryClient.invalidateQueries({ queryKey: ALERTS_QUERY_KEY(slug) }),
       queryClient.invalidateQueries({ queryKey: DELIVERIES_KEY(slug) }),
       queryClient.invalidateQueries({ queryKey: DETAIL_QUERY_KEY(slug) }),
     ])

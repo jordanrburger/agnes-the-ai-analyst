@@ -176,9 +176,10 @@ def prepared_numbers_state(artifact_id: str, request: Request, user: Any = Depen
     _enabled()
     person, artifact = _person_with_report(artifact_id, request, user)
     from src.artifacts import prepared_numbers
+    from src.artifacts.ledger_access import attribute
     from src.artifacts.live_data import live_data_service
 
-    return prepared_numbers.state_of(live_data_service(), artifact, person)
+    return prepared_numbers.state_of(attribute(live_data_service(), "prepared_numbers"), artifact, person)
 
 
 @router.put("/api/me/prepared-numbers/{artifact_id}", response_model=PreparedNumbersState)
@@ -199,9 +200,10 @@ def switch_on_prepared_numbers(artifact_id: str, request: Request, user: Any = D
     person, artifact = _person_with_report(artifact_id, request, user, change=True)
     from src.artifacts import prepared_numbers
     from src.artifacts.errors import ArtifactError
+    from src.artifacts.ledger_access import attribute
     from src.artifacts.live_data import live_data_service
 
-    live = live_data_service()
+    live = attribute(live_data_service(), "prepared_numbers")
     try:
         prepared_numbers.give_consent(live, artifact, dict(user), surface="viewer")
     except ArtifactError as exc:

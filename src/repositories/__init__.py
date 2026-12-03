@@ -348,6 +348,7 @@ __all__ = [
     "artifact_spaces_repo",
     "product_events_repo",
     "ops_export_repo",
+    "instance_mirror_repo",
     "artifact_access_requests_repo",
     "artifact_ownership_transfers_repo",
     "artifact_comments_repo",
@@ -1396,6 +1397,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "ops_export": {
         PG: ("src.repositories.ops_export_pg", "OpsExportPgRepository"),
+    },
+    "instance_mirror": {
+        PG: ("src.repositories.instance_mirror_pg", "InstanceMirrorPgRepository"),
     },
     "artifact_comments": {
         PG: ("src.repositories.artifact_comments_pg", "ArtifactCommentsPgRepository"),
@@ -2767,6 +2771,10 @@ def product_events_repo() -> Any:
 
 def ops_export_repo() -> Any:
     return _build("ops_export")
+
+
+def instance_mirror_repo() -> Any:
+    return _build("instance_mirror")
 
 
 def artifact_access_requests_repo() -> Any:

@@ -1,0 +1,34 @@
+name: Merge queue ejection comment
+
+on:
+  pull_request_target:
+    types: [dequeued]
+
+permissions:
+  contents: read
+  pull-requests: write
+  actions: read
+
+concurrency:
+  group: mq-ejection-comment-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  comment:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Tell the author why the queue removed the PR and what to do next
+        run: python3 -m scripts.ci.mq_ejection_comment --repo "$REPO" --pr "$PR" --run-url "$RUN_URL" --server "$SERVER" --event-reason "$EVENT_REASON"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          SERVER: ${{ github.server_url }}
+          EVENT_REASON: ${{ github.event.reason }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

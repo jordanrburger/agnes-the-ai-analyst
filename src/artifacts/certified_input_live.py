@@ -24,6 +24,7 @@ from src.artifacts import (
     run_dispatch,
 )
 from src.artifacts.errors import ArtifactError
+from src.artifacts.ledger_access import attributed_to
 from src.artifacts.fetch_live import (
     BUDGET_EXHAUSTED,
     BUSY,
@@ -257,6 +258,7 @@ def _rows_key(key: str, run_id: str) -> str:
     return f"{key}:rows:{run_id}"
 
 
+@attributed_to("certified_input")
 def with_rows(live: Any, artifact: dict, viewer: Any, name: str, entry: dict) -> dict | None:
     base = _key(artifact, live.manifest(artifact), viewer, name)
     raw = live.cache.kv_get(_rows_key(base, str(entry[ROWS_OF])))
@@ -298,6 +300,7 @@ def _key(artifact: dict, manifest: Any, viewer: dict, name: str) -> str:
     return f"{KEY_PREFIX}:{artifact['id']}:{person_id(viewer)}:g{generation}:{mode}:{manifest.hash}:{name}"
 
 
+@attributed_to("certified_input")
 def _load(live: Any, key: str) -> dict | None:
     raw = live.cache.kv_get(key)
     try:
@@ -614,6 +617,7 @@ def _remaining_s(entry: dict) -> int:
     return max(1, int((expires - datetime.now(UTC)).total_seconds()))
 
 
+@attributed_to("certified_input")
 def _commit(run: Run, query: Any, key: str, entry: dict, lines: list[str] | None) -> dict:
     live = run.live
     ledger_key = live._viewer_ledger_key(run.artifact, run.viewer)
@@ -688,6 +692,7 @@ def _identity(artifact: dict) -> tuple[int, str, Any]:
     )
 
 
+@attributed_to("certified_input")
 def _release(live: Any, key: str) -> None:
     gone = _load(live, key)
     if gone is not None and gone.get("run_id"):
@@ -734,22 +739,15 @@ def _execute(run: Run, query: Any) -> tuple[dict, list[str] | None, float | None
     return run.entry(values, bound), lines, seconds
 
 
-def _compute(
-    run: Run, query: Any, state: certified_entries.Current, resolution: certified_entries.Resolution
-) -> tuple[dict, list[str], float | None] | Failure:
-    from src.artifacts.live_data import _ViewerQueryBusy
-    from src.query_inputs import input_refusal
-    from src.source_access.refusals import refused_connection
+def _tables(live: Any, artifact: dict, query: Any, state: certified_entries.Current, viewer: Any) -> dict | Failure:
     from src.table_registry_read_scope import ensure_table_registry_read_scope
 
-    live, viewer = run.live, run.viewer
     sql = str(state.sql)
-    assert state.definition is not None and state.values is not None
     try:
         live._assert_executable_sql(sql)
         with ensure_table_registry_read_scope():
             dependencies = live._dependencies(sql, viewer, state.input_names)
-            live._assert_remote_allowed(run.artifact, sql, dependencies["tables"], state.input_names)
+            live._assert_remote_allowed(artifact, sql, dependencies["tables"], state.input_names)
     except ArtifactError as exc:
         return Failure("invalid", exc.code, exc.message)
     except Exception:
@@ -759,10 +757,11 @@ def _compute(
             "tables_unresolved",
             "the tables this query reads could not be verified, so its rows are not kept",
         )
-    before = live._read_versions(dependencies)
-    started = time.monotonic()
-    from src.artifacts.mcp_fetch import call_gate
+    return dependencies
 
+
+def _fetched(query: Any, state: certified_entries.Current, viewer: Any, proceed: Any) -> Any:
+    assert state.definition is not None and state.values is not None
     try:
         fetched = query_inputs.fetch(
             state.definition,
@@ -770,7 +769,7 @@ def _compute(
             state.values,
             viewer,
             query_inputs.RUN_ARTIFACT,
-            call_gate(run.watch),
+            proceed,
         )
     except CertifiedQueryError as exc:
         return failure_of(exc, state)
@@ -779,6 +778,135 @@ def _compute(
         return Failure("failed", query_inputs.INPUT_FAILED, "the inputs of this query could not be fetched")
     if not query_inputs.enabled():
         return Failure(UNAVAILABLE, certified_entries.FEATURE_DISABLED, certified_entries.INPUTS_OFF_TEXT)
+    return fetched
+
+
+def _evidence(
+    live: Any,
+    resolution: certified_entries.Resolution,
+    fetched: Any,
+    before: Any,
+    dependencies: dict,
+    viewer: Any,
+    scope: dict,
+) -> dict:
+    evidence = result_records.run_evidence(
+        replace(resolution, inputs_fetched_at=fetched.fetched_at),
+        provenance.pinned_through_run(before, live._read_versions(dependencies)),
+        datetime.now(UTC),
+        person_id(viewer),
+        scope,
+    )
+    missing = {name: meta["missing_columns"] for name, meta in fetched.detail.items() if meta.get("missing_columns")}
+    if missing:
+        evidence["missing_columns"] = missing
+    return evidence
+
+
+@dataclass(frozen=True)
+class Direct:
+    state: certified_entries.Current
+    resolution: certified_entries.Resolution
+    bound: Bound
+    sql: str
+    dependencies: dict
+    before: Any
+    fetched: Any
+
+
+def direct_eligible(live: Any, artifact: dict, manifest: Any) -> bool:
+    if getattr(manifest, "fetches", None):
+        return False
+    return not (certified_entries.manifest_reads_inputs(manifest) and live._reads_passthrough_bigquery(artifact))
+
+
+def direct_inputs(live: Any, artifact: dict, query: Any, viewer: Any, proceed: Any = None) -> Direct | Failure:
+    state = certified_entries.current(query)
+    if state.lapse is not None:
+        return _lapse_failure(certified_entries.Hold(state.lapse, str(state.message)))
+    if not state.has_inputs:
+        superseded = certified_entries.CERTIFICATION_SUPERSEDED
+        return _lapse_failure(certified_entries.Hold(superseded, certified_entries.LAPSE_TEXT[superseded]))
+    resolution = certified_entries.resolution_of(state)
+    bound = binding(state, person_id(viewer))
+    refused = _gate(state, viewer)
+    if refused is not None:
+        return refused
+    dependencies = _tables(live, artifact, query, state, viewer)
+    if isinstance(dependencies, Failure):
+        return dependencies
+    before = live._read_versions(dependencies)
+    fetched = _fetched(query, state, viewer, proceed)
+    if isinstance(fetched, Failure):
+        return fetched
+    return Direct(state, resolution, bound, str(state.sql), dependencies, before, fetched)
+
+
+def direct_recheck(query: Any, direct: Direct, viewer: Any) -> Failure | None:
+    newer = certified_entries.moved(query, direct.state.certification)
+    if newer is not None:
+        return _lapse_failure(newer)
+    failure = fetch_live.fresh(lambda: _gate(direct.state, viewer))
+    if failure is None and fetch_live.fresh(lambda: binding(direct.state, person_id(viewer))) != direct.bound:
+        failure = Failure(
+            CHANGED,
+            "binding_changed",
+            "the connection or the tool settings changed while these numbers were fetched; open the report again",
+        )
+    return failure
+
+
+def direct_deliverable(
+    live: Any, artifact: dict, query: Any, direct: Direct, viewer: Any, computed_at: datetime
+) -> Failure | None:
+    failure = direct_recheck(query, direct, viewer)
+    if failure is not None:
+        return failure
+    found = fetch_live.fresh(lambda: live.repo.get(artifact["id"]))
+    if found is None or _identity(found) != _identity(artifact):
+        return Failure(
+            CHANGED,
+            "report_changed",
+            "the report's sharing or version changed while these numbers were computed; open it again",
+        )
+    served = {**direct.dependencies, "computed_at": computed_at}
+    denied = fetch_live.fresh(lambda: live._denial(query, viewer, served, check_expiry=False))
+    return Failure(CHANGED, "access_changed", denied) if denied is not None else None
+
+
+def direct_verification(live: Any, query: Any, direct: Direct, result: Any, viewer: Any) -> dict[str, Any]:
+    from src.artifacts import verified_metrics
+
+    scope = result_records.execution_scope(result.row_scope)
+    evidence = _evidence(live, direct.resolution, direct.fetched, direct.before, direct.dependencies, viewer, scope)
+    row = {"evidence": evidence, "truncated": bool(result.truncated)}
+    return verified_metrics.evaluate(query, mode="viewer", row=row, has_object=True, now=datetime.now(UTC))
+
+
+def unverifiable() -> Failure:
+    return _unverifiable()
+
+
+def _compute(
+    run: Run, query: Any, state: certified_entries.Current, resolution: certified_entries.Resolution
+) -> tuple[dict, list[str], float | None] | Failure:
+    from src.artifacts.live_data import _ViewerQueryBusy
+    from src.query_inputs import input_refusal
+    from src.source_access.refusals import refused_connection
+
+    live, viewer = run.live, run.viewer
+    sql = str(state.sql)
+    assert state.definition is not None and state.values is not None
+    dependencies = _tables(live, run.artifact, query, state, viewer)
+    if isinstance(dependencies, Failure):
+        return dependencies
+    before = live._read_versions(dependencies)
+    started = time.monotonic()
+    from src.artifacts.mcp_fetch import call_gate
+
+    fetched = _fetched(query, state, viewer, call_gate(run.watch))
+    if isinstance(fetched, Failure):
+        return fetched
     seconds = time.monotonic() - started
     try:
         with live.viewer_query_slot(viewer), bq_references.collect_source_bases() as bases:
@@ -800,18 +928,7 @@ def _compute(
         lines = _rows_lines(rows)
         live.assert_result_bytes(_stored_bytes(entry, lines))
         scope = result_records.execution_scope(result.row_scope)
-        evidence = result_records.run_evidence(
-            replace(resolution, inputs_fetched_at=fetched.fetched_at),
-            provenance.pinned_through_run(before, live._read_versions(dependencies)),
-            datetime.now(UTC),
-            person_id(viewer),
-            scope,
-        )
-        missing = {
-            name: meta["missing_columns"] for name, meta in fetched.detail.items() if meta.get("missing_columns")
-        }
-        if missing:
-            evidence["missing_columns"] = missing
+        evidence = _evidence(live, resolution, fetched, before, dependencies, viewer, scope)
         entry.update(
             expires_at=run.expires_at,
             source_bases=live._result_record(bases, sql, tables=dependencies["tables"]),
