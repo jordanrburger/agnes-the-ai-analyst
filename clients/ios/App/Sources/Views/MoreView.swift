@@ -98,6 +98,7 @@ struct MoreView: View {
       .background(Paper.canvas)
       .serverBanner()
       .navigationTitle(PhoneText.moreTitle)
+      .toolbar { SheetDoneToolbar() }
       .signOutConfirmation(isPresented: $confirmingSignOut, signingOut: $signingOut)
     }
     .tint(Paper.action)

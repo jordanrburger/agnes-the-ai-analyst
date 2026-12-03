@@ -4,13 +4,15 @@ A native SwiftUI app for talking to Agnes agents from an iPhone: sign in to an
 instance, see the agents with unread marks, open an agent's main conversation
 or a topic, start a topic, send a message, watch the answer stream in with
 tool steps folded, answer approval and question cards inline, and stop a
-running answer. The first tab, **Needs you**, lists the work still waiting on
-the person (the Inbox's Needs you section) and opens each item where it is
-handled. Push notifications tell the person when an agent answers or needs an
-approval or an answer. Two tabs sit beside **Agents**: **Artifacts**
-lists, searches and reads artifacts in the app, with their comments, and **Apps** lists apps and
-opens them in Safari. A **More** tab links to the rest of the instance in
-Safari. Nothing else: the Library, editing and sharing, channels, the rest of
+running answer. The first tab, **Home**, shows up to three Needs you items
+(with **Show all** for the full list of work still waiting on the person),
+the watched numbers and today's meetings and issues with a brief per item.
+**Team** lists the agents and their conversations, **Artifacts** lists,
+searches and reads artifacts in the app, with their comments. **Apps** (apps
+opened in Safari) and **More** (links to the rest of the instance) open from
+Home's toolbar menu. A floating Ask button starts a new topic with the default
+agent. Push notifications tell the person when an agent answers or needs an
+approval or an answer. Nothing else: the Library, editing and sharing, channels, the rest of
 the inbox and settings beyond the instance, notifications and sign-out stay on
 the web.
 
@@ -118,6 +120,10 @@ App/
       SystemPushCenter.swift        UserNotifications and UIApplication behind the PushSystem and NotificationTray seams
     NeedsYou/
       NeedsYouModel.swift           the Needs you rows, the badge count, and where a tapped row opens
+    Home/
+      HomeModels.swift              watched numbers from the monitoring brief or Home pins, findings, the change against the previous value, day feeds and briefs
+      HomeModel.swift               the Home sections loaded independently, late answers dropped, shown findings recorded once, the per-item brief
+      HomeCache.swift               the last Home on disk per server and account, swept on sign-out, replacement and 401
     Auth/
       SignInCallback.swift          PKCE, the sign-in attempt, typed-instance and callback validation
       WebSignIn.swift               ASWebAuthenticationSession wrapper
@@ -161,6 +167,8 @@ App/
       ConversationModel.swift       one conversation: history, socket, recovery, composer, cards
       AnswerExtras.swift            sources, files, artifact cards and suggestion blanks read from frames and history
     Views/                          SwiftUI screens, cards, palette
+      HomeView.swift                the Home tab: Needs you cards with Show all, Watched numbers, Today and its brief sheet
+      AgnesComposer.swift           the floating Ask button, the composer that starts a topic with the default agent, the composer accessory slot
       Chat/                         the answer renderer: Markdown blocks, SVG and diagram figures, charts, code, chips
   Resources/
     pele.global.js                  Pele 1.10.1 (MIT, pele-LICENSE.txt), the Mermaid renderer the web uses
@@ -191,9 +199,14 @@ is rendered by the bundled Pele in a bare `JavaScriptCore` context (no DOM,
 no network) and its SVG goes through the same sanitizer. Flint charts are
 drawn natively with Swift Charts.
 
-The signed-in screen is `MainTabView`: one `NavigationStack` per tab. In a
-regular-width window (the open iPhone Duo, a large iPhone in landscape) Needs
-you, Agents and Artifacts show their list beside that stack:
+The signed-in screen is `MainTabView` with three tabs, Home, Team and
+Artifacts: one `NavigationStack` per tab. Home swaps between `HomeView` and the
+full `NeedsYouView` (`AppModel.needsYouOpen`), so only the full list marks the
+inbox seen; Apps and More are sheets from Home's toolbar menu. A composer
+accessory (the dictation button) plugs in through
+`EnvironmentValues.composerAccessory`. In a
+regular-width window (the open iPhone Duo, a large iPhone in landscape) Home,
+Needs you, Team and Artifacts show their list beside that stack:
 `ListDetailView` keeps one `NavigationStack` with the same path and the same
 pushed screens in both widths and only moves the list between the stack's root
 and its own column, so a fold never recreates an open conversation.

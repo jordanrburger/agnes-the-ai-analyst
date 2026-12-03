@@ -73,6 +73,7 @@ final class ConversationModel {
   @ObservationIgnored private var visible = false
   @ObservationIgnored private var newestVisible = false
   @ObservationIgnored private var snapshotSeq: Int?
+  @ObservationIgnored private var sendsDraftWhenReady = false
 
   init(
     sessionID: String, readTarget: AgentThreadTarget, api: any ConversationBackend,
@@ -189,6 +190,19 @@ final class ConversationModel {
 
   func send() {
     send(text: draft, fromDraft: true)
+  }
+
+  func sendWhenReady(_ text: String) {
+    guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+    draft = Self.draft(draft, adding: text)
+    sendsDraftWhenReady = true
+    sendDraftIfReady()
+  }
+
+  private func sendDraftIfReady() {
+    guard sendsDraftWhenReady, canSend else { return }
+    sendsDraftWhenReady = false
+    send()
   }
 
   private func send(text raw: String, fromDraft: Bool) {
@@ -830,6 +844,7 @@ final class ConversationModel {
           Task { await reconcileIfIdle() }
         }
       }
+      sendDraftIfReady()
     case .acknowledged(let clientMsgID, _, _):
       guard let pending, clientMsgID == nil || clientMsgID == pending.clientMsgID else { return }
       items.markPersisted(itemID: pending.itemID)

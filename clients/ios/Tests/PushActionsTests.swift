@@ -133,7 +133,7 @@ final class PushActionsTests: XCTestCase {
       pushInbox: { [originA] api in api.origin.absoluteString == originA ? inboxA : inboxB },
       dismissSheets: { sheets.dismissals += 1 }, conversationLookup: { _ in lookup })
     model.sceneActive = true
-    model.tab = .agents
+    model.tab = .team
     if restored { await model.restore() }
     return Harness(
       model: model, push: push, tray: tray, system: system, check: check, inboxA: inboxA, inboxB: inboxB, clock: clock,
@@ -304,7 +304,8 @@ final class PushActionsTests: XCTestCase {
   func testAnUnknownNotificationShowsNeedsYouWithAMessage() async {
     let harness = await makeHarness()
     await harness.model.handleTap(tap("gone"))
-    XCTAssertEqual(harness.model.tab, .needsYou)
+    XCTAssertEqual(harness.model.tab, .home)
+    XCTAssertTrue(harness.model.needsYouOpen)
     XCTAssertEqual(harness.model.notice, PhoneText.itemUnavailable)
     XCTAssertEqual(harness.external.urls, [])
 
@@ -388,7 +389,7 @@ final class PushActionsTests: XCTestCase {
     XCTAssertEqual(harness.tray.pending, [])
     XCTAssertEqual(harness.tray.schedules.map(\.delay), [nil])
     XCTAssertNil(harness.tray.schedules.first?.content.sound)
-    XCTAssertEqual(harness.model.tab, .agents)
+    XCTAssertEqual(harness.model.tab, .team)
   }
 
   func testAReminderOfAnotherBindingOrGenerationIsNotScheduled() async {
@@ -552,13 +553,14 @@ final class PushActionsTests: XCTestCase {
         sessionID: "s1", registrationID: "dev-a", generation: 1, requestID: "r1", deliveryID: "d1", kind: "approval"))
     guard case .agent(let route) = harness.model.path.first else { return XCTFail("expected the conversation") }
     XCTAssertEqual(route.requestID, "r1")
-    XCTAssertEqual(harness.model.tab, .agents)
+    XCTAssertEqual(harness.model.tab, .team)
 
     harness.lookup.rows = []
     harness.lookup.state = .failure(.server(status: 404, code: nil, message: nil))
     await harness.model.handleTap(
       PushPayload(sessionID: "s9", registrationID: "dev-a", generation: 1, deliveryID: "d2", kind: "answer"))
-    XCTAssertEqual(harness.model.tab, .needsYou)
+    XCTAssertEqual(harness.model.tab, .home)
+    XCTAssertTrue(harness.model.needsYouOpen)
     XCTAssertEqual(harness.model.notice, PhoneText.notificationUnavailable)
     for _ in 0..<20 { await Task.yield() }
     let opened = await harness.inboxA.opened
@@ -602,7 +604,8 @@ final class PushActionsTests: XCTestCase {
     await harness.model.handleTap(
       PushPayload(sessionID: nil, registrationID: "dev-b", generation: 5, kind: PushPayload.summaryKind))
     XCTAssertEqual(harness.model.session?.origin, originB)
-    XCTAssertEqual(harness.model.tab, .needsYou)
+    XCTAssertEqual(harness.model.tab, .home)
+    XCTAssertTrue(harness.model.needsYouOpen)
     XCTAssertEqual(harness.check.checks, 0)
     XCTAssertNil(harness.model.notice)
   }
