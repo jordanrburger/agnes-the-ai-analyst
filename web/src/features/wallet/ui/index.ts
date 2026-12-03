@@ -14,7 +14,7 @@ export {
 } from './ControlResult'
 export { CopyButton, CopyIdButton, type CopyButtonProps } from './CopyButton'
 export {
-  BASIS_TEXT,
+  basisText,
   DOCUMENTATION_PATH,
   METRIC_DEFINITIONS,
   type MetricBasis,
