@@ -2177,10 +2177,12 @@ def test_a_phone_that_can_decide_gets_approve_and_deny_only_for_a_non_critical_a
     session = _session_for("analyst@test.com")
     chat_session_repo().set_title(session, "Q3 revenue report")
     question = {"type": "question_request", "request_id": "q-1", "timeout_seconds": 300}
-    frames = (_safe_approval(), _mail_approval(), _public_approval(), question)
+    shell = _approval("appr-shell", "Bash", {"command": "rm -rf /tmp/x"})
+    frames = (_safe_approval(), _mail_approval(), _public_approval(), shell, question)
     live = _card_live(session, *frames)
     _raise_cards(live, *frames)
     assert live.decidable_approvals == {"appr-safe"}
+    assert [frame.get("decidable") for frame in frames] == [True, False, False, False, None]
     for row in _deliveries():
         assert _run(row)["status"] == "sent"
     sent = _sent_by_phone(apns_calls.calls)

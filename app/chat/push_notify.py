@@ -143,10 +143,19 @@ class ChatPushNotifier:
         self._spawn(self._run_enqueue(recipient, intent))
 
     async def classify_card(self, live: LiveSession, frame: dict) -> None:
-        request_id = frame.get("request_id")
-        if frame.get("type") != "approval_request" or not request_id or not apns_enabled():
+        if frame.get("type") != "approval_request":
             return
-        if await asyncio.to_thread(approval_level.decidable_from_notification, frame):
+        frame["decidable"] = False
+        request_id = frame.get("request_id")
+        if not request_id:
+            return
+        try:
+            decidable = await asyncio.to_thread(approval_level.decidable_from_notification, frame)
+        except Exception:
+            logger.warning("approval classification failed for session %s", live.chat_id, exc_info=True)
+            return
+        frame["decidable"] = bool(decidable)
+        if decidable:
             live.decidable_approvals.add(request_id)
 
     def cards_if_recipient_absent(self, live: LiveSession, recipient: str | None) -> None:

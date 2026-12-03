@@ -1070,7 +1070,11 @@ answering cards and the first-answer rule work with the switch off.
    `opens_sharing` both false, independent of the `approval_levels` switch; a missing
    tool or arguments, a plan, a shell or exec-style tool such as `Bash`, a file write
    or edit tool, or a classifier error is not decidable), kept on `LiveSession.decidable_approvals` and carried by `PushIntent`
-   into the ledger row, so a re-armed card keeps it. Questions and every other card
+   into the ledger row, so a re-armed card keeps it. The same result is stamped on
+   every `approval_request` frame as `decidable` before it fans out, whether push is
+   on or not (false when the classification fails), so the pending-card replay to a
+   reconnecting client carries it too; it is not part of the agent API's
+   `APPROVAL_REQUEST` event. Questions and every other card
    keep `AGNES_NEEDS_YOU`.
 8. *Measurement.* Independently of push and of the Inbox, `ChatCardFacts`
    (`app/chat/card_facts.py`) keeps one `chat_card_facts` row per card a person
