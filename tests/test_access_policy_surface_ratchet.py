@@ -421,6 +421,11 @@ EXEMPT_WITH_REASON: dict[str, str] = {
         "granted, by comparing registry locations against the caller's grants; it returns names only and reads "
         "or returns no row, column or value"
     ),
+    "src/source_access/catalog_names.py::_rewritten_paths": (
+        "replaces warehouse paths in a statement with the catalog names of registered tables the caller is "
+        "granted, before any check reads it; it returns statement text only, and the rewritten statement then "
+        "runs through the same policy-covered query path as one typed with catalog names"
+    ),
     "app/api/metric_approvals.py::_authorize": (
         "refuses a metric approval action when the caller cannot reach the metric's registered tables; it "
         "compares registry table names against the caller's grants and reads or returns no row, column or value"
