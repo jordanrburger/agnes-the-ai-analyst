@@ -273,7 +273,7 @@ def mirror_eligible(
     cutoff = _since(since)
     if child:
         try:
-            body = export.eligible_children_page(name, child, _ids(roots, "roots"))
+            body = export.eligible_children_page(name, child, _ids(roots, "roots"), cutoff)
         except ValueError:
             raise HTTPException(status_code=422, detail=_INVALID_CHILD) from None
     else:

@@ -133,10 +133,13 @@ def eligible_page(entity: str, after: str | None, limit: int, since: str | None 
     return {"wire": WIRE_VERSION, "entity": spec.name, "ids": ids, "next": ids[-1] if len(ids) == size else None}
 
 
-def eligible_children_page(entity: str, child_name: str, root_ids: Sequence[str]) -> dict[str, Any]:
+def eligible_children_page(
+    entity: str, child_name: str, root_ids: Sequence[str], since: str | None = None
+) -> dict[str, Any]:
     spec = root(entity)
     sub = child(entity, child_name)
-    pairs = _repo().eligible_child_ids(spec, sub, [str(value) for value in root_ids][:MAX_ROOT_IDS], strict=_strict())
+    ids = [str(value) for value in root_ids][:MAX_ROOT_IDS]
+    pairs = _repo().eligible_child_ids(spec, sub, ids, strict=_strict(), since=since)
     return {
         "wire": WIRE_VERSION,
         "entity": spec.name,
