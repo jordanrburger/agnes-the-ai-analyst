@@ -8080,6 +8080,41 @@ def test_a_failed_answer_to_a_parked_approval_leaves_the_surface_to_the_answer_t
     asyncio.run(_run())
 
 
+def test_a_parked_approval_written_before_its_delivery_failed_stays_the_winner(manager: ChatManager, monkeypatch):
+    async def _run():
+        from app.chat.manager import DeliveryOutcome
+
+        class _DrainFailsHandle(FakeHandle):
+            @property
+            def stdin(self):
+                outer = self
+
+                class _Stdin:
+                    def write(self, b: bytes) -> None:
+                        outer._stdin_buf.append(b)
+
+                    async def drain(self) -> None:
+                        raise ConnectionResetError("runner pipe closed after the write")
+
+                return _Stdin()
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        live.handle = _DrainFailsHandle()
+        _parked_card(live)
+        recorded = _recorded_outcomes(manager, monkeypatch)
+        phone = await manager.deliver_approval_decision(
+            s.id, "appr-1", "allow", sender_email="u@x", answered_from="iphone"
+        )
+        web = await manager.deliver_approval_decision(s.id, "appr-1", "deny", sender_email="u@x", answered_from="web")
+        assert phone.outcome is DeliveryOutcome.FAILED
+        assert (web.outcome, web.reason) == (DeliveryOutcome.FAILED, "already_answered")
+        await _resolve(manager, live)
+        assert [(r["outcome"], r["resolved_surface"]) for r in recorded] == [("approved", "iphone")]
+
+    asyncio.run(_run())
+
+
 def test_retiring_a_card_whose_answer_never_reached_the_runner_records_no_surface(manager: ChatManager, monkeypatch):
     async def _run():
         from app.chat.manager import DeliveryOutcome

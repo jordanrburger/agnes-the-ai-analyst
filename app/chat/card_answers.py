@@ -127,11 +127,16 @@ class CardAnswers:
         except BaseException:
             from app.chat.manager import Delivery, DeliveryOutcome
 
-            self._settle(card, entry, Delivery(DeliveryOutcome.FAILED), release=not entry.sent)
+            self._settle(card, entry, Delivery(DeliveryOutcome.FAILED), release=not entry.sent and not entry.accepted)
             raise
         finally:
             _SENDING.reset(token)
-        self._settle(card, entry, result, release=definitely_unsent(result) or (_uncertain(result) and not entry.sent))
+        self._settle(
+            card,
+            entry,
+            result,
+            release=not entry.accepted and (definitely_unsent(result) or (_uncertain(result) and not entry.sent)),
+        )
         return Answered(FIRST, result)
 
     def _settle(self, card: Card, entry: _Answer, result: Any, *, release: bool) -> None:
