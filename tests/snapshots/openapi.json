@@ -259688,7 +259688,7 @@
     },
     "/api/artifacts/{artifact_id}/comments/{thread_id}/reactions": {
       "put": {
-        "description": "Set or take back your reaction (`up`, `down` or `heart`) on the thread's opening comment or one of its\nreplies. Whoever may reply may react, never to their own comment (`403`). Answers the whole thread, each\ncomment with its `reactions`.",
+        "description": "Set or take back your reaction (`up`, `down` or `heart`) on the thread's opening comment or one of its\nreplies. Whoever may reply may react, never to their own comment (`403`). Answers the whole thread, each\ncomment with its `reactions`. Only a person in their own browser session reacts: a personal access token, an\nagent, a chat credential or an admin's view-as get `403 interactive_session_required`.",
         "operationId": "set_comment_reaction_api_artifacts__artifact_id__comments__thread_id__reactions_put",
         "parameters": [
           {
