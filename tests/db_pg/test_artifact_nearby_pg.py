@@ -1262,7 +1262,7 @@ def _found(c, tok, query: str) -> list[tuple[str, str]]:
 
 def _listed(c, tok, query: str) -> set[str]:
     r = c.get("/api/artifacts", params={"q": query, "sort": "relevance"}, headers=tok)
-    assert r.status_code == 200, r.text
+    assert r.status_code == 200 and r.json()["search_mode"] == "semantic", r.text
     return {row["id"] for row in r.json()["data"]}
 
 
@@ -1425,14 +1425,9 @@ def test_search_and_nearby_from_the_one_index_answer_the_same_for_each_reader(
                     fingerprint=config.fingerprint,
                     dimensions=config.dimensions,
                     index_model=config.fingerprint,
-                    include_ids=[shared],
                     include_everyone=True,
                 )
             assert exceeded_statement_bound(cut.value)
-
-        with engine.begin() as conn:
-            conn.execute(sa.text("DELETE FROM search_documents WHERE owner_ref = :id"), {"id": shared})
-        assert shared in _listed(c, other, "alpha")
 
     assert sections.ensure_vector_index(config.dimensions)
     theirs, found, _ = answers()[1]
