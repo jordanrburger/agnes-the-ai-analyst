@@ -44,7 +44,7 @@ find_secrets = _load("scan_secrets", RC_SCRIPTS / "scan_secrets.py").find_secret
 domains = _load("rc_domains", RC_SCRIPTS / "domains.py")
 reporter = _load("rc_linear_report", RC_SCRIPTS / "linear_report.py")
 domain_for_key = reporter.with_upgrade_domain(domains.domain_for, UPGRADE_DOMAIN)
-group_key = _load("rc_summarize_junit", RC_SCRIPTS / "summarize_junit.py").group_key
+summary = _load("rc_summarize_junit", RC_SCRIPTS / "summarize_junit.py")
 
 
 def load_jsonl(path: Path) -> list[dict]:
@@ -64,6 +64,10 @@ def findings(run: Path) -> dict[str, dict]:
     for override in load_jsonl(run / "triage" / "lead.jsonl"):
         if override["id"] in out:
             out[override["id"]].update({k: v for k, v in override.items() if k not in ("id", "charter")})
+    if any(finding.get("key") is not None or finding.get("tests") is not None for finding in out.values()):
+        keys = suite_keys(run)
+        for finding in out.values():
+            finding["suite_keys"] = keys
     return out
 
 
@@ -85,36 +89,40 @@ def priority_of(finding: dict, plain: dict) -> str:
     return "low"
 
 
-def is_suite_node(node: str) -> bool:
-    path = node.split("::", 1)[0]
-    return path.startswith(SUITE_PREFIX) and (HERE.parents[4] / path).is_file()
+def suite_keys(run: Path) -> dict[str, str]:
+    keys: dict[str, str] = {}
+    root = run / SUITE_CHARTER
+    for path in sorted(root.rglob("*.xml")):
+        try:
+            cases = summary.parse_junit(path)
+        except summary.InputError as error:
+            raise SystemExit(f"{path.relative_to(run)}: unreadable junit ({type(error).__name__})") from None
+        keys.update({case.node_id: summary.group_key(case.node_id)[0] for case in cases})
+    for path in sorted(root.rglob("result.json")):
+        for found in json.loads(path.read_text()).get("findings") or []:
+            keys[found["key"]] = found["key"]
+            keys.update(dict.fromkeys(found.get("node_ids") or [], found["key"]))
+    return keys
+
+
+def suite_names(finding: dict) -> list[str]:
+    key, tests = finding.get("key"), finding.get("tests")
+    names = ([] if key is None else [key]) + ([] if tests is None else tests if isinstance(tests, list) else [tests])
+    if not all(isinstance(name, str) and name.strip() for name in names):
+        raise SystemExit(f"{finding['id']}: key must be text and tests a list of test node ids")
+    return [name.strip().removeprefix(SUITE_PREFIX) for name in names]
 
 
 def keys_of(finding: dict) -> list[str]:
-    keys = []
-    key = finding.get("key")
-    if key is not None:
-        if not isinstance(key, str) or not key.strip():
-            raise SystemExit(f"{finding['id']}: key must be a finding key of result.json")
-        key = key.strip()
-        is_node = "::" in key
-        if SUITE_PREFIX in key or (
-            is_node
-            and (not is_suite_node(SUITE_PREFIX + key) or domains.normalize(key) != SUITE_PREFIX + key or group_key(key)[0] != key)
-        ):
-            raise SystemExit(f"{finding['id']}: key is not a key of result.json; put node ids in tests")
-        keys.append(key)
-    tests = finding.get("tests")
-    if tests is None:
-        tests = []
-    if not isinstance(tests, list) or not all(isinstance(t, str) and t.strip() for t in tests):
-        raise SystemExit(f"{finding['id']}: tests must be a list of test node ids")
-    nodes = [domains.normalize(test) for test in tests]
-    outside = [node for node in nodes if not is_suite_node(node)]
-    if outside:
-        raise SystemExit(f"{finding['id']}: {shown(outside)} names no test file under {SUITE_PREFIX}")
-    keys += [group_key(node.removeprefix(SUITE_PREFIX))[0] for node in nodes]
-    return list(dict.fromkeys(keys))
+    names = suite_names(finding)
+    known = finding.get("suite_keys") or {}
+    unknown = [name for name in names if name not in known]
+    if unknown:
+        raise SystemExit(
+            f"{finding['id']}: {shown(unknown)} is in no result.json or junit under {SUITE_CHARTER}/; copy the name "
+            "from there (re-run the test with --junitxml when there is none)"
+        )
+    return list(dict.fromkeys(known[name] for name in names))
 
 
 def fingerprints_of(finding: dict) -> list[str]:
@@ -684,14 +692,19 @@ def refuse_unmarked(team: str, run: Path, ledger_rows: list[dict]) -> None:
     known = findings(run)
     problems = []
     for row in ledger_rows:
-        marks = {fp for m in members_of(row) if m in known for key in keys_of(known[m]) for fp in [reporter.fingerprint(key)]}
-        if not marks or target_state(row["issue"]) != (team, True):
+        members = [known[m] for m in members_of(row) if m in known]
+        if not any(m["charter"] == SUITE_CHARTER or suite_names(m) for m in members):
             continue
-        problems += [
-            f"add the line '{reporter.FINGERPRINT_PREFIX}{fp}' to the description of {row['issue']}"
-            for fp in sorted(marks)
-            if row["issue"] not in open_matches(team, fp)
-        ]
+        if target_state(row["issue"]) != (team, True):
+            continue
+        for fp in dict.fromkeys(fp for member in members for fp in fingerprints_of(member)):
+            found = open_matches(team, fp)
+            if not found:
+                problems.append(
+                    f"add the line '{reporter.FINGERPRINT_PREFIX}{fp}' to the description of {row['issue']}"
+                )
+            elif found != [row["issue"]]:
+                problems.append(f"{row['finding']} is filed as {row['issue']} but open as {sorted(found)}: keep one open")
     if problems:
         raise SystemExit("; ".join(problems) + "; then re-run --apply")
 

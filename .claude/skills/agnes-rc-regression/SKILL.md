@@ -237,7 +237,7 @@ copy the token anywhere.
    When upstream's `rc-regression.yml` ran for this candidate (its `rc-regression-s0` artifact
    holds the candidate's build in `version-rc-qa.json`, and the run's inputs name the candidate's commit),
    use its results instead of a serial run of your own (several hours on a stack-scoped PAT): download the
-   `rc-regression-*` artifacts (`gh run download <run id> -R keboola/agnes-the-ai-analyst --pattern 'rc-regression-*'`),
+   `rc-regression-*` artifacts (`gh run download <run id> -R keboola/agnes-the-ai-analyst --pattern 'rc-regression-*' -D $RUN/baseline/suite`),
    which hold one junit per instance and shard under `s3/<candidate|baseline>/<shard>/`, the re-runs under
    `s4/rerun/`, and `rc-regression-semaphore` with the classified `result.json`. It ran the candidate's
    tests on both instances in the converged configuration, so there is no "not compared" class. Run on both
