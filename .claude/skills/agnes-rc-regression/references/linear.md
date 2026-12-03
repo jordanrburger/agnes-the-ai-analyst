@@ -13,9 +13,9 @@ reach the filing script only as findings: write each confirmed one to
 `$RUN/baseline/` and its plain-language text in
 `$RUN/triage/plain/findings_plain.json` like every other finding, before filing. The format follows
 the earlier QA epics (label `QA`: TEAG-590, TEAG-687, TEAG-762, TEAG-894);
-list them with `linear issue list --team TEAG --all-states --label QA` (children
+list them with `linear issue list --team TEAG --all-states --all-assignees --limit all --label QA` (children
 carry `QA` too: take the ones without a parent issue) and
-read the newest one before filing, and match it where it has moved on.
+read the most recently created one before filing, and match it where it has moved on.
 
 ## The parent
 
@@ -36,7 +36,7 @@ read the newest one before filing, and match it where it has moved on.
   a total line above the sections sums them.
 - Attach a `Prompt` document (`linear document create --issue <parent>`), also to
   a parent the daily run created without one, before filing children:
-  copy the Prompt of the previous QA epic and change only the epic link and
+  copy the Prompt of the most recent QA epic that has one and change only the epic link and
   title, the candidate build and commit (`git log <commit>..origin/main`), and
   what Urgent means for this release. A second run of the same day adds its
   build and commit to that Prompt instead of replacing them.
@@ -69,7 +69,7 @@ rest after triage. Tell the operator about every Urgent child at once.
 1. Map every finding to existing TEAG issues: first the children of every
    top-level issue (parent) labelled `QA`, including the one this run files into (an earlier run
    of the same day may have filed the same defect there) (`linear issue list --team TEAG --all-states
-   --label QA`, then each parent's sub-issues, open and closed), then anything
+   --all-assignees --limit all --label QA`, then each parent's sub-issues, open and closed), then anything
    else (read the issue, not just its title), into
    `$RUN/triage/linear_map.jsonl`: `{finding, match, match_state, relation,
    why}` with relation `duplicate`, `incomplete-fix`, `related` or null. A
@@ -94,7 +94,8 @@ rest after triage. Tell the operator about every Urgent child at once.
    the fingerprints up in Linear and refuses to file a finding that is already
    open, or two findings of one run that are the same failure; map or merge
    them. Two runs that file at the same moment are not serialized. When the issue a suite finding duplicates has
-   no such line, add the line to its description.
+   no such line, add the line to its description; `--apply` prints which line is
+   missing where.
 
 ## Filing
 

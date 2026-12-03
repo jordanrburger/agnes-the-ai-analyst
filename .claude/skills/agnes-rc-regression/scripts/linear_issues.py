@@ -531,7 +531,7 @@ def plan(args) -> list[dict]:
                 "title": title,
                 "priority": priority_of(finding, plain or {}),
                 "labels": labels_of(finding),
-                "fingerprints": {} if reuse else {fid: fingerprints_of(finding)},
+                "fingerprints": {fid: fingerprints_of(finding)},
                 "body": str(out / f"{fid}.md"),
                 "zip": str(archive) if archive else None,
             }
@@ -566,14 +566,25 @@ def linear(*argv: str) -> str:
     return result.stdout
 
 
+OPEN_MATCHES_QUERY = """
+query($key: String!, $text: String!, $closed: [String!]!, $first: Int!) {
+  issues(first: $first, filter: {
+    team: {key: {eq: $key}}, description: {contains: $text}, state: {type: {nin: $closed}}
+  }) {
+    nodes { id identifier url createdAt archivedAt description state { type } comments(first: 1) { nodes { body } } }
+  }
+}
+"""
+
+
 def open_matches(team: str, fp: str) -> list[str]:
     variables = {
         "key": team,
         "text": reporter.FINGERPRINT_PREFIX + fp,
+        "closed": list(reporter.CLOSED_STATE_TYPES),
         "first": reporter.PAGE_SIZE,
-        "comments": reporter.COMMENT_PAGE_SIZE,
     }
-    answer = json.loads(linear("api", reporter.MATCHES_QUERY, "--variables-json", json.dumps(variables)))
+    answer = json.loads(linear("api", OPEN_MATCHES_QUERY, "--variables-json", json.dumps(variables)))
     data = answer.get("data") or {}
     if answer.get("errors") or "issues" not in data:
         raise RuntimeError("linear api gave no issues for the fingerprint lookup")
@@ -582,18 +593,32 @@ def open_matches(team: str, fp: str) -> list[str]:
 
 def refuse_duplicates(team: str, rows: list[dict]) -> None:
     owners: dict[str, dict[str, str]] = {}
+    creating: dict[str, set[str]] = {}
     for row in rows:
         for member, marks in row["fingerprints"].items():
             for fp in marks:
-                owners.setdefault(fp, {})[member] = row["finding"]
+                owners.setdefault(fp, {})[member] = row["target"] or row["finding"]
+                if row["action"] == "create":
+                    creating.setdefault(fp, set()).add(member)
     problems = []
     for fp, members in owners.items():
         if len(set(members.values())) > 1:
-            problems.append(f"{sorted(members)} are the same failure: merge them in merge.json or close one as resolved")
-        for issue in open_matches(team, fp):
             problems.append(
-                f"{sorted(members)} already open as {issue}: map each as a duplicate in linear_map.jsonl"
+                f"{sorted(members)} are the same failure: merge them in merge.json, map them to the same issue "
+                "or close one as resolved"
             )
+        found = open_matches(team, fp)
+        if fp in creating:
+            problems += [
+                f"{sorted(creating[fp])} already open as {issue}: map each as a duplicate in linear_map.jsonl"
+                for issue in found
+            ]
+        else:
+            for target in sorted(set(members.values()) - set(found)):
+                print(
+                    f"{sorted(members)}: add the line '{reporter.FINGERPRINT_PREFIX}{fp}' to the description of {target}",
+                    file=sys.stderr,
+                )
     if problems:
         raise SystemExit("; ".join(problems) + "; then re-run --apply")
 

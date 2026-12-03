@@ -21,8 +21,8 @@ One JSON object per line:
 | `baseline_result` | string or null | the same steps on `<baseline-instance>`: `reproduces`, `does-not-reproduce` or `cannot-run: <reason>`; null when the baseline comparison is invalid |
 | `regression_of` | string or null | the scope item or PR it regresses, or the triage verdict text |
 | `domain` | string, optional | the `domain:*` label of the domain that owns the defect, from `labels` in `tests/remote/domains.yaml`; leave it out when no domain clearly owns it |
-| `tests` | list of node ids | required to file a finding of the deterministic suite (`baseline`): its failing tests, e.g. `tests/remote/test_smoke.py::test_x` |
-| `key` | string | instead of `tests`: the finding's `key` in the run's `result.json`, e.g. `upgrade:migrations`, which names no test |
+| `tests` | list of node ids | required to file a finding of the deterministic suite (`baseline`) that has no `key`: its failing tests, e.g. `tests/remote/test_smoke.py::test_x` |
+| `key` | string | the finding's exact `key` in the run's `result.json`, e.g. `upgrade:migrations`; use it instead of `tests` whenever the run has a `result.json`, because the daily run identifies the failure by it |
 | `status` | `confirmed` \| `unconfirmed` | set by the confirmation rule |
 
 The lead may add `lead_note`, and after triage `status` may also be
