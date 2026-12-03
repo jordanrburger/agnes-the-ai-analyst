@@ -172,21 +172,35 @@ def settle(page: Any, idle: bool = True) -> None:
     page.wait_for_timeout(300)
 
 
-def run_step(page: Any, step: Step, idle: bool = True) -> None:
+def find_frame(page: Any, part: str) -> Any:
+    deadline = time.monotonic() + STEP_TIMEOUT_MS / 1000
+    while time.monotonic() < deadline:
+        for frame in page.frames:
+            if frame is not page.main_frame and part in frame.url:
+                return frame
+        page.wait_for_timeout(200)
+    seen = [frame.url for frame in page.frames if frame is not page.main_frame] or ["none"]
+    raise LookError(f"--frame: no frame whose address contains {part!r}; frames on the page: {', '.join(seen)}")
+
+
+def run_step(page: Any, step: Step, idle: bool = True, frame_part: str | None = None) -> None:
     from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
+    scope = find_frame(page, frame_part) if frame_part else page
     if step.kind == "click":
-        locate_click_target(page, step.value).click(timeout=STEP_TIMEOUT_MS)
+        locate_click_target(scope, step.value).click(timeout=STEP_TIMEOUT_MS)
     elif step.kind == "press":
+        if frame_part and page.evaluate("() => document.activeElement?.tagName") not in ("IFRAME", "FRAME"):
+            scope.evaluate("() => window.focus()")
         page.keyboard.press(step.value)
     elif step.kind == "fill":
         label, sep, text = step.value.partition("=")
         if not sep:
             raise LookError(f"fill: expected LABEL=TEXT, got {step.value!r}")
-        locate_field(page, label.strip()).fill(text)
+        locate_field(scope, label.strip()).fill(text)
     elif step.kind == "wait":
         try:
-            page.get_by_text(step.value).filter(visible=True).first.wait_for(timeout=STEP_TIMEOUT_MS)
+            scope.get_by_text(step.value).filter(visible=True).first.wait_for(timeout=STEP_TIMEOUT_MS)
         except PlaywrightTimeout as exc:
             raise LookError(f"wait: {step.value!r} did not appear within {STEP_TIMEOUT_MS // 1000} s") from exc
     settle(page, idle)
@@ -236,7 +250,7 @@ def capture_cell(
         stem = f"{slug_for(path)}-{width}-{theme}"
         for step in args.steps:
             try:
-                run_step(page, step, idle)
+                run_step(page, step, idle, args.frame)
             except (LookError, PlaywrightError) as exc:
                 shot = out_dir / f"{stem}-failed.png"
                 page.screenshot(path=str(shot), full_page=True, animations="disabled")
@@ -368,6 +382,11 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--press", action=StepAction, help="press keys, e.g. Escape or Control+K")
     parser.add_argument("--fill", action=StepAction, help="type into a field: 'LABEL=TEXT'")
     parser.add_argument("--wait", action=StepAction, help="wait until this text is visible")
+    parser.add_argument(
+        "--frame",
+        help="run --click, --press, --fill and --wait inside the frame whose address contains this text "
+        "(an artifact in the reader, e.g. artifacts.localhost)",
+    )
     parser.add_argument(
         "--while-loading",
         action="store_true",
