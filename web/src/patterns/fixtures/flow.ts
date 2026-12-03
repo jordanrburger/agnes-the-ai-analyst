@@ -327,7 +327,7 @@ export const DECISION_EDGES: FlowEdgeSpec[] = [
 export const ROW_LANES: FlowLane[] = [
   {
     id: 'agnes',
-    label: 'Agnes',
+    label: 'Built in',
     subtitle: 'Data, checks, artifacts',
     color: 'slate',
     glyph: 'action',
