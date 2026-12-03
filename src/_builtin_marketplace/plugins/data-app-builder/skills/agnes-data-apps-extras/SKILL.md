@@ -151,32 +151,26 @@ substitute for a real build — and do not push the unbuilt source change to
 the draft's branch either. Any push to a draft's branch auto-reloads the
 running draft (`_reload_pushed_drafts` in `app/api/data_apps_git.py` restarts
 it on every push its commits land on), so a source-only push leaves the
-draft running with the new source against the old, now-mismatched `dist/` —
-the same half-deployed state step 4 exists to avoid, triggered by the push
-itself rather than by any explicit deploy call. Instead:
-1. Keep the source change as a local commit in your own checkout only —
-   **never push it to the draft's branch.**
-2. Diff from the draft's *remote* tip, not the local branch ref or a SHA
-   recorded earlier in the session — once you've committed locally, the
-   branch ref *is* your commit, so `git diff <branch>` emits nothing; and
-   if a follow-up edit reuses the same checkout (§2's rebase keeps prior
-   unpushed commits), a SHA recorded before only the first edit omits that
-   first edit from the next patch, which then fails to apply. The remote
-   tip is always the right base because it only moves once the human has
-   actually pushed: `git fetch origin <branch> && git diff --binary
-   origin/<branch> HEAD`. This captures every local commit cumulatively,
-   including earlier unpushed edits.
-3. Hand the resulting patch to the user in chat, verbatim, together with
-   the remote tip's SHA and the exact reason the build can't happen here
-   (no npm registry / wrong-arch binary / etc.). **Do not write it to the
-   draft's `description`** (`data_app_set_description` replaces the whole
-   field — it would erase any summary a human already wrote there, and
-   applying the patch doesn't restore it). The SHA lets them verify the
-   patch still applies to a clean checkout of the draft branch.
-4. Tell the user: apply that patch, run the real build, and push source and
-   rebuilt `dist/` **together as one commit** — that single push is the only
-   one that should reach the draft branch, so the auto-reload it triggers
-   serves a consistent build. Stop here yourself — push nothing.
+draft running with the new source against the old, now-mismatched `dist/`.
+Instead:
+1. Make the source edit in your checkout as normal, but **never push it**
+   — not even as a standalone patch tied to a recorded base SHA. The
+   draft's Code tab can commit to the same branch while you're working
+   (§2's rebase only covers what existed *before* you started), so a base
+   you fetched or recorded earlier can go stale under you; a patch built
+   against it can silently drop or revert whatever landed after. There is
+   no safe way from this sandbox to guarantee a handed-over patch still
+   matches the draft's current state once a human applies it.
+2. Show the user the change itself — the diff, inline, in your reply — and
+   the exact reason the build can't happen here (no npm registry /
+   wrong-arch binary / etc.). That's already a complete, accurate record;
+   it doesn't need a separate applicable-patch artifact to be useful.
+3. Tell the user: pull the draft branch fresh themselves, make the same
+   change, run the real build, and push source and rebuilt `dist/`
+   **together as one commit** — that single push is the only one that
+   should reach the draft branch, so the auto-reload it triggers serves a
+   consistent build. Discard your own local commit; it was never meant to
+   be pushed or handed over. Stop here yourself — push nothing.
 
 A hand-patched `dist/` is a last resort, not a routine path: if you take it,
 say so explicitly to the user (never silently), and flag in the same place

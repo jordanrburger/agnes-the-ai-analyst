@@ -5,7 +5,8 @@
   prebuilt `dist/` bundle when it can't — nor push an unbuilt source change
   to the draft's branch, since any push auto-reloads the running draft and a
   source-only push would redeploy it against a stale `dist/`. Instead they
-  hand the human a patch in chat (never in the draft's description, which
-  would overwrite any summary already there) and tell them to apply it,
-  rebuild, and push source plus rebuilt `dist/` together. See the
+  show the human the change and the reason inline in chat and tell them to
+  pull the draft fresh, reapply it, rebuild, and push source plus rebuilt
+  `dist/` together — no separate applicable patch, since a base recorded
+  from this sandbox can go stale under a concurrent Code-tab save. See the
   `agnes-data-apps-extras` skill, §2b.
