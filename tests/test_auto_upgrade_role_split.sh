@@ -1731,23 +1731,35 @@ run_scenario spa-startup
 APP_DIR="$tmp/opt/agnes"
 IMAGE_REPO=fixture
 IMAGE_TAG=fixture
+EFFECTIVE_AGNES_TAG=$IMAGE_TAG
 EXTRACT_CONTAINER=extractcid123
-export APP_DIR IMAGE_REPO IMAGE_TAG EXTRACT_CONTAINER
+export APP_DIR IMAGE_REPO IMAGE_TAG EFFECTIVE_AGNES_TAG EXTRACT_CONTAINER
 mkdir -p "$APP_DIR/static"
 awk '/^if command -v agnes_publish_spa_or_detach / { capture=1 } capture { if (/^COMPOSE_UP_OK=0/) exit; print }' \
     "$repo_root/infra/modules/customer-instance/startup-script.sh.tpl" | sed 's/\$\$/\$/g' > "$tmp/spa-startup.sh"
 cat > "$fake_bin/docker" <<'FAKE'
 #!/bin/bash
-printf 'sha256:fixture\n'
+printf 'docker %s\n' "$*" >> "$TRANSCRIPT"
+case "$1:$2:$5" in
+    image:inspect:fixture:pinned) printf 'sha256:pinned\n' ;;
+    image:inspect:*|inspect:--format:*) printf 'sha256:fixture\n' ;;
+    create:sha256:pinned:*) printf 'pinnedcid456\n' ;;
+    rm:pinnedcid456:*) ;;
+    *) exit 1 ;;
+esac
 FAKE
 chmod +x "$fake_bin/docker"
 PATH="$fake_bin:$PATH" TRANSCRIPT="$transcript" bash -c '. "$APP_DIR/scripts/ops/agnes-compose-file.sh"; . "$1"' _ "$tmp/spa-startup.sh" \
     || fail "missing publisher must not block startup"
-printf 'from pathlib import Path\nimport sys\nPath(sys.argv[1]).joinpath("published").touch()\n' > "$APP_DIR/scripts/ops/agnes_publish_spa_assets.py"
+printf 'from pathlib import Path\nimport sys\nPath(sys.argv[1]).joinpath("published").write_text(sys.argv[2])\n' > "$APP_DIR/scripts/ops/agnes_publish_spa_assets.py"
 mkdir -p "$APP_DIR/static/spa-static"
 PATH="$fake_bin:$PATH" TRANSCRIPT="$transcript" bash -c '. "$APP_DIR/scripts/ops/agnes-compose-file.sh"; . "$1"' _ "$tmp/spa-startup.sh" \
     || fail "publisher from the boot image must not block startup"
-[ -f "$APP_DIR/static/spa-static/published" ] || fail "startup must invoke the publisher with the live store path"
+[ "$(cat "$APP_DIR/static/spa-static/published")" = extractcid123 ] || fail "startup must publish assets from the default boot image"
+PATH="$fake_bin:$PATH" TRANSCRIPT="$transcript" EFFECTIVE_AGNES_TAG=pinned bash -c '. "$APP_DIR/scripts/ops/agnes-compose-file.sh"; . "$1"' _ "$tmp/spa-startup.sh" \
+    || fail "operator-pinned publisher must not block startup"
+[ "$(cat "$APP_DIR/static/spa-static/published")" = pinnedcid456 ] || fail "startup must publish assets from the operator-pinned boot image"
+grep -qxF 'docker rm pinnedcid456' "$transcript" || fail "startup must clean up the temporary pinned container"
 printf 'raise SystemExit(1)\n' > "$APP_DIR/scripts/ops/agnes_publish_spa_assets.py"
 PATH="$fake_bin:$PATH" TRANSCRIPT="$transcript" bash -c '. "$APP_DIR/scripts/ops/agnes-compose-file.sh"; . "$1"' _ "$tmp/spa-startup.sh" \
     || fail "safe fallback must allow application startup"

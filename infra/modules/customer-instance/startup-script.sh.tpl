@@ -2133,14 +2133,24 @@ if ! COMPOSE_FILE="$EXTRACTION_FULL_COMPOSE_FILE" docker compose $COMPOSE_PROFIL
 fi
 %{ endif ~}
 if command -v agnes_publish_spa_or_detach >/dev/null 2>&1; then
-    SPA_PUBLISHER="$APP_DIR/scripts/ops/agnes_publish_spa_assets.py"
-    SPA_EXTRACT_IMAGE=$(docker inspect --format '{{.Image}}' "$EXTRACT_CONTAINER" 2>/dev/null || true)
-    SPA_BOOT_IMAGE=$(docker image inspect --format '{{.Id}}' "$${IMAGE_REPO}:$${IMAGE_TAG}" 2>/dev/null || true)
-    if [ -z "$SPA_EXTRACT_IMAGE" ] || [ "$SPA_EXTRACT_IMAGE" != "$SPA_BOOT_IMAGE" ]; then
-        SPA_PUBLISHER=""
-    fi
     SPA_PUBLISH_STATUS=0
-    agnes_publish_spa_or_detach "$SPA_PUBLISHER" "$APP_DIR/static/spa-static" "$EXTRACT_CONTAINER" || SPA_PUBLISH_STATUS=$?
+    (
+        SPA_PUBLISHER="$APP_DIR/scripts/ops/agnes_publish_spa_assets.py"
+        SPA_BOOT_CONTAINER="$EXTRACT_CONTAINER"
+        SPA_EXTRACT_IMAGE=$(docker inspect --format '{{.Image}}' "$EXTRACT_CONTAINER" 2>/dev/null || true)
+        SPA_BOOT_IMAGE=$(docker image inspect --format '{{.Id}}' "$${IMAGE_REPO}:$${EFFECTIVE_AGNES_TAG}" 2>/dev/null || true)
+        if [ -z "$SPA_BOOT_IMAGE" ]; then
+            SPA_PUBLISHER=""
+        elif [ "$SPA_EXTRACT_IMAGE" != "$SPA_BOOT_IMAGE" ]; then
+            SPA_BOOT_CONTAINER=$(docker create "$SPA_BOOT_IMAGE" 2>/dev/null || true)
+            if [ -n "$SPA_BOOT_CONTAINER" ]; then
+                trap 'docker rm "$SPA_BOOT_CONTAINER" >/dev/null 2>&1 || true' EXIT
+            else
+                SPA_PUBLISHER=""
+            fi
+        fi
+        agnes_publish_spa_or_detach "$SPA_PUBLISHER" "$APP_DIR/static/spa-static" "$SPA_BOOT_CONTAINER"
+    ) || SPA_PUBLISH_STATUS=$?
     case "$SPA_PUBLISH_STATUS" in
         0) ;;
         2) echo "WARN: SPA publication unavailable; the application will serve its assets" >&2 ;;
