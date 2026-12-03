@@ -2326,6 +2326,48 @@ def test_partial_routed_usage_preserves_native_and_broker_usage_floor(routing_ap
     assert (float(recorded_run["cost_usd"]) if recorded_run["cost_usd"] is not None else None) == routed["cost_usd"]
 
 
+def test_ticket_recheck_leaves_routed_body_its_full_dispatch_deadline(routing_app, monkeypatch):
+    from app.chat import copilot_routing
+
+    app, session, _, _ = routing_app
+    monkeypatch.setattr(copilot_routing, "BODY_DISPATCH_SECONDS", 1.0)
+    routing_authority = broker._routing_authority
+
+    async def delayed_authority(*args, **kwargs):
+        await asyncio.sleep(0.65)
+        return await routing_authority(*args, **kwargs)
+
+    monkeypatch.setattr(broker, "_routing_authority", delayed_authority)
+    received = []
+
+    class UploadTransport(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request):
+            async for chunk in request.stream:
+                await asyncio.sleep(0.65)
+                received.append(json.loads(chunk)["model"])
+            return httpx.Response(200, json={"model": "claude-opus-5-5"})
+
+    async def run():
+        await _ready(session)
+        ticket = ticket_repo().mint(session.id, "main")
+        async with httpx.AsyncClient(transport=UploadTransport()) as upstream:
+            monkeypatch.setattr(broker, "_upstream_client", lambda: upstream)
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
+                response = await client.post(
+                    "/api/broker/anthropic/v1/messages",
+                    json=_body(),
+                    headers={
+                        "authorization": "Bearer " + ticket,
+                        "X-Agnes-Copilot-Tier": "heavy",
+                        "X-Agnes-Copilot-Reason": "verification",
+                    },
+                )
+                assert response.status_code == 200, response.text
+        assert received == ["claude-opus-5-5"]
+
+    asyncio.run(run())
+
+
 def test_body_dispatch_releases_owner_fence_before_provider_response_headers(routing_app, monkeypatch):
     app, session, _, engine = routing_app
     received = []
