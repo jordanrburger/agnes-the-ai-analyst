@@ -283,7 +283,6 @@ export interface ChatPageProps {
   agentFirstPrompts?: boolean
   agentChatSetup?: boolean
   agentTopics?: boolean
-  agentOpensReady?: boolean
   quickChoices?: boolean
   questionOffers?: boolean
   decisionOffers?: boolean
@@ -420,7 +419,6 @@ export const ChatPage = ({
   agentPanel,
   agentFirstPrompts = false,
   agentChatSetup = false,
-  agentOpensReady = false,
   quickChoices = false,
   questionOffers = false,
   decisionOffers = false,
@@ -2582,7 +2580,6 @@ export const ChatPage = ({
                 onAskAgainMessage={readOnly ? null : session.askAgain}
                 notes={{ client, chatId, agentId: agentId ?? null }}
                 suggest={suggest}
-                setupChoices={agentChatSetup && !agentOpensReady}
                 citations={{ onOpen: citationPane.open }}
                 documentPreview={{
                   open: documentPane.open,

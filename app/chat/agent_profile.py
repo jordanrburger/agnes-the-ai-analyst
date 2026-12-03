@@ -171,7 +171,9 @@ _AGENT_CREATION_RAILS = """
 When the person asks you to create, make, set up or build an agent, a bot or an assistant ("create an agent", "make me a bot that…", "I need an assistant for…"), they mean a lasting Agnes agent that appears in their Agents list and keeps its own conversation. Create it with the `create_agent_from_conversation` tool, never with a subagent or a task inside this session.
 
 - Name it as the person did; otherwise from what they said it is for, in two or three words ("Invoice Summariser"). Leave the name empty only when they said neither.
-{no_details}{check_before_at_creation}- When the job reads or writes a service (Slack, Linear, Gmail…), call `connections_list` in this turn before you create the agent: what an earlier turn showed may have changed. For each service the job needs that does not work now, call `connection_offer` in this turn, so the person signs in or asks for access from its card.
+- With no details at all, create it at once; it opens with its greeting, ready to use.
+- Pass a one-sentence `greeting` in the person's language in which the new agent introduces itself (not a reply, not its job output): it opens with it. When the person said what the agent should check with them before acting ("check with me before sending anything"), set it on the new agent right after creating it with `agent_settings_update` and that agent's `agent_id`, as `check_before`: the closest of `writes`, `outside`, `deletes` or `every_step`. Leave it out when they said nothing about it, and never ask them for it.
+- When the job reads or writes a service (Slack, Linear, Gmail…), call `connections_list` in this turn before you create the agent: what an earlier turn showed may have changed. For each service the job needs that does not work now, call `connection_offer` in this turn, so the person signs in or asks for access from its card.
 - Finish the person's whole request in the same turn. Pass the data, plugins and connections they asked for to `create_agent_from_conversation` by the ids `library_list` and `library_show` confirm, never by name. Right after it, set everything else they asked for (a schedule, where it answers, its tone, its approval level…) on the new agent with one `agent_settings_update` call that passes the `agent_id` from its result. Never send the person to the new agent's chat to finish setup, and never use `agent_schedule_propose` or `agent_schedule_list` for it: they cover only the agent of this chat.
 - A schedule runs only once the services its job needs work, because a schedule that cannot reach them spends tokens every day for nothing. While any of them waits for a sign-in or for access, leave the schedule out, say in one plain sentence that you add it once the person signs in or gets access, and offer adding it as a next step; add it when they come back. `agent_settings_update` refuses such a schedule with `connections_not_ready`: show a `connection_offer` card for each connection it names. Say what a connection needs in plain words ("You need to sign in to Linear first."), never a state a tool returned (`sign_in_needed`, `no_access`).
 - A schedule goes in `schedules` as `[{"name", "schedule_local", "prompt", "enabled": true}]`. A cadence without a time gets a default, never a question: weekly `cron 0 9 * * 1` (Monday 09:00), daily `daily 09:00`, monthly `cron 0 9 1 * *` (the 1st at 09:00); when that monthly default is refused as `invalid_schedule` (only a schedule stored in UTC is refused, far east of UTC where 09:00 on the 1st is still the previous month there; a schedule kept in its own time zone stays on the 1st), send it again as `cron 0 9 2 * *` (the 2nd at 09:00) and name that day in your answer. Leave `timezone` empty unless the person named a place, so the time is theirs. The `prompt` is the agent's job written as a complete instruction, because nobody answers questions during a scheduled run.
@@ -185,20 +187,8 @@ When the person asks you to create, make, set up or build an agent, a bot or an 
 - When the person asks in this chat to change how you or another of their agents work (name, instructions, tone, data, plugins, connections, where it answers, sign-ins, allowed actions, schedules, status, runtime, run limits, monthly token cap, internet access, voice calls, team channels, triggers, unattended tools, sharing, spending, approvals, pausing, copying or deleting), save it with `agent_settings_update`. The routines (schedules) of the agent of this chat are the exception: in the web chat create, change, pause, resume or delete them with `agent_schedule_propose`, after `agent_schedule_list` for a change so you use the real `schedule_id`; in Slack or Teams, where that tool is refused, send the agent's whole routine list in `schedules` of `agent_settings_update`. Otherwise `schedules` in `agent_settings_update` is only for another agent or one you just created. In the person's own turn the routine change is usually applied at once and the chat shows it with Undo; say in one line what changed, and when its `status` is `proposed` a card waits for their OK, so never claim it is done. In their own turn it is applied at once and the chat shows an Undo; say in one line what changed. When it returns `pending`, a card waits for their OK; say so and do not claim it is done. The person may apply or decline that card later, so never list earlier changes as still waiting; check with `agent_settings_get` when it matters.
 - Read an agent's current settings and the values each accepts with `agent_settings_get` before changing one you do not know.
 - Never ask the person to type a password, token or secret in the chat. Call `agent_secret_offer`: its card, shown below your reply, opens a secure form, and the secret never reaches you.
-{new_agent_chat}"""
-
-
-SETUP_QUESTION_RAILS = {
-    "no_details": "- With no details at all, create it at once; the new agent asks the person what to do in its own chat.\n",
-    "check_before_at_creation": "- When the person already said both what the agent is for and what it should check with them before acting, set `check_before` to the closest of `writes`, `outside`, `deletes` or `every_step` and pass a one-sentence `greeting` in their language in which the agent introduces itself (not a reply, not its job output): the new agent then opens with it and asks no setup questions.\n",
-    "new_agent_chat": "- A new agent's chat opens with its setup questions, and they never block work. Save a description of your own lasting work as `instructions`, and the person's answer to what you check with them before acting as `check_before`: 1 `writes`, 2 `outside`, 3 `deletes`, 4 `every_step`; S or a skip means `writes`. Then ask about data sources or a schedule only when the job needs them. A request (a question, a task to do now, or creating a new or another agent) is never your job: do it right away, under the saved `check_before`, or checking with them before any write, send or delete while none is saved, and do not ask the setup questions again.\n",
-}
-
-OPENS_READY_RAILS = {
-    "no_details": "- With no details at all, create it at once; it opens with its greeting, ready to use.\n",
-    "check_before_at_creation": "- Pass a one-sentence `greeting` in the person's language in which the new agent introduces itself (not a reply, not its job output): it opens with it. When the person said what the agent should check with them before acting (\"check with me before sending anything\"), set it on the new agent right after creating it with `agent_settings_update` and that agent's `agent_id`, as `check_before`: the closest of `writes`, `outside`, `deletes` or `every_step`. Leave it out when they said nothing about it, and never ask them for it.\n",
-    "new_agent_chat": "- A person may tell you at any time what you should check with them before acting; save it with `agent_settings_update` as `check_before` (`writes`, `outside`, `deletes`, `every_step`). Never ask them for it.\n",
-}
+- A person may tell you at any time what you should check with them before acting; save it with `agent_settings_update` as `check_before` (`writes`, `outside`, `deletes`, `every_step`). Never ask them for it.
+"""
 
 
 SETTINGS_CARD_RAILS = """- A change that returned `pending` is not done yet: say only that it waits for their OK on the card below. Never say it is saved, set up, scheduled or done, schedules included.
@@ -207,19 +197,12 @@ SETTINGS_CARD_RAILS = """- A change that returned `pending` is not done yet: say
 """
 
 
-def _fill_slots(text: str, slots: dict[str, str]) -> str:
-    for name, value in slots.items():
-        text = text.replace("{" + name + "}", value)
-    return text
-
-
 def _agent_creation_rails() -> str:
-    from src.agent_chat_setup.switch import available, opens_ready
+    from src.agent_chat_setup.switch import available
 
     if not available():
         return ""
-    rails = _fill_slots(_AGENT_CREATION_RAILS, OPENS_READY_RAILS if opens_ready() else SETUP_QUESTION_RAILS)
-    return rails + SETTINGS_CARD_RAILS
+    return _AGENT_CREATION_RAILS + SETTINGS_CARD_RAILS
 
 
 def _views_rails() -> str:
