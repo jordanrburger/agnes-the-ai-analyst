@@ -192,9 +192,10 @@ def test_failed_ids_reads_the_pytest_short_summary():
         ("gh pr create --body \"$(cat <<'EOF'\n## Validation\n\nran it\nEOF\n)\"", "## Validation\n\nran it"),
         ('gh pr create --body "$BODY"', None),
         ("gh pr create --fill", None),
+        ("gh pr create --body 'On abc1234 `agnes ask` printed $5'", "On abc1234 `agnes ask` printed $5"),
         ("gh pr create --body-file body.md", "from a file"),
     ],
 )
 def test_the_description_is_read_from_the_create_command(tmp_path, command, body):
     (tmp_path / "body.md").write_text("from a file")
-    assert create_body(match(command).args, tmp_path)[0] == body
+    assert create_body(match(command).args, tmp_path, command)[0] == body

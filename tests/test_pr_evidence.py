@@ -35,6 +35,7 @@ def test_surfaces_come_from_paths_and_from_the_changelog_text():
     assert list(found.by_path) == ["web", "MCP", "iOS app"]
     assert set(found.named) == {"CLI", "MCP"}
     assert found_for(["docs/a.md", "tests/test_a.py", "scripts/x.py", "changelog.d/x.md"]).needed is False
+    assert list(found_for(["scripts/ops/agnes-compose-file.sh"]).by_path) == ["deployment"]
 
 
 @pytest.mark.parametrize(
@@ -45,6 +46,11 @@ def test_surfaces_come_from_paths_and_from_the_changelog_text():
         (f"## Validation\n\nOn {OLDER[:10]} the page showed the list.\n", ["web/src/a.tsx"], STALE),
         (f"## Validation\n\nOn {OLDER[:10]} the page showed the list.\n", ["docs/a.md"], PRESENT),
         (f"## Validation\n\nRan the page on {HEAD[:7]}.\n", [], NO_RESULT),
+        (
+            f"## Validation\n\n- On {OLDER[:10]} the endpoint returned HTTP 200.\n- Rerun pending on {HEAD[:10]}.\n",
+            ["web/src/a.tsx"],
+            STALE,
+        ),
         (f"## How it was checked\n\n`agnes ask` on {HEAD[:12]} printed the answer.\n", [], PRESENT),
     ],
 )

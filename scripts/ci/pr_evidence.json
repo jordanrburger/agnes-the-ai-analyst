@@ -24,6 +24,16 @@
     "app/user_docs/**",
     "*.out"
   ],
+  "shipped_tooling": [
+    "scripts/ops/**",
+    "scripts/tls-fetch.sh",
+    "scripts/capacity-guard.sh",
+    "scripts/install-adbc-driver.sh",
+    "scripts/bootstrap-gcp.sh",
+    "scripts/migrate_duckdb_to_pg/**",
+    "scripts/ci/install-from-lock.sh",
+    "scripts/ci/stamp_build_version.py"
+  ],
   "path_surfaces": [
     {"surfaces": ["web"], "globs": ["web/**", "app/web/**"]},
     {"surfaces": ["iOS app", "macOS app"], "globs": ["clients/shared/**"]},
@@ -40,7 +50,11 @@
       "globs": ["services/**", "connectors/**", "migrations/**", "src/orchestrator.py", "src/scheduler/**"]
     },
     {"surfaces": ["API"], "globs": ["app/**", "src/**"]},
-    {"surfaces": ["deployment"], "globs": ["infra/**", "deploy/**", "docker-compose*.yml", "Dockerfile*", "config/**"]}
+    {"surfaces": ["background"], "globs": ["scripts/migrate_duckdb_to_pg/**"]},
+    {
+      "surfaces": ["deployment"],
+      "globs": ["infra/**", "deploy/**", "docker-compose*.yml", "Dockerfile*", "config/**", "scripts/**"]
+    }
   ],
   "naming_files": ["changelog.d/*.md", "app/user_docs/**/*.md"],
   "named_surfaces": {

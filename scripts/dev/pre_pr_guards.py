@@ -65,6 +65,8 @@ SUITE_EXCEPTIONS_PREFIX = "tests/suite_cpu_exceptions/"
 BODY_FLAGS = frozenset({"--body", "-b"})
 BODY_FILE_FLAGS = frozenset({"--body-file", "-F"})
 FILL_FLAGS = frozenset({"--fill", "--fill-first", "--fill-verbose", "-f"})
+HEAD_FLAGS = frozenset({"--head", "-H"})
+SINGLE_QUOTE = "'"
 HEREDOC = re.compile(r"^\$\(cat <<-?\s*['\"]?(\w+)['\"]?\n(.*?)\n\s*\1\s*\)$", re.DOTALL)
 OPEN_STATE = "OPEN"
 
@@ -97,6 +99,7 @@ class Match(NamedTuple):
     unresolved: str = ""
     moves_head: str = ""
     args: tuple[str, ...] = ()
+    command: str = ""
 
 
 def _segments(command: str) -> list[list[str]]:
@@ -255,7 +258,7 @@ def match(command: str, depth: int = 0, directory: str = "") -> Match:
         elif program == "gh":
             subcommand = _gh_pr_subcommand(rest)
             if subcommand:
-                return Match(f"gh pr {subcommand}", skip, directory, "", problem, moving, tuple(rest))
+                return Match(f"gh pr {subcommand}", skip, directory, "", problem, moving, tuple(rest), command)
         elif program == "git":
             subcommand, args, directories = _git_subcommand(rest)
             refspecs = _push_refspecs(args) if subcommand == "push" else None
@@ -647,24 +650,42 @@ def run_all(root: Path, tree: Path, rev: str, checks: list[Check], python: str, 
         return list(pool.map(one, checks))
 
 
-def _literal(value: str) -> str | None:
+def _single_quoted(command: str, flag: str) -> bool:
+    lexer = shlex.shlex(command, posix=False, punctuation_chars=PUNCTUATION)
+    lexer.whitespace = " \t\r"
+    lexer.whitespace_split = True
+    try:
+        tokens = list(lexer)
+    except ValueError:
+        return False
+    for index, token in enumerate(tokens):
+        if token.startswith(f"{flag}="):
+            return token[len(flag) + 1 :].startswith(SINGLE_QUOTE)
+        if token == flag and index + 1 < len(tokens):
+            return tokens[index + 1].startswith(SINGLE_QUOTE)
+    return False
+
+
+def _literal(value: str, quoted: bool = False) -> str | None:
+    if quoted:
+        return value
     heredoc = HEREDOC.match(value)
     if heredoc:
         return heredoc.group(2)
     return None if "$" in value or "`" in value else value
 
 
-def create_body(args: tuple[str, ...], directory: Path) -> tuple[str | None, str]:
+def create_body(args: tuple[str, ...], directory: Path, command: str = "") -> tuple[str | None, str]:
     index = 0
     while index < len(args):
         token = args[index]
         flag, _, inline = token.partition("=")
         value = inline if inline else (args[index + 1] if index + 1 < len(args) else "")
         if flag in BODY_FLAGS:
-            body = _literal(value)
+            body = _literal(value, _single_quoted(command, flag))
             return body, "" if body is not None else "the description is built by the shell"
         if flag in BODY_FILE_FLAGS:
-            if value == "-" or not value or _literal(value) is None:
+            if value == "-" or not value or _literal(value, _single_quoted(command, flag)) is None:
                 return None, "the description comes from standard input or a shell expression"
             try:
                 return (directory / os.path.expanduser(value)).read_text(encoding="utf-8"), ""
@@ -674,6 +695,15 @@ def create_body(args: tuple[str, ...], directory: Path) -> tuple[str | None, str
             return None, "the description is filled from commit messages"
         index += 1
     return None, "the command gives no description"
+
+
+def create_head(args: tuple[str, ...]) -> str | None:
+    for index, token in enumerate(args):
+        flag, _, inline = token.partition("=")
+        if flag in HEAD_FLAGS:
+            value = inline or (args[index + 1] if index + 1 < len(args) else "")
+            return value.rsplit(":", 1)[-1] or None
+    return None
 
 
 def _gh_target(args: tuple[str, ...], subcommand: str) -> list[str]:
@@ -693,20 +723,25 @@ def _gh_target(args: tuple[str, ...], subcommand: str) -> list[str]:
     return after[:1] + flags
 
 
-def open_pr_body(root: Path, target: list[str], limit: float) -> str | None:
+def open_pr(root: Path, target: list[str], limit: float) -> tuple[str | None, str | None]:
     gh = shutil.which("gh")
     if gh is None:
-        return None
-    code, output = run_bounded([gh, "pr", "view", *target, "--json", "body,state"], root, limit)
+        return None, None
+    code, output = run_bounded([gh, "pr", "view", *target, "--json", "body,state,headRefOid"], root, limit)
     if code != 0:
-        return None
+        return None, None
     try:
         data = json.loads(output)
     except ValueError:
-        return None
+        return None, None
     if not isinstance(data, dict) or data.get("state") != OPEN_STATE:
-        return None
-    return str(data.get("body") or "")
+        return None, None
+    return str(data.get("body") or ""), str(data.get("headRefOid") or "") or None
+
+
+def _local_commit(root: Path, ref: str) -> str | None:
+    resolved = _git(root, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
+    return resolved.strip() if resolved else None
 
 
 def evidence_report(root: Path, rev: str, found: Match, cwd: Path) -> str:
@@ -715,13 +750,29 @@ def evidence_report(root: Path, rev: str, found: Match, cwd: Path) -> str:
     limit = float(load_rules()["lookup_timeout_seconds"])
     note = ""
     if found.trigger == "gh pr create":
-        body, note = create_body(found.args, cwd / found.directory)
+        body, note = create_body(found.args, cwd / found.directory, found.command)
+        head = create_head(found.args)
+        if head:
+            selected = _local_commit(root, f"{LOCAL_BRANCH_PREFIX}{head}")
+            if selected is None:
+                return (
+                    f"\n\npre-push gate: `--head {head}` is not a local branch here, so the evidence check did not run."
+                )
+            rev = selected
     elif found.trigger == "gh pr ready":
-        body = open_pr_body(root, _gh_target(found.args, "ready"), limit)
+        body, head_oid = open_pr(root, _gh_target(found.args, "ready"), limit)
         note = "" if body is not None else "cannot read the pull request's description"
+        if head_oid:
+            selected = _local_commit(root, head_oid)
+            if selected is None:
+                return (
+                    f"\n\npre-push gate: the pull request's head {head_oid[:10]} is not in this checkout, so the "
+                    "evidence check did not run; fetch it to get the report."
+                )
+            rev = selected
     else:
         branch = found.source or (_git(root, "rev-parse", "--abbrev-ref", "HEAD") or "").strip()
-        body = open_pr_body(root, [branch], limit) if branch and branch != "HEAD" else None
+        body = open_pr(root, [branch], limit)[0] if branch and branch != "HEAD" else None
     status, text = assess(root, BASE_REF, rev, body)
     if status == NOT_NEEDED:
         return ""

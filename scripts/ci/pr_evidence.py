@@ -23,6 +23,7 @@ NOT_UI = re.compile(r"^[\s`*_]*not a ui change[\s`*_.]*$", re.MULTILINE | re.IGN
 LINK = re.compile(r"\]\([^)]*\)|https?://\S+")
 SHA = re.compile(r"(?<![0-9a-f])[0-9a-f]{7,40}(?![0-9a-f])")
 HEADING_WORDS = re.compile(r"[^a-z ]+")
+ENTRY_BREAK = re.compile(r"\n\s*\n|\n(?=\s*(?:[-*+]|\d+[.)])\s)")
 LISTED_PATHS = 3
 
 NOT_NEEDED = "not needed"
@@ -53,6 +54,8 @@ def _mentions(text: str, terms: list[str]) -> bool:
 
 
 def has_behaviour(path: str, rules: dict) -> bool:
+    if matches_any(path, rules["shipped_tooling"]) and not path.endswith(".md"):
+        return True
     return not matches_any(path, rules["no_behaviour"])
 
 
@@ -145,6 +148,15 @@ def named_revision(text: str, commits: list[str]) -> str | None:
     return next((commit for commit in commits if any(commit.startswith(token) for token in tokens)), None)
 
 
+def observed_revision(text: str, commits: list[str], rules: dict) -> str | None:
+    runs = [
+        revision
+        for entry in ENTRY_BREAK.split(text)
+        if _mentions(entry.lower(), rules["result_terms"]) and (revision := named_revision(entry, commits)) is not None
+    ]
+    return next((commit for commit in commits if commit in runs), None)
+
+
 def _listed(paths: list[str]) -> str:
     shown = ", ".join(paths[:LISTED_PATHS])
     return shown + (f" and {len(paths) - LISTED_PATHS} more" if len(paths) > LISTED_PATHS else "")
@@ -167,28 +179,30 @@ def evaluate(
             f"The description has no filled-in Validation or Evidence section. Add the change's main scenario, "
             f"run on {head}, and what the run returned or showed."
         )
-    revision = named_revision(text, commits)
-    if revision is None:
+    named = named_revision(text, commits)
+    if named is None:
         return NO_REVISION, (
             f"The validation names no commit of this branch, so it does not show the run was on the last commit. "
             f"Name {head} next to the run."
+        )
+    revision = observed_revision(text, commits, rules)
+    if revision is None:
+        return NO_RESULT, (
+            f"The validation names {named[:10]} but the check recognised no observed result in the same entry. "
+            "State what the run returned or showed next to the commit it ran on; the check cannot judge the "
+            "wording, so a reviewer will."
         )
     later = [path for path in changed_since(revision) if has_behaviour(path, rules)] if revision != commits[0] else []
     if later:
         touched = surfaces(later, lambda _path: None, rules)
         reach = ", ".join(touched.all()) or "behaviour"
         return STALE, (
-            f"The validation names {revision[:10]}; later commits change {reach} ({_listed(later)}). Re-run the "
+            f"The newest run with a result is on {revision[:10]}; later commits change {reach} ({_listed(later)}). Re-run the "
             f"scenarios that go through them on {head} and update the description; the rest of the evidence stands."
-        )
-    if not _mentions(text.lower(), rules["result_terms"]):
-        return NO_RESULT, (
-            f"The validation names {revision[:10]} but the check recognised no observed result. State what the run "
-            "returned or showed; the check cannot judge the wording, so a reviewer will."
         )
     since = "" if revision == commits[0] else " (later commits change no behaviour)"
     return PRESENT, (
-        f"The validation names {revision[:10]}{since} and states an observed result. Whether it is the change's "
+        f"The validation shows a run on {revision[:10]}{since} with an observed result. Whether it is the change's "
         "main scenario is the reviewer's call."
     )
 
