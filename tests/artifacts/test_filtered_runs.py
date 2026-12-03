@@ -1459,6 +1459,7 @@ def test_r10_a_filtered_agent_run_answers_at_once_and_its_key_never_reads_back_o
     ArtifactFilteredRun.model_validate(failed)
     assert (failed["status"], failed["error_code"]) == ("failed", "query_failed")
     assert failed["error"] and "rows" not in failed and failed["result_duration_ms"] is None
+    assert failed["filters"] == fresh["filters"] and failed["computed_at"]
 
 
 @pytest.mark.parametrize("case", ["filter_not_allowed", "no_filters", "busy", "slots", "quota"])
@@ -1545,8 +1546,9 @@ def test_r14_an_abandoned_filtered_run_frees_its_slot_and_a_retry_costs_again(
         _agent_variant(runs, pub, {"country": ["CZ"]}, cancel=cancel)
     assert abandoned.value.code == "compute_cancelled" and runner.calls == []
     assert compute.admitted() == 0 and _VIEWER_QUERY_SLOTS.total_held() == 0
+    assert _variant_counts(repos, pub)[2] == 0
     assert _agent_variant(runs, pub, {"country": ["CZ"]})["status"] == "ready"
-    assert _variant_counts(repos, pub) == (2, 2, 2)
+    assert _variant_counts(repos, pub) == (2, 2, 1)
 
 
 @pytest.mark.parametrize("change", ["table_access", "owner_policy"])
@@ -1694,3 +1696,39 @@ def test_a_filter_revoked_between_the_two_plans_is_refused_as_the_first_plan_wou
         _agent_variant(runs, pub, {"country": ["CZ"]})
     assert (refused.value.status, refused.value.code) == (403, "filter_not_allowed")
     assert _variant_counts(repos, pub)[2] == 0 and runner.calls == []
+
+
+def test_a_base_metric_read_resolves_and_reports_one_run_date(
+    svc, repos, metrics, runs, runner, monkeypatch, direct_switch
+):
+    from src.artifacts import compute, live_data, verified_metrics
+
+    _no_hold(monkeypatch)
+    metrics["approve"]()
+    pub = _artifact(svc, repos, mode="viewer", queries=[dict(ENTRY)])
+    started = datetime.now(UTC)
+    later = started + timedelta(days=1)
+
+    class Started(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return started
+
+    class Later(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return later
+
+    clocks: list = []
+    resolve = verified_metrics.resolve_for_run
+
+    def seen(query, clock, *args, **kwargs):
+        clocks.append(clock)
+        return resolve(query, clock, *args, **kwargs)
+
+    monkeypatch.setattr(verified_metrics, "resolve_for_run", seen)
+    monkeypatch.setattr(compute, "datetime", Started)
+    monkeypatch.setattr(live_data, "datetime", Later)
+    served = _agent_open(runs.live, pub)
+    assert clocks and {clock.date() for clock in clocks} == {started.date()}
+    assert served.get("run_date") in (None, started.date().isoformat())

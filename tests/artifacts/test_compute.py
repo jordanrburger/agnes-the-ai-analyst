@@ -1036,3 +1036,44 @@ def test_the_agent_read_forwards_the_cores_label_and_run_date_unchanged(
     assert failed["verification"] == meta.projection
     assert (meta.projection["status"], meta.projection["reason"]) == (meta.verification["status"], "refused")
     assert "run_date" not in failed
+
+
+def test_a_parameter_run_refused_before_it_executes_gives_back_its_artifact_hour(
+    svc, repos, live, runner, review, direct_switch, monkeypatch
+):
+    from datetime import UTC, datetime
+
+    from src.artifacts import agent_access
+    from src.artifacts.compute import HttpOrigin
+
+    pub = _artifact(svc, repos, mode="viewer")
+    live.store.objects[repos["pub"].get_version(pub["id"], 1)["queries_key"]] = json.dumps(
+        {
+            "schema": 1,
+            "queries": [
+                {
+                    "name": "sessions_in_range",
+                    "sql": "SELECT COUNT(*) AS n FROM web_sessions WHERE day BETWEEN $from AND $to",
+                    "parameters": [
+                        {"name": "from", "type": "date", "min": "2026-01-01", "default": "2026-09-01"},
+                        {"name": "to", "type": "date", "min": "2026-01-01", "max": "today", "default": "2026-09-30"},
+                    ],
+                }
+            ],
+        }
+    ).encode()
+    request = _request()
+    answered = agent_access.run_variant(
+        pub,
+        "sessions_in_range",
+        filters=None,
+        time_range=None,
+        params={"from": "2026-03-01", "to": "2026-03-31"},
+        level="read",
+        viewer=VIEWER,
+        origin=HttpOrigin(request),
+        live=live,
+    )
+    assert answered["status"] == "failed" and runner.calls == []
+    hour = datetime.now(UTC).strftime("%Y-%m-%dT%H")
+    assert repos["pub"].read_counter("filtered_runs", pub["id"], hour) == 0
