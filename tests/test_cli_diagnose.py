@@ -525,11 +525,12 @@ class TestDiagnoseRevealsWorkspace:
         assert result.exit_code == 0, result.output
         assert f"Workspace: {ws.resolve()}" in result.output
 
-    def test_workspace_null_when_none_resolves(self, monkeypatch):
+    def test_workspace_null_when_none_resolves(self, tmp_path, monkeypatch):
         """No AGNES_LOCAL_DIR, no anchor, cwd not workspace-shaped (the
         isolated `tmp_config` fixture already keeps this test off any real
         `~/.config/agnes/config.yaml`) — `workspace` degrades to `None`, not
         a bogus path."""
+        monkeypatch.chdir(tmp_path)
         with patch("cli.commands.diagnose.api_get", return_value=_resp(200, HEALTHY_HEALTH)):
             result = runner.invoke(app, ["diagnose", "--json"])
         assert result.exit_code == 0, result.output
