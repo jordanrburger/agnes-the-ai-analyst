@@ -3384,7 +3384,7 @@ ontology-auto-proposal: hourly and behind a rollout switch, at most one structur
 
 *Component · Python*
 
-graph-extraction-sweep: every 10 minutes and only with fact extraction on, with no model call, queues one fact-extraction job for each plain Collection whose indexed files changed. SharePoint-fed and managed Collections are left out.
+graph-extraction-sweep: every 10 minutes and only with fact extraction on, with no model call, queues fact-extraction jobs, at most two at once, for plain Collections shared with a group whose indexed files changed. Private, SharePoint-fed and managed Collections are left out.
 
 - Uses:
   - → `appState` App state — Newest indexed change per Collection, and the job it queues [SQL]

@@ -3142,14 +3142,14 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Reads indexed documents into the knowledge graph. Every 10 minutes a run is queued for each "
-            "Collection with new or changed documents, including everything already there when this is "
-            "turned on; Collections fed by SharePoint are read after their crawl instead, and managed "
-            "document Collections are not read. "
+            "Reads indexed documents into the knowledge graph. Every 10 minutes runs are queued for "
+            "Collections shared with a group that have new or changed documents, at most two at once, "
+            "including everything already there when this is turned on. Collections fed by SharePoint "
+            "are read after their crawl instead; private and managed document Collections are not read "
+            "by themselves. "
             "The LLM stage of the built-in extraction pipeline "
-            "(connectors/sharepoint/facts_extraction.py) — after a successful crawl, read "
-            "each newly ingested prose document and turn it into evidence-carrying graph "
-            "facts, shipped through the same POST /api/graph/ingest contract an external "
+            "(connectors/sharepoint/facts_extraction.py): turn each new or changed prose document "
+            "into evidence-carrying graph facts, shipped through the same POST /api/graph/ingest contract an external "
             "producer would use. A COST switch, which is why it is off by default and "
             "separate from `sharepoint.enabled`: this is the only stage that spends model "
             "tokens per document — a live 187-document pass measured $0.0542/document on the "

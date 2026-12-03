@@ -710,7 +710,7 @@ def test_a_collection_key_drives_the_counts_the_job_queue_and_the_ledger_cleanup
 
 
 def test_the_sweep_queues_one_pass_per_changed_collection_and_misses_no_file_added_while_it_runs(pg_env, monkeypatch):
-    from connectors.sharepoint.facts_extraction import run_facts_extraction
+    from connectors.sharepoint.facts_extraction import load_state, run_facts_extraction
     from src.facts.collection_scope import ledger_key
     from src.graph_extraction_sweep import _SEEN, run
     from src.repositories import jobs_repo
@@ -732,6 +732,10 @@ def test_the_sweep_queues_one_pass_per_changed_collection_and_misses_no_file_add
         source_type="sharepoint",
         config={"scopes": [{"source_scope_id": "site:1", "collection_id": "col_crawled"}]},
     )
+    _seed_collection("col_private")
+    _seed_document(corpus_id="col_private", file_id="cf_private", doc_id="doc_p", text="A private note.")
+    _share_with_a_group(CORPUS_A)
+    _share_with_a_group("col_crawled")
 
     def passes() -> list[str]:
         return [job["status"] for job in jobs_repo().list(kind="sharepoint-facts-extraction")]
@@ -761,9 +765,45 @@ def test_the_sweep_queues_one_pass_per_changed_collection_and_misses_no_file_add
     )
     assert run()["queued"] == []
 
+    from src.sharepoint_access.connection_removal import prune_removed_connections
+
+    prune_removed_connections()
+    assert set(load_state(key)["docs"]) == {"cf_1", "cf_2", "cf_3"}
+
     with pg_env.begin() as conn:
         conn.execute(sa.text("UPDATE corpus_files SET sha256 = 'sha-new', updated_at = now() WHERE id = 'cf_1'"))
     assert run()["queued"] == [key]
+
+
+def _share_with_a_group(collection_id: str) -> None:
+    from src.repositories import resource_grants_repo
+
+    from src.db_pg import get_engine
+
+    with get_engine().connect() as conn:
+        group_id = conn.execute(sa.text("SELECT id FROM user_groups WHERE name = 'Admin'")).scalar_one()
+    resource_grants_repo().create(group_id, "collection", collection_id, assigned_by="admin1")
+
+
+def test_the_sweep_keeps_two_collection_passes_in_flight_and_waits_at_the_spend_cap(pg_env, monkeypatch):
+    from src.graph_extraction_sweep import _SEEN, run
+
+    monkeypatch.setenv("AGNES_EXTRACTION_FACTS_ENABLED", "1")
+    _SEEN.clear()
+    _seed_ontology()
+    for n in (1, 2, 3):
+        _seed_collection(f"col_{n}")
+        _seed_document(corpus_id=f"col_{n}", file_id=f"cf_{n}", doc_id=f"doc{n}", text=f"Document {n}.")
+        _share_with_a_group(f"col_{n}")
+
+    import app.instance_config as ic
+
+    with monkeypatch.context() as blocked:
+        blocked.setattr(ic, "_instance_config", {"extraction": {"facts": {"daily_spend_cap_usd": -1}}})
+        assert run()["queued"] == []
+
+    assert len(run()["queued"]) == 2
+    assert run()["queued"] == []
 
 
 def test_a_full_listing_then_a_change_leaves_the_same_ledger_as_a_full_re_listing(pg_env):

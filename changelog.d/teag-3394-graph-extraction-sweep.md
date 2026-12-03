@@ -1,10 +1,14 @@
 ### Changed
-- **With fact extraction on, every Collection is read into the knowledge graph by
-  itself.** Every 10 minutes a run is queued for each Collection with new or
-  changed documents, including everything already there when the upgrade lands,
-  within the daily spend cap. Collections fed by SharePoint keep being read after
-  their crawl, and managed document Collections are left out.
+- **With fact extraction on, shared Collections are read into the knowledge graph
+  by themselves.** Every 10 minutes runs are queued for Collections shared with a
+  group that have new or changed documents, at most two at once, including
+  everything already there when the upgrade lands, within the daily spend cap.
+  Collections fed by SharePoint keep being read after their crawl; private and
+  managed document Collections are not read by themselves.
 
 ### Fixed
 - **Pruning folders excluded from the graph no longer leaves those documents
   recorded as extracted**, so they are read again if the exclusion is lifted.
+- **The record of what was extracted from a Collection without a SharePoint
+  connection is no longer deleted every few minutes** on instances with managed
+  SharePoint access, which made each run read the whole Collection again.
