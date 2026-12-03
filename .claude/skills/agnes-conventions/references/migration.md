@@ -17,14 +17,14 @@ write, and `SCHEMA_VERSION` must not move.
    def downgrade() -> None: ...  # exact inverse
    ```
 
-2. The date in the id is only a name. Order comes from `down_revision` and
-   `depends_on`, so two PRs that each add a revision leave two heads and never
-   conflict in git. `tests/db_pg/test_alembic_head_order.py` upgrades the heads
-   in every order; when it fails after merging `main`, add
-   `depends_on = "<the sibling's id>"` to your revision (and reset any dev
-   database that already applied it). Never rename, renumber or re-parent a
-   revision: a dev image may already have applied it. See
-   `docs/migrations.md` → "Two pull requests that add a migration".
+2. The date in the id is only a name. Order comes from `down_revision` alone,
+   so two PRs that each add a revision leave two heads and never conflict in
+   git. Never use `depends_on`. `tests/db_pg/test_alembic_head_order.py`
+   upgrades the heads in every order; when it fails after merging `main`, point
+   your `down_revision` at the sibling now on `main` (replacing the parent it
+   descends from) and reset any dev database that applied your revision. Never
+   rename a revision. See `docs/migrations.md` → "Two pull requests that add a
+   migration".
    All pending revisions run in one transaction (`docs/migrations.md` →
    "Running migrations"). For a table carrying a
    `DEFERRABLE INITIALLY DEFERRED` constraint, put every `ALTER TABLE` before

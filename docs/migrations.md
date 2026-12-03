@@ -291,9 +291,8 @@ DATABASE_URL=... alembic upgrade heads
 # Downgrade to a release's revision set (never `alembic downgrade -1`)
 DATABASE_URL=... python scripts/ops/alembic_downgrade.py --target-ref <tag> --dry-run
 
-# Autogenerate a fresh revision from a model change
-DATABASE_URL=... alembic revision --autogenerate -m "your message"
-# (then hand-review the file in migrations/versions/)
+# A new revision (never `alembic revision`)
+python3 scripts/dev/new_migration.py <slug>
 ```
 
 All pending revisions run in one transaction, so a failed run leaves the
@@ -332,34 +331,34 @@ head of your tree, as a tuple when there are several, so the revision always
 runs after everything its author could see. Fill in `upgrade()` and an exact
 `downgrade()`.
 
-**The date is only a name.** Order comes from `down_revision` and `depends_on`,
-never from the id. A revision dated earlier than one a database has already
-applied is a new node in the graph; `upgrade heads` applies it on top of that
-database.
+**The date is only a name.** Order comes from `down_revision`, never from the
+id. A revision dated earlier than one a database has already applied is a new
+node in the graph; `upgrade heads` applies it on top of that database.
 
-**Ordering between revisions that are not ancestors.** Without `depends_on`,
-two sibling revisions may run in either order.
+**Only backward references, and no redundant ones.** Never use `depends_on`, and
+never list in `down_revision` a revision that another listed parent already
+descends from. Alembic does not keep such a revision in `alembic_version`, and
+sibling revisions that name it later fail `upgrade heads` with `KeyError`
+(#4400, E24). `tests/test_alembic_revision_ratchet.py` rejects both.
+
+**Two siblings that touch the same object.** Siblings may run in either order.
 `tests/db_pg/test_alembic_head_order.py` guards this: when the tree has several
-heads it upgrades an empty database to each head first, then to all heads, and
-fails when one order raises or the schemas differ. It runs on the merged tree, so
-the second of two clashing pull requests finds out after merging `main`, or in
-the merge queue. The fix is to name the sibling that is now on `main`:
+heads it upgrades an empty database through every ordered pair of heads and
+fails when one order raises or the schemas differ. It runs on the merged tree,
+so the second of two clashing pull requests finds out after merging `main`, or
+in the merge queue. The fix is to order them: point the unmerged revision's
+`down_revision` at the sibling now on `main`. If that sibling descends from the
+old parent, it replaces the old parent; otherwise list both. Reset any dev
+database that already applied the revision, because it would skip the sibling.
+The test compares schemas only, so order an `UPDATE` whose result depends on
+the order the same way. When several heads accumulate on `main`, the next
+revision made with `new_migration.py` follows all of them, so the count does
+not keep growing.
 
-```python
-depends_on = "260915_create_foo"
-```
-
-A revision can only name an id that is in its own tree. If yours was already
-pushed, reset any dev database that applied it: with the dependency added,
-Alembic treats the sibling as applied there and skips it. The test compares
-schemas only, so name an `UPDATE` whose result depends on the order as well.
-When several heads accumulate on `main`, the next revision made with
-`new_migration.py` follows all of them, so the count does not keep growing.
-
-**Never rename, renumber or re-parent a revision.** `release.yml` builds a
-`:dev-<slug>` image on every branch push and that image migrates its database at
-boot, so any pushed id may already be applied somewhere. Merging `main` into a
-branch never conflicts in `migrations/`. If a conflict does appear under
+**Never rename or renumber a revision.** `release.yml` builds a `:dev-<slug>`
+image on every branch push and that image migrates its database at boot, so any
+pushed id may already be applied somewhere. Merging `main` into a branch never
+conflicts in `migrations/`. If a conflict does appear under
 `migrations/versions/`, two revisions share one id: `git merge --abort` and ask
 a person, because a database may already carry that id.
 
