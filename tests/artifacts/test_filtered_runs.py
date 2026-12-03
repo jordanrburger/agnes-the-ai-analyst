@@ -935,3 +935,249 @@ def test_an_access_revocation_during_a_variant_run_is_reported_before_a_filter_c
     _items, lines, outcomes = _stream(runs, pub, [{"name": NAME, "filters": {"country": ["CZ"]}}])
     assert (lines[0]["error"]["status"], lines[0]["error"]["code"]) == (403, "access_denied")
     assert "rows" not in lines[0] and outcomes == {0: "failed"}
+
+
+class _FrozenClock(datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return cls(2026, 12, 3, 9, 0, tzinfo=UTC)
+
+
+def _freeze_direct_clocks(monkeypatch) -> None:
+    import importlib
+    import importlib.util
+    import time
+    from types import SimpleNamespace
+
+    frozen = SimpleNamespace(monotonic=lambda: 1000.0, sleep=time.sleep, time=time.time, perf_counter=time.perf_counter)
+    for name in ("src.artifacts.live_data", "src.artifacts.compute"):
+        if importlib.util.find_spec(name) is None:
+            continue
+        module = importlib.import_module(name)
+        for attr, value in (("datetime", _FrozenClock), ("time", frozen)):
+            if hasattr(module, attr):
+                monkeypatch.setattr(module, attr, value)
+
+
+def _direct_admissions() -> int:
+    import importlib
+    import importlib.util
+
+    for name in ("src.artifacts.compute", "app.artifacts.direct_stream"):
+        if importlib.util.find_spec(name) is not None and hasattr(importlib.import_module(name), "admitted"):
+            return importlib.import_module(name).admitted()
+    raise AssertionError("no direct admission registry")
+
+
+def _reader_host_answer(live, pub, body: dict, viewer=VIEWER) -> dict:
+    import asyncio
+    import json
+
+    from starlette.requests import Request
+
+    from app.api import artifacts_reader
+    from app.artifacts.reader_auth import DataContext
+
+    version = pub.get("head_version")
+    ctx = DataContext(
+        artifact=pub,
+        user=dict(viewer),
+        level="read",
+        claims={"ver": version, "bnd": {"sb": "cookie"}},
+        current_version=version,
+    )
+    raw = json.dumps(body).encode("utf-8")
+
+    async def ask() -> dict:
+        delivered = asyncio.Event()
+
+        async def receive() -> dict:
+            if not delivered.is_set():
+                delivered.set()
+                return {"type": "http.request", "body": raw, "more_body": False}
+            await asyncio.Event().wait()
+            return {"type": "http.disconnect"}
+
+        scope = {
+            "type": "http",
+            "method": "POST",
+            "path": f"/p/{pub.get('share_id')}/data/query",
+            "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(raw)).encode())],
+            "query_string": b"",
+            "state": {},
+        }
+        try:
+            response = await artifacts_reader.data_query(Request(scope, receive), ctx, live)
+        except ArtifactError as exc:
+            return {"refused": (exc.status, exc.code, exc.message)}
+        chunks = [chunk async for chunk in response.body_iterator]
+        kept = ("content-type", "cache-control", "x-accel-buffering", "content-encoding")
+        return {
+            "status": response.status_code,
+            "headers": {key: value for key, value in response.headers.items() if key in kept},
+            "body": b"".join(chunk if isinstance(chunk, bytes) else chunk.encode() for chunk in chunks),
+        }
+
+    return asyncio.run(ask())
+
+
+_DIRECT_GOLDEN = {
+    "defaults": (
+        ["orders_in_range"],
+        b'{"name":"orders_in_range","generation":7,"columns":["n"],"row_count":1,"truncated":false,'
+        b'"refreshed_at":"2026-12-03T09:00:00+00:00","ms":0,"rows":[[1]]}\n'
+        b'{"done":true,"generation":7}\n',
+        (1, 0, 0),
+        [],
+        [("done", None)],
+    ),
+    "params": (
+        ["orders_in_range", {"name": "orders_in_range", "params": RANGE}],
+        b'{"name":"orders_in_range","generation":7,"columns":["n"],"row_count":1,"truncated":false,'
+        b'"refreshed_at":"2026-12-03T09:00:00+00:00","ms":0,"rows":[[1]]}\n'
+        b'{"name":"orders_in_range","generation":7,"item":1,"columns":["n"],"row_count":1,"truncated":false,'
+        b'"refreshed_at":"2026-12-03T09:00:00+00:00","ms":0,'
+        b'"filters":{"params":{"from":"2026-03-01","to":"2026-03-31"}},"rows":[[1]]}\n'
+        b'{"done":true,"generation":7}\n',
+        (1, 1, 1),
+        [("orders_in_range", [], False, ["from", "to"], "ready")],
+        [("done", None)],
+    ),
+    "filters": (
+        [{"name": NAME, "filters": {"country": ["CZ"]}}],
+        b"",
+        (0, 1, 1),
+        [(NAME, ["country"], False, [], "ready")],
+        [("done", None)],
+    ),
+    "refused": (
+        [{"name": "orders_in_range", "params": {"from": "2025-12-31"}}],
+        b"",
+        (0, 0, 0),
+        [("orders_in_range", [], False, ["from"], "not_run")],
+        [("done", None)],
+    ),
+    "oversized": (
+        ["orders_in_range"],
+        b"",
+        (1, 0, 0),
+        [],
+        [("done", None)],
+    ),
+    "remote": (
+        ["orders_in_range"],
+        b"",
+        (1, 0, 0),
+        [],
+        [("done", None)],
+    ),
+    "unknown": (
+        ["nope"],
+        (400, "no_such_query", "this artifact publishes no query named 'nope'"),
+        (0, 0, 0),
+        [],
+        [("refused", "no_such_query")],
+    ),
+    "held": (
+        ["orders_in_range"],
+        (409, "code_review_pending", "after the check"),
+        (0, 0, 0),
+        [],
+        [("refused", "code_review_pending")],
+    ),
+}
+
+
+@pytest.fixture
+def direct_switch(monkeypatch):
+    from app import switches
+    from src.artifacts import manifest_cache
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name == manifest_cache.SWITCH or real(name))
+    manifest_cache.clear()
+    yield
+    manifest_cache.clear()
+
+
+@pytest.mark.parametrize("case", sorted(_DIRECT_GOLDEN))
+def test_the_reader_host_query_route_answers_exactly_as_before_the_compute_core(
+    svc, repos, metrics, runs, catalog, limits, monkeypatch, direct_switch, case
+):
+    from src.artifacts import code_review
+    from src.artifacts.live_data import _VIEWER_QUERY_SLOTS
+    from tests._wait import wait_until
+
+    body, expected, charges, audits, timings = _DIRECT_GOLDEN[case]
+    limits["max_refreshes_per_day"] = 100
+    if case == "oversized":
+        limits["max_result_bytes"] = 60
+    if case == "filters":
+        pub = _filterable_artifact(svc, repos, metrics, mode="viewer")
+    else:
+        pub = _param_artifact(svc, repos, mode="viewer")
+    live = runs.live
+    live.manifest(pub)
+    if case == "remote":
+        catalog.rows[0]["query_mode"] = "remote"
+    hold = {"state": "pending", "error": "code_review_pending", "message": "after the check"}
+    monkeypatch.setattr(code_review, "request_current_review", lambda artifact, version: None)
+    monkeypatch.setattr(
+        code_review, "viewer_hold", lambda artifact, number, repo=None: hold if case == "held" else None
+    )
+    _viewer_query_limits_one_at_a_time(monkeypatch)
+    recorded: list[tuple] = []
+    finished: list[tuple] = []
+
+    def log_safe(**kwargs) -> None:
+        if kwargs.get("action") == "artifact.data.filtered_run":
+            params = kwargs["params"]
+            recorded.append(
+                (params["query"], params["filter_keys"], params["time_range"], params["param_names"], params["status"])
+            )
+            assert (params["surface"], params["mode"], kwargs["user_id"]) == ("reader_host", "direct", "u2")
+
+    monkeypatch.setattr("src.audit_helpers.log_safe", log_safe)
+    monkeypatch.setattr(
+        "src.artifacts.refresh_timing.finish",
+        lambda timing, *, status, error_type=None: finished.append((status, error_type)),
+    )
+    _freeze_direct_clocks(monkeypatch)
+    answer = _reader_host_answer(live, pub, {"queries": body, "generation": 7})
+    wait_until(lambda: _direct_admissions() == 0 and len(finished) == len(timings), timeout=30)
+    if isinstance(expected, tuple):
+        assert answer == {"refused": expected}
+    else:
+        assert answer == {
+            "status": 200,
+            "headers": {
+                "content-type": "application/x-ndjson",
+                "cache-control": "private, no-store",
+                "x-accel-buffering": "no",
+            },
+            "body": expected,
+        }
+    read = repos["pub"].read_counter
+    key = f"{pub['id']}:u2"
+    assert (
+        read("direct_opens", key, "2026-12-03"),
+        read("direct_variants", key, "2026-12-03"),
+        read("filtered_runs_identity", "u2", "2026-12-03T09"),
+    ) == charges
+    assert recorded == audits
+    assert finished == timings
+    assert _VIEWER_QUERY_SLOTS.total_held() == 0
+
+
+def _viewer_query_limits_one_at_a_time(monkeypatch) -> None:
+    import yaml
+
+    from app import instance_config
+    from app.secrets import _state_dir
+
+    overlay_path = _state_dir() / "instance.yaml"
+    overlay = (yaml.safe_load(overlay_path.read_text()) if overlay_path.exists() else None) or {}
+    overlay.setdefault("artifacts", {}).setdefault("limits", {})["viewer_query_concurrency_per_reader"] = 1
+    overlay_path.write_text(yaml.safe_dump(overlay))
+    monkeypatch.setattr(instance_config, "_instance_config", None)
+    monkeypatch.setattr(instance_config, "_overlay_cache_fingerprint", None)
