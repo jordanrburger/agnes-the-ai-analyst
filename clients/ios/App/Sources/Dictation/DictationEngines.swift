@@ -7,18 +7,6 @@ enum DictationFailure: Error {
   case noInput
 }
 
-enum DictationAudio {
-  static func activate() throws {
-    let session = AVAudioSession.sharedInstance()
-    try session.setCategory(.record, mode: .measurement, options: .duckOthers)
-    try session.setActive(true, options: .notifyOthersOnDeactivation)
-  }
-
-  static func deactivate() {
-    try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-  }
-}
-
 @MainActor
 final class SystemDictationPlatform: DictationPlatform {
   func support(for language: DictationLanguage) async -> DictationSupport {
@@ -77,6 +65,7 @@ final class RecognizerEngine: DictationEngine {
   private let language: DictationLanguage
   private let onDevice: Bool
   private let audio = AVAudioEngine()
+  private let lease = DictationAudioLease()
   private var request: SFSpeechAudioBufferRecognitionRequest?
   private var task: SFSpeechRecognitionTask?
   private var tapped = false
@@ -93,6 +82,7 @@ final class RecognizerEngine: DictationEngine {
     onUpdate: @escaping @MainActor (DictationUpdate) -> Void,
     onEnd: @escaping @MainActor (Bool) -> Void
   ) async throws {
+    guard !closed else { throw CancellationError() }
     guard let recognizer = SFSpeechRecognizer(locale: language.locale), recognizer.isAvailable else {
       throw DictationFailure.unavailable
     }
@@ -104,7 +94,7 @@ final class RecognizerEngine: DictationEngine {
     request.taskHint = .dictation
     self.request = request
     do {
-      try DictationAudio.activate()
+      try lease.acquire()
       _ = try DictationTap.install(on: audio) { buffer in request.append(buffer) }
       tapped = true
       audio.prepare()
@@ -150,7 +140,7 @@ final class RecognizerEngine: DictationEngine {
     request?.endAudio()
     task = nil
     request = nil
-    DictationAudio.deactivate()
+    lease.release()
   }
 
   nonisolated private static func handler(
@@ -172,10 +162,12 @@ final class RecognizerEngine: DictationEngine {
 final class AnalyzerEngine: DictationEngine {
   private let language: DictationLanguage
   private let audio = AVAudioEngine()
+  private let lease = DictationAudioLease()
   private var transcriber: DictationTranscriber?
   private var analyzer: SpeechAnalyzer?
   private var input: AsyncStream<AnalyzerInput>.Continuation?
   private var results: Task<Void, Never>?
+  private var started = false
   private var tapped = false
   private var closed = false
 
@@ -230,7 +222,7 @@ final class AnalyzerEngine: DictationEngine {
       onEnd(failed)
     }
     do {
-      try DictationAudio.activate()
+      try lease.acquire()
       _ = try DictationTap.install(on: audio, Self.feeder(to: format, continuation: continuation))
       tapped = true
       audio.prepare()
@@ -240,10 +232,16 @@ final class AnalyzerEngine: DictationEngine {
       cancel()
       throw error
     }
+    guard !closed else { throw CancellationError() }
+    started = true
   }
 
   func finish() {
     guard !closed else { return }
+    guard started else {
+      cancel()
+      return
+    }
     stopAudio()
     input?.finish()
     guard let analyzer else { return }
@@ -281,7 +279,7 @@ final class AnalyzerEngine: DictationEngine {
     input = nil
     results = nil
     analyzer = nil
-    DictationAudio.deactivate()
+    lease.release()
   }
 
   nonisolated private static func feeder(

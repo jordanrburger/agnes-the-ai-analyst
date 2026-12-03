@@ -51,7 +51,7 @@ struct DictationButton: View {
         Image(systemName: "arrow.down")
           .font(.system(size: 13, weight: .semibold))
           .foregroundStyle(Paper.action)
-      case .listening, .finishing:
+      case .starting, .listening, .finishing:
         Image(systemName: "mic.fill")
           .font(.system(size: 22))
           .foregroundStyle(Paper.dangerInk)

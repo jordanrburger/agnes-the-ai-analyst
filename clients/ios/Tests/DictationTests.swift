@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 
 @testable import AgnesPhone
@@ -9,6 +10,9 @@ private final class FakeEngine: DictationEngine {
   var installSteps: [Double] = []
   var onUpdate: (@MainActor (DictationUpdate) -> Void)?
   var onEnd: (@MainActor (Bool) -> Void)?
+  var suspendsStart = false
+  var startCalled = false
+  var startResume: CheckedContinuation<Void, Never>?
 
   func prepare(progress: @escaping @MainActor (Double) -> Void) async throws {
     for step in installSteps { progress(step) }
@@ -20,6 +24,10 @@ private final class FakeEngine: DictationEngine {
   ) async throws {
     self.onUpdate = onUpdate
     self.onEnd = onEnd
+    startCalled = true
+    if suspendsStart {
+      await withCheckedContinuation { startResume = $0 }
+    }
   }
 
   func finish() { finished += 1 }
@@ -79,6 +87,28 @@ private final class FakeClock: DictationClock {
   }
 }
 
+private final class FakeAudioSession: DictationAudioSession {
+  var category: AVAudioSession.Category = .playback
+  var mode: AVAudioSession.Mode = .spokenAudio
+  var categoryOptions: AVAudioSession.CategoryOptions = .mixWithOthers
+  var failActivation = false
+  var calls: [String] = []
+
+  func setCategory(
+    _ category: AVAudioSession.Category, mode: AVAudioSession.Mode, options: AVAudioSession.CategoryOptions
+  ) throws {
+    self.category = category
+    self.mode = mode
+    categoryOptions = options
+    calls.append("category \(category.rawValue)")
+  }
+
+  func setActive(_ active: Bool, options: AVAudioSession.SetActiveOptions) throws {
+    if active && failActivation { throw DictationFailure.noInput }
+    calls.append("active \(active) \(options.contains(.notifyOthersOnDeactivation) ? "notify" : "[]")")
+  }
+}
+
 @MainActor
 final class DictationTests: XCTestCase {
   private var field = ""
@@ -115,19 +145,104 @@ final class DictationTests: XCTestCase {
   func testPartialSegmentIsReplacedAndTypedTextIsKept() {
     var insertion = DictationInsertion()
     var text = "Hello"
-    text = insertion.apply(.partial("wor"), to: text)
+    text = insertion.apply(.partial("wor"), to: text)!
     XCTAssertEqual(text, "Hello wor")
-    text = insertion.apply(.partial("world"), to: text)
+    text = insertion.apply(.partial("world"), to: text)!
     XCTAssertEqual(text, "Hello world")
-    text = insertion.apply(.final("world."), to: text)
+    text = insertion.apply(.final("world."), to: text)!
     XCTAssertEqual(text, "Hello world.")
-    text = insertion.apply(.partial("again"), to: text)
-    XCTAssertEqual(text, "Hello world. again")
-    text += "!"
-    text = insertion.apply(.partial("more"), to: text)
-    XCTAssertEqual(text, "Hello world. again! more")
-    text = insertion.apply(.partial(""), to: text)
-    XCTAssertEqual(text, "Hello world. again!")
+    text += " Then"
+    text = insertion.apply(.partial("again"), to: text)!
+    XCTAssertEqual(text, "Hello world. Then again")
+    text = insertion.apply(.partial(""), to: text)!
+    XCTAssertEqual(text, "Hello world. Then")
+    text = insertion.apply(.partial("more"), to: text)!
+    XCTAssertNil(insertion.apply(.partial("more text"), to: text + "!"))
+  }
+
+  func testEditingTheDictatedSegmentStopsDictationWithoutDuplicates() async {
+    let platform = FakePlatform()
+    platform.supports = [.english: .onDevice(.analyzer)]
+    let session = makeSession(platform, makeSettings(), FakeClock())
+    field = "Note:"
+
+    await start(session)
+    platform.engine.onUpdate?(.partial("buy milk"))
+    XCTAssertEqual(field, "Note: buy milk")
+    field += "!"
+    session.fieldChanged(field)
+    XCTAssertEqual(session.phase, .idle)
+    XCTAssertEqual(session.lastStop, .fieldEdited)
+    platform.engine.onUpdate?(.partial("buy milk today"))
+    XCTAssertEqual(field, "Note: buy milk!")
+  }
+
+  func testAResultAfterAnUnreportedEditStopsWithoutDuplicates() async {
+    let platform = FakePlatform()
+    platform.supports = [.english: .onDevice(.analyzer)]
+    let session = makeSession(platform, makeSettings(), FakeClock())
+    field = "Note:"
+
+    await start(session)
+    platform.engine.onUpdate?(.partial("buy milk"))
+    field += "!"
+    platform.engine.onUpdate?(.partial("buy milk today"))
+    XCTAssertEqual(field, "Note: buy milk!")
+    XCTAssertEqual(session.phase, .idle)
+    XCTAssertEqual(session.lastStop, .fieldEdited)
+  }
+
+  func testStopDuringStartupCancelsAndNeverStartsListening() async {
+    let platform = FakePlatform()
+    platform.supports = [.english: .onDevice(.analyzer)]
+    platform.engine.suspendsStart = true
+    let clock = FakeClock()
+    let session = makeSession(platform, makeSettings(), clock)
+
+    let flow = session.start(read: { self.field }, write: { self.field = $0 })
+    while !platform.engine.startCalled { await Task.yield() }
+    XCTAssertEqual(session.phase, .starting)
+    session.stop(.tap)
+    XCTAssertEqual(session.phase, .idle)
+    XCTAssertEqual(platform.engine.finished, 0)
+    XCTAssertEqual(platform.engine.cancelled, 1)
+
+    platform.engine.startResume?.resume()
+    await flow?.value
+    XCTAssertEqual(session.phase, .idle)
+    XCTAssertFalse(clock.armed(120))
+    XCTAssertFalse(clock.armed(10))
+    platform.engine.onUpdate?(.partial("late"))
+    XCTAssertEqual(field, "")
+  }
+
+  func testAudioSessionIsRestoredOnlyWhenDictationAcquiredIt() throws {
+    let session = FakeAudioSession()
+    let lease = DictationAudioLease(session: session)
+    lease.release()
+    XCTAssertTrue(session.calls.isEmpty)
+
+    try lease.acquire()
+    XCTAssertEqual(session.category, .record)
+    XCTAssertEqual(session.mode, .measurement)
+    XCTAssertEqual(session.categoryOptions, [])
+    XCTAssertEqual(session.calls.last, "active true []")
+    lease.release()
+    XCTAssertEqual(session.calls.suffix(2), ["active false notify", "category AVAudioSessionCategoryPlayback"])
+    XCTAssertEqual(session.category, .playback)
+    XCTAssertEqual(session.mode, .spokenAudio)
+    XCTAssertEqual(session.categoryOptions, .mixWithOthers)
+    let count = session.calls.count
+    lease.release()
+    XCTAssertEqual(session.calls.count, count)
+
+    session.failActivation = true
+    XCTAssertThrowsError(try lease.acquire())
+    XCTAssertEqual(session.category, .playback)
+    XCTAssertFalse(lease.isHeld)
+    let afterFailure = session.calls.count
+    lease.release()
+    XCTAssertEqual(session.calls.count, afterFailure)
   }
 
   func testServerRecognitionIsAskedOncePerLanguage() async {

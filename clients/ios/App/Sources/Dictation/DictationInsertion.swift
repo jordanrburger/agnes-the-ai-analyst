@@ -8,9 +8,14 @@ enum DictationUpdate: Equatable, Sendable {
 struct DictationInsertion: Equatable {
   private(set) var pending = ""
 
-  mutating func apply(_ update: DictationUpdate, to text: String) -> String {
+  func tracks(_ text: String) -> Bool {
+    pending.isEmpty || text.hasSuffix(pending)
+  }
+
+  mutating func apply(_ update: DictationUpdate, to text: String) -> String? {
+    guard tracks(text) else { return nil }
     var base = text
-    if !pending.isEmpty, base.hasSuffix(pending) {
+    if !pending.isEmpty {
       base.removeLast(pending.count)
     }
     let segment: String

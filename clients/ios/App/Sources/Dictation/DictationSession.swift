@@ -66,6 +66,7 @@ enum DictationStopReason: Equatable, Sendable {
   case accountChange
   case leftScreen
   case fieldCleared
+  case fieldEdited
 
   var finishesGracefully: Bool {
     self == .tap || self == .silence || self == .cap
@@ -80,6 +81,7 @@ final class DictationSession {
     case checking
     case askingServerConsent(DictationLanguage)
     case installing(DictationLanguage, Double)
+    case starting
     case listening
     case finishing
   }
@@ -123,7 +125,7 @@ final class DictationSession {
 
   var isActive: Bool { phase != .idle }
 
-  var isListening: Bool { phase == .listening || phase == .finishing }
+  var isListening: Bool { phase == .starting || phase == .listening || phase == .finishing }
 
   func toggle(read: @escaping () -> String, write: @escaping (String) -> Void) {
     if phase == .idle {
@@ -194,8 +196,12 @@ final class DictationSession {
   }
 
   func fieldChanged(_ text: String) {
-    guard isListening, text.isEmpty, text != lastWritten else { return }
-    stop(.fieldCleared)
+    guard isListening, text != lastWritten else { return }
+    if text.isEmpty {
+      stop(.fieldCleared)
+    } else if !insertion.tracks(text) {
+      stop(.fieldEdited)
+    }
   }
 
   private func current(_ run: Int) -> Bool {
@@ -240,16 +246,16 @@ final class DictationSession {
         engine.cancel()
         return
       }
-      phase = .listening
+      phase = .starting
       try await engine.start(
         onUpdate: { [weak self] update in self?.receive(update, run: run) },
         onEnd: { [weak self] failed in self?.engineEnded(failed: failed, run: run) }
       )
-      guard current(run) else {
+      guard current(run), phase == .starting else {
         engine.cancel()
         return
       }
-      guard phase == .listening else { return }
+      phase = .listening
       capTimer = clock.after(limits.cap) { [weak self] in
         guard let self, self.current(run) else { return }
         self.stop(.cap)
@@ -268,7 +274,10 @@ final class DictationSession {
 
   private func receive(_ update: DictationUpdate, run: Int) {
     guard current(run), isListening else { return }
-    let updated = insertion.apply(update, to: read())
+    guard let updated = insertion.apply(update, to: read()) else {
+      stop(.fieldEdited)
+      return
+    }
     lastWritten = updated
     write(updated)
     heard = true
@@ -285,7 +294,7 @@ final class DictationSession {
 
   private func engineEnded(failed: Bool, run: Int) {
     guard current(run) else { return }
-    end(run, notice: failed && phase == .listening ? .failed : nil)
+    end(run, notice: failed && (phase == .listening || phase == .starting) ? .failed : nil)
   }
 
   private func cancelTimers() {
