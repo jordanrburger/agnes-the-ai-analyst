@@ -360,7 +360,8 @@ export const createChatStream = (deps: StreamDeps) => {
     restart = null
     settleReopening(false)
     status(phase, copy)
-    if (earlyPending.size === 0 && admittedTurns.size === 0) deps.onTurn(false)
+    if (earlyPending.size === 0 && admittedTurns.size === 0 && waiting.size === 0)
+      deps.onTurn(false)
     restorePending(true)
   }
 
@@ -408,8 +409,10 @@ export const createChatStream = (deps: StreamDeps) => {
 
   const wake = () => {
     nudgeWaiting()
-    if (!dormant || !chatId || live || preparation) return
+    if (!chatId || live || preparation || readOnly || revoked || refused) return
+    if (!dormant && retryTimer === null && outlasting === null) return
     clearIdle()
+    clearRetry()
     idleRound = 0
     void openConnection(chatId)
   }
