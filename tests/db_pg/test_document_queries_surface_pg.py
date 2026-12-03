@@ -121,6 +121,12 @@ def test_pilot_query_cli_and_mcp_reach_the_reader_scoped_http_route(
     ):
         assert result["total_occurrences"] == 2 and result["files"][0]["sha256"] == blob.sha256
         assert result["untrusted"] and result["files"][0]["filename"].splitlines()[1:-1] == ["sample.md"]
+    for result in (
+        client.post(count_route, headers=headers, json={"word": "Sample"}).json(),
+        asyncio.run(counts_tool(collection_id, word="Sample")),
+        collections_document_counts(collection_id, word="Sample"),
+    ):
+        assert result["matched_files"] == 1 and result["total_occurrences"] == 2
     for invalid in (
         {"date_from": "2026-02-02", "date_to": "2026-02-01"},
         {"name": " "},

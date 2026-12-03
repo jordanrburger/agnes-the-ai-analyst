@@ -94,7 +94,8 @@ For **remote tables**, you MUST either:
 For an exact count or list of files by title, distinct file contents, or
 occurrences of a word in those files, resolve the collection and call
 `collections_document_counts`. Discover the tool by name if needed. Use
-`match="prefix"` for a series and `match="exact"` for a complete title.
+`match="prefix"` for a series and `match="exact"` for a complete title, or
+omit `name` to cover every file in the collection.
 Pass inclusive date bounds for dates in filenames and `word` for a
 case-insensitive whole-word count. Use the returned counts, month groups
 and source files for the answer. Report the stated limit on completeness
