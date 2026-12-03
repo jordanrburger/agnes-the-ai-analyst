@@ -1101,11 +1101,16 @@ require_pool_on_disk() {
 }
 
 finish_recovery() {
+  if [ "$MARKER_PHASE" != verified ]; then
+    return 0
+  fi
+  sync -f /etc /usr/local/sbin "$INCUS_DIR"
   run_incus query -X PATCH /1.0/profiles/agnes-computer -d '{"config":{"boot.autostart":""}}' >/dev/null
   sync -f "$INCUS_DIR"
   rm "$RECOVERY_MARKER"
   sync "$COMPUTERS_DIR"
   MARKER_PHASE=""
+  log "recovered the pool agnes from $DISK"
 }
 
 recover_pool() {
@@ -1162,8 +1167,6 @@ recover_pool() {
   sync -f "$POOL_DIR"
   sync -f "$INCUS_DIR"
   write_marker "$MARKER_UUID" "$MARKER_RESET" verified
-  finish_recovery
-  log "recovered the pool agnes from $DISK"
 }
 
 pool() {
@@ -1177,7 +1180,6 @@ pool() {
     require_pool_on_disk
     await_pool
     require_pool_on_disk
-    finish_recovery
     grow_pool
   elif [ -n "$MARKER_PHASE" ]; then
     recover_pool
@@ -1226,6 +1228,7 @@ iptables -I DOCKER-USER -i incusbr0 -d 169.254.169.254 -j REJECT' && changed=0
   put /etc/systemd/system/agnes-incus-forward.service "[Unit]
 Description=Let Incus instances reach the network past Docker's FORWARD policy, egress only, never the cloud metadata server
 After=docker.service
+Before=incus.service
 Requires=docker.service
 
 [Service]
@@ -1235,7 +1238,7 @@ ExecStart=/usr/local/sbin/agnes-incus-forward
 
 [Install]
 WantedBy=multi-user.target" && changed=0
-  if [ "$changed" = 0 ]; then
+  if [ "$changed" = 0 ] || ! systemctl -q is-enabled agnes-incus-forward.service; then
     systemctl daemon-reload
     systemctl enable agnes-incus-forward.service >/dev/null 2>&1
   fi
@@ -1413,6 +1416,7 @@ main() {
   preseed
   egress
   data_nosuid
+  finish_recovery
   env_lines && restart=0
   sidecar "$restart"
   image
