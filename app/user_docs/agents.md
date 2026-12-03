@@ -89,7 +89,7 @@ open it. Opening an agent you have not talked to yet shows its greeting and an
 empty message box, plus up to three suggested first prompts from the data it reaches
 when first prompts are switched on (click one to send it; one with a blank to fill in
 fills the message box instead); if it is yours and runs on a schedule, its recent results
-show there too. Agnes loads the selected conversation's history when you open it.
+show there too. The selected conversation's history loads when you open it.
 Opening the agent prepares its conversation while you write;
 it does not send a message or start a scheduled run. The conversation starts
 with your first message. It is never replaced or archived. For a clean slate,
