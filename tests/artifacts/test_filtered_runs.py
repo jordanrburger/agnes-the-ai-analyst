@@ -675,7 +675,7 @@ def _stream(runs, pub, raw, viewer=VIEWER) -> tuple[list, list[dict], dict]:
         room=threading.Semaphore(100),
         outcomes=outcomes,
     )
-    return items, [json.loads(line) for line in lines], outcomes
+    return items, [json.loads(text) for line in lines for text in line.splitlines()], outcomes
 
 
 def _as_reader(runner, monkeypatch) -> None:
