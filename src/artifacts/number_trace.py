@@ -46,6 +46,7 @@ DEFAULT_SEPARATORS = ",."
 _SPACES = frozenset({" ", "\u00a0", "\u202f"})
 _MINUS = ("-", "\u2212")
 _DIGITS = re.compile(r"\d")
+_UNIT_WORD = re.compile(r"\b[^\W\d_]\w*\d\w*\b")
 _NULL_TEXT = frozenset({"", "\u2014", "(empty)"})
 
 
@@ -268,8 +269,12 @@ def _ascii_digits(text: str) -> str:
     return "".join(str(unicodedata.decimal(ch)) if ch.isdecimal() else ch for ch in text)
 
 
+def _unit_words(text: str) -> str:
+    return _UNIT_WORD.sub(lambda m: re.sub(r"\d", "x", m.group(0)), text)
+
+
 def reading(text: str, separators: str) -> tuple[Decimal, int, str] | None:
-    text = _ascii_digits(text)
+    text = _unit_words(_ascii_digits(text))
     group, decimal = separators[0], separators[1]
     first = _DIGITS.search(text)
     if first is None:
