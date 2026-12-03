@@ -12,6 +12,7 @@ declare global {
     agnesPrototypeLeave?: (href: string | URL) => void
     agnesPrototypeReload?: () => void
     agnesPrototypeWord?: (key: string) => string
+    agnesPrototypeIsSimulated?: (text: string) => boolean
     agnesPrototypeRealRect?: (element: Element) => DOMRect
     agnesPrototypeBody?: () => HTMLElement
     agnesPrototypeTop?: (element: Element) => number

@@ -10,6 +10,7 @@ const TOAST_SHOW = /\bfunction show\(/
 const TOAST_MODULE = '/web/src/patterns/toast.tsx'
 const HELD_SHOW = `
 function show(text: string, kind: ToastKind = '', options: ToastOptions = {}): Dismiss {
+  if (kind === 'error' && typeof window !== 'undefined' && window.agnesPrototypeIsSimulated?.(text)) return () => {}
   const undo = options.action && /undo/i.test(options.action.label) ? options.action.onClick : null
   const hold = (kind === 'success' || undo) && typeof window !== 'undefined' ? window.agnesPrototypeSuccess : undefined
   return hold ? hold(text, () => shownNow(text, kind, options), undo) : shownNow(text, kind, options)

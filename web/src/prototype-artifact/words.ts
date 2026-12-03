@@ -30,6 +30,9 @@ const ENGLISH = {
   'composer.open':
     'Try typing: in this prototype a message is not sent, and chat and agents cannot reply.',
   'chat.not-sent': 'Not sent: simulated in this prototype',
+  'reply.simulated': 'Simulated in this prototype: nothing was saved.',
+  'reply.not-recorded': 'Not recorded in this prototype: {path}',
+  'reply.other-sites': 'This prototype cannot reach other sites.',
   'chat.undelivered':
     'This is a prototype: messages are simulated and never sent, so nobody replies. Retry or Discard changes nothing.',
 } as const
@@ -67,6 +70,9 @@ const CZECH: Record<WordKey, string> = {
     'V prototypu chat ani agenti neodpovídají: potřebují živý server, proto se sem nedá psát.',
   'composer.open': 'Zkuste psát: v prototypu se zpráva neodešle a chat ani agenti neodpovídají.',
   'chat.not-sent': 'Neodesláno: v prototypu simulované',
+  'reply.simulated': 'V prototypu simulované: nic se neuložilo.',
+  'reply.not-recorded': 'V prototypu nenahráno: {path}',
+  'reply.other-sites': 'Prototyp se nedostane na jiné weby.',
   'chat.undelivered':
     'Tohle je prototyp: zprávy jsou simulované a nikdy se neodešlou, takže nikdo neodpoví. Retry ani Discard nic nezmění.',
 }

@@ -357,6 +357,7 @@ const install = () => {
   submitFormsInPlace()
   window.agnesPrototypeWord = (key) => (isWordKey(key) ? word(key) : key)
   window.agnesPrototypeRealRect = realRect
+  window.agnesPrototypeIsSimulated = (text) => text.includes(word('reply.simulated'))
   const recording = readRecording()
   createStage()
   const marks = createMarks(recording)

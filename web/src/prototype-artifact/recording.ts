@@ -1,5 +1,6 @@
 import { userJustActed } from './activity'
 import type { Marks } from './marks'
+import { word } from './words'
 
 export interface RecordedAnswer {
   method: string
@@ -107,7 +108,7 @@ export const createReplay = (recording: Recording, marks: Marks, onMissing: () =
       marks.add('not-recorded', 'mark.other-sites', {
         detail: url.host,
       })
-      return explain(502, 'not-recorded', 'This prototype cannot reach other sites.')
+      return explain(502, 'not-recorded', word('reply.other-sites'))
     }
     const recorded = find(upper, url, body)
     if (!READS.has(upper) && !BACKGROUND_WRITES.some((prefix) => url.pathname.startsWith(prefix)))
@@ -128,13 +129,13 @@ export const createReplay = (recording: Recording, marks: Marks, onMissing: () =
         detail: url.pathname,
       })
       if (!quiet) onMissing()
-      return explain(404, 'not-recorded', `Not recorded in this prototype: ${url.pathname}`)
+      return explain(404, 'not-recorded', word('reply.not-recorded', { path: url.pathname }))
     }
     marks.add('simulated', 'mark.live-server', {
       quiet,
       detail: `${upper} ${url.pathname}`,
     })
-    return explain(501, 'simulated', 'Simulated in this prototype: nothing was saved.')
+    return explain(501, 'simulated', word('reply.simulated'))
   }
 
   const dataUrl = (pathAndQuery: string) => {
