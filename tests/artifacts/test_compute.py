@@ -11,6 +11,7 @@ from src.artifacts.errors import ArtifactError
 from src.source_access.refusals import SourceAccessRefusal
 from tests.artifacts.test_filtered_runs import _forbid_ledger, direct_switch  # noqa: F401
 from tests.artifacts.test_live_data import (  # noqa: F401
+    QUERIES,
     VIEWER,
     _artifact,
     access,
@@ -1165,7 +1166,7 @@ def test_gallery_previews_of_one_report_read_their_values_without_computing_on_r
     assert getattr(missing.value, "status_code", None) == 404
 
 
-def _ask_about(live, pub, monkeypatch, text, cell=None, session="chat-1"):
+def _ask_about(live, pub, monkeypatch, text, cell=None, session="chat-1", readers=("u2",), version=None):
     from app.chat import artifact_selection_rich as rich
     from app.chat.artifact_selection import SelectionTarget
 
@@ -1173,10 +1174,11 @@ def _ask_about(live, pub, monkeypatch, text, cell=None, session="chat-1"):
     monkeypatch.setattr("app.artifacts.access.agent_read_level", lambda user, artifact, ref: "read")
     monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, artifact: "read")
     monkeypatch.setattr(rich, "bound_version_text", lambda artifact, target: "")
+    monkeypatch.setattr("src.artifacts.audience.session_readers", lambda session_id: frozenset(readers))
     name = (cell or {}).get("query", "revenue")
     binding = {"query": name, "field": "n", "text": text, "format": "number", **(cell or {})}
     pick = rich.parse_rich_selection({"kind": "pick", "text": text, "query": name, "binding": binding})
-    target = SelectionTarget(artifact=pub, ref=pub["id"], version=pub["head_version"])
+    target = SelectionTarget(artifact=pub, ref=pub["id"], version=version or pub["head_version"])
     grounded = rich.ground_rich(dict(VIEWER), target, pick, session_id=session)
     return grounded, rich.render_rich(grounded, "why?")
 
@@ -1247,20 +1249,15 @@ def test_w25_r4_a_number_the_fresh_rows_cannot_place_uniquely_stays_unverified(
 def test_w25_r5_a_refused_reader_or_held_version_is_refused_before_anything_is_computed(
     svc, repos, live, runner, review, direct_switch, monkeypatch, case
 ):
-    from app.chat import artifact_selection_rich as rich
-
     pub = _artifact(svc, repos, mode="viewer")
+    readers = ("u2",)
     if case == "held":
         review["hold"] = HOLD
         code = "code_review_pending"
     else:
-
-        def exceeded(user, artifact, reader):
-            raise ArtifactError("audience_exceeded", 403, "another reader is in this chat")
-
-        monkeypatch.setattr(rich, "_data_parity", exceeded)
+        readers = ("u2", "u9")
         code = "audience_exceeded"
-    grounded, _text = _ask_about(live, pub, monkeypatch, "1")
+    grounded, _text = _ask_about(live, pub, monkeypatch, "1", readers=readers)
     assert grounded.data == [] and grounded.dropped == [{"name": "revenue", "reason": code}]
     assert (grounded.cell["state"], grounded.cell["reason"], grounded.cell["verdict"]) == (
         "refused",
@@ -1270,16 +1267,44 @@ def test_w25_r5_a_refused_reader_or_held_version_is_refused_before_anything_is_c
     assert runner.calls == [] and _charges(repos, pub) == (0, 0)
 
 
+@pytest.mark.parametrize(("case", "reason"), [("timeout", "query_failed"), ("eligibility", "unavailable")])
 def test_w25_r6_a_fresh_computation_that_fails_is_unavailable_and_never_falls_back_to_a_kept_result(
-    svc, repos, live, runner, review, direct_switch, monkeypatch
+    svc, repos, live, runner, review, direct_switch, monkeypatch, case, reason
 ):
     pub = _artifact(svc, repos, mode="viewer")
     kept = live.refresh_viewer(pub, viewer=VIEWER)["results"]["revenue"]["result_id"]
-    runner.default = TimeoutError("statement timeout")
+    if case == "timeout":
+        runner.default = TimeoutError("statement timeout")
+    else:
+
+        def broken(*args, **kwargs):
+            raise RuntimeError("catalog unreachable")
+
+        monkeypatch.setattr("src.artifacts.certified_input_live.direct_eligible", broken)
     grounded, _text = _ask_about(live, pub, monkeypatch, "1", {"result": kept})
-    assert grounded.data == [] and grounded.dropped == [{"name": "revenue", "reason": "query_failed"}]
+    assert grounded.data == [] and grounded.dropped == [{"name": "revenue", "reason": reason}]
     assert (grounded.cell["state"], grounded.cell["verdict"]) == ("refused", "unverified")
     assert "value" not in grounded.cell
+
+
+def test_w25_r4_a_number_picked_on_an_older_version_page_stays_unverified(
+    svc, repos, live, runner, review, direct_switch, monkeypatch
+):
+    pub = _artifact(svc, repos, mode="viewer")
+    svc.submit_version(
+        actor={"id": "u1"},
+        artifact_id=pub["id"],
+        content={"html": "<p>b</p>"},
+        note=None,
+        base_version=pub["head_version"],
+        title=None,
+        design_system_ref=None,
+        queries=QUERIES,
+    )
+    pub = repos["pub"].get(pub["id"])
+    grounded, _text = _ask_about(live, pub, monkeypatch, "1", version=pub["head_version"] - 1)
+    assert grounded.data[0].rows == [[1]] and grounded.data[0].computed
+    assert (grounded.cell["state"], grounded.cell["verdict"]) == ("ambiguous", "unverified")
 
 
 def test_w25_r7_asking_about_a_number_never_requests_a_security_review(
