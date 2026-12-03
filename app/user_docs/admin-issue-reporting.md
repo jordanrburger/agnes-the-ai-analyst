@@ -100,20 +100,20 @@ with conversation links skips triage (see [Setting up triage](#setting-up-triage
 
 ## Issue Connectors
 
-Create a connector with `agnes admin issue connector create --name <name>` and
-give the token it prints to whoever runs it. Name the email domains whose
-posters should be recognised as users with `--domain`; with none, everyone
+Create a connector on [Issue Connectors](/admin/issues/connectors) with
+**New connector** and give the token it shows once to whoever runs it.
+**Rotate token** there replaces it and stops the old one. Name the email
+domains whose posters should be recognised as users; with none, everyone
 posts as an external reporter. Through a connector, admins act only as
 members of their responder groups.
 
-Add `--opens-threads` to have the connector open a thread for each report
-filed in {{ brand }}; the report form then says it is also posted there. Add
-`--shares-people` to tell it the names and email
+**Open a thread for each report filed here** has the connector open a thread
+for each report filed in {{ brand }}; the report form then says it is also
+posted there. **Share people with the connector** tells it the names and email
 addresses of the people in the team that holds each report and the reporter's
-email. With triage on,
-`agnes admin issue connector update <name> --answers-first` has that connector
-answer each report before it reaches its responder, and
-`--answer-timeout <minutes>` sets how long a report waits for it.
+email. With triage on, **Answer each report first** has that connector answer
+each report before it reaches its responder, and the minutes beside it set how
+long a report waits for it. Change these with **Edit** on the connector's row.
 
 ## Setting up triage
 

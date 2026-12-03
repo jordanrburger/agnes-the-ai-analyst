@@ -13,13 +13,14 @@ admin_issue_connector_app = typer.Typer(
 )
 
 _PATH = "/api/admin/issue-connectors"
+_WEB_PATH = "/admin/issues/connectors"
 _SHARES_PEOPLE_HELP = (
     "Tell the connector the names and email addresses of each group responder's people, and the reporter's email"
 )
 
 
 def _fail(resp) -> None:
-    typer.echo(render_response_error(resp), err=True)
+    typer.echo(render_response_error(resp, web_path=_WEB_PATH), err=True)
     raise typer.Exit(1)
 
 
@@ -97,7 +98,7 @@ def create(
 ):
     """Register an Issue Connector and print its token once.
 
-    Needs an interactive admin session.
+    Needs an interactive admin session: create one on the Issue Connectors admin page.
     """
     payload: dict = {
         "name": name,
@@ -201,7 +202,10 @@ def rotate_token(
     expires_in_days: int | None = typer.Option(None, "--expires-in-days", help="Token lifetime, at most 365"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
-    """Mint a new token, print it once, and revoke the connector's earlier tokens."""
+    """Mint a new token, print it once, and revoke the connector's earlier tokens.
+
+    Needs an interactive admin session: rotate it on the Issue Connectors admin page.
+    """
     payload = {} if expires_in_days is None else {"expires_in_days": expires_in_days}
     body = _emit(api_post(f"{_PATH}/{_resolve(ref)}/token", json=payload), 200, as_json)
     if not as_json:

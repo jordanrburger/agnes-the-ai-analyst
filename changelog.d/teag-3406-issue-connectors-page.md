@@ -1,0 +1,2 @@
+### Added
+- **Issue Connectors have an admin page.** Admin › Content › Issue Connectors lists each connector with its status, settings and feed health, creates a connector, rotates its token (shown once, with a copy button) and edits its settings. Creating a connector or rotating its token only worked from a signed-in browser, so the CLI's `create` and `rotate-token` now point at this page when they are refused.
