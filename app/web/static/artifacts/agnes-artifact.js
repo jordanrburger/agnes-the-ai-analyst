@@ -788,6 +788,7 @@
       refreshed_at: line.refreshed_at || null,
       stale_seconds: 0,
       last_error: null,
+      verification: line.verification || null,
       generation: line.generation
     };
   }
@@ -1135,8 +1136,7 @@
     return {
       rows: Array.isArray(line.rows) ? line.rows : [],
       columns: Array.isArray(line.columns) ? line.columns : [],
-      verification: null,
-      checked: false,
+      verification: line.verification || null,
       result_id: null,
       filters_echo: line.filters || null,
       truncated: !!line.truncated,
