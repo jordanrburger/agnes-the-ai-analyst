@@ -41,6 +41,7 @@ def run() -> dict[str, Any]:
     from src.repositories import corpus_file_sources_repo, jobs_repo, use_pg
 
     if not use_pg() or not streamed_pass_ready():
+        _SEEN.clear()
         return {"skipped": "extraction_off", "queued": []}
 
     live = jobs_repo().list_by_idempotency_prefix(
@@ -78,6 +79,6 @@ def run() -> dict[str, Any]:
             if all(job["deduped"] for job in jobs):
                 continue
             queued.append(key)
-            slots -= 1
+            slots -= len(jobs)
         _remember(collection_id, change, pending)
     return {"queued": queued}

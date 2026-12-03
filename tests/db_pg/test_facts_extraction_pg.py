@@ -815,6 +815,16 @@ def test_the_sweep_keeps_two_collection_passes_in_flight_and_waits_at_the_spend_
     assert len(run()["queued"]) == 2
     assert run()["queued"] == []
 
+    from src.repositories import jobs_repo
+
+    for _ in range(2):
+        job = jobs_repo().claim_next(kinds=["sharepoint-facts-extraction"], worker_id="w1")
+        jobs_repo().complete(job["id"], "w1", job["lease_token"])
+    with monkeypatch.context() as blocked:
+        blocked.setattr(ic, "_instance_config", {"extraction": {"facts": {"daily_spend_cap_usd": -1}}})
+        assert run()["queued"] == []
+    assert len(run()["queued"]) == 2
+
 
 def test_a_full_listing_then_a_change_leaves_the_same_ledger_as_a_full_re_listing(pg_env):
     from connectors.sharepoint.facts_extraction import load_state, run_facts_extraction
