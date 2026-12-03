@@ -1479,6 +1479,14 @@ FIELDS: dict[str, _Field] = {
         "unit": "minutes",
         "help": "Minutes between syncs, 15 to 1440. Once a day the sync also removes copies the source no longer lists.",
     },
+    "instance_mirror.since": {
+        "label": "Copy sessions since",
+        "area": "integrations",
+        "group": "Instance mirror",
+        "tier": "advanced",
+        "help": "Empty copies all history. An ISO date such as 2026-11-27 copies only sessions last active on or "
+        "after it, with their analysis and signals; Brain knowledge is always copied in full.",
+    },
     "instance_mirror.entities": {
         "label": "Kinds to copy",
         "area": "integrations",
