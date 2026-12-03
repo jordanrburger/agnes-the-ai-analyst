@@ -263,16 +263,16 @@ def test_done_needs_every_inventory_state_captured_a_note_and_a_review_that_walk
     sandbox.codes()
     sandbox.codes()
     assert flow.review_rounds(sandbox.root) == 1
-    for extra in range(1, flow.MAX_REVIEW_ROUNDS):
+    for extra in range(1, flow.MAX_REVIEW_ROUNDS[flow.IMPLEMENTATION]):
         os.utime(review_file, (newer + extra, newer + extra))
         flow.count_review_round(sandbox.root)
     assert sandbox.codes() == ["state-capture", "state-capture", "note-stale"]
-    assert flow.review_rounds(sandbox.root) == flow.MAX_REVIEW_ROUNDS
+    assert flow.review_rounds(sandbox.root) == flow.MAX_REVIEW_ROUNDS[flow.IMPLEMENTATION]
     assert "limit" in flow.review_round_refusal(sandbox.root)
     walked = review_file.read_text()
     review_file.write_text(walked.replace("State page:", "State pg:"))
     os.utime(review_file, (newer + extra, newer + extra))
-    assert "review-states" in sandbox.codes()
+    assert "late-state" in sandbox.codes() and "review-states" not in sandbox.codes()
     review_file.write_text(walked)
     os.utime(review_file, (newer + extra, newer + extra))
     flow.reset_review_rounds(sandbox.root)
@@ -283,6 +283,46 @@ def test_done_needs_every_inventory_state_captured_a_note_and_a_review_that_walk
     assert (
         states[1].setup == "seed-demo.sh --many artifacts" and states[1].label != flow.parse_states(STATES)[0][1].label
     )
+
+
+def test_a_prototype_gets_one_full_review_then_one_check_of_its_fixes_and_a_late_state_its_own_look(
+    sandbox: Sandbox,
+) -> None:
+    sandbox.prototype()
+    sandbox.ready_to_build()
+    sandbox.change_ui()
+    flow.reset_review_rounds(sandbox.root)
+    later = time.time() + 5
+    sandbox.evidence("states.md", STATES)
+    sandbox.capture_state("page", later)
+    sandbox.capture_state("popover", later)
+    sandbox.evidence("handoff.md", NOTE, later)
+    sandbox.review(findings="F1 (gets in the way): the title runs under Open.\nF2 (polish): no focus ring.\n")
+    assert sandbox.codes() == ["findings-unlisted"]
+    assert flow.review_rounds(sandbox.root) == 1 and flow.review_round_refusal(sandbox.root) is None
+    newer = later + 5
+    os.utime(sandbox.root / UI_FILE, (newer, newer))
+    sandbox.capture_state("page", newer + 1)
+    sandbox.capture_state("popover", newer + 1)
+    sandbox.evidence("handoff.md", NOTE, newer + 1)
+    assert sandbox.codes() == ["review-verify"]
+    assert "F1, F2" in flow.verify_scope(sandbox.root)
+    sandbox.review(
+        walked=(), findings="Verified F1: fixed\nVerified F2: still there\nF3 (blocks the person): Escape is ignored.\n"
+    )
+    assert sandbox.codes() == ["findings-unlisted"]
+    assert "F2, F3" in flow.findings_todo(flow.sandbox_of(sandbox.root), flow.PROTOTYPE).text
+    assert flow.review_rounds(sandbox.root) == 2 and "twice" in flow.review_round_refusal(sandbox.root)
+    listed = NOTE.replace("Known defects: none", "Known defects: F2 no focus ring; F3 Escape is ignored")
+    sandbox.evidence("handoff.md", listed, newer + 1)
+    assert sandbox.codes() == []
+    sandbox.evidence("states.md", STATES + "empty: /inbox --click 'Clear all'\n")
+    sandbox.capture_state("empty", newer + 2)
+    assert sandbox.codes() == ["late-state"]
+    sandbox.evidence("handoff.md", listed + "State empty: the empty list reads well at every width\n", newer + 2)
+    assert sandbox.codes() == []
+    flow.reset_review_rounds(sandbox.root)
+    assert sandbox.codes() == ["review-stale"]
 
 
 def test_ready_waits_for_a_resolved_conflict_and_accepted_defects(sandbox: Sandbox) -> None:
