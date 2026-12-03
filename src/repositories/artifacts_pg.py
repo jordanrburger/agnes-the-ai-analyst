@@ -53,6 +53,7 @@ _PUB_COLS_BASE = (
     "presentation, open_as, expiry_reminder_days, expiry_remind_editors, expiry_reminder_agent_id, expiry_revision, "
     "chat_enabled, chat_agent_id, chat_suggested_questions, live_cursors, cover_key, cover_sha256, cover_updated_at, "
     "original_created_at, original_updated_at, last_edited_at, origin, imported_from, content_kind, link_words, "
+    "brain_state, brain_changed_at, brain_changed_by, brain_domain_id, "
     "created_at, updated_at"
 )
 
@@ -2841,6 +2842,60 @@ class ArtifactsPgRepository:
         conn.execute(statement, {**params, "__id": artifact_id})
         if "status" in fields:
             self.sync_metric_usage(conn, artifact_id)
+
+    def set_brain_in(
+        self, conn: Connection, artifact_id: str, *, state: str | None, by: str | None, domain_id: str | None
+    ) -> None:
+        conn.execute(
+            sa.text(
+                "UPDATE artifacts SET brain_state = :state, brain_changed_by = :by, brain_domain_id = :domain_id, "
+                "brain_changed_at = now() WHERE id = :id"
+            ),
+            {"state": state, "by": by, "domain_id": domain_id, "id": artifact_id},
+        )
+
+    def list_brain_added(self) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT id, title, brain_domain_id, brain_changed_at, visibility, instance_audience "
+                    "FROM artifacts WHERE trashed_at IS NULL AND status = 'final' AND brain_state = 'added' "
+                    "ORDER BY brain_changed_at DESC, id"
+                )
+            ).mappings().all()
+        return [dict(r) for r in rows]
+
+    def brain_backfill_candidates(self, limit: int) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int]:
+        base = (
+            "FROM artifacts a WHERE a.status = 'final' AND a.trashed_at IS NULL AND a.brain_state IS NULL"
+        )
+        summary = (
+            "(SELECT v.summary FROM artifact_versions v WHERE v.artifact_id = a.id AND v.summary IS NOT NULL "
+            "ORDER BY v.number DESC LIMIT 1)"
+        )
+        with self._engine.connect() as conn:
+            with_summary = conn.execute(
+                sa.text(
+                    f"SELECT a.id, a.title, {summary} AS head_summary {base} AND {summary} IS NOT NULL "
+                    "ORDER BY a.updated_at, a.id LIMIT :limit"
+                ),
+                {"limit": max(0, int(limit))},
+            ).mappings().all()
+            without = conn.execute(
+                sa.text(f"SELECT a.id, a.title {base} AND {summary} IS NULL ORDER BY a.updated_at, a.id")
+            ).mappings().all()
+            total = conn.execute(sa.text(f"SELECT count(*) {base} AND {summary} IS NOT NULL")).scalar_one()
+        return [dict(r) for r in with_summary], [dict(r) for r in without], max(0, int(total) - len(with_summary))
+
+    def brain_description(self, artifact_id: str) -> str | None:
+        with self._engine.connect() as conn:
+            return conn.execute(
+                sa.text(
+                    "SELECT summary FROM artifact_versions WHERE artifact_id = :id AND summary IS NOT NULL "
+                    "ORDER BY number DESC LIMIT 1"
+                ),
+                {"id": artifact_id},
+            ).scalar_one_or_none()
 
     def replace_cover(
         self, artifact_id: str, *, cover_key: str | None, cover_sha256: str | None
