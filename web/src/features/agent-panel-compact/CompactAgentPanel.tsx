@@ -5,12 +5,7 @@ import { ConfirmAction, SidePanel, StateView } from '../../patterns'
 import type { AgentSchedulesApi } from '../agent-schedules/api'
 import type { ScheduleRow } from '../agent-schedules/types'
 import type { AgentsListApi } from '../agents-list/api'
-import {
-  agentDisplayName,
-  settingsHref,
-  isRecipient,
-  type AgentIndexRow,
-} from '../agents-list/model'
+import { agentDisplayName, isRecipient, type AgentIndexRow } from '../agents-list/model'
 import type { PanelConversation, PanelFileAction } from '../agent-conversation/model'
 import { PanelSkeleton } from '../agents-list/skeletons'
 import { agentDetailKey } from '../agents-list/agentQueries'
@@ -136,6 +131,7 @@ export function CompactAgentPanel({
   detailRunId,
   onDetailRun,
   onAddConnection,
+  onConnectSource,
   connectionMarks,
   scheduleEdit,
   onScheduleEditDone,
@@ -157,6 +153,7 @@ export function CompactAgentPanel({
   detailRunId: string | null
   onDetailRun: (id: string | null) => void
   onAddConnection?: () => void
+  onConnectSource?: (sourceId: string, fixHref: string) => void
   connectionMarks?: boolean
   scheduleEdit?: { id: string; prompt: boolean } | null
   onScheduleEditDone?: () => void
@@ -271,6 +268,7 @@ export function CompactAgentPanel({
               agent={agent}
               client={client}
               onAdd={onAddConnection}
+              onConnect={onConnectSource}
               onAddData={canManage && !allData ? () => setAddingData(true) : undefined}
               onAddSkill={canManage && !allPlugins ? () => setAddingSkill(true) : undefined}
               connectionMarks={connectionMarks}
@@ -319,7 +317,6 @@ export function CompactAgentPanel({
                 onChanged={onSchedulesChanged}
                 manage={agent.editable}
                 runsAvailable={schedulesRunsAvailable}
-                editHref={canManage ? settingsHref(agent, 'schedules') : undefined}
                 editor={canManage ? { api: panelApi.client, agentId: agent.id } : undefined}
                 edit={scheduleEdit}
                 onEditDone={onScheduleEditDone}

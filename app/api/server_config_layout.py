@@ -1462,6 +1462,31 @@ FIELDS: dict[str, _Field] = {
         "unit": "days",
         "help": "How long events are kept before the daily clean-up deletes them, sent or not. 7 to 365.",
     },
+    "instance_mirror.source_url": {
+        "label": "Source instance address",
+        "area": "integrations",
+        "group": "Instance mirror",
+        "tier": "advanced",
+        "help": "Empty by default. The address of the instance this one copies finished sessions and Brain "
+        "knowledge from: https, or http on this machine only. Its service account token goes in the vault "
+        "(agnes admin mirror token set). Copies never trigger paid Brain steps or messages to people.",
+    },
+    "instance_mirror.interval_minutes": {
+        "label": "Copy every",
+        "area": "integrations",
+        "group": "Instance mirror",
+        "tier": "advanced",
+        "unit": "minutes",
+        "help": "Minutes between syncs, 15 to 1440. Once a day the sync also removes copies the source no longer lists.",
+    },
+    "instance_mirror.entities": {
+        "label": "Kinds to copy",
+        "area": "integrations",
+        "group": "Instance mirror",
+        "tier": "advanced",
+        "help": "Empty copies everything. Otherwise any of: client_sessions, chat_sessions, memory_signals, "
+        "memory_items, improvement_proposals, memory_checks, company_decisions, memory_open_questions, memory_open_question_groups.",
+    },
     "ops_export.enabled": {
         "label": "Export operating numbers",
         "area": "integrations",
@@ -5593,15 +5618,6 @@ FIELDS: dict[str, _Field] = {
         "is shared at once with an Undo. Sharing with everyone still asks. On by default.",
         "control": "toggle",
     },
-    "features.agent_opens_ready": {
-        "label": "New agents open ready to use",
-        "area": "ai",
-        "group": "Agents",
-        "tier": "advanced",
-        "help": "A new agent opens its conversation with its greeting instead of asking what to do and what to "
-        "check before acting. A check-before rule is set while creating it or later. On by default.",
-        "control": "toggle",
-    },
     "features.approval_levels": {
         "label": "Choose how much agents may do without asking",
         "area": "ai",
@@ -6742,6 +6758,17 @@ FIELDS: dict[str, _Field] = {
         "document shows the Open comments count.",
         "control": "toggle",
     },
+    "features.artifact_live_direct": {
+        "label": "Faster live-data opening",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Each server keeps an artifact version's checked query set in memory instead of checking it "
+        "again on every request, and refuses a query at run time when a table it reads has turned remote "
+        "and the artifact does not allow remote tables. A per-reader report opens with one request that streams "
+        "each result as it finishes; Check numbers is hidden on reports that open this way.",
+        "control": "toggle",
+    },
     "features.artifact_recently_opened": {
         "label": "Recently opened artifacts",
         "area": "integrations",
@@ -7383,6 +7410,14 @@ FIELDS: dict[str, _Field] = {
         "help": "A question that names an ontology term or one of its synonyms is also searched with the term's other names, and the answer lists the terms used. Nothing is stored per passage and no document is read again when the ontology changes.",
         "control": "toggle",
     },
+    "features.ontology_auto_proposal": {
+        "label": "Draft the ontology from imported documents",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "Once a day at most, newly imported documents of collections shared with everyone are sent to the model. An empty ontology draft is filled, and a draft with types gets suggested ones to add or dismiss. Nothing is published, and the cost counts against the daily extraction spend cap.",
+        "control": "toggle",
+    },
     "features.collections_search_index": {
         "label": "Collections search from the one index",
         "area": "knowledge",
@@ -7924,6 +7959,21 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "seconds",
         "help": "Time kept free for each screen size still to capture while a render waits for live data.",
+    },
+    "render.trace_max_elements": {
+        "label": "Render trace size",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Most numbers a render's trace lists per screen size; the rest are counted and the trace says it was cut.",
+    },
+    "render.trace_max_bytes": {
+        "label": "Render trace storage limit",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "bytes",
+        "help": "Largest trace kept for one screen size; numbers past it are left out and the trace says it was cut.",
     },
     "render.retention_minutes": {
         "label": "Keep render results",

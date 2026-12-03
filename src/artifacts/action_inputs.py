@@ -162,11 +162,12 @@ def resolve_input(
 ) -> ResolvedInput:
     from src.artifacts.audience import with_agent_owner
     from src.artifacts.filtered_runs import filtered_runs
+    from src.artifacts.ledger_access import attribute
     from src.artifacts.live_data import live_data_service
     from src.source_access.refusals import SourceAccessRefusal
 
     disclosed_to = with_agent_owner(reader, agent_id)
-    live = live_data_service()
+    live = attribute(live_data_service(), "action_inputs")
     mode = artifact.get("data_mode") or "none"
     if mode not in ("viewer", "shared"):
         raise _unavailable(alias, "this report has no live data")
@@ -180,7 +181,9 @@ def resolve_input(
         else:
             live._require_audience(artifact, reader=disclosed_to)
         if result_id:
-            found = _from_result_id(artifact, result_id, reader, http_request, live, filtered_runs(), disclosed_to)
+            found = _from_result_id(
+                artifact, result_id, reader, http_request, live, filtered_runs("action_inputs"), disclosed_to
+            )
         else:
             found = _from_snapshot(artifact, query_name, reader, live)
     except SourceAccessRefusal as exc:
@@ -204,7 +207,9 @@ def resolve_input(
         raise _unavailable(alias, "the certification behind this data could not be verified") from exc
     if mode == "viewer":
         try:
-            resolved.bindings = live.entitlement_bindings(artifact, query_name, found, reader, runs=filtered_runs())
+            resolved.bindings = live.entitlement_bindings(
+                artifact, query_name, found, reader, runs=filtered_runs("action_inputs")
+            )
         except Exception as exc:
             raise _unavailable(alias, "your access to this data could not be verified") from exc
     return resolved

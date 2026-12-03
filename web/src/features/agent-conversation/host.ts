@@ -7,9 +7,14 @@ import type { ScheduleHint } from '../agents-list/revealHints'
 export interface AgentMenuActions {
   share: () => void
   changeLook: () => void
-  saveTemplate: () => void
   duplicate: () => void
   remove: () => void
+}
+
+export interface ConnectionPickRequest {
+  n: number
+  sourceId?: string
+  fixHref?: string
 }
 
 export interface AgentConversationHost {
@@ -23,7 +28,7 @@ export interface AgentConversationHost {
   panelOpen: boolean
   showRun: { id: string; n: number } | null
   fileAction: { n: number; request: PanelFileAction } | null
-  connectionPick: { n: number } | null
+  connectionPick: ConnectionPickRequest | null
   actions: AgentMenuActions
   onPanel: (open: boolean | 'toggle') => void
   onRunDetails: (runId: string, inChat: boolean) => void

@@ -290,6 +290,12 @@ def normalize_renamed_feature_keys(layer: Any) -> Any:
     return {**layer, "features": features}
 
 
+def config_revision() -> tuple[int, tuple[int, int, int, int] | None]:
+    load_instance_config()
+    with _instance_config_lock:
+        return (_reset_generation, _overlay_cache_fingerprint)
+
+
 def _load_instance_config(*, strict: bool = False) -> dict:
     from app.secrets import _state_dir
 

@@ -43,9 +43,10 @@ Derived from the sync-map — surfaces that must change together go in ONE task:
 2. **A migration step** — the `migrations/versions/*` Alembic revision + its
    marker file in `migrations/shipped/` + `src/db_pg.py`
    `Base.metadata` (never a new `src/db.py` `_vN_to_v(N+1)` step — the DuckDB
-   ladder is frozen, A3). One task. And **at most ONE migration task per build
-   run** — the Alembic `down_revision` chain is serial; two parallel migrations
-   would collide on the head.
+   ladder is frozen, A3). One task per revision. Several migration tasks in one run are fine:
+   each is made with `scripts/dev/new_migration.py` and several heads are
+   normal. Parallel worktrees cannot see each other's revisions, so schema
+   changes to the same table stay in one task.
 3. **ResourceType + Spec** — a new `ResourceType` enum value + its
    `ResourceTypeSpec` registration in `app/resource_types.py`. One task.
 4. **An endpoint + its CLI + MCP coverage** (per the sync-map's API-coverage row)

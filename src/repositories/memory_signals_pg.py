@@ -14,6 +14,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection, Engine
 
 from src.brain_testing.visibility import visible, visible_sql, with_run
+from src.instance_mirror.gate import own_clause, own_sql, own_thread_clause
 from src.models.memory_signals import MemorySignal, MemorySignalCapture, MemorySignalPlacement
 from src.corporate_memory.scope import MemoryReader
 
@@ -599,6 +600,7 @@ class MemorySignalsPgRepository:
                 table.c.attempts < max_attempts,
                 sa.or_(table.c.claimed_until.is_(None), table.c.claimed_until <= now),
                 visible(table),
+                own_clause(table, source=table.c.source, thread=table.c.thread_id),
             )
             .order_by(table.c.created_at, table.c.id)
             .limit(limit)
@@ -889,6 +891,7 @@ class MemorySignalsPgRepository:
                 captures.c.prompt_version == prompt_version,
                 captures.c.status == CAPTURE_PENDING,
                 visible(captures),
+                own_thread_clause(captures.c.source, captures.c.thread_id),
             )
             .order_by(captures.c.updated_at, captures.c.thread_id)
             .limit(limit)
@@ -918,6 +921,7 @@ class MemorySignalsPgRepository:
         clauses = [
             "f.source = :source",
             "f.prompt_version = ANY(:facet_versions)",
+            own_sql("f", source="f.source", thread="f.thread_id"),
             "(c.thread_id IS NULL OR c.conversation_end < f.conversation_end "
             "OR (c.conversation_end IS NULL AND f.conversation_end IS NOT NULL))",
             "json_typeof(f.knowledge_signals) = 'array'",
@@ -1016,6 +1020,7 @@ class MemorySignalsPgRepository:
                     captures.c.consumed_end < captures.c.conversation_end,
                 ),
                 visible(captures),
+                own_thread_clause(captures.c.source, captures.c.thread_id),
             )
             .order_by(captures.c.updated_at, captures.c.source, captures.c.thread_id)
             .limit(limit)
@@ -1050,6 +1055,7 @@ class MemorySignalsPgRepository:
             captures.c.status == CAPTURE_COMPLETE,
             sa.or_(captures.c.consumed_end.is_(None), captures.c.consumed_end < captures.c.conversation_end),
             visible(captures),
+            own_thread_clause(captures.c.source, captures.c.thread_id),
         )
         with self._engine.connect() as conn:
             row = conn.execute(stmt).first()
@@ -1370,6 +1376,7 @@ class MemorySignalsPgRepository:
                 table.c.consumed_at.is_(None),
                 table.c.created_at >= since,
                 visible(table),
+                own_clause(table, source=table.c.source, thread=table.c.thread_id),
             )
             .order_by(table.c.created_at, table.c.id)
             .limit(limit)
@@ -1388,6 +1395,7 @@ class MemorySignalsPgRepository:
                 table.c.consumed_at.is_(None),
                 table.c.created_at >= since,
                 visible(table),
+                own_clause(table, source=table.c.source, thread=table.c.thread_id),
             )
             .order_by(table.c.owner_user_id)
         )
@@ -1472,6 +1480,7 @@ class MemorySignalsPgRepository:
                 table.c.consumed_at.is_(None),
                 table.c.created_at >= since,
                 visible(table),
+                own_clause(table, source=table.c.source, thread=table.c.thread_id),
             )
             .distinct()
             .order_by(table.c.agent_id)
@@ -1490,6 +1499,7 @@ class MemorySignalsPgRepository:
                 table.c.consumed_at.is_(None),
                 table.c.created_at >= since,
                 visible(table),
+                own_clause(table, source=table.c.source, thread=table.c.thread_id),
             )
             .order_by(table.c.created_at, table.c.id)
             .limit(limit)

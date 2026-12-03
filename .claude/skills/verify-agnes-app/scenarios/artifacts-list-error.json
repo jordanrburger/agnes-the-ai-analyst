@@ -1,0 +1,5 @@
+{
+ "name": "artifacts-list-error",
+ "description": "Artifacts list: the list request fails with a server error",
+ "rules": [{"method": "GET", "path": "/api/artifacts", "match": "exact", "status": 500, "json": {"detail": "Simulated failure"}}]
+}

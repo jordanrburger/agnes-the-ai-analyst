@@ -1455,6 +1455,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/brain-score/runs/{run_id}/test-data": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["delete_run_test_data_api_admin_brain_score_runs__run_id__test_data_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/brain-score/sets": {
         parameters: {
             query?: never;
@@ -1578,6 +1594,22 @@ export interface paths {
         put?: never;
         post: operations["start_run_api_admin_brain_score_sets__set_id__runs_post"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/brain-score/sets/{set_id}/story": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_story_api_admin_brain_score_sets__set_id__story_get"];
+        put: operations["set_story_api_admin_brain_score_sets__set_id__story_put"];
+        post?: never;
+        delete: operations["remove_story_api_admin_brain_score_sets__set_id__story_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -3711,6 +3743,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/instance-mirror/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["run_mirror_api_admin_instance_mirror_runs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/instance-mirror/sample": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["release_mirror_sample_api_admin_instance_mirror_sample_post"];
+        delete: operations["clear_mirror_sample_api_admin_instance_mirror_sample_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/instance-mirror/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["mirror_status_api_admin_instance_mirror_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/instance-mirror/token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_mirror_token_api_admin_instance_mirror_token_get"];
+        put: operations["set_mirror_token_api_admin_instance_mirror_token_put"];
+        post?: never;
+        delete: operations["clear_mirror_token_api_admin_instance_mirror_token_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/issue-connectors": {
         parameters: {
             query?: never;
@@ -4857,6 +4953,38 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["save_draft_api_admin_ontology_drafts__draft_id__save_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/ontology/drafts/{draft_id}/suggestions/{suggestion_id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["accept_suggestion_api_admin_ontology_drafts__draft_id__suggestions__suggestion_id__accept_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/ontology/drafts/{draft_id}/suggestions/{suggestion_id}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["dismiss_suggestion_api_admin_ontology_drafts__draft_id__suggestions__suggestion_id__dismiss_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -9583,38 +9711,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/agents/{agent_id}/builder/engine-reply": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["builder_engine_reply_api_agents__agent_id__builder_engine_reply_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/agents/{agent_id}/builder/turn": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["builder_turn_api_agents__agent_id__builder_turn_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/agnes-features": {
         parameters: {
             query?: never;
@@ -14287,6 +14383,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/data-apps/{slug}/progress/{report}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["read_data_app_progress_api_data_apps__slug__progress__report__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/data-apps/{slug}/query-cost": {
         parameters: {
             query?: never;
@@ -15849,6 +15961,70 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["analyst_applied_api_initial_workspace_applied_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/instance-mirror/children": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["mirror_children_api_instance_mirror_children_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/instance-mirror/eligible": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["mirror_eligible_api_instance_mirror_eligible_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/instance-mirror/manifest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["mirror_manifest_api_instance_mirror_manifest_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/instance-mirror/rows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["mirror_rows_api_instance_mirror_rows_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -22207,6 +22383,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agent-flags/{flag_id}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["dismiss_agent_flag_api_v1_agent_flags__flag_id__dismiss_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agent-flags/{flag_id}/resolve": {
         parameters: {
             query?: never;
@@ -22217,6 +22409,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["resolve_agent_flag_api_v1_agent_flags__flag_id__resolve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent-flags/{flag_id}/undo-dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["undo_dismiss_agent_flag_api_v1_agent_flags__flag_id__undo_dismiss_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -30460,21 +30668,6 @@ export interface components {
             voice: components["schemas"]["VoiceState"];
             wallet?: components["schemas"]["WalletSpending"] | null;
         };
-        AgentBuilderTurnOut: {
-            agent?: {
-                [key: string]: unknown;
-            } | null;
-            engine: string;
-            offered?: {
-                [key: string]: unknown;
-            };
-            patch: {
-                [key: string]: unknown;
-            };
-            reply: string;
-            slots: components["schemas"]["BuilderSlotOut"][];
-            suggestions: string[];
-        };
         AgentCapabilityItem: {
             description?: string | null;
             name: string;
@@ -31231,6 +31424,34 @@ export interface components {
             label: string;
             position: number;
             tab_ids: string[];
+        };
+        AppProgressCountsOut: {
+            blocked: number;
+            done: number;
+            open: number;
+            ready: number;
+        };
+        AppProgressItemOut: {
+            entity: string;
+            owner?: components["schemas"]["AppProgressOwnerOut"] | null;
+            state: string;
+        };
+        AppProgressOut: {
+            app: string;
+            counts: components["schemas"]["AppProgressCountsOut"];
+            items: components["schemas"]["AppProgressItemOut"][];
+            labels: {
+                [key: string]: string;
+            };
+            period: string;
+            report: string;
+            to_decide?: number | null;
+            total: number;
+            unit: string;
+        };
+        AppProgressOwnerOut: {
+            email?: string | null;
+            name: string;
         };
         AppliedPurchaseFilters: {
             agent_id?: string | null;
@@ -34407,6 +34628,34 @@ export interface components {
             score: number | null;
             title: string;
         };
+        BrainScoreStoryIn: {
+            steps: {
+                [key: string]: unknown;
+            }[];
+        };
+        BrainScoreStoryOut: {
+            digest: string;
+            set_id: string;
+            steps: components["schemas"]["BrainScoreStoryStepOut"][];
+            updated_at: string;
+            updated_by: string;
+        };
+        BrainScoreStoryPersonaOut: {
+            id: string;
+            label?: string | null;
+        };
+        BrainScoreStoryStepOut: {
+            checks: {
+                [key: string]: unknown;
+            }[];
+            kind: "chat" | "brain";
+            messages?: {
+                [key: string]: string;
+            }[] | null;
+            persona?: components["schemas"]["BrainScoreStoryPersonaOut"] | null;
+            position: number;
+            to?: string | null;
+        };
         BrainScoreSummaryOut: {
             change: number | null;
             needs_attention: components["schemas"]["BrainScoreAttentionOut"];
@@ -34523,16 +34772,6 @@ export interface components {
             report_actions: boolean;
             standing_instructions: boolean;
             tools_runtime: boolean;
-        };
-        BuilderTurnRequest: {
-            apply: boolean;
-            attachments?: components["schemas"]["BuilderAttachment"][];
-            config?: {
-                [key: string]: unknown;
-            } | null;
-            history?: components["schemas"]["BuilderMessage"][];
-            message: string;
-            plugin_candidates?: components["schemas"]["PluginCandidate"][];
         };
         BuilderViewer: {
             can_chat: boolean;
@@ -39571,7 +39810,7 @@ export interface components {
             date_from?: string | null;
             date_to?: string | null;
             match: "prefix" | "exact";
-            name: string;
+            name?: string | null;
             word?: string | null;
         };
         DocumentCountsResult: {
@@ -39909,16 +40148,6 @@ export interface components {
         };
         EndGuestSessionsResponse: {
             epoch: number;
-        };
-        EngineReplyRequest: {
-            config?: {
-                [key: string]: unknown;
-            } | null;
-            patch?: {
-                [key: string]: unknown;
-            } | null;
-            plugin_candidates?: components["schemas"]["PluginCandidate"][] | null;
-            text: string;
         };
         EnqueueJobRequest: {
             idempotency_key?: string | null;
@@ -41031,67 +41260,128 @@ export interface components {
             reason?: string | null;
             sharing: string[];
         };
+        FlagAction: {
+            label: string;
+            link?: string | null;
+        };
         FlagAgent: {
+            avatar?: components["schemas"]["FlagAgentLook"] | null;
             id: string;
             name: string;
         };
+        FlagAgentLook: {
+            accessory: string;
+            colour: string;
+            shape: string;
+            source: string;
+        };
+        FlagAmount: {
+            currency: string;
+            document?: string | null;
+            value: number;
+        };
+        FlagBackAgain: {
+            at?: string | null;
+            by: components["schemas"]["FlagPerson"];
+            reason: string;
+        };
         FlagBody: {
+            action?: components["schemas"]["FlagAction"] | null;
+            amounts?: components["schemas"]["FlagAmount"][] | null;
+            blocks_close: boolean;
             body?: string | null;
+            check?: string | null;
             document_number?: string | null;
+            documents?: string[] | null;
+            entity?: string | null;
+            entity_label?: string | null;
             key: string;
             kind: "finding" | "action";
             line?: string | null;
             link?: string | null;
+            period?: string | null;
             report?: string | null;
+            report_label?: string | null;
             title: string;
             to_email?: string | null;
             to_group?: string | null;
         };
         FlagChangeOut: {
+            action?: components["schemas"]["FlagAction"] | null;
             agent: components["schemas"]["FlagAgent"];
+            amounts: components["schemas"]["FlagAmount"][];
+            back_again?: components["schemas"]["FlagBackAgain"] | null;
+            blocks_close: boolean;
             body?: string | null;
+            check?: string | null;
             created_at: string;
             delivered_to?: number | null;
+            dismissed_by_you: boolean;
             document_number?: string | null;
+            documents: string[];
+            entity?: string | null;
+            entity_label?: string | null;
             id: string;
             key: string;
             kind: string;
             line?: string | null;
             link?: string | null;
-            outcome: "created" | "updated" | "reopened" | "unchanged" | "resolved" | "already_resolved";
+            outcome: "created" | "updated" | "reopened" | "unchanged" | "kept_dismissed" | "resolved" | "already_resolved" | "dismissed";
+            period?: string | null;
             report?: string | null;
+            report_label?: string | null;
             resolution?: string | null;
             resolved_at?: string | null;
+            resolved_by?: components["schemas"]["FlagResolvedBy"] | null;
             run_id?: string | null;
             run_url?: string | null;
             state: "open" | "resolved";
             title: string;
             to: components["schemas"]["FlagRecipient"];
             updated_at: string;
+        };
+        FlagDismissBody: {
+            reason: string;
         };
         FlagListOut: {
             data: components["schemas"]["FlagOut"][];
             has_more: boolean;
         };
         FlagOut: {
+            action?: components["schemas"]["FlagAction"] | null;
             agent: components["schemas"]["FlagAgent"];
+            amounts: components["schemas"]["FlagAmount"][];
+            back_again?: components["schemas"]["FlagBackAgain"] | null;
+            blocks_close: boolean;
             body?: string | null;
+            check?: string | null;
             created_at: string;
+            dismissed_by_you: boolean;
             document_number?: string | null;
+            documents: string[];
+            entity?: string | null;
+            entity_label?: string | null;
             id: string;
             key: string;
             kind: string;
             line?: string | null;
             link?: string | null;
+            period?: string | null;
             report?: string | null;
+            report_label?: string | null;
             resolution?: string | null;
             resolved_at?: string | null;
+            resolved_by?: components["schemas"]["FlagResolvedBy"] | null;
             run_id?: string | null;
             run_url?: string | null;
             state: "open" | "resolved";
             title: string;
             to: components["schemas"]["FlagRecipient"];
             updated_at: string;
+        };
+        FlagPerson: {
+            id?: string | null;
+            name?: string | null;
         };
         FlagRecipient: {
             email?: string | null;
@@ -41101,6 +41391,11 @@ export interface components {
         };
         FlagResolveBody: {
             resolution?: string | null;
+        };
+        FlagResolvedBy: {
+            id?: string | null;
+            name?: string | null;
+            type: "person" | "agent";
         };
         FleaEditLintFinding: {
             doc_url: string;
@@ -45815,6 +46110,120 @@ export interface components {
             surface: string;
             ttl_seconds?: number | null;
         };
+        MirrorChildrenPage: {
+            child: string;
+            entity: string;
+            next: string[] | null;
+            refs: components["schemas"]["MirrorRefs"];
+            rows: {
+                [key: string]: unknown;
+            }[];
+            wire: number;
+        };
+        MirrorCursor: {
+            at: string;
+            key: string;
+        };
+        MirrorEntity: {
+            children: string[];
+            eligible: number;
+            name: string;
+            page_size: number;
+            part: number;
+        };
+        MirrorIds: {
+            child?: string | null;
+            entity: string;
+            ids: string[];
+            next: string | null;
+            roots?: string[] | null;
+            wire: number;
+        };
+        MirrorManifest: {
+            entities: components["schemas"]["MirrorEntity"][];
+            facets_prompt_version: number;
+            instance_id: string;
+            switches: {
+                [key: string]: boolean;
+            };
+            wire: number;
+        };
+        MirrorRefs: {
+            agents: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
+            domains: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
+            groups: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
+            people: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        MirrorRowsPage: {
+            entity: string;
+            next: components["schemas"]["MirrorCursor"] | null;
+            refs: components["schemas"]["MirrorRefs"];
+            rows: {
+                [key: string]: unknown;
+            }[];
+            wire: number;
+        };
+        MirrorRunAccepted: {
+            job_id: string;
+        };
+        MirrorRunBody: {
+            reconcile: boolean;
+            reset: boolean;
+        };
+        MirrorSampleBody: {
+            threads: string[];
+        };
+        MirrorSampleReleased: {
+            released: number;
+            sample: number;
+        };
+        MirrorStatus: {
+            configured: boolean;
+            copies: {
+                [key: string]: number;
+            };
+            cursors: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
+            entities: string[];
+            has_token: boolean;
+            interval_minutes: number;
+            last_reconcile_at: string | null;
+            last_sync_at: string | null;
+            people: {
+                [key: string]: number;
+            };
+            runs: {
+                [key: string]: unknown;
+            }[];
+            sample: number;
+            source_url: string | null;
+            source_url_error: string | null;
+        };
+        MirrorTokenBody: {
+            value: string;
+        };
+        MirrorTokenPresence: {
+            has_value: boolean;
+        };
         MissedCreate: {
             event_id: string;
         };
@@ -46595,6 +47004,7 @@ export interface components {
             skipped_relationships?: {
                 [key: string]: string[];
             } | null;
+            suggestions?: components["schemas"]["OntologySuggestionOut"][];
             updated_at?: string | null;
         };
         OntologyDraftUpdate: {
@@ -46684,6 +47094,14 @@ export interface components {
             reread_notice?: {
                 [key: string]: unknown;
             } | null;
+        };
+        OntologySuggestionOut: {
+            id: string;
+            kind: "entity" | "relationship";
+            name: string;
+            spec: {
+                [key: string]: unknown;
+            };
         };
         OntologyTypeDrop: {
             kind: "entity" | "relationship";
@@ -47973,11 +48391,6 @@ export interface components {
             signals: components["schemas"]["SignalVolumeOut"];
             stages: components["schemas"]["StageOut"][];
             unbacked_evidence: components["schemas"]["UnbackedEvidenceOut"];
-        };
-        PluginCandidate: {
-            description: string;
-            id: string;
-            name: string;
         };
         PluginDetailResponse: {
             agents: components["schemas"]["InnerItemSummary"][];
@@ -49500,6 +49913,8 @@ export interface components {
         RenderConfigOut: {
             color_scheme: string;
             full_page: boolean;
+            trace: boolean;
+            trace_selector?: string | null;
             viewports?: components["schemas"]["RenderViewportShapeOut"][];
             wait_ms: number;
         };
@@ -49520,6 +49935,8 @@ export interface components {
             artifact_id?: string | null;
             color_scheme?: ("light" | "dark") | null;
             full_page: boolean;
+            selector?: string | null;
+            trace: boolean;
             url?: string | null;
             version?: number | null;
             viewports?: string[] | null;
@@ -49538,6 +49955,7 @@ export interface components {
             started_at?: string | null;
             status: "queued" | "running" | "done" | "failed" | "cancelled";
             target: components["schemas"]["RenderTargetOut"];
+            trace_summary?: components["schemas"]["RenderTraceSummaryOut"] | null;
             viewports?: components["schemas"]["RenderViewportOut"][];
         };
         RenderJobs: {
@@ -49571,6 +49989,45 @@ export interface components {
             version?: number | null;
             version_sha256?: string | null;
         };
+        RenderTraceCellOut: {
+            field: string;
+            format?: ("number" | "percent" | "currency" | "text") | null;
+            key?: string | number | boolean | null;
+            key_field?: string | null;
+            observed_by?: string | null;
+            query: string;
+            reason?: string | null;
+            result?: string | null;
+            row?: number | null;
+            selector: string;
+            separators: string;
+            source: "component" | "author" | "static";
+            state: "resolved" | "ambiguous" | "incomplete" | "expired" | "refused" | "not_found";
+            text: string;
+            unverifiable?: ("styled_content" | "obscured" | "truncated_text") | null;
+            value?: unknown;
+            verdict: "verified" | "mismatch" | "unverified";
+        };
+        RenderTraceOut: {
+            dropped: number;
+            elements?: components["schemas"]["RenderTraceCellOut"][];
+            generation_at_screenshot?: number | null;
+            generation_at_trace?: number | null;
+            hidden: number;
+            mismatch: number;
+            reason?: string | null;
+            state: "collected" | "unstable" | "unobservable";
+            total: number;
+            truncated: boolean;
+            untraced: number;
+            unverified: number;
+            verified: number;
+        };
+        RenderTraceSummaryOut: {
+            mismatch: number;
+            unverified: number;
+            verified: number;
+        };
         RenderViewportOut: {
             console_errors?: string[];
             failed_requests?: components["schemas"]["RenderFailedRequestOut"][];
@@ -49586,6 +50043,7 @@ export interface components {
             skipped?: string | null;
             text_chars: number;
             timed_out: boolean;
+            trace?: components["schemas"]["RenderTraceOut"] | null;
             width: number;
         };
         RenderViewportShapeOut: {
@@ -62444,6 +62902,47 @@ export interface operations {
             };
         };
     };
+    delete_run_test_data_api_admin_brain_score_runs__run_id__test_data_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_sets_api_admin_brain_score_sets_get: {
         parameters: {
             query?: {
@@ -62925,6 +63424,137 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["BrainScoreRunStartedOut"];
                 };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_story_api_admin_brain_score_sets__set_id__story_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                set_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrainScoreStoryOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_story_api_admin_brain_score_sets__set_id__story_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                set_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BrainScoreStoryIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrainScoreStoryOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_story_api_admin_brain_score_sets__set_id__story_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                set_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             401: {
                 headers: {
@@ -69965,6 +70595,299 @@ export interface operations {
             };
         };
     };
+    run_mirror_api_admin_instance_mirror_runs_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["MirrorRunBody"] | null;
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MirrorRunAccepted"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    release_mirror_sample_api_admin_instance_mirror_sample_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MirrorSampleBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MirrorSampleReleased"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_mirror_sample_api_admin_instance_mirror_sample_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mirror_status_api_admin_instance_mirror_status_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MirrorStatus"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_mirror_token_api_admin_instance_mirror_token_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MirrorTokenPresence"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_mirror_token_api_admin_instance_mirror_token_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MirrorTokenBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_mirror_token_api_admin_instance_mirror_token_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_issue_connectors_api_admin_issue_connectors_get: {
         parameters: {
             query?: never;
@@ -74474,6 +75397,94 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OntologySaveOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    accept_suggestion_api_admin_ontology_drafts__draft_id__suggestions__suggestion_id__accept_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                draft_id: string;
+                suggestion_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OntologyDraftOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    dismiss_suggestion_api_admin_ontology_drafts__draft_id__suggestions__suggestion_id__dismiss_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                draft_id: string;
+                suggestion_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OntologyDraftOut"];
                 };
             };
             401: {
@@ -90713,100 +91724,6 @@ export interface operations {
             };
         };
     };
-    builder_engine_reply_api_agents__agent_id__builder_engine_reply_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                agent_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["EngineReplyRequest"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentBuilderTurnOut"];
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    builder_turn_api_agents__agent_id__builder_turn_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                agent_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["BuilderTurnRequest"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentBuilderTurnOut"];
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     get_overview_api_agnes_features_get: {
         parameters: {
             query?: never;
@@ -106987,6 +107904,52 @@ export interface operations {
             };
         };
     };
+    read_data_app_progress_api_data_apps__slug__progress__report__get: {
+        parameters: {
+            query: {
+                period: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                report: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppProgressOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_data_app_query_cost_api_data_apps__slug__query_cost_get: {
         parameters: {
             query?: {
@@ -112092,6 +113055,188 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mirror_children_api_instance_mirror_children_get: {
+        parameters: {
+            query: {
+                entity: string;
+                child: string;
+                roots: string;
+                after?: string | null;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MirrorChildrenPage"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mirror_eligible_api_instance_mirror_eligible_get: {
+        parameters: {
+            query: {
+                entity: string;
+                after?: string | null;
+                limit?: number;
+                child?: string | null;
+                roots?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MirrorIds"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mirror_manifest_api_instance_mirror_manifest_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MirrorManifest"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mirror_rows_api_instance_mirror_rows_get: {
+        parameters: {
+            query: {
+                entity: string;
+                after_at?: string | null;
+                after_key?: string | null;
+                limit?: number;
+                ids?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MirrorRowsPage"];
                 };
             };
             401: {
@@ -132222,6 +133367,53 @@ export interface operations {
             };
         };
     };
+    dismiss_agent_flag_api_v1_agent_flags__flag_id__dismiss_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                flag_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FlagDismissBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlagChangeOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     resolve_agent_flag_api_v1_agent_flags__flag_id__resolve_post: {
         parameters: {
             query?: never;
@@ -132238,6 +133430,49 @@ export interface operations {
                 "application/json": components["schemas"]["FlagResolveBody"];
             };
         };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlagChangeOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    undo_dismiss_agent_flag_api_v1_agent_flags__flag_id__undo_dismiss_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                flag_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             200: {
                 headers: {

@@ -24,7 +24,7 @@ from app.chat.types import Surface
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-AGENT = "agent-builder"
+AGENT = "workflow-designer"
 
 
 @pytest.fixture
@@ -250,12 +250,22 @@ def test_deleting_the_draft_hands_its_conversation_back(repo):
     #2736); archived, because the work it was about is over."""
     doomed = _builder(repo, subject="agent-gone")
     other = _builder(repo, subject="agent-stays")
+    in_the_rail = repo.create_session(
+        user_email="owner@x",
+        surface=Surface.WEB,
+        title="Agent builder · Untitled",
+        profile="agent-builder",
+        profile_subject_id="agent-gone",
+    )
 
     repo.set_pinned(doomed.id, True)
+    repo.set_pinned(in_the_rail.id, True)
 
     released = repo.release_profile_subject("agent-gone")
 
     assert released == 1
+    kept = repo.get_session(in_the_rail.id)
+    assert kept.archived is False and kept.pinned_at is not None
     row = repo.get_session(doomed.id)
     assert row.profile_subject_id is None
     assert row.archived is True

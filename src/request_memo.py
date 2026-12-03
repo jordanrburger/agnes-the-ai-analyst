@@ -259,6 +259,10 @@ def _backing_store(repo: object) -> _Identity | None:
     return None
 
 
+def store_identity(repo: object) -> Hashable:
+    return _backing_store(repo) or _Identity(repo)
+
+
 def memoized_repo_read(
     *tables: str,
 ) -> Callable[[Callable[Concatenate[S, P], T]], Callable[Concatenate[S, P], T]]:
@@ -395,6 +399,7 @@ REPOSITORY_FUNCTIONS = frozenset(
         "agnes_ops_label",
         "agnes_ops_model_label",
         "agnes_ops_window_start",
+        "agnes_brain_test_guard",
         "artifact_comment_threads_anchor_guard",
         "artifact_comment_threads_default_page",
         "artifact_page_versions_home_guard",

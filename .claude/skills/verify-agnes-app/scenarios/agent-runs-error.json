@@ -1,0 +1,15 @@
+{
+ "name": "agent-runs-error",
+ "description": "Agent runs: listing an agent's runs fails with a server error",
+ "rules": [
+  {
+   "method": "GET",
+   "path": "/api/v1/agents/[^/]+/runs",
+   "match": "regex",
+   "status": 500,
+   "json": {
+    "detail": "Simulated failure"
+   }
+  }
+ ]
+}

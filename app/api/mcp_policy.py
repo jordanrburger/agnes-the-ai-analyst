@@ -30,6 +30,7 @@ mutating → rate-limit → forward → redact response.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -1382,13 +1383,56 @@ def _hide_source_address(text: str, source: dict[str, Any], label: str) -> str:
     return text
 
 
-def _failure_reason(diag: Any, source_id: str) -> str:
+def _agent_credential_named(owner_view: bool) -> str:
+    return "the agent's own credential" if owner_view else "the credential the agent uses"
+
+
+def _agent_credential_remedy(source: dict[str, Any], owner_view: bool) -> str:
+    if not owner_view:
+        return "Reconnecting your sign-in will not fix it. Ask the agent's owner to check how the agent connects to it."
+    source_id = str(source.get("id") or "")
+    remove = f"`agnes agent credential remove <agent> --mcp-source {source_id}`"
+    if (source.get("auth_method") or "").lower() == "oauth":
+        return (
+            "The agent sends it instead of your OAuth sign-in, so reconnecting will not fix it. "
+            f"Remove it with {remove}; the agent's calls then use your OAuth sign-in."
+        )
+    return (
+        "The agent sends it instead of the usual sign-in for this source, so reconnecting will not fix it. "
+        f"Remove it with {remove}, after which the agent's calls use the source's usual credential, "
+        f"or replace it with `agnes agent credential set <agent> --mcp-source {source_id}`."
+    )
+
+
+def _agent_credential_sent(source: dict[str, Any], agent_id: str | None) -> bool:
+    if not agent_id or not source.get("id"):
+        return False
+    try:
+        return _agent_holds_mcp_credential(agent_id, source["id"])
+    except Exception:  # noqa: BLE001
+        return False
+
+
+async def agent_credential_refused(source: dict[str, Any], agent_id: str | None, is_error: bool) -> bool:
+    from app.services.slack_mcp import is_slack_source
+
+    if not is_error or not agent_id or not is_slack_source(source):
+        return False
+    return await asyncio.to_thread(_agent_credential_sent, source, agent_id)
+
+
+def _failure_reason(diag: Any, source: dict[str, Any], owner_view: bool = True) -> str:
     detail = f": {diag.message}" if diag.message else ""
     outcome = diag.outcome
     if diag.credential_unavailable:
         return (
             f"Agnes could not load the credential for this source right now ({diag.error_class}). "
             "This is a temporary problem in Agnes, not with your sign-in; try again shortly."
+        )
+    if diag.agent_credential:
+        return (
+            f"{_agent_credential_named(owner_view)} for this source was rejected (HTTP {diag.http_status}). "
+            f"{_agent_credential_remedy(source, owner_view)}"
         )
     if diag.personal_credential and diag.fresh_credential_refused:
         return (
@@ -1398,7 +1442,7 @@ def _failure_reason(diag: Any, source_id: str) -> str:
     if diag.personal_credential:
         return (
             f"your sign-in for this source was rejected (HTTP {diag.http_status}). "
-            f"Reconnect it at {reconnect_href(source_id)}."
+            f"Reconnect it at {reconnect_href(str(source.get('id') or ''))}."
         )
     if outcome == "unreachable":
         return f"could not connect ({diag.error_class}{detail})."
@@ -1425,10 +1469,11 @@ def connection_error_text(
     last_ok: tuple[bool, datetime | None],
     *,
     is_admin: bool,
+    owner_view: bool = True,
 ) -> str:
     label = source_label(source)
     quoted = _quoted(label)
-    text = f"Connection to MCP source {quoted} failed: {_failure_reason(diag, str(source.get('id') or ''))}"
+    text = f"Connection to MCP source {quoted} failed: {_failure_reason(diag, source, owner_view)}"
     if not diag.personal_credential and not diag.credential_unavailable:
         text += f" This is a problem with the {quoted} connection in Agnes, not with the service its tools work with."
         known, ok_at = last_ok
@@ -1440,7 +1485,9 @@ def connection_error_text(
     return text
 
 
-def _slack_connection_remedy(source: dict[str, Any], error: str) -> str | None:
+def _slack_connection_remedy(
+    source: dict[str, Any], error: str, *, agent_credential: bool = False, owner_view: bool = True
+) -> str | None:
     from app.services.slack_mcp import is_slack_source
 
     if not is_slack_source(source):
@@ -1453,33 +1500,45 @@ def _slack_connection_remedy(source: dict[str, Any], error: str) -> str | None:
     if codes & {"channel_not_found", "not_in_channel", "no_permission", "team_access_not_granted"}:
         return "Slack could not open that conversation. Check the link and your access in Slack."
     if codes & {"invalid_auth", "missing_authorization_header", "not_authed", "token_expired", "token_revoked"}:
+        if agent_credential:
+            named = _agent_credential_named(owner_view)
+            return f"Slack rejected {named}. {_agent_credential_remedy(source, owner_view)}"
         if uses_personal_login(source):
             return f"Slack rejected your sign-in. Reconnect Slack at {reconnect_href(source['id'])}."
         return "Slack rejected the connection's credential. Ask your administrator to check the Slack connection."
     return None
 
 
-def upstream_failure_text(exc: BaseException, source: dict[str, Any], *, is_admin: bool) -> str:
+def upstream_failure_text(
+    exc: BaseException, source: dict[str, Any], *, is_admin: bool, owner_view: bool = True
+) -> str:
     from src import mcp_source_health
 
     diag = getattr(exc, "mcp_diagnosis", None) or mcp_source_health.diagnose(exc)
     if diag is None:
         diag = mcp_source_health.Diag(outcome=None, phase="call", error_class="Other")
-    remedy = _slack_connection_remedy(source, diag.message or "")
+    remedy = None if diag.agent_credential else _slack_connection_remedy(source, diag.message or "")
     return remedy or connection_error_text(
-        source, diag, mcp_source_health.last_ok_at(source.get("id")), is_admin=is_admin
+        source, diag, mcp_source_health.last_ok_at(source.get("id")), is_admin=is_admin, owner_view=owner_view
     )
 
 
 def tool_error_text(
-    source: dict[str, Any], tool_name: str, text: str, *, is_admin: bool, scrubbed: str | None = None
+    source: dict[str, Any],
+    tool_name: str,
+    text: str,
+    *,
+    is_admin: bool,
+    scrubbed: str | None = None,
+    agent_credential: bool = False,
+    owner_view: bool = True,
 ) -> str:
     from connectors.mcp.client import TOOL_ERROR_TEXT_LIMIT
     from src.redaction import scrub
 
     label = source_label(source)
     detail = scrub(scrubbed if scrubbed is not None else text, (), limit=TOOL_ERROR_TEXT_LIMIT)
-    remedy = _slack_connection_remedy(source, detail)
+    remedy = _slack_connection_remedy(source, detail, agent_credential=agent_credential, owner_view=owner_view)
     if remedy:
         return remedy
     if not is_admin:

@@ -282,7 +282,6 @@ export interface ChatPageProps {
   agentPanel: boolean
   agentChatSetup?: boolean
   agentTopics?: boolean
-  agentOpensReady?: boolean
   quickChoices?: boolean
   questionOffers?: boolean
   decisionOffers?: boolean
@@ -418,7 +417,6 @@ export const ChatPage = ({
   voice,
   agentPanel,
   agentChatSetup = false,
-  agentOpensReady = false,
   quickChoices = false,
   questionOffers = false,
   decisionOffers = false,
@@ -1011,7 +1009,20 @@ export const ChatPage = ({
   useEffect(() => {
     if (connectionAgent) reportConnection?.(connectionAgent, canConnect)
   }, [connectionAgent, canConnect, reportConnection])
-  useHostRequest(canConnect ? host?.connectionPick : null, () => setTool('connection'))
+  const pickRequest = host?.connectionPick
+  useHostRequest(canConnect && !pickRequest?.sourceId ? pickRequest : null, () =>
+    setTool('connection'),
+  )
+  useHostRequest(pickRequest?.sourceId ? pickRequest : null, ({ sourceId, fixHref }) => {
+    if (!sourceId || !agentChatSetup || readOnly) {
+      if (fixHref) (sameOriginParent() ?? window).location.assign(fixHref)
+      return
+    }
+    session
+      .ensureChat()
+      .then((sessionId) => chatConnectionsClient.card({ sourceId }, sessionId))
+      .then(picked.add, () => toast.error('The sign-in could not be shown in the chat. Try again.'))
+  })
 
   const lastAssistant = useRef<string | null>(null)
   const assistantIds = session.state.items.flatMap((item) =>
@@ -1427,13 +1438,13 @@ export const ChatPage = ({
   const signedInSource = historyPainted && !busy && !signInBlocked ? returnedSignIn(chatId) : null
   const signInLive = useRef({
     chatId,
-    items: session.state.items,
+    items: picked.state.items,
     blocked: true,
     send: session.sendFromCard,
   })
   signInLive.current = {
     chatId,
-    items: session.state.items,
+    items: picked.state.items,
     blocked: signInBlocked,
     send: session.sendFromCard,
   }
@@ -2578,7 +2589,6 @@ export const ChatPage = ({
                 onAskAgainMessage={readOnly ? null : session.askAgain}
                 notes={{ client, chatId, agentId: agentId ?? null }}
                 suggest={suggest}
-                setupChoices={agentChatSetup && !agentOpensReady}
                 citations={{ onOpen: citationPane.open }}
                 documentPreview={{
                   open: documentPane.open,

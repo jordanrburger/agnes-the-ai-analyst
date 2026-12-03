@@ -90,8 +90,6 @@ case "$all" in
     user:{type:.author.__typename,id:.author.databaseId,node_id:.author.id,login:(.author.login+"[bot]")}
   }' "$FAKE_DIR/pr.json" | emit ;;
   *"/statuses?"*) cat "$FAKE_DIR/statuses.json" | emit ;;
-  *"/activity?"*) cat "$FAKE_DIR/proof_activity.json" | emit ;;
-  */commits/*) cat "$FAKE_DIR/proof_commit.json" | emit ;;
   *graphql*reviewThreads*)
     calls=$(( $(cat "$FAKE_DIR/thread_calls" 2>/dev/null || echo 0) + 1 ))
     echo "$calls" > "$FAKE_DIR/thread_calls"
@@ -186,7 +184,6 @@ def run_bridge(
     switch_at_thread_call: int = 0,
     approval_proof: dict | None = None,
     gh_escape_flag_supported: bool = True,
-    renumber_bot_id: str = "",
 ) -> list[str]:
     fake_dir = tmp_path / "fake"
     fake_bin = tmp_path / "bin"
@@ -275,7 +272,6 @@ def run_bridge(
         "BRIDGE_RUN_ID": "123456",
         "BRIDGE_RUN_ATTEMPT": "1",
         "BRIDGE_WORKFLOW_SHA": "c" * 40,
-        "RENUMBER_BOT_ID": renumber_bot_id,
     }
     if fail_dismissal:
         env["FAKE_FAIL_DISMISS"] = "1"
@@ -470,36 +466,6 @@ def test_a_push_after_the_approval_dismisses_it_until_devin_analyses_the_new_hea
         statuses=[],
     )
     assert actions == ["DISMISS", "777"]
-
-
-@pytest.mark.parametrize(
-    ("pusher", "verdict", "verdict_id", "resolved", "expected"),
-    [
-        ("Bot", CLEAN, VERDICT_ID, True, []),
-        ("User", CLEAN, VERDICT_ID, True, ["DISMISS", "777"]),
-        ("Bot", ONE_ISSUE, VERDICT_ID, True, []),
-        ("Bot", ONE_ISSUE, VERDICT_ID, False, ["DISMISS", "777"]),
-        ("Bot", CLEAN, 900, True, ["DISMISS", "777"]),
-        ("Bot", SECURITY, VERDICT_ID, True, ["DISMISS", "777"]),
-    ],
-)
-def test_a_migration_renumber_bot_push_keeps_the_approval_of_the_head_it_merged_main_into(
-    tmp_path: Path, pusher: str, verdict: str, verdict_id: int, resolved: bool, expected: list[str]
-) -> None:
-    proof = {
-        "activity": [{"before": REVIEWED, "after": HEAD, "activity_type": "push", "actor": {"id": 42, "type": pusher}}],
-        "commit": {"parents": [{"sha": REVIEWED}, {"sha": "d" * 40}]},
-        "compare": {"status": "ahead", "files": [{"filename": "migrations/HEAD"}]},
-    }
-    actions = run_bridge(
-        tmp_path,
-        reviews=[devin_review(verdict_id, verdict, REVIEWED), our_approval(REVIEWED)],
-        threads=[thread(resolved, verdict_id)],
-        statuses=[],
-        approval_proof=proof,
-        renumber_bot_id="42",
-    )
-    assert actions == expected
 
 
 def test_it_re_approves_once_devin_analysed_the_new_head(tmp_path: Path) -> None:

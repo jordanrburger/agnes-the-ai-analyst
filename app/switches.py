@@ -497,8 +497,8 @@ SWITCHES: tuple[Switch, ...] = (
             "is hidden, the prompt says nothing about it and the route answers 404. A person also creates, edits "
             "and duplicates agents from Claude and the CLI with their own credential; agent runs are refused. "
             "Off: creating or duplicating there needs the web session."
-            " A new agent's conversation opens with its setup questions (what to do, what to check before acting), "
-            "and a person changes any agent they own from chat with `agent_settings_update` "
+            " A new agent's conversation opens with its greeting, ready to use; a New agent asks only what it should do. "
+            "A person changes any agent they own from chat with `agent_settings_update` "
             "(`POST /api/v1/agent-settings-changes`): applied at once with an Undo in their own live turn, a proposal "
             "they confirm on a card otherwise and for a critical change; `my_settings_update` and `my_schedule_set` "
             "outside the owner's turn also become proposals. Every agent setting has this chat path "
@@ -507,31 +507,6 @@ SWITCHES: tuple[Switch, ...] = (
             "them), and `agent_secret_offer` shows a card whose secure form takes the agent's tokens and secrets "
             "outside the chat."
             " On an agent they own, a person also adds a connection by clicking: the chat box's + menu (Connection) and the Works with card's Add open a picker of the registered services, and the chosen one shows the same connection card as the `connection_offer` tool."
-        ),
-    ),
-    Switch(
-        name="agent_opens_ready",
-        purpose="rollout",
-        issue=8178,
-        introduced="2026-11-24",
-        default_on_since="2026-12-02",
-        config_keys=("features", "agent_opens_ready"),
-        env_var="",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "A new agent whose conversation Agnes opens for it (made in chat, or by name on the Agents page, from "
-            "Claude or with the CLI, while `agent_chat_setup` and agent conversations are on) opens it with its "
-            "greeting and is ready to use: it no longer asks what to do and what to check before acting (the 1-4 / S "
-            "choices). A person who wants a check-before rule says it while creating "
-            "the agent or sets it later; the creating agent saves it with `agent_settings_update`. An agent whose "
-            "setup questions are still open stops asking them, and the web chat no longer shows their choices. Until a "
-            "check-before rule is saved, the agent checks with the person before any write, send or delete. "
-            "A card that waits only because the person never chose an approval level says that Always ask is "
-            "the default. Off: a new agent opens with its setup questions as before."
         ),
     ),
     Switch(
@@ -4450,6 +4425,32 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="artifact_live_direct",
+        purpose="rollout",
+        issue=2982,
+        introduced="2026-12-02",
+        config_keys=("features", "artifact_live_direct"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Faster opening of live-data artifacts: each server keeps an artifact version's checked query set "
+            "in memory instead of reading and checking it again on every request, and checks it again when a "
+            "new version is published, a data setting or query limit changes, or a remote table in the catalog "
+            "changes (seen within 30 seconds). While on, every query is also refused at run time when it reads a "
+            "remote table and the artifact does not allow remote tables. A per-reader report also opens with one "
+            "request that runs its queries as the reader and streams each result as it finishes, keeping nothing "
+            "on the server, instead of a read per query, a refresh and its polling; a reader's filters and "
+            "parameters on such a report run through the same request, checked as before and not stored; Check "
+            "numbers is hidden on reports that open this way. Off: every request reads and checks the query set "
+            "and a per-reader report opens and runs filters through the refresh and filtered runs, as before. Live, read on every request; any server configuration "
+            "save, turning this switch off and on included, empties the kept query sets."
+        ),
+    ),
+    Switch(
         name="artifact_recently_opened",
         purpose="rollout",
         issue=2982,
@@ -5475,8 +5476,8 @@ SWITCHES: tuple[Switch, ...] = (
             "Artifact semantic search, nearby and similar passages take their candidates from the one search index "
             "(search_documents and search_vectors) instead of the artifact section index alone. Who may find which "
             "artifact does not change. The index picks the candidates and the section table scores them. An artifact "
-            "whose copy into the index has not finished can be missed by the nearest pass; search still finds it when "
-            "it falls through to the exact pass. Applies once the index over search_vectors "
+            "whose copy into the index has not finished can be missed by the nearest pass; search still finds it by "
+            "its words, or by the exact pass when the nearest pass finds nothing. Applies once the index over search_vectors "
             "is built, which the artifact index job does; until then the section index answers. Needs "
             "`better_search` and pgvector; without pgvector nothing changes. Off: the section index answers, as "
             "before. Read on every search."
@@ -5678,6 +5679,25 @@ SWITCHES: tuple[Switch, ...] = (
             "term, or one of its synonyms, is also searched with the term's other names, and the answer lists the "
             "terms it used. Nothing is stored per passage, so changing the ontology changes the next search at no "
             "cost and no document is read again. Off: Collections search ignores the ontology."
+        ),
+    ),
+    Switch(
+        name="ontology_auto_proposal",
+        purpose="rollout",
+        issue=9012,
+        introduced="2026-12-02",
+        config_keys=("features", "ontology_auto_proposal"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Drafts the ontology from newly imported documents without being asked. An hourly job makes at most one "
+            "model call a day: it fills an empty draft, or, once the draft has types, suggests missing ones for an "
+            "admin to accept or dismiss. Nothing is published. It reads only collections shared with everyone, and "
+            "spends from the daily extraction cap; it does nothing while the cap is reached, off or set to 0."
         ),
     ),
     Switch(

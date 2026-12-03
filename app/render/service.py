@@ -12,6 +12,7 @@ from urllib.parse import quote
 
 from app.render import grants, live_data, runner_client
 from app.render import principal as render_principal
+from app.render import trace as render_trace
 from app.render.policy import RenderRefused, parse_viewports, plan_for_reader, plan_for_url, validate_url
 from app.render.settings import (
     DEFAULT_WAIT_MS,
@@ -86,6 +87,8 @@ def submit(
     color_scheme: str | None,
     full_page: bool,
     origin: dict[str, Any] | None = None,
+    trace: bool = False,
+    selector: str | None = None,
 ) -> dict[str, Any]:
     from app.artifacts.access import human_id
     from src.artifacts.audience import READER_SESSION_KEY
@@ -103,6 +106,10 @@ def submit(
     scheme = (color_scheme or "light").strip().lower()
     if scheme not in ("light", "dark"):
         raise RenderRefused(422, "invalid_color_scheme", "light or dark")
+    if trace and url:
+        raise RenderRefused(422, "invalid_render_target", "a trace reads an artifact's live data, not a url")
+    if selector is not None and (not trace or not render_trace.valid_selector(selector)):
+        raise RenderRefused(422, "invalid_trace_selector", "selector needs trace and at most 300 characters")
     wait = DEFAULT_WAIT_MS if wait_ms is None else int(wait_ms)
     if not 0 <= wait <= MAX_WAIT_MS:
         raise RenderRefused(422, "invalid_wait", f"wait_ms between 0 and {MAX_WAIT_MS}")
@@ -121,6 +128,8 @@ def submit(
             "wait_ms": wait,
             "color_scheme": scheme,
             "full_page": bool(full_page),
+            **({"trace": True} if trace else {}),
+            **({"trace_selector": selector} if selector else {}),
             **({"ref": str(artifact_id)} if artifact_id else {}),
             **caller,
         },
@@ -237,7 +246,9 @@ def _finish(
     results: list[dict] | None = None,
     data_applicable: bool = False,
     data_unbound: bool = False,
+    traced: bool = False,
 ) -> None:
+    cfg = settings()
     report: list[dict[str, Any]] = []
     evidence: list[dict[str, Any]] = []
     for idx, item in enumerate(results or []):
@@ -246,11 +257,20 @@ def _finish(
         png_b64 = str(item.pop("png_b64", "") or "")
         reported = "live_data" in item
         raw_live = item.pop("live_data", None)
+        trace_reported = "trace" in item
+        raw_trace = item.pop("trace", None)
         entry = {k: item.get(k) for k in item}
         if not item.get("skipped"):
             entry["live_data"] = live_data.for_viewport(
                 raw_live, applicable=data_applicable, unbound=data_unbound, reported=reported
             )
+            if traced:
+                entry["trace"] = render_trace.stored(
+                    raw_trace,
+                    reported=trace_reported,
+                    max_elements=cfg.trace_max_elements,
+                    max_bytes=cfg.trace_max_bytes,
+                )
         png = b""
         if png_b64:
             try:
@@ -324,6 +344,15 @@ def execute(job: dict[str, Any]) -> str:
                 "full_page": bool(config.get("full_page")),
                 "capture_reserve_s": cfg.capture_reserve_seconds,
                 "live_data": applicable,
+                **(
+                    {
+                        "trace": True,
+                        "trace_max_elements": cfg.trace_max_elements,
+                        **({"trace_selector": config["trace_selector"]} if config.get("trace_selector") else {}),
+                    }
+                    if config.get("trace")
+                    else {}
+                ),
                 "deadline_at": _deadline_epoch(job),
                 "capacity": cfg.max_concurrent,
                 "limits": {
@@ -357,6 +386,7 @@ def execute(job: dict[str, Any]) -> str:
             results=results if isinstance(results, list) else None,
             data_applicable=applicable,
             data_unbound=_data_unbound(job),
+            traced=bool(config.get("trace")),
         )
         return "failed"
     _finish(
@@ -365,6 +395,7 @@ def execute(job: dict[str, Any]) -> str:
         results=results if isinstance(results, list) else [],
         data_applicable=applicable,
         data_unbound=_data_unbound(job),
+        traced=bool(config.get("trace")),
     )
     return "done"
 
@@ -395,11 +426,51 @@ def job_for_caller(user: Any, job_id: str) -> dict[str, Any]:
     return job
 
 
-def public_view(job: dict[str, Any]) -> dict[str, Any]:
+def _traced_artifact(job: dict[str, Any], viewer: Any, credential: Any = None) -> tuple[dict | None, Any]:
+    from app.artifacts.access import human_id
+
+    if job.get("target_kind") != "artifact" or viewer is None:
+        return None, None
+    if str(human_id(viewer) or "") != str(job.get("user_id") or ""):
+        return None, None
+    ref = str((job.get("config") or {}).get("ref") or job.get("artifact_id") or "")
+    try:
+        artifact, _level = _readable_artifact(viewer, ref)
+    except RenderRefused:
+        return None, None
+    if str(artifact["id"]) != str(job.get("artifact_id")):
+        return None, None
+    if not grants.same_credential((job.get("config") or {}).get("origin"), credential):
+        return artifact, viewer
+    return artifact, grants.trace_authority(job, artifact)
+
+
+def _finished_at(job: dict[str, Any]) -> datetime | None:
+    raw = job.get("finished_at")
+    if not raw:
+        return None
+    try:
+        stamp = datetime.fromisoformat(str(raw))
+    except ValueError:
+        return None
+    return stamp if stamp.tzinfo is not None else stamp.replace(tzinfo=UTC)
+
+
+def public_view(job: dict[str, Any], viewer: Any = None, credential: Any = None) -> dict[str, Any]:
     index = {int(e["idx"]): e for e in _repo().evidence_index(str(job["id"]))}
     viewports = []
-    for item in job.get("report") or []:
-        entry = dict(item)
+    report = [dict(item) for item in job.get("report") or []]
+    if any(isinstance(item.get("trace"), dict) for item in report):
+        artifact, reader = _traced_artifact(job, viewer, credential)
+        version = job.get("version_number")
+        report = render_trace.resolve_report(
+            report,
+            artifact,
+            reader,
+            version=int(version) if version is not None else None,
+            observed_at=_finished_at(job),
+        )
+    for entry in report:
         idx = entry.pop("screenshot_idx", None)
         shot = index.get(int(idx)) if isinstance(idx, int) else None
         entry["screenshot"] = (
@@ -432,6 +503,7 @@ def public_view(job: dict[str, Any]) -> dict[str, Any]:
         "config": {k: v for k, v in (job.get("config") or {}).items() if k not in _CALLER_KEYS},
         "viewports": viewports,
         "live_data": live_data.overall(viewports),
+        "trace_summary": render_trace.summary(viewports),
         "created_at": job.get("created_at"),
         "started_at": job.get("started_at"),
         "finished_at": job.get("finished_at"),

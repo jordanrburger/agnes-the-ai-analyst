@@ -326,7 +326,7 @@ def test_navigation_pages_migration_downgrade_preserves_markdown_companions(pg_e
             ).scalar_one()
             == "page/source.md"
         )
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "heads")
     with pg_engine.connect() as conn:
         row = conn.execute(
             sa.text(

@@ -12864,3 +12864,296 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   align-items: center;
   gap: 4px;
 }
+
+/* An agent flag's severity (FlagTag), the same on Home, in the Inbox and in the details pane. Tinted, no border. */
+.flag-tag {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: var(--fs-12, 12px);
+  font-weight: 500;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.flag-tag[data-tone='danger'] {
+  background: var(--ds-accent-danger-bg);
+  color: var(--ds-accent-danger-ink);
+}
+
+.flag-tag[data-tone='warn'] {
+  background: var(--ds-accent-warn-bg);
+  color: var(--ds-accent-warn-ink);
+}
+
+/* An agent flag's details (Inbox pane and the Home drawer): left-aligned under the pane's own title. */
+.flag-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-width: 42rem;
+  padding: 16px 24px 24px;
+}
+
+.flag-detail__run {
+  display: flex;
+}
+
+.flag-detail__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.flag-detail__kind {
+  font-size: var(--fs-12, 12px);
+  font-weight: 600;
+  color: var(--ds-text-secondary);
+}
+
+.flag-detail__by,
+.flag-detail__note {
+  font-size: var(--fs-13, 13px);
+  color: var(--ds-text-secondary);
+}
+
+.flag-detail__text {
+  margin: 0;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  color: var(--ds-text-primary);
+}
+
+.flag-detail__muted {
+  color: var(--ds-text-secondary);
+}
+
+.flag-detail__note {
+  margin: 0;
+}
+
+.flag-detail__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.flag-detail__actions > :last-child[data-variant='invisible'] {
+  margin-left: auto;
+}
+
+.flag-tag:not([data-tone]) {
+  background: var(--ds-surface-sunken);
+  color: var(--ds-text-secondary);
+}
+
+@media (max-width: 600px) {
+  /* Room for the pane's pinned footer, so it never covers the last line. */
+  .flag-detail {
+    padding-bottom: 80px;
+  }
+}
+
+/* Why you're on an app page a flag opened (FlagBar): a slim tinted strip above the app, no border. */
+.flag-bar {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 16px 12px 13px;
+  border-bottom: 1px solid color-mix(in srgb, var(--ds-text-primary) 8%, transparent);
+  border-left: 3px solid var(--ds-accent-info-ink);
+  background: var(--ds-surface);
+}
+
+/* The left edge carries the severity, so the bar itself stays calm. */
+.flag-bar[data-tone='blocks'] {
+  border-left-color: var(--ds-accent-danger-ink);
+}
+
+.flag-bar[data-tone='decide'] {
+  border-left-color: var(--ds-accent-warn-icon);
+}
+
+.flag-bar[data-tone='done'] {
+  border-left-color: var(--ds-text-secondary);
+}
+
+.flag-bar__text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.flag-bar__title,
+.flag-bar__why {
+  margin: 0;
+}
+
+.flag-bar__title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-14, 14px);
+  font-weight: 600;
+  color: var(--ds-text-primary);
+}
+
+.flag-bar__why {
+  margin-top: 2px;
+  font-size: var(--fs-13, 13px);
+  line-height: 1.5;
+  color: var(--ds-text-primary);
+}
+
+.flag-bar__by,
+.flag-bar__hint {
+  color: var(--ds-text-secondary);
+}
+
+.flag-bar__hint {
+  margin: 4px 0 0;
+  font-size: var(--fs-12, 12px);
+}
+
+.flag-bar__form {
+  max-width: 34rem;
+  margin-top: 10px;
+}
+
+.flag-bar__actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+
+@media (max-width: 600px) {
+  .flag-bar {
+    flex-wrap: wrap;
+  }
+
+  .flag-bar__why {
+    white-space: normal;
+  }
+}
+
+/* The app header's flags panel (PageFlags): each flag is one link to its figure. */
+.page-flags {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.page-flags__item {
+  display: flex;
+  gap: 12px;
+  padding: 14px 0;
+}
+
+.page-flags__item + .page-flags__item {
+  border-top: 1px solid color-mix(in srgb, var(--ds-text-primary) 8%, transparent);
+}
+
+.page-flags__text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.page-flags__main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  margin: -6px -8px;
+  padding: 6px 8px;
+  border-radius: var(--ds-radius-md, 8px);
+  color: inherit;
+  text-decoration: none;
+}
+
+a.page-flags__main:hover {
+  background: color-mix(in srgb, var(--ds-text-primary) 4%, transparent);
+}
+
+a.page-flags__main:focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: var(--ds-focus-outline-offset);
+}
+
+.page-flags__head {
+  display: flex;
+  gap: 6px;
+}
+
+.page-flags__head:empty {
+  display: none;
+}
+
+.page-flags__title {
+  font-size: var(--fs-14, 14px);
+  font-weight: 500;
+  color: var(--ds-text-primary);
+}
+
+.page-flags__title strong {
+  font-weight: 600;
+}
+
+.page-flags__why {
+  font-size: var(--fs-13, 13px);
+  line-height: 1.5;
+  color: var(--ds-text-primary);
+}
+
+.page-flags__where {
+  font-size: var(--fs-12, 12px);
+  color: var(--ds-text-secondary);
+}
+
+/* The app page's flags indicator (PageFlags): a tinted pill that says how much needs you here. */
+.flags-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  font: inherit;
+  font-size: var(--fs-13, 13px);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  background: var(--ds-accent-info-bg);
+  color: var(--ds-accent-info-ink);
+}
+
+.flags-chip[data-tone='blocks'] {
+  background: var(--ds-accent-danger-bg);
+  color: var(--ds-accent-danger-ink);
+}
+
+.flags-chip[data-tone='elsewhere'] {
+  background: var(--ds-surface-sunken);
+  color: var(--ds-text-secondary);
+  font-weight: 500;
+}
+
+.flags-chip:hover {
+  filter: brightness(0.97);
+}
+
+.flags-chip:focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: var(--ds-focus-outline-offset);
+}

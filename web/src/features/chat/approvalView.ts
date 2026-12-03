@@ -640,6 +640,9 @@ export const approvalView = (card: ApprovalCard, brand: string): ApprovalView =>
     message,
     texts,
     exact: texts.length > 0 ? commandText(card.command) : '',
-    detailsLabel: detailsLabel(message, bash, preview?.kind),
+    // An app's write already shows its facts in words; what's left behind the toggle is the raw call.
+    detailsLabel: preview?.appLabel
+      ? 'Technical details'
+      : detailsLabel(message, bash, preview?.kind),
   }
 }

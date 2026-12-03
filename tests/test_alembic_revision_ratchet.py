@@ -1,38 +1,18 @@
-"""Append-only Alembic revision-id ratchet (issue #2086).
-
-``graph_ingest_runs`` shipped as revision id ``0077_facts_ingest_runs``, then
-got RENUMBERED to ``0078_facts_ingest_runs`` when ``0077_ontology_drafts``
-was inserted before it. A database that had already applied the old id was
-left stranded: no image, past or future, ships a migration script under that
-exact string any more, so ``ScriptDirectory`` can't resolve it and
-``assert_pg_at_head()`` couldn't even tell "stranded" from "AHEAD" (that
-distinction — and a targeted repair — is issue #2086's other half; see
-``src/db_pg.py``'s ``_unknown_revision_is_stranded`` /
-``RENUMBERED_REVISION_REPAIRS`` and ``tests/db_pg/test_startup_revision_
-check.py``).
-
-This file is the durable "test for next time": ``migrations/shipped/`` holds
-one empty, append-only marker file per revision id that has ever shipped, and
-these tests enforce it from both directions so it never silently rots:
-
-  (a) every marker must still resolve in the live migration chain — a
-      renumber or delete fails this;
-  (b) every id in the live migration chain must have a marker — a new
-      migration that forgets to add its marker fails this until the file is
-      created, which is what keeps the markers self-maintaining;
-  (c) the chain must be linear with a single head.
-
-These need no Postgres — pure ``ScriptDirectory`` introspection over the
-files already on disk.
-"""
-
 from __future__ import annotations
 
+import re
 from pathlib import Path
+
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 MANIFEST_PATH = REPO_ROOT / "migrations" / "shipped"
 MANIFEST_README = "README"
+LAST_NUMBERED_ON_MAIN = 731
+NUMBERED_STILL_IN_REVIEW = frozenset(
+    {"0732_agent_flag_details", "0732_brain_test_real_rows", "0732_package_access_proposals"}
+)
+SHIPPED_REDUNDANT_PARENTS = ["0211_wallet_scan_failure"]
 
 
 def _script_directory():
@@ -116,32 +96,72 @@ def test_every_chain_id_is_recorded_in_the_manifest():
     )
 
 
-def test_migration_chain_is_linear_with_a_single_head():
-    """A second head means two revisions were shipped with the same
-    ``down_revision`` and never reconciled with a merge revision.
-
-    No dedicated single-head test exists elsewhere: ``alembic upgrade
-    head`` (exercised by ``tests/db_pg/test_alembic_skeleton.py::
-    test_alembic_upgrade_head_runs`` and friends) would also fail on
-    multiple heads, but only as an incidental side effect buried in a
-    Postgres-backed test — this makes the requirement explicit,
-    fast (no PG needed), and immediately diagnosable.
-    """
+def test_migration_chain_has_a_single_root():
     script = _script_directory()
-    heads = script.get_heads()
 
-    assert len(heads) == 1, (
-        f"expected exactly one Alembic head, found {len(heads)}: {heads} — "
-        "run `python3 scripts/dev/renumber_migration.py` to re-parent this branch's own "
-        "revisions onto main's head; only a revision a branch image already ran against a "
-        "database needs a merge revision instead (see migrations/versions/0091_merge_semantic_facts.py)"
+    assert script.get_bases() == ["0001_baseline"], script.get_bases()
+
+
+def _redundant_parents(graph) -> list[str]:
+    from scripts.ops.alembic_downgrade import closure
+
+    return sorted(
+        revision
+        for revision, parents in graph.items()
+        if len(parents) > 1 and any(parent in closure(graph, parents - {parent}) for parent in parents)
     )
-    recorded = (REPO_ROOT / "migrations" / "HEAD").read_text(encoding="utf-8").strip()
-    assert recorded == heads[0], (
-        f"migrations/HEAD names {recorded!r} but the chain's head is {heads[0]!r}. Every migration PR "
-        "rewrites that one line, so two PRs on the same parent conflict in git instead of in the merge "
-        "queue. Run `python3 scripts/dev/renumber_migration.py` to re-parent, renumber and record it."
+
+
+def test_no_revision_names_a_parent_that_another_parent_already_includes():
+    from scripts.ops.alembic_downgrade import local_graph
+
+    assert _redundant_parents({"a": frozenset(), "b": frozenset("a"), "c": frozenset("ab")}) == ["c"]
+    assert _redundant_parents(local_graph(_script_directory())) == SHIPPED_REDUNDANT_PARENTS, (
+        "down_revision must not list a revision that another listed parent descends from: drop the older one"
     )
+
+
+def test_no_revision_uses_depends_on():
+    script = _script_directory()
+
+    assert [r.revision for r in script.walk_revisions("base", "heads") if r.dependencies] == []
+
+
+def test_a_new_revision_has_a_dated_id():
+    def allowed(revision: str) -> bool:
+        numbered = re.match(r"(\d{4})_", revision)
+        if numbered:
+            return int(numbered[1]) <= LAST_NUMBERED_ON_MAIN or revision in NUMBERED_STILL_IN_REVIEW
+        return re.match(r"\d{6}_", revision) is not None
+
+    offenders = sorted(r for r in _chain_ids(_script_directory()) if not allowed(r))
+
+    assert not offenders, f"create revisions with scripts/dev/new_migration.py <slug>, not by hand: {offenders}"
+
+
+@pytest.mark.parametrize(
+    "heads, down_revision",
+    [(["0722_embedding_fill"], '"0722_embedding_fill"'), (["a_rev", "b_rev"], '("a_rev", "b_rev")')],
+)
+def test_new_migration_descends_from_every_head_it_sees(heads, down_revision):
+    from datetime import date
+
+    from scripts.dev.new_migration import render
+
+    revision, text = render("add_thing", date(2026, 12, 2), heads)
+
+    assert revision == "261202_add_thing"
+    assert f"down_revision: str | Sequence[str] | None = {down_revision}" in text
+    assert f"Revises: {', '.join(heads)}" in text
+
+
+def test_new_migration_refuses_an_id_longer_than_alembic_version_holds():
+    from datetime import date
+
+    from scripts.dev.new_migration import render
+
+    with pytest.raises(ValueError):
+        render("x" * 30, date(2026, 12, 2), ["0722_embedding_fill"])
 
 
 # ---------------------------------------------------------------------------

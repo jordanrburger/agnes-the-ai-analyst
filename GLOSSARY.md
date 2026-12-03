@@ -173,6 +173,10 @@ _Avoid_: Global rule, policy
 The draft of Entity Types and Relationship Types the model writes into an empty ontology draft from a sample of Documents, each with an example Quote when one was found word for word in the sample. Nothing is live until an admin publishes the draft.
 _Avoid_: Suggestion, auto-ontology
 
+**Suggested Type**:
+An Entity Type or Relationship Type the model offers to an ontology draft that already has types, found in the organization's Documents. It waits until an admin adds it to the draft or dismisses it; a dismissed name is not offered again.
+_Avoid_: Suggestion (alone), Proposal (that fills an empty draft), candidate
+
 **Publish (ontology)**:
 Saving an ontology draft as the live Ontology. New and changed Documents use it; Documents already read change through a Re-read, except one Claim Extraction found nothing in, which the next normal pass reads again; the Ontology Map reads it at once.
 _Avoid_: Save to semantic layer, apply, activate
@@ -747,6 +751,10 @@ _Avoid_: Variable, prompt, input field
 A bar chart or table in an Artifact that sets a Reader parameter from the bar or row a reader clicks, so the report's other numbers follow; the clicked chart or table keeps its own bars or rows and marks the picked ones, and *Reset* returns to the published default. Each click is a Filtered run of the affected queries. In markup it is the `drill` attribute; in prose say "click to filter".
 _Avoid_: Drill-down, cross-filter, slicer
 
+**Number trace**:
+The list of numbers an Artifact page shows that say which result cell they come from (query, result, key column, key, column), read from the screen by the render browser itself in a render with a trace, or reported by the page for a Pick or `Agnes.trace()`. Agnes reads each cell again itself, as the person asking and at the time they ask, and calls the number *verified* only when the text matches that cell; *mismatch* when it does not; *unverified* when it cannot read the cell for them. Only a render's own reading checks the screen; what the page reports is the author's claim.
+_Avoid_: Lineage, provenance (a query's sources), number check
+
 **Execution scope**:
 Whether access policies or row filters narrowed what one run of a query could read for the person it ran as. It is recorded conservatively: an applied policy or row filter counts as scoped even if it removed no row, and it says nothing about restrictions applied upstream of Agnes. A Verified number computed under a narrowed scope covers only the rows that person may see.
 _Avoid_: Row scope, data slice
@@ -1145,6 +1153,10 @@ _Avoid_: eval score, accuracy, benchmark
 Questions an admin keeps in Brain, each with an Expected answer per Persona, and the Personas who ask them. Every run is stored, so runs compare.
 _Avoid_: eval set, test set, dataset, question file
 
+**Story**:
+An optional part of a Brain Score set: chats the set's Personas say and Brain steps between them, played through the real Brain before the questions are asked, so a run checks what Agnes answers after it was taught or corrected. What it writes is Hidden test data. Version 1 stores the story; runs play it from a later release.
+_Avoid_: scenario, fixture, test case
+
 **Persona** (scoring):
 A real person's account a Brain Score set answers as, with their groups, data packages and row rules and with admin powers off, the rule of View as them. Only an admin who may view as that person adds, runs or reads it; a run never shows in that person's history, memory or budget.
 _Avoid_: test user, impersonation
@@ -1214,8 +1226,12 @@ The action on a selected sentence of a Brain Page that opens a comment starting 
 _Avoid_: Edit statement, propose edit
 
 **Hidden test data**:
-The rows a Brain Score run writes into the Brain's tables while it tests the Brain on a real instance, tagged with the run. Only admins can see them; every other reader of the Brain (Brain Pages, the AI judge, agreement, search, what a session receives, What the Brain learned, cards and notifications) and the telemetry export skip them. While a run is bound, nothing it causes reaches a person or the job queue: every notification, push and follow-up job is held back and recorded with the run instead. They are deleted 7 days after the run, or at once by an admin.
+The rows a Brain Score run writes into the Brain's tables while it tests the Brain on a real instance, tagged with the run. Only admins can see them; every other reader of the Brain (Brain Pages, the AI judge, agreement, search, what a session receives, What the Brain learned, cards and notifications) and the telemetry export skip them. While a run is bound, it cannot change a real row, and nothing it causes reaches a person or the job queue: every notification, push and follow-up job is held back and recorded with the run instead. They are deleted 7 days after the run, or at once by an admin.
 _Avoid_: Test rows (alone), sandbox data, fake data
+
+**Instance mirror**:
+A staging instance's copy of another instance's finished sessions and Brain knowledge: every hour the target asks the source what is new and settled and copies it, so people test on the target with the same data. Private, restricted, erased and memory-off sessions never leave the source, and the target deletes a copy the source no longer lists. Every copy is marked, and no Brain step that calls a model or contacts a person acts on a copy unless an admin releases it as a sample, so the target never pays to analyse what the source already analysed. The two instances are the *source* and the *target*.
+_Avoid_: Sync (alone), replica (the target keeps its own data beside the copies), prod copy, Support Mirror (that one mirrors issue reports to a tracker)
 
 ## Memory
 
@@ -2453,7 +2469,7 @@ A person an agent's owner has allowed the agent to ask questions. A contact must
 _Avoid_: Approver, reviewer, collaborator (a person an artifact is shared with), assignee, delegate
 
 **Agent flag**:
-Something an agent puts in front of the person who must act on it: a finding, something wrong it found (a payment that looks like a duplicate invoice, with what it proposes), or an action, something a person should do. It names the accounting document and the report and line it concerns when the agent knows them, and links to the run that raised it. It goes to the agent's owner, a person in a group the agent is shared with, or such a group, never anyone else, and stays in their Inbox under Needs you until the agent sees it is gone and resolves it; the agent's own key for it updates or reopens the same flag. Not an Agent Task (the work an agent does for one subject), not a Topic Finding about an agent (the instance's own observation of an agent's success), and not an App signal (which a hosted app reports).
+Something an agent puts in front of the person who must act on it: a finding, something wrong it found (a payment that looks like a duplicate invoice, with what it proposes), or an action, something a person should do. It names what it concerns when the agent knows it (the accounting documents and their signed amounts, the check that found it, the report and line, the month), whether it **blocks the close** (the month can't be closed while it is open), and the one action a person should take, and links to the run that raised it. It goes to the agent's owner, a person in a group the agent is shared with, or such a group, never anyone else, and stays in their Inbox under Needs you until the agent sees it is gone and resolves it; the agent's own key for it updates or reopens the same flag. Not an Agent Task (the work an agent does for one subject), not a Topic Finding about an agent (the instance's own observation of an agent's success), and not an App signal (which a hosted app reports).
 _Avoid_: Agent finding (that is a Topic Finding about one agent), task, to-do, alert, notification (the Inbox item that carries it)
 
 **Accountable person**:

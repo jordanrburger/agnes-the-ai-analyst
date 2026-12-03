@@ -123,7 +123,7 @@ def _telemetry_record(key: str) -> tuple[ConversationRecord, dict[str, Any]] | N
 
     store = client_sessions_repo()
     session = store.get(key)
-    if not session or not session.get("owner_user_id"):
+    if not session or not session.get("owner_user_id") or session.get("mirrored_from"):
         return None
     record = record_from_store(session, store.events(key))
     return (record, session) if record.has_conversation else None

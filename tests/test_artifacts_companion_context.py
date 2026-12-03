@@ -118,7 +118,6 @@ def test_the_companion_profile_is_registered_and_takes_context():
         profile_context_revalidates_access,
         profile_requires_context,
         profile_subject_id,
-        profile_subject_is_exclusive,
         profile_takes_context,
     )
     from app.chat.profiles import ARTIFACT_COMPANION_SLUG, ARTIFACT_DISCUSS_SLUG, RESUMABLE_PROFILES, get_profile
@@ -130,7 +129,6 @@ def test_the_companion_profile_is_registered_and_takes_context():
     assert profile_takes_context(ARTIFACT_COMPANION_SLUG) is True
     assert profile_context_revalidates_access(ARTIFACT_COMPANION_SLUG) is True
     assert profile_requires_context(ARTIFACT_COMPANION_SLUG) is True
-    assert profile_subject_is_exclusive(ARTIFACT_COMPANION_SLUG) is False
     assert ARTIFACT_COMPANION_SLUG not in RESUMABLE_PROFILES
     assert profile_subject_id(ARTIFACT_COMPANION_SLUG, {"artifact_id": "shr_cur", "version": 2}) == "shr_cur"
 

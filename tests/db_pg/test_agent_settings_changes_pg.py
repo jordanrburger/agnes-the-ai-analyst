@@ -237,60 +237,11 @@ def test_own_setup_from_an_unattended_run_becomes_a_proposal(settings_world):
     assert agent_schedules_repo().list_for_agent(world.agent_id) == []
 
 
-def test_new_agent_conversation_opens_with_the_setup_questions(settings_world):
-    from app.api.broker import _mint_identity_jwt
-    from src.repositories import chat_message_repo
-
-    world = settings_world
-    world.flags["agent_opens_ready"] = False
-    session = _live_turn(world)
-    created = world.client.post(
-        "/api/v1/conversational-agents",
-        headers=_auth(_mint_identity_jwt(session.id)),
-        json={"key": "pipeline", "name": "Pipeline Watch"},
-    )
-    assert created.status_code == 201, created.text
-    conversation = created.json()["conversation_id"]
-    messages = chat_message_repo().list_recent_messages(conversation, limit=10)
-    assert [m.role for m in messages] == ["assistant"]
-    assert "```setup_choices" in messages[0].content
-
-
-def test_setup_note_reaches_the_agent_only_while_its_setup_is_open(settings_world):
-    from app.api.broker import _mint_identity_jwt
-    from src.agent_chat_setup.check_before import with_check_before
-    from src.agent_chat_setup.opening import setup_turn_note
-    from src.repositories import agents_repo
-
-    world = settings_world
-    session = _live_turn(world)
-    created = world.client.post(
-        "/api/v1/conversational-agents",
-        headers=_auth(_mint_identity_jwt(session.id)),
-        json={"key": "setup-note", "name": "Setup Note"},
-    ).json()
-    agent_id, conversation = created["agent_id"], created["conversation_id"]
-
-    assert setup_turn_note(agent_id, conversation) != ""
-    assert setup_turn_note(agent_id, "another-conversation") == ""
-
-    world.flags["agent_chat_setup"] = False
-    assert setup_turn_note(agent_id, conversation) == ""
-    world.flags["agent_chat_setup"] = True
-
-    agents_repo().update(agent_id, system_prompt="Watch churn every week.")
-    assert setup_turn_note(agent_id, conversation) != ""
-    agents_repo().update(agent_id, system_prompt=with_check_before("Watch churn every week.", "writes"))
-    assert setup_turn_note(agent_id, conversation) == ""
-
-
 def test_new_agent_opens_in_its_owners_language(settings_world):
     from app.api.broker import _mint_identity_jwt
-    from src.agent_chat_setup.opening import opening_text
     from src.repositories import chat_message_repo, user_preferences_repo
 
     world = settings_world
-    world.flags["agent_opens_ready"] = False
     user_preferences_repo().set_language("owner1", "cs")
     session = _live_turn(world)
     created = world.client.post(
@@ -300,8 +251,7 @@ def test_new_agent_opens_in_its_owners_language(settings_world):
     )
     assert created.status_code == 201, created.text
     opening = chat_message_repo().list_recent_messages(created.json()["conversation_id"], limit=10)[0].content
-    assert opening == opening_text("Týdenní reporty", ask_job=True, language="cs")
-    assert opening != opening_text("Týdenní reporty", ask_job=True, language="en")
+    assert opening == "Ahoj, jsem **Týdenní reporty**. S čím ti můžu pomoct?"
 
 
 def test_a_failed_apply_restores_what_it_already_changed(settings_world, monkeypatch):
@@ -950,29 +900,31 @@ def _opening(conversation_id: str) -> list[str]:
     return [m.content for m in chat_message_repo().list_recent_messages(conversation_id, limit=10)]
 
 
-def test_a_new_agent_opens_ready_and_an_agent_with_open_setup_stops_asking(settings_world):
+def test_a_new_agent_opens_ready_and_an_earlier_setup_question_is_withdrawn(settings_world):
     from src.agent_chat_setup.check_before import with_check_before
     from src.agent_chat_setup.opening import NO_CHECK_SAVED, SETUP_WITHDRAWN, setup_turn_note
-    from src.repositories import agents_repo
+    from src.repositories import agent_conversation_repo, agents_repo
 
     world = settings_world
-    world.flags["agent_opens_ready"] = False
-    earlier = _conversational_agent(world, "earlier", name="Earlier Agent")
-    checked_earlier = _conversational_agent(world, "checked-earlier", name="Scout", check_before="outside")
-    assert "```setup_choices" in setup_turn_note(earlier["agent_id"], earlier["conversation_id"])
-
-    world.flags["agent_opens_ready"] = True
-    earlier_note = setup_turn_note(earlier["agent_id"], earlier["conversation_id"])
-    assert SETUP_WITHDRAWN.strip() in earlier_note and NO_CHECK_SAVED in earlier_note
-    checked_note = setup_turn_note(checked_earlier["agent_id"], checked_earlier["conversation_id"])
-    assert SETUP_WITHDRAWN.strip() in checked_note and NO_CHECK_SAVED not in checked_note
-
     plain = _conversational_agent(world, "plain", name="Pipeline Watch")
     [opening] = _opening(plain["conversation_id"])
-    assert "Pipeline Watch" in opening and "```setup_choices" not in opening
+    assert "Pipeline Watch" in opening and "check with you before acting" not in opening
     plain_note = setup_turn_note(plain["agent_id"], plain["conversation_id"])
     assert NO_CHECK_SAVED in plain_note and SETUP_WITHDRAWN.strip() not in plain_note
     assert setup_turn_note(plain["agent_id"], "another-conversation") == ""
+    world.flags["agent_chat_setup"] = False
+    assert setup_turn_note(plain["agent_id"], plain["conversation_id"]) == ""
+    world.flags["agent_chat_setup"] = True
+
+    earlier = _conversational_agent(world, "earlier", name="Earlier Agent")
+    agent_conversation_repo().append_opening(
+        session_id=earlier["conversation_id"],
+        content="**What should I check with you before acting?**",
+        client_msg_id=f"agent-setup-{earlier['agent_id']}",
+    )
+    earlier_note = setup_turn_note(earlier["agent_id"], earlier["conversation_id"])
+    assert SETUP_WITHDRAWN.strip() in earlier_note and NO_CHECK_SAVED in earlier_note
+
     agents_repo().update(plain["agent_id"], system_prompt=with_check_before("", "outside"))
     assert setup_turn_note(plain["agent_id"], plain["conversation_id"]) == ""
 
@@ -988,14 +940,11 @@ def test_an_ask_card_says_whether_the_person_chose_the_level(settings_world):
     from src.repositories import user_preferences_repo
 
     world = settings_world
-    world.flags["agent_opens_ready"] = False
     world.flags["approval_levels"] = True
 
     def reason(tone: str) -> str:
         return _chat(world, _live_turn(world), "post", PATH, json={"patch": {"tone": tone}}).json()["reason"]
 
-    assert reason("formal") == WAIT_REASONS[level.ASK_LEVEL]
-    world.flags["agent_opens_ready"] = True
     assert reason("playful") == WAIT_REASONS[level.ASK_DEFAULT]
     user_preferences_repo().set_approval_level("owner1", "ask")
     assert reason("friendly") == WAIT_REASONS[level.ASK_LEVEL]

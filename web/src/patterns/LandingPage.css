@@ -3389,3 +3389,211 @@
 .number-panel__finding {
   border-radius: var(--ds-radius-card);
 }
+
+/* Waiting on you: an agent's per-company close flags (with the app's own progress) and the other agent
+   flags, each as one card. Tinted, so no border. */
+.flag-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 4px 12px 8px;
+}
+
+/* Two cards in one list read as sections, split by a hairline, not as boxes in a box. */
+.flag-card + .flag-card,
+.flag-card + div,
+div + .flag-card {
+  margin-top: 8px;
+  padding-top: 18px;
+  border-top: 1px solid color-mix(in srgb, var(--ds-text-primary) 8%, transparent);
+}
+
+.flag-card__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.flag-card__heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  min-width: 0;
+}
+
+.flag-card__title {
+  margin: 0;
+  font-size: var(--fs-15, 15px);
+  font-weight: 600;
+  color: var(--ds-text-primary);
+}
+
+.flag-card__meta {
+  font-size: var(--fs-13, 13px);
+  color: var(--ds-text-secondary);
+}
+
+.flag-card__pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: var(--fs-12, 12px);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.flag-card__pill[data-tone='danger'] {
+  background: var(--ds-accent-danger-bg);
+  color: var(--ds-accent-danger-ink);
+}
+
+.flag-card__progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.flag-card__bar {
+  display: block;
+  width: 100%;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--ds-surface);
+}
+
+.flag-card__legend > li[data-state='done']::before {
+  background: var(--ds-accent-success-ink);
+}
+
+.flag-card__legend > li[data-state='ready']::before {
+  /* Half of the certified green, so it reads in both themes. */
+  background: color-mix(in srgb, var(--ds-accent-success-ink) 50%, transparent);
+}
+
+.flag-card__legend > li[data-state='open']::before {
+  background: var(--ds-accent-warn-icon);
+}
+
+.flag-card__legend > li[data-state='blocked']::before {
+  background: var(--ds-accent-danger-ink);
+}
+
+.flag-card__bar > rect[data-state='done'] {
+  fill: var(--ds-accent-success-ink);
+}
+
+.flag-card__bar > rect[data-state='ready'] {
+  fill: color-mix(in srgb, var(--ds-accent-success-ink) 50%, transparent);
+}
+
+.flag-card__bar > rect[data-state='open'] {
+  fill: var(--ds-accent-warn-icon);
+}
+
+.flag-card__bar > rect[data-state='blocked'] {
+  fill: var(--ds-accent-danger-ink);
+}
+
+.flag-card__legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-12, 12px);
+  color: var(--ds-text-secondary);
+}
+
+.flag-card__legend > li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.flag-card__legend > li::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+
+.flag-card__rows {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.flag-card :is(a, button):focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: var(--ds-focus-outline-offset);
+}
+
+.flag-card__row + .flag-card__row {
+  border-top: 1px solid color-mix(in srgb, var(--ds-text-primary) 8%, transparent);
+}
+
+.flag-card__actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.flag-card__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0 4px;
+  border-top: 1px solid color-mix(in srgb, var(--ds-text-primary) 8%, transparent);
+  font-size: var(--fs-13, 13px);
+  color: var(--ds-text-secondary);
+}
+
+/* Phone: the tag sits above the title and the button under the text, so titles keep their width. */
+@media (max-width: 600px) {
+  .flag-card__head {
+    flex-wrap: wrap;
+  }
+}
+
+.landing-page .whats-next .flag-card__row .list-row__title {
+  display: -webkit-box;
+  overflow: hidden;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+@container home-section (max-width: 559px) {
+  .landing-page .whats-next .flag-card__row .list-row {
+    flex-wrap: wrap;
+  }
+
+  .landing-page[data-variant='column']
+    .whats-next
+    .flag-card
+    .flag-card__row
+    .list-row[data-action]
+    .list-row__main {
+    flex-basis: 100%;
+  }
+
+  .landing-page .whats-next .flag-card__row .list-row__action {
+    margin-left: auto;
+    padding-block-end: 8px;
+  }
+}
+
+.flag-card__row .flag-tag {
+  margin-right: 8px;
+  vertical-align: 1px;
+}

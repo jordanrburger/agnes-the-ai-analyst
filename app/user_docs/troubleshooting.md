@@ -284,6 +284,20 @@ See the troubleshooting section of
 fixes are restarting the tool after adding {{ brand }}, and waiting a few
 seconds after signing in before you ask your first question.
 
+## An agent's tool says the agent's own credential was rejected
+
+The agent holds its own credential for that connection, and the service
+refused it. The agent uses that credential instead of the usual sign-in, so
+reconnecting a sign-in does not help. The agent's owner removes the agent's
+credential with the command in the message (`agnes agent credential remove
+<agent> --mcp-source <source id>`); the agent then uses the connection's usual
+sign-in again. On a connection that does not sign in with OAuth, the owner can
+instead set a new credential for the agent with `agnes agent credential set
+<agent> --mcp-source <source id>`.
+
+If the agent was shared with you, the message says the credential the agent
+uses was rejected: ask the agent's owner to check it.
+
 ## A dialog asks "Discard unsaved changes?"
 
 You typed something into a dialog or a side panel and then pressed Escape, clicked

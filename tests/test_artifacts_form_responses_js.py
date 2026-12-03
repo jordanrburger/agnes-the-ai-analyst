@@ -187,7 +187,7 @@ def _run(harness: str, source: Path, scenario: str):
     if not node:
         pytest.skip("Node is needed to execute the helper scripts")
     script = harness.replace("__SOURCE__", json.dumps(source.read_text())).replace("__SCENARIO__", json.dumps(scenario))
-    run = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=20, check=False)
+    run = subprocess.run([node, "-"], input=script, capture_output=True, text=True, timeout=20, check=False)
     assert run.returncode == 0, run.stderr
     return json.loads(run.stdout.strip().splitlines()[-1])
 
@@ -1664,7 +1664,7 @@ def _run_sources(harness: str, sources: list[Path], scenario: str):
         pytest.skip("Node is needed to execute the helper scripts")
     source = "\n".join(path.read_text() for path in sources)
     script = harness.replace("__SOURCE__", json.dumps(source)).replace("__SCENARIO__", json.dumps(scenario))
-    run = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=20, check=False)
+    run = subprocess.run([node, "-"], input=script, capture_output=True, text=True, timeout=20, check=False)
     assert run.returncode == 0, run.stderr
     return json.loads(run.stdout.strip().splitlines()[-1])
 

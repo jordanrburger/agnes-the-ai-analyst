@@ -10,7 +10,7 @@ Settings live in [`../scripts/daily_config.json`](../scripts/daily_config.json):
 the window, the agents' hard stop, the row cap per charter, the churn that
 earns a PR a second row, the eight daily charters D1–D8 with the code areas
 they cover, the pages of the console check, the double-Send modes, the
-browser, the waits of the scripted checks and the Linear parent for findings.
+browser and the waits of the scripted checks.
 Change them there, not in this text.
 
 ## Starting a run
@@ -23,7 +23,7 @@ explicit-only, so the operator starts it by name, for example:
 ```text
 /agnes-rc-regression daily on <daily-instance URL>, CLI profile <daily-profile>.
 Base: <head of the previous daily run, or a stable-* tag>. Head: the commit of the build the instance reports.
-Start every charter agent that has rows at once. Do not file findings in Linear; list them in the report as proposals.
+Start every charter agent that has rows at once. File the confirmed findings in Linear (step 7).
 Finish with the cleanup of step 9 and tell me the minutes to the verdict and the row counts from daily_report.py.
 ```
 
@@ -267,10 +267,11 @@ Log the `verdict` point when the report is written. A verdict later than
 
 ## 7. Findings in Linear
 
-Confirmed findings are filed as sub-issues of the issue named
-`linear_parent` in the config, after the duplicate check of
-[`linear.md`](linear.md) against that parent's children and the open
-`Regression tests findings` parents. A duplicate gets a comment with the new
+Confirmed findings are filed as sub-issues of the day's
+`Regression tests findings <YYYY-MM-DD>` parent, which the deterministic daily
+run may already have created; otherwise create it (a day with no confirmed finding needs none). Use the title, labels,
+project and state of [`linear.md`](linear.md). First make its duplicate check,
+and give each child the labels it names, the `domain:*` label included. A duplicate gets a comment with the new
 evidence instead. Priority follows step 7b of the skill. Unconfirmed findings
 stay in the report.
 

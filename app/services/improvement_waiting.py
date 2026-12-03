@@ -42,7 +42,7 @@ def _open_count(target_kind: str) -> int:
     from src.corporate_memory.scope import MemoryReader
     from src.repositories import improvement_proposals_repo
 
-    return improvement_proposals_repo().count_open(target_kind, reader=MemoryReader.organisation())
+    return improvement_proposals_repo().count_open(target_kind, reader=MemoryReader.organisation(), own_only=True)
 
 
 def _curated_count(domain_ids: Collection[str]) -> int:
@@ -55,6 +55,7 @@ def _curated_count(domain_ids: Collection[str]) -> int:
         include_unassigned=False,
         include_admin_only=False,
         reader=MemoryReader.organisation(),
+        own_only=True,
     )
     return sum(counts.get(status, 0) for status in OPEN_STATUSES)
 

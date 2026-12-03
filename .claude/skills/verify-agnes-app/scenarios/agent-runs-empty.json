@@ -1,0 +1,18 @@
+{
+ "name": "agent-runs-empty",
+ "description": "Agent runs: every agent has no runs yet (the API's own empty answer)",
+ "rules": [
+  {
+   "method": "GET",
+   "path": "/api/v1/agents/[^/]+/runs",
+   "match": "regex",
+   "status": 200,
+   "json": {
+    "data": [],
+    "has_more": false,
+    "next_cursor": null,
+    "owner_name": null
+   }
+  }
+ ]
+}

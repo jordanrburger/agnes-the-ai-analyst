@@ -25,6 +25,9 @@ SYNTAX_ANALYSERS = frozenset({"parse", "walk", "iter_child_nodes"})
 READ_TOKENS = ("read_text", "read_bytes", "getsource", ".read(")
 PRODUCT_PATH = re.compile(r"(^|/)(" + "|".join(PRODUCT_ROOTS) + r")/")
 SUBPROCESS_CALLS = frozenset({"run", "Popen", "call", "check_call", "check_output"})
+WHOLE_ROW_READ = re.compile(r"\bselect\s+(?:\w+\.)?\*|\bto_jsonb\(\s*\w+\s*\)|\brow_to_json\(", re.IGNORECASE)
+MIGRATION_CALLS = frozenset({"upgrade", "downgrade", "ensure_pg_at_head", "stamp"})
+EQUALITY_ASSERTS = frozenset({"assertEqual", "assertDictEqual", "assertListEqual", "assertCountEqual"})
 LITERAL = re.compile(
     r"""\"\"\"[\s\S]*?\"\"\"|'\'\'[\s\S]*?'\'\'|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\b\d[\d_]*(?:\.\d+)?\b"""
 )
@@ -36,6 +39,7 @@ CATEGORIES = (
     "fixed_sleep",
     "subprocess_call",
     "own_create_app",
+    "whole_row_across_migration",
 )
 
 FunctionNode = ast.FunctionDef | ast.AsyncFunctionDef
@@ -137,6 +141,21 @@ class _Module:
         self._helper_asserts: dict[int, bool] = {}
         self.reads_text = any(token in text for token in READ_TOKENS)
         self.source_names = self._find_source_names() if self.reads_text else set()
+        self.reads_rows = bool(WHOLE_ROW_READ.search(text))
+        self._row_helpers: set[str] = set()
+        self._row_constants: set[str] = set()
+        self._migration_names: set[str] = set(MIGRATION_CALLS)
+        if self.reads_rows:
+            self._row_constants = {name for name, value in self.constants.items() if self._has_row_read(value)}
+            for name, helper in self.functions.items():
+                if name.startswith("test"):
+                    continue
+                if self._has_row_read(helper):
+                    self._row_helpers.add(name)
+                if any(
+                    isinstance(sub, ast.Call) and _call_name(sub.func) in MIGRATION_CALLS for sub in ast.walk(helper)
+                ):
+                    self._migration_names.add(name)
 
     def tests(self):
         for node in self.tree.body:
@@ -319,6 +338,57 @@ class _Module:
                 found.add("own_create_app")
         return found
 
+    def _has_row_read(self, node: ast.AST) -> bool:
+        for sub in ast.walk(node):
+            if isinstance(sub, ast.Constant) and isinstance(sub.value, str) and WHOLE_ROW_READ.search(sub.value):
+                return True
+            if isinstance(sub, ast.Call) and _call_name(sub.func) in self._row_helpers:
+                return True
+            if isinstance(sub, ast.Name) and sub.id in self._row_constants:
+                return True
+        return False
+
+    def whole_row_across_migration(self, walked: list[ast.AST]) -> bool:
+        if not self.reads_rows:
+            return False
+        migrations = [
+            sub.lineno for sub in walked if isinstance(sub, ast.Call) and _call_name(sub.func) in self._migration_names
+        ]
+        if not migrations:
+            return False
+        reads: dict[str, list[int]] = defaultdict(list)
+        for sub in walked:
+            if isinstance(sub, (ast.Assign, ast.AnnAssign)) and sub.value is not None and self._has_row_read(sub.value):
+                targets = sub.targets if isinstance(sub, ast.Assign) else [sub.target]
+                for name in set().union(*map(_names_in, targets)):
+                    reads[name].append(sub.lineno)
+        if not reads:
+            return False
+
+        def read_before_migration(side: ast.expr, line: int) -> bool:
+            for name in _names_in(side) & reads.keys():
+                earlier = [assigned for assigned in reads[name] if assigned < line]
+                if earlier and any(max(earlier) < migration < line for migration in migrations):
+                    return True
+            return False
+
+        def whole_rows(side: ast.expr) -> bool:
+            return bool(_names_in(side) & reads.keys()) or self._has_row_read(side)
+
+        for sub in walked:
+            if isinstance(sub, ast.Compare) and any(isinstance(op, (ast.Eq, ast.NotEq)) for op in sub.ops):
+                sides = [sub.left, *sub.comparators]
+            elif isinstance(sub, ast.Call) and _call_name(sub.func) in EQUALITY_ASSERTS and len(sub.args) >= 2:
+                sides = list(sub.args[:2])
+            else:
+                continue
+            for index, side in enumerate(sides):
+                if read_before_migration(side, sub.lineno) and any(
+                    whole_rows(other) for other_index, other in enumerate(sides) if other_index != index
+                ):
+                    return True
+        return False
+
     def _text(self, first: int, last: int) -> str:
         return textwrap.dedent("\n".join(line.rstrip() for line in self.lines[first - 1 : last]))
 
@@ -369,6 +439,8 @@ def detect() -> dict[str, dict[str, tuple[str, ...]]]:
                 found["single_file_source_grep"][module.rel].append(nodeid)
             for category in module.slow_patterns(walked):
                 found[category][module.rel].append(nodeid)
+            if module.whole_row_across_migration(walked):
+                found["whole_row_across_migration"][module.rel].append(nodeid)
             takes_fixtures = any(arg.arg not in ("self", "cls") for arg in fn.args.args)
             scope = module.rel if takes_fixtures or cls is not None else ""
             shape = module.shape(cls, fn)
@@ -421,6 +493,13 @@ _FIX = {
     "own_create_app": (
         "build their own app (~430 ms each). Request the shared_app or seeded_app fixture; seeded_app_fresh "
         "is for a test that runs the ASGI lifespan."
+    ),
+    "whole_row_across_migration": (
+        "read whole rows (SELECT *, to_jsonb(t), row_to_json) before a migration call (upgrade, downgrade, "
+        "stamp, ensure_pg_at_head) and compare them with whole rows read after it. Every later migration that "
+        "adds a column breaks such a test (tests/db_pg/test_startup_revision_check.py broke on four PRs until "
+        "#8952). Compare only the columns the test seeded: name them in both SELECTs, or compare a dict of "
+        "those keys taken from each row."
     ),
 }
 

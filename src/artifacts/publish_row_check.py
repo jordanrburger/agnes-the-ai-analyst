@@ -159,7 +159,7 @@ def _run_all(
         found: dict[str, Any] | None = None
         over: row_cap.PartialResult | None = None
         try:
-            live.check_row_cap(query, identity, timeout_s=max(1, math.ceil(remaining)))
+            live.check_row_cap(query, identity, timeout_s=max(1, math.ceil(remaining)), artifact=artifact)
         except row_cap.PartialResult as exc:
             if exc.code == row_cap.CODE:
                 over = exc

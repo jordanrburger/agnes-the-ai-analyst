@@ -17,7 +17,8 @@ SERVICE_PROBLEMS_SCOPE = "write:service-problems"
 ACCESS_POLICIES_SCOPE = "write:access-policies"
 ISSUE_CONNECTOR_SCOPE = "write:issue-connector"
 SHAREPOINT_SITES_SCOPE = "write:sharepoint-sites"
-MINTABLE_SCOPES = frozenset({READ_DATA_SCOPE})
+INSTANCE_MIRROR_SCOPE = "read:instance-mirror"
+MINTABLE_SCOPES = frozenset({READ_DATA_SCOPE, INSTANCE_MIRROR_SCOPE})
 SERVER_MINTED_SCOPES = frozenset({OWN_GROUPS_SCOPE, USER_LOOKUP_SCOPE, SERVICE_PROBLEMS_SCOPE, ACCESS_POLICIES_SCOPE})
 DATA_APP_SCOPE_PREFIX = "data-app:"
 DIRECTORY_IMPORT_SCOPE_PREFIX = "directory-import:"
@@ -31,6 +32,14 @@ SERVICE_PROBLEMS_PATH = "/api/service-problems"
 ACCESS_POLICIES_PATH = "/api/access-policies"
 ISSUE_CONNECTOR_PATH_PREFIX = "/api/issue-connector/v1/"
 SHAREPOINT_SITES_PATH_PREFIX = "/api/sharepoint/connections/"
+INSTANCE_MIRROR_EXPORT_PATHS = frozenset(
+    {
+        "/api/instance-mirror/manifest",
+        "/api/instance-mirror/rows",
+        "/api/instance-mirror/children",
+        "/api/instance-mirror/eligible",
+    }
+)
 
 _READ_METHODS = frozenset({"GET", "HEAD"})
 _QUERY_METHODS = _READ_METHODS | {"POST"}
@@ -62,6 +71,10 @@ def _on_access_policies_surface(method: str, path: str) -> bool:
     return method == "PUT" and table_id != path and bool(table_id) and "/" not in table_id
 
 
+def _on_instance_mirror_surface(method: str, path: str) -> bool:
+    return method in _READ_METHODS and path in INSTANCE_MIRROR_EXPORT_PATHS
+
+
 def _on_issue_connector_surface(method: str, path: str) -> bool:
     return path.startswith(ISSUE_CONNECTOR_PATH_PREFIX)
 
@@ -81,6 +94,7 @@ _SURFACES: dict[str, Callable[[str, str], bool]] = {
     SERVICE_PROBLEMS_SCOPE: _on_service_problems_surface,
     ACCESS_POLICIES_SCOPE: _on_access_policies_surface,
     ISSUE_CONNECTOR_SCOPE: _on_issue_connector_surface,
+    INSTANCE_MIRROR_SCOPE: _on_instance_mirror_surface,
 }
 
 
@@ -152,7 +166,7 @@ class InvalidTokenScope(ValueError):
             )
         else:
             super().__init__(
-                f"{scope_id!r} is not a token scope: use {READ_DATA_SCOPE} or "
+                f"{scope_id!r} is not a token scope: use {READ_DATA_SCOPE}, {INSTANCE_MIRROR_SCOPE} or "
                 f"{DIRECTORY_IMPORT_SCOPE_PREFIX}<source> (a source name of 1-64 characters, not 'admin' or 'sync:...')"
             )
 

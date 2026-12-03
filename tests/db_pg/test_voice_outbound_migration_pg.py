@@ -18,7 +18,7 @@ def test_downgrade_keeps_phone_call_reservations_as_model_call_and_upgrade_resto
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "heads")
     with pg_engine.begin() as conn:
         conn.execute(sa.text("SET LOCAL session_replication_role = replica"))
         conn.execute(
@@ -32,5 +32,5 @@ def test_downgrade_keeps_phone_call_reservations_as_model_call_and_upgrade_resto
         kind = conn.execute(sa.text("SELECT kind FROM workflow_budget_reservations WHERE id = 'wfb-phone'")).scalar()
         tables = sa.inspect(conn).get_table_names()
     assert kind == "model_call" and "voice_outbound_calls" not in tables
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "heads")
     assert "voice_outbound_calls" in sa.inspect(pg_engine).get_table_names()

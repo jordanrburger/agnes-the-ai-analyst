@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from app.chat.memory_rules import RULES_SUBDIR
+from app.chat.profiles import live_profile
 from src.memory_rules import AGENT_NOTES_PATH, USER_NOTES_PATH
 
 logger = logging.getLogger(__name__)
@@ -375,7 +376,7 @@ def materialize_session_context(
 ) -> None:
     _materialize_prompt_links(session_dir, workspace)
     members: dict[str, bytes] = {}
-    if not getattr(session, "profile", None):
+    if not live_profile(session):
         try:
             owner = _overview_user(session.user_email, conn)
         except Exception:
@@ -408,12 +409,12 @@ def materialize_session_context(
     else:
         channel_rules.unlink(missing_ok=True)
     craft_rules = rules_dir / CHIEF_OF_STAFF_RULES_FILE
-    craft = "" if getattr(session, "profile", None) or is_channel_session(session) else _chief_of_staff_craft(session)
+    craft = "" if live_profile(session) or is_channel_session(session) else _chief_of_staff_craft(session)
     if craft:
         _replace_file(craft_rules, craft)
     else:
         craft_rules.unlink(missing_ok=True)
-    if not getattr(session, "profile", None):
+    if not live_profile(session):
         from src.memory_rules import write_rule_files
 
         rules = {

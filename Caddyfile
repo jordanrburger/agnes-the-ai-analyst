@@ -553,7 +553,7 @@
 	@metrics path /metrics
 	respond @metrics 404
 
-	@reader_gateway path /p/*/presence/* /p/*/data/refresh /p/*/data/refresh/*
+	@reader_gateway path /p/*/presence/* /p/*/data/refresh /p/*/data/refresh/* /p/*/data/query
 	reverse_proxy @reader_gateway {$AGNES_GATEWAY_UPSTREAM:app:8000} {
 		header_up X-Forwarded-Proto https
 		header_up X-Forwarded-Host {host}

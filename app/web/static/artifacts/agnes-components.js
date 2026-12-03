@@ -50,6 +50,7 @@
   var registry = [];
   var waiting = [];
   var inflight = new Map();
+  var runScopes = 0;
   var subscribed = false;
   var dataFingerprint = null;
   var TICKING_FIELDS = { stale_seconds: true, auto_refresh_due: true };
@@ -399,7 +400,9 @@
     }
     return {
       echo: body.filters_echo || null,
+      unchecked: body.checked === false,
       resultId: body.filters_echo ? body.result_id || null : null,
+      traceId: typeof body.result_id === "string" ? body.result_id : null,
       ok: true,
       columns: body.columns.map(function (column) {
         return column && typeof column === "object" ? String(column.name) : String(column);
@@ -434,7 +437,19 @@
         return cell === undefined ? null : cell;
       });
     });
-    return { ok: true, columns: columns, rows: rows, truncated: false, verification: null, refreshedAt: null, reason: null };
+    return { ok: true, columns: columns, rows: rows, truncated: false, verification: null, refreshedAt: null, reason: null, dataset: name };
+  }
+
+  function markBinding(el, query, result, extra) {
+    if (!query) { return; }
+    el.setAttribute(result.dataset ? "data-agnes-dataset" : "data-agnes-query", query.slice(0, 64));
+    el.setAttribute("data-agnes-source", result.dataset ? "static" : "component");
+    if (!result.dataset && typeof result.traceId === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(result.traceId)) {
+      el.setAttribute("data-agnes-result", result.traceId);
+    }
+    Object.keys(extra).forEach(function (name) {
+      if (extra[name]) { el.setAttribute(name, extra[name]); }
+    });
   }
 
   function titleCase(dim) {
@@ -505,7 +520,40 @@
     return "";
   }
 
-  function fetchQuery(name, selection, unbound) {
+  function requestQuery(name, selection, canon, unbound, scope) {
+    return new Promise(function (resolve) {
+      try {
+        if (canon && typeof window.Agnes.run !== "function") {
+          resolve(failure(null, true));
+          return;
+        }
+        var mark = unbound ? undefined : BINDING_MARK;
+        var options = canon ? runOptions(name, selection) : null;
+        if (options && scope) { options.scope = scope; }
+        var request = canon ? window.Agnes.run(name, options, mark) : window.Agnes.data(name, mark, scope || undefined);
+        request.then(
+          function (body) { resolve(normalise(body)); },
+          function (error) { resolve(canon || capped(error) ? failure(error, !!canon, null, selection) : unavailable(error)); }
+        );
+      } catch (err) {
+        resolve(canon ? failure(err, true, null, selection) : unavailable(err));
+      }
+    });
+  }
+
+  function runsDirect(name) {
+    return typeof window.Agnes.runsDirect === "function" && window.Agnes.runsDirect(name) === true;
+  }
+
+  function runScope(el) {
+    if (!el._runScope) {
+      runScopes += 1;
+      el._runScope = "w" + runScopes;
+    }
+    return el._runScope;
+  }
+
+  function fetchQuery(name, selection, unbound, scope) {
     if (!name) { return Promise.resolve(normalise(null)); }
     selection = effective(name, selection);
     var canon = canonical(selection);
@@ -514,24 +562,10 @@
       var refused = failure({ code: "filter_not_allowed" }, true, refusal);
       return Promise.resolve(refused);
     }
+    if (scope && runsDirect(name)) { return requestQuery(name, selection, canon, unbound, scope); }
     var key = canon ? name + "\u0000" + canon : name;
     if (!inflight.has(key)) {
-      var pending = new Promise(function (resolve) {
-        try {
-          if (canon && typeof window.Agnes.run !== "function") {
-            resolve(failure(null, true));
-            return;
-          }
-          var mark = unbound ? undefined : BINDING_MARK;
-          var request = canon ? window.Agnes.run(name, runOptions(name, selection), mark) : window.Agnes.data(name, mark);
-          request.then(
-            function (body) { resolve(normalise(body)); },
-            function (error) { resolve(canon || capped(error) ? failure(error, !!canon, null, selection) : unavailable(error)); }
-          );
-        } catch (err) {
-          resolve(canon ? failure(err, true, null, selection) : unavailable(err));
-        }
-      });
+      var pending = requestQuery(name, selection, canon, unbound, null);
       var release = function () {
         if (inflight.get(key) === pending) { inflight.delete(key); }
       };
@@ -872,7 +906,7 @@
           var names = queryNames(self);
           if (!available) { return names.map(function () { return normalise(null); }); }
           var pending = names.map(function (name, i) {
-            return fetchQuery(name, raw).then(function (result) {
+            return fetchQuery(name, raw, false, runScope(self)).then(function (result) {
               if (i === 0 || !result.notApplicable) { return result; }
               return fetchQuery(name, null).then(function (plain) {
                 return Object.assign({}, plain, { unaffected: true });
@@ -1075,7 +1109,14 @@
     var card = node("div", "agnes-card");
     var label = attr(el, "label");
     if (label) { card.appendChild(node("div", "agnes-label", label)); }
-    card.appendChild(node("div", "agnes-value", measured.value === null ? "—" : displayValue(measured.value, format, unit)));
+    var valueNode = node("div", "agnes-value", measured.value === null ? "—" : displayValue(measured.value, format, unit));
+    if (measured.value !== null && attr(el, "value").length <= 200) {
+      markBinding(valueNode, valueResult.dataset || attr(el, "query"), valueResult, {
+        "data-agnes-column": attr(el, "value"),
+        "data-agnes-format": format === "percent" || format === "currency" ? format : "number"
+      });
+    }
+    card.appendChild(valueNode);
 
     var badges = node("div", "agnes-badges");
     if (hasTarget) {
@@ -1092,13 +1133,20 @@
       badges.appendChild(statusBadge);
     }
     if (reason) { card.appendChild(node("div", "agnes-note", reason)); }
-    var chip = chipFor(valueResult.verification);
-    var chipBadge = node("span", "agnes-badge agnes-chip-" + chip.key, chip.text);
-    chipBadge.title = chip.note || "Whether the number comes from an approved metric";
-    badges.appendChild(chipBadge);
+    if (!valueResult.unchecked) {
+      var chip = chipFor(valueResult.verification);
+      var chipBadge = node("span", "agnes-badge agnes-chip-" + chip.key, chip.text);
+      chipBadge.title = chip.note || "Whether the number comes from an approved metric";
+      badges.appendChild(chipBadge);
+    }
     card.appendChild(badges);
     replace(el, card);
     scheduleExpiry(valueResult.verification);
+  }
+
+  function traceCell(cell, column, numeric) {
+    cell.setAttribute("data-agnes-column", column);
+    cell.setAttribute("data-agnes-format", numeric ? "number" : "text");
   }
 
   function renderTable(el, results) {
@@ -1125,6 +1173,8 @@
       });
     });
     var table = node("table");
+    var keyName = keyIndex >= 0 && attr(el, "key").length <= 200 ? attr(el, "key") : "";
+    markBinding(table, result.dataset || attr(el, "query"), result, { "data-agnes-key-field": keyName });
     var head = node("tr");
     columns.forEach(function (column, i) {
       head.appendChild(node("th", numeric[i] ? "agnes-num" : "", labels[i] || column));
@@ -1139,19 +1189,28 @@
     if (el._shell && drillIndex < 0) { el._drillMissing = drillColumn; }
     var buttonAt = Math.max(columns.indexOf(drillColumn), 0);
     var marks = [];
-    shown.forEach(function (row) {
+    shown.forEach(function (row, position) {
       var tr = node("tr");
-      var rowKey = keyIndex >= 0 && row[keyIndex] !== null && row[keyIndex] !== undefined ? String(row[keyIndex]) : "";
-      if (rowKey && rowKey.length <= 200) { tr.setAttribute("data-agnes-key", rowKey); }
+      if (keyIndex < 0) { tr.setAttribute("data-agnes-row", String(position)); }
+      var hasKey = keyIndex >= 0 && row[keyIndex] !== null && row[keyIndex] !== undefined;
+      var rowKey = hasKey ? String(row[keyIndex]) : "";
+      if (hasKey && rowKey.length <= 200) {
+        tr.setAttribute("data-agnes-key", rowKey);
+        if (typeof row[keyIndex] === "number" || typeof row[keyIndex] === "boolean") { tr.setAttribute("data-agnes-key-type", typeof row[keyIndex]); }
+      }
       var mark = cfg && cfg.ok && drillIndex >= 0 ? markFor(cfg, row[drillIndex]) : null;
       indexes.forEach(function (index, i) {
         var raw = index >= 0 ? row[index] : null;
         var text = raw === null || raw === undefined ? "" : numeric[i] ? formatNumber(toNumber(raw), "number", "") : String(raw);
+        var traced = index >= 0 && columns[i].length <= 200 && rowKey.length <= 200;
         if (!mark || i !== buttonAt) {
-          tr.appendChild(node("td", numeric[i] ? "agnes-num" : "", text));
+          var plain = node("td", numeric[i] ? "agnes-num" : "", text);
+          if (traced) { traceCell(plain, columns[i], numeric[i]); }
+          tr.appendChild(plain);
           return;
         }
         var cell = node("td", numeric[i] ? "agnes-num" : "");
+        if (traced) { traceCell(cell, columns[i], numeric[i]); }
         var button = node("button", "agnes-drill-pick", text === "" ? "(empty)" : text);
         button.type = "button";
         button._drillKey = mark.key;
@@ -1299,7 +1358,9 @@
       list.appendChild(node("dd", null, detail));
     }
     row("Data as of", formatTime(verification && verification.data_as_of ? verification.data_as_of : result.refreshedAt));
-    row("Status", chip.text + (verification && verification.reason ? " (" + String(verification.reason).replace(/_/g, " ") + ")" : ""));
+    if (!result.unchecked) {
+      row("Status", chip.text + (verification && verification.reason ? " (" + String(verification.reason).replace(/_/g, " ") + ")" : ""));
+    }
     var missing = [];
     var missingColumns = (verification && verification.missing_columns) || {};
     Object.keys(missingColumns).forEach(function (input) {

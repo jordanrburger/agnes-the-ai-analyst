@@ -87,3 +87,21 @@ def test_page_supplied_query_names_are_stored_without_control_characters():
     (query,) = live_data.summarize(raw, applicable=True)["queries"]
 
     assert query["name"] == "[31msales" and query["reason"] == "xy"
+
+
+def test_trace_output_names_omitted_cells_and_escapes_page_text(capsys):
+    render._echo_trace(
+        {
+            "state": "collected",
+            "hidden": 2,
+            "untraced": 1,
+            "dropped": 3,
+            "elements": [{"query": "q", "field": "v", "text": "9\x1b[2J", "verdict": "mismatch", "state": "resolved"}],
+            "mismatch": 1,
+        },
+        "  ",
+    )
+
+    out = capsys.readouterr().out
+    assert "2 hidden, 1 untraced, 3 dropped" in out
+    assert "\x1b" not in out and "\\u001b" in out

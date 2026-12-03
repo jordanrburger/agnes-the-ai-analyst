@@ -610,8 +610,14 @@ class ChatSessionPgRepository:
         stays — it WAS a builder conversation, and the corpus exclusions that
         read it are about what it is, not about who can open it.
 
+        Only a conversation whose profile still hides it is released: one
+        that already sits in the rail, such as a retired builder's, keeps its
+        place and its pin.
+
         Returns how many rows were released.
         """
+        from app.chat.profiles import RESUMABLE_PROFILES
+
         with self._engine.begin() as conn:
             result = conn.execute(
                 sa.text(
@@ -624,9 +630,9 @@ class ChatSessionPgRepository:
                     # a draft that no longer exists (Devin Review, #2736).
                     "UPDATE chat_sessions SET profile_subject_id = NULL, archived = TRUE, "
                     "pinned_at = NULL "
-                    "WHERE profile_subject_id = :subject"
+                    "WHERE profile_subject_id = :subject AND profile = ANY(:resumable)"
                 ),
-                {"subject": profile_subject_id},
+                {"subject": profile_subject_id, "resumable": list(RESUMABLE_PROFILES)},
             )
         return int(result.rowcount or 0)
 
@@ -1576,6 +1582,7 @@ class ChatSessionPgRepository:
         'system'`` OR the e-mail on the canonical list, so a row that
         predates the 0098 backfill is still recognised.
         """
+        from src.instance_mirror.gate import own_sql
         from src.service_accounts import SYSTEM_IDENTITY_EMAILS, SYSTEM_IDENTITY_KIND
 
         clauses = [
@@ -1591,6 +1598,7 @@ class ChatSessionPgRepository:
             "profile IS NULL",
             "channel_thread_id IS NULL",
             "private_since IS NULL",
+            own_sql(source="'chat'", thread="chat_sessions.id"),
             "lower(user_email) <> ALL(:system_emails)",
             "NOT EXISTS (SELECT 1 FROM users u WHERE u.email = chat_sessions.user_email AND u.kind = :system_kind)",
             visible_sql("chat_sessions"),

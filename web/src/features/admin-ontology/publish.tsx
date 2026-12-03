@@ -135,6 +135,16 @@ function publishNotes(deps: StepDeps, published: string | null): NoteItem[] {
       action: { label: 'Review them', onClick: () => deps.goTo('review') },
     })
   }
+  const suggested = deps.draft.suggestions?.length ?? 0
+  if (suggested > 0) {
+    items.push({
+      id: 'suggested',
+      tone: 'neutral',
+      title: `${pluralize(suggested, 'suggested type')} waiting`,
+      detail: 'Suggested types are not published until you add them.',
+      action: { label: 'Review suggestions', onClick: () => deps.goTo('review') },
+    })
+  }
   return byUrgency(items)
 }
 
