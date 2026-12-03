@@ -253,4 +253,3 @@ FROM base AS app
 # outDir), i.e. /src/app/web/static/spa in the `web` stage above. The `worker`
 # stage does not get the bundle — it serves no HTML.
 COPY --from=web /src/app/web/static/spa /app/app/web/static/spa
-COPY --from=web /src/app/web/static/spa/assets /opt/agnes-host/static/spa-static/static/spa/assets

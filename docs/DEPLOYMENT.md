@@ -1531,11 +1531,12 @@ Caddy serves the main site's public, hashed SPA assets from the read-only
 `./static` bind mount. The application still serves HTML and answers requests
 for files outside that cache, including on installations that run without
 Caddy. The reader host and protected download routes keep their normal access
-checks. The VM startup extracts the web files from the same image as the host
-configuration. The auto-upgrader publishes the next image's assets before
+checks. On VM startup the publisher uses the same image as the host configuration. The auto-upgrader publishes the next image's assets before
 replacing the application, keeps the previous assets for open tabs, and keeps
 any assets still in use during a rolling upgrade. A Caddy restart preserves
-these files on the host.
+these files on the host. If publication fails, the host detaches the cache
+and the application serves its own files. If detachment fails, the host
+keeps the previous release.
 
 On an existing host, seed the cache before the first upgrade that introduces
 this feature, because the currently installed auto-upgrade script has yet to
