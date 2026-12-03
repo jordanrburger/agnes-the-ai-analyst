@@ -965,6 +965,7 @@ def test_r1_with_the_switch_off_the_manifest_and_the_agent_status_keep_their_kep
     manifest = _data_manifest(live, pub, monkeypatch)
     assert "computed_on_read" not in manifest and manifest["can_refresh"] is True
     live.refresh_viewer(pub, viewer=VIEWER)
+    ledger_access.attribute(live, "reader_snapshot")
     before = _ledger_accesses()
     status = _own_status(live, pub, monkeypatch)
     assert (status["scope"], status["reason"]) == ("personal", None)
