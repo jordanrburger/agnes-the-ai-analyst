@@ -14,6 +14,7 @@ import {
 import { Segmented } from '../../patterns/Segmented'
 import { pluralize } from '../../patterns/pluralize'
 import { useUrlSearchTerm } from '../../patterns/listState'
+import { useBrand } from '../../brand'
 
 const GROUPS = { one: 'group', other: 'groups' }
 const TOOLS = { one: 'tool', other: 'tools' }
@@ -97,6 +98,7 @@ function ConnectionSection({
   onChange,
   pending,
 }: Pick<SourceFormProps, 'draft' | 'onChange' | 'pending'>) {
+  const brand = useBrand()
   const stdio = draft.transport === 'stdio'
   const displayNames = mcpDisplayNamesOn()
   return (
@@ -111,7 +113,7 @@ function ConnectionSection({
         label={displayNames ? 'Display name' : 'Name'}
         hint={
           displayNames
-            ? 'what people see in Agnes; the technical name is made from it when the source is added'
+            ? `what people see in ${brand.full}; the technical name is made from it when the source is added`
             : 'what it is called in the source list'
         }
       >

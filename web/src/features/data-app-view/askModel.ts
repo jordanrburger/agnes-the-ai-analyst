@@ -1,6 +1,7 @@
 import type { AskContext } from '../../patterns/askContext'
 import type { DecisionCard } from '../chat/model'
 import { ROOT_TAB } from './model'
+import { currentBrand } from '../../brand'
 
 export interface AskTab {
   id: string
@@ -43,7 +44,7 @@ export function askAvailability({
   accessStatus,
   accessFailed,
   settingsHref,
-  brand = 'Agnes',
+  brand = currentBrand().full,
   canManage = true,
 }: AskAvailabilityInput): AskAvailability {
   const settings = { href: settingsHref, label: 'App settings' }

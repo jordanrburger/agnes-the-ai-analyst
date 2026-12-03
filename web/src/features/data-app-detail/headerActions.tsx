@@ -21,6 +21,7 @@ import { DeployConfirm } from './DeployConfirm'
 import { refreshDeployedState } from './refreshDeployedState'
 import { pluralize } from '../../patterns/pluralize'
 import { TEXT_LINK } from '../../patterns/textLink'
+import { useBrand } from '../../brand'
 
 export interface DataAppHeaderActions {
   primaryAction?: ReactNode
@@ -66,6 +67,7 @@ export function useDataAppHeaderActions(
   inAgnesView = false,
   fromList = false,
 ): DataAppHeaderActions | undefined {
+  const brand = useBrand()
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const queryClient = useQueryClient()
   const [confirmingStop, setConfirmingStop] = useState(false)
@@ -178,13 +180,16 @@ export function useDataAppHeaderActions(
   }
   const discussItem: OverflowMenuItem | null =
     canDiscuss && app.kind === 'hosted'
-      ? { label: 'Discuss in Agnes', href: `/chat?data_app=${encodeURIComponent(app.slug)}` }
+      ? {
+          label: `Discuss in ${brand.full}`,
+          href: `/chat?data_app=${encodeURIComponent(app.slug)}`,
+        }
       : null
 
   const opensInAgnes =
     inAgnesView && app.kind === 'hosted' && !app.is_draft && !needsStandaloneOpen(app)
   const openInAgnesButton = opensInAgnes ? (
-    <IconButton asChild variant="primary" label={`Open ${app.name} inside Agnes`}>
+    <IconButton asChild variant="primary" label={`Open ${app.name} inside ${brand.full}`}>
       <AppLink href={`/apps/view/${encodeURIComponent(app.slug)}`}>Open</AppLink>
     </IconButton>
   ) : undefined
@@ -208,7 +213,7 @@ export function useDataAppHeaderActions(
       body={
         app.is_draft
           ? "This permanently removes the app, its deployments, secrets and files. Type the app's slug to confirm."
-          : "This permanently removes the app, the code and git history Agnes hosts for it, its deployments, secrets, files and sharing. It cannot be undone. Type the app's slug to confirm."
+          : `This permanently removes the app, the code and git history ${brand.full} hosts for it, its deployments, secrets, files and sharing. It cannot be undone. Type the app's slug to confirm.`
       }
       confirmLabel="Delete permanently"
       busyLabel="Deleting…"

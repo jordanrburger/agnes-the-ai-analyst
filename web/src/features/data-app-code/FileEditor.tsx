@@ -18,6 +18,7 @@ import { languageFor } from './languageFor'
 import { toLf } from './lineEndings'
 import { askId, askLabel, pickedLines, type PickedLines } from './selectionLines'
 import type { CodeSession } from './useCodeSession'
+import { useBrand } from '../../brand'
 
 function useEditorSelection(
   host: RefObject<HTMLDivElement | null>,
@@ -60,6 +61,7 @@ export function FileEditor({
   onAsk?: (context: AskContext) => void
   onShowFiles?: () => void
 }) {
+  const brand = useBrand()
   const { file, openPath } = session
   const [reverting, setReverting] = useState(false)
   const host = useRef<HTMLDivElement | null>(null)
@@ -144,7 +146,7 @@ export function FileEditor({
                 })
               }
             >
-              Add to Agnes context
+              Add to {brand.full} context
             </Button>
           ) : null}
           {session.editable && fileActions.length > 0 ? (

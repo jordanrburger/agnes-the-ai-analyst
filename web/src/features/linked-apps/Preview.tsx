@@ -4,6 +4,7 @@ import type { Group } from './api'
 import type { Server } from './lister'
 import { emptied, fullySkipped, keptWords, type FetchState } from './model'
 import { pluralize } from '../../patterns/pluralize'
+import { useBrand } from '../../brand'
 
 export interface PreviewProps {
   server: Server | undefined
@@ -28,6 +29,7 @@ function Empty({ title, message }: { title: string; message: string }) {
 }
 
 export function Preview({ server, fetch, draining, chosen, groups, appsPage }: PreviewProps) {
+  const brand = useBrand()
   if (!server)
     return (
       <Empty
@@ -64,7 +66,7 @@ export function Preview({ server, fetch, draining, chosen, groups, appsPage }: P
     return (
       <Empty
         title="None of them could be read"
-        message={`${server.name} listed ${pluralize(result.skipped, 'app', 'apps')}, but the columns did not match what Agnes expects.${kept > 0 ? keptWords(kept) : ''} Step 2 has the details.`}
+        message={`${server.name} listed ${pluralize(result.skipped, 'app', 'apps')}, but the columns did not match what ${brand.full} expects.${kept > 0 ? keptWords(kept) : ''} Step 2 has the details.`}
       />
     )
   if (emptied(result))
@@ -111,8 +113,8 @@ export function Preview({ server, fetch, draining, chosen, groups, appsPage }: P
         )}
       </BuilderSection>
       <Note tone="neutral">
-        Agnes catalogs where each app lives and who may open it. It does not host the app or proxy
-        traffic to it.
+        {brand.full} catalogs where each app lives and who may open it. It does not host the app or
+        proxy traffic to it.
       </Note>
     </div>
   )
