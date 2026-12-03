@@ -10257,7 +10257,9 @@ the same `/exhaustive-query` endpoint accepts `calculation_id`, `calculation_rev
 owner's interactive session and `X-Agnes-Private-Chat`. The server verifies the current approval
 and every Collection in the approved scope before returning a result.
 
-`POST /api/collections/{collection_id}/document-counts` accepts `name`, an optional
+`POST /api/collections/{collection_id}/document-counts` accepts an optional `name` (without it
+every file in the Collection is counted, within the same 256-file bound, and one file without
+indexed text makes the result `incomplete`), an optional
 `match` (`exact` or `prefix`), inclusive ISO `date_from` and `date_to` bounds on dates in
 filenames, and an optional `word`. The response counts matching files, distinct prepared
 contents by SHA-256, whole-word occurrences, and files with occurrences. The `files` list
