@@ -759,6 +759,15 @@ def _fresh_read(
     return _fresh_result(artifact, query, result, query_timing.elapsed_ms(started))
 
 
+def _attempt(meta: Any) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    if isinstance(getattr(meta, "filters", None), dict):
+        out["filters"] = meta.filters
+    if getattr(meta, "computed_at", None):
+        out["computed_at"] = meta.computed_at
+    return out
+
+
 def _label(meta: Any) -> dict[str, Any]:
     projection = getattr(meta, "projection", None)
     return {"verification": projection} if isinstance(projection, dict) else {}
@@ -887,11 +896,10 @@ def run_variant(
         result = core.compute_one(
             context, {"name": name, **variant}, purpose="agent", cancel=cancel, available=available
         )
-    except Exception as exc:
-        if not (isinstance(exc, ArtifactError) and exc.code == "compute_cancelled"):
-            runs.give_back_artifact_hour(artifact["id"], hour)
+    except Exception:
+        runs.give_back_artifact_hour(artifact["id"], hour)
         raise
-    if _never_ran(result.meta):
+    if getattr(result.meta, "executed", None) is False:
         runs.give_back_artifact_hour(artifact["id"], hour)
     error = result.answer.get("error")
     if isinstance(error, dict) and getattr(result.meta, "refused", False):
@@ -902,11 +910,6 @@ def run_variant(
             hint=error.get("hint"),
         )
     return _fresh_run(plan, live.manifest(artifact).get(name), result, query_timing.elapsed_ms(started))
-
-
-def _never_ran(meta: Any) -> bool:
-    definition = getattr(meta, "definition", None)
-    return isinstance(definition, dict) and bool(definition) and definition.get("sql_sha256") is None
 
 
 def _fresh_run(plan: Any, query: Any, result: Any, took: int) -> dict:
@@ -924,6 +927,7 @@ def _fresh_run(plan: Any, query: Any, result: Any, took: int) -> dict:
             "result_duration_ms": None,
             "last_attempt_duration_ms": took,
             "last_attempt_status": query_timing.FAILED,
+            **_attempt(result.meta),
             **_label(result.meta),
         }
     ms = answer.get("ms")

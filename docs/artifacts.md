@@ -1258,7 +1258,8 @@ label, `sql_entry`, `refused` or the lapse it carried), forwarded unchanged and
 omitted when the core has none; `refreshed_at` the computation time of a
 success and null on a failure; `as_of` the certified or approved `data_as_of`
 where known, else the computation time; `run_date` the UTC date the core
-resolved the query's parameters and relative dates with (`ComputeMeta.run_date`);
+resolved the query's parameters and relative dates with (`ComputeMeta.run_date`,
+the one timestamp the core passes to resolution, metric relative dates included);
 timing from this attempt; `error_connection` from the refused connection; no
 `stale_seconds`, `due`, `stale`, `attempt` or `verification_detail`. Errors: admission busy is `429
 direct_open_busy`, a spent daily allowance `429 direct_open_quota_exhausted`
@@ -1272,15 +1273,19 @@ repeat reads, and a retry after a lost response computes and charges again.
 A fresh filtered run is planned and refused exactly as before (`403
 filter_not_allowed`, `422 ...`), then computed through the core and answered
 `200` with `status` `ready` or `failed` (string `error`, `error_code`) and its
-effective `filters` and `computed_at`; it keeps nothing, so it has no
+effective `filters` (the core's echo of the filters or parameters, on a failed
+run too once they resolved) and `computed_at` (the attempt's time on a failed
+run); it keeps nothing, so it has no
 `result_url`, `expires_at` or `result_id`, and its `run_key` is the variant's
 key with a `fresh-` prefix, which `GET .../runs/{run_key}` answers with `404
 run_not_found` without reading the filtered-run store; genuine earlier runs
 stay readable there. It costs one variant of the caller's daily count, the
 identity's hourly count and, as before, the artifact-wide hourly count
 (`max_filtered_runs_per_hour`), which is given back, in the hour it was
-charged in, when the core refuses the run before it executes (admission,
-quota, no query slot, a refusal while planning). The route plans the run once
+charged in, whenever the core never invoked the query runner for it
+(`ComputeMeta.executed` false: admission, quota, no query slot, a refusal
+while planning, tables that could not be resolved, a remote-table refusal, a
+caller who left before the query started). The route plans the run once
 to answer refusals as before; when the core's own plan refuses what the first
 plan allowed (a filter revoked in between), the run answers that refusal as the
 same HTTP error, not as a failed run. The core writes the run's single

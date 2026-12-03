@@ -226,6 +226,8 @@ class ComputeMeta:
     projection: dict[str, Any] | None = None
     run_date: str | None = None
     refused: bool = False
+    executed: bool | None = None
+    filters: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -248,6 +250,8 @@ class _Trace:
     verification: dict[str, str | None] | None = None
     deliverable: Callable[[], dict[str, Any] | None] | None = None
     run_date: str | None = None
+    executed: bool = False
+    filters: dict[str, Any] | None = None
 
 
 def admit(reader_id: str) -> str:
@@ -525,7 +529,7 @@ class ArtifactCompute:
                 from src.artifacts import reader_params
 
                 return reader_params.bind_entry(query, day=now.date()).sql, None, None, now.date().isoformat()
-            sql, resolution = live._resolve_executable(query)
+            sql, resolution = live._resolve_executable(query, now)
             return sql, resolution, None, now.date().isoformat()
         if plan.kind == "params":
             live._assert_executable_sql(plan.sql)
@@ -579,7 +583,7 @@ class ArtifactCompute:
             except ArtifactError as exc:
                 return {"error": _direct_error(exc)}
             if trace is not None:
-                trace.sql, trace.resolution, trace.run_date = sql, resolution, run_date
+                trace.sql, trace.resolution, trace.run_date, trace.filters = sql, resolution, run_date, echo
             try:
                 dependencies = live._dependencies(sql, viewer)
             except Exception:
@@ -591,6 +595,8 @@ class ArtifactCompute:
                 live.assert_remote_at_run(artifact, ran, sql, dependencies["tables"])
                 before = live._read_versions(dependencies) if resolution is not None else None
                 with refresh_timing.runner():
+                    if trace is not None:
+                        trace.executed = True
                     result = live._run(ran, viewer, http_request=http_request, sql=sql)
                 evidence = live._viewer_evidence(
                     resolution,
@@ -663,6 +669,8 @@ class ArtifactCompute:
                 raise _ViewerQueryCancelled()
             try:
                 with refresh_timing.runner():
+                    if trace is not None:
+                        trace.executed = True
                     result = live._run(
                         query, viewer, http_request=http_request, sql=prepared.sql, inputs=prepared.fetched.relations
                     )
@@ -1148,6 +1156,8 @@ def _meta(
         projection=_projection(query, entry, label),
         run_date=trace.run_date if "error" not in entry else None,
         refused=asked_for.refusal is not None,
+        executed=trace.executed,
+        filters=trace.filters,
     )
 
 
