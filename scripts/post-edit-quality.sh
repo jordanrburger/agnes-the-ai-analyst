@@ -148,7 +148,10 @@ if [ "$KIND" = "ts" ] || [ "$KIND" = "web" ]; then
         web/*) REL="${REL#web/}" ;;
         *) exit 0 ;;
     esac
-    NODE_NEED="$(python3 -c 'import json,re,sys; print(re.search(r"\d+", json.load(open(sys.argv[1]))["engines"]["node"]).group())' web/package.json)"
+    if ! NODE_NEED="$(python3 -c 'import json,re,sys; print(re.search(r"\d+", json.load(open(sys.argv[1]))["engines"]["node"]).group())' web/package.json 2>/dev/null)"; then
+        echo "post-edit: web/package.json has no readable engines.node; fix it, then the web checks run again for $FILE_PATH" >&2
+        exit 2
+    fi
     node_ok() {
         command -v node >/dev/null 2>&1 \
             && [ "$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)" -ge "$NODE_NEED" ]
