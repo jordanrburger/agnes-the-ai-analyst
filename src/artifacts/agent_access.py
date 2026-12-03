@@ -847,12 +847,6 @@ def run_variant(
         return None
     if not isinstance(origin, HttpOrigin):
         raise TypeError("a fresh filtered run states the HTTP request it came with")
-    if _restricted(viewer):
-        raise ArtifactError(
-            "principal_not_supported",
-            403,
-            "this action needs a person's own credential, not an agent or shared-session one",
-        )
     if live is None:
         from src.artifacts.ledger_access import attribute
         from src.artifacts.live_data import live_data_service
@@ -860,6 +854,12 @@ def run_variant(
         live = attribute(live_data_service(), "agent_access")
     if _route(live, artifact) is not None:
         return None
+    if _restricted(viewer):
+        raise ArtifactError(
+            "principal_not_supported",
+            403,
+            "this action needs a person's own credential, not an agent or shared-session one",
+        )
     runs = FilteredRuns(live)
     runs._require_enabled(artifact, name)
     plan = runs.plan(artifact, name, filters, time_range, viewer, params)

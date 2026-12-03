@@ -548,6 +548,20 @@ def test_r2_a_personal_token_reads_as_its_person_while_the_factory_refuses_a_pri
     assert _charges(repos, pub) == (1, 0)
 
 
+def test_a_view_as_agent_read_meets_the_cores_person_session_rule_before_any_charge(
+    svc, repos, live, runner, review, direct_switch, monkeypatch
+):
+    from app.artifacts.reader_auth import _marked_view_as
+    from src.artifacts import compute
+
+    pub = _artifact(svc, repos, mode="viewer")
+    monkeypatch.setattr(live, "_has_fetches", lambda artifact: True)
+    with pytest.raises(SourceAccessRefusal) as refused:
+        _agent_read(live, pub, user=_marked_view_as(dict(VIEWER)))
+    assert refused.value.reason == "principal_unresolvable"
+    assert runner.calls == [] and _charges(repos, pub) == (0, 0) and compute.admitted() == 0
+
+
 def test_r3_an_agent_read_runs_the_served_versions_definition_and_a_hold_refuses_before_any_charge(
     svc, repos, live, runner, review, direct_switch, monkeypatch
 ):
