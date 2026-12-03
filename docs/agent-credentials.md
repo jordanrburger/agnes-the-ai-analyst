@@ -73,6 +73,18 @@ deletes it, every agent's credential for that source is removed. The
 `mcp_source.update` audit row lists `agent_credentials` in `purged_kinds` when
 any were removed.
 
+On any other source the agent's credential is sent even when its owner holds
+a credential of their own for it. When the upstream refuses it (HTTP 401 or
+403, or a Slack authentication error inside a tool result), the call fails
+with a message that names the agent's own credential, not the owner's
+sign-in: reconnecting a sign-in cannot help while the agent's credential
+exists. The message gives the owner the command that removes it
+(`agnes agent credential remove <agent> --mcp-source <source id>`), after which
+the next call uses the source's usual credential, and
+`agnes agent credential set` to replace it. Someone the agent is shared with
+sees neither the binding nor the commands, only that the credential the agent
+uses was rejected and that the agent's owner should check it.
+
 This applies wherever the agent's calls are forwarded: the REST passthrough
 (`POST /api/mcp/passthrough/tools/{tool_id}/call`, which the chat
 sandbox reaches through the secret broker) and the Streamable MCP transport

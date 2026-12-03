@@ -14,6 +14,7 @@ def resolve(
 ) -> dict[str, Any]:
     from src.artifacts.audience import reader_open
     from src.artifacts.filtered_runs import FilteredRuns
+    from src.artifacts.ledger_access import attribute
     from src.artifacts.live_data import live_data_service
     from src.repositories import artifacts_repo
 
@@ -28,7 +29,7 @@ def resolve(
     query = None
     owned_name = None
     if (artifact.get("data_mode") or "none") != "none" and not stale:
-        live = live_data_service()
+        live = attribute(live_data_service(), "numbers_page")
         manifest = live.manifest({**artifact, "head_version": version_number or artifact.get("head_version")})
         if query_name:
             query = manifest.get(query_name)

@@ -24,6 +24,7 @@ _NOW = text("CURRENT_TIMESTAMP")
 
 class MemoryCheck(Base):
     __tablename__ = "memory_checks"
+    mirrored_from: Mapped[str | None] = mapped_column(String, nullable=True)
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
     kind: Mapped[str] = mapped_column(String, nullable=False, server_default="question")

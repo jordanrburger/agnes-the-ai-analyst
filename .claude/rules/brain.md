@@ -192,6 +192,15 @@ did not write (migration `0731`). Each loop step's decision is an
 `src/observability/brain_step.py`); a new step gets the decorator and a
 describer that reads its own return value.
 
+**Copies from another instance.** An Instance mirror target holds rows copied
+from a source instance (`src/instance_mirror/`,
+[`docs/instance-mirror.md`](../../docs/instance-mirror.md)); each copied root
+carries `mirrored_from`. A worker that calls a model or reaches a person never
+picks a copy: its candidate query adds `own_sql`/`own_clause` (or
+`own_thread_sql`/`own_thread_clause` for a `(source, thread_id)` table) from
+`src/instance_mirror/gate.py`. A new worker of that kind starts with the same
+gate.
+
 Switches: `session_analysis`, `corporate_memory_v2` and
 `personal_memory_capture` start off, so an instance without them has no loop.
 Full list: `app/switches.py`. Name the

@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from src.artifacts.errors import ArtifactError
+from src.artifacts.ledger_access import LEDGER_PREFIXES
 
 log = logging.getLogger(__name__)
 
@@ -20,7 +21,7 @@ KEY_VERSION = 1
 FAILURES_TO_PAUSE = 3
 OFFER_AFTER_S = 10
 CONSENT_STATES_PREPARED = ("active", "paused_capacity")
-_PRIVATE_KEY_PREFIXES = ("artdata:", "artvr-ledger:", "artvr-r:", "artcert:", "artfetch:")
+_PRIVATE_KEY_PREFIXES = LEDGER_PREFIXES
 _BUDGET_CODES = frozenset({"budget_exhausted", "refresh_quota_exhausted"})
 _SIGNIN_CODES = frozenset({"reconnect_required", "sign_in_required", "oauth_rejected", "credential_missing"})
 
@@ -697,6 +698,7 @@ class _PreparationStore:
 def preparation_service() -> Any:
     from app.coordination.factory import coordination
     from app.instance_config import artifacts_limits
+    from src.artifacts import ledger_access
     from src.artifacts.live_data import LiveDataService
     from src.artifacts.query_runner import CatalogRunner
     from src.artifacts.store import artifacts_object_store
@@ -707,7 +709,7 @@ def preparation_service() -> Any:
         data_repo=artifact_data_repo(),
         store=artifacts_object_store(),
         runner=CatalogRunner(),
-        cache=_PreparationStore(coordination()),
+        cache=ledger_access.counted(_PreparationStore(coordination()), "prepared_numbers"),
         limits=artifacts_limits(),
     )
 

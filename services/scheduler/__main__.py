@@ -1214,6 +1214,19 @@ def _ops_export_schedule() -> "str | None":
     return "every 1h" if provisioned else None
 
 
+def _instance_mirror_schedule() -> "str | None":
+    try:
+        from src.instance_mirror import settings as mirror_settings
+
+        if not mirror_settings.configured():
+            return None
+        interval = int(mirror_settings.settings()["interval_minutes"])
+    except Exception:
+        logger.exception("scheduler: could not read the instance mirror settings; no instance-mirror-sync row")
+        return None
+    return f"every {interval}m"
+
+
 def _session_topics_schedule() -> "str | None":
     """``every Nh``/``every Nm`` row for the ``session-topics-assign`` job
     (design 2026-09-16), or ``None`` when clustering is off.
@@ -1753,6 +1766,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "ops-export": {
         "kind": "ops-export",
         "idempotency_key": "ops-export",
+    },
+    "instance-mirror-sync": {
+        "kind": "instance-mirror-sync",
+        "idempotency_key": "instance-mirror-sync",
     },
 }
 
@@ -2925,6 +2942,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
     if ops_export_sched is not None:
         jobs.append(
             ("ops-export", ops_export_sched, "/api/jobs", "POST", _ENQUEUE_TIMEOUT_SEC, _ENQUEUE_BODIES["ops-export"])
+        )
+
+    mirror_sched = _instance_mirror_schedule()
+    if mirror_sched is not None:
+        jobs.append(
+            (
+                "instance-mirror-sync",
+                mirror_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["instance-mirror-sync"],
+            )
         )
 
     return jobs
