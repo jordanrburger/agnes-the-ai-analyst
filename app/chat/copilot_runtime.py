@@ -1592,6 +1592,14 @@ class CopilotBridge:
             await self.kill_process(proc)
         await self.plugin_hooks.cleanup()
 
+    async def park_admin_change(self, session: Any) -> None:
+        if session is None or not self.active or self.finalized or self.finished.is_set() or self.cancelled:
+            return
+        await self.stop(session, "awaiting_approval")
+
+    def parked_on_admin_change(self) -> bool:
+        return self.cancelled and self.cause == "awaiting_approval"
+
     async def stop(self, session: Any, cause: str) -> None:
         if not self.active or self.finalized or self.finished.is_set():
             return
@@ -1926,10 +1934,18 @@ class CopilotBridge:
                             if self.failed
                             else "success"
                         ),
-                        "stop_reason": None if self.cancelled or self.failed else "end_turn",
+                        "stop_reason": (
+                            "end_turn"
+                            if self.parked_on_admin_change() and not self.failed
+                            else None
+                            if self.cancelled or self.failed
+                            else "end_turn"
+                        ),
                         "terminal_reason": (
                             "max_turns"
                             if self.cause == "max_turns"
+                            else "completed"
+                            if self.parked_on_admin_change() and not self.failed
                             else "aborted_tools"
                             if self.cancelled and self.tools
                             else "aborted_streaming"
@@ -2493,6 +2509,11 @@ async def copilot_agent_loop(
         request_id = str(frame.get("request_id", ""))
         if kind == "approval_park":
             bridge.park(request_id)
+            return True
+        if kind == "admin_change_park":
+            task = asyncio.create_task(bridge.park_admin_change(session))
+            answers.add(task)
+            task.add_done_callback(answers.discard)
             return True
         if kind == "approval_decision" and request_id in bridge.parked:
             if bridge.active and not bridge.finished.is_set() and session is not None:

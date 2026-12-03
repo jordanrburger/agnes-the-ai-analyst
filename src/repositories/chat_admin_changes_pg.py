@@ -96,7 +96,7 @@ class ChatAdminChangesPgRepository:
         request_digest: str,
         request: dict[str, Any] | bytes | None,
         preview: dict[str, Any] | None,
-        expires_at: datetime,
+        expires_at: datetime | None,
         now: datetime,
         limits: HoldLimits | None = None,
         expired_out: list[dict[str, Any]] | None = None,
@@ -375,7 +375,7 @@ class ChatAdminChangesPgRepository:
         return self._transition(
             change_id,
             from_states=("pending",),
-            extra_where=[_TABLE.c.expires_at > now],
+            extra_where=[sa.or_(_TABLE.c.expires_at.is_(None), _TABLE.c.expires_at > now)],
             values={
                 "state": "approved",
                 "decided_at": now,

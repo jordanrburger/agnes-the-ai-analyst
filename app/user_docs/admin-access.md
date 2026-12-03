@@ -514,11 +514,11 @@ An admin changes these on [Instance settings](/admin/server-config), in the Chat
 
 ### The card
 
-A change that asks shows a card in the chat. It says in one sentence what will happen, which category it is, and why it asks. Choose **Run it** to make exactly that change, or **Don't run** to stop it. A card waits for five minutes, then it expires and nothing happens. If you do nothing, nothing is changed.
+A change that asks shows a card in the chat. It says in one sentence what will happen, which category it is, and why it asks. Choose **Run it** to make exactly that change, or **Don't run** to stop it. In a conversation in the web app the chat stops and the card waits until you answer it, with no time limit, the same as a card that asks before a tool runs; once you answer, the chat carries on and is told what happened. If you leave the conversation before you answer, the card is in your [Inbox](/inbox) under Needs you, and it leaves the Inbox once you answer it. Elsewhere (the agent API, Slack, Teams) a card waits for five minutes, then it expires and nothing happens. If you do nothing, nothing is changed.
 
 Only you can answer a card, in your own browser. The chat cannot answer it for you. If the request changes before you answer, you are asked to look again.
 
-While a card waits, the chat is told at once that the change waits for you, and it keeps checking for your answer. If it stops checking before you answer, it says the change is still waiting, and its next reply learns whether you ran it; it never reports a change as done before you chose **Run it**, and it does not send the change again. From the command line, a command that needs your answer stops at once and names the change, and `agnes chat admin-change wait <id>` keeps checking for your answer for about 50 seconds by default (`--timeout` sets another number of seconds, at least 1; a check already under way can finish a little later; run it again while it still waits).
+Outside the web app, while a card waits, the chat is told at once that the change waits for you, and it keeps checking for your answer. If it stops checking before you answer, it says the change is still waiting, and its next reply learns whether you ran it; it never reports a change as done before you chose **Run it**, and it does not send the change again. From the command line, a command that needs your answer stops at once and names the change, and `agnes chat admin-change wait <id>` keeps checking for your answer for about 50 seconds by default (`--timeout` sets another number of seconds, at least 1; a check already under way can finish a little later; run it again while it still waits).
 
 ### What you see when the chat acts alone
 

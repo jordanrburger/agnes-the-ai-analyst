@@ -17,6 +17,11 @@ HEAD = (
     "again unless the person asks for it.]"
 )
 
+RESUME_PROMPT = (
+    "[Agnes: The person decided on the admin change card you stopped for; the note above says what happened. "
+    "Carry on from where you stopped.]"
+)
+
 
 def _decided_at(row: dict[str, Any], state: str) -> datetime:
     if state == "expired":
@@ -42,8 +47,19 @@ def _executed(status: Any) -> str:
     return f"ran: the person chose Run it and the change was made (HTTP {status})"
 
 
+SUPERSEDED_LINE = (
+    "not run: the person sent a new message instead of answering the card, nothing changed; if it is still "
+    "needed, ask for it again at the end of your answer"
+)
+
+
 def _line(row: dict[str, Any], state: str) -> str:
-    result = _executed(row.get("result_status")) if state == "executed" else DECIDED[state]
+    if state == "executed":
+        result = _executed(row.get("result_status"))
+    elif state == "expired" and row.get("state_reason") == "superseded":
+        result = SUPERSEDED_LINE
+    else:
+        result = DECIDED[state]
     return f"- Admin change {row['id']} ({_summary(row)}): {result}."
 
 

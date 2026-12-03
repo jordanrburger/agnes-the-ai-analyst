@@ -95,14 +95,18 @@ _ADMIN_CHANGE_REFUSAL_STATES = {
 }
 
 
-def _is_held_body(response: httpx.Response) -> bool:
+def _held_body(response: httpx.Response) -> dict | None:
     if response.status_code != 202:
-        return False
+        return None
     try:
         body = response.json()
     except ValueError:
-        return False
-    return isinstance(body, dict) and body.get("status") == "admin_change_pending"
+        return None
+    return body if isinstance(body, dict) and body.get("status") == "admin_change_pending" else None
+
+
+def _is_held_body(response: httpx.Response) -> bool:
+    return _held_body(response) is not None
 
 
 def _waiting_on_card_id(response: httpx.Response) -> str | None:
@@ -118,19 +122,30 @@ def _waiting_on_card_id(response: httpx.Response) -> str | None:
     return request_id if isinstance(request_id, str) and request_id else None
 
 
-def _waiting_on_card_response(request: httpx.Request, change_id: str) -> httpx.Response:
-    from app.chat.admin_changes import HEADER
+def _waiting_on_card_response(request: httpx.Request, change_id: str, *, parks: bool = False) -> httpx.Response:
+    from app.chat.admin_changes import HEADER, PARKED_MESSAGE
 
     message = (
-        "This admin change waits for the person on a card in this conversation and has not run. "
-        "Do not send it again or look for another way to make it. "
-        f"Call admin_change_wait with request id {change_id} to learn the outcome: it waits up to "
-        f"{ADMIN_CHANGE_POLL_S} seconds, so call it again while it says pending. If you end your turn "
-        "first, a later message tells you what happened."
+        PARKED_MESSAGE
+        if parks
+        else (
+            "This admin change waits for the person on a card in this conversation and has not run. "
+            "Do not send it again or look for another way to make it. "
+            f"Call admin_change_wait with request id {change_id} to learn the outcome: it waits up to "
+            f"{ADMIN_CHANGE_POLL_S} seconds, so call it again while it says pending. If you end your turn "
+            "first, a later message tells you what happened."
+        )
     )
     return httpx.Response(
         409,
-        json={"detail": {"code": "admin_change_waiting_on_card", "message": message, "request_id": change_id}},
+        json={
+            "detail": {
+                "code": "admin_change_waiting_on_card",
+                "message": message,
+                "request_id": change_id,
+                "parks": parks,
+            }
+        },
         headers={HEADER: change_id},
         request=request,
     )
@@ -148,10 +163,11 @@ class _AdminChangeHeldTransport(httpx.AsyncBaseTransport):
         if response.status_code != 202 or not change_id:
             return response
         await response.aread()
-        if not _is_held_body(response):
+        held = _held_body(response)
+        if held is None:
             return response
         await response.aclose()
-        return _waiting_on_card_response(request, change_id)
+        return _waiting_on_card_response(request, change_id, parks=held.get("parks") is True)
 
     async def aclose(self) -> None:
         await self._inner.aclose()

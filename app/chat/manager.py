@@ -29,6 +29,7 @@ from uuid import uuid4
 # not import back into this module.
 from app.auth import critical_actions
 from app.chat import (
+    admin_change_outcomes,
     agent_job_turns,
     agent_profile,
     agent_run_cancel,
@@ -378,6 +379,8 @@ TURN_FAILED_REASON = "turn_failed"
 DELIVERY_FAILED_AFTER_PERSIST_MESSAGE = "Your message was saved, but the agent did not receive it. Send it again."
 _ROUTING_READY_TIMEOUT_SEC = 30.0
 _REACTION_TURN_SETTLE_SEC = 0.5
+_ADMIN_CHANGE_RESUME_SETTLE_SEC = 120.0
+_ADMIN_CHANGE_RESUME_POLL_SEC = 0.25
 _REACTION_TURN_STALL_SEC = 60.0
 _CRASH_LOG_KINDS = frozenset(
     {
@@ -5939,15 +5942,32 @@ class ChatManager:
             "turn_id": view.get("turn_id"),
         }
 
-    def _admin_change_frames_for(self, live: LiveSession, change_id: str) -> list[dict]:
+    def _admin_change_row_for(self, live: LiveSession, change_id: str) -> dict | None:
         from src.repositories import chat_admin_changes_repo
 
         row = chat_admin_changes_repo().get(change_id)
         if row is None or str(row.get("chat_session_id")) != live.chat_id:
-            return []
+            return None
         if str(row.get("user_id")) != self._admin_change_owner_id(live):
-            return []
-        return [self._admin_change_frame(row, datetime.now(UTC))]
+            return None
+        return row
+
+    def _admin_change_frames_for(self, live: LiveSession, change_id: str) -> list[dict]:
+        row = self._admin_change_row_for(live, change_id)
+        return [] if row is None else [self._admin_change_frame(row, datetime.now(UTC))]
+
+    @staticmethod
+    def _parked_admin_changes_left(chat_id: str, user_id: str) -> bool:
+        from app.chat import admin_changes
+        from src.repositories import chat_admin_changes_repo
+
+        now = datetime.now(UTC)
+        return any(
+            row.get("policy") == "ask"
+            and row.get("expires_at") is None
+            and admin_changes.effective_state(row, now) in ("pending", "approved")
+            for row in chat_admin_changes_repo().list_for_session(chat_id, user_id)
+        )
 
     def _admin_state_for_attach(self, live: LiveSession) -> list[dict]:
         from app.auth.admin_gate import chat_admin_writes_on
@@ -6003,10 +6023,105 @@ class ChatManager:
                 await sink.send_json(stamp_frame(live.chat_id, frame))
 
     async def _deliver_admin_change(self, live: LiveSession, change_id: str) -> None:
+        from app.chat import admin_changes
+
         if not change_id or live.surface != Surface.WEB.value:
             return
-        for frame in await asyncio.to_thread(self._admin_change_frames_for, live, change_id):
-            await self._broadcast(live, frame, only_to=live.user_email)
+        row = await asyncio.to_thread(self._admin_change_row_for, live, change_id)
+        if row is None:
+            return
+        now = datetime.now(UTC)
+        await self._broadcast(live, self._admin_change_frame(row, now), only_to=live.user_email)
+        if row.get("policy") != "ask" or row.get("expires_at") is not None:
+            return
+        state = admin_changes.effective_state(row, now)
+        if state == "pending":
+            await self._park_admin_change(live, row)
+        elif state in admin_change_outcomes.DECIDED:
+            self._queue_admin_change_resume(live)
+
+    async def _park_admin_change(self, live: LiveSession, row: dict) -> None:
+        if (
+            getattr(self._config, "harness", "") != "copilot"
+            or not live.turn_in_flight
+            or live.handle is None
+            or self._streams_turns(live)
+            or (row.get("turn_id") and row["turn_id"] != live.turn_id)
+        ):
+            return
+        payload = json.dumps({"type": "admin_change_park", "request_id": row["id"]}) + "\n"
+        handle = live.handle
+        try:
+            async with live._stdin_lock:
+                handle.stdin.write(payload.encode("utf-8"))
+                await asyncio.wait_for(handle.stdin.drain(), timeout=_STDIN_DELIVERY_TIMEOUT_S)
+        except Exception:
+            logger.warning("admin change park for %s could not be written to the sandbox", live.chat_id, exc_info=True)
+
+    def _queue_admin_change_resume(self, live: LiveSession) -> None:
+        if self._shutting_down or self._live.get(live.chat_id) is not live:
+            return
+        name = "admin-change-resume:" + live.chat_id
+        for finished in [task for task in live.tasks if task.get_name() == name and task.done()]:
+            live.tasks.remove(finished)
+        if not any(task.get_name() == name for task in live.tasks):
+            live.tasks.append(asyncio.create_task(self._admin_change_resume_when_settled(live), name=name))
+
+    async def _admin_change_resume_when_settled(self, live: LiveSession) -> None:
+        deadline = time.monotonic() + _ADMIN_CHANGE_RESUME_SETTLE_SEC
+        while live.turn_in_flight or live.turns_undone:
+            if time.monotonic() >= deadline or self._live.get(live.chat_id) is not live:
+                return
+            await asyncio.sleep(_ADMIN_CHANGE_RESUME_POLL_SEC)
+        try:
+            await self._start_admin_change_resume_turn(live)
+        except Exception as exc:
+            logger.info("chat %s: admin change resume turn not started (%s)", live.chat_id, exc)
+
+    async def _start_admin_change_resume_turn(self, live: LiveSession) -> None:
+        chat_id = live.chat_id
+        if (
+            self._live.get(chat_id) is not live
+            or self._shutting_down
+            or getattr(self._config, "harness", "") != "copilot"
+            or live.surface != Surface.WEB.value
+            or live.handle is None
+            or live.state != SessionState.ACTIVE
+            or live.fenced
+            or live.quiescing
+            or live.turn_in_flight
+            or live.turns_undone
+            or live.pending_approvals
+            or live.pending_questions
+            or live.pending_confirmation is not None
+            or getattr(live, "channel_seat", False)
+            or self._streams_turns(live)
+        ):
+            return
+        owner_id = await asyncio.to_thread(self._admin_change_owner_id, live)
+        if owner_id is None or await asyncio.to_thread(self._parked_admin_changes_left, chat_id, owner_id):
+            return
+        untold, _note = await asyncio.to_thread(
+            admin_change_outcomes.outcomes_turn, chat_id, owner_id, dict(live.admin_change_outcomes_told)
+        )
+        if not untold:
+            return
+        sender = live.user_email
+        await self._refuse_if_job_session_busy(chat_id, None)
+        await self._refuse_revoked_main_conversation(chat_id)
+        async with asyncio.timeout(_ROUTING_READY_TIMEOUT_SEC), self._get_session_lock(chat_id):
+            if await self._ensure_live_locked(chat_id) is not live:
+                return
+        await self._durable.verify_dispatchable(live)
+        await enforce_sender_limits(self._repo, self._config, sender, chat_id)
+        reserved = await self._enforce_concurrency_cap_on_resume(sender, chat_id, live)
+        try:
+            if _turn_gated(live):
+                await self._companion_gate(chat_id, sender, live, stage="turn")
+            await self._deliver_local_user_message(live, admin_change_outcomes.RESUME_PROMPT, sender_email=sender)
+        finally:
+            if reserved:
+                self._release_resume_reservation(chat_id)
 
     def _outside_content_marks(self, live: LiveSession) -> list[dict]:
         from app.chat.outside_observer import outside_content_checks_on
@@ -10527,6 +10642,7 @@ class ChatManager:
         )
         if approval_resume is None:
             await self._supersede_parked_approvals(live)
+            await self._supersede_parked_admin_changes(live)
         original_text = text
         standing_session: Any = None
         standing_version: str | None = None
@@ -11531,6 +11647,18 @@ class ChatManager:
             self._card_answers.card_closed(live.chat_id, request_id)
         if parked:
             self._publish_status(live)
+
+    async def _supersede_parked_admin_changes(self, live: LiveSession) -> None:
+        from app.chat import admin_changes
+
+        if live.surface != Surface.WEB.value or getattr(self._config, "harness", "") != "copilot":
+            return
+        try:
+            owner_id = await asyncio.to_thread(self._admin_change_owner_id, live)
+            if owner_id is not None:
+                await asyncio.to_thread(admin_changes.supersede_parked, live.chat_id, owner_id)
+        except Exception:
+            logger.warning("parked admin changes not superseded for %s", live.chat_id, exc_info=True)
 
     async def _companion_continuation_allowed(self, live: LiveSession, sender_email: str | None) -> bool:
         """Whether an affirmative approval / question answer may continue a
