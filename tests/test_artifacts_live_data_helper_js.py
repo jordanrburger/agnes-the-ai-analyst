@@ -1592,6 +1592,47 @@ Object.assign(scenarios, {
     return {answered, bodies};
   },
 
+  async split_batches_keep_at_most_two_requests_in_flight() {
+    const names = Array.from({length: 30}, (_, i) => ({name: 'q' + i}));
+    routes = {'GET /': [[200, {mode: 'viewer', direct: true, refresh_min_interval_s: 3600, queries: names}]]};
+    const gates = [];
+    let finished = 0;
+    routes['POST /query'] = {get length() { return 2; }, shift: () => {
+      const body = JSON.parse(calls[calls.length - 1].body);
+      const lines = body.queries.map((q, item) => typeof q === 'string' ? null
+        : {name: q.name, generation: body.generation, item, columns: ['v'], rows: [[item]], row_count: 1}).filter(Boolean);
+      if (body.queries.every(q => typeof q === 'string')) {
+        return ['stream', lines.concat([{done: true, generation: body.generation}])];
+      }
+      let open = null;
+      const gate = new Promise(r => { open = r; });
+      gates.push(() => { open(); finished += 1; });
+      return ['stream', [{wait: gate}, ...lines, {done: true, generation: body.generation}]];
+    }};
+    const Agnes = load();
+    await settle();
+    const accounts = Array.from({length: 85}, (_, i) => '00000000-0000-0000-0000-' + String(i).padStart(12, '0'));
+    let answered = 0;
+    for (let i = 0; i < 20; i++) {
+      Agnes.run('q' + i, {params: {accounts}}).then(() => { answered += 1; }, () => {});
+    }
+    const due = () => timers.some(t => t.kind === 'timeout' && !t.cleared && !t.ran && t.due <= clock);
+    const drain = async () => { let guard = 0; while (guard++ < 20 && due() && await runNext()) { } await settle(); };
+    const started = () => count('POST /query') - 1;
+    let most = 0;
+    await drain();
+    most = Math.max(most, started() - finished);
+    let released = 0;
+    while (released < gates.length && released < 20) {
+      gates[released]();
+      released += 1;
+      await settle();
+      await drain();
+      most = Math.max(most, started() - finished);
+    }
+    return {answered, requests: started(), most};
+  },
+
   async a_refused_filter_fails_only_its_own_variant() {
     routes = {'GET /': [[200, {...MANIFEST[1], direct: true}]], 'POST /query': [
       ['stream', [{done: true, generation: 1}]],
@@ -4376,6 +4417,13 @@ def test_direct_runs_split_a_batch_so_no_request_passes_the_body_limit():
     assert result["answered"] == 20
     assert len(sizes) > 1 and max(sizes) < 65536
     assert sum(len(json.loads(body)["queries"]) for body in result["bodies"]) == 20
+
+
+def test_split_batches_of_one_selection_keep_at_most_two_requests_in_flight():
+    result = _run("split_batches_keep_at_most_two_requests_in_flight")
+    assert result["answered"] == 20
+    assert result["requests"] >= 4
+    assert result["most"] == 2
 
 
 def test_a_refused_filter_fails_only_its_own_variant_and_keeps_its_server_code():

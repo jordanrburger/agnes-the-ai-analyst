@@ -102,6 +102,8 @@
   var DAY_MS = 86400000;
   var DIRECT_BUSY_RETRY_MS = 1500;
   var DIRECT_BODY_BYTES = 60000;
+  var DIRECT_IN_FLIGHT = 2;
+  var directInFlight = 0;
   var directMemory = new Map();
   var directMemoryBytes = 0;
   var directPending = Object.create(null);
@@ -901,6 +903,7 @@
   }
 
   function refreshDirect() {
+    directInFlight += 1;
     var stream = directStart();
     var started = Date.now();
     var run = call("/query", { method: "POST", body: { queries: stream.names, generation: stream.generation }, stream: true })
@@ -937,6 +940,7 @@
     refreshing = run;
     var settle = function () {
       if (refreshing === run) { refreshing = null; }
+      directFinished();
       refreshState();
     };
     run.then(settle, settle);
@@ -1202,8 +1206,14 @@
     return pending.promise;
   }
 
+  function directFinished() {
+    directInFlight -= 1;
+    if (directQueue.length && !directFlushTimer) { directFlushTimer = window.setTimeout(directFlush, 0); }
+  }
+
   function directFlush() {
     directFlushTimer = null;
+    if (directInFlight >= DIRECT_IN_FLIGHT && directWanted()) { return; }
     var most = Math.max(1, ((manifest && manifest.queries) || []).length + DIRECT_EXTRA_ITEMS);
     var size = 0;
     var take = 0;
@@ -1230,9 +1240,11 @@
       pending.refusals = directRefusalCount(pending.name);
     });
     var queries = batch.map(function (pending) { return pending.body; });
+    directInFlight += 1;
     call("/query", { method: "POST", body: { queries: queries, generation: request.generation }, stream: true })
       .then(function (response) { return directRunsRead(request, response); })
-      .then(null, function (error) { directRunsFailed(request, error); });
+      .then(null, function (error) { directRunsFailed(request, error); })
+      .then(directFinished, directFinished);
   }
 
   function directRunsOpen(request) {

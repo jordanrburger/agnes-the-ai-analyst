@@ -1039,7 +1039,9 @@ filtered runs. After the answer, each variant that ran writes an
 whether a time range was set, parameter names and `ready`, `failed` or
 `not_run`, the outcome of the line actually sent; never a value). The helper
 sends the variants asked in one turn of the page in one request (split so no
-request body passes 60,000 bytes, under the 64 KiB limit), with filter
+request body passes 60,000 bytes, under the 64 KiB limit, and with at most 2
+direct requests of the page in flight at a time, opens included, the rest
+queued until one finishes and dropped if superseded meanwhile), with filter
 values sorted and single values as one-item lists as the server normalises
 them, and keys every pending promise, line, error and kept result by the query
 name, that canonical variant and the UTC day it was asked. It answers a
