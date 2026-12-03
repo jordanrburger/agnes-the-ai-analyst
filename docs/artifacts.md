@@ -1223,7 +1223,7 @@ query`, MCP `artifact_query`, and the chat tools that call them through MCP)
 and `POST /api/artifacts/{id}/data/{name}/runs` (filters and parameters).
 `src/artifacts/agent_access.py::read_query` takes an explicit read policy:
 the REST route passes `fresh_when_enabled` with `HttpOrigin(request)`, while
-Home pins and chat grounding pass `legacy_snapshot` and keep the kept result
+Home pins pass `legacy_snapshot` and keep the kept result
 until their own migration (Home reads each artifact pin through its own route,
 `GET /api/me/home/pins/{pin_id}/value`, and each Add a number preview through
 `GET /api/me/home/candidates/{artifact_id}/{name}/value`, never through the
@@ -1234,6 +1234,32 @@ person origin is ever derived from a missing request or an agent's owner).
 The stated origin also drives a read that falls back to the kept-result path:
 its request (`HttpOrigin`) or chat session (`SessionOrigin`) is what the
 person-session rule checks there.
+
+**Chat grounding through the core.** With the switch on, a Pick or Region in a
+chat session on a report the core can compute
+(`agent_access.py::chat_query`, the same eligibility as the agent read) computes
+each selected query once with `compute_one(..., purpose="chat")` and
+`ComputeContext.in_process(..., origin=SessionOrigin(session_id), level=level)`
+(the stated level makes a certified-input query's delivery re-check the version
+the reader is served, `as_seen_at` at that level, as `for_agent` does), after the
+existing target, level, audience-parity and bound-version hold checks, and only
+when the viewer is the conversation's only reader (`audience.readers_of` of the
+viewer and the session's readers, agent owners included, is exactly the viewer;
+otherwise `audience_exceeded`). A failed eligibility check answers `unavailable`,
+never the kept result. The same
+answer feeds the grounding rows and the picked cell's verdict (`number_trace.locate`
+then `answer`); the ledger is never read on this path, and a refusal or failed
+computation drops the query and refuses the cell instead of falling back to a kept
+result. The cell is placed only by its key or a single row (a frame result id is
+ignored, and an unkeyed cell recorded at a row other than the first stays
+`ambiguous`, `row_not_bound`), and a query readers can filter or run with their own
+values stays `ambiguous` (`variant_not_bound`), because the binding carries no
+filters, and so does a cell on a page of another version than the one computed
+(`version_not_served`). `purpose="chat"` asks both holds read-only, so a frame message requests no
+security review. The block says the rows were freshly computed for this reader at
+the computation time, and a mismatch reads as the current data differing from the
+page. `GET /p/{share}/numbers` without a result id lists no kept numbers on such a
+report and explains that the report computes the reader's numbers on open.
 The route builds its context with `ComputeContext.for_agent`, which takes the
 artifact as `as_seen_at` resolved it once (the served version, so the hold,
 the manifest and the run name the same version), the actual head separately
@@ -9338,7 +9364,9 @@ the docked pane in `/chat`; where they say "the page", read the docked pane.
   — the reader's displayed snapshot (their viewer cache, or the shared
   stored snapshot), under the reader's level and the same public-link
   audience parity as `GET /api/artifacts/{ref}/data/{name}` — never the
-  frame's numbers and NEVER a fresh run: a `viewer` cache miss answers
+  frame's numbers and NEVER a fresh run (except on a report that computes on
+  read with `artifact_live_direct` on, see *Chat grounding through the core*):
+  a `viewer` cache miss answers
   "no result" instead of executing the queries, and the viewer security
   hold is asked about the BOUND version the reader is looking at (ART-3 is
   per version, never the head's) and read-only (`read_query(...,

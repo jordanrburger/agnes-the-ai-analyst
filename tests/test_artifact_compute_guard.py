@@ -15,6 +15,7 @@ CORE_PRIVATE = frozenset(
     {
         "_compute_admit",
         "_compute_hold",
+        "_compute_hold_read_only",
         "_compute_session_rule",
         "_compute_items",
         "_compute_charge",
@@ -42,6 +43,7 @@ ALLOWED = {
     ("app/artifacts/direct_stream.py", "<module>", "ComputeRun"): 1,
     ("app/artifacts/direct_stream.py", "_lines", "ComputeRun"): 1,
     ("app/artifacts/direct_stream.py", "response", "ComputeRun"): 1,
+    ("app/chat/artifact_selection_rich.py", "_resolve_queries", "SessionOrigin"): 2,
     ("src/artifacts/agent_access.py", "_context", "ComputeContext"): 3,
     ("src/artifacts/agent_access.py", "_context", "HttpOrigin"): 2,
     ("src/artifacts/agent_access.py", "_context", "for_agent"): 1,
@@ -52,6 +54,7 @@ ALLOWED = {
     ("src/artifacts/agent_access.py", "_require_policy", "HttpOrigin"): 2,
     ("src/artifacts/agent_access.py", "_require_policy", "PersonOrigin"): 2,
     ("src/artifacts/agent_access.py", "_require_policy", "SessionOrigin"): 2,
+    ("src/artifacts/agent_access.py", "chat_query", "compute_one"): 1,
     ("src/artifacts/agent_access.py", "run_variant", "HttpOrigin"): 2,
     ("src/artifacts/agent_access.py", "run_variant", "compute_one"): 1,
     ("src/artifacts/certified_input_live.py", "_compute", "_run"): 1,
