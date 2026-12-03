@@ -379,7 +379,8 @@ long the outage, a server restart or your computer's sleep lasts; you can keep
 typing meanwhile, and Stop takes the message back. Only if the server answers but
 the agent cannot be started for two minutes is it marked as not sent with Retry. If you
 reload the page or close the tab while a message is waiting, it goes out by itself
-the next time you open the conversation in this browser, within a day. If a question
+the next time you open the conversation in this browser, within a day and
+unless you log out first. If a question
 the server has accepted gets no answer for two minutes, one quiet line says the page
 is still waiting and that your message is saved; it goes away when the answer starts.
 A question the server has already accepted is not sent again during reconnect. A connection problem after

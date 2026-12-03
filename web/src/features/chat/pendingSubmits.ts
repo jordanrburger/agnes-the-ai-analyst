@@ -16,16 +16,31 @@ export type PendingSubmit = z.infer<typeof PendingSchema>[number]
 
 export const RESUME_WITHIN_MS = 24 * 60 * 60 * 1000
 
-const key = (chatId: string) => `agnes-chat-pending:${chatId}`
+const PREFIX = 'agnes-chat-pending:'
+
+const key = (chatId: string) => `${PREFIX}${chatId}`
+
+const fresh = (submit: PendingSubmit, now: number) =>
+  submit.at === undefined || now - submit.at < RESUME_WITHIN_MS
 
 export const readPending = (chatId: string): PendingSubmit[] => {
   try {
     const raw = localStorage.getItem(key(chatId))
     if (!raw) return []
     const parsed = PendingSchema.safeParse(JSON.parse(raw))
-    return parsed.success ? parsed.data : []
+    const now = Date.now()
+    return parsed.success ? parsed.data.filter((submit) => fresh(submit, now)) : []
   } catch {
     return []
+  }
+}
+
+export const forgetPending = () => {
+  try {
+    for (const stored of Object.keys(localStorage))
+      if (stored.startsWith(PREFIX)) localStorage.removeItem(stored)
+  } catch {
+    return
   }
 }
 
