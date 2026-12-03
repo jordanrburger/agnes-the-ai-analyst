@@ -1,5 +1,6 @@
 import './host'
 import type { Recording } from './recording'
+import type { Stage } from './stage'
 
 export type MarkKind = 'not-recorded' | 'simulated'
 
@@ -34,6 +35,8 @@ button:focus-visible { outline: var(--ds-focus-outline, 2px solid Highlight); ou
 .panel li { margin: 0 0 4px; overflow-wrap: anywhere; }
 .panel li button { box-shadow: none; border: 0; padding: 4px 8px; min-height: 28px; width: 100%; border-radius: var(--ds-radius-md); background: transparent; }
 .panel li button:hover { background: var(--ds-state-hover, Canvas); }
+
+.back { font-weight: 600; }
 .muted { color: var(--ds-text-muted, GrayText); }
 [hidden] { display: none !important; }
 `
@@ -66,7 +69,7 @@ const screenList = (recording: Recording, onPick: () => void) => {
   return screens
 }
 
-export const createMarks = (recording: Recording): Marks => {
+export const createMarks = (recording: Recording, stage: Stage): Marks => {
   const seen = new Map<string, { count: number; detail: string }>()
   const host = document.createElement('agnes-prototype-marks')
   const root = host.attachShadow({ mode: 'open' })
@@ -74,6 +77,7 @@ export const createMarks = (recording: Recording): Marks => {
   const markList = element('ul')
   const latest = element('button', '', 'latest')
   const toggleButton = element('button')
+  const backButton = element('button', '', 'back')
   let open = false
   let hideLatest = 0
   let latestKind: MarkKind = 'not-recorded'
@@ -97,6 +101,8 @@ export const createMarks = (recording: Recording): Marks => {
     toggleButton.setAttribute('aria-expanded', String(open))
     panel.hidden = !open
     latest.hidden = !latest.textContent || open
+    backButton.hidden = !stage.expanded()
+    backButton.textContent = `${stage.labels().back} (Esc)`
   }
 
   const toggle = (next: boolean) => {
@@ -121,6 +127,11 @@ export const createMarks = (recording: Recording): Marks => {
   latest.title = 'Show what this prototype simulates'
   latest.addEventListener('click', () => toggle(true))
   toggleButton.addEventListener('click', () => toggle(!open))
+  backButton.addEventListener('click', () => stage.collapse())
+  stage.onChange(() => {
+    showMarks()
+    if (stage.expanded()) backButton.focus()
+  })
   root.addEventListener('keydown', (event) => {
     if (event instanceof KeyboardEvent && event.key === 'Escape' && open) toggle(false)
   })
@@ -135,7 +146,7 @@ export const createMarks = (recording: Recording): Marks => {
     { capture: true },
   )
   const bar = element('div', '', 'bar')
-  bar.append(toggleButton, latest, panel)
+  bar.append(backButton, toggleButton, latest, panel)
   root.append(element('style', STYLE), bar)
   showMarks()
 
@@ -157,7 +168,7 @@ export const createMarks = (recording: Recording): Marks => {
   }
 
   const mount = () => {
-    const attach = () => document.body.append(host)
+    const attach = () => (window.agnesPrototypeBody?.() ?? document.body).append(host)
     if (document.body) attach()
     else document.addEventListener('DOMContentLoaded', attach, { once: true })
   }

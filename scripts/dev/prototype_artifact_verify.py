@@ -1,7 +1,9 @@
 """Open a published prototype artifact in a real browser and walk it.
 
 Loads the reader link at each width and theme, finds the prototype document
-inside the reader's sandbox, reaches every recorded screen by clicking (an
+inside the reader's sandbox, checks the document around the prototype and
+its expand and return by button and keyboard, then, expanded,
+reaches every recorded screen by clicking (an
 in-app link when the screen shows one, else the prototype's own Recorded
 screens menu), starts a new chat and sends a message to see the Simulated mark, and writes
 screenshots and ``summary.json`` with every console error, uncaught error and
@@ -17,6 +19,16 @@ import sys
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from prototype_artifact_checks import (
+    document_checks,
+    edit_mode_check,
+    expand,
+    locked_composers,
+    simulated_success_check,
+)
+
 RECORDING_ID = "agnes-prototype-recording"
 WIDTHS = {1440: 900, 768: 1024, 375: 812}
 WATCH_VIOLATIONS = """
@@ -31,7 +43,9 @@ WATCH_VIOLATIONS = """
 })();
 """
 SCREEN_TEXT = "() => (document.getElementById('agnes-spa')?.innerText || '').trim().length"
-MARKS_TEXT = "() => document.querySelector('agnes-prototype-marks')?.shadowRoot?.querySelector('.latest')?.textContent || ''"
+MARKS_TEXT = (
+    "() => document.querySelector('agnes-prototype-marks')?.shadowRoot?.querySelector('.latest')?.textContent || ''"
+)
 CRASH_TEXT_CHARS = 400
 CRASH_WORDS = ("Something went wrong", "Unexpected Application Error")
 
@@ -71,13 +85,22 @@ def walk(page: Any, frame: Any, out: Path, label: str, pages: list[dict[str, str
         try:
             how = reach(frame, screen["path"], screen["title"])
         except Exception as exc:
-            screens.append({"path": screen["path"], "reached_by": f"failed: {str(exc).splitlines()[0]}", "text_chars": 0, "crashed": True, "shot": ""})
+            screens.append(
+                {
+                    "path": screen["path"],
+                    "reached_by": f"failed: {str(exc).splitlines()[0]}",
+                    "text_chars": 0,
+                    "crashed": True,
+                    "shot": "",
+                }
+            )
             continue
         page.wait_for_timeout(1500)
         text = frame.evaluate(SCREEN_TEXT)
         body = frame.evaluate("() => document.body.innerText") if text < CRASH_TEXT_CHARS else ""
         shot = out / f"{label}-{index:02d}.png"
         page.screenshot(path=str(shot))
+        locked = locked_composers(frame)
         screens.append(
             {
                 "path": screen["path"],
@@ -85,6 +108,7 @@ def walk(page: Any, frame: Any, out: Path, label: str, pages: list[dict[str, str
                 "text_chars": text,
                 "crashed": any(word in body for word in CRASH_WORDS),
                 "shot": shot.name,
+                "locked_composers": locked,
             }
         )
     return screens
@@ -93,9 +117,11 @@ def walk(page: Any, frame: Any, out: Path, label: str, pages: list[dict[str, str
 def simulate_write(page: Any, frame: Any, out: Path, label: str, pages: list[dict[str, str]]) -> dict[str, Any]:
     reach(frame, "/chats", next((p["title"] for p in pages if p["path"] == "/chats"), "/chats"))
     page.wait_for_timeout(1500)
-    button = frame.get_by_role("button", name=re.compile("^New chat$")).or_(
-        frame.get_by_role("link", name=re.compile("^New chat$"))
-    ).first
+    button = (
+        frame.get_by_role("button", name=re.compile("^New chat$"))
+        .or_(frame.get_by_role("link", name=re.compile("^New chat$")))
+        .first
+    )
     if not button.count():
         page.screenshot(path=str(out / f"{label}-simulated.png"))
         return {"clicked": False, "marks": frame.evaluate(MARKS_TEXT), "simulated": False}
@@ -112,6 +138,15 @@ def simulate_write(page: Any, frame: Any, out: Path, label: str, pages: list[dic
     page.screenshot(path=str(out / f"{label}-simulated.png"))
     shown = frame.evaluate(MARKS_TEXT)
     return {"clicked": True, "marks": shown, "simulated": shown.startswith("Simulated")}
+
+
+def collect_errors(into: list[str]) -> Any:
+    def keep(message: Any) -> None:
+        where = message.location.get("url", "")
+        if message.type == "error" and "/embed" in where:
+            into.append(f"{message.text} @ {where}")
+
+    return keep
 
 
 def run(url: str, token: str | None, out: Path, widths: list[int], themes: list[str], full: str) -> dict[str, Any]:
@@ -137,12 +172,7 @@ def run(url: str, token: str | None, out: Path, widths: list[int], themes: list[
                 context.add_init_script(WATCH_VIOLATIONS)
                 page = context.new_page()
                 console: list[str] = []
-                page.on(
-                    "console",
-                    lambda m, c=console: c.append(f"{m.text} @ {m.location.get('url', '')}")
-                    if m.type == "error" and "/embed" in m.location.get("url", "")
-                    else None,
-                )
+                page.on("console", collect_errors(console))
                 page.goto(url, wait_until="load", timeout=120_000)
                 frame = prototype_frame(page)
                 page.wait_for_timeout(3000)
@@ -151,7 +181,11 @@ def run(url: str, token: str | None, out: Path, widths: list[int], themes: list[
                     "pages"
                 ]
                 chosen = pages if label == full else pages[:14]
+                around = document_checks(page, frame, out, label)
+                expand(page, frame)
                 screens = walk(page, frame, out, label, chosen)
+                edit_mode = edit_mode_check(page, frame)
+                success = simulated_success_check(page, frame, out, label, lambda path, f=frame: reach(f, path, path))
                 write = simulate_write(page, frame, out, label, pages)
                 violations = frame.evaluate("() => window.__prototypeViolations || []")
                 errors = frame.evaluate("() => window.__prototypeErrors || []")
@@ -160,6 +194,9 @@ def run(url: str, token: str | None, out: Path, widths: list[int], themes: list[
                         "label": label,
                         "screens": screens,
                         "simulated_write": write,
+                        "document": around,
+                        "edit_mode": edit_mode,
+                        "simulated_success": success,
                         "console_errors": console,
                         "uncaught_errors": errors,
                         "csp_violations": violations,
@@ -174,7 +211,9 @@ def run(url: str, token: str | None, out: Path, widths: list[int], themes: list[
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("url")
-    parser.add_argument("--token-file", type=Path, help="an agnes CLI token.json whose access_token is sent as a Bearer header")
+    parser.add_argument(
+        "--token-file", type=Path, help="an agnes CLI token.json whose access_token is sent as a Bearer header"
+    )
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--widths", default="1440,768,375")
     parser.add_argument("--themes", default="light,dark")
@@ -187,12 +226,29 @@ def main(argv: list[str] | None = None) -> int:
     bad = 0
     for item in summary["runs"]:
         crashed = [s["path"] for s in item["screens"] if s["crashed"] or s["text_chars"] < 40]
+        unexplained = [
+            s["path"]
+            for s in item["screens"]
+            if any(not text.startswith("In this prototype") for text in s.get("locked_composers", []))
+        ]
+        defects = [
+            name
+            for name, failed in (
+                ("document or expand", not item["document"]["passed"]),
+                ("reader edit mode inside the prototype", item["edit_mode"]["edit_field_in_prototype"]),
+                ("success toast for a simulated write", item["simulated_success"].get("passed") is False),
+                ("read-only composer without a reason", bool(unexplained)),
+            )
+            if failed
+        ]
         bad += len(item["console_errors"]) + len(item["uncaught_errors"]) + len(item["csp_violations"]) + len(crashed)
+        bad += len(defects)
         print(
             f"{item['label']}: {len(item['screens'])} screens, empty or crashed {crashed or 'none'}, "
             f"console errors {len(item['console_errors'])}, uncaught {len(item['uncaught_errors'])}, "
             f"CSP violations {len(item['csp_violations'])}, simulated write marked "
-            f"{item['simulated_write'].get('simulated')}"
+            f"{item['simulated_write'].get('simulated')}, document {item['document']['passed']}, "
+            f"defects {defects or 'none'}"
         )
     return 1 if bad else 0
 

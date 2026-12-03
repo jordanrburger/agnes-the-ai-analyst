@@ -31,6 +31,7 @@ export interface Recording {
 export interface Replay {
   answer: (method: string, url: string, body: string) => Promise<Response>
   dataUrl: (pathAndQuery: string) => string | null
+  simulatedWithin: (ms: number) => boolean
 }
 
 const READS = new Set(['GET', 'HEAD', 'OPTIONS'])
@@ -85,6 +86,7 @@ const explain = (status: number, mark: string, detail: string) =>
 export const createReplay = (recording: Recording, marks: Marks): Replay => {
   const exact = new Map<string, RecordedAnswer>()
   const byPath = new Map<string, RecordedAnswer>()
+  let lastSimulated = 0
   for (const answer of recording.answers) {
     const body = READS.has(answer.method) ? '' : bodyKey(answer.body)
     exact.set(`${answer.method} ${answer.path}?${sortedQuery(answer.query)} ${body}`, answer)
@@ -108,6 +110,8 @@ export const createReplay = (recording: Recording, marks: Marks): Replay => {
       return explain(502, 'not-recorded', 'This prototype cannot reach other sites.')
     }
     const recorded = find(upper, url, body)
+    if (!READS.has(upper) && !BACKGROUND_WRITES.some((prefix) => url.pathname.startsWith(prefix)))
+      lastSimulated = Date.now()
     const quiet =
       !userJustActed() || BACKGROUND_WRITES.some((prefix) => url.pathname.startsWith(prefix))
     if (recorded) {
@@ -139,5 +143,7 @@ export const createReplay = (recording: Recording, marks: Marks): Replay => {
     return `data:${recorded.type};base64,${recorded.base64}`
   }
 
-  return { answer, dataUrl }
+  const simulatedWithin = (ms: number) => Date.now() - lastSimulated < ms
+
+  return { answer, dataUrl, simulatedWithin }
 }

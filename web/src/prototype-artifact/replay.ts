@@ -1,7 +1,9 @@
 import './host'
 import { userJustActed } from './activity'
 import { createMarks, type Marks } from './marks'
+import { explainLockedComposers } from './composerNote'
 import { createReplay, type Recording, type Replay } from './recording'
+import { createStage } from './stage'
 
 const RECORDING_ID = 'agnes-prototype-recording'
 const MISSING_IMAGE = 'data:,'
@@ -292,10 +294,42 @@ const stayInPlace = (recording: Recording, marks: Marks) => {
   }
 }
 
+const SUCCESS_HOLD_MS = 600
+const SIMULATED_RECENTLY_MS = 3000
+
+const holdSuccess = (replay: Replay, marks: Marks) => {
+  window.agnesPrototypeSuccess = (text, show, undo) => {
+    let dismiss: (() => void) | null = null
+    let cancelled = false
+    if (undo) {
+      marks.add(
+        'simulated',
+        `the app would confirm "${text}", but nothing is saved in the prototype`,
+      )
+      return () => undefined
+    }
+    window.setTimeout(() => {
+      if (cancelled) return
+      if (!replay.simulatedWithin(SIMULATED_RECENTLY_MS)) {
+        dismiss = show()
+        return
+      }
+      marks.add('simulated', `the app would confirm "${text}", but nothing was saved`)
+    }, SUCCESS_HOLD_MS)
+    return () => {
+      cancelled = true
+      dismiss?.()
+    }
+  }
+}
+
 const install = () => {
   const recording = readRecording()
-  const marks = createMarks(recording)
+  const stage = createStage()
+  const marks = createMarks(recording, stage)
   const replay = createReplay(recording, marks)
+  holdSuccess(replay, marks)
+  explainLockedComposers(() => window.agnesPrototypeBody?.() ?? document.body)
   window.agnesPrototype = { start: recording.start }
   shimStorage()
   shimFetch(replay)

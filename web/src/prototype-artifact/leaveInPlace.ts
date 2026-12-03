@@ -3,6 +3,17 @@ import type { Plugin } from 'vite'
 const LEAVE = /(?:window\.)?location\.(?:assign|replace)\(/g
 const RELOAD = /(?:window\.)?location\.reload\(/g
 const HREF_ASSIGNMENT = /(?:window\.)?location\.href\s*=(?!=)\s*([^\n;]+)/g
+const BODY = /(?<![.\w$])(?:window\.)?document\.body\b(?!\s*=[^=])/g
+const SCROLL = /(?<![.\w$])window\.scroll(?:To)?\(/g
+const TOAST_SHOW = /\bfunction show\(/
+const TOAST_MODULE = '/web/src/patterns/toast.tsx'
+const HELD_SHOW = `
+function show(text: string, kind: ToastKind = '', options: ToastOptions = {}): Dismiss {
+  const undo = /undo/i.test(options.action?.label ?? '')
+  const hold = (kind === 'success' || undo) && typeof window !== 'undefined' ? window.agnesPrototypeSuccess : undefined
+  return hold ? hold(text, () => shownNow(text, kind, options), undo) : shownNow(text, kind, options)
+}
+`
 
 export const rewriteLocation = (code: string) =>
   code
@@ -10,14 +21,26 @@ export const rewriteLocation = (code: string) =>
     .replace(RELOAD, 'window.agnesPrototypeReload(')
     .replace(HREF_ASSIGNMENT, 'window.agnesPrototypeLeave($1)')
 
+export const rewriteStage = (code: string) =>
+  code
+    .replace(BODY, 'window.agnesPrototypeBody()')
+    .replace(SCROLL, 'window.agnesPrototypeScrollTo(')
+
+const holdSuccessToasts = (code: string) =>
+  TOAST_SHOW.test(code) ? code.replace(TOAST_SHOW, 'function shownNow(') + HELD_SHOW : code
+
+const SCRIPT = /\.[cm]?[jt]sx?(?:\?|$)/
+
 export const leaveInPlace = (): Plugin => ({
   name: 'agnes-prototype-leave-in-place',
   enforce: 'pre',
   transform(code, id) {
+    if (id.includes('/prototype-artifact/') || !SCRIPT.test(id)) return null
     const ownCode = id.includes('/web/src/') && !id.includes('/node_modules/')
     const router = /\/node_modules\/@tanstack\/(?:router-core|react-router)\//.test(id)
-    if ((!ownCode && !router) || id.includes('/prototype-artifact/')) return null
-    const next = rewriteLocation(code)
+    const staged = rewriteStage(code)
+    const moved = ownCode || router ? rewriteLocation(staged) : staged
+    const next = id.endsWith(TOAST_MODULE) ? holdSuccessToasts(moved) : moved
     return next === code ? null : { code: next, map: null }
   },
 })

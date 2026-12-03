@@ -1,0 +1,158 @@
+import './host'
+
+export interface StageLabels {
+  back: string
+  expand: string
+  collapse: string
+}
+
+export interface DocumentConfig {
+  languages: string[]
+  labels: Record<string, StageLabels>
+}
+
+export interface Stage {
+  labels: () => StageLabels
+  expanded: () => boolean
+  collapse: () => void
+  onChange: (listener: () => void) => void
+}
+
+const CONFIG_ID = 'agnes-prototype-document'
+const STAGE_ID = 'agnes-prototype-stage'
+const WINDOW_ID = 'agnes-prototype-window'
+const EXPANDED_CLASS = 'agnes-prototype-expanded'
+const WIDE_SCREEN = 1024
+const WIDE_SCALE = 0.85
+const OPEN_LAYERS =
+  'dialog, [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper]'
+
+const ENGLISH: StageLabels = {
+  back: 'Back to the document',
+  expand: 'Expand',
+  collapse: 'Back to the document',
+}
+
+const readConfig = (): DocumentConfig => {
+  const text = document.getElementById(CONFIG_ID)?.textContent
+  if (!text) return { languages: ['en'], labels: { en: ENGLISH } }
+  return JSON.parse(text) as DocumentConfig
+}
+
+const pickLanguage = (languages: string[]) => {
+  const wanted = (navigator.language || 'en').slice(0, 2).toLowerCase()
+  return languages.includes(wanted) ? wanted : (languages[0] ?? 'en')
+}
+
+const stageElement = () => document.getElementById(STAGE_ID)
+
+const shown = (layer: Element) =>
+  layer instanceof HTMLDialogElement ? layer.open : layer.getClientRects().length > 0
+
+const layerOpen = () => [...(stageElement()?.querySelectorAll(OPEN_LAYERS) ?? [])].some(shown)
+
+const scrollStage = (...args: [ScrollToOptions?] | [number, number]) => {
+  const stage = stageElement()
+  if (!stage) return
+  if (typeof args[0] === 'number')
+    stage.scrollTo(args[0], typeof args[1] === 'number' ? args[1] : 0)
+  else stage.scrollTo(args[0] ?? {})
+}
+
+const showLanguage = (language: string) => {
+  for (const node of document.querySelectorAll<HTMLElement>('[data-lang]'))
+    node.hidden = node.dataset.lang !== language
+  for (const button of document.querySelectorAll<HTMLElement>('[data-prototype-lang]'))
+    button.setAttribute('aria-pressed', String(button.dataset.prototypeLang === language))
+  document.getElementById('agnes-prototype-doc')?.setAttribute('lang', language)
+}
+
+export const createStage = (): Stage => {
+  const config = readConfig()
+  let language = pickLanguage(config.languages)
+  let expanded = false
+  const listeners = new Set<() => void>()
+  const labels = () => config.labels[language] ?? ENGLISH
+
+  window.agnesPrototypeBody = () => stageElement() ?? document.body
+  window.agnesPrototypeScrollTo = scrollStage
+
+  const fit = () => {
+    const stage = stageElement()
+    const frame = document.getElementById(WINDOW_ID)
+    const viewport = stage?.parentElement
+    if (!stage || !frame || !viewport) return
+    const width = window.innerWidth
+    const height = window.innerHeight
+    const room = frame.clientWidth || width
+    const scale = expanded ? 1 : Math.min(1, room / width, width >= WIDE_SCREEN ? WIDE_SCALE : 1)
+    stage.style.width = `${width}px`
+    stage.style.height = `${height}px`
+    stage.style.transform = `scale(${scale})`
+    viewport.style.width = `${Math.floor(width * scale)}px`
+    viewport.style.height = `${Math.floor(height * scale)}px`
+    frame.style.setProperty('--pa-window-width', `${Math.floor(width * scale)}px`)
+  }
+
+  const announce = () => {
+    for (const button of document.querySelectorAll<HTMLElement>('[data-prototype-expand]')) {
+      button.setAttribute('aria-expanded', String(expanded))
+      for (const word of button.querySelectorAll<HTMLElement>('[data-expand-word]'))
+        word.textContent = expanded ? labels().collapse : labels().expand
+    }
+    listeners.forEach((listener) => listener())
+  }
+
+  const setExpanded = (next: boolean) => {
+    if (next === expanded) return
+    expanded = next
+    document.documentElement.classList.toggle(EXPANDED_CLASS, expanded)
+    fit()
+    announce()
+    if (!expanded) {
+      const button = document.querySelector<HTMLElement>('[data-prototype-expand]')
+      document.getElementById(WINDOW_ID)?.scrollIntoView({ block: 'start' })
+      button?.focus()
+    }
+  }
+
+  const go = (path: string) => {
+    window.agnesPrototype?.navigate?.(path)
+    document.getElementById(WINDOW_ID)?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+  }
+
+  const wire = () => {
+    showLanguage(language)
+    fit()
+    announce()
+    for (const button of document.querySelectorAll<HTMLElement>('[data-prototype-lang]'))
+      button.addEventListener('click', () => {
+        language = button.dataset.prototypeLang ?? language
+        showLanguage(language)
+        announce()
+      })
+    for (const button of document.querySelectorAll<HTMLElement>('[data-prototype-expand]'))
+      button.addEventListener('click', () => setExpanded(!expanded))
+    for (const button of document.querySelectorAll<HTMLElement>('[data-prototype-go]'))
+      button.addEventListener('click', () => go(button.dataset.prototypeGo ?? '/'))
+    const frame = document.getElementById(WINDOW_ID)
+    if (frame && 'ResizeObserver' in window) new ResizeObserver(fit).observe(frame)
+  }
+
+  window.addEventListener('resize', fit)
+  window.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || !expanded || event.defaultPrevented) return
+    if (layerOpen()) return
+    setExpanded(false)
+  })
+  if (document.readyState === 'loading')
+    document.addEventListener('DOMContentLoaded', wire, { once: true })
+  else wire()
+
+  return {
+    labels,
+    expanded: () => expanded,
+    collapse: () => setExpanded(false),
+    onChange: (listener) => listeners.add(listener),
+  }
+}
