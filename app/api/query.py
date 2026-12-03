@@ -2579,23 +2579,19 @@ def _joinable_registered_rows(references, user, conn, sql_lower: str) -> list[di
     for row in rows:
         rid = str(row["id"])
         require_table_access(user, rid, conn, surface="query")
-        if not use_pg():
+        reason = (
+            "joins happen only on a Postgres-backed instance"
+            if not use_pg()
+            else "it has an access policy, and only registered tables without one join built-in tables"
+            if row.get("access_policy_sql")
+            else "its rows are not stored on the server"
+            if not _schema_is_read_locally(row)
+            else None
+        )
+        if reason:
             raise HTTPException(
                 status_code=400,
-                detail=f"Built-in tables can be joined with registered table {rid!r} in a single SELECT "
-                "only on a Postgres-backed instance.",
-            )
-        if row.get("access_policy_sql"):
-            raise HTTPException(
-                status_code=400,
-                detail=f"Built-in tables can't be joined with registered table {rid!r} in a single SELECT: "
-                "it has an access policy, and only registered tables without one join built-in tables.",
-            )
-        if not _schema_is_read_locally(row):
-            raise HTTPException(
-                status_code=400,
-                detail=f"Built-in tables can't be joined with registered table {rid!r} in a single SELECT: "
-                "its rows are not stored on the server.",
+                detail=f"Built-in tables can't be joined with registered table {rid!r} in a single SELECT: {reason}.",
             )
     if rows:
         _refuse_materialized_bigquery_reference(sql_lower, user, references)
@@ -2633,13 +2629,6 @@ def _prepare_catalog_request(
     request.sql = _strip_trailing_semicolon_outside_comments(request.sql)
     sql_lower = request.sql.strip().lower()
 
-    # ----- Internal-source short-circuit ----------------------------------
-    # SQL referencing one of the seeded internal tables (agnes_sessions,
-    # agnes_usage, agnes_audit) is executed against system.duckdb with a
-    # per-request RBAC view, not against analytics.duckdb. The BQ guardrail
-    # logic doesn't apply (no BQ traffic), and the view-name RBAC check
-    # below doesn't either (internal tables don't live in analytics.duckdb
-    # at all).
     internal_refs = find_internal_refs(request.sql)
     if internal_refs:
         parsed = local_gate.enforce()

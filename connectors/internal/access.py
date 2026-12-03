@@ -1131,12 +1131,15 @@ class _InternalCopySlots:
 _internal_copy_slots = _InternalCopySlots()
 
 
+def _internal_copy_memory_mb() -> int:
+    return _positive_query_setting("internal_memory_limit_mb", _INTERNAL_COPY_MEMORY_MB_DEFAULT, int)
+
+
 def _open_internal_copy_duckdb():
     from src.db import _apply_memory_caps, _open_duckdb
 
-    memory_mb = _positive_query_setting("internal_memory_limit_mb", _INTERNAL_COPY_MEMORY_MB_DEFAULT, int)
     conn = _open_duckdb(":memory:")
-    _apply_memory_caps(conn, f"{memory_mb}MB", label="internal-query")
+    _apply_memory_caps(conn, f"{_internal_copy_memory_mb()}MB", label="internal-query")
     conn.execute("SET preserve_insertion_order=true")
     return conn
 
@@ -1408,29 +1411,19 @@ def _copy_rows_from_pg(pg, conn, table: InternalTable, query: str, give_up_at: f
 
 def _registered_copy_error(name: str, exc: duckdb.Error) -> InternalAccessError:
     if isinstance(exc, duckdb.OutOfMemoryException):
-        memory_mb = _positive_query_setting("internal_memory_limit_mb", _INTERNAL_COPY_MEMORY_MB_DEFAULT, int)
         return InternalAccessError(
             f"registered table {name!r} is too large to join with built-in tables "
-            f"within the {memory_mb} MB a query over built-in tables may use"
+            f"within the {_internal_copy_memory_mb()} MB a query over built-in tables may use"
         )
     logger.warning("copy of registered table %s failed", name, exc_info=exc)
-    return InternalAccessError(f"registered table {name!r} could not be read for this query; retry the query")
+    return InternalAccessError(f"registered table {name!r} could not be read for this query")
 
 
 def _copy_registered_table(conn, source, name: str, give_up_at: float | None, *, empty: bool) -> None:
     relation = quote_ident(name)
+    limit = 0 if empty else _PG_MATERIALIZE_ROW_CAP + 1
     deadline = arm_query_deadline(source, _seconds_until(give_up_at))
     try:
-        if not empty:
-            rows = source.execute(
-                f"SELECT count(*) FROM (SELECT 1 FROM {relation} LIMIT {_PG_MATERIALIZE_ROW_CAP + 1})"
-            ).fetchone()[0]
-            if rows > _PG_MATERIALIZE_ROW_CAP:
-                raise InternalAccessError(
-                    f"registered table {name!r} holds more than {_PG_MATERIALIZE_ROW_CAP} rows, "
-                    "which is too many to join with built-in tables in one query"
-                )
-        limit = 0 if empty else _PG_MATERIALIZE_ROW_CAP
         stream = source.execute(f"SELECT * FROM {relation} LIMIT {limit}").to_arrow_reader(_PG_COPY_BATCH_ROWS)
         conn.register("_registered_src", stream)
         try:
@@ -1440,15 +1433,16 @@ def _copy_registered_table(conn, source, name: str, give_up_at: float | None, *,
     except duckdb.InterruptException:
         raise
     except duckdb.Error as exc:
+        _raise_if_copy_stopped(give_up_at)
         raise _registered_copy_error(name, exc) from exc
     finally:
         if deadline is not None:
             deadline.cancel()
-
-
-def _lock_copy(conn) -> None:
-    conn.execute("SET enable_external_access = false")
-    conn.execute("SET lock_configuration = true")
+    if conn.execute(f"SELECT count(*) FROM {relation}").fetchone()[0] > _PG_MATERIALIZE_ROW_CAP:
+        raise InternalAccessError(
+            f"registered table {name!r} holds more than {_PG_MATERIALIZE_ROW_CAP} rows, "
+            "which is too many to join with built-in tables in one query"
+        )
 
 
 def _materialized_internal_duckdb(
@@ -1537,7 +1531,8 @@ def _materialized_internal_duckdb(
                     )
         for name in registered_tables:
             _copy_registered_table(conn, registered_source, name, give_up_at, empty=empty_copy)
-        _lock_copy(conn)
+        conn.execute("SET enable_external_access = false")
+        conn.execute("SET lock_configuration = true")
     except (SQLAlchemyError, ValueError) as exc:
         release()
         raise _internal_copy_error(exc) from exc
@@ -1749,7 +1744,10 @@ def execute_internal_query(
     stripped = _strip_sql_noise(sql)
     if restricted:
         # Backend-aware denylist — never opens the system DuckDB on Postgres.
-        sensitive = _sensitive_table_reference(stripped, _state_table_denylist())
+        copied = {name.lower() for name in registered_tables}
+        sensitive = _sensitive_table_reference(
+            stripped, [name for name in _state_table_denylist() if name.lower() not in copied]
+        )
         if sensitive is not None:
             raise InternalAccessError(
                 f"non-admin SQL cannot reference table {sensitive!r}; query one of the agnes_* aliases instead"
