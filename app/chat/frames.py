@@ -128,6 +128,9 @@ class ErrorFrame(_TurnStamped):
     card_state: str | None = None
     auto_respawn: bool | None = None
     max_chars: int | None = None
+    cause: str | None = None
+    fixed_by: str | None = None
+    actions: list[str] | None = None
 
 
 class TokenFrame(_TurnStamped):

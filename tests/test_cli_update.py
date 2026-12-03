@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 from contextlib import contextmanager
+from datetime import UTC
 
 import pytest
 import typer
@@ -323,8 +324,8 @@ def test_default_mode_converges_and_writes_report(monkeypatch, tmp_path):
     monkeypatch.setattr("cli.client.api_get", lambda *a, **k: _FakeResp("NEW server content\n"))
 
     # Step 3: Agnes-owned (no-op the writers).
-    import cli.lib.hooks as hooks
     import cli.lib.commands as cmds
+    import cli.lib.hooks as hooks
 
     monkeypatch.setattr(hooks, "install_claude_hooks", lambda ws: None)
     monkeypatch.setattr(cmds, "install_claude_commands", lambda ws: None)
@@ -490,8 +491,8 @@ def test_json_output_is_single_object_despite_step_noise(monkeypatch, tmp_path):
 
     monkeypatch.setattr(iw, "probe_status", lambda *a, **k: None)
     monkeypatch.setattr("cli.client.api_get", lambda *a, **k: _FakeResp("NEW\n"))
-    import cli.lib.hooks as hooks
     import cli.lib.commands as cmds
+    import cli.lib.hooks as hooks
 
     monkeypatch.setattr(hooks, "install_claude_hooks", lambda ws: None)
     monkeypatch.setattr(cmds, "install_claude_commands", lambda ws: None)
@@ -774,10 +775,11 @@ def _update_info():
 
 
 def _make_token(days_left):
-    import jwt as pyjwt
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
-    exp = datetime.now(timezone.utc) + timedelta(days=days_left)
+    import jwt as pyjwt
+
+    exp = datetime.now(UTC) + timedelta(days=days_left)
     return pyjwt.encode({"email": "a@b.c", "exp": int(exp.timestamp())}, "s", algorithm="HS256")
 
 
@@ -961,6 +963,7 @@ def test_update_skips_workspace_steps_when_token_missing(monkeypatch, tmp_path):
     workspace = tmp_path / "ws"
     (workspace / ".claude").mkdir(parents=True)
     monkeypatch.setenv("AGNES_LOCAL_DIR", str(workspace))
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path / "cfg"))
     monkeypatch.setattr(upd, "_config_dir", lambda: tmp_path / "cfg")
     monkeypatch.setattr(upd, "get_server_url", lambda: "http://s")
     monkeypatch.setattr(upd, "get_token", lambda: None)

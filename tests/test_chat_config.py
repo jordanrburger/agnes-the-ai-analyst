@@ -511,8 +511,8 @@ def test_scoring_runner_caps(tmp_path, monkeypatch):
     )
     config = ChatConfig(concurrency_per_user=2, daily_anthropic_spend_usd=25.0)
 
-    assert concurrency_cap_for(config, BRAIN_SCORE_RUNNER_USER_EMAIL) == 4
-    assert concurrency_cap_for(ChatConfig(concurrency_per_user=9), BRAIN_SCORE_RUNNER_USER_EMAIL) == 9
+    assert concurrency_cap_for(config, BRAIN_SCORE_RUNNER_USER_EMAIL) == 25
+    assert concurrency_cap_for(ChatConfig(concurrency_per_user=30), BRAIN_SCORE_RUNNER_USER_EMAIL) == 30
     assert daily_spend_cap_for(config, BRAIN_SCORE_RUNNER_USER_EMAIL) == 0.0
     assert daily_topup_usd(BRAIN_SCORE_RUNNER_USER_EMAIL) == 0.0
     assert concurrency_cap_for(config, "analyst@example.com") == 2

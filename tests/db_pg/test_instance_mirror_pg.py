@@ -38,13 +38,22 @@ def test_a_settled_chat_is_exported_neutral_and_lands_as_a_gated_copy(state_back
 
     end = datetime.now(UTC) - timedelta(hours=1)
     with get_engine().begin() as conn:
-        for chat_id, private in (("chat_open", None), ("chat_private", end)):
-            params = {"id": chat_id, "start": end - timedelta(minutes=5), "end": end, "private": private}
+        for chat_id, private, at in (
+            ("chat_open", None, end),
+            ("chat_private", end, end),
+            ("chat_old", None, end - timedelta(days=30)),
+        ):
+            params = {"id": chat_id, "start": at - timedelta(minutes=5), "end": at, "private": private}
             conn.execute(sa.text(_CHAT), params)
             conn.execute(sa.text(_MESSAGE), params)
-            conn.execute(sa.text(_FACETS), {**params, "extracted": end + timedelta(minutes=30)})
+            conn.execute(sa.text(_FACETS), {**params, "extracted": at + timedelta(minutes=30)})
 
-    page = export.rows_page("chat_sessions", None, None, 50)
+    since = (end - timedelta(days=7)).isoformat()
+    assert [row["id"] for row in export.rows_page("chat_sessions", None, None, 50)["rows"]] == ["chat_old", "chat_open"]
+    assert export.eligible_page("chat_sessions", None, 100, since)["ids"] == ["chat_open"]
+    old = export.child_page("chat_sessions", "chat_messages", ["chat_old"], None, 100, since)["rows"]
+    assert old == []
+    page = export.rows_page("chat_sessions", None, None, 50, since=since)
     assert [row["id"] for row in page["rows"]] == ["chat_open"]
     assert page["rows"][0]["user_email"] == {"u": "analyst@test.com"}
     assert page["refs"]["people"]["analyst@test.com"]["source_id"] == "analyst1"

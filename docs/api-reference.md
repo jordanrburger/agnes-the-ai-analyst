@@ -9757,6 +9757,9 @@ field ever being non-empty.
   proceeds; a forward that cannot be published, or an owner that does not
   answer within the bounded wait, answers the same `409 teardown_failed`.
 - /api/chat/sessions/{chat_id}/pin
+- /api/chat/sessions/{chat_id}/continue-without-plugins — `409 agent_owner_deactivated`
+  when the conversation's agent is paused because its owner's account is
+  deactivated; the refusal for that cause offers only `retry`.
 - /api/chat/sessions/{chat_id}/prepare
 - /api/chat/sessions/{chat_id}/status — `GET`, a best-effort answer to "is an
   answer still being written": `{state, last_assistant_message_id}` with `state`
@@ -15116,7 +15119,7 @@ Credentials an agent holds in its own right, so an unattended run acts under the
 `GET /api/v1/agents/{agent_id}/credentials` — owner or admin (session token or user PAT); a grantee `404`s like any stranger. `200 {data: [{kind, ref, label, config, created_at, created_by, updated_at, updated_by}]}`. `label` is the MCP source's name for an `mcp_source` binding, the host for a `git` one. Audit `agent.credential.read`.
 
 `PUT /api/v1/agents/{agent_id}/credentials/{kind}/{ref}` — owner, interactive session token. Body `{value, config?}` → `204` (store or rotate). `kind`:
-- `mcp_source` — `ref` is an `mcp_sources.id`. The source must exist (`404 mcp_source_not_found`), authenticate with `bearer` or `basic` (`409 oauth_source_not_supported` for OAuth sources, `409 source_auth_method_not_supported` otherwise), and be inside the agent's connection scope (`409 source_not_in_agent_scope`). No `config`.
+- `mcp_source` — `ref` is an `mcp_sources.id`. The source must exist (`404 mcp_source_not_found`), authenticate with `bearer` or `basic` (`409 oauth_source_not_supported` for OAuth sources, `409 source_auth_method_not_supported` otherwise), and be inside the agent's connection scope (`409 source_not_in_agent_scope`). No `config`. An admin who switches the source to OAuth or deletes it (`PUT` / `DELETE /api/admin/mcp-sources/{source_id}`) removes the binding.
 - `git` — `ref` is a git host alias (`github.com`; anything else `422 unknown_git_host`); `config` must be `{"allowed_repos": ["owner/repo", "owner/*", …]}`, non-empty (`422 invalid_config`).
 
 Other failures: `422 unknown_binding_kind`, `422 value_required`, `422 value_too_long` (16 KiB), `409 vault_key_not_configured` (set `AGNES_VAULT_KEY`), `403 agent_not_owned` for an admin on someone else's agent. Audit `agent.credential.set` with `{kind, ref}`.

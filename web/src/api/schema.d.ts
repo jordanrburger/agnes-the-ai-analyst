@@ -12831,6 +12831,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/chat/sessions/{chat_id}/continue-without-plugins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["continue_session_without_plugins_api_chat_sessions__chat_id__continue_without_plugins_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/chat/sessions/{chat_id}/cost": {
         parameters: {
             query?: never;
@@ -30793,6 +30809,13 @@ export interface components {
             paused_at?: string | null;
             paused_by_user_id?: string | null;
         };
+        AgentPausedDetail: {
+            kind: "agent_owner_deactivated" | "agent_deleted";
+            message: string;
+        };
+        AgentPausedError: {
+            detail: components["schemas"]["AgentPausedDetail"];
+        };
         AgentPostBody: {
             final: boolean;
             key?: string | null;
@@ -34339,6 +34362,7 @@ export interface components {
             drift_decided_by: string | null;
             drift_state: ("open" | "confirmed" | "rejected") | null;
             error: string | null;
+            error_message?: string | null;
             expectation_version: number | null;
             expected_text?: string | null;
             finished_at: string | null;
@@ -34414,6 +34438,7 @@ export interface components {
         };
         BrainScoreCoverageOut: {
             done: number;
+            ended: number;
             planned: number;
         };
         BrainScoreDefinitionListOut: {
@@ -46165,6 +46190,7 @@ export interface components {
         MirrorManifest: {
             entities: components["schemas"]["MirrorEntity"][];
             facets_prompt_version: number;
+            filters: string[];
             instance_id: string;
             switches: {
                 [key: string]: boolean;
@@ -46238,6 +46264,8 @@ export interface components {
                 [key: string]: unknown;
             }[];
             sample: number;
+            since?: string | null;
+            since_error?: string | null;
             source_url: string | null;
             source_url_error: string | null;
         };
@@ -52891,7 +52919,10 @@ export interface components {
             [key: string]: unknown;
         };
         SessionRuntimeUnavailableDetail: {
-            error: "session_runtime_unavailable" | "session_plugins_changed" | "session_awaiting_import";
+            actions?: string[] | null;
+            cause?: string | null;
+            error: "session_runtime_unavailable" | "session_plugins_changed" | "session_plugins_unverifiable" | "session_awaiting_import" | "agent_deleted";
+            fixed_by?: string | null;
             message: string;
         };
         SessionRuntimeUnavailableError: {
@@ -57420,6 +57451,9 @@ export interface components {
             is_build: boolean;
             sections: components["schemas"]["WhatsNewSectionModel"][];
             version: string;
+        };
+        WithoutPluginsSet: {
+            without_plugins: boolean;
         };
         WorkerLoad: {
             background_thread_cpu_ms: number;
@@ -102699,6 +102733,57 @@ export interface operations {
             };
         };
     };
+    continue_session_without_plugins_api_chat_sessions__chat_id__continue_without_plugins_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WithoutPluginsSet"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentPausedError"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     session_cost_api_chat_sessions__chat_id__cost_get: {
         parameters: {
             query?: {
@@ -113110,6 +113195,7 @@ export interface operations {
                 roots: string;
                 after?: string | null;
                 limit?: number;
+                since?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -113157,6 +113243,7 @@ export interface operations {
                 limit?: number;
                 child?: string | null;
                 roots?: string | null;
+                since?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -113245,6 +113332,7 @@ export interface operations {
                 after_key?: string | null;
                 limit?: number;
                 ids?: string | null;
+                since?: string | null;
             };
             header?: {
                 authorization?: string | null;

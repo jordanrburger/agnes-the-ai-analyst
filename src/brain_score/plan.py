@@ -99,12 +99,24 @@ def persona_agent_blocked(persona_user_id: str, *, label: str | None = None) -> 
     )
 
 
-def _blocked(persona: dict, caller_user_id: str) -> dict | None:
+@dataclass(frozen=True)
+class SetRows:
+    personas: list[dict]
+    questions: list[dict]
+    expectations: list[dict]
+
+    @classmethod
+    def load(cls, set_id: str) -> SetRows:
+        repo = brain_score_repo()
+        return cls(repo.list_personas(set_id), repo.list_questions(set_id), repo.list_expectations(set_id))
+
+
+def _blocked(persona: dict, caller_user_id: str, may_use: bool | None = None) -> dict | None:
     label = persona["label"] or persona["user_id"]
     user = users_repo().get_by_id(persona["user_id"])
     if user is None or not bool(user.get("active", True)) or user.get("deactivated_at") is not None:
         code, reason = "persona_inactive", f"{label}'s account is deactivated."
-    elif not access.may_use_persona(caller_user_id, persona["user_id"]):
+    elif not (access.may_use_persona(caller_user_id, persona["user_id"]) if may_use is None else may_use):
         code, reason = "may_not_view", f"You may not view as {label}."
     else:
         narrowed = persona_agent_blocked(persona["user_id"], label=label)
@@ -131,22 +143,30 @@ def reservation_usd(set_id: str, per_answer: Decimal) -> Decimal:
     return per_answer if highest is None else max(per_answer, highest)
 
 
-def select_pairs(set_id: str, *, caller_user_id: str, persona_ids: list[str] | None) -> Selection:
-    repo = brain_score_repo()
-    personas = repo.list_personas(set_id)
+def select_pairs(
+    set_id: str,
+    *,
+    caller_user_id: str,
+    persona_ids: list[str] | None,
+    rows: SetRows | None = None,
+    may_use: dict[str, bool] | None = None,
+) -> Selection:
+    rows = rows or SetRows.load(set_id)
+    personas = rows.personas
     if persona_ids is not None:
         chosen = set(persona_ids)
         personas = [p for p in personas if p["id"] in chosen]
-    blocked = [b for b in (_blocked(p, caller_user_id) for p in personas) if b is not None]
+    known = may_use or {}
+    blocked = [b for b in (_blocked(p, caller_user_id, known.get(p["id"])) for p in personas) if b is not None]
     blocked_ids = {b["persona_id"] for b in blocked}
     usable = {p["id"] for p in personas if p["id"] not in blocked_ids}
-    listed = {q["id"]: q for q in repo.list_questions(set_id)}
+    listed = {q["id"]: q for q in rows.questions}
     repeats = {question_id: int(q["repeats"]) for question_id, q in listed.items()}
     pairs: list[tuple[str, str]] = []
     slots: list[tuple[str, str, int]] = []
     versions: dict[str, int] = {}
     outcomes: dict[str, str] = {}
-    for expectation in repo.list_expectations(set_id):
+    for expectation in rows.expectations:
         question_id, persona_id = expectation["question_id"], expectation["persona_id"]
         if question_id not in repeats or persona_id not in usable:
             continue

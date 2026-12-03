@@ -1311,6 +1311,7 @@ def test_agent_marketplace_delivery_uses_live_selected_scope(
         "session_id": row.id,
         "sandbox_id": handle.sandbox_id,
         "fingerprint": manifest["metadata"]["version"],
+        "identity": "agent:scoped-agent:scope-owner",
     }
     agents.update("scoped-agent", plugins_mode="all")
     asyncio.run(manager._spawn_runner(row, sdir, refresh_standing=False))
@@ -1320,7 +1321,12 @@ def test_agent_marketplace_delivery_uses_live_selected_scope(
     handle = asyncio.run(manager._spawn_runner(row, sdir, refresh_standing=False))
     assert not (sdir / ".claude/agnes-marketplace").exists()
     snapshot = json.loads((workdir_mgr._data_dir / "native_runtime" / f"{row.id}.json").read_text())
-    assert snapshot == {"session_id": row.id, "sandbox_id": handle.sandbox_id, "fingerprint": ""}
+    assert snapshot == {
+        "session_id": row.id,
+        "sandbox_id": handle.sandbox_id,
+        "fingerprint": "",
+        "identity": "agent:scoped-agent:scope-owner",
+    }
     agents.soft_delete("scoped-agent")
     workdir_mgr.prepare_session_dir("owner@x", row.id, profile=profile)
     assert not (sdir / ".claude/agnes-marketplace").exists()

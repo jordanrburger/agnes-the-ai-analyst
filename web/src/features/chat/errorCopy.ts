@@ -66,11 +66,33 @@ const say = (brand: string) => ({
     'This message is too long to send. Shorten it, or attach long text as a file instead.',
 })
 
+export const PLUGINS_UNVERIFIABLE = 'session_plugins_unverifiable'
+
+export const CONTINUE_WITHOUT_PLUGINS = 'continue_without_plugins'
+
+export const PLUGINS_UNVERIFIABLE_NOTICE = "This conversation can't continue right now."
+
+export const PLUGINS_UNVERIFIABLE_COPY =
+  "This conversation's plugins can't be checked right now. You can continue without plugins, or try again later."
+
+const WITHOUT_PLUGINS_DETAIL =
+  'If you continue without plugins, the agent works without its skills and plugins until the check works again.'
+
+export const pluginCheckDetail = (rawMessage: string, withoutPlugins: boolean) =>
+  [rawMessage.trim() || PLUGINS_UNVERIFIABLE_COPY, withoutPlugins ? WITHOUT_PLUGINS_DETAIL : '']
+    .filter(Boolean)
+    .join(' ')
+
+export const PLUGIN_CHECK_FAILED_COPY =
+  "Couldn't change this conversation to continue without plugins. Try again in a moment."
+
 export const SESSION_READ_ONLY_COPY =
   "This conversation can't continue because its plugins could not be matched to your current plugin access. Its history and saved files remain readable; start a new conversation to keep working."
 
 const READ_ONLY_COPY: Readonly<Record<string, string>> = {
   session_plugins_changed: SESSION_READ_ONLY_COPY,
+  agent_deleted:
+    "This conversation's agent was deleted. Its history remains readable; start a new conversation to keep working.",
   session_awaiting_import:
     'This conversation was started before chat on this instance was upgraded, and its files have not been moved over yet. Its history stays readable; start a new conversation to keep working.',
   computers_disabled:
@@ -128,6 +150,7 @@ export const canResumeError = (kind: string, resumable: boolean | null | undefin
   /human_input_timeout|turn_paused/i.test(kind) && resumable === true
 
 export const chatErrorTone = (raw: string, kind: string): NoticeTone => {
+  if (kind === PLUGINS_UNVERIFIABLE) return 'warn'
   if (/human_input_timeout|turn_paused|^server_restarting$/i.test(kind)) return 'info'
   const text = `${kind} ${raw}`
   if (TRANSIENT.test(text) || MODEL_SILENT.test(text)) return 'warn'
@@ -137,7 +160,7 @@ export const chatErrorTone = (raw: string, kind: string): NoticeTone => {
 }
 
 const NOT_RETRYABLE =
-  /human_input_timeout|turn_paused|delivery_failed|context_exhausted|message_too_long|message_empty|agent_access|companion_access|session_plugins_changed|session_awaiting_import|computers_disabled|session_tokens|daily_budget|budget|job_session_busy|^artifact|^selection_/i
+  /human_input_timeout|turn_paused|delivery_failed|context_exhausted|message_too_long|message_empty|agent_access|companion_access|session_plugins_changed|session_plugins_unverifiable|agent_deleted|session_awaiting_import|computers_disabled|session_tokens|daily_budget|budget|job_session_busy|^artifact|^selection_/i
 
 export const RESTARTING_NOTICE_ID = 'restarting'
 
@@ -177,6 +200,7 @@ export const chatErrorCopy = (
   const both = `${k} ${msg}`
   const words = say(brand)
   if (isReadOnlyKind(k)) return msg || readOnlyCopy(k)
+  if (k === PLUGINS_UNVERIFIABLE) return msg || PLUGINS_UNVERIFIABLE_COPY
   const unknownCmd = /unknown command:\s*(\/?[\w:.-]+)/i.exec(both)
   if (unknownCmd) {
     return (

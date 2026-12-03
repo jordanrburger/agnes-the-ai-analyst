@@ -179,6 +179,7 @@ class BrainScoreAttemptOut(BaseModel):
     tools: list[dict[str, Any]] | None = None
     drift: dict[str, Any] | None = None
     diagnosis: BrainScoreDiagnosisOut | None = None
+    error_message: str | None = None
 
 
 class BrainScoreDriftDecisionIn(BaseModel):

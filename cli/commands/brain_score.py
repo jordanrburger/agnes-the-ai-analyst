@@ -788,6 +788,8 @@ def _attempt_lines(attempt: dict) -> list[str]:
     for key, title in (("expected_text", "Expected"), ("answer", "Answer")):
         if attempt.get(key) is not None:
             lines.append(f"{title}: {_block(attempt[key])}")
+    if attempt.get("error_message"):
+        lines.append(f"Error message: {_block(attempt['error_message'])}")
     if attempt.get("leaked"):
         lines.append("Leaked: " + ", ".join(_plain(x) for x in attempt["leaked"]))
     if attempt.get("drift"):
