@@ -45,6 +45,7 @@ def run() -> dict[str, Any]:
     from connectors.sharepoint.facts_counts import count_pending_documents
     from connectors.sharepoint.facts_gate import streamed_pass_ready
     from connectors.sharepoint.facts_pass_limits import batch_results_in_flight
+    from connectors.sharepoint.facts_transport import pass_resolves_to_batch
     from src.facts.collection_scope import KEY_PREFIX, ledger_key
     from src.repositories import corpus_file_sources_repo, jobs_repo, use_pg
 
@@ -60,7 +61,7 @@ def run() -> dict[str, Any]:
     queued: list[str] = []
     eligible = _eligible_collections()
     for key in sorted(_SUBMITTED - busy):
-        if may_run(key) and batch_results_in_flight(key):
+        if may_run(key) and pass_resolves_to_batch(key) and batch_results_in_flight(key):
             _enqueue(key, 0, max_documents=0)
             queued.append(key)
             busy.add(key)

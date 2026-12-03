@@ -842,6 +842,14 @@ def test_the_sweep_keeps_two_collection_passes_in_flight_and_waits_at_the_spend_
     waiting = jobs_repo().list(kind="sharepoint-facts-extraction", status="queued")
     assert [job["payload_json"]["max_documents"] for job in waiting] == [0, 0]
 
+    for _ in range(2):
+        job = jobs_repo().claim_next(kinds=["sharepoint-facts-extraction"], worker_id="w1")
+        jobs_repo().complete(job["id"], "w1", job["lease_token"])
+    monkeypatch.setattr(ic, "_instance_config", {"extraction": {"facts": {"transport": "sync"}}})
+    run()
+    waiting = jobs_repo().list(kind="sharepoint-facts-extraction", status="queued")
+    assert waiting and all("max_documents" not in job["payload_json"] for job in waiting)
+
 
 def test_a_full_listing_then_a_change_leaves_the_same_ledger_as_a_full_re_listing(pg_env):
     from connectors.sharepoint.facts_extraction import load_state, run_facts_extraction
