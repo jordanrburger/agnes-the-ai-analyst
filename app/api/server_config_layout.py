@@ -7319,13 +7319,14 @@ FIELDS: dict[str, _Field] = {
         "Needs service accounts for automations.",
     },
     "features.usage_visible_to_everyone": {
-        "label": "Everyone sees everyone's sessions",
+        "label": "Everyone sees everyone's usage",
         "area": "access",
         "group": "Access policies",
         "tier": "advanced",
-        "help": "Adds a table of everyone's sessions (agnes_sessions_everyone: when each started and ended, "
-        "activity counts, model and tokens) for everyone who can open the Agnes Usage tables, except sessions "
-        "marked private. Their own sessions table, tool use, per-turn tokens, LLM costs, the audit log, issue "
+        "help": "Adds two tables for everyone who can open the Agnes Usage tables, leaving out sessions marked "
+        "private: everyone's sessions (agnes_sessions_everyone: when each started and ended, activity counts, "
+        "model and tokens) and their tool, skill and sub-agent events (agnes_telemetry_everyone, without working "
+        "directories). Their own sessions and telemetry tables, per-turn tokens, LLM costs, the audit log, issue "
         "reports and conversations stay private.",
         "control": "toggle",
     },

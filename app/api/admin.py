@@ -13951,10 +13951,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "usage_visible_to_everyone", False),
             "hint": (
-                "Adds the agnes_sessions_everyone table: every signed-in person who holds the agnes-usage package "
-                "reads everyone's sessions there, except sessions their owner marked private. agnes_sessions, "
-                "telemetry events, turns, LLM calls, the audit log, issue reports and transcripts stay each "
-                "person's own. OFF by default. Takes effect on the next query."
+                "Adds the agnes_sessions_everyone and agnes_telemetry_everyone tables: every signed-in person who "
+                "holds the agnes-usage package reads everyone's sessions and tool, skill and sub-agent events there, "
+                "without working directories, except what comes from sessions their owner marked private. "
+                "agnes_sessions, agnes_telemetry, turns, LLM calls, the audit log, issue reports and transcripts "
+                "stay each person's own. OFF by default. Takes effect on the next query."
             ),
         },
         "memory_check_backfill": {
