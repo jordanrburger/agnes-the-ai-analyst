@@ -702,25 +702,27 @@ def proposal_name(pattern_file: str) -> str:
 ENTRY_SUBJECT_END = re.compile(r",|:|\s[—–-]\s")
 
 
-def proposal_subjects(note: str) -> list[str]:
-    entries = (entry.strip(" -*") for line in field_block(note, "Proposals:") for entry in line.split(";"))
-    return [ENTRY_SUBJECT_END.split(entry, maxsplit=1)[0] for entry in entries]
+def proposal_entries(note: str) -> list[str]:
+    return [entry.strip(" -*") for line in field_block(note, "Proposals:") for entry in line.split(";")]
 
 
-def subject_names(subject: str, name: str) -> bool:
+def entry_names(entry: str, name: str) -> bool:
     exact = rf"(?<![\w.]){re.escape(name)}(?![\w])"
+    if "." in name:
+        return bool(re.search(exact, entry))
+    subject = ENTRY_SUBJECT_END.split(entry, maxsplit=1)[0]
     return bool(re.match(rf"[`*\s]*{exact}", subject) or re.search(rf"\([^)]*{exact}[^)]*\)", subject))
 
 
 def pattern_proposal_todo(mode: str, changed: list[str], note: str, where: str) -> Todo | None:
     if mode != PROTOTYPE:
         return None
-    subjects = proposal_subjects(note)
+    entries = proposal_entries(note)
     unnamed = sorted(
         {
             name
             for name in (proposal_name(p) for p in changed if p.startswith(PATTERNS_PREFIX))
-            if not any(subject_names(subject, name) for subject in subjects)
+            if not any(entry_names(entry, name) for entry in entries)
         }
     )
     if not unnamed:
