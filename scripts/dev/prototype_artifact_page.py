@@ -327,7 +327,7 @@ def window_open(description: Description, start: str) -> str:
     return (
         f'<section id="agnes-prototype-window" aria-label="{html.escape(LABELS[languages[0] if languages[0] in LABELS else "en"]["window"])}">'
         f'<div class="pa-bar"><span class="pa-bar-title">{both("window", languages)}</span>'
-        f'<span class="pa-bar-actions"><button type="button" data-prototype-go="{html.escape(start, quote=True)}">{both("open", languages)}</button>'
+        f'<span class="pa-bar-actions">'
         f'<button type="button" class="pa-primary" data-prototype-expand aria-expanded="false" aria-controls="{STAGE_ID}">'
         f"<span data-expand-word>{html.escape(LABELS.get(languages[0], LABELS['en'])['expand'])}</span></button></span></div>"
         f'<div class="pa-viewport">'

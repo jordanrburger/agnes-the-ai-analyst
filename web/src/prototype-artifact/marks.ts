@@ -27,7 +27,7 @@ const STYLE = `
 button { font: inherit; color: inherit; cursor: pointer; border: 1px solid var(--ds-border, transparent); border-radius: var(--ds-radius-pill); padding: 4px 12px; min-height: 28px; background: var(--ds-surface, Canvas); box-shadow: var(--ds-shadow-sm); text-align: left; }
 button:hover { background: var(--ds-state-hover, Canvas); }
 button:focus-visible { outline: var(--ds-focus-outline, 2px solid Highlight); outline-offset: 2px; }
-.latest { background: var(--ds-warn-bg, Mark); color: var(--ds-warn-ink, MarkText); border-color: transparent; max-width: min(420px, calc(100vw - 24px)); overflow-wrap: anywhere; border-radius: var(--ds-radius-card); }
+.latest { background: linear-gradient(var(--ds-warn-bg, Mark), var(--ds-warn-bg, Mark)), var(--ds-surface, Canvas); color: var(--ds-warn-ink, MarkText); border-color: transparent; max-width: min(420px, calc(100vw - 24px)); overflow-wrap: anywhere; border-radius: var(--ds-radius-card); }
 .panel { background: var(--ds-surface, Canvas); border: 1px solid var(--ds-border, transparent); border-radius: var(--ds-radius-card); box-shadow: var(--ds-shadow-md); padding: 12px; max-height: min(60vh, 520px); overflow: auto; width: min(420px, calc(100vw - 24px)); box-sizing: border-box; }
 .panel p { margin: 0 0 12px; }
 .panel h2 { font-size: 13px; font-weight: 600; margin: 0 0 6px; }
