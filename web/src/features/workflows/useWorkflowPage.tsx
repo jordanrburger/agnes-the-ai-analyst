@@ -10,7 +10,6 @@ import { ApiError } from '../../api/errors'
 import { forgetRun, newestRun, openRun, rememberRun, runToShow } from './runPick'
 import { canCancel, isOpen } from './runs'
 import { WaitingLine, runName, stopTitle } from './RunStrip'
-import { useNarrowHeader } from './useNarrowHeader'
 import { useNow } from './useNow'
 import {
   askAbout,
@@ -79,6 +78,7 @@ import {
   SkeletonShape,
   StateView,
   UrlTabs,
+  useNarrow,
 } from '../../patterns'
 
 const RUN_POLL_MS = 4000
@@ -619,7 +619,7 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
                     : 'This run cannot be stopped from here',
               }
   const stopSlot: ReactNode = stopState ? stopButton(stopState) : null
-  const narrowHeader = useNarrowHeader()
+  const narrowHeader = useNarrow()
   const startItems: OverflowMenuItem[] =
     narrowHeader && runNowAvailable
       ? [
