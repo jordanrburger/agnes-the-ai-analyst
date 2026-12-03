@@ -6037,7 +6037,7 @@ class ChatManager:
         state = admin_changes.effective_state(row, now)
         if state == "pending":
             await self._park_admin_change(live, row)
-        elif state in admin_change_outcomes.DECIDED:
+        elif state in admin_change_outcomes.DECIDED and row.get("state_reason") != admin_changes.SUPERSEDED:
             self._queue_admin_change_resume(live)
 
     async def _park_admin_change(self, live: LiveSession, row: dict) -> None:
@@ -6085,8 +6085,7 @@ class ChatManager:
             or self._shutting_down
             or getattr(self._config, "harness", "") != "copilot"
             or live.surface != Surface.WEB.value
-            or live.handle is None
-            or live.state != SessionState.ACTIVE
+            or live.state not in (SessionState.ACTIVE, SessionState.PAUSED)
             or live.fenced
             or live.quiescing
             or live.turn_in_flight
@@ -6112,6 +6111,8 @@ class ChatManager:
         async with asyncio.timeout(_ROUTING_READY_TIMEOUT_SEC), self._get_session_lock(chat_id):
             if await self._ensure_live_locked(chat_id) is not live:
                 return
+        if live.handle is None or live.state != SessionState.ACTIVE or live.turn_in_flight or live.turns_undone:
+            return
         await self._durable.verify_dispatchable(live)
         await enforce_sender_limits(self._repo, self._config, sender, chat_id)
         reserved = await self._enforce_concurrency_cap_on_resume(sender, chat_id, live)
