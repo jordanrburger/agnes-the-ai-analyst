@@ -734,8 +734,9 @@ sweeps. For those, the code or the test is fixed.
 counts test lines or caps how many tests a PR adds.
 `tests/test_test_value_ratchet.py` refuses a new test that asserts nothing,
 copies or nearly copies another test of the same file, reads one source file
-and asserts a string in it, waits with a fixed sleep, starts a process, or
-builds its own app. Existing cases are frozen per file in
+and asserts a string in it, waits with a fixed sleep, starts a process,
+builds its own app, or compares whole rows (`SELECT *`, `to_jsonb(t)`) read
+before a migration call with whole rows read after it. Existing cases are frozen per file in
 `tests/test_value_ratchet_frozen.json` and the counts only go down. Reviewers
 (Devin through `REVIEW.md`, the `/agnes-review` team) point out the rest as a
 recommendation, and the PR description names the exception each new test uses.
