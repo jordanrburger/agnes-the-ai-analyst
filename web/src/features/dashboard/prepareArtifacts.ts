@@ -15,20 +15,36 @@ export function usePrepareArtifacts(
   useEffect(() => {
     if (!enabled) return
     let active = true
-    let preparedFor: string | null = null
+    let prepared: {
+      identity: string
+      settings: ReturnType<typeof prepareArtifactSettings>
+      firstPage: boolean
+    } | null = null
     const prepare = (event: Event) => {
-      if (!(event.target instanceof Element) || !event.target.closest('a[href="/artifacts"]'))
+      const link =
+        event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[href]') : null
+      if (
+        !link ||
+        link.origin !== window.location.origin ||
+        link.pathname !== '/artifacts' ||
+        (link.target && link.target !== '_self') ||
+        link.hasAttribute('download')
+      )
         return
       const identity = currentIdentity()
-      if (!identity || identity === preparedFor || document.visibilityState !== 'visible') return
+      if (!identity || document.visibilityState !== 'visible') return
       const connection = (navigator as Navigator & { connection?: { saveData?: boolean } })
         .connection
       if (connection?.saveData) return
       const route = router.routesById['/artifacts/']
       if (!route) return
-      preparedFor = identity
-      void router.loadRouteChunk(route)?.catch(() => {})
-      const settings = prepareArtifactSettings(api, identity)
+      if (prepared?.identity !== identity) {
+        void router.loadRouteChunk(route)?.catch(() => {})
+        prepared = { identity, settings: prepareArtifactSettings(api, identity), firstPage: false }
+      }
+      if (prepared.firstPage || (link.search && link.search !== '?view=all')) return
+      prepared.firstPage = true
+      const { settings } = prepared
       void import('../artifacts-filters/firstPage')
         .then(async ({ prepareArtifactsFirstPage }) => {
           const artifacts =
