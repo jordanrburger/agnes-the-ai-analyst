@@ -125,7 +125,8 @@ import {
   withVersion,
   withoutArrival,
 } from './arrival'
-import { BrainArtifactBadge } from '../artifact-brain/BrainArtifactBadge'
+import { BrainArtifactMark } from '../artifact-brain/BrainArtifactMark'
+import { useRemoveFromBrain } from '../artifact-brain/useRemoveFromBrain'
 import { detailTarget } from '../artifact-brain/types'
 import { useMarkFinal } from '../artifact-brain/useMarkFinal'
 import { useArtifactSave } from './settings/autosave'
@@ -774,6 +775,7 @@ export function useArtifactViewer(
   const saveStatus = useArtifactSave(api, id, 'Status saved.')
   const markFinal = useMarkFinal(api)
   const markFinalOpen = markFinal.open
+  const removeFromBrain = useRemoveFromBrain(api, id)
   const [markAsked] = useState(markParam)
   const markHandled = useRef(false)
   useEffect(() => {
@@ -2420,12 +2422,7 @@ export function useArtifactViewer(
             space={!!pageFlags?.is_space}
             brain={
               a.brain_state === 'added' ? (
-                <BrainArtifactBadge
-                  api={api}
-                  id={id}
-                  domainLabel={a.brain_domain_label}
-                  canRemove={a.can_add_to_brain === true && !trashed}
-                />
+                <BrainArtifactMark domainLabel={a.brain_domain_label} />
               ) : undefined
             }
             data={
@@ -2640,6 +2637,10 @@ export function useArtifactViewer(
                     disabled: true,
                     disabledReason: 'You need Editor access to change the status.',
                   }
+              : undefined,
+          removeFromBrain:
+            a.brain_state === 'added' && a.can_add_to_brain === true && !trashed
+              ? () => void removeFromBrain()
               : undefined,
           rotate: () => setDialog({ kind: 'confirm', action: 'rotate' }),
           setPassword: () => setDialog({ kind: 'password' }),

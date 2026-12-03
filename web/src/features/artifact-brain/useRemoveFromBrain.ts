@@ -1,24 +1,12 @@
-import { Badge, Button } from '@keboola/design'
 import { useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { humanError } from '../../api/errorMessages'
 import { toast } from '../../patterns/toast'
 import { errorText } from '../artifact-viewer/settings/autosave'
+import { brainMessage } from './types'
 
-export function BrainArtifactBadge({
-  api,
-  id,
-  domainLabel,
-  canRemove,
-}: {
-  api: ApiClient
-  id: string
-  domainLabel?: string | null
-  canRemove: boolean
-}) {
+export function useRemoveFromBrain(api: ApiClient, id: string): () => Promise<void> {
   const queryClient = useQueryClient()
-  const [busy, setBusy] = useState(false)
   const refresh = () =>
     Promise.all([
       queryClient.invalidateQueries({ queryKey: ['artifact-viewer', id] }),
@@ -41,42 +29,21 @@ export function BrainArtifactBadge({
   const undo = async () => {
     try {
       const data = await setAdded(true)
-      toast.success(data?.message ?? 'Added back to the Brain.')
+      toast.success(brainMessage(data?.message, 'Added back to the Brain.'))
       await refresh()
     } catch (e) {
       toast.error(humanError(e))
     }
   }
-  const remove = async () => {
-    setBusy(true)
+  return async () => {
     try {
       const data = await setAdded(false)
-      toast.success(data?.message ?? 'Removed from the Brain.', {
+      toast.success(brainMessage(data?.message, 'Removed from the Brain.'), {
         action: { label: 'Undo', onClick: () => void undo() },
       })
       await refresh()
     } catch (e) {
       toast.error(humanError(e))
-    } finally {
-      setBusy(false)
     }
   }
-  return (
-    <>
-      <Badge variant="pill" color="purple-inverse">
-        {domainLabel ? `Brain Artifact · ${domainLabel}` : 'Brain Artifact'}
-      </Badge>
-      {canRemove && (
-        <Button
-          type="button"
-          variant="invisible"
-          size="small"
-          disabled={busy}
-          onClick={() => void remove()}
-        >
-          Remove from the Brain
-        </Button>
-      )}
-    </>
-  )
 }

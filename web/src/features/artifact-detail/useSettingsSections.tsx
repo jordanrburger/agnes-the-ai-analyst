@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useRef, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import type { DetailSection } from '../../patterns'
 import {
   useFormSections,
@@ -65,7 +65,8 @@ export function useSettingsSections(
     queryFn: () => client.reminderAgents(),
     enabled: redesigned && reminderOwner && agentProfiles,
   })
-  const finalWait = useRef<{ resolve: () => void; reject: (error: Error) => void } | null>(null)
+  const [finalKey, setFinalKey] = useState(0)
+  const finalWait = useRef<{ resolve: () => void } | null>(null)
   const markFinal = useMarkFinal(api, {
     onDone: () => {
       void queryClient.invalidateQueries({ queryKey: KEYS.detail(artifactId) })
@@ -73,8 +74,9 @@ export function useSettingsSections(
       finalWait.current = null
     },
     onCancel: () => {
-      finalWait.current?.reject(new Error('Marking it as Final was cancelled; nothing was saved.'))
+      finalWait.current?.resolve()
       finalWait.current = null
+      setFinalKey((n) => n + 1)
     },
   })
   const saved = (message: string) => {
@@ -283,8 +285,8 @@ export function useSettingsSections(
                   artifact.status !== 'final' &&
                   artifact.brain_available
                 ) {
-                  return new Promise<void>((resolve, reject) => {
-                    finalWait.current = { resolve, reject }
+                  return new Promise<void>((resolve) => {
+                    finalWait.current = { resolve }
                     markFinal.open([detailTarget(artifact.id, artifact)], body)
                   })
                 }
@@ -294,7 +296,7 @@ export function useSettingsSections(
                 )
               },
             },
-            recordKey,
+            `${recordKey}:${finalKey}`,
           ),
         },
         {

@@ -5,7 +5,7 @@ import { toast } from '../../patterns/toast'
 import { KEYS as DETAIL_KEYS } from '../artifact-detail/api'
 import { errorText } from '../artifact-viewer/settings/autosave'
 import { MarkFinalDialog, type MarkFinalChoice } from './MarkFinalDialog'
-import { firstSentence, summarizeBulk, type BrainResult, type MarkFinalTarget } from './types'
+import { brainMessage, summarizeBulk, type BrainResult, type MarkFinalTarget } from './types'
 
 export type { MarkFinalTarget } from './types'
 
@@ -80,7 +80,7 @@ export function useMarkFinal(
     if (single) {
       const only = results[0]
       if (!only || only.failed) return only?.reason ?? 'It couldn’t be marked as Final.'
-      toast.success(only.brain ? firstSentence(only.brain.message) : 'Marked as Final.')
+      toast.success(brainMessage(only.brain?.message, 'Marked as Final.'))
       return null
     }
     const description =

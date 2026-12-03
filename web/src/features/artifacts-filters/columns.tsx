@@ -1,4 +1,5 @@
 import { AppLink } from '../../patterns/AppLink'
+import { BrainArtifactMark } from '../artifact-brain/BrainArtifactMark'
 import { Badge, Button, Checkbox, Toggle, Tooltip } from '@keboola/design'
 import { OverflowMenu, type OverflowMenuItem } from '../../patterns/OverflowMenu'
 import { PersonAvatar } from '../../patterns/PersonAvatar'
@@ -347,7 +348,13 @@ export function statusMark(row: ArtifactRowData): { label: string } | null {
 
 function ArtifactState({ row }: { row: ArtifactRowData }) {
   if (row.status === 'trashed') return <StatusMark tone="stopped" label="In trash" />
-  return row.status === 'final' ? <span>Final</span> : null
+  if (row.status !== 'final') return null
+  return (
+    <>
+      <span>Final</span>
+      {row.brain_state === 'added' && <BrainArtifactMark domainLabel={row.brain_domain_label} />}
+    </>
+  )
 }
 
 function KindMark({ row, size }: { row: ArtifactRowData; size: 18 | 24 | 28 | 32 }) {
@@ -1190,15 +1197,11 @@ function cardStatus(row: ArtifactRowData): ReactNode {
   }
   if (row.status === 'trashed') return <StatusMark tone="stopped" label="In trash" />
   if (row.status === 'final')
-    return (row as { brain_state?: string | null }).brain_state === 'added' ? (
+    return (
       <>
         <StatusMark tone="ready" label="Final" />
-        <Badge variant="pill" color="purple-inverse">
-          Brain Artifact
-        </Badge>
+        {row.brain_state === 'added' && <BrainArtifactMark domainLabel={row.brain_domain_label} />}
       </>
-    ) : (
-      <StatusMark tone="ready" label="Final" />
     )
   return null
 }

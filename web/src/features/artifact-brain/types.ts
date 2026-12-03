@@ -1,4 +1,5 @@
 import type { components } from '../../api/schema'
+import { pluralize } from '../../patterns/pluralize'
 
 export type BrainResult = components['schemas']['BrainOut']
 
@@ -35,14 +36,42 @@ export function summarizeBulk(results: readonly (BrainResult | null)[]): string 
   const added = results.filter((r) => r?.state === 'added').length
   const ownerOnly = results.filter((r) => r?.result === 'owner_only').length
   const notAdded = done - added - ownerOnly
-  return `${added} added to the Brain, ${notAdded} not added${
-    ownerOnly > 0 ? `, ${ownerOnly} only the owner can add` : ''
-  }`
+  return [
+    added > 0 ? `${pluralize(added, 'artifact')} added to the Brain` : '',
+    notAdded > 0 ? `${pluralize(notAdded, 'artifact')} not added` : '',
+    ownerOnly > 0 ? `${pluralize(ownerOnly, 'artifact')} only the owner can add` : '',
+  ]
+    .filter(Boolean)
+    .join(', ')
+}
+
+export function brainMessage(message: string | null | undefined, fallback: string): string {
+  return message ? firstSentence(message) : fallback
+}
+
+const ACCESS_REACH: Record<string, string> = {
+  only_owner: 'only you',
+  selected: 'the people and groups it is shared with',
+  everyone: 'everyone signed in',
+  public: 'anyone with the link',
+}
+
+export function reachWords(accessLabel?: string | null, reachText?: string | null): string {
+  const fromLabel = accessLabel ? ACCESS_REACH[accessLabel] : undefined
+  if (fromLabel) return fromLabel
+  const text = reachText?.trim()
+  if (text) return text.charAt(0).toLowerCase() + text.slice(1)
+  return 'the people it is shared with'
 }
 
 export function detailTarget(
   id: string,
-  a: BrainFields & { title?: string | null; reach?: { who?: { text?: string } | null } | null },
+  a: BrainFields & {
+    title?: string | null
+    access_label?: string | null
+    reach?: { who?: { text?: string } | null } | null
+    settings?: { reach?: { who?: { text?: string } | null } | null } | null
+  },
   reach?: string,
 ): MarkFinalTarget {
   return {
@@ -51,15 +80,8 @@ export function detailTarget(
     summary: a.head_summary ?? null,
     canAddToBrain: a.can_add_to_brain === true,
     brainAvailable: a.brain_available === true,
-    reach: reach ?? a.reach?.who?.text ?? 'the people it is shared with',
+    reach: reachWords(a.access_label, reach ?? a.reach?.who?.text ?? a.settings?.reach?.who?.text),
   }
-}
-
-const ACCESS_REACH: Record<string, string> = {
-  only_owner: 'only you',
-  selected: 'the people and groups it is shared with',
-  everyone: 'everyone signed in',
-  public: 'anyone with the link',
 }
 
 export function rowTarget(
@@ -78,6 +100,6 @@ export function rowTarget(
     canAddToBrain:
       row.can_add_to_brain ?? (me.isAdmin || (!!me.userId && row.owner_user_id === me.userId)),
     brainAvailable: row.brain_available ?? me.available,
-    reach: ACCESS_REACH[row.access_label ?? ''] ?? 'the people it is shared with',
+    reach: reachWords(row.access_label),
   }
 }
