@@ -6676,7 +6676,7 @@ async def data_query(request: Request, ctx: DataContext = _DATA, live=_LIVE) -> 
     with the reader's own filters, checked exactly as ``/data/{name}/runs``
     checks them before anything runs; an object refused by those checks gets
     its own error line and does not run, and objects with the same values run
-    once and answer each of their positions. Each runs as this reader, at most the
+    once and answer with one line whose ``items`` names every position. Each runs as this reader, at most the
     reader's live-data query slots at once. The answer is
     ``application/x-ndjson``: one line per query in the order they finish,
     ``{name, generation, item?, columns, rows, row_count, truncated,

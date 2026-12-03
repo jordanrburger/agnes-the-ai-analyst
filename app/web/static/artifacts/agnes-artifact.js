@@ -101,6 +101,7 @@
   var DIRECT_MEMORY_BYTES = 2097152;
   var DAY_MS = 86400000;
   var DIRECT_BUSY_RETRY_MS = 1500;
+  var DIRECT_BODY_BYTES = 60000;
   var directMemory = new Map();
   var directMemoryBytes = 0;
   var directPending = Object.create(null);
@@ -1052,6 +1053,13 @@
     directMemoryBytes = 0;
   }
 
+  function directForgetKey(key) {
+    var kept = directMemory.get(key);
+    if (!kept) { return; }
+    directMemoryBytes -= kept.bytes;
+    directMemory.delete(key);
+  }
+
   function directForgetQuery(name) {
     var prefix = name + "\u0000";
     Array.from(directMemory.keys()).forEach(function (key) {
@@ -1072,9 +1080,10 @@
     return last ? last.count : 0;
   }
 
+  var QUERY_WIDE_REFUSALS = { metric_lapsed: true, access_denied: true, certified_query_lapsed: true };
+
   function directRefused(failure) {
-    var status = Number(failure && failure.status);
-    return status === 401 || status === 403 || status === 409;
+    return Number(failure && failure.status) === 401 || !!(failure && QUERY_WIDE_REFUSALS[failure.code]);
   }
 
   function directUnclaim(name, scope) {
@@ -1099,9 +1108,9 @@
   }
 
   function directRunError(failure) {
-    var limited = failure.code === ROW_CAP || failure.code === TOO_LARGE;
-    var error = helperError(limited ? failure.code : "run_failed", failure.message || failure.code);
-    error.status = Number(failure.status) || 500;
+    var status = Number(failure.status) || 500;
+    var error = helperError(status < 500 ? failure.code : "run_failed", failure.message || failure.code);
+    error.status = status;
     error.detail = { error: failure.code, message: failure.message || failure.code, status: error.status };
     return error;
   }
@@ -1182,8 +1191,16 @@
 
   function directFlush() {
     directFlushTimer = null;
-    var most = ((manifest && manifest.queries) || []).length + DIRECT_EXTRA_ITEMS;
-    var batch = directQueue.splice(0, Math.max(1, most));
+    var most = Math.max(1, ((manifest && manifest.queries) || []).length + DIRECT_EXTRA_ITEMS);
+    var size = 0;
+    var take = 0;
+    while (take < directQueue.length && take < most) {
+      var bytes = draftBytes(JSON.stringify(directQueue[take].body)) + 1;
+      if (take > 0 && size + bytes > DIRECT_BODY_BYTES) { break; }
+      size += bytes;
+      take += 1;
+    }
+    var batch = directQueue.splice(0, take);
     if (directQueue.length) { directFlushTimer = window.setTimeout(directFlush, 0); }
     if (!batch.length) { return; }
     if (!directWanted()) {
@@ -1248,26 +1265,38 @@
     var line = JSON.parse(text);
     if (!line || typeof line !== "object" || line.generation !== request.generation) { return; }
     if (line.done === true) { return; }
-    var pending = typeof line.item === "number" ? request.items[line.item] : null;
-    if (!pending || pending.request !== request || pending.done || pending.name !== line.name) { return; }
-    if (line.error && typeof line.error.code === "string") {
-      if (line.error.code === "direct_unsupported") {
-        directSkip[pending.name] = true;
-        request.live -= 1;
-        directLegacy(pending);
+    var positions = Array.isArray(line.items) ? line.items : [line.item];
+    var failed = !!(line.error && typeof line.error.code === "string");
+    if (failed && line.error.code !== "direct_unsupported" && directRefused(line.error)) {
+      var named = positions.some(function (position) {
+        var asked = typeof position === "number" ? request.items[position] : null;
+        return !!asked && asked.request === request && asked.name === line.name;
+      });
+      if (named) { directRefuseQuery(line.name, line.error); }
+    }
+    var result = failed ? null : directRunResult(line);
+    var bytes = failed ? 0 : draftBytes(text);
+    positions.forEach(function (position) {
+      var pending = typeof position === "number" ? request.items[position] : null;
+      if (!pending || pending.request !== request || pending.done || pending.name !== line.name) { return; }
+      if (failed) {
+        if (line.error.code === "direct_unsupported") {
+          directSkip[pending.name] = true;
+          request.live -= 1;
+          directLegacy(pending);
+          return;
+        }
+        directForgetKey(pending.key);
+        directSettle(pending, null, directRunError(line.error));
         return;
       }
-      if (directRefused(line.error)) { directRefuseQuery(pending.name, line.error); }
-      directSettle(pending, null, directRunError(line.error));
-      return;
-    }
-    if (directRefusalCount(pending.name) !== pending.refusals) {
-      directSettle(pending, null, directRunError(directRefusals[pending.name].failure));
-      return;
-    }
-    var result = directRunResult(line);
-    directRemember(pending.key, result, draftBytes(text), request.epoch, pending.day);
-    directSettle(pending, copyBody(result));
+      if (directRefusalCount(pending.name) !== pending.refusals) {
+        directSettle(pending, null, directRunError(directRefusals[pending.name].failure));
+        return;
+      }
+      directRemember(pending.key, result, bytes, request.epoch, pending.day);
+      directSettle(pending, copyBody(result));
+    });
   }
 
   function directRunsRead(request, response) {

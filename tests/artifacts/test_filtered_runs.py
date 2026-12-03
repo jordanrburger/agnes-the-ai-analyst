@@ -813,8 +813,7 @@ def test_variants_written_differently_run_once_and_answer_each_position(svc, rep
     raw = [{"name": NAME, "filters": {"country": "CZ"}}, {"name": NAME, "filters": {"country": ["CZ"]}}]
     items, lines, _outcomes = _stream(runs, pub, raw)
     assert [(item.item, item.also) for item in items] == [(0, (1,))]
-    assert sorted(line["item"] for line in lines) == [0, 1]
-    assert lines[0]["rows"] == lines[1]["rows"] == [[1]]
+    assert [(line["item"], line["items"], line["rows"]) for line in lines] == [(0, [0, 1], [[1]])]
     assert len(runner.calls) == 1
 
 

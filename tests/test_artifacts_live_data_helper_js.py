@@ -1553,6 +1553,87 @@ Object.assign(scenarios, {
     return {seen, posts: count('POST /query')};
   },
 
+  async one_line_answers_every_position_it_names() {
+    const line = {name: 'a', generation: 2, item: 0, items: [0, 1], columns: ['v'], rows: [['shared']], row_count: 1};
+    routes = {'GET /': [[200, {...MANIFEST[1], direct: true}]], 'POST /query': [
+      ['stream', [{done: true, generation: 1}]], ['stream', [line, {done: true, generation: 2}]]]};
+    const Agnes = load();
+    await settle();
+    const seen = {};
+    Agnes.run('a', {time_range: {last_days: 7}}).then(r => { seen.relative = r.rows[0][0]; }, e => { seen.relative = e.code; });
+    Agnes.run('a', {time_range: {from: '2026-11-26', to: '2026-12-03'}}).then(r => { seen.fixed = r.rows[0][0]; }, e => { seen.fixed = e.code; });
+    await runNext();
+    await settle();
+    Agnes.run('a', {time_range: {last_days: 7}}).then(r => { seen.again = r.rows[0][0]; });
+    await settle();
+    return {seen, posts: count('POST /query')};
+  },
+
+  async direct_runs_split_a_batch_under_the_body_limit() {
+    const names = Array.from({length: 30}, (_, i) => ({name: 'q' + i}));
+    routes = {'GET /': [[200, {mode: 'viewer', direct: true, refresh_min_interval_s: 3600, queries: names}]]};
+    routes['POST /query'] = {get length() { return 2; }, shift: () => {
+      const body = JSON.parse(calls[calls.length - 1].body);
+      const lines = body.queries.map((q, item) => typeof q === 'string' ? null
+        : {name: q.name, generation: body.generation, item, columns: ['v'], rows: [[item]], row_count: 1}).filter(Boolean);
+      return ['stream', lines.concat([{done: true, generation: body.generation}])];
+    }};
+    const Agnes = load();
+    await settle();
+    const accounts = Array.from({length: 85}, (_, i) => '00000000-0000-0000-0000-' + String(i).padStart(12, '0'));
+    let answered = 0;
+    for (let i = 0; i < 20; i++) {
+      Agnes.run('q' + i, {params: {accounts}}).then(() => { answered += 1; }, () => {});
+    }
+    let guard = 0;
+    while (guard++ < 20 && timers.some(t => t.kind === 'timeout' && !t.cleared && !t.ran && t.due <= clock) && await runNext()) { }
+    await settle();
+    const bodies = calls.filter(c => c.key === 'POST /query').slice(1).map(c => c.body);
+    return {answered, bodies};
+  },
+
+  async a_refused_filter_fails_only_its_own_variant() {
+    routes = {'GET /': [[200, {...MANIFEST[1], direct: true}]], 'POST /query': [
+      ['stream', [{done: true, generation: 1}]],
+      ['stream', [{name: 'a', generation: 2, item: 1, error: {code: 'filter_not_allowed', status: 403, message: 'no region'}},
+        {name: 'a', generation: 2, item: 0, columns: ['v'], rows: [['channel']], row_count: 1}, {done: true, generation: 2}]]]};
+    const Agnes = load();
+    await settle();
+    const seen = {};
+    const keep = label => [r => { seen[label] = r.rows[0][0]; }, e => { seen[label] = [e.code, e.status]; }];
+    Agnes.run('a', {filters: {channel: ['web']}}).then(...keep('channel'));
+    Agnes.run('a', {filters: {region: ['EU']}}).then(...keep('region'));
+    await runNext();
+    await settle();
+    Agnes.run('a', {filters: {channel: ['web']}}).then(...keep('again'));
+    await settle();
+    return {seen, posts: count('POST /query')};
+  },
+
+  async a_kpi_target_refused_directly_falls_back_to_its_unfiltered_target() {
+    routes = {'GET /': [[200, {mode: 'viewer', direct: true, can_refresh: true, refresh_min_interval_s: 3600,
+      queries: [{name: 'a', reader_filters: ['region']}, {name: 'b', reader_filters: ['region']}]}]],
+      'POST /query': [['stream', [{name: 'a', generation: 1, columns: ['value'], rows: [[5]], row_count: 1},
+        {name: 'b', generation: 1, columns: ['value'], rows: [[10]], row_count: 1}, {done: true, generation: 1}]],
+        ['stream', [{name: 'b', generation: 2, item: 1, error: {code: 'filter_not_allowed', status: 403, message: 'no region'}},
+          {name: 'a', generation: 2, item: 0, columns: ['value'], rows: [[2]], row_count: 1}, {done: true, generation: 2}]]]};
+    const defined = loadComponents();
+    await settle();
+    const kpi = new defined['agnes-kpi']();
+    kpi.setAttribute('query', 'a');
+    kpi.setAttribute('value', 'value');
+    kpi.setAttribute('target-query', 'b');
+    kpi.setAttribute('target-value', 'value');
+    kpi.connectedCallback();
+    await settle();
+    kpi.applyFilter('region', ['EU']);
+    await settle();
+    await runNext();
+    await settle();
+    const results = (kpi._results || []).map(r => ({ok: r.ok, rows: r.rows, unaffected: !!r.unaffected, code: r.code || null}));
+    return {results, posts: count('POST /query')};
+  },
+
   async direct_runs_key_relative_dates_by_the_day_they_were_asked() {
     clock = 86400000 - 5000;
     let release = null;
@@ -4206,7 +4287,7 @@ def test_direct_runs_normalise_their_values_and_forget_what_a_refusal_a_refresh_
     ]
     got = result["got"]
     assert (got["aDeCz"], got["aCzDe"], got["bScalar"], got["bList"]) == ("a:CZ+DE", "a:CZ+DE", "b:CZ", "b:CZ")
-    assert (got["aLapsed"], got["aAfterRefusal"], got["bAfterRefusal"]) == ("run_failed", "a:CZ+DE", "b:CZ")
+    assert (got["aLapsed"], got["aAfterRefusal"], got["bAfterRefusal"]) == ("metric_lapsed", "a:CZ+DE", "b:CZ")
     assert got["bigAgain"] == "\u4e00" * 12
     assert result["steps"] == [2, 2, 4, 6, 7, 8, 8, 9]
 
@@ -4214,12 +4295,43 @@ def test_direct_runs_normalise_their_values_and_forget_what_a_refusal_a_refresh_
 def test_a_success_line_sent_before_a_sibling_refusal_is_neither_kept_nor_shown():
     assert _run("a_success_sent_before_a_sibling_refusal_is_neither_kept_nor_shown") == {
         "seen": {
-            "a": ["run_failed", "metric_lapsed"],
-            "b": ["run_failed", "metric_lapsed"],
-            "again": ["run_failed", "metric_lapsed"],
+            "a": ["metric_lapsed", "metric_lapsed"],
+            "b": ["metric_lapsed", "metric_lapsed"],
+            "again": ["metric_lapsed", "metric_lapsed"],
         },
         "posts": 3,
     }
+
+
+def test_one_line_answers_every_position_it_names_and_each_is_kept():
+    assert _run("one_line_answers_every_position_it_names") == {
+        "seen": {"relative": "shared", "fixed": "shared", "again": "shared"},
+        "posts": 2,
+    }
+
+
+def test_direct_runs_split_a_batch_so_no_request_passes_the_body_limit():
+    result = _run("direct_runs_split_a_batch_under_the_body_limit")
+    sizes = [len(body.encode("utf-8")) for body in result["bodies"]]
+    assert result["answered"] == 20
+    assert len(sizes) > 1 and max(sizes) < 65536
+    assert sum(len(json.loads(body)["queries"]) for body in result["bodies"]) == 20
+
+
+def test_a_refused_filter_fails_only_its_own_variant_and_keeps_its_server_code():
+    assert _run("a_refused_filter_fails_only_its_own_variant") == {
+        "seen": {"channel": "channel", "region": ["filter_not_allowed", 403], "again": "channel"},
+        "posts": 2,
+    }
+
+
+def test_a_kpi_target_refused_directly_falls_back_to_its_unfiltered_target():
+    result = _run("a_kpi_target_refused_directly_falls_back_to_its_unfiltered_target")
+    assert result["results"] == [
+        {"ok": True, "rows": [[2]], "unaffected": False, "code": None},
+        {"ok": True, "rows": [[10]], "unaffected": True, "code": None},
+    ]
+    assert result["posts"] == 2
 
 
 def test_a_direct_run_asked_before_midnight_is_not_served_the_next_day():

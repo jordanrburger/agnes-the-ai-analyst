@@ -1015,7 +1015,8 @@ values) and does not run; the other items still run. Only a malformed body, an
 unknown name, a plain name given twice, more than the manifest's query count
 plus 8 items, or an exhausted budget refuse the whole request. Objects whose
 values normalise to the same run (the same run key `/runs` computes, so `"CZ"`
-and `["CZ"]` are one) run once and answer each of their positions. A metric
+and `["CZ"]` are one) run once and answer with one line whose `items` names
+every position it answers. A metric
 variant runs the SQL the run compiles with the reader's filters, a parameter
 variant its own bound SQL, as the reader through the same steps as the defaults.
 Once it has run, a variant is checked again as `/runs` checks a result before
@@ -1036,15 +1037,21 @@ filtered runs. After the answer, each variant that ran writes an
 `artifact.data.filtered_run` row (`mode: direct`, the query, filter keys,
 whether a time range was set, parameter names and `ready`, `failed` or
 `not_run`, the outcome of the line actually sent; never a value). The helper
-sends the variants asked in one turn of the page in one request, with filter
+sends the variants asked in one turn of the page in one request (split so no
+request body passes 60,000 bytes, under the 64 KiB limit), with filter
 values sorted and single values as one-item lists as the server normalises
 them, and keys every pending promise, line, error and kept result by the query
 name, that canonical variant and the UTC day it was asked. It answers a
 repeated variant from page memory without a request: at most 64 results and
 2 MiB of UTF-8, each for the report's refresh interval at most, all dropped on
-a successful open or refresh, on a refusal or a disclosure change, and every
-kept variant of a query dropped when any line for that query is refused
-(`401`, `403`, `409`). A component scopes its asks: a new selection of one
+a successful open or refresh, on a refusal or a disclosure change. A refusal
+that covers the whole query (`401`, `metric_lapsed`, `access_denied`,
+`certified_query_lapsed`) drops every kept variant of that query, and a success
+line of a request sent before it is answered with that refusal and not kept; a
+refusal of one variant (`filter_not_allowed`, a value refused with `422`) drops
+only that variant. A refused variant keeps the server's error code, as with
+`/runs`, so a KPI whose target refuses the filter falls back to its unfiltered
+target; only an execution failure (`5xx`) reads as `run_failed`. A component scopes its asks: a new selection of one
 widget, or that widget going back to the defaults, settles that widget's older
 ask as `superseded` without touching an ask another widget still holds, stops a
 request none of whose asks is still wanted, and keeps none of its result. A

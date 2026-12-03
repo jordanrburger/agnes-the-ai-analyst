@@ -2033,11 +2033,19 @@ class LiveDataService:
             denial = "your access to this query's tables could not be verified"
         return ArtifactError("access_denied", 403, denial) if denial is not None else None
 
-    def direct_line(self, name: str, generation: int, entry: dict[str, Any], item: int | None = None) -> bytes:
+    def direct_line(
+        self,
+        name: str,
+        generation: int,
+        entry: dict[str, Any],
+        item: int | None = None,
+        items: list[int | None] | None = None,
+    ) -> bytes:
         head = {
             "name": name,
             "generation": generation,
             **({"item": item} if item is not None else {}),
+            **({"items": items} if items is not None else {}),
             **{k: v for k, v in entry.items() if k != "rows"},
         }
         try:
@@ -2055,10 +2063,10 @@ class LiveDataService:
                 self.assert_result_bytes(size)
                 time.sleep(0)
         except ArtifactError as exc:
-            return self.direct_line(name, generation, {"error": _direct_error(exc)}, item)
+            return self.direct_line(name, generation, {"error": _direct_error(exc)}, item, items)
         except (TypeError, ValueError):
             log.warning("artifacts: the direct result of %s could not be encoded", name, exc_info=True)
-            return self.direct_line(name, generation, {"error": _direct_failed()}, item)
+            return self.direct_line(name, generation, {"error": _direct_failed()}, item, items)
         pieces.append(b"]}\n")
         return b"".join(pieces)
 
@@ -2087,10 +2095,9 @@ class LiveDataService:
 
         def lines(asked_for: DirectItem, entry: dict[str, Any]) -> bytes:
             name = asked_for.query.name
-            first = self.direct_line(name, generation, entry, asked_for.item)
             if not asked_for.also:
-                return first
-            return first + b"".join(self.direct_line(name, generation, entry, item) for item in asked_for.also)
+                return self.direct_line(name, generation, entry, asked_for.item)
+            return self.direct_line(name, generation, entry, asked_for.item, [asked_for.item, *asked_for.also])
 
         def one(position: int, asked_for: DirectItem, queued: float) -> bytes | None:
             query = asked_for.query
