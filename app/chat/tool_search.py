@@ -103,7 +103,8 @@ TOOL_GROUPS: tuple[ToolGroup, ...] = (
         id="knowledge",
         sentence=(
             "For knowledge (collections, the knowledge graph and facts, personal knowledge repositories, company "
-            "decisions, Brain pages, earlier conversations) there are dedicated tools: find them with tool search."
+            "decisions, Brain pages, the overview of your Brain, earlier conversations) there are dedicated tools: "
+            "find them with tool search."
         ),
         prefixes=(
             "collection",
@@ -117,7 +118,14 @@ TOOL_GROUPS: tuple[ToolGroup, ...] = (
             "my_share",
         ),
         names=frozenset(
-            {"brain_page", "record_help", "past_conversations_search", "shared_with_me", "cant_answer_reports_list"}
+            {
+                "brain_overview",
+                "brain_page",
+                "record_help",
+                "past_conversations_search",
+                "shared_with_me",
+                "cant_answer_reports_list",
+            }
         ),
     ),
     ToolGroup(
