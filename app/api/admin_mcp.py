@@ -61,6 +61,7 @@ from app.switches import switch_value
 from connectors.mcp import classifier as mcp_classifier
 from connectors.mcp.google_oauth import uses_sign_in_client
 from src import mcp_source_health
+from src.agent_credentials import drop_mcp_source_credentials
 from src.audit_helpers import log_safe
 from src.identifier_validation import MAX_IDENTIFIER_CHARS, is_safe_identifier
 from src.mcp_tool_shape import input_schema_problem, is_write_shaped, required_arguments, tool_name
@@ -1613,6 +1614,11 @@ async def update_mcp_source(
     stored ``url`` live for the first time. Editing ``url`` on a row that stays
     ``stdio`` does not — there the secret goes into the subprocess environment
     and the url is never read.
+
+    Switching ``auth_method`` to ``oauth`` discards every agent's own
+    credential for the source. An OAuth source is always called with a
+    person's own sign-in, so an agent then uses its owner's. The audit row
+    lists ``agent_credentials`` in ``purged_kinds`` when any were removed.
     """
     repo = mcp_sources_repo()
     existing = repo.get(source_id)
@@ -1815,6 +1821,8 @@ async def update_mcp_source(
         # runs first, would have reported an internal error for a request that
         # had already dropped the source's credentials (Devin Review on #1124).
         raise HTTPException(status_code=409, detail="name_exists") from err
+    if still_oauth and not was_oauth and await asyncio.to_thread(drop_mcp_source_credentials, source_id):
+        purged.append("agent_credentials")
     mcp_source_health.reset_for(source_id, previous=existing)
     fresh = repo.get(source_id)
     from src import mcp_source_instructions
@@ -1896,6 +1904,7 @@ async def delete_mcp_source(
     mcp_user_oauth_tokens_repo().delete_for_source(source_id)
     mcp_oauth_flows_repo().delete_for_source(source_id)
     mcp_source_oauth_clients_repo().delete(source_id)
+    await asyncio.to_thread(drop_mcp_source_credentials, source_id)
     _audit(
         conn,
         user["id"],
