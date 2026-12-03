@@ -397,7 +397,8 @@ with `agnes collections document-counts` and the MCP tool `collections_document_
 Ask your agent how many documents mention a word or phrase, or to list every
 one. The agent answers with the number of documents you can read that contain
 it, names up to 50 of them with a passage from each, and tells you when the
-number is incomplete, for example while some files have no text yet. The number
+number is incomplete, for example when some files have no searchable text, such
+as spreadsheets or files still being processed. The number
 counts documents that mention the words, not documents that are about the
 subject. Words match whole and exactly, so a plural or another form is counted
 only when the agent asks for it too. Your administrator turns this on.

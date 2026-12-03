@@ -53,10 +53,10 @@ class CorpusMentionsPgRepository:
         )
         unread = sa.text(
             f"SELECT count(*) FROM {files.text} "
-            "WHERE rf.processing_status <> 'indexed' AND rf.corpus_id <> ALL(CAST(:hidden AS text[])) "
+            "WHERE rf.corpus_id <> ALL(CAST(:hidden AS text[])) "
             f"  AND NOT EXISTS (SELECT 1 FROM {any_text.text} WHERE x.file_id = rf.id) {file_sql}"
         )
-        with self._engine.connect() as conn:
+        with self._engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
             raise_search_work_mem(conn)
             conn.execute(sa.text(f"SET LOCAL statement_timeout = {TIMEOUT_MS}"))
             rows = (

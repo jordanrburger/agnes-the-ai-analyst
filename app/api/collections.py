@@ -641,7 +641,7 @@ async def search_collections(
     contain any of the given words or phrases, whole and exact, plus their
     ontology names while ``ontology_query_map`` is on. ``status`` is
     ``complete``, ``incomplete`` (``time_limit``, or ``unread_files`` when some
-    files have no text yet, so ``documents`` is a lower bound) or
+    files have no searchable text, so ``documents`` is a lower bound) or
     ``unavailable`` (``switched_off``, ``requires_postgres``). ``listed`` holds
     up to 50 of the documents, each with one passage to cite. Documents whose
     text is withheld from the caller are neither counted nor listed.
@@ -684,7 +684,13 @@ async def search_collections(
     try:
         mentions = mention_count.clean_mentions(count_mentions)
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"count_mentions takes at most {mention_count.MAX_MENTIONS} words or phrases, each with a letter "
+                f"or digit and at most {mention_count.MAX_MENTION_CHARS} characters"
+            ),
+        ) from exc
     k = max(1, min(k, 50))
     try:
         scope, allowed = await run_in_threadpool(_document_search_scope, user, scope, corpus_id)

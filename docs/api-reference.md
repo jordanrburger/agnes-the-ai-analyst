@@ -10095,7 +10095,10 @@ adds `mentions`: `status` (`complete`, `incomplete` with `reason` `time_limit` o
 is on), `documents`, `unread_files` and up to 50 `listed` documents with one
 passage each. It counts readable documents with a passage containing any of the
 words, whole and exact, within the request's collection, folder and format
-filters. The count has a 10 s time limit.
+filters. `unread_files` counts readable files with no searchable text. Long text
+is split into passages by length, so in rare cases the first part of a cut word
+counts as a word. The MCP result gives `counted` as one fenced string. The count
+has a 10 s time limit.
 
 **`GET /api/collections/search`** accepts `q` of at most 2,000 characters; a
 longer query answers `422` validation error before ranking. It ranks chunks with a server-side cap

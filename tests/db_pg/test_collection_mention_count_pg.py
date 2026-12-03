@@ -126,15 +126,18 @@ def test_a_count_covers_every_readable_document_that_mentions_the_term_and_no_ot
     reader = search("analyst_token", "payments team", "monthly")
     assert reader["documents"] == 2 and {row["file_id"] for row in reader["listed"]} == {twice, once}
     assert search("analyst_token", "nobody")["documents"] == 0
+    spellings = ["payments-team", "payments team"]
+    assert search("analyst_token", *spellings)["counted"] == spellings
 
     add(open_id, "unread.txt")
+    repos.corpus_files_repo().set_status(add(open_id, "table.csv"), status="indexed")
     add(closed_id, "unread-closed.txt")
     add(tiered_id, "unread-tiered.txt")
     partial = search("analyst_token", "payments")
     assert (partial["status"], partial["reason"], partial["unread_files"], partial["documents"]) == (
         "incomplete",
         "unread_files",
-        1,
+        2,
         1,
     )
 

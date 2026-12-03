@@ -293,6 +293,7 @@ def exhaustive_query(
 
 
 def _echo_mentions(mentions: dict) -> None:
+    from cli.lib.terminal_text import terminal_plain
     from src.artifacts.agent_access import fence_untrusted
     from src.mcp_tooling import KNOWLEDGE_CONTENT_NOTICE
 
@@ -302,13 +303,16 @@ def _echo_mentions(mentions: dict) -> None:
     if "documents" not in mentions:
         typer.echo(f"No count ({status}).")
         return
-    typer.echo(f"{mentions['documents']} document(s) mention {', '.join(mentions['counted'])} ({status}).")
+    documents, listed = mentions["documents"], mentions["listed"]
+    typer.echo(f"{documents} document(s) mention a counted word or phrase ({status}).")
     if mentions.get("unread_files"):
         typer.echo(f"  {mentions['unread_files']} file(s) have no searchable text and were not counted.")
-    if mentions["listed"]:
-        typer.echo(KNOWLEDGE_CONTENT_NOTICE)
-    for item in mentions["listed"]:
-        typer.echo(f"  {item['file_id']}  " + fence_untrusted(f"{item['filename']}: {item['snippet']}"))
+    typer.echo(KNOWLEDGE_CONTENT_NOTICE)
+    typer.echo("  Counted: " + fence_untrusted(terminal_plain(", ".join(mentions["counted"]))))
+    if len(listed) < documents:
+        typer.echo(f"  Showing {len(listed)} of {documents} documents.")
+    for item in listed:
+        typer.echo(f"  {item['file_id']}  " + fence_untrusted(terminal_plain(f"{item['filename']}: {item['snippet']}")))
 
 
 @collections_app.command("search", rich_help_panel="Find and read")

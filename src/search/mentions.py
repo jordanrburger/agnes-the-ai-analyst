@@ -21,9 +21,9 @@ NOTE = (
 
 
 def _distinct(values: list[str]) -> list[str]:
-    out: dict[tuple[str, ...], str] = {}
+    out: dict[str, str] = {}
     for value in values:
-        out.setdefault(tuple(words(value)), value)
+        out.setdefault(" ".join(value.lower().split()), value)
     return list(out.values())
 
 

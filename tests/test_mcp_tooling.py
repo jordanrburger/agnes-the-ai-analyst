@@ -1243,7 +1243,9 @@ def test_search_hit_carries_bounded_read_after_compaction(tool, budget):
     }
     assert second["read"]["arguments"] == {"collection_id": second["corpus_id"], "file_id": second["file_id"]}
     counted = [{"file_id": f"cf_{i}", "snippet": "word " * 40} for i in range(50)]
-    mentions = protected_search({"results": [], "mentions": {"listed": counted}}, tool, budget=budget)["mentions"]
+    block = {"counted": ["a long name " * 20] * 40, "listed": counted}
+    mentions = protected_search({"results": [], "mentions": block}, tool, budget=budget)["mentions"]
+    assert mentions["counted"].startswith("<<<") and ("counted_note" in mentions) is bool(budget)
     assert (0 < len(mentions["listed"]) < 50 and "listed_note" in mentions) if budget else len(mentions["listed"]) == 50
     if tool == "knowledge_search":
         assert "read" not in third
