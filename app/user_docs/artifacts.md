@@ -1098,7 +1098,9 @@ The side panel lists comments newest first, so a comment you just posted
 appears right below the box you wrote it in.
 
 Write a comment and press **Post**; under a comment, **Reply** opens the reply
-box and **Post** sends it. Every time on the artifact's pages reads the same
+box and **Post** sends it. Under a comment you can also give a Reaction (thumbs
+up, thumbs down or a heart), in the Comments section of the artifact's page and
+in the editor's comments as well as in the viewer; see below. Every time on the artifact's pages reads the same
 way: "just now", "12 min ago", the clock for today, "Yesterday 23:10",
 "6 days ago", then the date. Hover a time to see the exact date and time with
 its time zone.
@@ -2512,8 +2514,10 @@ order their highlights appear, then comments whose passage isn't on the version
 you're reading. Newest first and oldest first are the other choices. Clicking a
 highlight in the artifact scrolls the panel to its comment, and **Reply** works
 on resolved and dismissed comments too. Under every comment and every reply you
-can give a Reaction: thumbs up, thumbs down or a heart. You give one Reaction
-per comment; click it again to take it back, or click another to switch. Rest
+can give a Reaction: thumbs up, thumbs down or a heart. Reactions someone has
+given show with their count; the others appear when you point at the comment or
+move to it with the keyboard (on a touch screen they always show). You give one
+Reaction per comment; click it again to take it back, or click another to switch. Rest
 the pointer on a count to see who reacted. Anyone who may reply can react, on
 open and resolved comments alike, but never to their own comment, where the
 counts only show. Nobody is notified of a Reaction, and deleting a comment
