@@ -2282,6 +2282,8 @@ cd /opt/agnes
 if [ -f runtime-control/chat-runtime-host.json ] || [ -f runtime-control/chat-runtime-host.pending.json ]; then
   exit 0
 fi
+exec 9>/var/lock/agnes-auto-upgrade.lock
+flock -n 9 || exit 0
 if [ ! -e scripts/ops/agnes-computers-host.sh ]; then
   exit 0
 fi
@@ -2290,8 +2292,6 @@ if [ -e /etc/agnes-computers-disk ] && ! grep -q agnes-computers-disk scripts/op
   logger -t agnes-computers-tick "this release does not know the Computers disk; upgrade the release" || true
   exit 1
 fi
-exec 9>/var/lock/agnes-auto-upgrade.lock
-flock -n 9 || exit 0
 
 STATE_DIR="$(sed -n 's/^STATE_DIR=//p' .env | head -n 1 | tr -d "\"'")"
 STATUS=0
