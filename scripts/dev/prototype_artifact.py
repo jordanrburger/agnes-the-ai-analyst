@@ -56,6 +56,13 @@ DEFAULT_PAGES = (
 )
 SKIPPED_PREFIXES = ("/api/", "/static/", "/auth/", "/login", "/logout", "/p/", "/_", "/setup", "/privacy")
 BACKGROUND_GETS = ("/api/me",)
+DEV_ONLY = "dev_preview"
+SCREEN_HEADING = """(detail) => {
+  const main = document.querySelector('#main-content') || document.body
+  const headings = [...main.querySelectorAll('h1, h2')].filter((h) => h.offsetParent && h.innerText.trim())
+  const heading = detail ? headings.at(-1) : headings[0]
+  return heading ? heading.innerText.trim().split('\\n')[0].slice(0, 80) : ''
+}"""
 RECORDED_TYPES = {"fetch", "xhr", "image", "font", "other", "media"}
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*")
 SECRETS = (
@@ -199,7 +206,7 @@ def in_app_link(href: str, base: str) -> str | None:
     url = urlsplit(urljoin(base, href))
     if f"{url.scheme}://{url.netloc}" != base.rstrip("/"):
         return None
-    if url.path.startswith(SKIPPED_PREFIXES) or url.path == "/":
+    if url.path.startswith(SKIPPED_PREFIXES) or url.path == "/" or "preview=" in url.query:
         return None
     return url.path + (f"?{url.query}" if url.query else "")
 
@@ -298,7 +305,8 @@ def record(base: str, start: str, paths: list[str], depth: int, limit: int) -> R
                 recording.document = scrub_bootstrap(response.text())
             if not page.evaluate("() => (document.getElementById('agnes-spa')?.innerText || '').trim()"):
                 continue
-            recording.pages.append({"path": path, "title": page.title().split(" — ")[0]})
+            heading = page.evaluate(SCREEN_HEADING, "?" in path)
+            recording.pages.append({"path": path, "title": heading or page.title().split(" — ")[0]})
             if level >= depth:
                 continue
             for href in page.eval_on_selector_all("a[href]", "els => els.map(e => e.getAttribute('href'))"):
@@ -385,6 +393,19 @@ def build_bundle(out: Path) -> tuple[str, str, str]:
     return replay, app, css
 
 
+def without_element(html: str, opening: str) -> str:
+    start = html.find(opening)
+    if start < 0:
+        return html
+    depth, at = 0, start
+    for match in re.finditer(r"<(/?)div\b[^>]*>", html[start:]):
+        depth += -1 if match.group(1) else 1
+        if depth == 0:
+            at = start + match.end()
+            break
+    return html[:start] + html[at:]
+
+
 def route_styles(document: str, base: str) -> str:
     match = re.search(r'<script id="agnes-bootstrap" type="application/json">(.*?)</script>', document, re.S)
     routes = json.loads(match.group(1).replace("<\\/", "</")).get("routes", []) if match else []
@@ -409,6 +430,8 @@ def assemble(recording: dict[str, Any], document: str, base: str, out: Path) -> 
         if not rel or not href:
             return ""
         path = urlsplit(href.group(1)).path
+        if DEV_ONLY in path:
+            return ""
         if rel.group(1) == "stylesheet":
             if path.startswith("/static/spa/"):
                 return placed.pop() if placed else ""
@@ -424,6 +447,8 @@ def assemble(recording: dict[str, Any], document: str, base: str, out: Path) -> 
         if not src:
             return match.group(0)
         path = urlsplit(src.group(1)).path
+        if DEV_ONLY in path:
+            return ""
         if path.startswith("/static/spa/"):
             deferred.append(f'<script type="module">{script_text(app)}</script>')
             return ""
@@ -440,7 +465,7 @@ def assemble(recording: dict[str, Any], document: str, base: str, out: Path) -> 
         except Exception:
             return f"{match.group(1)}data:,{match.group(3)}"
 
-    html = re.sub(r"<link\b[^>]*>", link, document)
+    html = re.sub(r"<link\b[^>]*>", link, without_element(document, '<div class="devsw" data-devsw>'))
     html = re.sub(
         r"(<script(?![^>]*\b(?:src|type)=)[^>]*>)(.+?)(</script>)",
         lambda m: m.group(1) + stay_in_place(m.group(2)) + m.group(3),

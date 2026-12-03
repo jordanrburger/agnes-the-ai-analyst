@@ -102,7 +102,9 @@ export const createReplay = (recording: Recording, marks: Marks): Replay => {
     const url = new URL(href, document.baseURI)
     const upper = method.toUpperCase()
     if (url.host !== location.host) {
-      marks.add('not-recorded', `Another site is not reachable from the prototype (${url.host})`)
+      marks.add('not-recorded', 'other sites cannot be reached from the prototype', {
+        detail: url.host,
+      })
       return explain(502, 'not-recorded', 'This prototype cannot reach other sites.')
     }
     const recorded = find(upper, url, body)
@@ -110,22 +112,23 @@ export const createReplay = (recording: Recording, marks: Marks): Replay => {
       !userJustActed() || BACKGROUND_WRITES.some((prefix) => url.pathname.startsWith(prefix))
     if (recorded) {
       if (!READS.has(upper))
-        marks.add(
-          'simulated',
-          `${upper} ${url.pathname} answered from the recording; nothing was saved`,
+        marks.add('simulated', 'answered from the recording; nothing was saved', {
           quiet,
-        )
+          detail: `${upper} ${url.pathname}`,
+        })
       return toResponse(recorded)
     }
     if (READS.has(upper)) {
-      marks.add('not-recorded', `Not recorded: ${url.pathname}`, quiet)
+      marks.add('not-recorded', 'this part was not recorded, so it shows no data', {
+        quiet,
+        detail: url.pathname,
+      })
       return explain(404, 'not-recorded', `Not recorded in this prototype: ${url.pathname}`)
     }
-    marks.add(
-      'simulated',
-      `Simulated: ${upper} ${url.pathname} was not sent; nothing was saved`,
+    marks.add('simulated', 'this needs the real Agnes, so nothing was sent or saved', {
       quiet,
-    )
+      detail: `${upper} ${url.pathname}`,
+    })
     return explain(501, 'simulated', 'Simulated in this prototype: nothing was saved.')
   }
 

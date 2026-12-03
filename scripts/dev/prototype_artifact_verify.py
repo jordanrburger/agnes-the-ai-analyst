@@ -49,7 +49,7 @@ def prototype_frame(page: Any) -> Any:
 
 
 def open_menu(frame: Any) -> None:
-    frame.locator("agnes-prototype-marks button", has_text="Prototype on recorded data").click()
+    frame.locator("agnes-prototype-marks button[aria-expanded]").click()
 
 
 def reach(frame: Any, path: str, title: str) -> str:

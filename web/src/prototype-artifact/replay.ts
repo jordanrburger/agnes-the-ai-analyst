@@ -1,5 +1,4 @@
 import './host'
-import { userJustActed } from './activity'
 import { createMarks, type Marks } from './marks'
 import { createReplay, type Recording, type Replay } from './recording'
 
@@ -151,11 +150,10 @@ const shimStreams = (marks: Marks) => {
     constructor(url: string | URL, opens: boolean) {
       super()
       this.url = String(url)
-      marks.add(
-        'simulated',
-        `The live connection is not available in the prototype; nothing is sent (${new URL(this.url, document.baseURI).pathname})`,
-        !userJustActed(),
-      )
+      marks.add('simulated', 'live updates are off in the prototype', {
+        quiet: true,
+        detail: new URL(this.url, document.baseURI).pathname,
+      })
       if (opens) window.setTimeout(() => this.open(), 0)
     }
     private open() {
@@ -169,11 +167,10 @@ const shimStreams = (marks: Marks) => {
       this.readyState = 3
     }
     send() {
-      marks.add(
-        'simulated',
-        'A message over the live connection was not sent; nothing was saved',
-        !userJustActed(),
-      )
+      marks.add('simulated', 'this needs the real Agnes, so nothing was sent or saved', {
+        quiet: true,
+        detail: `live connection ${new URL(this.url, document.baseURI).pathname}`,
+      })
     }
   }
   class SilentEventSource extends SilentStream {
@@ -206,7 +203,9 @@ const frameAttribute = (element: Element, name: string) =>
 const blockFrame = (frame: HTMLIFrameElement, value: string, marks: Marks) => {
   const url = sameHostPath(value)
   frame.dataset.prototypeBlocked = value
-  marks.add('not-recorded', `An embedded document is not recorded (${url?.pathname ?? 'frame'})`)
+  marks.add('not-recorded', 'an embedded document cannot be shown in the prototype', {
+    detail: url?.pathname ?? 'frame',
+  })
 }
 
 const shimFrames = (marks: Marks) => {
@@ -275,14 +274,16 @@ const stayInPlace = (recording: Recording, marks: Marks) => {
     const href = recording.redirects[asked] ?? recording.redirects[url.pathname] ?? asked + url.hash
     const now = Date.now()
     if (href === last.href && now - last.at < LEAVE_LOOP_MS) {
-      marks.add('not-recorded', `This page is not part of the prototype (${url.pathname})`)
+      marks.add('not-recorded', 'this page is not part of the prototype', {
+        detail: url.pathname,
+      })
       return
     }
     last = { href, at: now }
     window.agnesPrototype?.navigate?.(href)
   }
   window.agnesPrototypeReload = () => {
-    marks.add('simulated', 'Reloading is not available in the prototype; the screen stays as it is')
+    marks.add('simulated', 'reloading is off in the prototype; the screen stays as it is')
   }
 }
 
