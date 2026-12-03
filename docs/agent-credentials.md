@@ -66,6 +66,13 @@ someone other than the owner drives the agent, the call also needs that
 person's own tool grant, and their own `allow_mutating` grant for a tool that
 changes data.
 
+An OAuth source is the exception. It is always called with a person's own
+sign-in, so an agent uses its owner's there and an agent credential is never
+sent. When an admin switches a source to or from OAuth, changes its URL or
+deletes it, every agent's credential for that source is removed. The
+`mcp_source.update` audit row lists `agent_credentials` in `purged_kinds` when
+any were removed.
+
 This applies wherever the agent's calls are forwarded: the REST passthrough
 (`POST /api/mcp/passthrough/tools/{tool_id}/call`, which the chat
 sandbox reaches through the secret broker) and the Streamable MCP transport

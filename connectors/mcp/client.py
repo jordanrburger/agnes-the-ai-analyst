@@ -451,13 +451,6 @@ def credential_origin(
     auth_method = (source.get("auth_method") or "").lower()
     transport = (source.get("transport") or "").lower()
     if auth_method == "oauth":
-        from src.agent_credentials import AgentCredentialUnavailable
-
-        try:
-            if _agent_credential_for_oauth_source(source, caller_agent_id):
-                return "agent"
-        except AgentCredentialUnavailable:
-            return "agent"
         source_id = source.get("id")
         if not source_id or not caller_user_id:
             return "none"
@@ -917,24 +910,6 @@ async def _resolve_oauth_access_token(
         )
 
 
-def _agent_credential_for_oauth_source(source: Dict[str, Any], caller_agent_id: Optional[str]) -> Optional[str]:
-    """The agent's own credential for an ``oauth`` source, or ``None`` when
-    it holds none.
-
-    The first rule of :func:`resolve_source_credential` holds on this branch
-    too: an agent with its own credential for the source rides THAT — as a
-    bearer token — never its owner's OAuth token, even when the source was
-    switched to ``auth_method='oauth'`` after the credential was stored. An
-    unreadable one raises ``AgentCredentialUnavailable`` (fail closed).
-    """
-    source_id = source.get("id")
-    if not source_id or not caller_agent_id:
-        return None
-    from src.agent_credentials import agent_mcp_credential
-
-    return agent_mcp_credential(caller_agent_id, source_id)
-
-
 async def _resolve_http_headers_async(
     source: Dict[str, Any],
     *,
@@ -946,9 +921,6 @@ async def _resolve_http_headers_async(
     every other auth method delegates unchanged to the sync helper."""
     auth_method = (source.get("auth_method") or "").lower()
     if auth_method == "oauth":
-        agent_token = _agent_credential_for_oauth_source(source, caller_agent_id)
-        if agent_token:
-            return {"Authorization": f"Bearer {agent_token}"}
         token = await _resolve_oauth_access_token(source, caller_user_id)
         return {"Authorization": f"Bearer {token}"} if token else {}
     return _build_http_headers(source, caller_user_id=caller_user_id, caller_agent_id=caller_agent_id)
