@@ -108,7 +108,27 @@
     "appeared",
     "appears",
     "screenshot",
-    "recording"
+    "recording",
+    "passed",
+    "passes",
+    "failed",
+    "fails",
+    "opened",
+    "opens",
+    "posted",
+    "stays",
+    "stayed",
+    "survived",
+    "succeeded",
+    "worked",
+    "works",
+    "loaded",
+    "listed",
+    "answered",
+    "replied",
+    "came back",
+    "reported",
+    "status"
   ],
   "lookup_timeout_seconds": 20
 }

@@ -149,11 +149,12 @@ def named_revision(text: str, commits: list[str]) -> str | None:
 
 
 def observed_revision(text: str, commits: list[str], rules: dict) -> str | None:
-    runs = [
-        revision
-        for entry in ENTRY_BREAK.split(text)
-        if _mentions(entry.lower(), rules["result_terms"]) and (revision := named_revision(entry, commits)) is not None
-    ]
+    runs: set[str] = set()
+    current: str | None = None
+    for entry in ENTRY_BREAK.split(text):
+        current = named_revision(entry, commits) or current
+        if current is not None and _mentions(entry.lower(), rules["result_terms"]):
+            runs.add(current)
     return next((commit for commit in commits if commit in runs), None)
 
 
