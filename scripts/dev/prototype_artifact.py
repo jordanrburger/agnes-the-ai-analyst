@@ -488,6 +488,7 @@ def restaged_styles(html: str) -> str:
 def assemble(recording: dict[str, Any], document: str, base: str, out: Path, page: Page) -> str:
     replay, app, app_css = build_bundle(out)
     deferred: list[str] = []
+    app_placed: list[str] = []
     placed = [
         route_styles(document, base)
         + f'<style data-from="prototype-app">{style_text(restage_css(inline_css_urls(app_css, base, "/static/spa/")))}</style>'
@@ -520,6 +521,7 @@ def assemble(recording: dict[str, Any], document: str, base: str, out: Path, pag
         if DEV_ONLY in path:
             return ""
         if path.startswith("/static/spa/"):
+            app_placed.append(path)
             deferred.append(f'<script type="module">{script_text(app)}</script>')
             return ""
         code = f"<script>{script_text(stay_in_place(local_get(base, path).decode('utf-8')))}</script>"
@@ -547,6 +549,8 @@ def assemble(recording: dict[str, Any], document: str, base: str, out: Path, pag
         flags=re.S,
     )
     html = re.sub(r"<script\b([^>]*)>\s*</script>", script, html)
+    if not app_placed:
+        raise Refused("the start page carries no app script: the instance's web build was not finished; wait and retry")
     html = re.sub(r'(<img\b[^>]*\bsrc=")(/[^"]+)(")', image, html)
     html = re.sub(r"url\((['\"]?)(/static/[^'\")]+)\1\)", lambda m: f"url({data_url(base, m.group(2))})", html)
     payload = (
