@@ -79,7 +79,6 @@ _OPERATOR_AFTER_TABLE = re.compile(
     r"\s*(?:(?:PIVOT|MATCH_RECOGNIZE)\s*\(|UNPIVOT\s*(?:\(|(?:INCLUDE|EXCLUDE)\b))", re.IGNORECASE
 )
 _STATEMENT_START = re.compile(r"[\s(]*(?:SELECT|WITH)\b", re.IGNORECASE)
-_TABLE_ARGUMENT = re.compile(r"\b(?:TABLE|MODEL)\s+$", re.IGNORECASE)
 _NEXT_TOKEN = re.compile(r"\s*(?:(?P<word>[A-Za-z_][A-Za-z0-9_]*)|(?P<other>.))?", re.DOTALL)
 
 
@@ -410,8 +409,10 @@ def readable_catalog_names(user: Any, sql: str, *, limit: int = 10) -> dict[str,
     return names
 
 
-def _implicit_alias(masked: str, end: int, name: str, table: str) -> str:
-    if name.lower() == table.lower() or _PLAIN_IDENTIFIER.fullmatch(table) is None:
+def _implicit_alias(masked: str, end: int, name: str, table: str, qualifiers: frozenset[str]) -> str:
+    if table.lower() not in qualifiers or name.lower() == table.lower():
+        return ""
+    if _PLAIN_IDENTIFIER.fullmatch(table) is None:
         return ""
     if _OPERATOR_AFTER_TABLE.match(masked, end):
         return f" AS {table}"
@@ -425,18 +426,40 @@ def _implicit_alias(masked: str, end: int, name: str, table: str) -> str:
     return ""
 
 
-def _names_outside(masked: str, spans: list[tuple[int, int]]) -> tuple[frozenset[str], frozenset[str]]:
+@dataclass
+class _Surroundings:
+    every: frozenset[str]
+    bare: frozenset[str]
+    qualifiers: frozenset[str]
+    before: list[str]
+
+
+def _surroundings(masked: str, spans: list[tuple[int, int]]) -> _Surroundings:
     tokens = _tokens_with_starts(masked)
     every: set[str] = set()
     bare: set[str] = set()
+    qualifiers: set[str] = set()
+    before = [""] * len(spans)
+    span = 0
+    previous = ""
     for i, (kind, text, start) in enumerate(tokens):
-        if kind not in ("word", "quoted") or any(first <= start < last for first, last in spans):
+        while span < len(spans) and spans[span][1] <= start:
+            span += 1
+        if span < len(spans) and spans[span][0] <= start:
+            if spans[span][0] == start:
+                before[span] = previous
+            previous = ""
+            continue
+        previous = text.upper() if kind == "word" else ""
+        if kind not in ("word", "quoted"):
             continue
         name = text.strip("`").lower()
         every.add(name)
-        if i + 1 == len(tokens) or tokens[i + 1][:2] != ("other", "."):
+        if i + 1 < len(tokens) and tokens[i + 1][:2] == ("other", "."):
+            qualifiers.add(name)
+        else:
             bare.add(name)
-    return frozenset(every), frozenset(bare)
+    return _Surroundings(frozenset(every), frozenset(bare), frozenset(qualifiers), before)
 
 
 def _rewritten_paths(user: Any, sql: str, is_admin: Callable[[], bool]) -> tuple[str, dict[str, str]]:
@@ -444,33 +467,38 @@ def _rewritten_paths(user: Any, sql: str, is_admin: Callable[[], bool]) -> tuple
     from src.source_access.bq_references import gate_active
     from src.sql_masking import mask_engine_sql
 
-    paths = [entry for entry in table_position_entries(sql) if len(entry[2]) >= 2]
-    if not paths or not gate_active() or is_admin():
+    paths = sorted(entry for entry in table_position_entries(sql) if len(entry[2]) >= 2)
+    if not paths or any(len(parts) != 3 for _start, _end, parts in paths):
+        return sql, {}
+    if not gate_active() or is_admin():
         return sql, {}
     masked = mask_engine_sql(sql, dialect="bigquery", mask_identifiers=False)
     if _STATEMENT_START.match(masked) is None:
         return sql, {}
-    every, bare = _names_outside(masked, [(start, end) for start, end, _parts in paths])
-    in_scope = every | {parts[-1].lower() for _start, _end, parts in paths}
-    job_project = _job_project()
+    around = _surroundings(masked, [(start, end) for start, end, _parts in paths])
+    in_scope = around.every | {parts[-1].lower() for _start, _end, parts in paths}
     located = _registered_locations()
     names: dict[str, str] = {}
-    rewritten = sql
-    for start, end, parts in reversed(paths):
+    pieces: list[str] = []
+    cursor = 0
+    for index, (start, end, parts) in enumerate(paths):
         written = ".".join(parts)
-        if masked[start:end].replace("`", "") != written or _TABLE_ARGUMENT.search(masked[:start]):
+        if masked[start:end].replace("`", "") != written or around.before[index] in _TABLE_ARGUMENTS:
             return sql, {}
-        location = _location(parts, job_project)
+        location = _location(parts, None)
         rows = located.get(location, []) if location else []
         if len(rows) != 1 or parts[0].lower() in in_scope:
             return sql, {}
         table_id, name = str(rows[0].get("id") or ""), str(rows[0].get("name") or "")
-        if not table_id or _PLAIN_IDENTIFIER.fullmatch(name) is None or name.lower() in bare:
+        if not table_id or _PLAIN_IDENTIFIER.fullmatch(name) is None or name.lower() in around.bare:
             return sql, {}
         if not can_access_table(user, table_id):
             return sql, {}
         names[written] = name
-        rewritten = rewritten[:start] + name + _implicit_alias(masked, end, name, parts[-1]) + rewritten[end:]
+        pieces += [sql[cursor:start], name, _implicit_alias(masked, end, name, parts[-1], around.qualifiers)]
+        cursor = end
+    pieces.append(sql[cursor:])
+    rewritten = "".join(pieces)
     if physical_reference(rewritten) is not None:
         return sql, {}
     return rewritten, names

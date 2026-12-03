@@ -491,120 +491,111 @@ def test_table_position_entries_point_at_each_reference():
 
 
 ANALYST = {"id": "analyst1", "email": "analyst@test.com"}
+PATH = "`test-data-prj.ops.svc_src`"
 
 
-def _rewritten(monkeypatch, sql, *, billing="test-data-prj", admin=False):
-    from connectors.bigquery.access import BqProjects
+def _rewritten(sql, *, admin=False):
     from src.source_access.catalog_names import rewrite_registered_paths
 
-    projects = BqProjects(billing=billing, data="test-data-prj")
-    monkeypatch.setattr("connectors.bigquery.access.bigquery_projects", lambda: projects)
     return rewrite_registered_paths(ANALYST, sql, is_admin=lambda: admin)
 
 
 @pytest.mark.parametrize(
     ("sql", "expected"),
     [
-        ("SELECT * FROM ops.svc_src", "SELECT * FROM svc AS svc_src"),
-        ("SELECT * FROM `test-data-prj.ops.svc_src`", "SELECT * FROM svc AS svc_src"),
-        ("SELECT * FROM `test-data-prj`.ops.svc_src WHERE id = 1", "SELECT * FROM svc AS svc_src WHERE id = 1"),
+        (f"SELECT * FROM {PATH}", "SELECT * FROM svc"),
+        ("SELECT * FROM test-data-prj.ops.svc_src", "SELECT * FROM svc"),
+        ("SELECT * FROM `test-data-prj`.ops.svc_src WHERE id = 1", "SELECT * FROM svc WHERE id = 1"),
         ("SELECT svc_src.id FROM test-data-prj.ops.svc_src", "SELECT svc_src.id FROM svc AS svc_src"),
-        ("SELECT t.id FROM ops.svc_src t WHERE t.id = 1", "SELECT t.id FROM svc t WHERE t.id = 1"),
-        ("SELECT * FROM ops.svc_src pivot WHERE pivot.id = 1", "SELECT * FROM svc pivot WHERE pivot.id = 1"),
+        (f"SELECT t.id FROM {PATH} t WHERE t.id = 1", "SELECT t.id FROM svc t WHERE t.id = 1"),
+        (f"SELECT id FROM {PATH} GROUP BY id", "SELECT id FROM svc GROUP BY id"),
+        (f"SELECT * FROM {PATH} pivot WHERE pivot.id = 1", "SELECT * FROM svc pivot WHERE pivot.id = 1"),
         (
-            "SELECT * FROM ops.svc_src PIVOT (SUM(x) FOR y IN ('a'))",
-            "SELECT * FROM svc AS svc_src PIVOT (SUM(x) FOR y IN ('a'))",
+            f"SELECT svc_src.id FROM {PATH} PIVOT (SUM(x) FOR y IN ('a'))",
+            "SELECT svc_src.id FROM svc AS svc_src PIVOT (SUM(x) FOR y IN ('a'))",
         ),
-        ("(SELECT id FROM ops.svc_src) UNION ALL (SELECT 1)", "(SELECT id FROM svc AS svc_src) UNION ALL (SELECT 1)"),
         (
-            "SELECT * FROM ops.svc_src MATCH_RECOGNIZE (ORDER BY id PATTERN (a) DEFINE a AS true)",
-            "SELECT * FROM svc AS svc_src MATCH_RECOGNIZE (ORDER BY id PATTERN (a) DEFINE a AS true)",
+            f"SELECT svc_src.id FROM {PATH} MATCH_RECOGNIZE (ORDER BY id PATTERN (a) DEFINE a AS true)",
+            "SELECT svc_src.id FROM svc AS svc_src MATCH_RECOGNIZE (ORDER BY id PATTERN (a) DEFINE a AS true)",
         ),
-        ("SELECT * FROM (SELECT * FROM ops.svc_src) AS s", "SELECT * FROM (SELECT * FROM svc AS svc_src) AS s"),
+        (f"SELECT * FROM (SELECT * FROM {PATH}) AS s", "SELECT * FROM (SELECT * FROM svc) AS s"),
+        (f"(SELECT id FROM {PATH}) UNION ALL (SELECT 1)", "(SELECT id FROM svc) UNION ALL (SELECT 1)"),
         (
-            "SELECT * FROM ops.svc_src -- FROM fin.hidden_v\nJOIN ops.svc_src AS b USING (id)",
-            "SELECT * FROM svc AS svc_src -- FROM fin.hidden_v\nJOIN svc AS b USING (id)",
+            f"SELECT * FROM {PATH} -- FROM fin.hidden_v\nJOIN {PATH} AS b USING (id)",
+            "SELECT * FROM svc -- FROM fin.hidden_v\nJOIN svc AS b USING (id)",
         ),
     ],
 )
-def test_a_path_to_a_readable_registered_table_becomes_its_catalog_name(
-    renamed_view, analyst_with_svc, monkeypatch, sql, expected
-):
-    rewritten, names = _rewritten(monkeypatch, sql)
+def test_a_path_to_a_readable_registered_table_becomes_its_catalog_name(renamed_view, analyst_with_svc, sql, expected):
+    rewritten, names = _rewritten(sql)
 
     assert rewritten == expected
-    assert set(names.values()) == {"svc"}
+    assert names == {"test-data-prj.ops.svc_src": "svc"}
 
 
 @pytest.mark.parametrize(
     "sql",
     [
         "SELECT * FROM svc",
-        "SELECT * FROM fin.hidden_v",
-        "SELECT * FROM ops.svc_src CROSS JOIN fin.hidden_v",
-        "SELECT * FROM ops.svc_src CROSS JOIN raw.employees",
-        "SELECT * FROM ops.SVC_SRC",
-        "SELECT * FROM `ops.svc_*`",
-        "SELECT * FROM `ops.svc_src$20260101`",
-        "SELECT * FROM bq.ops.svc_src",
-        "SELECT `svc_src`.id FROM ops.svc_src",
-        "SELECT * FROM ops.svc_src WHERE note = 'unterminated",
-        "SELECT * FROM ops.svc_src)",
+        "SELECT * FROM ops.svc_src",
+        "SELECT o.id FROM main.svc_src AS o",
         "SELECT * FROM svc AS ops, ops.svc_src",
-        "SELECT * FROM svc AS `ops`, ops.svc_src",
-        "SELECT ops.id FROM ops.svc_src",
-        "WITH svc AS (SELECT 1 AS id) SELECT * FROM ops.svc_src",
-        "WITH ops AS (SELECT 1 AS id) SELECT * FROM ops.svc_src",
-        "WITH `svc` AS (SELECT 1 AS id) SELECT * FROM ops.svc_src",
-        "SELECT * FROM (SELECT 1 AS id) AS svc, ops.svc_src",
-        "SELECT * FROM test-data-prj.ops.svc_src AS t JOIN svc AS u ON t.id = u.id",
-        "SELECT * FROM APPENDS(TABLE ops.svc_src, NULL, NULL)",
-        "SELECT * FROM `ops. svc_src`",
-        "SELECT * FROM ops/**/.svc_src",
-        "DELETE FROM ops.svc_src WHERE true",
+        "SELECT * FROM `test-data-prj.fin.hidden_v`",
+        f"SELECT * FROM {PATH} CROSS JOIN `test-data-prj.fin.hidden_v`",
+        f"SELECT * FROM {PATH} CROSS JOIN `test-data-prj.raw.employees`",
+        f"SELECT * FROM {PATH} CROSS JOIN ops.svc_src",
+        "SELECT * FROM `test-data-prj.ops.SVC_SRC`",
+        "SELECT * FROM `test-data-prj.ops.svc_*`",
+        "SELECT * FROM `test-data-prj.ops.svc_src$20260101`",
+        "SELECT * FROM `test-data-prj.ops. svc_src`",
+        "SELECT * FROM test-data-prj.ops/**/.svc_src",
+        "SELECT * FROM bq.ops.svc_src",
+        f"SELECT `svc_src`.id FROM {PATH}",
+        f"SELECT * FROM {PATH} WHERE note = 'unterminated",
+        f"SELECT * FROM {PATH})",
+        f"WITH svc AS (SELECT 1 AS id) SELECT * FROM {PATH}",
+        f"WITH `svc` AS (SELECT 1 AS id) SELECT * FROM {PATH}",
+        f"SELECT * FROM (SELECT 1 AS id) AS svc, {PATH}",
+        f"SELECT * FROM {PATH} AS t JOIN svc AS u ON t.id = u.id",
+        f"SELECT * FROM APPENDS(TABLE {PATH}, NULL, NULL)",
+        f"DELETE FROM {PATH} WHERE true",
     ],
 )
-def test_a_statement_is_left_untouched_unless_every_path_can_be_rewritten(
-    renamed_view, analyst_with_svc, monkeypatch, sql
-):
-    assert _rewritten(monkeypatch, sql) == (sql, {})
+def test_a_statement_is_left_untouched_unless_every_path_can_be_rewritten(renamed_view, analyst_with_svc, sql):
+    assert _rewritten(sql) == (sql, {})
 
 
-def test_a_two_part_path_is_rewritten_only_in_the_project_the_job_runs_in(renamed_view, analyst_with_svc, monkeypatch):
-    sql = "SELECT * FROM ops.svc_src"
+def test_an_admin_statement_is_never_rewritten(renamed_view, analyst_with_svc):
+    sql = f"SELECT * FROM {PATH}"
 
-    assert _rewritten(monkeypatch, sql, billing="billing-prj") == (sql, {})
-
-
-def test_an_admin_statement_is_never_rewritten(renamed_view, analyst_with_svc, monkeypatch):
-    sql = "SELECT * FROM ops.svc_src"
-
-    assert _rewritten(monkeypatch, sql, admin=True) == (sql, {})
+    assert _rewritten(sql, admin=True) == (sql, {})
 
 
-def test_a_path_two_registered_tables_share_is_not_rewritten(renamed_view, analyst_with_svc, monkeypatch):
+def test_a_path_two_registered_tables_share_is_not_rewritten(renamed_view, analyst_with_svc):
     _register("bq.ops.svc_twin", name="svc_twin", bucket="ops", source_table="svc_src", connection_id="bq-service")
-    sql = "SELECT * FROM ops.svc_src"
+    sql = f"SELECT * FROM {PATH}"
 
-    assert _rewritten(monkeypatch, sql) == (sql, {})
+    assert _rewritten(sql) == (sql, {})
 
 
 def test_nothing_is_rewritten_without_a_passthrough_table(renamed_view, analyst_with_svc, monkeypatch):
     monkeypatch.setattr("src.source_access.bq_references.gate_active", lambda *_a: False)
-    sql = "SELECT * FROM ops.svc_src"
+    sql = f"SELECT * FROM {PATH}"
 
-    assert _rewritten(monkeypatch, sql) == (sql, {})
+    assert _rewritten(sql) == (sql, {})
 
 
-def test_a_statement_without_a_path_reads_neither_the_registry_nor_the_snapshot(monkeypatch):
+@pytest.mark.parametrize(
+    "sql", ["SELECT t.id FROM svc AS t WHERE t.note = 'a.b.c'", "SELECT o.id FROM main.orders AS o"]
+)
+def test_a_statement_without_a_three_part_path_reads_neither_the_registry_nor_the_snapshot(monkeypatch, sql):
     from src.source_access import catalog_names
 
     def _unexpected(*_a, **_k):
-        raise AssertionError("no lookup is expected for a statement that names no path")
+        raise AssertionError("no lookup is expected for a statement that names no three-part path")
 
     monkeypatch.setattr("src.source_access.bq_references.gate_active", _unexpected)
-    monkeypatch.setattr(catalog_names, "_catalog_names", _unexpected)
-    sql = "SELECT t.id FROM svc AS t WHERE t.note = 'ops.svc_src'"
+    monkeypatch.setattr(catalog_names, "_registered_locations", _unexpected)
 
     assert catalog_names.rewrite_registered_paths(ANALYST, sql, is_admin=_unexpected) == (sql, {})
 
@@ -612,20 +603,12 @@ def test_a_statement_without_a_path_reads_neither_the_registry_nor_the_snapshot(
 @pytest.mark.parametrize(
     "sql",
     [
-        "SELECT * FROM ops.svc_src",
-        "SELECT * FROM `test-data-prj.ops.svc_src`",
+        f"SELECT * FROM {PATH}",
         "SELECT svc_src.id FROM test-data-prj.ops.svc_src",
-        "SELECT t.id FROM ops.svc_src AS t WHERE t.id = 1",
+        f"SELECT t.id FROM {PATH} AS t WHERE t.id = 1",
     ],
 )
-def test_query_runs_a_path_to_a_readable_registered_table_for_an_analyst(
-    renamed_view, analyst_with_svc, monkeypatch, sql
-):
-    from connectors.bigquery.access import BqProjects
-
-    projects = BqProjects(billing="test-data-prj", data="test-data-prj")
-    monkeypatch.setattr("connectors.bigquery.access.bigquery_projects", lambda: projects)
-
+def test_query_runs_a_path_to_a_readable_registered_table_for_an_analyst(renamed_view, analyst_with_svc, sql):
     r = _post(renamed_view, analyst_with_svc, sql)
 
     assert r.status_code == 200, r.text
@@ -634,10 +617,6 @@ def test_query_runs_a_path_to_a_readable_registered_table_for_an_analyst(
 def test_the_query_audit_row_names_the_rule_that_fired_and_counts_rewritten_paths(
     renamed_view, analyst_with_svc, monkeypatch
 ):
-    from connectors.bigquery.access import BqProjects
-
-    projects = BqProjects(billing="test-data-prj", data="test-data-prj")
-    monkeypatch.setattr("connectors.bigquery.access.bigquery_projects", lambda: projects)
     audits: list[dict] = []
 
     class _Audit:
@@ -647,7 +626,7 @@ def test_the_query_audit_row_names_the_rule_that_fired_and_counts_rewritten_path
     monkeypatch.setattr("app.api.query.audit_repo", lambda: _Audit())
 
     refused = _post(renamed_view, analyst_with_svc, "SELECT * FROM svc CROSS JOIN raw.employees")
-    ran = _post(renamed_view, analyst_with_svc, "SELECT * FROM ops.svc_src")
+    ran = _post(renamed_view, analyst_with_svc, f"SELECT * FROM {PATH}")
 
     assert refused.status_code == 403, refused.text
     assert refused.json()["detail"]["variant"] == "catalog_names"

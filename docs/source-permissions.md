@@ -401,13 +401,16 @@ the caller may not read is never named) when, outside string literals and commen
 
 **A path Agnes can turn into a catalog name is rewritten, not refused.** Before
 any other check reads a non-admin's statement, Agnes looks at every table
-reference of two or more parts. When each one is the exact physical location of
-exactly one registered table the caller may read (matched as `catalog_names`
-is: project, dataset and table exactly, a two-part path in the project the job
-runs in), Agnes replaces each path with that table's catalog name, and the
-statement goes on as if the caller had written the catalog names. A reference
-without an alias keeps the table's own name as its alias (`FROM ops.orders_src`
-becomes `FROM orders AS orders_src`), so `orders_src.amount` still resolves.
+reference of two or more parts. When each one is a three-part
+`project.dataset.table` path and the exact physical location of exactly one
+registered table the caller may read (project, dataset and table matched
+exactly), Agnes replaces each path with that table's catalog name, and the
+statement goes on as if the caller had written the catalog names. A two-part
+`dataset.table` is never rewritten, because the same text can name a local
+relation such as `main.orders`. When the statement refers to the table by its
+own name (`orders_src.amount`) and gives no alias, the reference keeps that
+name as its alias (`FROM proj.ops.orders_src` becomes
+`FROM orders AS orders_src`); otherwise no alias is added.
 The rewrite is all or nothing: a path to an unregistered table, to a table the
 caller may not read, to a location two registered tables share, a wildcard or
 a decorated name leaves the whole statement as written, and so does a
