@@ -32,6 +32,7 @@ WATCH_VIOLATIONS = """
 """
 SCREEN_TEXT = "() => (document.getElementById('agnes-spa')?.innerText || '').trim().length"
 MARKS_TEXT = "() => document.querySelector('agnes-prototype-marks')?.shadowRoot?.querySelector('.latest')?.textContent || ''"
+CRASH_TEXT_CHARS = 400
 CRASH_WORDS = ("Something went wrong", "Unexpected Application Error")
 
 
@@ -74,7 +75,7 @@ def walk(page: Any, frame: Any, out: Path, label: str, pages: list[dict[str, str
             continue
         page.wait_for_timeout(1500)
         text = frame.evaluate(SCREEN_TEXT)
-        body = frame.evaluate("() => document.body.innerText")
+        body = frame.evaluate("() => document.body.innerText") if text < CRASH_TEXT_CHARS else ""
         shot = out / f"{label}-{index:02d}.png"
         page.screenshot(path=str(shot))
         screens.append(

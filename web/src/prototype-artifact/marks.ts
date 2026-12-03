@@ -63,6 +63,7 @@ export const createMarks = (recording: Recording): Marks => {
   const toggleButton = element('button')
   let open = false
   let hideLatest = 0
+  let latestKind: MarkKind = 'not-recorded'
 
   const showMarks = () => {
     markList.replaceChildren(
@@ -106,8 +107,10 @@ export const createMarks = (recording: Recording): Marks => {
   const add = (kind: MarkKind, text: string, quiet = false) => {
     const word = text.startsWith(KIND_WORD[kind]) ? text : `${KIND_WORD[kind]}: ${text}`
     seen.set(word, (seen.get(word) ?? 0) + 1)
-    if (!quiet) {
+    const keepsSimulated = latestKind === 'simulated' && kind !== 'simulated' && latest.textContent
+    if (!quiet && !keepsSimulated) {
       latest.textContent = word
+      latestKind = kind
       window.clearTimeout(hideLatest)
       hideLatest = window.setTimeout(() => {
         latest.textContent = ''
