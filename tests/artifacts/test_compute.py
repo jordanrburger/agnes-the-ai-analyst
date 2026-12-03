@@ -1036,3 +1036,57 @@ def test_the_agent_read_forwards_the_cores_label_and_run_date_unchanged(
     assert failed["verification"] == meta.projection
     assert (meta.projection["status"], meta.projection["reason"]) == (meta.verification["status"], "refused")
     assert "run_date" not in failed
+
+
+def test_a_caller_who_leaves_before_the_sql_starts_never_runs_it(
+    svc, repos, live, runner, review, direct_switch, monkeypatch
+):
+    from src.artifacts import compute
+
+    pub = _artifact(svc, repos, mode="viewer")
+    cancel = threading.Event()
+    resolve = live._dependencies
+
+    def resolved_then_left(sql, viewer):
+        found = resolve(sql, viewer)
+        cancel.set()
+        return found
+
+    monkeypatch.setattr(live, "_dependencies", resolved_then_left)
+    with pytest.raises(compute.ComputeCancelled) as left:
+        _agent_read(live, pub, cancel=cancel)
+    assert runner.calls == [] and left.value.executed is False and compute.admitted() == 0
+
+
+def test_home_pins_read_their_values_without_computing_on_read(
+    svc, repos, live, runner, review, direct_switch, monkeypatch
+):
+    from types import SimpleNamespace
+
+    from app.api import home_pins
+    from src.artifacts import compute
+
+    from tests.artifacts.test_live_data import FakeResult
+
+    runner.results["SELECT 2 AS n FROM orders"] = FakeResult(rows=[[2]])
+    pub = _artifact(svc, repos, mode="viewer")
+    pins = [
+        {"id": f"pin-{i}", "kind": "artifact", "artifact_id": pub["id"], "query_name": name, "position": i}
+        for i, name in enumerate(["revenue", "regions", "revenue", "regions", "revenue"])
+    ]
+
+    def no_core(*args, **kwargs):
+        raise AssertionError("a Home pin must not compute on read")
+
+    monkeypatch.setattr(compute.ArtifactCompute, "compute_one", no_core)
+    monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: live)
+    monkeypatch.setattr(home_pins, "artifacts_repo", lambda: repos["pub"])
+    monkeypatch.setattr(home_pins, "_repo", lambda: SimpleNamespace(list_for_user=lambda uid: pins))
+    monkeypatch.setattr("app.artifacts.access.agent_read_level", lambda user, artifact, ref: "read")
+    monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, artifact: "read")
+    values = [home_pins.pin_value(pin["id"], _request(), dict(VIEWER)) for pin in pins]
+    assert [value["rows"] for value in values] == [[[1]], [[2]], [[1]], [[2]], [[1]]]
+    assert _charges(repos, pub) == (0, 0) and compute.admitted() == 0
+    with pytest.raises(Exception) as missing:
+        home_pins.pin_value("pin-unknown", _request(), dict(VIEWER))
+    assert getattr(missing.value, "status_code", None) == 404

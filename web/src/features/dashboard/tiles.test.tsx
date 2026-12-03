@@ -53,6 +53,11 @@ function client(pins: object[] = []): Client {
         refreshed_at: new Date().toISOString(),
       }),
     ),
+    pinValue: vi.fn().mockResolvedValue({
+      columns: ['value'],
+      rows: [[5]],
+      refreshed_at: new Date().toISOString(),
+    }),
   } as unknown as Client
 }
 
@@ -219,6 +224,31 @@ describe('Your numbers at the pin limit', () => {
   })
 })
 
+describe('a pinned artifact number', () => {
+  it('reads its value through its own pin, not the artifact data route', async () => {
+    const pins = ['pin-1', 'pin-2', 'pin-3', 'pin-4'].map((id, i) => ({
+      id,
+      kind: 'artifact',
+      artifact_id: 'a1',
+      query_name: `q${i}`,
+      query_description: `Number ${i}`,
+      artifact_title: 'Finance pulse',
+      position: i,
+      available: true,
+    }))
+    const api = client(pins)
+    renderTiles(vi.fn(), api)
+    await waitFor(() => expect(api.pinValue).toHaveBeenCalledTimes(4))
+    expect((api.pinValue as ReturnType<typeof vi.fn>).mock.calls.map((call) => call[0])).toEqual([
+      'pin-1',
+      'pin-2',
+      'pin-3',
+      'pin-4',
+    ])
+    expect(api.tileData).not.toHaveBeenCalled()
+  })
+})
+
 describe('a pinned number that fails', () => {
   const pin = {
     id: 'pin-1',
@@ -233,7 +263,7 @@ describe('a pinned number that fails', () => {
 
   const failingWith = (value: object) => {
     const api = client([pin])
-    api.tileData = vi.fn().mockResolvedValue({ columns: [], rows: [], ...value })
+    api.pinValue = vi.fn().mockResolvedValue({ columns: [], rows: [], ...value })
     return api
   }
 

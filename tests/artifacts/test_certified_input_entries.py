@@ -1535,3 +1535,88 @@ def test_certified_inputs_open_directly_while_fetches_passthrough_and_view_as_st
         _open_directly(live, pub)
     assert (off.value.code, off.value.status) == ("direct_unavailable", 404)
     assert upstream.calls == [] and runner.calls == []
+
+
+def _behind_a_pending_head(svc, repos, pub, monkeypatch) -> tuple[dict, dict]:
+    svc.submit_version(
+        actor={"id": "u1"},
+        artifact_id=pub["id"],
+        content={"html": "<p>pending</p>"},
+        note=None,
+        base_version=pub["head_version"],
+        title=None,
+        design_system_ref=None,
+        queries=[dict(ENTRY)],
+    )
+    head = repos["pub"].get(pub["id"])
+    readers = {"see": pub["head_version"]}
+    monkeypatch.setattr(
+        "src.artifacts.code_review.reader_view",
+        lambda artifact, repo=None: {**artifact, "head_version": readers["see"]},
+    )
+    return head, readers
+
+
+def _read_as_agent(live, head) -> dict:
+    from types import SimpleNamespace
+
+    from src.artifacts import agent_access
+    from src.artifacts.compute import HttpOrigin
+
+    request = SimpleNamespace(state=SimpleNamespace(token_payload={}, chat_session_id=None))
+    return agent_access.read_query(
+        head,
+        "big",
+        level="read",
+        viewer=VIEWER,
+        policy=agent_access.FRESH_WHEN_ENABLED,
+        origin=HttpOrigin(request),
+        live=live,
+    )
+
+
+def _open_served(live, head, served_version) -> dict:
+    from types import SimpleNamespace
+
+    from app.artifacts.reader_auth import DataContext
+    from src.artifacts import compute
+
+    served = {**head, "head_version": served_version}
+    verified = DataContext(
+        artifact=served,
+        user=VIEWER,
+        level="read",
+        claims={"ver": served_version, "bnd": {"sb": "cookie"}},
+        current_version=head["head_version"],
+    )
+    request = SimpleNamespace(state=SimpleNamespace(token_payload={}, chat_session_id=None))
+    context = compute.ComputeContext.for_reader(verified, request)
+    return compute.ArtifactCompute(live).compute_one(context, "big", purpose="open").answer
+
+
+def test_an_approved_version_behind_a_pending_head_delivers_its_certified_input_rows(
+    live, pub, svc, repos, upstream, runner, review, direct_switch, monkeypatch
+):
+    head, _readers = _behind_a_pending_head(svc, repos, pub, monkeypatch)
+    agent = _read_as_agent(live, head)
+    assert agent["error"] is None and agent["rows"]
+    line = _open_served(live, head, pub["head_version"])
+    assert "error" not in line and line["rows"]
+
+
+def test_a_served_version_that_moves_while_a_certified_input_query_runs_is_refused(
+    live, pub, svc, repos, upstream, runner, review, direct_switch, monkeypatch
+):
+    head, readers = _behind_a_pending_head(svc, repos, pub, monkeypatch)
+    plain_run = runner.run
+
+    def run(sql, **kwargs):
+        readers["see"] = head["head_version"]
+        return plain_run(sql, **kwargs)
+
+    monkeypatch.setattr(runner, "run", run)
+    agent = _read_as_agent(live, head)
+    assert agent["rows"] == [] and agent["error"]
+    readers["see"] = pub["head_version"]
+    line = _open_served(live, head, pub["head_version"])
+    assert line["error"]["code"] == "report_changed" and "rows" not in line
