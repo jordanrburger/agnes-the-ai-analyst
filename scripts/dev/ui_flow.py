@@ -699,7 +699,7 @@ def proposal_name(pattern_file: str) -> str:
     return name if name[:1].islower() and name.endswith(".css") else name.split(".")[0]
 
 
-ENTRY_SUBJECT_END = re.compile(r",|:|\s[—–-]\s")
+ENTRY_SUBJECT = re.compile(r"[`*\s]*(?P<name>[\w.-]+)[`*]*\s*(?:\((?P<files>[^)]*)\))?")
 
 
 def proposal_entries(note: str) -> list[str]:
@@ -707,9 +707,11 @@ def proposal_entries(note: str) -> list[str]:
 
 
 def entry_names(entry: str, name: str) -> bool:
-    exact = rf"(?<![\w.]){re.escape(name)}(?![\w])"
-    subject = ENTRY_SUBJECT_END.split(entry, maxsplit=1)[0]
-    return bool(re.match(rf"[`*\s]*{exact}", subject) or re.search(rf"\([^)]*{exact}[^)]*\)", subject))
+    subject = ENTRY_SUBJECT.match(entry)
+    if subject is None:
+        return False
+    listed = re.split(r"[\s,`*]+", subject.group("files") or "")
+    return name in (subject.group("name"), *listed)
 
 
 def pattern_proposal_todo(mode: str, changed: list[str], note: str, where: str) -> Todo | None:
