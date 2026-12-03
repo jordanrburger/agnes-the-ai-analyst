@@ -40,15 +40,16 @@ class WorkflowHumanTasksPgRepository:
         schema_digest: str,
         expires_at: datetime,
         task_parts: list[dict[str, str]] | None = None,
+        delivered: bool = False,
     ) -> tuple[dict[str, Any], bool]:
         with self._engine.begin() as conn:
             lock_root(conn, root_run_id)
             inserted = conn.execute(
                 sa.text(
                     "INSERT INTO workflow_human_tasks (id, root_run_id, run_id, step_run_id, step_name, "
-                    "assignee_user_id, authority_epoch, task, task_parts, output_schema, schema_digest, expires_at) "
-                    "VALUES (:id, :root, :run, :step_run, :step_name, :assignee, :epoch, :task, "
-                    "CAST(:parts AS JSONB), CAST(:schema AS JSONB), :digest, :expires) "
+                    "assignee_user_id, authority_epoch, task, task_parts, output_schema, schema_digest, expires_at, "
+                    "state) VALUES (:id, :root, :run, :step_run, :step_name, :assignee, :epoch, :task, "
+                    "CAST(:parts AS JSONB), CAST(:schema AS JSONB), :digest, :expires, :state) "
                     "ON CONFLICT (step_run_id) DO NOTHING RETURNING id"
                 ),
                 {
@@ -64,9 +65,10 @@ class WorkflowHumanTasksPgRepository:
                     "schema": json.dumps(output_schema),
                     "digest": schema_digest,
                     "expires": expires_at,
+                    "state": "delivered" if delivered else "open",
                 },
             ).first()
-            if inserted is not None:
+            if inserted is not None and not delivered:
                 enqueue_run_event_in(conn, root_run_id, EVENT_WAITING)
             row = (
                 conn.execute(

@@ -17,7 +17,7 @@ from src.workflows.approvals import (
     person_user_id,
     replayed_decision,
 )
-from src.workflows.dsl import RUN_STARTER
+from src.workflows.dsl import ANSWER_NONE, RUN_STARTER
 from src.workflows.engine.evaluate import output_problems, reject_unstorable
 from src.workflows.engine.executors import (
     AuthorityVerdict,
@@ -37,6 +37,7 @@ logger = logging.getLogger(__name__)
 
 TASK_KIND = "workflow_task"
 TASK_TARGET = "workflow_task"
+MESSAGE_KIND = "workflow_message"
 DEFAULT_ANSWER_SCHEMA: dict[str, Any] = {"answer": "string"}
 MAX_TASK_CHARS = 10_000
 TASK_CUT_RESERVE = 200
@@ -72,7 +73,13 @@ def task_text(ctx: StepContext) -> str | None:
     return text
 
 
+def asks_no_answer(body: Mapping[str, Any]) -> bool:
+    return body.get("answer") == ANSWER_NONE
+
+
 def answer_schema_of(body: Mapping[str, Any]) -> dict[str, Any] | None:
+    if asks_no_answer(body):
+        return {}
     declared = body.get("output_schema")
     if declared is None:
         return dict(DEFAULT_ANSWER_SCHEMA)
@@ -145,10 +152,11 @@ class HumanStepExecutor:
         schema = answer_schema_of(ctx.body)
         if schema is None:
             return StepFailed(error="a human step's output_schema must describe an object")
-        try:
-            compile_shorthand(schema)
-        except ShorthandError as exc:
-            return StepFailed(error=f"the output schema is not valid: {exc}")
+        if not asks_no_answer(ctx.body):
+            try:
+                compile_shorthand(schema)
+            except ShorthandError as exc:
+                return StepFailed(error=f"the output schema is not valid: {exc}")
         expires = _now() + approval_ttl()
         for limit in (ctx.deadline_at, ctx.run_deadline_at):
             if limit is not None and limit < expires:
@@ -166,6 +174,7 @@ class HumanStepExecutor:
             output_schema=schema,
             schema_digest=digest_of(schema),
             expires_at=expires,
+            delivered=asks_no_answer(ctx.body),
         )
         return row
 
@@ -173,6 +182,9 @@ class HumanStepExecutor:
         state = task["state"]
         if state == "answered":
             return StepDone(output=dict(task["answer"]))
+        if state == "delivered":
+            notify_assignee(ctx, task)
+            return StepDone(output={})
         if state == "open" and task["expires_at"] <= _now():
             if not repo.expire_one(task["id"], _now()):
                 current = repo.get(task["id"])
@@ -206,14 +218,17 @@ def notify_assignee(ctx: StepContext, task: Mapping[str, Any]) -> None:
 
     label = " (test run)" if ctx.mode == "test" else ""
     context = notice_context(getattr(ctx, "artifact_id", None), task["step_name"])
+    message = task["state"] == "delivered"
     if not deliver(
         task["assignee_user_id"],
         {
-            "kind": TASK_KIND,
-            "title": f"A workflow step waits for your answer{label}",
+            "kind": MESSAGE_KIND if message else TASK_KIND,
+            "title": f"A workflow sent you a message{label}"
+            if message
+            else f"A workflow step waits for your answer{label}",
             "body": context or f"Step {humanise_step(str(task['step_name']))}",
             "url": f"/workflow-tasks/{task['id']}",
-            "event_key": f"workflow-task:{task['id']}:open",
+            "event_key": f"workflow-task:{task['id']}:{task['state']}",
             "target_type": TASK_TARGET,
             "target_id": str(task["id"]),
         },
@@ -237,7 +252,9 @@ def item_view(row: Mapping[str, Any], workflow_title: str | None = None) -> dict
         "step": row["step_name"],
         "task": row["task"],
         "task_parts": row.get("task_parts"),
-        "answer_schema": compile_shorthand(row["output_schema"]),
+        "answer_schema": compile_shorthand(row["output_schema"])
+        if row["output_schema"]
+        else {"type": "object", "properties": {}, "required": [], "additionalProperties": False},
         "test_run": row.get("run_mode") == "test",
         "expires_at": row["expires_at"],
         "created_at": row["created_at"],

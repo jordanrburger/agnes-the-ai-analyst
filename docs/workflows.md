@@ -1003,6 +1003,13 @@ epoch and an expiry of `workflows.approval_ttl_hours`, the step deadline or the 
 returns `StepWaiting("human")` while the row is open, `StepDone(answer)` once answered, and a non-retryable
 `StepFailed` when it is expired or cancelled. The Inbox item is a `workflow_task` notification in "Needs you"
 that the sweep resolves once the row is no longer open. A test run assigns the task to the run's initiator.
+With `answer: none` (validator: only `required` or `none`; `none` refuses `output_schema` and `checks`, code
+`invalid_answer`, and gives the step an empty closed output, so `$step.output.<field>` is `unknown_output_field`)
+the same pass stores the row in the state `delivered` (migration `261203_wf_task_delivered` adds it to
+`ck_workflow_human_tasks_state`), sends a `workflow_message` notification that is not in "Needs you" and returns
+`StepDone({})` at once: the run never waits, no `task_waiting` event is queued and the row is neither listed by
+`/api/workflow-tasks` nor answerable (`409`). The assignee still opens it with `GET /api/workflow-tasks/{id}` and
+`/workflow-tasks/<id>`, which shows the text and that no answer is needed.
 Answering is `POST /api/workflow-tasks/{id}/answer` in an interactive session by the assignee only (no owner,
 deputy, token or agent path): under the root-run lock the row must be open, unexpired and the caller the
 assignee, the answer must be an object that is storable and fits the schema, and it is saved once; a

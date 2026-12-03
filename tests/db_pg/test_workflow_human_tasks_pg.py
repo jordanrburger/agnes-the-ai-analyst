@@ -282,6 +282,29 @@ def test_a_task_lasts_no_longer_than_the_run_and_a_long_text_is_shortened_not_re
     assert "12,511" in text
 
 
+def test_a_step_with_no_answer_delivers_the_message_and_the_run_goes_on(svc):
+    from src.repositories import workflow_human_tasks_repo
+
+    told = PLAIN.replace('task: "Is the plan fine?"', 'task: "The plan is fine."\n      answer: none')
+    _, activation = _save(svc, told)
+    root = _root(activation)
+    assert _tick(root).state == "succeeded", _steps(root)["ask"]["decision"]
+    task = _task(root)
+    assert task["state"] == "delivered" and task["assignee_user_id"] == OTHER
+    assert _steps(root)["ask"]["output"] == {}
+    assert _notices(OTHER) == [] and human_tasks.list_pending(OTHER) == []
+    with workflow_human_tasks_repo().engine.connect() as conn:
+        told_once = conn.execute(
+            sa.text("SELECT count(*) FROM notifications WHERE user_id = :u AND kind = 'workflow_message'"), {"u": OTHER}
+        ).scalar_one()
+    assert told_once == 1
+    assert human_tasks.view_task(task["id"], OTHER)["state"] == "delivered"
+    with pytest.raises(TaskClosed):
+        human_tasks.answer_task(task_id=task["id"], user_id=OTHER, answer={"answer": "ok"})
+    with pytest.raises(NotEligible):
+        human_tasks.view_task(task["id"], OWNER)
+
+
 def test_cancelling_the_run_voids_the_open_task(svc):
     from src.repositories import workflow_runs_repo
 

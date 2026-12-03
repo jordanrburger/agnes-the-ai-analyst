@@ -178,6 +178,11 @@ YAML or JSON. Keep it small.
   question the person answers in words. A task longer than 10,000
   characters is cut, so when it quotes an agent's text, tell that agent
   step in its `task` how long the text may be.
+- To tell or remind a person without waiting for them (a daily status, a
+  heads-up, "your report is ready"), use a `human` step with `answer: none`:
+  the person gets the `task` in their inbox and the run goes on at once. It
+  has no `output_schema` and nothing to read later. Use a question, without
+  `answer: none`, only when the run needs what the person says.
 - A write needs `approval`: `none`, `agent`, `person`, or a combination.
 - `phone.call` (only when `workflow_dsl` lists it) has an agent ring a person: `to` is a `phone` binding in
   international form, `agent` an `agent` binding, `questions` one to five questions, `brief` and `language` (`cs` or

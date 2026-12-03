@@ -77,6 +77,8 @@ BINDING_KINDS = (
 
 RUN_VARIABLES = ("previous_success", "id", "trigger_kind", "started_at", "input")
 RUN_STARTER = "$run.starter"
+ANSWER_NONE = "none"
+ANSWER_MODES = ("required", ANSWER_NONE)
 
 STEP_KIND_KEYS = ("agent", "call", "action", "human", "workflow", "by")
 CONTROL_KEYS = ("switch", "fork", "for", "rework", "do")
@@ -90,6 +92,7 @@ _STEP_BODY_KEYS = (
     "action",
     "human",
     "fallback",
+    "answer",
     "workflow",
     "by",
     "switch",
@@ -139,6 +142,13 @@ def workflow_json_schema() -> dict[str, Any]:
             "human": {
                 **_string(200),
                 "description": f"who answers: $bindings.<person or role>, or {RUN_STARTER} for whoever started the run",
+            },
+            "answer": {
+                "enum": list(ANSWER_MODES),
+                "description": f"only on a human step. {ANSWER_NONE}: the step sends the person the task as a message "
+                "in their inbox and the run goes on at once, without waiting; such a step has no output_schema and "
+                "later steps cannot read an answer from it. Use it to tell or remind someone. Left out or required: "
+                "the run waits for the person's answer",
             },
             "output_schema": {
                 "description": "the fields a step answers with. An agent step always declares them. A human step "
@@ -652,7 +662,13 @@ _INSERTABLE: tuple[tuple[str, str, EditorIcon, str], ...] = (
         "agent",
         "An agent works on a task with what you let it read, and answers in the fields you set.",
     ),
-    ("human", _PERSON_DOES, "person", "Asks one person a question or for a decision; the run waits for the answer."),
+    (
+        "human",
+        _PERSON_DOES,
+        "person",
+        "Asks one person a question or for a decision and the run waits for the answer; with answer: none it only "
+        "sends them a message and the run goes on.",
+    ),
     (
         "call",
         _SYSTEM_DOES,
@@ -857,6 +873,18 @@ def editor_catalogue(
                     "What the person is asked; it may use values from earlier steps. A line written "
                     "Label: $step.output.field shows as a labelled row, unless the task holds a code block.",
                     "text_with_refs",
+                ),
+                _field(
+                    step,
+                    "answer",
+                    "Answer",
+                    "Whether the run waits for the person. With no answer the person gets the task as a message in "
+                    "their inbox and the run goes on at once.",
+                    "select",
+                    options=[
+                        {"value": "required", "label": "The person answers"},
+                        {"value": ANSWER_NONE, "label": "No answer, only a message"},
+                    ],
                 ),
                 _field(
                     step,

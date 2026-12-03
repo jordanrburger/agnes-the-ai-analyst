@@ -19,6 +19,8 @@ from src.workflows import rework as rework_rules
 from src.workflows.approval_policy import parse_stage
 from src.workflows.canonical import canonical_json, definition_digest
 from src.workflows.dsl import (
+    ANSWER_MODES,
+    ANSWER_NONE,
     BINDING_KINDS,
     CONTROL_KEYS,
     DSL_VERSION,
@@ -91,7 +93,7 @@ _ALLOWED_KEYS: dict[str, frozenset[str]] = {
         {"agent", "task", "tools", "data", "input", "output_schema", "checks", "sandbox", "budget", "profile", "retry"}
     ),
     "call": frozenset({"call", "action", "input", "output_schema", "approval", "dedupe_by", "as", "retry"}),
-    "human": frozenset({"human", "fallback", "task", "output_schema", "checks"}),
+    "human": frozenset({"human", "fallback", "task", "answer", "output_schema", "checks"}),
     "workflow": frozenset({"workflow", "digest", "input", "output_schema", "checks"}),
     "by": frozenset({"by", "scope", "source"}),
     "switch": frozenset({"switch"}),
@@ -754,7 +756,9 @@ class _Walk:
 
     def remember_output_schema(self, name: str, kind: str, out: dict[str, Any]) -> None:
         schema: dict[str, Any] | None = None
-        if isinstance(out.get("output_schema"), dict):
+        if kind == "human" and out.get("answer") == ANSWER_NONE:
+            schema = {"type": "object", "properties": {}, "additionalProperties": False}
+        elif isinstance(out.get("output_schema"), dict):
             try:
                 schema = compile_shorthand(out["output_schema"])
             except ShorthandError:
@@ -1635,8 +1639,25 @@ class _Walk:
             self.error(
                 "invalid_output_schema", f"{path}.output_schema", "a human step answers with an object of named fields"
             )
+        if "answer" in body:
+            self.no_answer(body, out, path)
         self.common(name, body, out, path, scope)
         return out
+
+    def no_answer(self, body: dict[str, Any], out: dict[str, Any], path: str) -> None:
+        if body["answer"] not in ANSWER_MODES:
+            self.error("invalid_answer", f"{path}.answer", f"answer is one of: {', '.join(ANSWER_MODES)}")
+            return
+        out["answer"] = body["answer"]
+        if body["answer"] != ANSWER_NONE:
+            return
+        for key in ("output_schema", "checks"):
+            if key in body:
+                self.error(
+                    "invalid_answer",
+                    f"{path}.{key}",
+                    f"a step with answer: {ANSWER_NONE} waits for no answer, so it takes no {key}",
+                )
 
     def starter_fallback(self, body: dict[str, Any], out: dict[str, Any], path: str) -> None:
         if "fallback" not in body:
