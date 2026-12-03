@@ -1,7 +1,7 @@
 import type { ToolPart } from './model'
 import { REFUSED_STEP, STEP_APPROVAL } from './approvalView'
 import { stepLabels, type StepLabels } from './stepLabels'
-import { errorLine, notConnectedTarget } from './toolText'
+import { errorLine, notConnectedTarget, sentToCard } from './toolText'
 import { pluralize } from '../../patterns/pluralize'
 
 export const SLOW_MS = 2000
@@ -13,8 +13,12 @@ export const MISSING_TABLE_STEP = "Looked for a table that isn't here"
 const MISSING_TABLE =
   /\b(table|view)\b[^\n]*\b(does not exist|doesn't exist|not found)\b|\bno such table\b|\bunknown table\b/i
 
+export const CARD_STEP = 'Asked for your OK'
+
 export const partLabels = (part: ToolPart): StepLabels => {
   const labels = stepLabels(part.tool, part.args)
+  if (part.state === 'output-available' && sentToCard(part.result))
+    return { present: labels.present, past: CARD_STEP }
   if (part.state !== 'output-error' || !MISSING_TABLE.test(errorLine(part.result, false)))
     return labels
   return { present: labels.present, past: MISSING_TABLE_STEP }
