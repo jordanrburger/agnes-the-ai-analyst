@@ -416,7 +416,9 @@ def item_view(
         "test_run": row.get("run_mode") == "test",
         "expires_at": row["expires_at"],
         "created_at": row["created_at"],
-        "can_answer": viewer_id is None or may_answer(dict(row), viewer_id),
+        "can_answer": row["state"] == "open"
+        and row["expires_at"] > _now()
+        and (viewer_id is None or may_answer(dict(row), viewer_id)),
         "escalation": escalation_view(row, viewer_id),
     }
 

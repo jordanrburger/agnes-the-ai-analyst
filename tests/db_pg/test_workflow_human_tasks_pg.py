@@ -298,7 +298,8 @@ def test_a_step_with_no_answer_delivers_the_message_and_the_run_goes_on(svc):
             sa.text("SELECT count(*) FROM notifications WHERE user_id = :u AND kind = 'workflow_message'"), {"u": OTHER}
         ).scalar_one()
     assert told_once == 1
-    assert human_tasks.view_task(task["id"], OTHER)["state"] == "delivered"
+    shown = human_tasks.view_task(task["id"], OTHER)
+    assert shown["state"] == "delivered" and shown["can_answer"] is False
     with pytest.raises(TaskClosed):
         human_tasks.answer_task(task_id=task["id"], user_id=OTHER, answer={"answer": "ok"})
     with pytest.raises(NotEligible):

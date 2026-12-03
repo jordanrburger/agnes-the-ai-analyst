@@ -52,7 +52,8 @@ class WorkflowTaskItem(BaseModel):
     created_at: datetime
     can_answer: bool = Field(
         default=True,
-        description="False once the question was handed over to someone else: you can read it, not answer it.",
+        description="Whether you can answer it now. False for a message that asks for nothing, for a question "
+        "that is answered, expired or cancelled, and once it was handed over to someone else.",
     )
     escalation: WorkflowTaskEscalation | None = Field(
         default=None,

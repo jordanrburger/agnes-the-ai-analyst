@@ -1027,7 +1027,8 @@ once. `may_answer` and `pending_for_user` read those columns: with `add` the ass
 answer and the first answer closes the task; with `hand_over` only the second person may, and the assignee's
 "Needs you" item is resolved as handed over. The second person gets a `workflow_task` notification
 ("A workflow question was escalated to you"), the assignee a `workflow_task_escalated` one; both open
-`/workflow-tasks/<id>`, and `GET /api/workflow-tasks/{id}` returns `can_answer` and
+`/workflow-tasks/<id>`, and `GET /api/workflow-tasks/{id}` returns `can_answer` (true only for an open, unexpired
+question the caller may answer) and
 `escalation: {mode, escalated_at, first_person, second_person, yours}` to either of them. The expiry is not moved:
 an unanswered question still expires, fails the step and counts as a failed run. When nobody can be resolved (the
 People section is off, the directory names no active manager, a role nobody holds, an inactive person, or the second

@@ -959,8 +959,8 @@ def _escalation_checks(run: _Run, definition: dict[str, Any], owner: str) -> Non
         if second is None:
             run.warning(
                 "escalation_unresolved",
-                f"{step} has nobody to escalate to today: {problem}. An unanswered question stays with the first "
-                "person and the owner is told",
+                f"{step} has nobody to escalate to today: {problem.rstrip('.')}. An unanswered question stays with "
+                "the first person and the owner is told",
                 path=path,
                 subject=name,
             )
