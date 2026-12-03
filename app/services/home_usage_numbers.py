@@ -91,9 +91,9 @@ PERIOD_NOTE = f"Last {PERIOD_DAYS} days"
 
 
 def enabled() -> bool:
-    from app.switches import switch_value
+    from app.instance_config import get_home_dashboard_enabled
 
-    return bool(switch_value("home_usage_numbers"))
+    return get_home_dashboard_enabled()
 
 
 def may_see(user: Any, number: UsageNumber) -> bool:

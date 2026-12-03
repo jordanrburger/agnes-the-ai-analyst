@@ -969,48 +969,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="home_usage_numbers",
-        purpose="rollout",
-        introduced="2026-11-03",
-        default_on_since="2026-12-02",
-        issue=5313,
-        config_keys=("features", "home_usage_numbers"),
-        env_var="",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Usage numbers on Home: the Add numbers dialog offers counted usage figures (questions "
-            "asked and agent runs finished, over the last 30 days against the 30 before) that need no "
-            "artifact. Everyone can pin their own; admins can also pin the instance-wide ones and "
-            "active people. Off: the dialog shows artifact numbers only and a usage tile already "
-            "pinned shows as unavailable. Needs home_dashboard on and a Postgres-backed instance."
-        ),
-    ),
-    Switch(
-        name="home_numbers_guided_add",
-        purpose="rollout",
-        introduced="2026-11-05",
-        default_on_since="2026-12-02",
-        issue=5313,
-        config_keys=("features", "home_numbers_guided_add"),
-        env_var="",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "A guided way to add a number on Home: with nothing pinned, Your numbers stays on Home "
-            "with its Add a number button instead of a Start here card, the Add numbers dialog says "
-            "in plain words what a person can do when there is nothing to pick, and asking Agnes to "
-            "track a number is typed inside the dialog and opens a chat that is already working on "
-            "it. Off: the dialog and Start here behave as before. Hides UI only."
-        ),
-    ),
-    Switch(
         name="home_focus_layout",
         purpose="rollout",
         introduced="2026-11-16",
@@ -1032,22 +990,22 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="home_semantic_metric_numbers",
-        purpose="rollout",
-        introduced="2026-11-05",
-        issue=5313,
+        purpose="kill",
         config_keys=("features", "home_semantic_metric_numbers"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
         description=(
             "Metrics on Home: the Add numbers dialog lists the semantic-layer metrics the "
             "person may read, and a pinned one shows as a live number computed from the metric's own SQL "
-            "with the person's access, table access policies included. Off: the dialog shows no metrics "
-            "and a metric already pinned shows as unavailable. Needs home_dashboard on and a "
-            "Postgres-backed instance."
+            "with the person's access, table access policies included. On by default; a kill switch "
+            "because every view of a pinned metric runs its SQL, a paid query on an instance that reads "
+            "BigQuery or Databricks remotely. Off: the dialog shows no metrics, a metric already pinned "
+            "shows as unavailable and a monitored indicator that follows a metric pinned to Home is "
+            "refused. Needs home_dashboard on and a Postgres-backed instance."
         ),
     ),
     Switch(

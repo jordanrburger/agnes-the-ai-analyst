@@ -13769,30 +13769,13 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "ignored. Read on every page load."
             ),
         },
-        "home_numbers_guided_add": {
-            "kind": "bool",
-            "default": _flag_default("features", "home_numbers_guided_add", True),
-            "hint": (
-                "A guided way to add a number on Home: Your numbers stays visible with nothing "
-                "pinned, the Add numbers dialog speaks plainly when there is nothing to pick, and "
-                "asking Agnes to track a number happens inside the dialog. Needs Home on."
-            ),
-        },
-        "home_usage_numbers": {
-            "kind": "bool",
-            "default": _flag_default("features", "home_usage_numbers", True),
-            "hint": (
-                "Usage numbers on Home: the Add numbers dialog offers counted usage figures "
-                "(questions asked, agent runs finished, active people) that need no artifact. "
-                "Admins can also pin the instance-wide ones. Needs Home on."
-            ),
-        },
         "home_semantic_metric_numbers": {
             "kind": "bool",
-            "default": _flag_default("features", "home_semantic_metric_numbers", False),
+            "default": _flag_default("features", "home_semantic_metric_numbers", True),
             "hint": (
                 "Metrics on Home: the Add numbers dialog lists the semantic-layer metrics a person "
                 "may read, and a pinned one shows as a live number computed with their access. "
+                "ON by default; turn it off where pinned metrics run too many paid warehouse queries. "
                 "Needs Home and Artifacts on and a Postgres-backed instance."
             ),
         },
@@ -16591,6 +16574,13 @@ async def get_server_config_history(
 
 
 _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
+    ("features", "home_usage_numbers"): (
+        "it is ignored; usage numbers are offered on Home wherever Home is on. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "home_numbers_guided_add"): (
+        "it is ignored; Home always guides adding a number. Send null to remove a leftover value."
+    ),
     ("features", "agent_first_prompts"): (
         "it is ignored; an agent you have not talked to yet opens with its greeting and suggested first prompts. "
         "Send null to remove a leftover value."

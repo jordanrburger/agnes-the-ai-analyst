@@ -2461,16 +2461,9 @@ def _home_features(user_id: str | None = None) -> dict[str, bool]:
     return {
         "artifacts": safe(_artifacts_available),
         "agents": safe(get_agent_profiles_enabled),
-        "guided_add": safe(_home_guided_add_enabled),
         "monitored_indicators": safe(_home_monitoring_enabled),
         "focus": safe(lambda: _home_focus_enabled(user_id)),
     }
-
-
-def _home_guided_add_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("home_numbers_guided_add"))
 
 
 def _home_focus_enabled(user_id: str | None = None) -> bool:

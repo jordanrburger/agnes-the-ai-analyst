@@ -108,7 +108,6 @@ class PersonalAgentPageData(BaseModel):
 class HomePageData(BaseModel):
     artifacts: bool
     agents: bool
-    guided_add: bool
     monitored_indicators: bool = False
     focus: bool = False
 
