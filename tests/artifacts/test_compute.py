@@ -1058,6 +1058,25 @@ def test_a_caller_who_leaves_before_the_sql_starts_never_runs_it(
     assert runner.calls == [] and left.value.executed is False and compute.admitted() == 0
 
 
+def test_a_caller_who_leaves_during_the_catalog_checks_never_runs_the_sql(
+    svc, repos, live, runner, review, direct_switch, monkeypatch
+):
+    from src.artifacts import compute
+
+    pub = _artifact(svc, repos, mode="viewer")
+    cancel = threading.Event()
+    check = live.assert_remote_at_run
+
+    def checked_then_left(*args, **kwargs):
+        check(*args, **kwargs)
+        cancel.set()
+
+    monkeypatch.setattr(live, "assert_remote_at_run", checked_then_left)
+    with pytest.raises(compute.ComputeCancelled) as left:
+        _agent_read(live, pub, cancel=cancel)
+    assert runner.calls == [] and left.value.executed is False and compute.admitted() == 0
+
+
 def test_home_pins_read_their_values_without_computing_on_read(
     svc, repos, live, runner, review, direct_switch, monkeypatch
 ):
