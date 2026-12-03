@@ -108,6 +108,36 @@ function StatusLine({ attempt, persona }: { attempt: AttemptDetail; persona: str
   )
 }
 
+const FAILURE_WORDS: Record<string, string> = {
+  turn_failed: 'The chat stopped before it answered.',
+  sandbox_full: 'The server had no free sandbox for this answer.',
+  concurrency_cap: 'Too many conversations were running at once.',
+  chat_limit: 'The chat reached a usage limit.',
+  attempt_failed: 'Grading this answer failed.',
+}
+
+function FailureSection({ attempt }: { attempt: AttemptDetail }) {
+  if (attempt.status !== 'error') return null
+  const code = (attempt.error ?? '').split(':')[0] ?? ''
+  return (
+    <SidePanelSection title="Why it failed">
+      <Text>{FAILURE_WORDS[code] ?? 'The answer failed before it could be graded.'}</Text>
+      {attempt.error_message && (
+        <Collapsible>
+          <Collapsible.Trigger className="tw:text-sm tw:text-muted-foreground">
+            Details
+          </Collapsible.Trigger>
+          <Collapsible.Content>
+            <code className="tw:block tw:text-xs tw:whitespace-pre-wrap tw:break-words">
+              {attempt.error_message}
+            </code>
+          </Collapsible.Content>
+        </Collapsible>
+      )}
+    </SidePanelSection>
+  )
+}
+
 function Text({ children }: { children: ReactNode }) {
   return <p className="tw:m-0 tw:text-sm tw:whitespace-pre-wrap">{children}</p>
 }
@@ -286,6 +316,7 @@ function Content({
       ) : (
         <>
           <AnswerSection attempt={attempt} brand={brand} />
+          <FailureSection attempt={attempt} />
           {drift && (
             <DriftSections drift={drift} persona={name} open={attempt.drift_state === 'open'} />
           )}

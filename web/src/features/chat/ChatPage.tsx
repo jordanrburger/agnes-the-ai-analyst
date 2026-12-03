@@ -2588,6 +2588,7 @@ export const ChatPage = ({
                 }}
                 onDiscard={session.discard}
                 onContinue={readOnly ? null : () => session.sendFromCard('continue')}
+                pluginCheck={readOnly ? null : session.pluginCheck}
                 onFeedback={feedback}
                 onAskAgain={askAgain}
                 onAskAgainMessage={readOnly ? null : session.askAgain}

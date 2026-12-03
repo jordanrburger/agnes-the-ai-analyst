@@ -135,7 +135,7 @@ async def _send_or_explain_limit(app, make_send, channel: str, slack_user_id: st
     Wording is kept identical to the gateway branch's own cap refusal in
     ``_handle_mention`` — the same refusal must read the same on both roles.
     """
-    from app.chat.manager import ConcurrencyCapHit, SessionRuntimeUnavailable
+    from app.chat.manager import ConcurrencyCapHit, SessionRuntimeUnavailable, channel_refusal_text
 
     try:
         await send_retrying_claim_busy(app, make_send)
@@ -144,7 +144,7 @@ async def _send_or_explain_limit(app, make_send, channel: str, slack_user_id: st
     except (InstructionAccessDenied, InstructionsUnavailable) as exc:
         await send_ephemeral_to_user(channel, slack_user_id, _instructions_refusal(exc))
     except SessionRuntimeUnavailable as exc:
-        await send_ephemeral_to_user(channel, slack_user_id, str(exc))
+        await send_ephemeral_to_user(channel, slack_user_id, channel_refusal_text(exc))
     except RuntimeError as exc:
         msg = _SENDER_LIMIT_MESSAGES.get(str(exc))
         if msg is None:
@@ -153,12 +153,12 @@ async def _send_or_explain_limit(app, make_send, channel: str, slack_user_id: st
 
 
 async def _send_dm_or_explain_migration(app, make_send, channel: str, thread_ts: str) -> None:
-    from app.chat.manager import SessionRuntimeUnavailable
+    from app.chat.manager import SessionRuntimeUnavailable, channel_refusal_text
 
     try:
         await send_retrying_claim_busy(app, make_send)
     except SessionRuntimeUnavailable as exc:
-        await send_thread_reply(channel, thread_ts, str(exc))
+        await send_thread_reply(channel, thread_ts, channel_refusal_text(exc))
 
 
 _inflight_message_ids: dict[str, asyncio.Event] = {}
@@ -716,7 +716,7 @@ async def _handle_mention(app, event: dict) -> None:
             slack_user_id,
         )
         return
-    from app.chat.manager import ConcurrencyCapHit, SessionRuntimeUnavailable
+    from app.chat.manager import ConcurrencyCapHit, SessionRuntimeUnavailable, channel_refusal_text
 
     try:
         session = await mgr.create_session(
@@ -727,7 +727,7 @@ async def _handle_mention(app, event: dict) -> None:
             agent_id=agent["id"] if agent else None,
         )
     except SessionRuntimeUnavailable as exc:
-        await send_ephemeral_to_user(channel, slack_user_id, str(exc))
+        await send_ephemeral_to_user(channel, slack_user_id, channel_refusal_text(exc))
         return
     except ConcurrencyCapHit:
         await send_ephemeral_to_user(channel, slack_user_id, _AT_CAPACITY_MESSAGE)

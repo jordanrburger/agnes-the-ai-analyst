@@ -52,6 +52,8 @@ enum PhoneText {
     "This conversation's plugins have changed. Its history stays readable; start a new topic to keep working."
   static let sessionAwaitingImport =
     "This conversation was started before chat on this server was upgraded, and its files have not been moved over yet. Its history stays readable; start a new topic to keep working."
+  static let agentDeleted =
+    "This conversation's agent was deleted. Its history stays readable; start a new conversation to keep working."
   static let sessionRuntimeUnavailable = "This conversation could not start right now. Try again in a moment."
   static let conversationRefused = "Could not get back to this conversation. Try again in a moment."
   static let topicsOffNoWayForward =

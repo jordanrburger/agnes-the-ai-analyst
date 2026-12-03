@@ -8966,6 +8966,41 @@
         "title": "AgentPauseState",
         "type": "object"
       },
+      "AgentPausedDetail": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "agent_owner_deactivated",
+              "agent_deleted"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "message"
+        ],
+        "title": "AgentPausedDetail",
+        "type": "object"
+      },
+      "AgentPausedError": {
+        "description": "The conversation's agent cannot answer: ``agent_owner_deactivated`` means it is paused because its owner's account is deactivated (an admin can reactivate the owner or move the agent to a new owner), ``agent_deleted`` that it was deleted.",
+        "properties": {
+          "detail": {
+            "$ref": "#/components/schemas/AgentPausedDetail"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "AgentPausedError",
+        "type": "object"
+      },
       "AgentPostBody": {
         "properties": {
           "final": {
@@ -35873,6 +35908,17 @@
             ],
             "title": "Error"
           },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message"
+          },
           "expectation_version": {
             "anyOf": [
               {
@@ -36435,6 +36481,11 @@
         "properties": {
           "done": {
             "title": "Done",
+            "type": "integer"
+          },
+          "ended": {
+            "default": 0,
+            "title": "Ended",
             "type": "integer"
           },
           "planned": {
@@ -115363,6 +115414,14 @@
             "title": "Facets Prompt Version",
             "type": "integer"
           },
+          "filters": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Filters",
+            "type": "array"
+          },
           "instance_id": {
             "title": "Instance Id",
             "type": "string"
@@ -115618,6 +115677,28 @@
           "sample": {
             "title": "Sample",
             "type": "integer"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since"
+          },
+          "since_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since Error"
           },
           "source_url": {
             "anyOf": [
@@ -159836,14 +159917,52 @@
       },
       "SessionRuntimeUnavailableDetail": {
         "properties": {
+          "actions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actions"
+          },
+          "cause": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cause"
+          },
           "error": {
             "enum": [
               "session_runtime_unavailable",
               "session_plugins_changed",
-              "session_awaiting_import"
+              "session_plugins_unverifiable",
+              "session_awaiting_import",
+              "agent_deleted"
             ],
             "title": "Error",
             "type": "string"
+          },
+          "fixed_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fixed By"
           },
           "message": {
             "title": "Message",
@@ -159858,7 +159977,7 @@
         "type": "object"
       },
       "SessionRuntimeUnavailableError": {
-        "description": "The conversation's runtime cannot start now; ``session_plugins_changed`` means its plugins could not be matched to the caller's current plugin access, ``session_awaiting_import`` that it predates a chat runtime change and its files are not imported yet.",
+        "description": "The conversation's runtime cannot start now; ``session_plugins_changed`` means its plugins could not be matched to the caller's current plugin access, ``session_plugins_unverifiable`` that they cannot be checked now (``cause`` says why, ``fixed_by`` who can fix it, ``actions`` lists what the user can do: ``retry``, and ``continue_without_plugins`` unless the agent is paused), ``session_awaiting_import`` that it predates a chat runtime change and its files are not imported yet. ``agent_deleted`` means the conversation's agent was deleted; the conversation stays readable.",
         "properties": {
           "detail": {
             "$ref": "#/components/schemas/SessionRuntimeUnavailableDetail"
@@ -190566,6 +190685,20 @@
         "title": "WhatsNewVersionModel",
         "type": "object"
       },
+      "WithoutPluginsSet": {
+        "description": "The conversation continues without plugins until its plugin check can run again.",
+        "properties": {
+          "without_plugins": {
+            "title": "Without Plugins",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "without_plugins"
+        ],
+        "title": "WithoutPluginsSet",
+        "type": "object"
+      },
       "WorkerLoad": {
         "properties": {
           "background_thread_cpu_ms": {
@@ -198160,7 +198293,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.49.8"
+    "version": "2026.49.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -220400,7 +220533,7 @@
         ]
       },
       "put": {
-        "description": "Partial update. Audit row carries before/after for the changed fields.\n\n**Changing ``url`` on an http/sse source discards every stored credential\nfor it** \u2014 the shared vault secret, all per-user secrets, and (when the\nsource is OAuth) its client registration, user tokens and in-flight flows.\nThis is irreversible and happens without a separate confirmation, because\na credential must never be forwarded to a host that did not issue it, and\na path-only edit can still be a different protected resource. Users\nre-connect afterwards. The audit row records ``credentials_purged`` so the\neffect is traceable after the fact.\n\nFlipping a ``stdio`` source to http/sse purges too: it makes an already\nstored ``url`` live for the first time. Editing ``url`` on a row that stays\n``stdio`` does not \u2014 there the secret goes into the subprocess environment\nand the url is never read.",
+        "description": "Partial update. Audit row carries before/after for the changed fields.\n\n**Changing ``url`` on an http/sse source discards every stored credential\nfor it** \u2014 the shared vault secret, all per-user secrets, and (when the\nsource is OAuth) its client registration, user tokens and in-flight flows.\nThis is irreversible and happens without a separate confirmation, because\na credential must never be forwarded to a host that did not issue it, and\na path-only edit can still be a different protected resource. Users\nre-connect afterwards. The audit row records ``credentials_purged`` so the\neffect is traceable after the fact.\n\nFlipping a ``stdio`` source to http/sse purges too: it makes an already\nstored ``url`` live for the first time. Editing ``url`` on a row that stays\n``stdio`` does not \u2014 there the secret goes into the subprocess environment\nand the url is never read.\n\nSwitching ``auth_method`` to ``oauth`` discards every agent's own\ncredential for the source. An OAuth source is always called with a\nperson's own sign-in, so an agent then uses its owner's. The audit row\nlists ``agent_credentials`` in ``purged_kinds`` when any were removed.",
         "operationId": "update_mcp_source_api_admin_mcp_sources__source_id__put",
         "parameters": [
           {
@@ -270853,6 +270986,81 @@
         ]
       }
     },
+    "/api/chat/sessions/{chat_id}/continue-without-plugins": {
+      "post": {
+        "description": "Let a conversation whose plugins cannot be checked continue without plugins.\n\nThe answer to a ``session_plugins_unverifiable`` refusal: the next sandbox\nof this conversation starts with no plugins, and stays that way until its\nplugin check can run again, when the plugins come back on the next\nsandbox. Only the conversation's own user can choose it; the choice only\ntakes plugins away. Reconnect or send the message again afterwards.\nA conversation whose agent is paused because its owner's account is\ndeactivated answers 409 ``agent_owner_deactivated``: without plugins its\nnext turn is still refused, so only a retry after the fix helps. A\nconversation whose agent was deleted answers 409 ``agent_deleted``.",
+        "operationId": "continue_session_without_plugins_api_chat_sessions__chat_id__continue_without_plugins_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WithoutPluginsSet"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentPausedError"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Continue Session Without Plugins",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
     "/api/chat/sessions/{chat_id}/cost": {
       "get": {
         "description": "A conversation's own owner can see roughly what it has cost so far \u2014\nself-service TEAG-28: the measured chat-cost readout used to be\nadmin-only (``GET /api/admin/telemetry/chat-cost``), leaving a user with\nno way to gauge whether their own ongoing/long-term use is worth its\ncost.\n\nReuses the SAME pricing/aggregation builder that route uses\n(``src/chat_cost.py::build_payload``) narrowed with the new\n``session_id`` filter on ``ChatRepository.cost_breakdown`` \u2014 never a\nsecond, independently-computed cost figure for the same tokens.\n\nOwnership-gated like the sibling per-session routes (pin/rename/archive):\n404, never 403, when the session doesn't exist or belongs to someone\nelse, so this can't be used to probe for other users' session ids or\nspend.\n``window`` defaults to ``all`` (the whole session's lifetime, the\nquestion this route exists to answer) rather than the admin route's\n``7d`` default, but accepts the same ``1d``/``7d``/``30d``/``all``\nvocabulary to narrow a long-running session to its recent activity.\n\nPostgres-only, like the admin route: a DuckDB-backed instance's\n``cost_breakdown`` raises ``RequiresPostgresBackend``, which the\napp-wide handler turns into a typed ``501`` \u2014 never cache-blind zeros.",
@@ -288295,7 +288503,7 @@
     },
     "/api/instance-mirror/children": {
       "get": {
-        "description": "The child rows (messages, events, analysis state, revisions, evidence)\nof up to 50 eligible root rows of `entity`, paged by key.",
+        "description": "The child rows (messages, events, analysis state, revisions, evidence)\nof up to 50 eligible root rows of `entity`, paged by key; with `since`,\nonly those of roots inside the window.",
         "operationId": "mirror_children_api_instance_mirror_children_get",
         "parameters": [
           {
@@ -288358,6 +288566,23 @@
             }
           },
           {
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -288410,7 +288635,7 @@
     },
     "/api/instance-mirror/eligible": {
       "get": {
-        "description": "The ids of every row of `entity` that may still be copied, for the\ntarget's daily reconcile; with `child` and `roots`, the ids of the\neligible child rows of those roots.",
+        "description": "The ids of every row of `entity` that may still be copied, for the\ntarget's daily reconcile; with `since`, only those inside the window; with\n`child` and `roots`, the ids of the eligible child rows of those roots.",
         "operationId": "mirror_eligible_api_instance_mirror_eligible_get",
         "parameters": [
           {
@@ -288484,6 +288709,23 @@
                 }
               ],
               "title": "Roots"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
             }
           },
           {
@@ -288595,7 +288837,7 @@
     },
     "/api/instance-mirror/rows": {
       "get": {
-        "description": "One keyset page of settled, eligible root rows of `entity`, ordered by\ntheir change time and id, with references resolved to instance-neutral\nvalues (emails, group names, agent owner and slug, domain slugs). With\n`ids` (a JSON list of at most 50), exactly those rows that are settled and\neligible, for the target's daily backfill.",
+        "description": "One keyset page of settled, eligible root rows of `entity`, ordered by\ntheir change time and id, with references resolved to instance-neutral\nvalues (emails, group names, agent owner and slug, domain slugs). With\n`ids` (a JSON list of at most 50), exactly those rows that are settled and\neligible, for the target's daily backfill. With `since` (an ISO date or\ndatetime), session rows and the signals of sessions last active before it\nare left out.",
         "operationId": "mirror_rows_api_instance_mirror_rows_get",
         "parameters": [
           {
@@ -288669,6 +288911,23 @@
                 }
               ],
               "title": "Ids"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
             }
           },
           {

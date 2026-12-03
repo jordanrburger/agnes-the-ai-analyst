@@ -1230,7 +1230,7 @@ The rows a Brain Score run writes into the Brain's tables while it tests the Bra
 _Avoid_: Test rows (alone), sandbox data, fake data
 
 **Instance mirror**:
-A staging instance's copy of another instance's finished sessions and Brain knowledge: every hour the target asks the source what is new and settled and copies it, so people test on the target with the same data. Private, restricted, erased and memory-off sessions never leave the source, and the target deletes a copy the source no longer lists. Every copy is marked, and no Brain step that calls a model or contacts a person acts on a copy unless an admin releases it as a sample, so the target never pays to analyse what the source already analysed. The two instances are the *source* and the *target*.
+A staging instance's copy of another instance's finished sessions and Brain knowledge: every hour the target asks the source what is new and settled and copies it, so people test on the target with the same data. A start date (`instance_mirror.since`) can limit the sessions to recent ones, while Brain knowledge is always copied in full. Private, restricted, erased and memory-off sessions never leave the source, and the target deletes a copy the source no longer lists. Every copy is marked, and no Brain step that calls a model or contacts a person acts on a copy unless an admin releases it as a sample, so the target never pays to analyse what the source already analysed. The two instances are the *source* and the *target*.
 _Avoid_: Sync (alone), replica (the target keeps its own data beside the copies), prod copy, Support Mirror (that one mirrors issue reports to a tracker)
 
 ## Memory

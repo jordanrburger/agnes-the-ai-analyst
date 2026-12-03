@@ -203,6 +203,7 @@ PHRASES: dict[str, str] = {
     "certified_queries_list": "List certified queries",
     "certified_query_get": "Read a certified query",
     "certified_query_run": "Run a certified query",
+    "chat_continue_without_plugins": "Continue {session_id|this conversation} without plugins",
     "chat_skills": "List the skills available in your chat",
     "chat_suggestions": "Show your suggested chat prompts",
     "chat_upload_file": "Upload {file_path|a file} from your computer to the chat",

@@ -1666,6 +1666,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     # sync-only — background mode/waiting-in-one-call has no MCP tool).
     "agent_list",
     "agent_ask",
+    "chat_continue_without_plugins",
     "agent_create",
     "agent_update",
     # The non-admin counterpart to `admin_job_get` — reads back the status/
@@ -14423,6 +14424,32 @@ def register_foundation_tools(
         async with _self_call_client() as c:
             r = await c.get(
                 f"{base_url}/api/chat/agents/{_path_segment(agent)}/conversation", headers=headers_fn(), timeout=30
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, idempotent=True)
+    async def chat_continue_without_plugins(session_id: str) -> dict:
+        """Continue a conversation whose plugins can't be checked, without plugins.
+
+        The answer to a ``session_plugins_unverifiable`` refusal (its
+        ``cause`` says why the check fails and ``fixed_by`` who can fix it).
+        The conversation's next sandbox starts with no plugins until the
+        check works again; then its plugins come back on their own. Only the
+        conversation's own user may call it. Send the message again afterwards.
+
+        Args:
+            session_id: The conversation id the refusal named.
+
+        Returns ``{"without_plugins": true}``. Mirrors
+        ``POST /api/chat/sessions/{chat_id}/continue-without-plugins`` and
+        ``agnes chat sessions continue-without-plugins``.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/chat/sessions/{_path_segment(session_id)}/continue-without-plugins",
+                headers=headers_fn(),
+                timeout=30,
             )
             _raise_for_status_with_detail(r)
             return r.json()

@@ -1392,11 +1392,6 @@ def _agent_credential_remedy(source: dict[str, Any], owner_view: bool) -> str:
         return "Reconnecting your sign-in will not fix it. Ask the agent's owner to check how the agent connects to it."
     source_id = str(source.get("id") or "")
     remove = f"`agnes agent credential remove <agent> --mcp-source {source_id}`"
-    if (source.get("auth_method") or "").lower() == "oauth":
-        return (
-            "The agent sends it instead of your OAuth sign-in, so reconnecting will not fix it. "
-            f"Remove it with {remove}; the agent's calls then use your OAuth sign-in."
-        )
     return (
         "The agent sends it instead of the usual sign-in for this source, so reconnecting will not fix it. "
         f"Remove it with {remove}, after which the agent's calls use the source's usual credential, "
@@ -1405,7 +1400,7 @@ def _agent_credential_remedy(source: dict[str, Any], owner_view: bool) -> str:
 
 
 def _agent_credential_sent(source: dict[str, Any], agent_id: str | None) -> bool:
-    if not agent_id or not source.get("id"):
+    if not agent_id or not source.get("id") or (source.get("auth_method") or "").lower() == "oauth":
         return False
     try:
         return _agent_holds_mcp_credential(agent_id, source["id"])

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import UTC, date, datetime, time
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -42,6 +43,26 @@ def check_source_url(value: str) -> str:
     return f"{parts.scheme}://{host}" + (f":{port}" if port else "")
 
 
+def parse_since(raw: Any) -> str | None:
+    if raw is None:
+        return None
+    if isinstance(raw, datetime):
+        value = raw
+    elif isinstance(raw, date):
+        value = datetime.combine(raw, time.min)
+    else:
+        text = str(raw).strip()
+        if not text:
+            return None
+        try:
+            value = datetime.fromisoformat(text)
+        except ValueError:
+            raise ValueError("since must be an ISO date or datetime, for example 2026-11-27") from None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=UTC)
+    return value.astimezone(UTC).isoformat()
+
+
 def _interval(raw: Any) -> int:
     low, high = INTERVAL_RANGE
     try:
@@ -67,11 +88,18 @@ def settings() -> dict[str, Any]:
         url_error = None
     except SourceRefused as exc:
         source_url, url_error = "", str(exc)
+    try:
+        since = parse_since(get_value(SECTION, "since", default=None))
+        since_error = None
+    except ValueError as exc:
+        since, since_error = None, str(exc)
     return {
         "source_url": source_url,
         "source_url_error": url_error,
         "interval_minutes": _interval(get_value(SECTION, "interval_minutes", default=DEFAULT_INTERVAL)),
         "entities": list(_entities(get_value(SECTION, "entities", default=None))),
+        "since": since,
+        "since_error": since_error,
     }
 
 

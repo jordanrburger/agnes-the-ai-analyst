@@ -1293,6 +1293,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "collections_prepare_calculation": "Show A Private Document Calculation Card",
     "data_app_notify": "Send Data App Notification",
     "artifact_render": "Create A Browser Render Of A Page",
+    "chat_continue_without_plugins": "Set A Conversation To Continue Without Plugins",
     "brain_page": "Read A Brain Page",
     "monitoring_sets": "List Indicator Sets",
     "admin_scheduled_jobs": "List Built-in Jobs",

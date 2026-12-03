@@ -109,6 +109,8 @@ export const KEYS = {
   shareGroups: ['artifact-detail', 'share-groups'] as const,
   codeReview: (id: string) => ['artifact-detail', id, 'code-review'] as const,
   watches: (id: string) => ['artifact-detail', id, 'watches'] as const,
+  spaces: (id: string) => ['artifact-detail', id, 'spaces'] as const,
+  spaceMembers: (id: string) => ['artifact-detail', id, 'space-members'] as const,
 }
 
 export const artifactDetailApi = (api: ApiClient) => ({

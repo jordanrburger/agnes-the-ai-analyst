@@ -131,8 +131,7 @@ def test_a_401_on_an_agent_credential_is_not_recorded(status, monkeypatch):
     assert _observed(status) == []
 
 
-@pytest.mark.parametrize("auth_method", ["oauth", "bearer"])
-def test_a_401_on_an_agent_credential_names_it_instead_of_the_owners_sign_in(status, monkeypatch, auth_method):
+def test_a_401_on_an_agent_credential_names_it_instead_of_the_owners_sign_in(status, monkeypatch):
     from dataclasses import replace
     from datetime import datetime, timezone
 
@@ -153,11 +152,11 @@ def test_a_401_on_an_agent_credential_names_it_instead_of_the_owners_sign_in(sta
     monkeypatch.setattr("src.repositories.per_user_secrets_repo", lambda: type("S", (), {"get": lambda *a: "own"})())
     monkeypatch.setattr("src.agent_credentials.agent_mcp_credential", lambda agent_id, source_id: TOKEN)
     with stub_server() as base:
-        source = _source(f"{base}/status401", auth_method=auth_method, scope="per_user")
+        source = _source(f"{base}/status401", auth_method="bearer", scope="per_user")
         exc = _fails(source, caller_user_id="owner1", caller_agent_id="agent-1")
     assert exc.mcp_diagnosis.agent_credential is True
     assert _failure(exc)[0] == UNAVAILABLE
-    slack = {"id": "src_stub", "name": "Slack", "url": SLACK_ENDPOINT, "auth_method": auth_method, "scope": "per_user"}
+    slack = {"id": "src_stub", "name": "Slack", "url": SLACK_ENDPOINT, "auth_method": "bearer", "scope": "per_user"}
     slack_refusal = Exception()
     slack_refusal.mcp_diagnosis = replace(exc.mcp_diagnosis, message="invalid_auth")
     texts = [
@@ -173,7 +172,7 @@ def test_a_401_on_an_agent_credential_names_it_instead_of_the_owners_sign_in(sta
     ]
     for text in texts:
         assert "agnes agent credential remove <agent> --mcp-source src_stub" in text
-        assert ("agnes agent credential set" in text) is (auth_method != "oauth")
+        assert "agnes agent credential set" in text
         assert "/settings/connections" not in text
     shared = connection_error_text(source, exc.mcp_diagnosis, (False, None), is_admin=False, owner_view=False)
     assert "agnes agent credential" not in shared and "/settings/connections" not in shared

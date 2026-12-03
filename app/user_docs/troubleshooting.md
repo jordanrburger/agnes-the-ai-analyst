@@ -291,9 +291,8 @@ refused it. The agent uses that credential instead of the usual sign-in, so
 reconnecting a sign-in does not help. The agent's owner removes the agent's
 credential with the command in the message (`agnes agent credential remove
 <agent> --mcp-source <source id>`); the agent then uses the connection's usual
-sign-in again. On a connection that does not sign in with OAuth, the owner can
-instead set a new credential for the agent with `agnes agent credential set
-<agent> --mcp-source <source id>`.
+sign-in again. The owner can instead set a new credential for the agent with
+`agnes agent credential set <agent> --mcp-source <source id>`.
 
 If the agent was shared with you, the message says the credential the agent
 uses was rejected: ask the agent's owner to check it.
