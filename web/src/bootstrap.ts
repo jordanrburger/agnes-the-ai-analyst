@@ -278,6 +278,7 @@ export const BootstrapSchema = z.object({
       knowledge: z.boolean().optional(),
       company_decisions: z.boolean().optional(),
       brain_score: z.boolean().optional(),
+      brain_home: z.boolean().optional(),
       metric_governance: z.boolean().optional(),
       agent_data_app_access: z.boolean().optional(),
       data_app_viewer: z.boolean().optional(),
