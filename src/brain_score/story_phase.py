@@ -294,6 +294,14 @@ def _speaker(step: dict[str, Any]) -> str:
     return str((brain_score_repo().get_persona(step["persona_id"]) or {}).get("user_id") or "")
 
 
+def _settle_unrecorded(run_id: str, job_id: str | None, story_started: datetime) -> None:
+    run = brain_score_repo().get_run(run_id) or {}
+    recorded = Decimal(str(run.get("cost_usd") or 0))
+    spent = _cost(job_id, story_started)
+    if spent > recorded:
+        brain_score_repo().settle(run_id, Decimal(0), spent - recorded)
+
+
 def _settle(run_id: str, job_id: str | None, since: datetime) -> None:
     brain_score_repo().settle(run_id, Decimal(0), _cost(job_id, since))
 
@@ -303,7 +311,8 @@ def play(run_id: str, story: dict[str, Any], *, job_id: str | None, guard: Guard
     if repo.story_results(run_id):
         return None
     with bind_test_run(run_id), llm_context(job_id=job_id):
-        brain_test_data_repo().record(run_id, now=datetime.now(UTC))
+        data = brain_test_data_repo().record(run_id, now=datetime.now(UTC))
+        _settle_unrecorded(run_id, job_id, data.get("created_at") or datetime.now(UTC))
         pending: list[_Chat] = []
         for position, step in enumerate(story["steps"]):
             if step["kind"] == "chat":

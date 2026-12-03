@@ -681,3 +681,37 @@ def test_a_story_stops_at_the_budget_before_its_brain_step(scored_set, monkeypat
     run = brain_score_repo().get_run(run_id)
     assert played == []
     assert (run["status"], run["stop_reason"]) == ("stopped_budget", runner.BUDGET)
+
+
+def test_a_resumed_story_settles_the_spend_of_the_attempt_that_died(scored_set, monkeypatch):
+    from src.brain_score import story_phase
+    from src.observability.llm_context import llm_context
+
+    _settings(monkeypatch)
+    c, h, set_id = scored_set["client"], scored_set["admin_headers"], scored_set["set_id"]
+    story = {"steps": [{"chat": {"persona": "Eva", "messages": [{"role": "user", "content": "Revenue is 1,300."}]}}]}
+    assert c.put(f"/api/admin/brain-score/sets/{set_id}/story", json=story, headers=h).status_code == 200
+    played = []
+    monkeypatch.setattr(story_phase, "_run_brain", lambda chats, stretch: played.append(stretch) or [])
+    run_id = _confirmed_run(scored_set, budget_usd=0.6)
+    story_phase.brain_test_data_repo().record(run_id, now=datetime.now(UTC) - timedelta(minutes=5))
+    with llm_context(job_id="job_story"):
+        record = build_record(
+            kind="generation",
+            context=current_llm_context(),
+            provider="stub",
+            upstream="stub",
+            model_requested="stub",
+            model_response=None,
+            usage=None,
+            latency_ms=1,
+            status="ok",
+        )
+        record_call(replace(record, cost_usd=0.5))
+    run_brain_score(
+        run_id, executor=StubExecutor(ANSWERS), judge=StubJudge(), diagnoser=StubDiagnoser(), job_id="job_story"
+    )
+    run = brain_score_repo().get_run(run_id)
+    assert played == []
+    assert Decimal(str(run["cost_usd"])) >= Decimal("0.5")
+    assert (run["status"], run["stop_reason"]) == ("stopped_budget", runner.BUDGET)
