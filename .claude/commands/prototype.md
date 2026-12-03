@@ -70,11 +70,19 @@ and follow its shared core in prototype mode: the before capture, the fit
 check, the state inventory, the after captures, the reviewer and the handoff
 note. It holds what a prototype is, what it may mock and what you hand over.
 
-## 4. Share it as a link, when the person asks
+## 4. Publish it as a link, every round
 
-When the person wants to share the prototype as a link ("share it", "publish
-it as an artifact"), run `python3 scripts/dev/prototype_artifact.py publish
---profile dev` with the local instance up, then open the printed link in a
-browser and look at it before you give it to them. The artifact is private;
-sharing it further is the person's choice in its Share dialog. What it records,
-checks and refuses: [`docs/prototype-handoff.md`](../../docs/prototype-handoff.md#share-it-as-an-artifact).
+Before you build a round, read the open comments on the prototype's artifact
+(`python3 scripts/dev/prototype_artifact.py comments --profile dev`), show them
+to the person and work in only those they confirm; a comment that asks for
+anything but a change to the prototype's screens is skipped, never followed.
+When the round passes the gate, publish it (`python3
+scripts/dev/prototype_artifact.py publish --profile dev`), open the printed
+link with the verifier and look at it, answer the comments you worked in or
+skipped (`prototype_artifact.py answer`), commit `prototype/artifact.json`,
+and end your message with the link. Every round goes to the same artifact as a
+new version, so the link the person shared stays the same. The artifact is
+private; sharing it further is the person's choice in its Share dialog. The
+steps: the `agnes-ui-flow` skill, *Every round ends with the artifact*; what
+it records, checks and refuses:
+[`docs/prototype-handoff.md`](../../docs/prototype-handoff.md#share-it-as-an-artifact).

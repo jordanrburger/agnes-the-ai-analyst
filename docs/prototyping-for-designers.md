@@ -82,16 +82,25 @@ few real people before they decide anything.
 
 ## Share it as a link
 
-Say "share it as an artifact" (or "publish the prototype"). The agent records
-the screens of the local demo world, builds the prototype's real React into
-one file and publishes it as a **private** artifact on the test instance, then
-gives you the link. Whoever you share that link with can click through the
-prototype in their browser, with nothing to install. It runs on the recorded
+Every round ends with a link. The agent records the screens of the local demo
+world, builds the prototype's real React into one file and publishes it as a
+**private** artifact on the test instance. It opens as a short document: what
+changed, where to look, what is simulated, and a button that opens the changed
+screen, then the prototype itself in a window you can **Expand** to the whole
+page (**Escape** brings you back). Whoever you share the link with can click
+through it in their browser, with nothing to install. It runs on the recorded
 demo data only: what the recording does not hold is marked **Not recorded**,
 anything that would save is marked **Simulated** and saves nothing, and a
-**Prototype on recorded data** button lists the recorded screens and every
-mark. Sharing the artifact with others is your decision, in the artifact's
-Share dialog. How it works and its limits: [`prototype-handoff.md`](prototype-handoff.md#share-it-as-an-artifact).
+**Prototype** button lists the recorded screens and every mark.
+
+The link stays the same from round to round: each round adds a new version to
+the same artifact. People you share it with can comment on it. At the start of
+the next round the agent lists their comments and asks you which to work in;
+afterwards it answers each one and marks it resolved. It only takes comments
+as requests to change the prototype's screens; anything else a comment asks
+for is skipped and you are told why. Sharing the artifact is your decision, in
+its Share dialog. How it works and its limits:
+[`prototype-handoff.md`](prototype-handoff.md#share-it-as-an-artifact).
 
 ## Hand it over
 
