@@ -25,7 +25,9 @@ Preconditions:
 - For `chat-turn`: the docker chat provider and a real LLM key, set up as in
   the secret-card recipe in [Data apps](./data-apps.md) (a built
   `agnes-chat-sandbox:*` image, the apps-runner sidecar, `chat.provider:
-  docker`, `ANTHROPIC_API_KEY`). The plain launch cannot answer a turn.
+  docker`, `ANTHROPIC_API_KEY`) and `AGNES_VERIFY_ONLINE=1`, because an
+  isolated launch refuses every outbound call. The plain launch cannot answer
+  a turn.
 - `doctor: OK`.
 - The chat grant for `Everyone`. A fresh Postgres instance already has it;
   to confirm, `curl http://127.0.0.1:9100/api/admin/groups` → the `id` of

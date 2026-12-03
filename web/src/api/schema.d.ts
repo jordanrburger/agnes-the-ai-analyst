@@ -39682,7 +39682,7 @@ export interface components {
             date_from?: string | null;
             date_to?: string | null;
             match: "prefix" | "exact";
-            name: string;
+            name?: string | null;
             word?: string | null;
         };
         DocumentCountsResult: {

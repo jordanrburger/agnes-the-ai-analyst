@@ -187,7 +187,9 @@ def list_collections(
 @collections_app.command("document-counts", rich_help_panel="Find and read")
 def document_counts(
     collection_id: str = typer.Argument(..., help="Collection ID."),
-    name: str = typer.Argument(..., help="Filename or title prefix, ignoring the prepared extension."),
+    name: str | None = typer.Argument(
+        None, help="Filename or title prefix, ignoring the prepared extension. Omit for every file."
+    ),
     match: str = typer.Option("exact", help="Filename match: exact or prefix."),
     date_from: str | None = typer.Option(None, help="Earliest date in the filename, YYYY-MM-DD (inclusive)."),
     date_to: str | None = typer.Option(None, help="Latest date in the filename, YYYY-MM-DD (inclusive)."),

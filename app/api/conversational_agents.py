@@ -287,10 +287,8 @@ def create_from_conversation(
     `key` identifies this creation within that human message; an identical retry returns the same agent
     and main conversation. Changed terms under the same key return `409 idempotency_conflict`.
     Requested resources must be available to both the human and the current agent session.
-    `greeting` is the sentence the new agent opens its conversation with. With `agent_opens_ready` on, the
-    conversation opens with the greeting alone (a default one when it is empty). Off, when `instructions`
-    already say what to check before acting (their last line), it opens with the greeting alone and asks
-    no setup questions; when only that check is open, the greeting leads the one question.
+    `greeting` is the sentence the new agent opens its conversation with, alone (a default one when it is
+    empty); it asks no setup questions.
     `check_before` (`writes`, `outside`, `deletes`, `every_step`) sets that check: it replaces any check
     line in `instructions`; any other value answers `422 invalid_check_before`.
     No owner, scope modes, model policy, credentials, approvals or unattended permissions are accepted.

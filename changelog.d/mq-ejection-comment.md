@@ -1,0 +1,2 @@
+### Internal
+- When the merge queue removes a pull request for failed checks, a timeout or a conflict, a workflow now comments on the pull request, addressed to its author, with the cause class from the merge-queue triage, the failing runs and the one next step (fix it, queue it again, or wait for the pull request queued ahead that caused it). A removal the triage cannot classify is said to be unclassified; a landing or a manual removal posts nothing.

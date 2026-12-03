@@ -1,0 +1,25 @@
+{
+ "name": "artifact-comments-empty",
+ "description": "Artifact comments: no threads on any artifact (the API's own empty answer, as the owner sees it)",
+ "rules": [
+  {
+   "method": "GET",
+   "path": "/api/artifacts/[^/]+/comments",
+   "match": "regex",
+   "status": 200,
+   "json": {
+    "data": [],
+    "scope": "all",
+    "counts": {
+     "open": 0,
+     "addressed": 0,
+     "dismissed": 0
+    },
+    "may_comment": true,
+    "may_moderate": true,
+    "page_passages": false,
+    "guest_visibility": null
+   }
+  }
+ ]
+}

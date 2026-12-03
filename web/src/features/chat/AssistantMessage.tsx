@@ -45,8 +45,6 @@ import { settingsChangeIdsOf, settingsChangeOf, withdrawnChangeOf } from './sett
 import { WithdrawnChangeSync } from '../settings-changes/WithdrawnChangeSync'
 import { SecretOfferCard } from '../settings-changes/SecretOfferCard'
 import { secretCardOf } from '../settings-changes/secretCardResult'
-import { SetupChoices } from './SetupChoices'
-import { setupChoicesOf } from './setupAnswers'
 import type { ChatConnectionsClient } from '../chat-connections/api'
 import { ConnectionOfferCard } from '../chat-connections/ConnectionOfferCard'
 import type { PackageAccessClient } from '../package-access/api'
@@ -137,7 +135,6 @@ export const AssistantMessage = ({
   decisions,
   decisionHandlers,
   suggest,
-  setupSuggest,
   artifactCards,
   scheduleProposals,
   settingsChanges,
@@ -172,7 +169,6 @@ export const AssistantMessage = ({
   decisions: Readonly<Record<string, DecisionCard>>
   decisionHandlers: DecisionHandlers
   suggest: Suggest | undefined
-  setupSuggest?: Suggest | undefined
   artifactCards: ArtifactCards | undefined
   scheduleProposals?: ScheduleProposalsClient
   settingsChanges?: SettingsChangesClient
@@ -345,8 +341,6 @@ export const AssistantMessage = ({
         })
         .filter(Boolean)
         .join('\n\n')
-  const setupHandler = setupSuggest
-  const setup = setupHandler && !live ? setupChoicesOf(messageText(message.parts)) : []
   const cantHelp = decisionHandlers.quickChoices && !live ? message.sources?.cant_help : undefined
   const suggestions =
     suggest && cantHelp && actions.length > 0 ? (
@@ -358,17 +352,6 @@ export const AssistantMessage = ({
           suggest.onSendAction
             ? suggest.onSendAction(text, message.turnId ?? null)
             : suggest.onPick(text, message.turnId ?? null)
-        }
-      />
-    ) : setupHandler && setup.length > 0 ? (
-      <SetupChoices
-        choices={setup}
-        disabled={setupHandler.disabled}
-        focus={latest}
-        onPick={(text) =>
-          setupHandler.onSend
-            ? setupHandler.onSend(text)
-            : setupHandler.onPick(text, message.turnId ?? null)
         }
       />
     ) : suggest && actions.length > 0 && !live ? (

@@ -48,7 +48,7 @@ def document_query_payload(
 
 
 def document_counts_payload(
-    name: str, match: str, date_from: str | None, date_to: str | None, word: str | None
+    name: str | None, match: str, date_from: str | None, date_to: str | None, word: str | None
 ) -> dict:
     return {"name": name, "match": match, "date_from": date_from, "date_to": date_to, "word": word}
 

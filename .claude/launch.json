@@ -37,8 +37,10 @@
     },
     {
       "name": "agnes-verify",
-      "runtimeExecutable": "bash",
+      "runtimeExecutable": "env",
       "runtimeArgs": [
+        "AGNES_VERIFY_PORT=9100",
+        "bash",
         ".claude/skills/verify-agnes-app/scripts/launch.sh"
       ],
       "port": 9100
@@ -48,6 +50,7 @@
       "runtimeExecutable": "env",
       "runtimeArgs": [
         "AGNES_VERIFY_AUTH=real",
+        "AGNES_VERIFY_PORT=9100",
         "bash",
         ".claude/skills/verify-agnes-app/scripts/launch.sh"
       ],

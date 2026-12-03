@@ -3898,7 +3898,7 @@ def register_foundation_tools(
     @tool(read_only=True)
     async def collections_document_counts(
         collection_id: str,
-        name: str,
+        name: str | None = None,
         match: Literal["exact", "prefix"] = "exact",
         date_from: str | None = None,
         date_to: str | None = None,
@@ -3907,9 +3907,11 @@ def register_foundation_tools(
         """Count matching files, distinct prepared contents and optional whole-word occurrences in a Collection.
 
         Use this for exact file or word totals, lists by date, and duplicate-content questions. Get the
-        Collection ID from collections_list. Pass name without its final extension, match="prefix"
-        for a title series or "exact" for a whole title. date_from and date_to are inclusive ISO
-        dates in filenames. word counts case-insensitive whole words in the complete prepared text.
+        Collection ID from collections_list. Omit name to cover every file; one unindexed file then makes
+        the result incomplete. Otherwise pass name without
+        its final extension, match="prefix" for a title series or "exact" for a whole title.
+        date_from and date_to are inclusive ISO dates in filenames. word counts case-insensitive whole
+        words in the complete prepared text.
         On status="complete" report Collection totals, by_month and each source_url or file_id. On "incomplete"
         report the reason and withhold totals.
         If truncated, the totals are complete. For missing links page collection_get with q=name, advancing offset

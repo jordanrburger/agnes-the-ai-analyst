@@ -24,8 +24,11 @@ VENV_PYTHON = os.path.join(".venv", "bin", "python")
 RULES_DIR = os.path.join(".claude", "rules")
 UI_GATE_SCRIPT = os.path.join("scripts", "dev", "ui_review_gate.py")
 AUTH_FAILURE_SCRIPT = os.path.join("scripts", "dev", "auth_failure_hook.py")
+FEATURE_SWITCH_SCRIPT = os.path.join("scripts", "dev", "feature_switch_prompt_hook.py")
+PROTOTYPE_MODE_SCRIPT = os.path.join("scripts", "dev", "prototype_mode.py")
+PR_GUARDS_SCRIPT = os.path.join("scripts", "dev", "pre_pr_guards.py")
 STATE_DIR = Path(tempfile.gettempdir()) / "agnes-codex-rules"
-_EVENTS = ("post-tool-use", "pre-tool-use", "stop", "subagent-stop")
+_EVENTS = ("post-tool-use", "pre-tool-use", "stop", "subagent-stop", "user-prompt-submit")
 MAX_FEEDBACK_CHARS = 8000
 _MIN_CLIPPED_CHARS = 200
 _SEPARATOR = "\n\n"
@@ -122,8 +125,8 @@ def post_tool_use(
     script = os.path.join(root, QUALITY_SCRIPT)
     quality = os.access(script, os.X_OK)
     code = 0
-    failures = []
-    advisories = []
+    failures: list[str] = []
+    advisories: list[str] = []
     for path in paths_from_patch(_patch_of(payload), _cwd_of(payload, root), root):
         if not quality or not os.path.isfile(path):
             continue
@@ -169,6 +172,23 @@ def pr_next_step_output(payload: dict, root: str) -> str:
         "on the PR."
     )
     return json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": message}}) + "\n"
+
+
+def context_of(output: str) -> str | None:
+    try:
+        found = json.loads(output)["hookSpecificOutput"]["additionalContext"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    return found if isinstance(found, str) else None
+
+
+def joined_contexts(notice: str, other: str) -> str:
+    noticed = context_of(notice)
+    if noticed is None:
+        return other
+    rest = context_of(other)
+    text = noticed if rest is None else f"{noticed}\n\n{rest}"
+    return json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": text}}) + "\n"
 
 
 def pre_push_gate(payload: dict, root: str) -> str:
@@ -253,49 +273,108 @@ def pre_tool_use(payload: dict, root: str, state_dir: Path = STATE_DIR) -> str |
     return json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": "\n\n".join(blocks)}})
 
 
+def ui_gate_unavailable(event: str, why: str) -> str:
+    message = f"The UI gate could not run: {why}. Stop and report it; do not work around the gate."
+    decision: dict[str, object] = (
+        {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": message,
+            }
+        }
+        if event == "codex-pre-edit"
+        else {"systemMessage": message}
+    )
+    return json.dumps(decision) + "\n"
+
+
 def ui_gate(root: str, event: str, payload: dict) -> str:
     spec = importlib.util.spec_from_file_location("ui_review_gate", os.path.join(root, UI_GATE_SCRIPT))
     if spec is None or spec.loader is None:
-        return ""
+        return ui_gate_unavailable(event, f"{UI_GATE_SCRIPT} could not be loaded")
     module = importlib.util.module_from_spec(spec)
     try:
         spec.loader.exec_module(module)
+    except Exception as error:  # noqa: BLE001
+        return ui_gate_unavailable(event, f"{UI_GATE_SCRIPT} failed to load: {error!r}")
+    try:
         decision = module.handle(event, payload)
-    except (OSError, ValueError, TypeError, AttributeError):
-        return ""
+    except Exception as error:  # noqa: BLE001
+        decision = module.failure(event, payload, error)
     return json.dumps(decision) + "\n" if decision else ""
 
 
-def auth_failure_context(payload: dict, root: str) -> str | None:
-    spec = importlib.util.spec_from_file_location("auth_failure_hook", os.path.join(root, AUTH_FAILURE_SCRIPT))
+def _module(root: str, rel: str, name: str):
+    spec = importlib.util.spec_from_file_location(name, os.path.join(root, rel))
     if spec is None or spec.loader is None:
         return None
     module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _context(root: str, rel: str, name: str, *args: str) -> str | None:
     try:
-        spec.loader.exec_module(module)
-        context = module.context_for(payload)
-    except (OSError, ValueError, TypeError, AttributeError):
+        module = _module(root, rel, name)
+        return module.context_for(*args) if module is not None else None
+    except (OSError, ValueError, TypeError, AttributeError, SyntaxError, ImportError):
         return None
-    return context if isinstance(context, str) and context else None
 
 
-def post_shell_output(pr_output: str, auth_context: str | None) -> str:
-    if not auth_context:
-        return pr_output
-    contexts = [auth_context]
+def pr_release_gate(root: str, payload: dict) -> str:
+    tool_input = payload.get("tool_input")
+    command = tool_input.get("command") if isinstance(tool_input, dict) else None
+    if not isinstance(command, str) or "gh" not in command:
+        return ""
     try:
-        prior = json.loads(pr_output)["hookSpecificOutput"]["additionalContext"] if pr_output.strip() else None
-    except (ValueError, KeyError, TypeError):
-        prior = None
-    if isinstance(prior, str) and prior:
-        contexts.append(prior)
-    combined = _SEPARATOR.join(contexts)
-    return json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": combined}}) + "\n"
+        sys.path.insert(0, os.path.join(root, "scripts", "dev"))
+        guards = _module(root, PR_GUARDS_SCRIPT, "pre_pr_guards")
+        if guards is None:
+            return ui_gate_unavailable("codex-pre-edit", f"{PR_GUARDS_SCRIPT} could not be loaded")
+        checkout = Path(guards._git(Path(_cwd_of(payload, root)), "rev-parse", "--show-toplevel").strip())
+        refusal = guards.prototype_refusal(command, checkout)
+        code, message = (2, refusal) if refusal is not None else guards.ui_flow_check(command, checkout)
+    except Exception as error:  # noqa: BLE001
+        return ui_gate_unavailable("codex-pre-edit", f"the pull-request checks failed: {error!r}")
+    if code != 2:
+        return ""
+    decision = {
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": message,
+        }
+    }
+    return json.dumps(decision) + "\n"
+
+
+def prompt_contexts(root: str, payload: dict) -> str:
+    prompt = payload.get("prompt")
+    cwd = _cwd_of(payload, root)
+    contexts = [
+        _context(root, FEATURE_SWITCH_SCRIPT, "feature_switch_prompt_hook", prompt if isinstance(prompt, str) else ""),
+        _context(root, PROTOTYPE_MODE_SCRIPT, "prototype_mode", "prompt", cwd),
+    ]
+    text = "\n\n".join(c for c in contexts if c)
+    if not text:
+        return ""
+    return json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}}) + "\n"
+
+
+def auth_failure_output(root: str, payload: dict) -> str:
+    text = _context(root, AUTH_FAILURE_SCRIPT, "auth_failure_hook", payload)
+    if not text:
+        return ""
+    return json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": text}}) + "\n"
 
 
 def main(argv: list[str]) -> int:
     if len(argv) != 2 or argv[1] not in _EVENTS:
-        sys.stderr.write("usage: codex_hook.py post-tool-use|pre-tool-use|stop|subagent-stop < hook-input.json\n")
+        sys.stderr.write(
+            "usage: codex_hook.py post-tool-use|pre-tool-use|stop|subagent-stop|user-prompt-submit < hook-input.json\n"
+        )
         return 1
     try:
         payload = json.load(sys.stdin)
@@ -306,12 +385,17 @@ def main(argv: list[str]) -> int:
     root = git_toplevel(_cwd_of(payload, os.getcwd()))
     if root is None:
         return 0
+    if argv[1] == "user-prompt-submit":
+        ui_gate(root, "prompt", payload)
+        sys.stdout.write(prompt_contexts(root, payload))
+        return 0
     if argv[1] in ("stop", "subagent-stop"):
         sys.stdout.write(ui_gate(root, argv[1], payload))
         return 0
     if argv[1] == "post-tool-use" and payload.get("tool_name") == "Bash":
-        ui_gate(root, "post-shell", payload)
-        sys.stdout.write(post_shell_output(pr_next_step_output(payload, root), auth_failure_context(payload, root)))
+        noticed = ui_gate(root, "post-shell", payload)
+        others = joined_contexts(noticed, pr_next_step_output(payload, root))
+        sys.stdout.write(joined_contexts(auth_failure_output(root, payload), others))
         return 0
     if argv[1] == "post-tool-use":
         code, message = post_tool_use(payload, root)
@@ -322,7 +406,8 @@ def main(argv: list[str]) -> int:
             sys.stderr.write(message + "\n")
         return code
     if payload.get("tool_name") == "Bash":
-        sys.stdout.write(pre_push_gate(payload, root))
+        ui_gate(root, "pre-shell", payload)
+        sys.stdout.write(pr_release_gate(root, payload) or pre_push_gate(payload, root))
         return 0
     denied = ui_gate(root, "codex-pre-edit", payload)
     if denied:

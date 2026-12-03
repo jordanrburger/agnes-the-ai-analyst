@@ -28,6 +28,8 @@ HOOK_EVENTS_NOT_PORTED: dict[str, str] = {
 HOOK_TOOLS_NOT_PORTED: dict[str, str] = {
     "MultiEdit": "Codex has no MultiEdit tool; its edits arrive as Edit or Write",
     "Read": "Codex reads files through shell commands, which the Bash matcher covers",
+    "Agent": "Codex starts a reviewer without a tool call a hook can refuse; docs/codex-development.md says so",
+    "Task": "the older name of the Agent tool",
 }
 
 

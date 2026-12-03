@@ -80,8 +80,8 @@ comments in scripts, nothing that ships in the image, no CHANGELOG fragment.
    2. Evidence survives every cleanup: check it is listed by
       `scripts/cleanup.sh`, do not assume.
    3. Nothing a drive started outlives it: `preview_stop` every preview you
-      started (`agnes-verify`), `scripts/cleanup.sh`, then `lsof -nP -iTCP:9100
-      -iTCP:55100 -sTCP:LISTEN` prints nothing. Never kill by
+      started (`agnes-verify`), `scripts/cleanup.sh`, then, with `PORT=$(scripts/port.sh)`,
+      `lsof -nP -iTCP:$PORT -iTCP:$((PORT + 46000)) -sTCP:LISTEN` prints nothing. Never kill by
       process name.
 
    A Doctor failure caused by a stale helper is drift: fix it within edit

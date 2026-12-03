@@ -514,8 +514,8 @@ SWITCHES: tuple[Switch, ...] = (
             "is hidden, the prompt says nothing about it and the route answers 404. A person also creates, edits "
             "and duplicates agents from Claude and the CLI with their own credential; agent runs are refused. "
             "Off: creating or duplicating there needs the web session."
-            " A new agent's conversation opens with its setup questions (what to do, what to check before acting), "
-            "and a person changes any agent they own from chat with `agent_settings_update` "
+            " A new agent's conversation opens with its greeting, ready to use; a New agent asks only what it should do. "
+            "A person changes any agent they own from chat with `agent_settings_update` "
             "(`POST /api/v1/agent-settings-changes`): applied at once with an Undo in their own live turn, a proposal "
             "they confirm on a card otherwise and for a critical change; `my_settings_update` and `my_schedule_set` "
             "outside the owner's turn also become proposals. Every agent setting has this chat path "
@@ -524,30 +524,6 @@ SWITCHES: tuple[Switch, ...] = (
             "them), and `agent_secret_offer` shows a card whose secure form takes the agent's tokens and secrets "
             "outside the chat."
             " On an agent they own, a person also adds a connection by clicking: the chat box's + menu (Connection) and the Works with card's Add open a picker of the registered services, and the chosen one shows the same connection card as the `connection_offer` tool."
-        ),
-    ),
-    Switch(
-        name="agent_opens_ready",
-        purpose="rollout",
-        issue=8178,
-        introduced="2026-11-24",
-        config_keys=("features", "agent_opens_ready"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "A new agent whose conversation Agnes opens for it (made in chat, or by name on the Agents page, from "
-            "Claude or with the CLI, while `agent_chat_setup` and agent conversations are on) opens it with its "
-            "greeting and is ready to use: it no longer asks what to do and what to check before acting (the 1-4 / S "
-            "choices). A person who wants a check-before rule says it while creating "
-            "the agent or sets it later; the creating agent saves it with `agent_settings_update`. An agent whose "
-            "setup questions are still open stops asking them, and the web chat no longer shows their choices. Until a "
-            "check-before rule is saved, the agent checks with the person before any write, send or delete. "
-            "A card that waits only because the person never chose an approval level says that Always ask is "
-            "the default. Off: a new agent opens with its setup questions as before."
         ),
     ),
     Switch(
@@ -5511,8 +5487,8 @@ SWITCHES: tuple[Switch, ...] = (
             "Artifact semantic search, nearby and similar passages take their candidates from the one search index "
             "(search_documents and search_vectors) instead of the artifact section index alone. Who may find which "
             "artifact does not change. The index picks the candidates and the section table scores them. An artifact "
-            "whose copy into the index has not finished can be missed by the nearest pass; search still finds it when "
-            "it falls through to the exact pass. Applies once the index over search_vectors "
+            "whose copy into the index has not finished can be missed by the nearest pass; search still finds it by "
+            "its words, or by the exact pass when the nearest pass finds nothing. Applies once the index over search_vectors "
             "is built, which the artifact index job does; until then the section index answers. Needs "
             "`better_search` and pgvector; without pgvector nothing changes. Off: the section index answers, as "
             "before. Read on every search."

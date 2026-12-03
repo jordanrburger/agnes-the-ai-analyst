@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import pathlib
+import types
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 SCRIPT = REPO_ROOT / "scripts" / "dev" / "ui_review_gate.py"
@@ -78,6 +79,12 @@ def test_a_session_is_held_once_per_real_change_and_released_only_by_a_review(tm
     gate._git(str(repo), "add", "-A")
     gate._git(str(repo), *git, "commit", "-qm", "base")
     gate._git(str(repo), "checkout", "-qb", "feature")
+    monkeypatch.setattr(gate, "flow_stop", lambda *args: None)
+    monkeypatch.setattr(
+        gate,
+        "ui_flow",
+        lambda: types.SimpleNamespace(expect_review_rounds=lambda root: None, pre_edit_reason=lambda root, paths: None),
+    )
 
     def event(name: str, **extra: object) -> dict | None:
         return gate.handle(name, {"session_id": "s1", "cwd": str(repo), **extra})
@@ -120,3 +127,138 @@ def test_a_changed_line_counts_whatever_it_starts_with_and_a_lost_baseline_needs
     assert not gate.cached_ref_alive(old)
     _, needs_review = gate.pending_change(tmp_path, ["new.tsx"], {"new.tsx": old})
     assert needs_review == ["new.tsx"]
+
+
+def test_a_ui_change_made_from_the_shell_is_held_to_the_same_steps_as_an_edit(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    route = repo / ROUTE
+    other = repo / "web/src/routes/other.tsx"
+    route.parent.mkdir(parents=True)
+    route.write_text("export const a = 1\n")
+    other.write_text("export const b = 1\n")
+    monkeypatch.setattr(gate, "STATE_DIR", tmp_path / "state")
+    monkeypatch.setattr(gate, "BLOB_DIR", tmp_path / "state" / "blobs")
+    git = ("-c", "user.name=t", "-c", "user.email=t@example.com")
+    gate._git(str(repo), "init", "-q", "-b", "main")
+    gate._git(str(repo), "add", "-A")
+    gate._git(str(repo), *git, "commit", "-qm", "base")
+    gate._git(str(repo), "checkout", "-qb", "proto/greeting")
+    route.write_text("export const a = 3\n")
+    assert gate.flow_stop(repo, "branch-proto", False) is None
+    assert gate.flow_stop(repo, "branch-proto", True)["decision"] == "block"
+    route.write_text("export const a = 1\n")
+    gate._git(str(repo), "checkout", "-q", "main")
+    monkeypatch.setattr(gate, "flow_stop", lambda *args: None)
+    entry = "start local Agnes first"
+    monkeypatch.setattr(
+        gate,
+        "ui_flow",
+        lambda: types.SimpleNamespace(
+            expect_review_rounds=lambda root: None, pre_edit_reason=lambda root, paths: entry
+        ),
+    )
+    calls = iter(range(100))
+
+    def event(name: str, session: str = "s1", **extra: object) -> dict | None:
+        return gate.handle(name, {"session_id": session, "cwd": str(repo), **extra})
+
+    def shell(act, session: str = "s1") -> dict | None:
+        call = {"tool_use_id": f"t{next(calls)}", "tool_input": {"command": "python3 edit.py"}}
+        event("pre-shell", session, **call)
+        act()
+        return event("post-shell", session, **call)
+
+    def told(noticed: dict | None) -> str:
+        assert noticed is not None
+        return noticed["hookSpecificOutput"]["additionalContext"]
+
+    assert shell(lambda: None) is None
+    other.write_text("export const b = 2\n")
+    assert shell(lambda: None) is None
+    assert event("stop") is None
+
+    first = told(shell(lambda: route.write_text("export const a = 2\n" + "// line\n" * 25)))
+    assert ROUTE in first and "other.tsx" not in first
+    assert gate.CATALOGUE in first and gate.PLAYBOOK in first and entry in first
+    assert gate.session_edited_ui("session-s1")
+    assert event("stop")["decision"] == "block"
+
+    def edit_and_commit() -> None:
+        other.write_text("export const b = 3\n")
+        gate._git(str(repo), *git, "commit", "-qam", "both")
+
+    assert "other.tsx" in told(shell(edit_and_commit))
+    assert shell(lambda: gate._git(str(repo), "reset", "-q", "--soft", "HEAD~1")) is None
+    assert shell(lambda: gate._git(str(repo), *git, "commit", "-qam", "the person's work")) is None
+
+    def commit_from_the_index_only() -> None:
+        patch = f"--- a/{ROUTE}\n+++ b/{ROUTE}\n@@ -1 +1 @@\n-export const a = 2\n+export const staged = 1\n"
+        assert gate._git(str(repo), "apply", "--cached", "--unidiff-zero", "-", stdin=patch) is not None
+        gate._git(str(repo), *git, "commit", "-qm", "index only")
+
+    assert ROUTE in told(shell(commit_from_the_index_only))
+    gate._git(str(repo), "reset", "-q", "--hard")
+    assert ROUTE in told(shell(lambda: gate._git(str(repo), "checkout", "-q", "HEAD~1", "--", ROUTE)))
+    gate._git(str(repo), "reset", "-q", "--hard")
+    route.write_text("export const reviewed = 1\n")
+    assert ROUTE in told(shell(lambda: gate._git(str(repo), "checkout", "-q", "--", ROUTE)))
+
+    def add_shared_parts() -> None:
+        (repo / gate.PATTERNS_DIR).mkdir(parents=True)
+        (repo / gate.PATTERNS_DIR / "ExportPanel.tsx").write_text("export const ExportPanel = () => null\n")
+        (repo / gate.STATUS_VOCABULARY).write_text("export const words = ['done']\n")
+
+    shared = told(shell(add_shared_parts))
+    assert "creates a new shared pattern" in shared and "changes the shared status words" in shared
+    gate._git(str(repo), "add", "-A")
+    gate._git(str(repo), *git, "commit", "-qm", "shared parts")
+
+    def reword_and_commit() -> None:
+        (repo / gate.STATUS_VOCABULARY).write_text("export const words = ['complete']\n")
+        gate._git(str(repo), *git, "commit", "-qam", "reword")
+
+    assert "changes the shared status words" in told(shell(reword_and_commit))
+
+    (repo / gate.STATUS_VOCABULARY).write_text("export const words = ['finished']\n")
+    gate._git(str(repo), "add", "-A")
+    (repo / gate.STATUS_VOCABULARY).write_text("export const words = ['finished', 'late']\n")
+    assert shell(lambda: gate._git(str(repo), *git, "commit", "-qm", "staged part")) is None
+    (repo / gate.STATUS_VOCABULARY).write_text("export const words = ['complete']\n")
+    gate._git(str(repo), *git, "commit", "-qam", "back")
+    (repo / gate.STATUS_VOCABULARY).write_text("export const words = ['finished']\n")
+    (repo / gate.PATTERNS_DIR / "ExportPanel.tsx").unlink()
+    rollback = told(shell(lambda: gate._git(str(repo), "checkout", "-q", "--", gate.PATTERNS_DIR)))
+    assert "ExportPanel.tsx" in rollback and "approval" not in rollback
+
+    monkeypatch.setattr(
+        gate,
+        "ui_flow",
+        lambda: types.SimpleNamespace(expect_review_rounds=lambda root: None, pre_edit_reason=lambda root, paths: None),
+    )
+    for doc in (gate.CATALOGUE, gate.PLAYBOOK):
+        event("post-read", "s2", tool_input={"file_path": str(repo / doc)})
+
+    def edit_with_the_tool() -> None:
+        assert event("pre-edit", "s2", tool_input={"file_path": str(route)}) is None
+        route.write_text("export const a = 3\n")
+
+    assert shell(edit_with_the_tool, "s2") is None
+    assert told(shell(lambda: route.write_text("export const a = 4\n"), "s2")).count("Read `") == 0
+
+    event("pre-shell", "s3", tool_use_id="failed", tool_input={"command": "sed -i"})
+    route.write_text("export const a = 5\n" + "// more\n" * 30)
+    assert not gate.session_edited_ui("session-s3")
+    event("stop", "s3")
+    assert gate.session_edited_ui("session-s3")
+
+
+def test_only_a_message_a_person_typed_starts_a_new_count_of_review_rounds() -> None:
+    assert gate.is_person_prompt({"prompt": "make the greeting hideable"})
+    assert not gate.is_person_prompt({"prompt": "<task-notification>done</task-notification>"})
+    assert not gate.is_person_prompt({"prompt": "continue", "wakeupSource": "schedule"})
+    assert not gate.is_person_prompt({"prompt": "You are the agnes-app-reviewer agent. Read its file and follow it."})
+    assert not gate.is_person_prompt({"prompt": "Follow .claude/agents/agnes-reviewer-ui.md on the last commit."})
+    assert not gate.is_person_prompt({"prompt": "check the popover", "agent_id": "agent-1"})
+    assert not gate.is_person_prompt({"prompt": "You are `agnes-app-reviewer`. Review the updated popover."})
+    assert gate.is_person_prompt({"prompt": "Please have agnes-app-reviewer check the updated popover again."})
+    assert not gate.is_person_prompt({})

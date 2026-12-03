@@ -8,7 +8,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR/scripts/dev/worktree-link-shared.sh\" \"$CLAUDE_PROJECT_DIR\" >/dev/null 2>&1; true",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/scripts/dev/prototype_mode.py\" hook session-start; \"$CLAUDE_PROJECT_DIR/scripts/dev/worktree-link-shared.sh\" \"$CLAUDE_PROJECT_DIR\" >/dev/null 2>&1; true",
             "timeout": 600
           }
         ]
@@ -20,6 +20,14 @@
           {
             "type": "command",
             "command": "python3 \"$CLAUDE_PROJECT_DIR/scripts/dev/feature_switch_prompt_hook.py\"; true"
+          },
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/scripts/dev/prototype_mode.py\" hook prompt; true"
+          },
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/scripts/dev/ui_review_gate.py\" prompt; true"
           }
         ]
       }
@@ -81,6 +89,10 @@
             "type": "command",
             "command": "S=\"$CLAUDE_PROJECT_DIR/scripts/dev/pre_pr_guards.py\"; [ -f \"$S\" ] || exit 0; PY=\"$CLAUDE_PROJECT_DIR/.venv/bin/python\"; [ -x \"$PY\" ] || PY=python3; \"$PY\" \"$S\"; rc=$?; [ \"$rc\" = 2 ] && exit 2; exit 0",
             "timeout": 600
+          },
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/scripts/dev/ui_review_gate.py\" pre-shell; true"
           }
         ]
       },
@@ -90,6 +102,15 @@
           {
             "type": "command",
             "command": "python3 \"$CLAUDE_PROJECT_DIR/scripts/dev/ui_review_gate.py\" pre-edit; true"
+          }
+        ]
+      },
+      {
+        "matcher": "Agent|Task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/scripts/dev/ui_review_gate.py\" pre-agent; true"
           }
         ]
       }

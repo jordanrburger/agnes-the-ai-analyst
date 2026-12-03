@@ -393,9 +393,11 @@ most of `main` as `Train N: #…`; the hand-driven train is retired.
   left is addressing what the review finds. The monitor does not see the merge
   queue: CI there runs on `gh-readonly-queue/main/pr-<N>-<sha>` branches, so an
   ejection (`failed_checks`, or a conflict with a PR queued ahead) leaves the
-  PR head green and turns auto-merge off without telling anyone. Use the
-  `merge-queue-babysit` skill (`python3 scripts/ci/mq_triage.py own`, then
-  `triage <N>`) to notice an ejection of your own PR and learn why. Exception: on a PR that already
+  PR head green and turns auto-merge off. `mq-ejection-comment.yml` then
+  comments the cause and the next step on the PR, from
+  `python3 scripts/ci/mq_triage.py triage <N>`; the `merge-queue-babysit` skill
+  (`mq_triage.py own`, then `triage <N>`) watches your own PRs in a loop and
+  acts on the class. Exception: on a PR that already
   carries an approval from an earlier head (back to draft and out again, or
   commits pushed after the bridge approved), arm auto-merge only once Devin's
   status is on the current head — a person's approval survives a push here

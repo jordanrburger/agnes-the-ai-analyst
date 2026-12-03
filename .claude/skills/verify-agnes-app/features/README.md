@@ -7,9 +7,14 @@ Evidence and Cleanup live in [`../SKILL.md`](../SKILL.md).
 ## Baseline preconditions
 
 - An instance launched by this run (`preview_start` `agnes-verify`, or
-  `scripts/launch.sh`) on `http://127.0.0.1:9100`, and `scripts/doctor.sh`
-  printing `doctor: OK`.
-- The signed-in user is `dev@localhost`, an Admin. Nothing else is seeded: no
+  `scripts/launch.sh`) printing `launch: READY`, and `scripts/doctor.sh`
+  printing `doctor: OK`. The recipes use port `9100`; outside the Browser pane
+  use the port `scripts/port.sh` prints.
+- These recipes are written for an empty instance, which a launch on a normal
+  branch gives. On a `proto/*` branch the launcher seeds the demo world (`../SKILL.md` →
+  *Demo world and scenarios*); launch with `AGNES_VERIFY_SEED=0` there to
+  follow them literally.
+- The signed-in user is `dev@localhost`, an Admin. On an empty instance nothing else is seeded: no
   data source, no registered tables, no chat grant, no LLM.
 - Never drive an instance this run did not start.
 
