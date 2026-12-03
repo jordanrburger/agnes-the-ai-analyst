@@ -114,6 +114,139 @@ def test_a_pending_card_shows_in_needs_you_after_the_grace_for_the_person_drivin
     assert _counts(env)["updates_unread"] == 0
 
 
+def _watched_by(*emails: str) -> list[SimpleNamespace]:
+    return [SimpleNamespace(participant_email=e, sink=SimpleNamespace(supports_approvals=True)) for e in emails]
+
+
+def _wait_seconds() -> float:
+    [row] = _rows()
+    return (row["visible_after"] - row["created_at"]).total_seconds()
+
+
+def test_a_card_raised_while_the_person_is_in_the_chat_waits_the_in_chat_delay_before_the_inbox(env):
+    from app.chat.card_inbox import IN_CHAT_INBOX_DELAY_S
+
+    live = _live(_session(), sinks=_watched_by(ANALYST.upper()))
+    inbox = ChatCardInbox()
+    _drive(inbox, lambda: inbox.card_pending(live, live.frame, ANALYST))
+    assert IN_CHAT_INBOX_DELAY_S - 30 < _wait_seconds() <= IN_CHAT_INBOX_DELAY_S + 30
+    assert _items(env, "needs_you") == [] and _counts(env)["needs_you"] == 0
+    _past_grace()
+    [item] = _items(env, "needs_you")
+    assert item["kind"] == "chat_approval"
+
+
+def test_a_watched_card_reaches_the_inbox_before_it_expires():
+    from app.chat.card_inbox import GRACE_S, IN_CHAT_INBOX_DELAY_S, _inbox_wait
+
+    assert _inbox_wait(30 * 60, watching=True) == IN_CHAT_INBOX_DELAY_S
+    assert _inbox_wait(300, watching=True) == 240
+    assert _inbox_wait(90, watching=True) == 30
+    assert _inbox_wait(40, watching=True) == GRACE_S
+    assert _inbox_wait(300, watching=False) == GRACE_S
+
+
+def test_someone_else_watching_does_not_delay_the_card_for_the_person_it_asks(env):
+    live = _live(_session(), sinks=_watched_by("admin@test.com"))
+    inbox = ChatCardInbox()
+    _drive(inbox, lambda: inbox.card_pending(live, live.frame, ANALYST))
+    assert _wait_seconds() < 60
+
+
+def test_a_card_answered_in_the_chat_during_the_delay_never_reaches_the_inbox(env):
+    live = _live(_session(), sinks=_watched_by(ANALYST))
+    inbox = ChatCardInbox()
+    _drive(inbox, lambda: inbox.card_pending(live, live.frame, ANALYST))
+    _drive(inbox, lambda: inbox.card_resolved(live, _resolved(live)))
+    [row] = _rows()
+    assert row["resolved_at"] < row["visible_after"]
+    assert _items(env, "needs_you") == [] and _items(env, "updates") == []
+    assert _counts(env)["needs_you"] == 0
+
+
+@pytest.fixture
+def no_leave_grace(monkeypatch):
+    import app.chat.card_inbox as card_inbox
+
+    monkeypatch.setattr(card_inbox, "LEAVE_GRACE_S", 0)
+
+
+def test_leaving_the_chat_shows_the_waiting_card_in_the_inbox_and_an_answer_clears_it(env, no_leave_grace):
+    live = _live(_session(), sinks=_watched_by(ANALYST))
+    inbox = ChatCardInbox()
+    _drive(inbox, lambda: inbox.card_pending(live, live.frame, ANALYST))
+    _drive(inbox, lambda: inbox.cards_if_recipient_absent(live))
+    assert _items(env, "needs_you") == []
+    live.sinks = []
+    _drive(inbox, lambda: inbox.cards_if_recipient_absent(live))
+    [item] = _items(env, "needs_you")
+    assert item["target_id"].endswith(":approval:appr-1") and _counts(env)["needs_you"] == 1
+    _drive(inbox, lambda: inbox.cards_if_recipient_absent(live))
+    assert len(_rows()) == 1
+    _drive(inbox, lambda: inbox.card_resolved(live, _resolved(live)))
+    assert _items(env, "needs_you") == []
+    [handled] = _items(env, "updates")
+    assert handled["resolved_at"] and handled["needs_you"] is False
+
+
+def test_leaving_after_answering_or_from_another_chat_shows_nothing(env, no_leave_grace):
+    live = _live(_session(), sinks=_watched_by(ANALYST))
+    other = _live(_session(), "appr-2", sinks=_watched_by(ANALYST))
+    inbox = ChatCardInbox()
+    _drive(
+        inbox,
+        lambda: inbox.card_pending(live, live.frame, ANALYST),
+        lambda: inbox.card_pending(other, other.frame, ANALYST),
+    )
+    _drive(inbox, lambda: inbox.card_resolved(live, _resolved(live)))
+    live.sinks = []
+    _drive(inbox, lambda: inbox.cards_if_recipient_absent(live))
+    assert _items(env, "needs_you") == [] and _items(env, "updates") == []
+    assert len(_rows()) == 2
+
+
+def test_a_page_reload_inside_the_leave_grace_keeps_the_card_out_of_the_inbox(env, no_leave_grace):
+    live = _live(_session(), sinks=_watched_by(ANALYST))
+    inbox = ChatCardInbox()
+    _drive(inbox, lambda: inbox.card_pending(live, live.frame, ANALYST))
+
+    async def reload() -> None:
+        sinks, live.sinks = live.sinks, []
+        inbox.cards_if_recipient_absent(live)
+        inbox.cards_if_recipient_absent(live)
+        live.sinks = sinks
+        while inbox._tasks:
+            await asyncio.gather(*list(inbox._tasks))
+
+    asyncio.run(reload())
+    assert _items(env, "needs_you") == []
+    assert _wait_seconds() > 60
+
+
+def test_the_asked_person_leaving_shows_the_card_even_while_someone_else_stays(env, no_leave_grace):
+    live = _live(_session(), sinks=_watched_by(ANALYST, "admin@test.com"))
+    inbox = ChatCardInbox()
+    _drive(inbox, lambda: inbox.card_pending(live, live.frame, ANALYST))
+    live.sinks = _watched_by("admin@test.com")
+    _drive(inbox, lambda: inbox.cards_if_recipient_absent(live))
+    [item] = _items(env, "needs_you")
+    assert item["kind"] == "chat_approval"
+    assert _items(env, "needs_you", "admin_h") == []
+
+
+def test_leaving_then_answering_at_once_leaves_no_open_item(env, no_leave_grace):
+    live = _live(_session(), sinks=_watched_by(ANALYST))
+    inbox = ChatCardInbox()
+    _drive(inbox, lambda: inbox.card_pending(live, live.frame, ANALYST))
+    live.sinks = []
+    _drive(
+        inbox,
+        lambda: inbox.cards_if_recipient_absent(live),
+        lambda: inbox.card_resolved(live, _resolved(live)),
+    )
+    assert _items(env, "needs_you") == [] and _counts(env)["needs_you"] == 0
+
+
 def test_a_card_answered_within_the_grace_never_shows_anywhere(env):
     live = _live(_session())
     inbox = ChatCardInbox()

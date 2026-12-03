@@ -6052,6 +6052,7 @@ class ChatManager:
         """
         await self._push.sync_presence(live)
         self._push.cards_if_recipient_absent(live, self._turn_actor_email(live, live.turn_sender_email))
+        self._card_inbox.cards_if_recipient_absent(live)
         pending = list(live.pending_approvals.values()) + list(live.pending_questions.values())
         if live.pending_confirmation is not None:
             pending.append(live.pending_confirmation)
