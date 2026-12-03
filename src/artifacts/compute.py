@@ -206,6 +206,12 @@ class ComputeAvailability:
             return True
 
 
+class ComputeCancelled(ArtifactError):
+    def __init__(self, *, executed: bool) -> None:
+        super().__init__("compute_cancelled", 409, "the computation stopped before it answered")
+        self.executed = executed
+
+
 @dataclass(frozen=True)
 class DirectItem:
     query: Any
@@ -386,7 +392,7 @@ class ArtifactCompute:
         assert run.producer is not None
         run.producer.join()
         if not lines:
-            raise ArtifactError("compute_cancelled", 409, "the computation stopped before it answered")
+            raise ComputeCancelled(executed=run.executed.is_set())
         line = lines[0]
         return ComputeResult(answer=json.loads(line.wire), meta=line.meta)
 
@@ -794,6 +800,7 @@ class ArtifactCompute:
         room: threading.Semaphore,
         stalled: Callable[[], bool] | None = None,
         outcomes: dict[int, str] | None = None,
+        executed: threading.Event | None = None,
         purpose: str = "open",
         lane: str = "interactive",
         admission_ms: int = 0,
@@ -851,6 +858,9 @@ class ArtifactCompute:
                         except Exception:
                             log.exception("artifacts: direct query %s failed unexpectedly", query.name)
                             entry = {"error": _direct_failed()}
+                        finally:
+                            if trace.executed and executed is not None:
+                                executed.set()
                         trace.timing.update(slot_ms=_ms(slotted - began), run_ms=_ms(time.monotonic() - slotted))
                 except _ViewerQueryCancelled:
                     return None
@@ -941,6 +951,7 @@ class ComputeRun:
         self.stall_s = stall_s
         self.cancelled = cancel if cancel is not None else threading.Event()
         self.consumed = threading.Event()
+        self.executed = threading.Event()
         self.room = threading.Semaphore(buffered)
         self.status = "not_delivered"
         self.producer: threading.Thread | None = None
@@ -1012,6 +1023,7 @@ class ComputeRun:
                     room=self.room,
                     stalled=self.stalled,
                     outcomes=outcomes,
+                    executed=self.executed,
                     purpose=self.purpose,
                     lane=self.lane,
                     admission_ms=self.admission_ms,
@@ -1369,6 +1381,7 @@ __all__ = [
     "END",
     "ArtifactCompute",
     "ComputeAvailability",
+    "ComputeCancelled",
     "ComputeContext",
     "ComputeLine",
     "ComputeMeta",

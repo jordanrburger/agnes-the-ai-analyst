@@ -896,8 +896,9 @@ def run_variant(
         result = core.compute_one(
             context, {"name": name, **variant}, purpose="agent", cancel=cancel, available=available
         )
-    except Exception:
-        runs.give_back_artifact_hour(artifact["id"], hour)
+    except Exception as exc:
+        if not getattr(exc, "executed", False):
+            runs.give_back_artifact_hour(artifact["id"], hour)
         raise
     if getattr(result.meta, "executed", None) is False:
         runs.give_back_artifact_hour(artifact["id"], hour)

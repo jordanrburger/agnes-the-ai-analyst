@@ -1285,7 +1285,7 @@ identity's hourly count and, as before, the artifact-wide hourly count
 charged in, whenever the core never invoked the query runner for it
 (`ComputeMeta.executed` false: admission, quota, no query slot, a refusal
 while planning, tables that could not be resolved, a remote-table refusal, a
-caller who left before the query started). The route plans the run once
+caller who left before the query started); a run whose query ran keeps its charge even when its answer is lost afterwards (`ComputeCancelled.executed`). The route plans the run once
 to answer refusals as before; when the core's own plan refuses what the first
 plan allowed (a filter revoked in between), the run answers that refusal as the
 same HTTP error, not as a failed run. The core writes the run's single
