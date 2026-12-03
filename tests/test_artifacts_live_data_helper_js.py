@@ -442,8 +442,9 @@ const scenarios = {
     await settle();
     const fresh = Agnes.freshness();
     const shown = name => fresh.queries.find(q => q.name === name).refusal || null;
-    return {a: shown('a'), b: shown('b'), refusals: fresh.refusals, failed,
-      kept: fresh.queries.map(q => [q.name, q.last_error || null])};
+    return {a: shown('a'), b: shown('b'), refusals: fresh.refusals, failed, withheld: fresh.withheld,
+      notComputed: fresh.not_computed, direct: Agnes.runsDirect('a'), posts: count('POST /query'),
+      mode: fresh.mode, disconnected: fresh.disconnected};
   },
 
   async direct_open_falls_back_only_when_unavailable() {
@@ -2332,7 +2333,7 @@ def test_a_direct_open_streams_every_query_in_one_request_and_falls_back_only_wh
     assert prepared == {"before": "prepared", "after": "fresh", "progressed": ["a", "b"], "posts": 1, "reads": 0}
 
     refused = _run("direct_open_keeps_a_connection_refusal_for_the_status_bar")
-    assert refused["failed"] == "input_needs_connection" and refused["kept"] == [["a", "connect"], ["b", None]]
+    assert (refused["failed"], refused["withheld"]) == ("input_needs_connection", ["a"]), refused
     assert (refused["a"]["kind"], refused["a"]["source_id"], refused["b"]) == ("needs_connection", "src-gh", None)
     assert [(r["query"], r["kind"], r["connect_url"]) for r in refused["refusals"]] == [
         ("a", "needs_connection", refused["a"]["connect_url"])
