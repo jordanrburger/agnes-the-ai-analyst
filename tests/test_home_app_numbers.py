@@ -42,14 +42,40 @@ def test_one_row_with_a_value_is_the_number():
         "target": None,
         "period": "202611",
         "unit": None,
+        "series": None,
     }
+
+
+def test_rows_by_period_are_a_series_and_the_change_comes_from_it():
+    answer = apps.parse_answer(
+        ["period", "value", "unit"],
+        [["202611", 30, "CZK"], ["2026-09", 10, "CZK"], ["2026-10", None, "CZK"]],
+    )
+    assert answer["series"] == [["2026-09", 10.0], ["202611", 30.0]]
+    assert (answer["value"], answer["previous"], answer["period"], answer["unit"]) == (30.0, 10.0, "202611", "CZK")
+
+
+def test_a_series_keeps_the_latest_twelve_and_honours_the_apps_own_previous():
+    rows = [[f"2026-{m:02d}", m, 5] for m in range(1, 13)] + [["2027-01", 13, 99]]
+    answer = apps.parse_answer(["period", "value", "previous"], rows)
+    assert len(answer["series"]) == 12 and answer["series"][0][0] == "2026-02"
+    assert (answer["value"], answer["previous"]) == (13.0, 99.0)
+
+
+def test_a_series_renders_as_period_rows_the_tile_charts():
+    series = [["2026-10", 10.0], ["2026-11", 30.0]]
+    result = apps.result(_resolved(), apps.Reading(value=30.0, previous=10.0, series=series))
+    assert result["columns"] == apps.SERIES_COLUMNS
+    assert [r[:2] for r in result["rows"]] == series
 
 
 @pytest.mark.parametrize(
     ("columns", "rows"),
     [
-        (["value"], []),
+        (["period", "value"], [["2026-10", 1], ["2026-11", None]]),
+        (["period", "value"], [["2026-10", 1], [None, 2]]),
         (["value"], [[1], [2]]),
+        (["value"], []),
         (["cash"], [[1]]),
         (["value"], [[None]]),
         (["value"], [["not a number"]]),
@@ -267,3 +293,12 @@ def test_a_metric_action_that_needs_input_is_refused_at_sync():
     with pytest.raises(ViewsError) as raised:
         parse_views_file(json.dumps(manifest))
     assert raised.value.code == "metric_parameter_required"
+
+
+def test_a_metric_declares_whether_it_has_history():
+    for shape in ("series", "number"):
+        parsed = parse_views_file(_manifest(shape=shape, action="read"))
+        assert parsed.metrics[0].public()["shape"] == shape
+    with pytest.raises(ViewsError) as raised:
+        parse_views_file(_manifest(shape="chart", action="read"))
+    assert raised.value.code == "metric_invalid"

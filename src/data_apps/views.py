@@ -26,6 +26,7 @@ MAX_CHARTS = 50
 MAX_ABOUT_CHARS = 2000
 MAX_LABEL_CHARS = 100
 DIRECTIONS = ("higher_is_worse", "lower_is_worse")
+METRIC_SHAPES = ("number", "series")
 MAX_SQL_CHARS = 20000
 MAX_DESCRIPTION_CHARS = 500
 MAX_STRING_VALUE_CHARS = 1000
@@ -129,6 +130,7 @@ class MetricDeclaration:
     critical: int | float | None = None
     direction: str = ""
     tab: str = ""
+    shape: str = ""
 
     def public(self) -> dict[str, Any]:
         out: dict[str, Any] = {"name": self.name, "label": self.label, "description": self.description}
@@ -143,6 +145,8 @@ class MetricDeclaration:
             out["thresholds"] = thresholds
         if self.direction:
             out["direction"] = self.direction
+        if self.shape:
+            out["shape"] = self.shape
         if self.tab:
             out["tab"] = self.tab
         return out
@@ -506,6 +510,9 @@ def _parse_metric(raw: Any) -> MetricDeclaration:
     direction = raw.get("direction", "")
     if direction != "" and direction not in DIRECTIONS:
         raise _invalid("metric_invalid", metric=name, field="direction", allowed=list(DIRECTIONS))
+    shape = raw.get("shape", "")
+    if shape != "" and shape not in METRIC_SHAPES:
+        raise _invalid("metric_invalid", metric=name, field="shape", allowed=list(METRIC_SHAPES))
     thresholds = raw.get("thresholds", {})
     if not isinstance(thresholds, dict) or set(thresholds) - {"warning", "critical"}:
         raise _invalid("metric_invalid", metric=name, field="thresholds")
@@ -524,6 +531,7 @@ def _parse_metric(raw: Any) -> MetricDeclaration:
         warning=values["warning"],
         critical=values["critical"],
         direction=direction,
+        shape=shape,
         tab=_tab_ref(raw, "metric_invalid", metric=name),
     )
 

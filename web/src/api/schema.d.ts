@@ -31501,6 +31501,7 @@ export interface components {
             app: string;
             app_name: string;
             description: string;
+            history: boolean;
             label: string;
             metric: string;
             pinned: boolean;

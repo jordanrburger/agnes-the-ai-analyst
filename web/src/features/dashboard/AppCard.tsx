@@ -18,7 +18,7 @@ export function AppCard({
     <div className="metric-gallery__cell">
       <MetricTile
         label={candidate.label}
-        state={{ kind: 'ready', value: '—', note: candidate.description }}
+        state={{ kind: 'ready', value: '—', note: candidate.history ? `${candidate.description} Shows history.` : candidate.description }}
         source={candidate.app_name}
         select={{ pressed, onToggle, busy, disabled: disabled && !pressed }}
       />

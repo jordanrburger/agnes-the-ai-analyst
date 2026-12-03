@@ -137,6 +137,7 @@ class AppCandidate(BaseModel):
     label: str
     description: str
     unit: str | None = None
+    history: bool = False
     pinned: bool
 
 
@@ -978,6 +979,7 @@ def _app_candidates(user: Any, pins: list[dict]) -> list[AppCandidate]:
             label=c.metric.label,
             description=c.metric.description,
             unit=c.metric.unit or None,
+            history=c.metric.shape == "series",
             pinned=(c.app, c.metric.name) in pinned,
         )
         for c in apps.offered(user)

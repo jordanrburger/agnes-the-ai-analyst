@@ -1048,8 +1048,8 @@ without them:
 
 A metric has a `name`, a `label` and a `description`; `unit`, `view` (the name
 of a view you declare that produces it), `thresholds` (numbers for `warning`
-and `critical`) and `direction` (`higher_is_worse` or `lower_is_worse`) are
-optional. A chart has a `name`, a `title` and a `description`; `metric` (a
+and `critical`), `direction` (`higher_is_worse` or `lower_is_worse`) and
+`shape` (`number` or `series`) are optional. A chart has a `name`, a `title` and a `description`; `metric` (a
 declared metric) and `goal` (how to read the chart) are optional. You can
 declare up to 50 metrics and 50 charts. A metric that names a view that does
 not exist, or a chart that names a metric that does not exist, is refused when
@@ -1058,12 +1058,21 @@ you sync.
 **A metric on Home.** A metric that a person can pin as a number on their
 [Home](/documentation/home) needs one source: a `view` of yours, or an `action`
 you declared with `read_only: true`, and no parameter that is required and has
-no default. The source answers exactly one row with a number in a column named
+no default. The source answers one row with a number in a column named
 `value`. Optional columns: `previous` (the same number one period earlier, which
 gives the change), `target`, `period` (text such as `October 2026`) and `unit`
 (for example `CZK`). The app decides which row is the headline number, so a
 view that has one row per company needs a second view that returns the group
-figure. A metric with both a `view` and an `action` is refused when you sync, as
+figure.
+
+To give the number a history, answer several rows instead, each with a `period`
+and a `value`, for example one row per month. Home orders them by period, charts
+the latest 12, shows the newest as the number and takes the change from the
+period before it, unless the newest row has a `previous` of its own. `target` and
+`unit` are read from the newest row. A row without a `value` is left out of the
+chart, but the newest row must have one. Declare `"shape": "series"` on the
+metric so that **Add numbers to Home** says the number has history; the answer
+is read the same way whether or not you declare it. A metric with both a `view` and an `action` is refused when you sync, as
 is an `action` that does not exist or is not read-only.
 
 Say where things are. Give each tab a `description`, and give each metric,
