@@ -7,8 +7,6 @@ from dataclasses import dataclass
 
 from src.corporate_memory.scope import MemoryReader
 
-SWITCH = "memory_curator_routing"
-GAP_MERGE_SWITCH = "memory_gap_merge_complete_linkage"
 MATCH_SCORE = 0.6
 MATCH_SHARED_WORDS = 2
 DOMAIN_SCORE = 0.5
@@ -82,18 +80,6 @@ _STOP = frozenset(
         "documented",
     }
 )
-
-
-def routing_on() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value(SWITCH))
-
-
-def strict_gap_merges_on() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value(GAP_MERGE_SWITCH))
 
 
 def is_question(subject: str) -> bool:

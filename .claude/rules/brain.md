@@ -188,8 +188,9 @@ person starts with the same `holding()` check. Each loop step's decision is an
 `src/observability/brain_step.py`); a new step gets the decorator and a
 describer that reads its own return value.
 
-Switches: `session_analysis`, `corporate_memory_v2` and
-`personal_memory_capture` start off, so an instance without them has no loop.
+Switches: `session_analysis` and `corporate_memory_v2` start on, as kill
+switches; `personal_memory_capture` starts off. An instance with either kill
+switch off has no loop.
 Full list: `app/switches.py`. Name the
 switches your change needs in the PR.
 

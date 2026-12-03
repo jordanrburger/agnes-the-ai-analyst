@@ -184,7 +184,7 @@ def test_a_revision_that_moves_during_the_build_is_projected_before_the_job_ends
     from src.session_telemetry import projection
 
     sid = _ingest(pg_factories, "claude_rich", PERSON)
-    real, calls = projection.build_projection, []
+    real, calls = projection._build, []
 
     def moving(*args, **kwargs):
         calls.append(1)
@@ -193,7 +193,7 @@ def test_a_revision_that_moves_during_the_build_is_projected_before_the_job_ends
                 conn.execute(sa.text("update client_sessions set revision = revision + 1 where id = :id"), {"id": sid})
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(projection, "build_projection", moving)
+    monkeypatch.setattr(projection, "_build", moving)
     assert projection.project_session(sid)["skipped"] is None and len(calls) == 2
     session = client_sessions_repo().get(sid)
     assert session["projected_revision"] == session["revision"]
@@ -204,13 +204,13 @@ def test_a_session_deleted_during_projection_leaves_no_rows(pg_factories, monkey
     from src.session_telemetry import projection
 
     sid = _ingest(pg_factories, "claude_rich", PERSON)
-    real = projection.build_projection
+    real = projection._build
 
     def deleting(*args, **kwargs):
         client_sessions_repo().purge_owner("u-anna")
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(projection, "build_projection", deleting)
+    monkeypatch.setattr(projection, "_build", deleting)
     assert projection.project_session(sid) == {"skipped": "session_gone"}
     assert _all(
         pg_factories,
@@ -635,17 +635,15 @@ _ACTIONS = (
     "hold_elsewhere",
     "release_elsewhere",
     "merge_upload",
-    "flip_reattribution",
-    "flip_merged",
 )
 
 
 class _Scenario:
-    def __init__(self, engine: Any, switch: dict[str, bool], seed: int, owner: str) -> None:
+    def __init__(self, engine: Any, seed: int, owner: str) -> None:
         from src.repositories import client_sessions_repo
         from src.repositories.client_sessions_pg import Owner
 
-        self.engine, self.switch, self.store = engine, switch, client_sessions_repo()
+        self.engine, self.store = engine, client_sessions_repo()
         self.rng = random.Random(seed)
         self.csid = f"prop-{uuid.uuid4().hex[:12]}"
         self.pending = _stream(self.rng, self.csid)
@@ -653,7 +651,6 @@ class _Scenario:
         self.paths: list[tuple[str, str | None]] = []
         self.reattributed: list[int] = []
         self.merged_incremental = 0
-        self.switch.update(reattribution=True, merged=True)
         self.identity = f"ident-{self.csid}" if owner == "identity" else None
         if self.identity:
             with engine.begin() as conn:
@@ -688,32 +685,23 @@ class _Scenario:
         if self.session_id is None:
             return
         session = self.store.get(self.session_id)
-        stored = self.store.projection_checkpoint(self.session_id)
-        moved = stored is not None and stored["lookup_fingerprint"] != _Lookup().fingerprint
-        self.switch["on"] = True
         result = project_session(self.session_id)
         if result["skipped"]:
             return
         self.paths.append((result["projection"], result["fallback"]))
-        if self.switch["merged"]:
-            assert result["fallback"] != "merged_upload", result
-            self.merged_incremental += bool(session["has_file"]) and result["projection"] == "incremental"
-        elif session["has_file"]:
-            assert result["fallback"] == "merged_upload", result
-        if self.switch["reattribution"]:
-            assert result["fallback"] != "changed_lookup_fingerprint", result
-            self.reattributed.append(result["reattributed"])
-        else:
-            assert "reattributed" not in result, result
-            assert not moved or result["projection"] == "full", result
+        self.merged_incremental += bool(session["has_file"]) and result["projection"] == "incremental"
+        assert result["fallback"] != "changed_lookup_fingerprint", result
+        self.reattributed.append(result["reattributed"])
         session_file = self.store.get(self.session_id)["legacy_key"]
         got = _rows(self.engine, session_file)
-        self.switch["on"] = False
         with self.engine.begin() as conn:
             conn.execute(
                 sa.text("update client_sessions set projected_revision = null where id = :id"), {"id": self.session_id}
             )
-        project_session(self.session_id)
+            conn.execute(
+                sa.text("delete from client_session_projections where session_id = :id"), {"id": self.session_id}
+            )
+        assert project_session(self.session_id)["fallback"] == "no_checkpoint"
         assert _rows(self.engine, session_file) == got, result
 
     def verify_owner(self) -> None:
@@ -739,12 +727,6 @@ class _Scenario:
 
     def toggle_lookup(self) -> None:
         _Lookup.plugins = set() if _Lookup.plugins else {"x"}
-
-    def flip_reattribution(self) -> None:
-        self.switch["reattribution"] = not self.switch["reattribution"]
-
-    def flip_merged(self) -> None:
-        self.switch["merged"] = not self.switch["merged"]
 
     def merge_upload(self) -> None:
         from src.repositories.client_sessions_pg import Owner
@@ -798,17 +780,8 @@ class _Scenario:
 @pytest.mark.timeout(300)
 @pytest.mark.parametrize("margin", [timedelta(minutes=15), timedelta(0)], ids=["15min", "zero"])
 def test_an_incremental_projection_leaves_the_rows_a_full_projection_writes(pg_factories, monkeypatch, margin):
-    import app.switches
     from src.session_telemetry import projection
 
-    real = app.switches.switch_value
-    switch = {"on": False}
-    names = {
-        "session_projection_incremental": "on",
-        "session_projection_reattribution": "reattribution",
-        "session_projection_merged_incremental": "merged",
-    }
-    monkeypatch.setattr(app.switches, "switch_value", lambda name: switch[names[name]] if name in names else real(name))
     monkeypatch.setattr(projection, "MarketplaceItemLookup", _Lookup)
     monkeypatch.setattr(projection, "CHECKPOINT_MARGIN", margin)
     paths: list[tuple[str, str | None]] = []
@@ -844,7 +817,7 @@ def test_an_incremental_projection_leaves_the_rows_a_full_projection_writes(pg_f
         suppress_health_check=list(HealthCheck),
     )
     def run(seed, owner, actions):
-        scenario = _Scenario(pg_factories, switch, seed, owner)
+        scenario = _Scenario(pg_factories, seed, owner)
         for action in actions:
             getattr(scenario, action)()
         while scenario.pending:
@@ -859,12 +832,3 @@ def test_an_incremental_projection_leaves_the_rows_a_full_projection_writes(pg_f
     assert not margin or "elsewhere_changed" in {reason for _path, reason in paths}, paths
     assert not margin or max(reattributed, default=0) > 0, reattributed
     assert not margin or sum(merged_incremental) > 0, paths
-
-
-def test_with_the_switch_off_a_projection_keeps_no_checkpoint(pg_factories):
-    from src.session_telemetry.projection import project_session
-
-    sid = _ingest(pg_factories, "claude_rich", PERSON)
-    result = project_session(sid)
-    assert set(result) == {"session_file", "turns", "events", "skipped"}
-    assert _all(pg_factories, "select count(*) from client_session_projections") == [(0,)]

@@ -2064,7 +2064,8 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Session analysis",
         "tier": "basic",
-        "help": "Agnes reviews conversations to find what people struggle with and what they teach it.",
+        "help": "Agnes reviews conversations to find what people struggle with and what they teach it. "
+        "On by default; turn it off to stop the spend.",
         "control": "toggle",
         "essential": 25,
     },
@@ -2335,14 +2336,6 @@ FIELDS: dict[str, _Field] = {
         "Since launch range and new snapshots start here. Leave empty to start at the "
         "first analysed conversation.",
     },
-    "session_analysis.snapshots.enabled": {
-        "label": "Save session analysis snapshots",
-        "area": "knowledge",
-        "group": "Session analysis",
-        "tier": "advanced",
-        "help": "Lets admins save a dated snapshot of adoption and success by Theme, "
-        "compare two of them and export one as Markdown or CSV. Off by default.",
-    },
     "session_analysis.correct_refusal.model": {
         "label": "Model for finding correct refusals",
         "area": "knowledge",
@@ -2383,13 +2376,6 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Most conversations a report's admin panel lists, newest first. 1 to 200.",
         "hidden": "tuning",
-    },
-    "session_analysis.brain_use.enabled": {
-        "label": "Measure Brain definitions used and accepted",
-        "area": "knowledge",
-        "group": "Session analysis",
-        "tier": "advanced",
-        "help": "Records which Brain definitions each analysed conversation got and whether the answer used them, in the same analysis call. Shown on Session analysis. Off by default.",
     },
     "session_analysis.sensitivity.enabled": {
         "label": "Rate sessions for sensitive content",
@@ -3662,14 +3648,6 @@ FIELDS: dict[str, _Field] = {
         "per region, so pinning different regions can raise total "
         "throughput.",
     },
-    "features.agent_instruction_proposals": {
-        "label": "Flag agents that need attention",
-        "area": "knowledge",
-        "group": "Session analysis",
-        "tier": "advanced",
-        "help": "The daily Topic check also lists named agents whose conversations keep failing across Topics, and whether each could get an Instruction Proposal. A finding changes nothing by itself. Needs Topic findings on. Off by default.",
-        "control": "toggle",
-    },
     "features.package_quality_report": {
         "label": "Quality reports on data packages",
         "area": "data",
@@ -4082,15 +4060,6 @@ FIELDS: dict[str, _Field] = {
         "help": "Agnes publishes company memory as pages in Artifacts, one set per audience, with each statement's "
         "sources. Comments on a page become suggestions for the memory. Needs Artifact knowledge for agents, "
         "Published Spaces and the artifact viewer. Off: the pages cannot be opened and comments are not taken.",
-        "control": "toggle",
-    },
-    "features.learned_check_results": {
-        "label": "Show check results on Brain › Company memory",
-        "area": "knowledge",
-        "group": "Company memory",
-        "tier": "advanced",
-        "help": "Each waiting proposal on Brain › Company memory shows its check result, and Approve appears only on "
-        "verified ones. Review no longer leads with Approve on failed or unchecked proposals. Off by default.",
         "control": "toggle",
     },
     "features.unsaved_changes_guard": {
@@ -4681,33 +4650,6 @@ FIELDS: dict[str, _Field] = {
         "sessions and analysed like Claude Code sessions. Off: Cowork exports are dropped.",
         "control": "toggle",
     },
-    "features.session_projection_incremental": {
-        "label": "Project long telemetry sessions incrementally",
-        "area": "privacy",
-        "group": "Session telemetry",
-        "tier": "advanced",
-        "help": "Builds the usage rows of a live Claude Code or Codex session from its last few minutes instead "
-        "of the whole session on every batch, with the same result. Each projection job names the path it took.",
-        "control": "toggle",
-    },
-    "features.session_projection_reattribution": {
-        "label": "Re-attribute instead of re-projecting after marketplace changes",
-        "area": "privacy",
-        "group": "Session telemetry",
-        "tier": "advanced",
-        "help": "When a store or plugin change alters how skills are attributed, updates the attribution of each "
-        "live session's usage events in place instead of rebuilding the whole session. Needs incremental projection.",
-        "control": "toggle",
-    },
-    "features.session_projection_merged_incremental": {
-        "label": "Project sessions with an uploaded transcript incrementally",
-        "area": "privacy",
-        "group": "Session telemetry",
-        "tier": "advanced",
-        "help": "Keeps projecting a live session incrementally after its uploaded transcript was merged in, instead "
-        "of rebuilding it on every batch. Needs incremental projection.",
-        "control": "toggle",
-    },
     "features.directory": {
         "label": "Directory",
         "area": "privacy",
@@ -5296,7 +5238,7 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Company memory",
         "tier": "basic",
-        "help": "Captures what users teach, correct or find missing in "
+        "help": "On by default. Captures what users teach, correct or find missing in "
         "conversations as memory signals; needs session analysis on and "
         "re-analyzes past history once when turned on.",
         "control": "toggle",
@@ -5351,16 +5293,6 @@ FIELDS: dict[str, _Field] = {
         "fact there. Needs Brain pages. Off by default.",
         "control": "toggle",
     },
-    "features.memory_team_hint_scope": {
-        "label": "Keep one team's knowledge with that team",
-        "area": "knowledge",
-        "group": "Company memory",
-        "tier": "advanced",
-        "help": "New knowledge hinted as one team's reaches only the author's group, and only a person can widen it. "
-        "An author in several groups waits for a person to choose. Review also shows the hint and flags knowledge "
-        "reaching everyone on one person's word. Off by default.",
-        "control": "toggle",
-    },
     "corporate_memory_v2.knowledge_groups": {
         "label": "Groups that keep their own knowledge",
         "area": "knowledge",
@@ -5369,24 +5301,6 @@ FIELDS: dict[str, _Field] = {
         "help": "For example one group per company in a group of companies. Someone in several of them waits "
         "for a person to choose; someone in none stays organization-wide, and admins are told.",
         "control": "checks",
-    },
-    "features.memory_check_backfill": {
-        "label": "Check items applied without a memory check",
-        "area": "knowledge",
-        "group": "Company memory",
-        "tier": "advanced",
-        "help": "Applied items that have no memory check get one drafted, one item per re-check tick within the "
-        "daily check budget, and are then re-checked like any other item.",
-        "control": "toggle",
-    },
-    "features.memory_check_measured_estimate": {
-        "label": "Pace memory check recovery by measured cost",
-        "area": "knowledge",
-        "group": "Company memory",
-        "tier": "advanced",
-        "help": "Checks that waited for budget are queued again by what recent checks really cost, not by the "
-        "most a check could cost, so more of them run each day. The daily check budget still stops spending.",
-        "control": "toggle",
     },
     "memory.rules_budget_tokens": {
         "label": "Memory budget per conversation",
@@ -7402,14 +7316,6 @@ FIELDS: dict[str, _Field] = {
         "search index copy. Off by default.",
         "control": "toggle",
     },
-    "features.session_topic_name_fit_check": {
-        "label": "Recheck Conversation Topic names against their conversations",
-        "area": "knowledge",
-        "group": "Session analysis",
-        "tier": "advanced",
-        "help": "After each refit, Conversation Topics whose name no longer matches their conversations are asked whether the name still fits, and renamed when it does not. Pinned names never change. Refits also start new clusters where they help most, so more new Topics survive.",
-        "control": "toggle",
-    },
     "features.personal_memory_capture": {
         "label": "Propose notes from what people say about themselves",
         "area": "chat",
@@ -8775,15 +8681,6 @@ FIELDS: dict[str, _Field] = {
         "once its memory check passes.",
         "control": "toggle",
     },
-    "corporate_memory_v2.settle_unproven": {
-        "label": "Settle proposals checks show no gain for",
-        "area": "knowledge",
-        "group": "Company memory",
-        "tier": "advanced",
-        "help": "Under automatic approval, close a new item the assistant already answers right without, and draft "
-        "checks again once when they fail with and without it.",
-        "control": "toggle",
-    },
     "corporate_memory_v2.question_domain_coverage": {
         "label": "Confident domain: wording covered",
         "area": "knowledge",
@@ -8800,24 +8697,6 @@ FIELDS: dict[str, _Field] = {
         "help": "How many times the next domain's score the best domain must reach for a confident suggestion. "
         "Between 1.0 and 10.0.",
     },
-    "corporate_memory_v2.question_routing": {
-        "label": "Ask the person most likely to know",
-        "area": "knowledge",
-        "group": "Company memory",
-        "tier": "advanced",
-        "help": "Ask each open question's metric owner, a person who taught on its topic, its domain owners or an "
-        "admin, in their inbox, with Answer, Not me and Dismiss. Three asks a week at most per person.",
-        "control": "toggle",
-    },
-    "corporate_memory_v2.business_owner_routing": {
-        "label": "Route to business owners",
-        "area": "knowledge",
-        "group": "Company memory",
-        "tier": "advanced",
-        "help": "Ask each domain's owners, then its Decision Owners, about open questions; let domain owners ask the "
-        "Decision Owners to decide a question or proposal; send each owner a digest of what waits on them.",
-        "control": "toggle",
-    },
     "corporate_memory_v2.owner_digest_days": {
         "label": "Owner digest every (days)",
         "area": "knowledge",
@@ -8825,24 +8704,6 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How often each owner gets the digest of what waits on them. Between 1 and 30 days.",
         "control": "number",
-    },
-    "corporate_memory_v2.curator_routing": {
-        "label": "Route open questions and source gaps to domain owners",
-        "area": "knowledge",
-        "group": "Company memory",
-        "tier": "advanced",
-        "help": "Suggest a domain for every open question and source gap for admins to confirm, sort questions by "
-        "how many people asked, offer duplicates for merging, and let admins resolve or dismiss source gaps.",
-        "control": "toggle",
-    },
-    "corporate_memory_v2.gap_merge_complete_linkage": {
-        "label": "Merge only source gaps that are all alike",
-        "area": "knowledge",
-        "group": "Company memory",
-        "tier": "advanced",
-        "help": "Suggest merging source gaps only when every gap in a group is worded like every other one, so a "
-        "chain of look-alike pairs does not join unrelated gaps. Needs routing to domain owners on.",
-        "control": "toggle",
     },
     "corporate_memory_v2.decision_offers": {
         "label": "Ask people to settle open knowledge in chat",
@@ -8863,24 +8724,6 @@ FIELDS: dict[str, _Field] = {
         "Needs Ask people to settle open knowledge in chat on.",
         "control": "toggle",
     },
-    "corporate_memory_v2.question_offers": {
-        "label": "Offer open knowledge questions in chat",
-        "area": "knowledge",
-        "group": "Company memory",
-        "tier": "advanced",
-        "help": "When a person's chat is on the topic of an open knowledge question they may know, show the question under a "
-        "finished answer with Answer and Not me. Once per conversation, three times a week at most.",
-        "control": "toggle",
-    },
-    "corporate_memory_v2.question_decide": {
-        "label": "Decide open questions in place",
-        "area": "knowledge",
-        "group": "Company memory",
-        "tier": "advanced",
-        "help": "Show who asked an open question, draft an answer with Agnes, approve it as a memory item, a decision "
-        "or a metric note in one step, tell the people who asked, and export the Improvement Summary for a period.",
-        "control": "toggle",
-    },
     "corporate_memory_v2.use_judge": {
         "label": "Memory use judge",
         "area": "knowledge",
@@ -8889,16 +8732,6 @@ FIELDS: dict[str, _Field] = {
         "help": "Let a super admin price, and then start, one paid run that asks the session analysis model whether "
         "each loaded or possibly missed item applied to a conversation and was used in its final answer. Each run "
         "has a USD cap and keeps only per-item counts.",
-        "control": "toggle",
-    },
-    "corporate_memory_v2.use_report": {
-        "label": "Memory use report",
-        "area": "knowledge",
-        "group": "Company memory",
-        "tier": "advanced",
-        "help": "Turn on GET /api/memory/use-report and agnes admin memory use-report: per approved item, the "
-        "conversations it was loaded into, searched for and cited in, the context it cost, and conversations where "
-        "it may have applied but was neither loaded nor cited.",
         "control": "toggle",
     },
     "corporate_memory_v2.check_daily_budget_usd": {

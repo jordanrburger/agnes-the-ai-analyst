@@ -133,10 +133,6 @@ def availability() -> dict[str, Any]:
     return {"available": True, "reason": None}
 
 
-def agent_findings_on() -> bool:
-    return bool(switch_value("agent_instruction_proposals"))
-
-
 def skill_proposals_on() -> bool:
     return bool(switch_value("session_analysis_skill_proposals"))
 
@@ -162,19 +158,16 @@ def list_findings(
     """Topic Findings, newest first: Conversation Topics and Categories with low success, recurring missing knowledge or repeated teaching, and agents with low success.
 
     A daily job evaluates every active Topic and Category over a trailing
-    window and records at most one open finding per node and kind. While the
-    `agent_instruction_proposals` switch is on it also evaluates every named
-    agent against the rest of the instance on the same Topics, records at
-    most one open agent finding per agent, and keeps its `qualification` for
-    an Instruction Proposal current; while that switch is off agent findings
-    are left out. A finding resolves itself once its condition has stayed
+    window and records at most one open finding per node and kind. It also
+    evaluates every named agent against the rest of the instance on the same
+    Topics, records at most one open agent finding per agent, and keeps its
+    `qualification` for an Instruction Proposal current. A finding resolves itself once its condition has stayed
     clear for a full window; it never changes anything by itself. `evidence`
     names sample conversations by key, so this read is audited. Answers
     `404` while session analysis is off.
     """
     repo = session_topic_findings_repo()
     require_findings_on()
-    agents = agent_findings_on()
     skills = skill_proposals_on()
     rows = repo.findings(
         statuses=tuple(status) if status else None,
@@ -182,12 +175,12 @@ def list_findings(
         level=level,
         node_id=node_id,
         agent_id=agent_id,
-        include_agents=agents,
+        include_agents=True,
         limit=limit,
     )
     return {
         "availability": availability(),
-        "counts": repo.counts(include_agents=agents),
+        "counts": repo.counts(include_agents=True),
         "findings": [_finding(r, skills=skills) for r in rows],
     }
 
@@ -198,13 +191,12 @@ def dismiss_finding(finding_id: str, user: dict = Depends(require_admin)) -> dic
 
     It stops flagging its node or agent. The same node or agent and kind are
     flagged again only after the condition has stayed clear for a full window
-    and then returns. An agent finding answers `404` while the
-    `agent_instruction_proposals` switch is off.
+    and then returns.
     """
     repo = session_topic_findings_repo()
     require_findings_on()
     current = repo.get(finding_id)
-    if current is None or (current.get("agent_id") and not agent_findings_on()):
+    if current is None:
         raise HTTPException(status_code=404, detail={"code": "not_found", "message": f"no finding {finding_id}"})
     try:
         row = repo.dismiss(finding_id, user_id=user["id"], now=datetime.now(UTC))

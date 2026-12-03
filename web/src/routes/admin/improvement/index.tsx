@@ -31,7 +31,6 @@ import {
   REVIEW_GUIDE_MENU,
   topicFindingsOn,
   reviewRoles,
-  teamHintOn,
 } from '../../../features/improvement/paths'
 import {
   decidedColumns,
@@ -110,7 +109,7 @@ function ReviewRoute() {
   const isAdmin = bootstrap.user.is_admin
   const roles = reviewRoles(bootstrap)
   const autopilot = autopilotOn(bootstrap)
-  const checksLead = !autopilot && bootstrap.switches?.learned_check_results === true
+  const checksLead = !autopilot
 
   const status = VIEW_STATUS[view]
   const domains = useQuery({ queryKey: ['improvement', 'domains'], queryFn: client.domains })
@@ -148,13 +147,7 @@ function ReviewRoute() {
   const open = (row: ProposalSummary) => void navigate({ href: linkFor(row) })
   const knownDomains = domains.data ?? []
   const columns = waiting
-    ? waitingColumns(
-        isAdmin,
-        knownDomains,
-        linkFor,
-        topicFindingsOn(bootstrap),
-        teamHintOn(bootstrap),
-      )
+    ? waitingColumns(isAdmin, knownDomains, linkFor, topicFindingsOn(bootstrap))
     : decidedColumns(isAdmin, knownDomains, linkFor)
   const conflictView = isConflictFilter(search.f)
   const chosen = useMemo(() => rows?.filter((row) => selected.has(row.id)) ?? [], [rows, selected])

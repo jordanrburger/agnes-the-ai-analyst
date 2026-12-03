@@ -26,7 +26,6 @@ class MemoryReviewPageData(BaseModel):
     topic_findings: bool | None = None
     skill_proposals: bool | None = None
     curated_domain_ids: list[str] | None = None
-    team_hint: bool | None = None
     data_requests: bool | None = None
     curator_routing: bool | None = None
     business_owner_routing: bool | None = None
@@ -222,7 +221,7 @@ def chat_page_data(request: Request, user: dict = Depends(get_current_user)):
         "stream_block_sealing": bool(switch_value("chat_stream_block_sealing")),
         "merge_follow_ups": bool(switch_value("chat_merge_follow_ups")),
         "quick_choices": bool(switch_value("quick_choices")),
-        "question_offers": bool(switch_value("corporate_memory_v2") and switch_value("memory_question_offers")),
+        "question_offers": bool(switch_value("corporate_memory_v2")),
         "decision_offers": decision_offers_on(),
         "message_max_chars": chat_message_max_chars(),
     }

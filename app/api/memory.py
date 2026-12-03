@@ -398,7 +398,7 @@ class QuestionAsksHealthOut(BaseModel):
     escalated: int = Field(
         0,
         description="Inbox asks a curator passed to the domain's Decision Owners as a Decision Request in the last "
-        "7 days, while `memory_business_owner_routing` is on.",
+        "7 days.",
     )
 
 
@@ -411,7 +411,7 @@ class PipelineOut(BaseModel):
     question_asks: QuestionAsksHealthOut | None = Field(
         default=None,
         description="Asks to the person most likely to know an open question, over the last 7 days whatever `days` "
-        "is. Null while `memory_question_routing` is off.",
+        "is. Null while `corporate_memory_v2` is off.",
     )
     authors_outside_listed_groups: int = Field(
         default=0,
@@ -458,7 +458,7 @@ class PipelineOut(BaseModel):
     question_offers: QuestionOffersOut | None = Field(
         default=None,
         description="Open knowledge questions offered in chat in the window and what became of them; null while "
-        "the memory_question_offers switch is off.",
+        "corporate memory is off or chat user memory is unavailable.",
     )
     decision_offers: DecisionOffersOut | None = Field(
         default=None,
@@ -607,7 +607,7 @@ def get_my_owner_digest(user: dict = Depends(require_person_credential)) -> Owne
     """What waits on you as an owner of a memory domain, passed-on items first, then the most asked and the oldest:
     the open questions you were asked, the memory proposals you may decide and the open Decision Requests for the
     domains you hold decision rights on. The same list as your Owner digest notification, read now. Only your own
-    items; `404 not_found` while business-owner routing (`memory_business_owner_routing`) is off."""
+    items; `404 not_found` while corporate memory (`corporate_memory_v2`) is off."""
     from src.corporate_memory.owner_digest import waiting_for
     from src.corporate_memory.question_routing import owners_on
 
@@ -733,13 +733,10 @@ def memory_use_report(
     days: int = Query(30, ge=1, le=90),
     _user: dict = Depends(require_admin),
 ) -> UseReportOut:
-    """Whether approved memory items are used when they apply, over the last `days` days of conversations session analysis has analysed: per active organisation item, the conversations it was loaded into, searched for and cited in, the context it cost, and candidate misses, conversations it could have reached where it was neither loaded nor cited and whose Topic or task summary matches it. Candidates are not confirmed. Searched and cited are told apart only in chat; analyst conversations report `retrieved_unsplit`. Counts and item titles only. Without transcript access the searched, cited and candidate counts are null. `404` while the `memory_use_report` switch is off. Admin only."""
+    """Whether approved memory items are used when they apply, over the last `days` days of conversations session analysis has analysed: per active organisation item, the conversations it was loaded into, searched for and cited in, the context it cost, and candidate misses, conversations it could have reached where it was neither loaded nor cited and whose Topic or task summary matches it. Candidates are not confirmed. Searched and cited are told apart only in chat; analyst conversations report `retrieved_unsplit`. Counts and item titles only. Without transcript access the searched, cited and candidate counts are null. Admin only."""
     from app.auth.super_admin import reads_transcript_derived
-    from app.switches import switch_value
     from src.corporate_memory.use_report import compute_use_report
 
-    if not switch_value("memory_use_report"):
-        raise HTTPException(status_code=404, detail={"error": "not_found"})
     body = compute_use_report(days, datetime.now(UTC), transcripts=reads_transcript_derived(_user))
     return UseReportOut(**body)
 

@@ -5,8 +5,6 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 
-SWITCH = "memory_question_routing"
-OWNER_SWITCH = "memory_business_owner_routing"
 METRIC_OWNER = "metric_owner"
 TEACHER = "teacher"
 CURATOR = "curator"
@@ -20,13 +18,13 @@ _NON_WORD = re.compile(r"[^a-z0-9]+")
 def asks_on() -> bool:
     from app.switches import switch_value
 
-    return bool(switch_value("corporate_memory_v2")) and bool(switch_value(SWITCH))
+    return bool(switch_value("corporate_memory_v2"))
 
 
 def owners_on() -> bool:
     from app.switches import switch_value
 
-    return bool(switch_value("corporate_memory_v2")) and bool(switch_value(OWNER_SWITCH))
+    return bool(switch_value("corporate_memory_v2"))
 
 
 @dataclass(frozen=True)

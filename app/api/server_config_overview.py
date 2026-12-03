@@ -989,10 +989,7 @@ def build_overview_response() -> ServerConfigOverviewResponse:
     else:
         areas["data"] = AreaStatus(status="off", summary="No data source connected")
 
-    analysis = get_value("session_analysis", "enabled", default=False)
-    analysis_on = (
-        analysis if isinstance(analysis, bool) else str(analysis).strip().lower() in ("1", "true", "yes", "on")
-    )
+    analysis_on = bool(switch_value("session_analysis"))
     areas["knowledge"] = AreaStatus(
         status="ok" if analysis_on else "off",
         summary="Session analysis on" if analysis_on else "Session analysis off",

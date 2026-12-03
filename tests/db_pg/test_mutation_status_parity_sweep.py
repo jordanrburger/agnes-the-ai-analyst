@@ -81,6 +81,12 @@ _SKIP_SUBSTR = (
 # /api/graph/corrections/{subject_kind}/{subject_id}` are path-param routes,
 # out of scope for the same construction reason as `claims` above.
 _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
+    "POST /api/admin/session-analysis/correct-refusal-checks": (
+        "session analysis is Postgres-only (session_facets); the route is refused with the typed 501 on DuckDB"
+    ),
+    "POST /api/admin/session-analysis/snapshots": (
+        "session_analysis_snapshots_repo() is Postgres-only (0586_session_analysis_snapshots, A3 ratchet); the route is refused with the typed 501 on DuckDB"
+    ),
     "PATCH /api/v1/own-settings": (
         "the default agent's own setup (personal_agents, standing instructions, own schedules and settings) is Postgres-only; the chief_of_staff gate answers the typed 501 on DuckDB"
     ),

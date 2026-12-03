@@ -1280,7 +1280,7 @@ off the archive and the tool listing are what they were.
 
 ### Open knowledge questions offered under an answer
 
-Off by default (`memory_question_offers`, needs `corporate_memory_v2`), web
+On while `corporate_memory_v2` is on and agent profiles are available, web
 chat only, both providers. Nothing changes in the runtime: no turn note, no
 rules file, no tool. After a turn ends with an answer, the web chat calls
 `POST /api/chat/{chat_id}/question-offer` with the turn id; the server decides

@@ -376,7 +376,7 @@ admins'. A session you marked private with `/agnes-private` (Codex:
 
 ## Your conversations and shared knowledge
 
-When your admin has turned on company memory, session analysis notes the
+Unless your admin has turned company memory off, session analysis notes the
 moments in your conversations where you teach or correct the agent, such as
 how a metric is really calculated. Those notes can become shared knowledge
 that other analysts draw on, but only after an admin or a domain owner

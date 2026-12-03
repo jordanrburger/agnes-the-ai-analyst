@@ -101,6 +101,12 @@ def test_retired_key_can_still_be_cleared_with_null(seeded_app):
         "product_events_access_denials",
         "claude_enterprise_analytics",
         "settings_card_outcomes",
+        "memory_team_hint_scope",
+        "learned_check_results",
+        "agent_instruction_proposals",
+        "session_projection_incremental",
+        "session_topic_name_fit_check",
+        "memory_check_backfill",
     ],
 )
 def test_a_retired_feature_switch_left_in_the_overlay_is_ignored_hidden_and_clearable(seeded_app, key):

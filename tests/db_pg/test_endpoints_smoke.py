@@ -1694,14 +1694,9 @@ class TestMemoryLoopReadsSmoke:
         assert c.get("/api/memory/pipeline", headers=_analyst_headers(seeded_app_both)).status_code == 403
 
     def test_use_report_is_admin_only_and_404_while_its_switch_is_off(self, seeded_app_both, monkeypatch):
-        from app import switches
 
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
         assert c.get("/api/memory/use-report", headers=_analyst_headers(seeded_app_both)).status_code == 403
-        off = c.get("/api/memory/use-report", headers=h)
-        assert off.status_code == 404 and off.json()["detail"]["error"] == "not_found", off.text
-        real = switches.switch_value
-        monkeypatch.setattr(switches, "switch_value", lambda name: name == "memory_use_report" or real(name))
         on = c.get("/api/memory/use-report", headers=h)
         expected = 501 if seeded_app_both["backend"] == "duckdb" else 200
         assert on.status_code == expected, on.text
@@ -1751,14 +1746,9 @@ class TestMemoryOpenQuestionsSmoke:
 
 class TestMemoryQuestionDecideSmoke:
     def test_every_route_answers_on_both_backends(self, seeded_app_both, monkeypatch):
-        from app import switches
 
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
         base = "/api/memory/open-questions"
-        assert c.post(f"{base}/q_x/draft", json={}, headers=h).json()["detail"]["error"] == "not_found"
-        real = switches.switch_value
-        on = {"corporate_memory_v2", "memory_question_decide"}
-        monkeypatch.setattr(switches, "switch_value", lambda name: name in on or real(name))
         responses = [
             c.post(f"{base}/q_x/draft", json={}, headers=h),
             c.post(f"{base}/q_x/resolution", json={"target": "decision", "text": "Yes."}, headers=h),
@@ -1776,16 +1766,11 @@ class TestMemoryQuestionDecideSmoke:
 
 class TestMemoryQuestionOffersSmoke:
     def test_every_route_answers_on_both_backends(self, seeded_app_both, monkeypatch):
-        from app import switches
 
         c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
         pref = "/api/me/preferences/question-offers"
-        assert c.get(pref, headers=h).status_code == 404
         from app.api import memory_question_offers
 
-        real = switches.switch_value
-        on = {"corporate_memory_v2", "memory_question_offers"}
-        monkeypatch.setattr(switches, "switch_value", lambda name: name in on or real(name))
         monkeypatch.setattr(memory_question_offers, "offers_on", lambda: True)
         responses = [
             c.get(pref, headers=h),
@@ -1877,13 +1862,9 @@ class TestMemoryOwnerDigestSmoke:
 
 class TestMemorySourceGapsSmoke:
     def test_every_route_answers_on_both_backends(self, seeded_app_both, monkeypatch):
-        from app import switches
 
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
         base = "/api/memory/source-gaps"
-        assert c.get(base, headers=h).status_code == 404
-        real = switches.switch_value
-        monkeypatch.setattr(switches, "switch_value", lambda name: name == "memory_curator_routing" or real(name))
         responses = [
             c.get(base, headers=h),
             c.put(f"{base}/prop_x/domain", json={"domain_id": None}, headers=h),
@@ -7066,12 +7047,6 @@ class TestSessionAnalysisSmoke:
         assert body["launch"]["source"] is None
 
     def test_snapshots_round_trip_on_pg_and_fail_clean_on_duckdb(self, seeded_app_both, monkeypatch):
-        from app import switches
-
-        real = switches.switch_value
-        monkeypatch.setattr(
-            switches, "switch_value", lambda name: True if name == "session_analysis_snapshots" else real(name)
-        )
         env = seeded_app_both
         c, h = env["client"], self._headers(env)
         r = c.post("/api/admin/session-analysis/snapshots", json={"label": "At launch"}, headers=h)

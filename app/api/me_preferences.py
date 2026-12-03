@@ -132,7 +132,7 @@ class QuestionOffers(BaseModel):
 
 
 def _require_question_offers() -> None:
-    if not (switches.switch_value("corporate_memory_v2") and switches.switch_value("memory_question_offers")):
+    if not switches.switch_value("corporate_memory_v2"):
         raise HTTPException(status_code=404, detail={"error": "question_offers_disabled"})
 
 

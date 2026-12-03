@@ -2,7 +2,7 @@
 
 The rebuilt Corporate Memory: an item store with full revision history and a
 review queue that admins and domain curators decide proposals through.
-Off by default (`corporate_memory_v2.enabled`), Postgres-only. This
+On by default (`corporate_memory_v2.enabled`, a kill switch), Postgres-only. This
 page covers what M2a, M2b, M3, M4, M5a and M5b ship. It is the only corporate memory: the
 legacy store (`knowledge_items` with its votes, Required flag, dismissals,
 contradictions, relations, verification evidence, item↔domain junction and
@@ -134,10 +134,9 @@ corporate_memory_v2:
   `resolving_author` on the owner path). The tick's stats report
   `auto_applied`.
 
-  **Settling proposals the checks show no gain for** (the
-  `memory_settle_unproven` switch, `corporate_memory_v2.settle_unproven`,
-  default `false`; only under `auto`). A proposal whose checks end `no_lift`
-  normally waits for a person. With the switch on:
+  **Settling proposals the checks show no gain for** (only under `auto`).
+  Under `review` a proposal whose checks end `no_lift` waits for a person.
+  Under `auto`:
   - *Already known.* A `create` whose checks pass every answer without the
     item (baseline rate 1.0) and do no better with it is rejected by policy:
     `decided_by` is empty, `policy_decision` is `auto`, the decision note says
@@ -158,8 +157,8 @@ corporate_memory_v2:
     arms again, or the proposal has a check a person wrote, it closes as
     `unproven` and waits for a person, shown as "checks could not show this
     helps". A statement edit starts the history over.
-  Any action can be redrafted; only a `create` is ever closed. With the
-  switch off or under `review`, both cases end `no_lift` as before.
+  Any action can be redrafted; only a `create` is ever closed. Under
+  `review`, both cases end `no_lift`.
 - **`min_distinct_users`** — consulted under `auto` only; bounded 1-50,
   default 2.
 - **`auto_audience_hints`** — consulted under `auto` only; a list from
@@ -394,14 +393,14 @@ no one receives is dropped like an unknown id.
 Every proposal carries the signal's `audience_hint` in its payload
 (`org-wide`, `team` or `personal`; signals captured before 2026-10 may also
 carry `engagement`, which is treated like `team` except that it is never
-auto-applied). Without the `memory_team_hint_scope` switch and without
-`knowledge_groups`, every proposal the agent writes has `scope: all`. A lesson
+auto-applied). Without `knowledge_groups`, a proposal the agent writes has
+`scope: all` unless its team hint narrows it (below). A lesson
 whose hint is not `org-wide` waits for a reviewer, unless the admin has added
 `team` to `auto_audience_hints` and the hint is `team`; a `personal` hint
 always waits. The reviewer narrows its scope to the right `group:<id>` when
 approving it, or rejects it.
 
-**Team hints (`memory_team_hint_scope`).** With the switch on and no
+**Team hints.** With no
 `knowledge_groups` listed, a `team`-hinted memory proposal is scoped to its
 author's groups, leaving out system groups and any group every active person
 belongs to (`knowledge_scope.team_scope`). One group: `scope: group:<id>` and
@@ -1304,10 +1303,10 @@ Four keys under `corporate_memory_v2`, read on every call:
   when the attempts that did not run could not undo it: for some check, the
   runs with the change, even if every remaining one passed, stay below the runs
   without it, even if every remaining one failed. Otherwise it reads `no_lift`.
-  With both rates present `memory_settle_unproven` treats it like any finished
+  With both rates present, settling under `auto` treats it like any finished
   evaluation: 0 and 0 is redrafted once, then `unproven` (a redrafted
   evaluation that stops early again takes the same path). In every case
-  `memory_settle_unproven` acts only on what the finished attempts prove, never
+  settling acts only on what the finished attempts prove, never
   on a guess about the runs that did not happen:
   - every attempt without the change ran and was right, and no run with it has
     failed: the create is already known whatever the rest would have shown, so
@@ -1667,10 +1666,9 @@ dismiss <id> [--note …] | reopen <id>`. Audit actions:
 `memory.open_question_reopened`; the list and the single question are
 audited as `memory.signals_browse`.
 
-#### Decided in place (`memory_question_decide`)
+#### Decided in place
 
-Behind the rollout switch `memory_question_decide` (off by default, needs
-`corporate_memory_v2`; Postgres-only), an admin decides an open question from
+With `corporate_memory_v2` on (Postgres-only), an admin decides an open question from
 its panel and the people who asked are told. Code:
 `src/corporate_memory/question_decide.py` and
 `src/corporate_memory/improvements.py`.
@@ -1736,10 +1734,9 @@ questions draft|decide`, `agnes admin memory improvements`. Audit actions:
 `memory.open_question_draft`, `memory.open_question_resolved`,
 `memory.improvements_read`.
 
-#### Offered in chat (`memory_question_offers`)
+#### Offered in chat
 
-Behind the rollout switch `memory_question_offers` (off by default, needs
-`corporate_memory_v2` and agent profiles, since the person's off switch
+With `corporate_memory_v2` and agent profiles on (the person's off switch
 lives on Settings → Memory; Postgres-only, no LLM calls), an open question is
 offered to a person who may know the answer, in their own web chat, as a line
 under a finished answer: "Colleagues have asked: *question* Do you know?" with
@@ -1801,7 +1798,7 @@ written from another person's conversation.
   `teacher`, `curator`, `admin`). `expire_before(cutoff, channel=…)` closes
   unanswered asks as `expired` and returns them. Loop health (`GET /api/memory/pipeline`, `agnes admin memory
   pipeline`) reports `question_offers`: asked, answered, not me and
-  unanswered in the window, null while the switch is off.
+  unanswered in the window, null while `corporate_memory_v2` or agent profiles are off.
 
 Audit actions: `memory.question_offer_requested` (params say whether one was
 offered), `memory.question_offer_answered`, `memory.question_offer_declined`,
@@ -2040,9 +2037,9 @@ evaluation per revision (`audience_not_checkable` for a group item,
 names none) and is never proposed for
 update on that basis.
 
-**Items applied without a check** (`memory_check_backfill`, off by default).
+**Items applied without a check.**
 An item applied without memory checks is never due, because only items with
-an active check are. With the switch on, a tick that has fewer than three
+an active check are. A tick that has fewer than three
 items due, did not stop on the budget, and still has room in today's check
 budget drafts checks for one such item: active, shared with everyone or a
 group, no active check, changed longest ago. That includes an item whose
@@ -2250,8 +2247,8 @@ storing. Off, every step below behaves as described in the rest of this document
    or behind the endpoint, because the thresholds were measured on it (cosine 0.50 for closing, 0.75 for merge
    suggestions, brain-next 1 Dec 2026); with another model or no embedding source every shortlist stays
    words-only. An item without a vector yet is simply not shortlisted by meaning.
-   The same vectors add close-in-meaning groups and gaps to `suggested_merges` on the admin lists. With
-   `memory_gap_merge_complete_linkage` on, a gap close in meaning is offered only when it matches every gap
+   The same vectors add close-in-meaning groups and gaps to `suggested_merges` on the admin lists. A
+   gap close in meaning is offered only when it matches every gap
    already offered, by words or by meaning. The question inbox keeps to word look-alikes: a match by meaning
    alone never counts as covered by another person's pending ask.
 6. **No card for a company note.** In web chat the agent's `remember` call with `scope=organization` is allowed
@@ -2434,8 +2431,7 @@ Both responses carry `honest_numbers: true` and the page reads them:
 ### Memory use report
 
 Impact says whether a conversation an item reached went well; it cannot say whether the item was
-used, or whether an item that applied never arrived. With the `memory_use_report` switch on
-(`corporate_memory_v2.use_report`, off by default), `GET /api/memory/use-report?days=30`
+used, or whether an item that applied never arrived. `GET /api/memory/use-report?days=30`
 (`agnes admin memory use-report [--days N] [--json]`, admin only) counts that per active
 organisation item, over the window's conversations that session analysis analysed and that sit
 on a taxonomy path, the same set impact counts:
@@ -2808,7 +2804,6 @@ Enabling an instance is an admin action on that instance: settings in `/admin/se
 | `corporate_memory_v2.recheck_interval_days` | — | `14` | M6 default. |
 | `corporate_memory_v2.stale_after_days` | — | `90` | M6 default; a two-week pilot never reaches it. |
 | `corporate_memory_v2.trust_upstream_approval` | `memory_trust_upstream_approval` | `false` | Kai's approval does not count as review by default (spec row 9). |
-| `corporate_memory_v2.settle_unproven` | `memory_settle_unproven` | `false` | Rollout: settles no-gain proposals under `auto` only. |
 | `semantic_layer.annotations_enabled` | `semantic_annotations` | `true` | Source-gap proposals can be applied as semantic annotations (spec §5.10). |
 
 ### Operator steps after the settings

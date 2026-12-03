@@ -10469,8 +10469,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Conversation facet extraction — distills every conversation, chat "
                 "and uploaded analyst session alike, into PII-free facets (task "
                 "category, outcome, success verdict) aggregated at "
-                "/admin/session-analysis. OFF by default because it COSTS ONE LLM "
-                "CALL PER CONVERSATION: turning it on starts a pass over existing "
+                "/admin/session-analysis. On by default; it COSTS ONE LLM CALL PER "
+                "CONVERSATION, so turn it off on an instance with no model provider "
+                "or a tight budget. Turning it back on starts a pass over existing "
                 "history, so price it first at POST "
                 "/api/admin/session-analysis/backfill/estimate. Postgres-only. "
                 "The scheduler picks up a change within about a minute, "
@@ -10704,20 +10705,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "range and new snapshots start here. Empty: the first analysed conversation."
             ),
         },
-        "snapshots": {
-            "kind": "object",
-            "hint": (
-                "Saved, dated snapshots of adoption and success by Conversation Theme on "
-                "/admin/session-analysis, to list, compare and export as Markdown or CSV."
-            ),
-            "fields": {
-                "enabled": {
-                    "kind": "bool",
-                    "default": _flag_default_path(("session_analysis", "snapshots", "enabled"), False),
-                    "hint": "Off by default. Applies on the next page load, no restart.",
-                },
-            },
-        },
         "hierarchy": {
             "kind": "object",
             "hint": (
@@ -10744,23 +10731,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "string",
                     "default": "",
                     "hint": "The model for this check. Use the cheapest one this instance can call.",
-                },
-            },
-        },
-        "brain_use": {
-            "kind": "object",
-            "hint": (
-                "Brain definitions used and accepted: which Brain definitions each analysed conversation got and "
-                "whether its answer used them, judged in the same analysis call."
-            ),
-            "fields": {
-                "enabled": {
-                    "kind": "bool",
-                    "default": _flag_default_path(("session_analysis", "brain_use", "enabled"), False),
-                    "hint": (
-                        "Off by default. Adds input tokens only to conversations that got a definition; no extra "
-                        "call and no backfill."
-                    ),
                 },
             },
         },
@@ -11053,9 +11023,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "object",
                     "hint": (
                         "Agent findings: the same daily job also flags a named agent whose conversations succeed "
-                        "well below the rest of the instance on the same Topics. Needs "
-                        "`features.agent_instruction_proposals` on. The floors on people, Topics and one person's "
-                        "share can be made stricter, never looser."
+                        "well below the rest of the instance on the same Topics. The floors on people, Topics and "
+                        "one person's share can be made stricter, never looser."
                     ),
                     "fields": {
                         "gap_points": {
@@ -11212,7 +11181,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("corporate_memory_v2", "enabled", False),
             "hint": (
-                "The rebuilt corporate memory. When on, session analysis records what users "
+                "The rebuilt corporate memory, on by default. When on, session analysis records what users "
                 "teach, correct or find missing as memory signals, listed at "
                 "GET /api/memory/signals. Costs one LLM call per lesson found. Needs session "
                 "analysis on. Postgres-only. Takes effect on the next extraction, no restart. "
@@ -11362,21 +11331,12 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "approval_policy are not consulted. Everything else still waits for a person."
             ),
         },
-        "settle_unproven": {
-            "kind": "bool",
-            "default": False,
-            "hint": (
-                "Under approval_policy: auto, settle proposals whose checks show no gain: a new item the "
-                "assistant already answers right without closes as already known, and checks that fail with "
-                "and without it are drafted again once before the proposal waits for a person."
-            ),
-        },
         "question_domain_coverage": {
             "kind": "float",
             "default": 0.75,
             "hint": (
                 "How much of a domain's wording an open question must cover before a suggested domain reaches the "
-                "domain owners without an admin confirming it, while question routing is on. Clamped 0.5-1.0."
+                "domain owners without an admin confirming it. Clamped 0.5-1.0."
             ),
         },
         "question_domain_margin": {
@@ -11387,42 +11347,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Clamped 1.0-10.0."
             ),
         },
-        "question_routing": {
-            "kind": "bool",
-            "default": False,
-            "hint": (
-                "Ask the person most likely to know each open question in their inbox, with Answer, Not me and "
-                "Dismiss, three asks a week at most per person."
-            ),
-        },
-        "business_owner_routing": {
-            "kind": "bool",
-            "default": False,
-            "hint": (
-                "Route open questions and memory proposals to their domain owners and Decision Owners, let "
-                "domain owners ask the Decision Owners to decide, and send each owner a digest of what waits on them."
-            ),
-        },
         "owner_digest_days": {
             "kind": "int",
             "default": 7,
             "hint": "How often each owner gets the digest of what waits on them, in days. Clamped 1-30.",
-        },
-        "curator_routing": {
-            "kind": "bool",
-            "default": False,
-            "hint": (
-                "Suggest a domain for open questions and source gaps for admins to confirm, sort questions by "
-                "how many people asked, offer duplicates for merging, and let admins resolve or dismiss gaps."
-            ),
-        },
-        "gap_merge_complete_linkage": {
-            "kind": "bool",
-            "default": False,
-            "hint": (
-                "Suggest merging source gaps only when every gap in a group is worded like every other one, so a "
-                "chain of look-alike pairs does not join unrelated gaps. Needs routing to domain owners on."
-            ),
         },
         "decision_offers": {
             "kind": "bool",
@@ -11437,37 +11365,12 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": False,
             "hint": "Show the same decision cards in Claude Code in Agnes workspaces, as a note to the person.",
         },
-        "question_offers": {
-            "kind": "bool",
-            "default": False,
-            "hint": (
-                "Offer an open knowledge question under a finished chat answer when the conversation is on its topic: "
-                "Answer or Not me, once per conversation and three times a week at most per person."
-            ),
-        },
-        "question_decide": {
-            "kind": "bool",
-            "default": False,
-            "hint": (
-                "Decide an open question in place: see who asked, draft an answer with Agnes, approve it as a memory "
-                "item, decision or metric note in one step, notify the people who asked, and export the Improvement "
-                "Summary as Markdown."
-            ),
-        },
         "use_judge": {
             "kind": "bool",
             "default": False,
             "hint": (
                 "Memory use judge: let a super admin run a capped, paid check of whether loaded or missed items "
                 "applied to a conversation and were used in its answer."
-            ),
-        },
-        "use_report": {
-            "kind": "bool",
-            "default": False,
-            "hint": (
-                "Memory use report: per approved item, the conversations it was loaded into, searched for and "
-                "cited in, its context cost, and conversations it may have missed."
             ),
         },
     },
@@ -13358,15 +13261,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "OFF: dialogs and side panels close at once."
             ),
         },
-        "learned_check_results": {
-            "kind": "bool",
-            "default": _flag_default("features", "learned_check_results", False),
-            "hint": (
-                "Brain -> Learned shows each waiting proposal's check result and offers Approve only on "
-                "verified ones; Review stops leading with Approve on proposals that failed or are not "
-                "checked yet. OFF: one-click Approve on every waiting proposal."
-            ),
-        },
         "admin_apps_status_marks": {
             "kind": "bool",
             "default": _flag_default("features", "admin_apps_status_marks", False),
@@ -13548,15 +13442,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "duplicates. OFF by default. Takes effect on the next report."
             ),
         },
-        "memory_team_hint_scope": {
-            "kind": "bool",
-            "default": _flag_default("features", "memory_team_hint_scope", False),
-            "hint": (
-                "New knowledge hinted as one team's reaches only the author's group; an author in several groups "
-                "waits for a person. Review shows the hint and flags knowledge reaching everyone on one person's "
-                "word. OFF by default. Takes effect on the next run of the improvement agent."
-            ),
-        },
         "brain_fast_path": {
             "kind": "bool",
             "default": _flag_default("features", "brain_fast_path", False),
@@ -13583,15 +13468,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "What the Brain learned: a page in the Brain Space that shows what changed in company memory and "
                 "why, with Undo for people who may retire memory and the refusals for admins. Needs Brain "
                 "pages on. OFF by default. Takes effect on the next page load."
-            ),
-        },
-        "agent_instruction_proposals": {
-            "kind": "bool",
-            "default": _flag_default("features", "agent_instruction_proposals", False),
-            "hint": (
-                "Agent findings: the daily Topic Findings job also lists named agents whose conversations keep "
-                "failing across Topics, and whether each qualifies for an Instruction Proposal. Needs Topic "
-                "Findings on. OFF by default. Takes effect on the next daily run and page load."
             ),
         },
         "mcp_skill_read": {
@@ -13784,35 +13660,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "be read, changed or published. Takes effect on the next request."
             ),
         },
-        "session_projection_incremental": {
-            "kind": "bool",
-            "default": _flag_default("features", "session_projection_incremental", False),
-            "hint": (
-                "Project live Claude Code and Codex telemetry sessions incrementally: each projection job re-reads "
-                "only the last 15 minutes of events instead of the whole session, with the same usage rows, and "
-                "falls back to a full projection whenever it cannot prove them equal. Each job result names the "
-                "path it took. OFF by default. Takes effect on the next job. Needs a Postgres-backed instance."
-            ),
-        },
-        "session_projection_reattribution": {
-            "kind": "bool",
-            "default": _flag_default("features", "session_projection_reattribution", False),
-            "hint": (
-                "When a marketplace change (a curated plugin added, a store entity approved, hidden or archived) "
-                "changes how invocations are attributed, update the attribution of each live session's usage events "
-                "in place on its next projection instead of projecting the whole session again. Same usage rows. "
-                "Needs incremental projection. OFF by default. Takes effect on the next job."
-            ),
-        },
-        "session_projection_merged_incremental": {
-            "kind": "bool",
-            "default": _flag_default("features", "session_projection_merged_incremental", False),
-            "hint": (
-                "Project a live session incrementally after its uploaded transcript was merged into its telemetry, "
-                "instead of projecting the whole session on every batch. Same usage rows. Needs incremental "
-                "projection. OFF by default. Takes effect on the next job."
-            ),
-        },
         "usage_visible_to_everyone": {
             "kind": "bool",
             "default": _flag_default("features", "usage_visible_to_everyone", False),
@@ -13821,23 +13668,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "reads everyone's sessions there, except sessions their owner marked private. agnes_sessions, "
                 "telemetry events, turns, LLM calls, the audit log, issue reports and transcripts stay each "
                 "person's own. OFF by default. Takes effect on the next query."
-            ),
-        },
-        "memory_check_backfill": {
-            "kind": "bool",
-            "default": _flag_default("features", "memory_check_backfill", False),
-            "hint": (
-                "Draft memory checks for applied items that have none, one item per re-check tick within the "
-                "daily check budget, so the scheduled re-check covers them. Takes effect on the next re-check tick."
-            ),
-        },
-        "memory_check_measured_estimate": {
-            "kind": "bool",
-            "default": _flag_default("features", "memory_check_measured_estimate", False),
-            "hint": (
-                "Count each re-queued memory check at the mean cost of the checks that finished in the last 7 days "
-                "instead of the most it could cost, so more checks that waited for budget run each day. Needs "
-                "budget recovery on. Takes effect on the next check run."
             ),
         },
         "agent_git_github_app": {
@@ -14093,15 +13923,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "With graph_write_time_resolution or graph_auto_reconcile on, a Knowledge Graph name of three or more "
                 "words also matches one that differs only in which word it starts from. Never for a type whose "
                 "ontology marks a person's name. OFF by default. Requires a Postgres-backed instance."
-            ),
-        },
-        "session_topic_name_fit_check": {
-            "kind": "bool",
-            "default": _flag_default("features", "session_topic_name_fit_check", False),
-            "hint": (
-                "After each refit, Conversation Topics whose name no longer matches their conversations are "
-                "asked whether the name still fits, and renamed when it does not. Pinned names never change. "
-                "Warm refits also start new clusters where they help most, so more new Topics survive. OFF by default."
             ),
         },
         "personal_memory_capture": {
@@ -16577,6 +16398,82 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
         "instance. Send null to remove a leftover value."
     ),
     ("features", "keboola_export_full_refresh"): ("it is ignored. Send null to remove a leftover value."),
+    ("features", "memory_team_hint_scope"): (
+        "it is ignored; team hints on memory proposals are on wherever corporate_memory_v2 is on. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "learned_check_results"): (
+        "it is ignored; Brain › Learned and Review show each proposal's check result on every instance. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "agent_instruction_proposals"): (
+        "it is ignored; Topic Findings flag named agents on wherever session_analysis is on. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "session_projection_incremental"): (
+        "it is ignored; telemetry sessions are projected incrementally on every instance. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "session_projection_reattribution"): (
+        "it is ignored; telemetry sessions are projected incrementally on every instance. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "session_projection_merged_incremental"): (
+        "it is ignored; telemetry sessions are projected incrementally on every instance. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "memory_check_backfill"): (
+        "it is ignored; memory items applied without a check get one on wherever corporate_memory_v2 is on. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "memory_check_measured_estimate"): (
+        "it is ignored; check budget recovery uses measured evaluation costs on wherever corporate_memory_v2 is on. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "session_topic_name_fit_check"): (
+        "it is ignored; Topic names are checked after each refit on wherever session_analysis is on. "
+        "Send null to remove a leftover value."
+    ),
+    ("corporate_memory_v2", "settle_unproven"): (
+        "it is ignored; under approval_policy: auto, proposals whose checks show no gain are always settled. "
+        "Send null to remove a leftover value."
+    ),
+    ("corporate_memory_v2", "question_routing"): (
+        "it is ignored; open questions are routed to the people likely to know on wherever corporate_memory_v2 is on. "
+        "Send null to remove a leftover value."
+    ),
+    ("corporate_memory_v2", "business_owner_routing"): (
+        "it is ignored; questions and proposals reach their domain's business owners on wherever corporate_memory_v2 is on. "
+        "Send null to remove a leftover value."
+    ),
+    ("corporate_memory_v2", "curator_routing"): (
+        "it is ignored; questions and source gaps reach their domain's curators on wherever corporate_memory_v2 is on. "
+        "Send null to remove a leftover value."
+    ),
+    ("corporate_memory_v2", "gap_merge_complete_linkage"): (
+        "it is ignored; source gaps merge only when every gap is alike on wherever corporate_memory_v2 is on. "
+        "Send null to remove a leftover value."
+    ),
+    ("corporate_memory_v2", "question_offers"): (
+        "it is ignored; open questions are offered in chat on wherever corporate_memory_v2 is on. "
+        "Send null to remove a leftover value."
+    ),
+    ("corporate_memory_v2", "question_decide"): (
+        "it is ignored; admins decide open questions in place on wherever corporate_memory_v2 is on. "
+        "Send null to remove a leftover value."
+    ),
+    ("corporate_memory_v2", "use_report"): (
+        "it is ignored; the memory use report is on wherever corporate_memory_v2 is on. "
+        "Send null to remove a leftover value."
+    ),
+    ("session_analysis", "snapshots", "enabled"): (
+        "it is ignored; session analysis snapshots are on wherever session_analysis is on. "
+        "Send null to remove a leftover value."
+    ),
+    ("session_analysis", "brain_use", "enabled"): (
+        "it is ignored; the Brain definitions used metric is on wherever session_analysis is on. "
+        "Send null to remove a leftover value."
+    ),
     ("library", "auto_share_admin_uploads"): (
         "it is ignored; admin Library uploads are never shared with Everyone automatically. "
         "Send null to remove a leftover value."
