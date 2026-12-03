@@ -634,7 +634,3 @@ def error_connection(connection: str) -> dict:
     from app.api.source_credentials import CONNECTION_LABELS
 
     return {"key": connection, "label": CONNECTION_LABELS.get(connection, connection)}
-
-
-def _numbers_without_gates(live, query, viewer):
-    return live._run(query, viewer, sql=query.sql)
