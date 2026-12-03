@@ -132,6 +132,34 @@ someone saved in between: pull, rebase your commits onto theirs, and push
 again. Keep their change where your commit touches the same lines, and never
 force-push a draft.
 
+## 2b. Before touching code: can this sandbox build this app?
+
+Not every app follows the scaffold's build-at-deploy contract
+(`keboola-config/setup.sh` running `npm install && npm run build` inside the
+deploy container, `dist/` gitignored). Some apps commit a prebuilt `dist/`
+and their own `setup.sh` skips install+build entirely — check
+`keboola-config/setup.sh` and `.gitignore` for `dist/` before assuming either.
+
+If the app expects you to produce a build yourself (prebuilt-`dist/`
+contract), check this sandbox can actually do it before editing anything:
+
+    node -v && npm -v && npm ping
+    uname -m   # compare against any bundled native binary (esbuild, etc.)
+
+If either check fails, **do not hand-edit the compiled `dist/`** as a
+substitute for a real build. Instead:
+1. Commit the source change only, on the draft branch.
+2. Write the exact reason the build can't happen here (no npm registry /
+   wrong-arch binary / etc.) into the draft's `description` and the
+   managed repo's root `CLAUDE.md` maintained section (§6), not just a chat
+   reply.
+3. Tell the user which command a human with working npm needs to run, and
+   stop — do not promote or deploy from source alone.
+
+A hand-patched `dist/` is a last resort, not a routine path: if you take it,
+say so explicitly to the user (never silently), and flag in the same place
+that the next real `npm run build` must replace it.
+
 ## 3. Preview cadence
 
 **Showing an app that already exists** — the user says "show me X", "ozobraz
