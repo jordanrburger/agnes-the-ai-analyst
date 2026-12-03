@@ -8,7 +8,7 @@ export type ServerResources = components['schemas']['ServerResourcesResponse']
 export type SetupChain = components['schemas']['SetupChain']
 export type SetupStep = components['schemas']['app__api__admin_dashboard__SetupStep']
 
-export const ADMIN_OVERVIEW_KEY = ['admin-dashboard', 'overview'] as const
+export const ADMIN_OVERVIEW_KEY = ['improvement', 'admin-overview'] as const
 
 export function dashboardApi(api: ApiClient) {
   return {

@@ -65,7 +65,7 @@ function renderRail(at: string, can: Nav['can'] = {}, adminNav = admin) {
       <RouterProvider router={router} />
     </QueryClientProvider>,
   )
-  return router
+  return { router, queryClient }
 }
 
 beforeEach(() => {
@@ -95,11 +95,13 @@ describe('AppRail in admin mode', () => {
         attempts += 1
         return attempts === 1
           ? Response.json({}, { status: 500 })
-          : Response.json({ rail_waiting: { attention: { 'section:access': 2 }, hints: {} } })
+          : Response.json({
+              rail_waiting: { attention: { 'section:access': attempts }, hints: {} },
+            })
       })
       vi.stubGlobal('fetch', fetch)
       const fromDashboard = entry === '/dashboard'
-      const router = renderRail(
+      const { router, queryClient } = renderRail(
         entry,
         {},
         {
@@ -126,6 +128,8 @@ describe('AppRail in admin mode', () => {
       await act(() => router.navigate({ to: '/admin/users' }))
       expect(await within(access()).findByText('2')).toBeVisible()
       expect(attempts).toBe(2)
+      await act(() => queryClient.invalidateQueries({ queryKey: ['improvement'] }))
+      expect(await within(access()).findByText('3')).toBeVisible()
     },
   )
 
