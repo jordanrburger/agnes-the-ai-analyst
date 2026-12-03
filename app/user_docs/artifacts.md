@@ -1647,6 +1647,8 @@ What comes across, and what does not:
   over. A reference to a version the source had deleted is listed in the report.
 - Names and dates of the original authors are shown as "Originally Alice, 3 Oct 2026"
   next to your own name: they are what the file says, not accounts on this instance.
+- Reactions on comments are not exported or imported: a Reaction belongs to a person's
+  account here, and the file carries only names, so an imported comment starts with none.
 - Sharing, the reader link, passwords, webhooks and live-data settings are not imported
   and live data is switched off. Queries in the file are kept but inactive and listed in
   the report; publish a new version with them to run them here.
@@ -2526,6 +2528,9 @@ again to take it back, or click another to switch. Rest the pointer on a count
 to see who reacted. Anyone who may reply can react, on open and resolved
 comments alike, but never to their own comment, where the counts only show.
 Nobody is notified of a Reaction, and deleting a comment removes its Reactions.
+You can always take back a Reaction you gave, even after comments close. Only
+you, in your own browser, can react: a token, the command line or an assistant
+acting for you cannot.
 
 A reader opens the version readers see; an Editor reads the current version,
 and the version picker says which version readers see when it is another one.

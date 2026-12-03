@@ -5959,13 +5959,20 @@ Reactions: `PUT /api/artifacts/{id}/comments/{thread_id}/reactions`
 `{comment_id, reaction}` sets the caller's one Reaction (`up`, `down`,
 `heart`, or `null` to take it back) on the thread's opening comment or a
 reply, through `ArtifactsService.react`: the reply authority
-(`_require_comment_authority`, a visible thread, not in the trash), a person
-only (an agent principal or a guest is refused), never on their own comment.
-Every thread and reply the main-origin API returns carries
-`reactions: {counts, names, mine}`. Stored in `artifact_comment_reactions`
-(primary key `(target_id, user_id)`, cascading from the thread and the reply,
-a CHECK on the value set). No notification, no webhook event, no CLI or MCP
-write; the review page on the reader host does not show them yet.
+(`_require_comment_authority`, a visible thread, not in the trash), never on
+their own comment. Taking back one's own existing Reaction needs only a visible
+thread, so it stays possible after commenting closes or on a comment that
+became one's own through an account merge. Only a person in their own browser
+session reacts (`interactive_self`): a personal access token, an agent PAT, a
+brokered chat credential, a guest or an admin's view-as gets `403`. Every
+thread and reply the main-origin API returns carries
+`reactions: {counts, names, mine}`; agent-facing paths fence the names as
+untrusted text. Stored in `artifact_comment_reactions` (primary key
+`(target_id, user_id)`, indexes on the thread and the reply, cascading from
+both, a CHECK on the value set). No notification, no webhook event, no CLI or
+MCP write, and the ZIP export does not carry them (the file holds only names,
+so the import could not give a Reaction back to an account); the review page on
+the reader host does not show them yet.
 
 **Links work everywhere.** Every `agnes artifact …` command and every
 single-artifact `artifact_*` MCP tool accepts an artifact id, a share id, a
