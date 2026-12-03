@@ -438,12 +438,28 @@ def reply_to_thread(
     response_model_exclude_unset=True,
 )
 def set_comment_reaction(
-    thread_id: str, body: ReactionSet, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)
+    request: Request,
+    thread_id: str,
+    body: ReactionSet,
+    ctx: Any = Depends(_require_read),
+    svc: Any = Depends(_service),
 ) -> dict:
     """Set or take back your reaction (`up`, `down` or `heart`) on the thread's opening comment or one of its
     replies. Whoever may reply may react, never to their own comment (`403`). Answers the whole thread, each
-    comment with its `reactions`."""
+    comment with its `reactions`. Only a person in their own browser session reacts: a personal access token, an
+    agent, a chat credential or an admin's view-as get `403 interactive_session_required`."""
+    from app.artifacts.reader_auth import interactive_self
+
     user, pub, level = ctx
+    if interactive_self(request, user) is None:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error": "interactive_session_required",
+                "message": "a Reaction is a person's own signal: only that person in their own browser session can "
+                "give it, never an agent or a token acting for them",
+            },
+        )
     try:
         thread = svc.react(
             actor=_actor(user, level=level),

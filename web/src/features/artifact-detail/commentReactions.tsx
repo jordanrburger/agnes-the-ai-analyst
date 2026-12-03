@@ -119,6 +119,8 @@ export function useCommentReactions({
     (comment: Comment, threadId: string): CommentReactions => {
       const mine = comment.reactions?.mine ?? null
       const own = comment.mine === true
+      const canSet = mayReact && !own
+      const takeBackOnly = !canSet && mine !== null
       return {
         items: REACTIONS.map((r) => ({
           key: r.key,
@@ -127,16 +129,17 @@ export function useCommentReactions({
           count: comment.reactions?.counts?.[r.key] ?? 0,
           names: comment.reactions?.names?.[r.key] ?? [],
           mine: mine === r.key,
+          locked: takeBackOnly && r.key !== mine,
         })),
         onToggle:
-          mayReact && (!own || mine)
+          canSet || takeBackOnly
             ? (key) => {
                 const picked = REACTIONS.find((r) => r.key === key)
                 if (!picked) return
                 mutate({
                   threadId,
                   commentId: comment.id,
-                  reaction: own || picked.key === mine ? null : picked.key,
+                  reaction: canSet && picked.key !== mine ? picked.key : null,
                   before: mine,
                 })
               }

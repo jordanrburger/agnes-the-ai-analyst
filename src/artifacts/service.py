@@ -4379,7 +4379,8 @@ class ArtifactsService:
     def react(self, *, actor: Any, artifact_id: str, thread_id: str, comment_id: str, reaction: str | None) -> dict:
         """Set the caller's one reaction on a thread's opening comment or one
         of its replies, or take it back with ``None``. Whoever may reply may
-        react, never to their own comment; answers the whole thread."""
+        react, never to their own comment; taking back one's own Reaction
+        needs only a visible thread. Answers the whole thread."""
         if reaction is not None:
             _one_of("reaction", reaction, COMMENT_REACTIONS)
         if isinstance(actor, dict) and actor.get("pat_kind") == "agent_pat":
@@ -4388,7 +4389,6 @@ class ArtifactsService:
             )
         artifact = self._require(artifact_id)
         self._refuse_if_trashed(artifact)
-        self._require_comment_authority(actor, artifact)
         user_id = None if guest_of(actor) is not None else self._comment_author_id(actor)
         if not user_id:
             raise InsufficientLevel("a reaction needs a signed-in person")
@@ -4400,6 +4400,10 @@ class ArtifactsService:
             target = next((r for r in thread.get("replies") or [] if r.get("id") == comment_id), None)
         if target is None:
             raise NotFound("no such comment")
+        given = target.get("reactions") or {}
+        mine = next((key for key, people in given.items() if user_id in (people or [])), None)
+        if reaction is not None or mine is None:
+            self._require_comment_authority(actor, artifact)
         if reaction is not None and target.get("author_user_id") == user_id:
             raise InsufficientLevel("you cannot react to your own comment")
         try:

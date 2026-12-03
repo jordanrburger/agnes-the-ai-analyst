@@ -120,10 +120,16 @@ def test_a_reply_takes_its_own_reaction_but_never_its_authors(env):
     assert _react(env, env["owner"], env["reply"], "star").status_code == 422
 
 
-def test_reacting_needs_the_right_to_reply(env):
+def test_reacting_needs_the_right_to_reply_but_taking_back_does_not(env):
+    bob = _token("bob1")
+    assert _react(env, bob, env["thread"], "heart").status_code == 200
     closed = env["c"].patch(f"/api/artifacts/{env['id']}", json={"comments_open": False}, headers=env["owner"])
     assert closed.status_code == 200, closed.text
-    assert _react(env, _token("bob1"), env["thread"], "up").status_code == 403
+    assert _react(env, bob, env["thread"], "up").status_code == 403
+    taken_back = _react(env, bob, env["thread"], None)
+    assert taken_back.status_code == 200, taken_back.text
+    assert taken_back.json()["reactions"]["mine"] is None
+    assert _react(env, bob, env["thread"], None).status_code == 403
     assert _reaction_rows() == 0
 
 
@@ -161,4 +167,14 @@ def test_an_agent_credential_cannot_react_in_its_persons_name(env):
         app.dependency_overrides.pop(get_current_user, None)
     assert refused.status_code == 403, refused.text
     assert "agent" in refused.json()["detail"]["message"]
+    assert _reaction_rows() == 0
+
+
+def test_a_chat_credential_cannot_react_in_its_persons_name(env):
+    from app.auth.jwt import create_access_token
+
+    chat = _auth(
+        create_access_token("bob1", "bob1@test.com", extra_claims={"scope": "chat", "chat_session_id": "cs_any"})
+    )
+    assert _react(env, chat, env["thread"], "up").status_code == 403
     assert _reaction_rows() == 0

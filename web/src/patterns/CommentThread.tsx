@@ -15,6 +15,7 @@ export interface CommentReaction {
   count: number
   names: string[]
   mine: boolean
+  locked?: boolean
 }
 
 export interface CommentReactions {
@@ -100,7 +101,8 @@ export const commentReactionsHost = 'comment-reactions-host'
 
 export function CommentReactionsBar({ reactions }: { reactions: CommentReactions }) {
   const { onToggle, readOnlyReason } = reactions
-  const items = onToggle ? reactions.items : reactions.items.filter((r) => r.count > 0)
+  const readOnly = (reaction: CommentReaction) => !onToggle || reaction.locked === true
+  const items = reactions.items.filter((r) => r.count > 0 || !readOnly(r))
   if (items.length === 0) return null
   return (
     <TooltipProvider>
@@ -110,9 +112,9 @@ export function CommentReactionsBar({ reactions }: { reactions: CommentReactions
             <Tooltip
               key={reaction.key}
               tooltip={
-                onToggle
-                  ? whoReacted(reaction)
-                  : [whoReacted(reaction), readOnlyReason].filter(Boolean).join('. ')
+                readOnly(reaction)
+                  ? [whoReacted(reaction), readOnlyReason].filter(Boolean).join('. ')
+                  : whoReacted(reaction)
               }
               placement="top"
               triggerAsChild
@@ -127,8 +129,10 @@ export function CommentReactionsBar({ reactions }: { reactions: CommentReactions
                 }
                 pressed={reaction.mine}
                 aria-label={reactionName(reaction)}
-                aria-disabled={onToggle ? undefined : true}
-                onPressedChange={() => onToggle?.(reaction.key)}
+                aria-disabled={readOnly(reaction) ? true : undefined}
+                onPressedChange={() => {
+                  if (!readOnly(reaction)) onToggle?.(reaction.key)
+                }}
                 icon={reaction.icon}
               >
                 {reaction.count > 0 ? reaction.count : null}
