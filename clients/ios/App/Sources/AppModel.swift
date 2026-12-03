@@ -67,7 +67,6 @@ final class AppModel {
   private(set) var signInError: String?
   private(set) var notice: String?
   private(set) var noticeKind: NoticeKind?
-  private(set) var blockedTap: PendingTap?
   private(set) var needsYouRequests = 0
   private(set) var visibleSessionID: String?
   private(set) var restored = false
@@ -124,6 +123,7 @@ final class AppModel {
   @ObservationIgnored private(set) var pendingTap: PendingTap?
   @ObservationIgnored private var tapSerial = 0
   @ObservationIgnored private var reportedDeliveries: Set<String> = []
+  @ObservationIgnored private var decidable: Set<String> = []
   @ObservationIgnored private let deviceCheck: any DeviceOwnerChecking
   @ObservationIgnored private let pushInbox: (AgnesAPI) -> any PushInboxBackend
   @ObservationIgnored private let seenStore: NeedsYouSeenStore
@@ -458,7 +458,6 @@ final class AppModel {
   private func showSignedOut(notice: String?) {
     resetSelectedState()
     pendingTap = nil
-    blockedTap = nil
     tapSerial += 1
     store.select(nil)
     phase = .signedOut(notice: notice)
@@ -485,7 +484,6 @@ final class AppModel {
 
   private func leave(_ binding: PushBinding) {
     if pendingTap?.payload.registrationID == binding.id { pendingTap = nil }
-    if blockedTap?.payload.registrationID == binding.id { blockedTap = nil }
     Task { [reconciler] in await reconciler.dropReminders(where: { $0.issued(under: binding) }) }
   }
 
@@ -750,7 +748,6 @@ final class AppModel {
   func forgetPendingTap() {
     tapSerial += 1
     pendingTap = nil
-    blockedTap = nil
   }
 
   func open(_ route: AgentRoute) {
@@ -1071,6 +1068,7 @@ final class AppModel {
 
   func presentAlert(_ payload: PushPayload) -> Bool {
     guard let target = push.target(for: payload), let account = account(for: target) else { return false }
+    noteDecidable(payload, origin: target.origin)
     if account.origin == session?.origin {
       Task { await refreshNeedsYou(for: account) }
       return payload.sessionID == nil || payload.sessionID != visibleSessionID
@@ -1091,20 +1089,10 @@ final class AppModel {
     await handleTap(tap)
   }
 
-  func dismissBlockedTap() {
-    blockedTap = nil
-  }
-
-  func retryBlockedTap(_ tap: PendingTap) async {
-    blockedTap = nil
-    await handleTap(tap)
-  }
-
   private func handleTap(_ tap: PendingTap) async {
     tapSerial += 1
     let serial = tapSerial
     let payload = tap.payload
-    blockedTap = nil
     guard restored, resumeIfLocked(), sceneActive || !payload.needsYou else {
       pendingTap = tap
       return
@@ -1113,16 +1101,9 @@ final class AppModel {
     guard let target = push.target(for: payload), let account = account(for: target),
       tap.credential == nil || tap.credential == target.credential
     else { return }
+    noteDecidable(payload, origin: target.origin)
     addingServer = false
     dismissSheets()
-    if payload.needsYou {
-      let outcome = await deviceCheck.check(reason: PhoneText.deviceCheckReason)
-      guard serial == tapSerial, isCurrent(account), holds(target, for: payload) else { return }
-      if outcome == .refused {
-        blockedTap = PendingTap(payload: payload, action: tap.action, credential: target.credential)
-        return
-      }
-    }
     if account.origin != session?.origin { show(account) }
     if let sessionID = payload.sessionID {
       await openConversation(
@@ -1138,6 +1119,34 @@ final class AppModel {
       reportOpened(payload, account: account)
     } else if let notificationID = payload.notificationID {
       await openNotification(notificationID, payload: payload, account: account, target: target, serial: serial)
+    }
+  }
+
+  func approvalTarget(for payload: PushPayload) -> PushRegistrar.Target? {
+    guard resumeIfLocked(), let target = push.target(for: payload), account(for: target) != nil else { return nil }
+    noteDecidable(payload, origin: target.origin)
+    return target
+  }
+
+  private func noteDecidable(_ payload: PushPayload, origin: String) {
+    guard payload.decidable, let sessionID = payload.sessionID, let requestID = payload.requestID else { return }
+    decidable.insert(Self.decidableKey(origin: origin, sessionID: sessionID, requestID: requestID))
+  }
+
+  private static func decidableKey(origin: String, sessionID: String, requestID: String) -> String {
+    [origin, sessionID, requestID].joined(separator: "\n")
+  }
+
+  func approvalCheck(for api: AgnesAPI, sessionID: String) -> @MainActor (String) async -> DeviceCheck {
+    let origin = offlineOrigin(for: api)
+    return { [weak self] requestID in
+      guard let self else { return .refused }
+      if let origin,
+        self.decidable.contains(Self.decidableKey(origin: origin, sessionID: sessionID, requestID: requestID))
+      {
+        return .allowed
+      }
+      return await self.deviceCheck.check(reason: PhoneText.approveCheckReason)
     }
   }
 

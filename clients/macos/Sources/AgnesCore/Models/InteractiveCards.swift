@@ -11,6 +11,30 @@ public struct ApprovalRequest: Equatable, Sendable {
   public let command: String?
   public let reason: String?
   public let plan: String?
+  public var preview: String? = nil
+
+  public static let previewLimit = 240
+
+  public static func previewText(_ value: JSONValue?) -> String? {
+    guard let value, value.objectValue != nil else { return nil }
+    let lines = ["headline", "summary", "title", "body"].lazy.compactMap { key -> String? in
+      let line = value[key]?.stringValue?.split(whereSeparator: \.isNewline).first.map(String.init)
+      return line.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
+    }
+    let artifact = value["artifact_title"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+    let text: String
+    switch (artifact, lines.first) {
+    case (let artifact?, let line?): text = "\(artifact): \(line)"
+    case (let artifact?, nil): text = artifact
+    case (nil, let line?): text = line
+    case (nil, nil): return nil
+    }
+    return cut(text, limit: previewLimit)
+  }
+
+  public static func cut(_ text: String, limit: Int) -> String {
+    text.count > limit ? String(text.prefix(limit - 1)) + "…" : text
+  }
 }
 
 public struct QuestionOption: Equatable, Sendable, Identifiable {
@@ -119,7 +143,8 @@ public enum InteractiveCardDecoder {
         tool: event["tool"]?.stringValue,
         command: event["command"]?.stringValue,
         reason: event["reason"]?.stringValue,
-        plan: event["plan"]?.stringValue)
+        plan: event["plan"]?.stringValue,
+        preview: ApprovalRequest.previewText(event["preview"]))
       return .request(
         InteractiveCard(
           requestID: requestID, turnOpID: turnOpID, kind: .approval(request),

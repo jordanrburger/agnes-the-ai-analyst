@@ -181,7 +181,7 @@ final class StayingGuard: NSObject, URLSessionTaskDelegate, Sendable {
   }
 }
 
-struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBackend, PushInboxBackend, CommentsBackend, OfflineBackend, ArtifactsBackend {
+struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBackend, PushInboxBackend, CommentsBackend, OfflineBackend, ArtifactsBackend, ApprovalDeciding {
   static let clientHeader = "X-Agnes-Client"
   static let clientName = "iphone"
   static let defaultTimeout: TimeInterval = 30
@@ -704,6 +704,18 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
     _ = try await send("POST", "/api/v1/me/push-deliveries/opened", body: .object(["delivery_id": .string(deliveryID)]))
   }
 
+  func decideApproval(sessionID: String, requestID: String, decision: ApprovalDecision) async throws -> DecideOutcome {
+    do {
+      let value = try await send(
+        "POST", "/api/v1/sessions/\(Self.segment(sessionID))/approvals/\(Self.segment(requestID))",
+        body: .object(["decision": .string(decision.rawValue)]),
+        headers: ["Idempotency-Key": "\(requestID):\(decision.rawValue)"])
+      return DecideOutcome.of(value)
+    } catch APIError.server(409, "idempotency_key_reused", _) {
+      return .decidedHere
+    }
+  }
+
   func deletePushDevice(id: String) async throws {
     _ = try await send("DELETE", "/api/v1/me/push-devices/\(Self.segment(id))")
   }
@@ -798,7 +810,8 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
   }
 
   private func send(
-    _ method: String, _ path: String, query: [URLQueryItem] = [], body: JSONValue? = nil, witness: SendWitness? = nil
+    _ method: String, _ path: String, query: [URLQueryItem] = [], body: JSONValue? = nil, witness: SendWitness? = nil,
+    headers: [String: String] = [:]
   ) async throws -> JSONValue {
     guard var components = URLComponents(url: origin, resolvingAgainstBaseURL: false) else {
       throw APIError.invalidResponse
@@ -813,6 +826,7 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
     request.timeoutInterval = timeout
     request.setValue("application/json", forHTTPHeaderField: "Accept")
     if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+    for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
     if let body {
       request.setValue("application/json", forHTTPHeaderField: "Content-Type")
       request.httpBody = try JSONEncoder().encode(body)
