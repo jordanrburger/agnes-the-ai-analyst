@@ -58,6 +58,14 @@ def test_model_policy_uses_explicit_workload_and_preserves_an_agent_pin():
     }
     settings["conversation"]["model"] = "claude-haiku-5-5"
     assert select_model_policy(settings, purpose="conversation").model == "claude-haiku-5-5"
+    for pin, model in (
+        ("claude-haiku-4-5-20251001", "claude-haiku-5-5"),
+        ("claude-sonnet-5", "claude-sonnet-5-5"),
+        ("anthropic/claude-opus-4-8", "claude-opus-5-5"),
+        ("claude-fable-5-2", "claude-opus-5-5"),
+    ):
+        assert select_model_policy(settings, purpose="conversation", pinned_model=pin).model == model
+    assert select_model_policy(settings, purpose="conversation", pinned_model="gpt-6-sol").model == "claude-haiku-5-5"
 
 
 @pytest.mark.parametrize(
@@ -66,7 +74,6 @@ def test_model_policy_uses_explicit_workload_and_preserves_an_agent_pin():
         ({"conversation": {"model": "unauthorized-model"}}, "conversation", None),
         ({"work": {"reasoning_effort": "unknown"}}, "work", None),
         ({}, "unregistered-workload", None),
-        ({}, "conversation", "claude-opus-4-6"),
         ({"conversation": []}, "conversation", None),
     ],
 )
@@ -77,8 +84,8 @@ def test_model_policy_refuses_unsupported_provider_models_and_invalid_policy(set
 
 def test_model_policy_uses_bounded_defaults_for_empty_settings():
     assert select_model_policy({}, purpose="conversation").as_dict() == {
-        "model": "claude-sonnet-5-5",
-        "reasoning_effort": "low",
+        "model": "claude-opus-5-5",
+        "reasoning_effort": "high",
     }
     assert select_model_policy({}, purpose="work").as_dict() == {
         "model": "claude-opus-5-5",
@@ -91,9 +98,9 @@ def test_routing_policy_validates_tiers_and_change_bound():
 
     policy = select_routing_policy({})
     assert policy.max_changes == 8
-    assert policy.tiers["light"].as_dict() == {"model": "claude-haiku-5-5", "reasoning_effort": "low"}
-    assert policy.tiers["standard"].reasoning_effort == "medium"
-    assert policy.tiers["heavy"].model == "claude-opus-5-5"
+    assert {tier: p.as_dict() for tier, p in policy.tiers.items()} == {
+        tier: {"model": "claude-opus-5-5", "reasoning_effort": "high"} for tier in ("light", "standard", "heavy")
+    }
     configured = select_routing_policy({"max_changes": 2, "light": {"model": "claude-sonnet-5-5"}})
     assert configured.max_changes == 2
     assert configured.tiers["light"].model == "claude-sonnet-5-5"

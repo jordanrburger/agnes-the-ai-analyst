@@ -861,10 +861,11 @@ resolution order, the cascade, the fallback and the refusals.
 
 ### Copilot model routing
 
-Select `chat.provider: docker` and `chat.harness: copilot`, enable the
-default-off `features.copilot_conversations` rollout, and enable its independent
-`chat_durable_turns`, `agent_job_durable_runs` and `agent_run_cancel`
-prerequisites. This makes model routing, preparation and bounded background work available
+Copilot is the default on Postgres app-state: an unset `chat.harness` resolves
+to `copilot` there (`claude-code` on DuckDB), and `features.copilot_conversations`
+with its independent `chat_durable_turns`, `agent_job_durable_runs` and
+`agent_run_cancel` prerequisites is on by default. An explicit
+`chat.harness: claude-code` keeps the Claude engine. This makes model routing, preparation and bounded background work available
 without user model settings. Startup refuses missing prerequisites. Postgres
 and sandbox contract 10 or newer are required.
 An explicit agent model, current access, approvals and budgets still take

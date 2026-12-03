@@ -1360,22 +1360,24 @@ chat:
   # window): pause (default) keeps the session resumable; kill tears the
   # sandbox down immediately.
   # on_detach: pause
-  harness: "claude-code"
+  # Chat engine: copilot or claude-code. Unset, it is copilot on Postgres
+  # app-state and claude-code otherwise.
+  # harness: "copilot"
   copilot:
     routing:
       max_changes: 8
       light:
-        model: "claude-haiku-5-5"
-        reasoning_effort: "low"
+        model: "claude-opus-5-5"
+        reasoning_effort: "high"
       standard:
-        model: "claude-sonnet-5-5"
-        reasoning_effort: "medium"
+        model: "claude-opus-5-5"
+        reasoning_effort: "high"
       heavy:
         model: "claude-opus-5-5"
         reasoning_effort: "high"
     conversation:
-      model: "claude-sonnet-5-5"
-      reasoning_effort: "low"
+      model: "claude-opus-5-5"
+      reasoning_effort: "high"
     work:
       model: "claude-opus-5-5"
       reasoning_effort: "high"

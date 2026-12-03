@@ -5927,8 +5927,9 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "Chat",
         "tier": "advanced",
-        "help": "Which engine runs inside Docker sandboxes: claude-code or copilot. Copilot requires its "
-        "conversation rollout and durable-run prerequisites on Postgres. Changing the engine needs a restart.",
+        "help": "Which engine runs inside Docker sandboxes: claude-code or copilot. Unset, it is copilot on "
+        "Postgres and claude-code otherwise. Copilot requires its conversation rollout and durable-run "
+        "prerequisites on Postgres. Changing the engine needs a restart.",
     },
     "chat.copilot.conversation.model": {
         "label": "Copilot conversation model",

@@ -325,10 +325,12 @@ key is retired. See [`source-permissions.md`](source-permissions.md#where-the-mo
 
 ### Copilot selection
 
-The administrator selects `chat.provider: docker`, `chat.harness: copilot`
-and enables the default-off `copilot_conversations` rollout. Its existing
+Copilot is the default chat engine on Postgres app-state: an unset
+`chat.harness` resolves to `copilot` there and to `claude-code` on DuckDB
+app-state, and the `copilot_conversations` rollout and its
 `chat_durable_turns`, `agent_job_durable_runs` and `agent_run_cancel`
-prerequisites must also be enabled. Each remains an
+prerequisites are on by default (since 2026-12-03). An explicit
+`chat.harness: claude-code` keeps the Claude engine. Each remains an
 independent switch: selecting Copilot or enabling its rollout never overrides
 an explicit off value. An administrator saves the complete selection in
 [one validated configuration update](CONFIGURATION.md#copilot-model-routing);

@@ -1220,10 +1220,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=6338,
         introduced="2026-11-05",
+        default_on_since="2026-12-03",
         config_keys=("features", "copilot_conversations"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -1232,7 +1233,7 @@ SWITCHES: tuple[Switch, ...] = (
             "background work. Requires Docker, the selected Copilot harness, Postgres, durable chat turns, "
             "durable agent jobs and run cancellation. Those switches remain independent; "
             "this rollout does not override them. Off: no new Copilot model dispatch or background work. "
-            "Enable only after every gateway and worker runs the compatible release."
+            "On by default on Postgres-backed instances, where an unset chat.harness selects Copilot."
         ),
     ),
     Switch(
@@ -3434,10 +3435,11 @@ SWITCHES: tuple[Switch, ...] = (
         name="agent_job_durable_runs",
         purpose="rollout",
         introduced="2026-10-07",
+        default_on_since="2026-12-03",
         config_keys=("features", "agent_job_durable_runs"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="operations",
         editable=True,
@@ -3454,10 +3456,11 @@ SWITCHES: tuple[Switch, ...] = (
         name="agent_run_cancel",
         purpose="rollout",
         introduced="2026-10-08",
+        default_on_since="2026-12-03",
         config_keys=("features", "agent_run_cancel"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="operations",
         editable=True,
