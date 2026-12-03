@@ -18717,6 +18717,18 @@
             "title": "Can Refresh",
             "type": "boolean"
           },
+          "computed_on_read": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "True when each read computes the caller's own numbers (viewer data mode): nothing is kept, no refresh is offered, and the numbers come from GET .../data/{name}.",
+            "title": "Computed On Read"
+          },
           "fetches": {
             "anyOf": [
               {
@@ -20721,7 +20733,7 @@
                 "type": "null"
               }
             ],
-            "description": "On a failed run: row_cap_exceeded when the result would exceed the query's row cap, result_too_large when it reached the byte limit first.",
+            "description": "On a failed run: row_cap_exceeded when the result would exceed the query's row cap, result_too_large when it reached the byte limit first; a run computed on read names every failure's code.",
             "title": "Error Code"
           },
           "expires_at": {
@@ -20868,6 +20880,7 @@
             "title": "Rows"
           },
           "run_key": {
+            "description": "The run; a fresh-... key names a run computed on read, which is not kept and cannot be polled.",
             "title": "Run Key",
             "type": "string"
           },
@@ -24528,7 +24541,8 @@
                   "not_observable_to_this_credential",
                   "never_run",
                   "no_kept_result",
-                  "version_not_current"
+                  "version_not_current",
+                  "computed_on_read"
                 ],
                 "type": "string"
               },
@@ -24536,7 +24550,7 @@
                 "type": "null"
               }
             ],
-            "description": "Why there is nothing to report: no_live_data (data mode none), held (the version's security check), not_observable_to_this_credential (per-reader results belong to the person in their own browser session), never_run (shared: no query ran under the current settings), no_kept_result (personal: nothing is kept for you, because nothing ran yet or what ran has expired), version_not_current (live data belongs to served_version, not the version asked for).",
+            "description": "Why there is nothing to report: no_live_data (data mode none), held (the version's security check), not_observable_to_this_credential (per-reader results belong to the person in their own browser session), never_run (shared: no query ran under the current settings), no_kept_result (personal: nothing is kept for you, because nothing ran yet or what ran has expired), version_not_current (live data belongs to served_version, not the version asked for), computed_on_read (personal: each read computes your numbers and nothing is kept, so there is no state to report).",
             "title": "Reason"
           },
           "refresh": {
@@ -26493,7 +26507,7 @@
                 "type": "null"
               }
             ],
-            "description": "Per-reader results: when the shown numbers were fetched (data_as_of for certified entries with MCP inputs, else the refresh time).",
+            "description": "Per-reader results: when the shown numbers' data was current (data_as_of of a certified entry or an approved metric where known, else when the result was computed).",
             "title": "As Of"
           },
           "attempt": {
@@ -26559,7 +26573,7 @@
                 "type": "null"
               }
             ],
-            "description": "Per-reader results: true when the kept result is older than one refresh period or from an earlier UTC day; reads answer from the kept result and never refresh it.",
+            "description": "Per-reader kept results: true when the kept result is older than one refresh period or from an earlier UTC day; reads answer from the kept result and never refresh it. Absent when the read computed the result.",
             "title": "Due"
           },
           "error": {
@@ -26629,6 +26643,7 @@
                 "type": "null"
               }
             ],
+            "description": "When the result shown was computed; null when the query failed and no result is shown.",
             "title": "Refreshed At"
           },
           "refusal": {
@@ -26709,6 +26724,7 @@
                 "type": "null"
               }
             ],
+            "description": "Age of a kept result, in seconds; absent when the read computed it.",
             "title": "Stale Seconds"
           },
           "title": {
@@ -259093,7 +259109,7 @@
     },
     "/api/artifacts/{artifact_id}/data": {
       "get": {
-        "description": "Manifest + current snapshots for scripts (CLI/MCP), main-origin \u2014\nthe reader-host counterpart lives under ``/_pub/p/{share_id}/data``.\n``viewer`` mode has nothing to show here: a viewer-mode snapshot belongs\nto one reader's own refresh, which this route \u2014 caller-agnostic by\n``require_artifact_level`` \u2014 has no single viewer identity for.\n\nA ``shared`` artifact answers only while its backing account's audience\ncovers the artifact's current audience \u2014 the same rule the reader host's\ndata token enforces (``409 audience_exceeded`` otherwise; with\n``artifact_data_approvals`` on, ``reason`` says ``reader`` or\n``artifact``).",
+        "description": "Manifest + current snapshots for scripts (CLI/MCP), main-origin \u2014\nthe reader-host counterpart lives under ``/_pub/p/{share_id}/data``.\n``viewer`` mode has nothing to show here: a viewer-mode snapshot belongs\nto one reader's own refresh, which this route \u2014 caller-agnostic by\n``require_artifact_level`` \u2014 has no single viewer identity for. Where\neach read computes the caller's own numbers (``computed_on_read`` true),\nthe answer only describes the queries: no refresh is offered and no\npersonal result state is read; read numbers with ``GET .../data/{name}``.\n\nA ``shared`` artifact answers only while its backing account's audience\ncovers the artifact's current audience \u2014 the same rule the reader host's\ndata token enforces (``409 audience_exceeded`` otherwise; with\n``artifact_data_approvals`` on, ``reason`` says ``reader`` or\n``artifact``).",
         "operationId": "get_data_api_artifacts__artifact_id__data_get",
         "parameters": [
           {
@@ -259566,7 +259582,7 @@
     },
     "/api/artifacts/{artifact_id}/data/{name}": {
       "get": {
-        "description": "One published query's current result, as the CALLER would see it.\n\nDeclared after ``/data``/``/data/refresh`` so a literal path segment is\nnever mistaken for a query ``name``. Mirrors the reader host's\n``/data/{name}`` gate: a ``shared`` artifact answers only while its\nbacking account's audience still covers the current sharing (``409\naudience_exceeded``); a ``viewer``-mode query answers as the caller's own\nheld/cached result, and a held security check refuses with ``409``\n(``src/artifacts/code_review.py::hold_error``) before anything runs. A\n``viewer``-mode caller's FIRST read (no cached result for them yet)\ncomputes that caller's own rows on the spot rather than answering ``404``\n\u2014 it runs the artifact's queries as the caller, subject to the same\nrefresh cooldown and daily refresh cap a manual refresh is (``409`` once\nthe daily cap is exhausted). ``artifact.data_mode == \"none\"`` is ``409\ndata_disabled``; an unknown query ``name`` is ``404 no_such_query``; a\nknown query with genuinely no result (after the compute-on-read above has\nhad its chance) is ``404 no_snapshot``. The result's ``error`` field\ncarries a failed or entitlement-denied query's message \u2014 such a query\nstill answers ``200`` with its rows emptied out, which without ``error``\nwould read indistinguishably from \"the query ran and found nothing\".",
+        "description": "One published query's current result, as the CALLER would see it.\n\nDeclared after ``/data``/``/data/refresh`` so a literal path segment is\nnever mistaken for a query ``name``. Mirrors the reader host's\n``/data/{name}`` gate: a ``shared`` artifact answers only while its\nbacking account's audience still covers the current sharing (``409\naudience_exceeded``); a held security check of a ``viewer``-mode version\nrefuses with ``409`` (``src/artifacts/code_review.py::hold_error``)\nbefore anything runs. Where the instance computes per-reader numbers on\nread (``artifact_live_direct``), every ``viewer``-mode read computes the\nquery fresh for the caller and keeps nothing: it costs one open of the\ncaller's daily allowance for the report (``429\ndirect_open_quota_exhausted`` once spent, ``429 direct_open_busy`` while\ntoo many of the caller's opens run, ``503 query_slots_busy`` when no query\nslot frees in time), a repeated or retried read computes and costs again,\nand a read the caller abandons stops (``409 compute_cancelled``).\n``refreshed_at`` is when it was computed; ``stale_seconds`` and ``due``\nare absent. Otherwise a ``viewer``-mode query answers as the caller's own\nkept result, and a caller's FIRST read computes it on the spot, subject\nto the same refresh cooldown and daily refresh cap a manual refresh is\n(``409`` once the daily cap is exhausted). ``artifact.data_mode ==\n\"none\"`` is ``409 data_disabled``; an unknown query ``name`` is ``404\nno_such_query``; a known query with genuinely no result is ``404\nno_snapshot``. A query over its row cap is ``422 row_cap_exceeded``. The\nresult's ``error`` field carries a failed or entitlement-denied query's\nmessage \u2014 such a query still answers ``200`` with its rows emptied out,\nwhich without ``error`` would read indistinguishably from \"the query ran\nand found nothing\".",
         "operationId": "get_data_query_api_artifacts__artifact_id__data__name__get",
         "parameters": [
           {
@@ -259631,7 +259647,7 @@
     },
     "/api/artifacts/{artifact_id}/data/{name}/runs": {
       "post": {
-        "description": "Run a verified-metric entry with the caller's own filters, or a sql entry with the caller's own parameters.\n\n`200` with the result when an identical run is cached; `202` with the\n`run_key` and `result_url` to poll when it was queued (`shared` mode) or is\nalready in flight; `viewer` mode runs inline as the caller. Filters must be\nones the entry (`reader_filters`), the approved contract and the metric\nowner's live policy all allow (`403 filter_not_allowed`); values are typed\nand never coerced (`422 invalid_filters`). A sql entry that declares\nparameters takes `params` instead (`422 invalid_parameter_value`,\n`parameter_out_of_range`, `unexpected_parameter`). Counts against the artifact's and\nthe data identity's hourly filtered-run budgets and the daily refresh cap\n(`429`); a cache hit or a wait on an in-flight run costs nothing.",
+        "description": "Run a verified-metric entry with the caller's own filters, or a sql entry with the caller's own parameters.\n\n`200` with the result when an identical run is cached; `202` with the\n`run_key` and `result_url` to poll when it was queued (`shared` mode) or is\nalready in flight; `viewer` mode runs inline as the caller. Where the\ninstance computes per-reader numbers on read (`artifact_live_direct`), a\n`viewer`-mode run is computed fresh and answered at once with `status`\n`ready` or `failed` (`error`, `error_code`) and nothing is kept: no\n`result_url`, `expires_at` or `result_id`, and its `run_key` (`fresh-...`)\nnames the variant but cannot be read back. Each such run, a retry\nincluded, costs one filtered run of the caller's daily allowance for the\nreport and of the identity's and the artifact's hourly limits (`429`).\nFilters must be ones the entry (`reader_filters`), the approved contract\nand the metric owner's live policy all allow (`403 filter_not_allowed`);\nvalues are typed and never coerced (`422 invalid_filters`). A sql entry\nthat declares parameters takes `params` instead (`422\ninvalid_parameter_value`, `parameter_out_of_range`, `unexpected_parameter`).\nOtherwise it counts against the artifact's and the data identity's hourly\nfiltered-run budgets and the daily refresh cap (`429`); a cache hit or a\nwait on an in-flight run costs nothing.",
         "operationId": "create_filtered_run_api_artifacts__artifact_id__data__name__runs_post",
         "parameters": [
           {
@@ -259725,7 +259741,7 @@
     },
     "/api/artifacts/{artifact_id}/data/{name}/runs/{run_key}": {
       "get": {
-        "description": "One filtered run's state: `202` while it runs, `200` with rows and the\nverification projection when ready (or failed, with `error`). Only the\nprincipal that started the run can read it; an expired run is\n`404 run_not_found`. Every serve re-checks the artifact's access, the\napproval, the owner's live policy and the identity's table grants.",
+        "description": "One filtered run's state: `202` while it runs, `200` with rows and the\nverification projection when ready (or failed, with `error`). Only the\nprincipal that started the run can read it; an expired run is\n`404 run_not_found`. Every serve re-checks the artifact's access, the\napproval, the owner's live policy and the identity's table grants. A\n`fresh-...` key names a run computed on read, which is never kept:\n`404 run_not_found`.",
         "operationId": "get_filtered_run_api_artifacts__artifact_id__data__name__runs__run_key__get",
         "parameters": [
           {

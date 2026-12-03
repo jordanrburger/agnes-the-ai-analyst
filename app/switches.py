@@ -4457,7 +4457,9 @@ SWITCHES: tuple[Switch, ...] = (
             "request that runs its queries as the reader and streams each result as it finishes, keeping nothing "
             "on the server, instead of a read per query, a refresh and its polling; a reader's filters and "
             "parameters on such a report run through the same request, checked as before and not stored; Check "
-            "numbers is hidden on reports that open this way. Off: every request reads and checks the query set "
+            "numbers is hidden on reports that open this way. An agent, the CLI or an MCP client reading such a "
+            "report computes each query fresh for the person it acts for, at one open per read, and keeps nothing. "
+            "Off: every request reads and checks the query set "
             "and a per-reader report opens and runs filters through the refresh and filtered runs, as before. Live, read on every request; any server configuration "
             "save, turning this switch off and on included, empties the kept query sets."
         ),

@@ -1160,6 +1160,7 @@ ARTIFACT_LEDGER_CONSUMERS = (
     "reader_snapshot",
     "refresh_viewer",
     "agent_access",
+    "agent_unsupported",
     "home_pins",
     "monitoring",
     "prepared_numbers",

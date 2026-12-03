@@ -28,7 +28,7 @@ OFFLOADERS = {"run_in_threadpool", "to_thread", "partial", "run_in_executor", "s
 SNAPSHOT_ARGUMENTS = {"artifact", "name", "viewer", "include_rows"}
 CORE = {"src/artifacts/live_data.py", "src/artifacts/filtered_runs.py"}
 REVIEWED = {
-    "app/api/artifacts.py": {"get_data", "get_data_query", "create_filtered_run", "get_filtered_run"},
+    "app/api/artifacts.py": {"get_data", "_data_query_answer", "_filtered_run_answer", "get_filtered_run"},
     "app/api/artifacts_reader.py": {
         "data_manifest",
         "data_snapshot",

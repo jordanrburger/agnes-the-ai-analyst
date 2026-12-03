@@ -550,7 +550,7 @@ def _resolve_queries(
     from app.artifacts.access import agent_read_level
     from app.auth.session_binding import session_context
     from src.artifacts import number_trace
-    from src.artifacts.agent_access import read_query
+    from src.artifacts.agent_access import LEGACY_SNAPSHOT, read_query
     from src.artifacts.ledger_access import attribute
     from src.artifacts.live_data import live_data_service
     from src.artifacts.session_readers import SessionReaders
@@ -594,6 +594,7 @@ def _resolve_queries(
                 name,
                 level=level or "none",
                 viewer=user,
+                policy=LEGACY_SNAPSHOT,
                 live=live,
                 hold_version=int(binding.version),
                 schedule_review=False,

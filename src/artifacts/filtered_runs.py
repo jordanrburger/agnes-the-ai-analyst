@@ -565,6 +565,20 @@ class FilteredRuns:
             )
         return self._body(artifact, run_key, entry, viewer, viewer, disclosed_to=reader)
 
+    def charge_artifact_hour(self, artifact_id: str, amount: int = 1) -> None:
+        per_artifact = self._limit("max_filtered_runs_per_hour", 60)
+        hour = _now().strftime("%Y-%m-%dT%H")
+        repo = self.live.repo
+        with repo.engine.begin() as conn:
+            used = repo.bump_counter(conn, "filtered_runs", artifact_id, hour, amount=amount)
+            if amount > 0 and per_artifact and used > per_artifact:
+                raise ArtifactError(
+                    "filtered_runs_quota_exhausted",
+                    429,
+                    f"this artifact reached its hourly limit of {per_artifact} filtered runs",
+                    hint="try again next hour, or raise artifacts.limits.max_filtered_runs_per_hour",
+                )
+
     def _reserve(self, artifact_id: str, budget_user_id: str) -> None:
         self._bump(artifact_id, budget_user_id, 1, enforce=True)
 

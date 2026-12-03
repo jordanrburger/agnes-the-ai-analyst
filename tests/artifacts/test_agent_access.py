@@ -239,7 +239,13 @@ def test_viewer_query_refresh_carries_the_request(monkeypatch):
     request = object()
 
     agent_access.read_query(
-        _artifact(data_mode="viewer"), "revenue", level="read", viewer={"id": "u1"}, live=live, http_request=request
+        _artifact(data_mode="viewer"),
+        "revenue",
+        level="read",
+        policy="legacy_snapshot",
+        viewer={"id": "u1"},
+        live=live,
+        http_request=request,
     )
 
     assert live.refresh_requests == [request]
@@ -262,7 +268,9 @@ def test_viewer_mode_restricted_principal_refused_before_any_live_call(monkeypat
     )
 
     with pytest.raises(ArtifactError) as exc:
-        agent_access.read_query(artifact, "revenue", level="read", viewer=principal, live=live)
+        agent_access.read_query(
+            artifact, "revenue", level="read", policy="legacy_snapshot", viewer=principal, live=live
+        )
 
     assert exc.value.code == "principal_not_supported"
     assert exc.value.status == 403
@@ -285,7 +293,9 @@ def test_shared_mode_restricted_principal_still_works(monkeypatch):
         intersection={},
     )
 
-    result = agent_access.read_query(artifact, "revenue", level="read", viewer=principal, live=live)
+    result = agent_access.read_query(
+        artifact, "revenue", level="read", policy="legacy_snapshot", viewer=principal, live=live
+    )
 
     assert result["rows"] == [[7]]
     assert result["mode"] == "shared"
@@ -300,7 +310,9 @@ def test_held_viewer_version_runs_nothing(monkeypatch):
     live = FakeLive()
 
     with pytest.raises(ArtifactError) as exc:
-        agent_access.read_query(artifact, "revenue", level="read", viewer={"id": "u1"}, live=live)
+        agent_access.read_query(
+            artifact, "revenue", level="read", policy="legacy_snapshot", viewer={"id": "u1"}, live=live
+        )
 
     assert exc.value.status == 409
     assert live.snapshot_calls == []
@@ -317,7 +329,9 @@ def test_shared_query_checks_audience_first(monkeypatch):
     live.snapshots["revenue"] = _row()
 
     with pytest.raises(ArtifactError) as exc:
-        agent_access.read_query(artifact, "revenue", level="read", viewer={"id": "u1"}, live=live)
+        agent_access.read_query(
+            artifact, "revenue", level="read", policy="legacy_snapshot", viewer={"id": "u1"}, live=live
+        )
 
     assert exc.value.code == "audience_exceeded"
     assert live.snapshot_calls == []
@@ -328,7 +342,9 @@ def test_data_disabled_artifact():
     live = FakeLive()
 
     with pytest.raises(ArtifactError) as exc:
-        agent_access.read_query(artifact, "revenue", level="read", viewer={"id": "u1"}, live=live)
+        agent_access.read_query(
+            artifact, "revenue", level="read", policy="legacy_snapshot", viewer={"id": "u1"}, live=live
+        )
 
     assert exc.value.code == "data_disabled"
     assert exc.value.status == 409
@@ -340,7 +356,9 @@ def test_query_level_none_reads_nothing_and_answers_not_found():
     artifact = _artifact(data_mode="shared")
 
     with pytest.raises(ArtifactError) as exc:
-        agent_access.read_query(artifact, "revenue", level="none", viewer={"id": "u1"}, live=live)
+        agent_access.read_query(
+            artifact, "revenue", level="none", policy="legacy_snapshot", viewer={"id": "u1"}, live=live
+        )
 
     assert exc.value.code == "not_found"
     assert exc.value.status == 404
@@ -362,7 +380,9 @@ def test_shared_snapshot_with_last_error_reports_it_instead_of_empty_rows(monkey
         "stale_seconds": 42,
     }
 
-    result = agent_access.read_query(artifact, "revenue", level="read", viewer={"id": "u1"}, live=live)
+    result = agent_access.read_query(
+        artifact, "revenue", level="read", policy="legacy_snapshot", viewer={"id": "u1"}, live=live
+    )
 
     assert result["error"] == "snapshot_unavailable"
     assert result["rows"] == []
@@ -386,7 +406,9 @@ def test_viewer_refresh_entry_with_error_reports_it_instead_of_empty_rows(monkey
         }
     }
 
-    result = agent_access.read_query(artifact, "revenue", level="read", viewer={"id": "u1"}, live=live)
+    result = agent_access.read_query(
+        artifact, "revenue", level="read", policy="legacy_snapshot", viewer={"id": "u1"}, live=live
+    )
 
     assert result["error"] == "the caller may no longer read this table"
     assert result["rows"] == []
@@ -489,7 +511,9 @@ def test_read_query_names_the_artifact_and_links_it(reader_host, monkeypatch):
     live = FakeLive()
     live.snapshots["revenue"] = _row()
 
-    result = agent_access.read_query(artifact, "revenue", level="read", viewer={"id": "u1"}, live=live)
+    result = agent_access.read_query(
+        artifact, "revenue", level="read", policy="legacy_snapshot", viewer={"id": "u1"}, live=live
+    )
 
     assert result["artifact_id"] == "art-1"
     assert result["title"] == "Infra cost, last 6 months"

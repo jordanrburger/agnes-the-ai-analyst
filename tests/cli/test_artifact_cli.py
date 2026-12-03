@@ -411,6 +411,27 @@ def test_data_shows_manifest(runner, api):
     assert api.calls[-1][2]["params"] is None
 
 
+def test_data_says_a_report_that_computes_on_read_has_no_kept_numbers(runner, api):
+    api.route(
+        "GET",
+        "/api/artifacts/p1/data",
+        httpx.Response(
+            200,
+            json={
+                "mode": "viewer",
+                "computed_on_read": True,
+                "can_refresh": False,
+                "queries": [{"name": "rev"}],
+                "snapshots": {},
+            },
+        ),
+    )
+    result = runner.invoke(app, ["artifact", "data", "p1"])
+    assert result.exit_code == 0, result.output
+    (line,) = [line for line in result.output.splitlines() if line.strip().startswith("rev")]
+    assert line.endswith("agnes artifact query p1 rev") and "refreshed_at=" not in line
+
+
 def test_data_settings_public_snapshot_switch(runner, api):
     api.route(
         "PUT",

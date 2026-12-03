@@ -40,6 +40,9 @@ STALL_CHECK_S = 0.5
 _DIRECT_VARIANT_FIELDS = ("params", "filters", "time_range")
 _DIRECT_ROOM_RECHECK_S = 0.5
 _LAPSED_CODES = frozenset({"metric_lapsed", "certified_query_lapsed"})
+READER_HOST = "reader_host"
+IN_PROCESS = "in_process"
+AGENT_API = "agent_api"
 
 END = object()
 _ADMISSIONS: dict[str, str] = {}
@@ -95,11 +98,15 @@ class ComputeContext:
     claims: dict
     current_version: int | None
     origin: Origin
+    surface: str = READER_HOST
     _seal: object = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if self._seal is not _SEAL:
-            raise TypeError("build a ComputeContext with ComputeContext.for_reader or ComputeContext.in_process")
+            raise TypeError(
+                "build a ComputeContext with ComputeContext.for_reader, ComputeContext.for_agent "
+                "or ComputeContext.in_process"
+            )
         if not isinstance(self.origin, (HttpOrigin, SessionOrigin, PersonOrigin)):
             raise TypeError("a ComputeContext needs the origin of its caller")
 
@@ -116,6 +123,29 @@ class ComputeContext:
             claims=dict(data_context.claims or {}),
             current_version=data_context.current_version,
             origin=HttpOrigin(request),
+            surface=READER_HOST,
+            _seal=_SEAL,
+        )
+
+    @classmethod
+    def for_agent(cls, served: dict, user: Any, *, level: str, request: Any) -> ComputeContext:
+        if not _plain_person(user):
+            raise ArtifactError(
+                "principal_not_supported",
+                403,
+                "this action needs a person's own credential, not an agent or shared-session one",
+            )
+        if not isinstance(level, str) or not level:
+            raise TypeError("an agent read states the access level its caller was resolved to")
+        version = served.get("head_version")
+        return cls(
+            artifact=served,
+            user=user,
+            level=level,
+            claims={"ver": version},
+            current_version=version,
+            origin=HttpOrigin(request),
+            surface=AGENT_API,
             _seal=_SEAL,
         )
 
@@ -131,6 +161,7 @@ class ComputeContext:
             claims={"ver": version},
             current_version=version,
             origin=origin,
+            surface=IN_PROCESS,
             _seal=_SEAL,
         )
 
@@ -319,6 +350,7 @@ class ArtifactCompute:
         purpose: str,
         lane: str = "interactive",
         cancel: threading.Event | None = None,
+        available: ComputeAvailability | None = None,
     ) -> ComputeResult:
         lines: list[ComputeLine] = []
         runs: list[ComputeRun] = []
@@ -331,7 +363,16 @@ class ArtifactCompute:
                 return
             lines.append(item)
 
-        run = self.compute(context, [request], generation=0, purpose=purpose, lane=lane, emit=collect, cancel=cancel)
+        run = self.compute(
+            context,
+            [request],
+            generation=0,
+            purpose=purpose,
+            lane=lane,
+            emit=collect,
+            cancel=cancel,
+            available=available,
+        )
         runs.append(run)
         run.start()
         assert run.producer is not None
@@ -961,16 +1002,18 @@ class ComputeRun:
 
 
 def _audit_variants(context: ComputeContext, items: list[DirectItem], outcomes: dict[int, str]) -> None:
+    import contextlib
+
     from src.audit_context import without_write_tracking
     from src.audit_helpers import log_safe
 
     share_id = str(context.artifact.get("share_id") or "")
-    surface = "reader_host" if isinstance(context.origin, HttpOrigin) else "in_process"
+    surface = context.surface
     for position, query in enumerate(items):
         plan = getattr(query, "plan", None)
         if plan is None:
             continue
-        with without_write_tracking():
+        with contextlib.nullcontext() if surface == AGENT_API else without_write_tracking():
             log_safe(
                 user_id=context.user_id,
                 action="artifact.data.filtered_run",

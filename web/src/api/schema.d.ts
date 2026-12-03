@@ -32107,6 +32107,7 @@ export interface components {
         };
         ArtifactDataResponse: {
             can_refresh: boolean;
+            computed_on_read?: boolean | null;
             fetches?: components["schemas"]["ArtifactDataFetch"][] | null;
             generation: number;
             mode: string;
@@ -32786,7 +32787,7 @@ export interface components {
             queries: components["schemas"]["ArtifactLiveDataQueryStatus"][];
             reader: "self" | "view_as" | "non_interactive";
             readers_note?: string | null;
-            reason?: ("no_live_data" | "held" | "not_observable_to_this_credential" | "never_run" | "no_kept_result" | "version_not_current") | null;
+            reason?: ("no_live_data" | "held" | "not_observable_to_this_credential" | "never_run" | "no_kept_result" | "version_not_current" | "computed_on_read") | null;
             refresh?: components["schemas"]["ArtifactDataRefreshState"] | null;
             refresh_min_interval_s?: number | null;
             refreshed_at?: string | null;

@@ -189,7 +189,9 @@ def test_a_column_missing_in_every_row_is_unverified_and_named_for_that_reader_o
     for shown in (refreshed, throttled["results"]["big"], snapshot):
         assert (shown["rows"], _standing(shown["verification"])) == ([[1]], MISSING)
         assert "evidence" not in shown
-    read = agent_access.read_query(pub, "big", level="read", viewer=VIEWER, live=live, schedule_review=False)
+    read = agent_access.read_query(
+        pub, "big", level="read", policy="legacy_snapshot", viewer=VIEWER, live=live, schedule_review=False
+    )
     assert ArtifactQueryResult(**read).verification.missing_columns == {"issues": ["id"]}
     (entry,) = live.manifest_for(pub, viewer=VIEWER)["queries"]
     assert entry["missing_columns"] == {"issues": ["id"]} and entry["complete"] is True
@@ -682,7 +684,9 @@ def test_a_view_as_session_and_an_agent_never_fetch(live, pub, upstream, monkeyp
 
     monkeypatch.setattr("src.artifacts.code_review.viewer_hold", lambda *_a, **_k: None)
     with pytest.raises(ArtifactError) as missing:
-        agent_access.read_query(pub, "big", level="read", viewer=VIEWER, live=live, schedule_review=False)
+        agent_access.read_query(
+            pub, "big", level="read", policy="legacy_snapshot", viewer=VIEWER, live=live, schedule_review=False
+        )
     assert missing.value.code == "no_snapshot"
     monkeypatch.setattr("src.source_access.principal.is_view_as", lambda _user: True)
     with pytest.raises(SourceAccessRefusal):

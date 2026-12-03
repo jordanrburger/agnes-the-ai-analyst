@@ -9,7 +9,7 @@ import pytest
 
 from src.artifacts.errors import ArtifactError
 from src.source_access.refusals import SourceAccessRefusal
-from tests.artifacts.test_filtered_runs import direct_switch  # noqa: F401
+from tests.artifacts.test_filtered_runs import _forbid_ledger, direct_switch  # noqa: F401
 from tests.artifacts.test_live_data import (  # noqa: F401
     VIEWER,
     _artifact,
@@ -458,3 +458,500 @@ def test_ledger_accesses_count_every_attempt_by_the_innermost_consumer_across_th
         ("home_pins", "write"): 2.0,
         ("certified_input", "read"): 2.0,
     }
+
+
+def _leave_after_admission(monkeypatch) -> threading.Event:
+    from src.artifacts import compute
+
+    cancel = threading.Event()
+    charge = compute.ArtifactCompute._compute_charge
+    left = {"once": False}
+
+    def charged_then_left(self, *args, **kwargs):
+        charge(self, *args, **kwargs)
+        if not left["once"]:
+            left["once"] = True
+            cancel.set()
+
+    monkeypatch.setattr(compute.ArtifactCompute, "_compute_charge", charged_then_left)
+    return cancel
+
+
+def _agent_read(live, pub, name="revenue", *, user=VIEWER, level="read", request=None, cancel=None):
+    from src.artifacts import agent_access
+    from src.artifacts.compute import HttpOrigin
+
+    request = request if request is not None else _request()
+    return agent_access.read_query(
+        pub,
+        name,
+        level=level,
+        viewer=user,
+        policy=agent_access.FRESH_WHEN_ENABLED,
+        origin=HttpOrigin(request),
+        http_request=request,
+        live=live,
+        cancel=cancel,
+    )
+
+
+def test_an_agent_read_computes_fresh_for_the_caller_and_answers_the_query_result_shape(
+    svc, repos, live, runner, review, direct_switch
+):
+    from app.api.artifacts_models import ArtifactQueryResult
+    from src.artifacts import compute
+
+    pub = _artifact(svc, repos, mode="viewer")
+    result = _agent_read(live, pub)
+    ArtifactQueryResult.model_validate(result)
+    assert (result["rows"], result["columns"], result["row_count"], result["truncated"]) == ([[1]], ["n"], 1, False)
+    assert result["mode"] == "viewer" and result["error"] is None and result["description"] == "money"
+    assert result["refreshed_at"] and result["as_of"] == result["refreshed_at"]
+    assert (result["verification"]["status"], result["verification"]["reason"]) == ("unverified", "sql_entry")
+    assert result["last_attempt_status"] == "succeeded" and result["result_duration_ms"] is not None
+    assert not {"stale_seconds", "due", "stale", "attempt", "run_date", "verification_detail"} & result.keys()
+    assert [call["user"] for call in runner.calls] == [VIEWER]
+    assert _charges(repos, pub) == (1, 0) and compute.admitted() == 0
+
+
+@pytest.mark.parametrize("kind", ["AgentPrincipal", "ChannelAnswerPrincipal", "DataAppViewerPrincipal"])
+def test_r2_a_restricted_principal_on_a_viewer_artifact_is_refused_before_anything_runs(
+    svc, repos, live, runner, review, direct_switch, kind
+):
+    from app.auth import session_principal
+    from src.artifacts import compute
+
+    cls = getattr(session_principal, kind)
+    principal = cls.__new__(cls)
+    pub = _artifact(svc, repos, mode="viewer")
+    with pytest.raises(ArtifactError) as refused:
+        _agent_read(live, pub, user=principal)
+    assert (refused.value.status, refused.value.code) == (403, "principal_not_supported")
+    assert runner.calls == [] and _charges(repos, pub) == (0, 0) and compute.admitted() == 0
+
+
+def test_r2_a_personal_token_reads_as_its_person_while_the_factory_refuses_a_principal(
+    svc, repos, live, runner, review, direct_switch
+):
+    from app.auth.session_principal import AgentPrincipal
+    from src.artifacts import compute
+
+    pub = _artifact(svc, repos, mode="viewer")
+    request = _request()
+    request.state.token_payload = {"typ": "pat", "sub": "u2"}
+    assert _agent_read(live, pub, request=request)["rows"] == [[1]]
+    with pytest.raises(ArtifactError) as refused:
+        compute.ComputeContext.for_agent(pub, AgentPrincipal.__new__(AgentPrincipal), level="read", request=request)
+    assert refused.value.code == "principal_not_supported"
+    with pytest.raises(TypeError):
+        compute.ComputeContext.for_agent(pub, VIEWER, level=None, request=request)
+    assert _charges(repos, pub) == (1, 0)
+
+
+def test_r3_an_agent_read_runs_the_served_versions_definition_and_a_hold_refuses_before_any_charge(
+    svc, repos, live, runner, review, direct_switch, monkeypatch
+):
+    from src.artifacts import compute
+
+    pub = _artifact(svc, repos, mode="viewer")
+    svc.submit_version(
+        actor={"id": "u1"},
+        artifact_id=pub["id"],
+        content={"html": "<p>b</p>"},
+        note=None,
+        base_version=1,
+        title=None,
+        design_system_ref=None,
+        queries=[{"name": "revenue", "sql": "SELECT 9 AS n FROM orders"}],
+    )
+    pub = repos["pub"].get(pub["id"])
+    assert pub["head_version"] == 2
+    monkeypatch.setattr(
+        "src.artifacts.code_review.reader_view", lambda artifact, repo=None: {**artifact, "head_version": 1}
+    )
+    _agent_read(live, pub)
+    assert [call["sql"] for call in runner.calls] == ["SELECT 1 AS n FROM orders"]
+    assert review["versions"] == [1]
+    review["hold"] = HOLD
+    runner.calls.clear()
+    with pytest.raises(ArtifactError) as held:
+        _agent_read(live, pub)
+    assert (held.value.status, held.value.code) == (409, "code_review_pending")
+    assert runner.calls == [] and _charges(repos, pub) == (1, 0) and compute.admitted() == 0
+
+
+def test_r5_a_fresh_read_needs_a_stated_origin_and_a_chat_session_keeps_the_person_session_rule(
+    svc, repos, live, runner, review, direct_switch, monkeypatch
+):
+    from src.artifacts import agent_access, compute
+
+    pub = _artifact(svc, repos, mode="viewer")
+    for origin in (None, {"id": "u2"}, "u2"):
+        with pytest.raises(TypeError):
+            agent_access.read_query(
+                pub, "revenue", level="read", viewer=VIEWER, policy=agent_access.FRESH_WHEN_ENABLED, origin=origin
+            )
+    with pytest.raises(ValueError):
+        agent_access.read_query(pub, "revenue", level="read", viewer=VIEWER, policy="compute")
+    monkeypatch.setattr(live, "_has_fetches", lambda artifact: True)
+    monkeypatch.setattr("src.source_access.session_origin._get_session", lambda session_id: None)
+    with pytest.raises(SourceAccessRefusal) as over_http:
+        _agent_read(live, pub, request=_request(session="chat-session-1"))
+    with pytest.raises(SourceAccessRefusal) as in_session:
+        agent_access.read_query(
+            pub,
+            "revenue",
+            level="read",
+            viewer=VIEWER,
+            policy=agent_access.FRESH_WHEN_ENABLED,
+            origin=compute.SessionOrigin("chat-session-1"),
+            live=live,
+        )
+    assert over_http.value.reason == in_session.value.reason == "principal_unresolvable"
+    assert runner.calls == [] and _charges(repos, pub) == (0, 0) and compute.admitted() == 0
+
+
+def test_r6_home_pins_and_chat_grounding_keep_the_kept_result_and_a_pin_never_computes(
+    svc, repos, live, runner, review, direct_switch, monkeypatch
+):
+    from types import SimpleNamespace
+
+    from app.api import home_pins
+    from app.chat import artifact_selection_rich as rich
+
+    pub = _artifact(svc, repos, mode="viewer")
+    monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: live)
+    monkeypatch.setattr("app.api.home_pins.artifacts_repo", lambda: repos["pub"])
+    monkeypatch.setattr("app.artifacts.access.agent_read_level", lambda user, artifact, ref: "read")
+    monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, artifact: "read")
+    pin = SimpleNamespace(kind="artifact", artifact_id=pub["id"], query_name="revenue")
+    assert home_pins._last_value(dict(VIEWER), pin, _request()) is None
+    assert runner.calls == [] and _charges(repos, pub) == (0, 0)
+    live.refresh_viewer(pub, viewer=VIEWER)
+    runs = len(runner.calls)
+    shown = home_pins._last_value(dict(VIEWER), pin, _request())
+    assert shown is not None and shown.rows == [[1]]
+    selection = rich.parse_rich_selection({"kind": "pick", "text": "n", "query": "revenue"})
+    target = SimpleNamespace(artifact_id=pub["id"], version=1)
+    resolved, dropped = rich._resolve_queries(dict(VIEWER), pub, target, selection)
+    assert [d.name for d in resolved] == ["revenue"] and dropped == []
+    assert len(runner.calls) == runs and _charges(repos, pub) == (0, 0)
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["busy", "quota", "cancelled", "slots", "held", "principal", "failed", "row_cap", "byte_cap", "unknown"],
+)
+def test_r8_each_failure_of_a_fresh_agent_read_answers_its_own_way(
+    svc, repos, live, runner, limits, review, direct_switch, monkeypatch, case
+):
+    from app.artifacts.viewer_refresh_runs import MAX_ACTIVE_PER_READER
+    from src.artifacts import compute, row_cap
+    from src.artifacts.live_data import _ViewerQueryBusy
+    from tests.artifacts.test_live_data import FakeResult
+
+    pub = _artifact(svc, repos, mode="viewer")
+    held: list[str] = []
+    user = VIEWER
+    name = "revenue"
+    cancel = None
+    if case == "busy":
+        held = [compute.admit("u2") for _ in range(MAX_ACTIVE_PER_READER)]
+    if case == "quota":
+        limits["max_refreshes_per_day"] = 1
+        _agent_read(live, pub)
+    if case == "cancelled":
+        cancel = _leave_after_admission(monkeypatch)
+    if case == "slots":
+
+        def busy(*args, **kwargs):
+            raise _ViewerQueryBusy("every query slot of this reader is taken")
+
+        monkeypatch.setattr(compute._VIEWER_QUERY_SLOTS, "hold", busy)
+    if case == "held":
+        review["hold"] = HOLD
+    if case == "principal":
+        from app.auth.session_principal import AgentPrincipal
+
+        user = AgentPrincipal.__new__(AgentPrincipal)
+    if case == "failed":
+        runner.results["SELECT 1 AS n FROM orders"] = RuntimeError("warehouse down")
+    if case == "row_cap":
+        runner.results["SELECT 1 AS n FROM orders"] = row_cap.exceeded("revenue", 10)
+    if case == "byte_cap":
+        runner.default = FakeResult(rows=[["x" * 400]] * 10)
+        limits["max_result_bytes"] = 100
+    if case == "unknown":
+        name = "nope"
+    try:
+        if case == "failed":
+            answered = _agent_read(live, pub)
+            assert answered["error"] and answered["rows"] == [] and answered["refreshed_at"] is None
+            assert answered["last_attempt_status"] == "failed" and answered["result_duration_ms"] is None
+            assert answered["verification"]["status"] == "unverified" and "as_of" not in answered
+            return
+        with pytest.raises((ArtifactError, SourceAccessRefusal)) as refused:
+            _agent_read(live, pub, name, user=user, cancel=cancel)
+    finally:
+        for admission in held:
+            compute.release(admission)
+    exc = refused.value
+    status, code = (exc.status, exc.code) if isinstance(exc, ArtifactError) else (exc.status_code, exc.reason)
+    assert (status, code) == {
+        "busy": (429, "direct_open_busy"),
+        "quota": (429, "direct_open_quota_exhausted"),
+        "cancelled": (409, "compute_cancelled"),
+        "slots": (503, "query_slots_busy"),
+        "held": (409, "code_review_pending"),
+        "principal": (403, "principal_not_supported"),
+        "row_cap": (422, "row_cap_exceeded"),
+        "byte_cap": (413, "result_too_large"),
+        "unknown": (404, "no_such_query"),
+    }[case]
+    if case == "quota":
+        assert "tomorrow" in (exc.hint or "")
+    assert compute.admitted() == 0 and compute._VIEWER_QUERY_SLOTS.total_held() == 0
+
+
+def test_r9_fifty_agent_reads_spend_fifty_opens_then_the_quota_answers_apart_from_busy(
+    svc, repos, live, runner, limits, review, direct_switch
+):
+    from app.artifacts.viewer_refresh_runs import MAX_ACTIVE_PER_READER
+    from src.artifacts import compute
+
+    limits["max_refreshes_per_day"] = 50
+    pub = _artifact(svc, repos, mode="viewer")
+    for _ in range(50):
+        assert _agent_read(live, pub)["rows"] == [[1]]
+    assert _charges(repos, pub) == (50, 0) and len(runner.calls) == 50
+    with pytest.raises(ArtifactError) as quota:
+        _agent_read(live, pub)
+    held = [compute.admit("u2") for _ in range(MAX_ACTIVE_PER_READER)]
+    try:
+        with pytest.raises(ArtifactError) as busy:
+            _agent_read(live, pub)
+    finally:
+        for admission in held:
+            compute.release(admission)
+    assert (quota.value.status, quota.value.code) == (429, "direct_open_quota_exhausted")
+    assert quota.value.hint and "tomorrow" in quota.value.hint
+    assert (busy.value.status, busy.value.code) == (429, "direct_open_busy")
+    assert len(runner.calls) == 50 and compute.admitted() == 0
+
+
+def test_r9_concurrent_agent_reads_of_one_reader_share_its_admissions_and_slots(
+    svc, repos, live, runner, review, direct_switch, monkeypatch
+):
+    from app.artifacts.viewer_refresh_runs import MAX_ACTIVE_PER_READER
+    from src.artifacts import compute
+    from src.artifacts.live_data import _VIEWER_QUERY_SLOTS
+
+    pub = _artifact(svc, repos, mode="viewer")
+    gate = threading.Event()
+    running = threading.Semaphore(0)
+    plain_run = runner.run
+
+    def run(sql, **kwargs):
+        running.release()
+        gate.wait(30)
+        return plain_run(sql, **kwargs)
+
+    monkeypatch.setattr(runner, "run", run)
+    outcomes: list = []
+
+    def read() -> None:
+        try:
+            outcomes.append(_agent_read(live, pub)["rows"])
+        except ArtifactError as exc:
+            outcomes.append(exc.code)
+
+    threads = [threading.Thread(target=read) for _ in range(MAX_ACTIVE_PER_READER + 2)]
+    for thread in threads[:MAX_ACTIVE_PER_READER]:
+        thread.start()
+    for _ in range(MAX_ACTIVE_PER_READER):
+        assert running.acquire(timeout=30)
+    for thread in threads[MAX_ACTIVE_PER_READER:]:
+        thread.start()
+        thread.join(30)
+    assert compute.admitted() == MAX_ACTIVE_PER_READER
+    gate.set()
+    for thread in threads:
+        thread.join(30)
+    assert sorted(map(str, outcomes)) == sorted(["direct_open_busy"] * 2 + [str([[1]])] * MAX_ACTIVE_PER_READER)
+    assert compute.admitted() == 0 and _VIEWER_QUERY_SLOTS.total_held() == 0
+    assert _charges(repos, pub) == (MAX_ACTIVE_PER_READER, 0)
+
+
+def test_r11_a_report_the_core_cannot_compute_keeps_the_kept_path_counted_apart(
+    svc, repos, live, runner, review, direct_switch, monkeypatch
+):
+    from src.artifacts import agent_access, compute, ledger_access
+
+    pub = _artifact(svc, repos, mode="viewer")
+    monkeypatch.setattr("src.artifacts.certified_input_live.direct_eligible", lambda live, artifact, manifest: False)
+
+    def no_core(*args, **kwargs):
+        raise AssertionError("a report the core cannot compute keeps the kept-result path")
+
+    monkeypatch.setattr(compute.ArtifactCompute, "compute_one", no_core)
+    live.cache = ledger_access.counted(live.cache, "agent_access")
+    before = _ledger_accesses()
+    assert _agent_read(live, pub)["rows"] == [[1]]
+    counted = _delta(before, _ledger_accesses())
+    assert counted.get(("agent_unsupported", "read"), 0) > 0 and counted.get(("agent_unsupported", "write"), 0) > 0
+    assert not any(consumer == "agent_access" for consumer, _op in counted)
+    assert _charges(repos, pub) == (0, 0) and agent_access.computes_on_read(live, pub) is False
+    manifest = _data_manifest(live, pub, monkeypatch)
+    assert "computed_on_read" not in manifest and manifest["can_refresh"] is True
+
+
+def test_r13_a_fresh_agent_read_touches_no_ledger_and_no_filtered_run_store(
+    svc, repos, live, runner, review, direct_switch, monkeypatch
+):
+    from src.artifacts import ledger_access
+
+    pub = _artifact(svc, repos, mode="viewer")
+    live.cache = ledger_access.counted(live.cache, "agent_access")
+    guard = _forbid_ledger(live, monkeypatch)
+    before = _ledger_accesses()
+    assert _agent_read(live, pub)["rows"] == [[1]]
+    assert guard.touched == [] and _delta(before, _ledger_accesses()) == {}
+
+
+def test_r14_an_abandoned_read_frees_its_admission_and_slot_and_a_retry_is_charged_again(
+    svc, repos, live, runner, review, direct_switch, monkeypatch
+):
+    from src.artifacts import compute
+    from src.artifacts.live_data import _VIEWER_QUERY_SLOTS
+
+    pub = _artifact(svc, repos, mode="viewer")
+    cancel = _leave_after_admission(monkeypatch)
+    with pytest.raises(ArtifactError) as abandoned:
+        _agent_read(live, pub, cancel=cancel)
+    assert abandoned.value.code == "compute_cancelled" and runner.calls == []
+    assert compute.admitted() == 0 and _VIEWER_QUERY_SLOTS.total_held() == 0
+    assert _agent_read(live, pub)["rows"] == [[1]]
+    assert _charges(repos, pub) == (2, 0)
+
+
+def test_r16_a_read_admitted_before_the_switch_turns_off_runs_and_the_next_read_takes_the_kept_path(
+    svc, repos, live, runner, review, direct_switch, monkeypatch
+):
+    from src.artifacts import compute
+
+    pub = _artifact(svc, repos, mode="viewer")
+    admit_for_real = compute.ArtifactCompute.refuse_unavailable
+
+    def admitted_then_switched_off(self, context):
+        available = admit_for_real(self, context)
+        monkeypatch.setattr("src.artifacts.manifest_cache.enabled", lambda: False)
+        return available
+
+    monkeypatch.setattr(compute.ArtifactCompute, "refuse_unavailable", admitted_then_switched_off)
+    assert _agent_read(live, pub)["rows"] == [[1]]
+    assert _charges(repos, pub) == (1, 0)
+    refreshed: list = []
+    plain_refresh = live.refresh_viewer
+    monkeypatch.setattr(live, "refresh_viewer", lambda *a, **k: refreshed.append(1) or plain_refresh(*a, **k))
+    after = _agent_read(live, pub)
+    assert after["rows"] == [[1]] and refreshed == [1] and _charges(repos, pub) == (1, 0)
+
+
+def test_r16_a_switch_turned_off_before_admission_takes_the_kept_path_without_a_charge(
+    svc, repos, live, runner, review, direct_switch, monkeypatch
+):
+    from src.artifacts import manifest_cache
+
+    pub = _artifact(svc, repos, mode="viewer")
+    decided = manifest_cache.enabled
+    calls = {"n": 0}
+
+    def flips() -> bool:
+        calls["n"] += 1
+        return calls["n"] == 1 and decided()
+
+    monkeypatch.setattr("src.artifacts.manifest_cache.enabled", flips)
+    assert _agent_read(live, pub)["rows"] == [[1]]
+    assert _charges(repos, pub) == (0, 0) and calls["n"] >= 2
+
+
+def test_r1_with_the_switch_off_an_agent_read_is_the_kept_result_read_byte_for_byte(
+    svc, repos, live, runner, review, monkeypatch
+):
+    from datetime import UTC, datetime
+
+    from src.artifacts import agent_access, compute
+
+    class Frozen(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 12, 3, 12, 0, 0, tzinfo=UTC)
+
+    monkeypatch.setattr("src.artifacts.live_data.datetime", Frozen)
+
+    def no_core(*args, **kwargs):
+        raise AssertionError("the switch is off; nothing may reach the compute core")
+
+    monkeypatch.setattr(compute.ArtifactCompute, "__init__", no_core)
+    pub = _artifact(svc, repos, mode="viewer")
+    legacy = dict(level="read", viewer=VIEWER, policy=agent_access.LEGACY_SNAPSHOT, live=live, http_request=_request())
+    agent_access.read_query(pub, "revenue", **legacy)
+    fresh_policy = _agent_read(live, pub)
+    kept = agent_access.read_query(pub, "revenue", **legacy)
+    assert json.dumps(fresh_policy, sort_keys=True).encode() == json.dumps(kept, sort_keys=True).encode()
+    assert _charges(repos, pub) == (0, 0)
+
+
+def _data_manifest(live, pub, monkeypatch, user=VIEWER, level="read"):
+    from app.api.artifacts import get_data
+
+    monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: live)
+    return get_data(request=None, ctx=(user, pub, level), svc=None, rows=False)
+
+
+def _own_status(live, pub, monkeypatch):
+    from src.artifacts import reader_data_status
+
+    caller = reader_data_status.Caller(reader_data_status.READER_SELF, dict(VIEWER), "read")
+    return reader_data_status.agent_status_for(live, pub, int(pub["head_version"]), caller, reader=VIEWER)
+
+
+def test_r12_the_manifest_and_the_agent_status_only_describe_a_report_that_computes_on_read(
+    svc, repos, live, runner, review, direct_switch, monkeypatch
+):
+    from src.artifacts import ledger_access
+
+    pub = _artifact(svc, repos, mode="viewer")
+    live.cache = ledger_access.counted(live.cache, "agent_access")
+    guard = _forbid_ledger(live, monkeypatch)
+    before = _ledger_accesses()
+    manifest = _data_manifest(live, pub, monkeypatch, level="manage")
+    assert manifest["computed_on_read"] is True
+    assert (manifest["can_refresh"], manifest["next_allowed_at"], manifest["snapshots"]) == (False, None, {})
+    by_name = {entry["name"]: entry for entry in manifest["queries"]}
+    assert set(by_name) == {"revenue", "regions"}
+    assert by_name["revenue"]["sql"] == "SELECT 1 AS n FROM orders" and by_name["revenue"]["description"] == "money"
+    assert all(entry["refreshed_at"] is None and entry["row_count"] is None for entry in manifest["queries"])
+    status = _own_status(live, pub, monkeypatch)
+    assert (status["scope"], status["reason"]) == ("personal", "computed_on_read")
+    assert (status["can_refresh"], status["next_allowed_at"], status["refresh"]) == (False, None, {"state": "idle"})
+    assert {q["name"]: q["state"] for q in status["queries"]} == {"revenue": "not_run", "regions": "not_run"}
+    assert status["not_computed"] == [] and status["refreshed_at"] is None
+    assert guard.touched == [] and _delta(before, _ledger_accesses()) == {} and runner.calls == []
+
+
+def test_r1_with_the_switch_off_the_manifest_and_the_agent_status_keep_their_kept_result_answers(
+    svc, repos, live, runner, review, monkeypatch
+):
+    from src.artifacts import ledger_access
+
+    pub = _artifact(svc, repos, mode="viewer")
+    live.cache = ledger_access.counted(live.cache, "reader_snapshot")
+    manifest = _data_manifest(live, pub, monkeypatch)
+    assert "computed_on_read" not in manifest and manifest["can_refresh"] is True
+    live.refresh_viewer(pub, viewer=VIEWER)
+    before = _ledger_accesses()
+    status = _own_status(live, pub, monkeypatch)
+    assert (status["scope"], status["reason"]) == ("personal", None)
+    assert {q["name"]: q["state"] for q in status["queries"]} == {"revenue": "ready", "regions": "ready"}
+    assert _delta(before, _ledger_accesses()).get(("reader_snapshot", "read"), 0) > 0

@@ -19,7 +19,9 @@ call is made.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import logging
 import secrets
 from typing import Any, Literal
 
@@ -27,6 +29,8 @@ from src.artifacts import query_timing, row_cap
 from src.artifacts.errors import ArtifactError
 from src.artifacts.export_markdown import SOURCE_CONVERTED, SOURCE_ORIGINAL
 from src.artifacts.selectors import text_of_html
+
+log = logging.getLogger(__name__)
 
 #: Clamp bounds for ``limit`` — never zero (an empty page answers nothing
 #: useful) and never unbounded (a agent asking for "everything" must still
@@ -456,18 +460,32 @@ def read_content(
     }
 
 
+FRESH_WHEN_ENABLED = "fresh_when_enabled"
+LEGACY_SNAPSHOT = "legacy_snapshot"
+READ_POLICIES = frozenset({FRESH_WHEN_ENABLED, LEGACY_SNAPSHOT})
+UNSUPPORTED_CONSUMER = "agent_unsupported"
+FRESH_RUN_PREFIX = "fresh-"
+_REQUEST_FAILURES = frozenset({"query_slots_busy"})
+_LAPSE_CODES = frozenset({"metric_lapsed", "certified_query_lapsed"})
+_LEGACY = "legacy"
+_UNSUPPORTED = "unsupported"
+
+
 def read_query(
     artifact: dict,
     name: str,
     *,
     level: str,
     viewer: dict,
+    policy: str,
+    origin: Any = None,
     live: Any = None,
     hold_version: int | None = None,
     schedule_review: bool = True,
     http_request: Any = None,
     compute: bool = True,
     reader: Any = None,
+    cancel: Any = None,
 ) -> dict:
     """One published query's current result, as ``viewer`` would see it.
 
@@ -500,6 +518,7 @@ def read_query(
     indistinguishable "zero rows"; ``stale_seconds`` is included only when
     the snapshot itself carries one.
     """
+    _require_policy(policy, origin)
     from app.artifacts.access import at_least
 
     if not at_least(level, "read"):
@@ -543,30 +562,40 @@ def read_query(
                 "this action needs a person's own credential, not an agent or shared-session one",
             )
 
+        route = _LEGACY
+        if policy == FRESH_WHEN_ENABLED:
+            if hold_version is not None:
+                raise TypeError("a fresh read runs the served version; it takes no hold_version")
+            fresh = _fresh_read(artifact, name, viewer=viewer, level=level, origin=origin, live=live, cancel=cancel)
+            if isinstance(fresh, dict):
+                return fresh
+            route = fresh
         from src.artifacts.code_review import hold_error, viewer_hold
+        from src.artifacts.ledger_access import attributed
 
-        number = hold_version if hold_version is not None else artifact.get("head_version")
-        # The read-only form is the exception; the default call keeps its
-        # historical shape.
-        hold = viewer_hold(artifact, number) if schedule_review else viewer_hold(artifact, number, schedule=False)
-        if hold is not None:
-            raise hold_error(hold)
-        if http_request is not None:
-            live.require_person_session(artifact, viewer, http_request)
-        snapshot = live.snapshot(artifact, name, viewer=viewer)
-        parsed = live.manifest(artifact)
-        fetched = parsed.get(name) if parsed is not None else None
-        from src.artifacts import certified_entries
+        with attributed(UNSUPPORTED_CONSUMER) if route == _UNSUPPORTED else contextlib.nullcontext():
+            number = hold_version if hold_version is not None else artifact.get("head_version")
+            hold = viewer_hold(artifact, number) if schedule_review else viewer_hold(artifact, number, schedule=False)
+            if hold is not None:
+                raise hold_error(hold)
+            if http_request is not None:
+                live.require_person_session(artifact, viewer, http_request)
+            snapshot = live.snapshot(artifact, name, viewer=viewer)
+            parsed = live.manifest(artifact)
+            fetched = parsed.get(name) if parsed is not None else None
+            from src.artifacts import certified_entries
 
-        own_sign_in = getattr(fetched, "over_fetches", False) or certified_entries.reads_inputs(fetched)
-        if snapshot is None and compute and not own_sign_in:
-            if getattr(parsed, "fetches", None) or certified_entries.manifest_reads_inputs(parsed):
-                refreshed = live.refresh_viewer(
-                    artifact, viewer=viewer, http_request=http_request, include_fetches=False, join_running=False
-                )
-            else:
-                refreshed = live.refresh_viewer(artifact, viewer=viewer, http_request=http_request, join_running=False)
-            snapshot = (refreshed.get("results") or {}).get(name)
+            own_sign_in = getattr(fetched, "over_fetches", False) or certified_entries.reads_inputs(fetched)
+            if snapshot is None and compute and not own_sign_in:
+                if getattr(parsed, "fetches", None) or certified_entries.manifest_reads_inputs(parsed):
+                    refreshed = live.refresh_viewer(
+                        artifact, viewer=viewer, http_request=http_request, include_fetches=False, join_running=False
+                    )
+                else:
+                    refreshed = live.refresh_viewer(
+                        artifact, viewer=viewer, http_request=http_request, join_running=False
+                    )
+                snapshot = (refreshed.get("results") or {}).get(name)
     else:
         raise ArtifactError("data_disabled", 409, f"unsupported data mode {mode!r}")
 
@@ -634,3 +663,259 @@ def error_connection(connection: str) -> dict:
     from app.api.source_credentials import CONNECTION_LABELS
 
     return {"key": connection, "label": CONNECTION_LABELS.get(connection, connection)}
+
+
+def _require_policy(policy: str, origin: Any) -> None:
+    from src.artifacts.compute import HttpOrigin, PersonOrigin, SessionOrigin
+
+    if policy not in READ_POLICIES:
+        raise ValueError(f"unknown read policy {policy!r}")
+    if policy == FRESH_WHEN_ENABLED and not isinstance(origin, (HttpOrigin, SessionOrigin, PersonOrigin)):
+        raise TypeError("a fresh read states the origin of its caller")
+
+
+def _restricted(viewer: Any) -> bool:
+    from app.auth.session_principal import PRINCIPAL_TYPES
+
+    return isinstance(viewer, PRINCIPAL_TYPES) or not isinstance(viewer, dict)
+
+
+def computes_on_read(live: Any, artifact: dict) -> bool:
+    from src.artifacts import manifest_cache
+
+    if (artifact.get("data_mode") or "none") != "viewer" or not manifest_cache.enabled():
+        return False
+    return _direct_capable(live, artifact)
+
+
+def _direct_capable(live: Any, artifact: dict) -> bool:
+    from src.artifacts import certified_input_live
+
+    try:
+        return certified_input_live.direct_eligible(live, artifact, live.manifest(artifact))
+    except Exception:
+        log.warning("artifacts: could not tell whether %s computes on read", artifact.get("id"), exc_info=True)
+        return False
+
+
+def _route(live: Any, artifact: dict) -> str | None:
+    from src.artifacts import manifest_cache
+
+    if not manifest_cache.enabled():
+        return _LEGACY
+    if not _direct_capable(live, artifact):
+        return _UNSUPPORTED
+    return None
+
+
+def _context(artifact: dict, viewer: dict, level: str, origin: Any) -> Any:
+    from src.artifacts.compute import ComputeContext, HttpOrigin
+
+    if isinstance(origin, HttpOrigin):
+        return ComputeContext.for_agent(artifact, viewer, level=level, request=origin.request)
+    return ComputeContext.in_process(artifact, viewer, origin=origin)
+
+
+def _admitted(core: Any, context: Any) -> Any:
+    try:
+        return core.refuse_unavailable(context)
+    except ArtifactError as exc:
+        if exc.code == "direct_unavailable":
+            return None
+        raise
+
+
+def _fresh_read(
+    artifact: dict, name: str, *, viewer: dict, level: str, origin: Any, live: Any, cancel: Any
+) -> dict | str:
+    from src.artifacts.compute import ArtifactCompute
+
+    route = _route(live, artifact)
+    if route is not None:
+        return route
+    query = live.manifest(artifact).get(name)
+    if query is None:
+        raise ArtifactError("no_such_query", 404, f"this artifact publishes no query named {name!r}")
+    core = ArtifactCompute(live)
+    context = _context(artifact, viewer, level, origin)
+    available = _admitted(core, context)
+    if available is None:
+        return _LEGACY
+    started = query_timing.start()
+    result = core.compute_one(context, name, purpose="agent", cancel=cancel, available=available)
+    return _fresh_result(artifact, query, result.answer, query_timing.elapsed_ms(started))
+
+
+def _fresh_verification(query: Any, answer: dict, error: Any) -> dict:
+    from datetime import UTC, datetime
+
+    from src.artifacts import verified_metrics
+
+    shown = answer.get("verification")
+    if isinstance(shown, dict):
+        return shown
+    now = datetime.now(UTC)
+    if isinstance(error, dict) and error.get("code") in _LAPSE_CODES:
+        lapse = str(error.get("reason") or error["code"])
+        return {**verified_metrics.labelled(query, "lapsed", lapse, now), "data_mode": "viewer"}
+    return verified_metrics.evaluate(query, mode="viewer", row=None, has_object=False, now=now)
+
+
+def _raise_request_failure(error: dict) -> None:
+    code = error.get("code")
+    if code in _REQUEST_FAILURES:
+        raise ArtifactError(str(code), int(error.get("status") or 503), str(error.get("message") or ""))
+    if code == row_cap.CODE:
+        raise row_cap.refusal(str(error.get("message") or ""))
+    if code == row_cap.BYTES_CODE:
+        raise ArtifactError(
+            row_cap.BYTES_CODE, 413, str(error.get("message") or ""), hint=error.get("hint") or row_cap.BYTES_HINT
+        )
+
+
+def _error_text(error: dict) -> str:
+    if error.get("code") == "direct_unsupported":
+        return "this query cannot be computed when it is read; open the report to see its numbers"
+    return str(error.get("message") or "this query failed")
+
+
+def _fresh_result(artifact: dict, query: Any, answer: dict, took: int) -> dict:
+    error = answer.get("error")
+    base = {
+        "artifact_id": artifact["id"],
+        **artifact_identity(artifact),
+        "name": query.name,
+        "mode": "viewer",
+        "description": query.description,
+    }
+    verification = _fresh_verification(query, answer, error)
+    if isinstance(error, dict):
+        _raise_request_failure(error)
+        out = {
+            **base,
+            "columns": [],
+            "rows": [],
+            "row_count": 0,
+            "truncated": False,
+            "refreshed_at": None,
+            "error": _error_text(error),
+            "result_duration_ms": None,
+            "last_attempt_duration_ms": took,
+            "last_attempt_status": query_timing.FAILED,
+            "verification": verification,
+        }
+        if error.get("connection"):
+            out["error_connection"] = error_connection(str(error["connection"]))
+        if isinstance(error.get("refusal"), dict):
+            out["refusal"] = error["refusal"]
+        return out
+    computed_at = answer.get("refreshed_at")
+    ms = answer.get("ms")
+    return {
+        **base,
+        "columns": answer.get("columns") or [],
+        "rows": answer.get("rows") or [],
+        "row_count": int(answer.get("row_count") or 0),
+        "truncated": bool(answer.get("truncated")),
+        "refreshed_at": computed_at,
+        "error": None,
+        "result_duration_ms": ms,
+        "last_attempt_duration_ms": ms,
+        "last_attempt_status": query_timing.SUCCEEDED,
+        "as_of": verification.get("data_as_of") or computed_at,
+        "verification": verification,
+    }
+
+
+def run_variant(
+    artifact: dict,
+    name: str,
+    *,
+    filters: Any,
+    time_range: Any,
+    params: Any,
+    level: str,
+    viewer: Any,
+    origin: Any,
+    live: Any = None,
+    cancel: Any = None,
+) -> dict | None:
+    from src.artifacts.compute import ArtifactCompute, HttpOrigin
+    from src.artifacts.filtered_runs import FilteredRuns
+
+    if (artifact.get("data_mode") or "none") != "viewer":
+        return None
+    if not isinstance(origin, HttpOrigin):
+        raise TypeError("a fresh filtered run states the HTTP request it came with")
+    if _restricted(viewer):
+        raise ArtifactError(
+            "principal_not_supported",
+            403,
+            "this action needs a person's own credential, not an agent or shared-session one",
+        )
+    if live is None:
+        from src.artifacts.ledger_access import attribute
+        from src.artifacts.live_data import live_data_service
+
+        live = attribute(live_data_service(), "agent_access")
+    if _route(live, artifact) is not None:
+        return None
+    runs = FilteredRuns(live)
+    runs._require_enabled(artifact, name)
+    plan = runs.plan(artifact, name, filters, time_range, viewer, params)
+    variant = {
+        key: value
+        for key, value in (("filters", filters), ("time_range", time_range), ("params", params))
+        if value is not None and value != {}
+    }
+    if not variant:
+        raise ArtifactError("no_filters", 422, "send at least one filter, a time_range or a parameter value")
+    core = ArtifactCompute(live)
+    context = _context(artifact, viewer, level, origin)
+    available = _admitted(core, context)
+    if available is None:
+        return None
+    runs.charge_artifact_hour(artifact["id"])
+    started = query_timing.start()
+    try:
+        result = core.compute_one(
+            context, {"name": name, **variant}, purpose="agent", cancel=cancel, available=available
+        )
+    except Exception as exc:
+        if not (isinstance(exc, ArtifactError) and exc.code == "compute_cancelled"):
+            runs.charge_artifact_hour(artifact["id"], -1)
+        raise
+    return _fresh_run(plan, live.manifest(artifact).get(name), result.answer, query_timing.elapsed_ms(started))
+
+
+def _fresh_run(plan: Any, query: Any, answer: dict, took: int) -> dict:
+    error = answer.get("error")
+    base = {"run_key": FRESH_RUN_PREFIX + plan.run_key, "name": query.name, "mode": "viewer"}
+    if isinstance(error, dict):
+        if error.get("code") in _REQUEST_FAILURES:
+            _raise_request_failure(error)
+        return {
+            **base,
+            "status": "failed",
+            "error": _error_text(error),
+            "error_code": str(error.get("code") or "query_failed"),
+            "result_duration_ms": None,
+            "last_attempt_duration_ms": took,
+            "last_attempt_status": query_timing.FAILED,
+        }
+    ms = answer.get("ms")
+    return {
+        **base,
+        "status": "ready",
+        "columns": answer.get("columns") or [],
+        "rows": answer.get("rows") or [],
+        "row_count": int(answer.get("row_count") or 0),
+        "truncated": bool(answer.get("truncated")),
+        "computed_at": answer.get("refreshed_at"),
+        "filters": answer.get("filters"),
+        "error": None,
+        "result_duration_ms": ms,
+        "last_attempt_duration_ms": ms,
+        "last_attempt_status": query_timing.SUCCEEDED,
+        "verification": _fresh_verification(query, answer, None),
+    }

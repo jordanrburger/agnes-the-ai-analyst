@@ -301,7 +301,7 @@ def _app_value(user: Any, pin: Any, *, run: bool, force: bool = False) -> Artifa
 
 def _last_value(user: Any, pin: HomePin, request: Request) -> ArtifactQueryResult | None:
     from app.artifacts.reader_auth import browser_reader
-    from src.artifacts.agent_access import read_query
+    from src.artifacts.agent_access import LEGACY_SNAPSHOT, read_query
 
     if pin.kind == "usage":
         return _usage_value(user, pin.query_name)
@@ -323,6 +323,7 @@ def _last_value(user: Any, pin: HomePin, request: Request) -> ArtifactQueryResul
             pin.query_name,
             level=level,
             viewer=user,
+            policy=LEGACY_SNAPSHOT,
             schedule_review=False,
             http_request=request,
             compute=False,
@@ -800,7 +801,7 @@ def create_pin_from_query(
 
 
 def _prime_value(user: Any, pub: dict, request: Request) -> None:
-    from src.artifacts.agent_access import read_query
+    from src.artifacts.agent_access import LEGACY_SNAPSHOT, read_query
 
     try:
         read_query(
@@ -808,6 +809,7 @@ def _prime_value(user: Any, pub: dict, request: Request) -> None:
             CHAT_PIN_QUERY,
             level="owner",
             viewer=user,
+            policy=LEGACY_SNAPSHOT,
             schedule_review=False,
             http_request=request,
             compute=True,
