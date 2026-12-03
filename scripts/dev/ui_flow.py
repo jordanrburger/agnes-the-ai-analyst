@@ -967,7 +967,7 @@ def stop_reason(root: Path, last_hold: bool = False) -> str | None:
     )
     stale = [
         f"\n{path} changed after it was left out as non-visual, so it is back in the flow; when the change is "
-        f'still not visual, confirm that with `python3 {SCRIPT} skip {path} "<why>"` instead of the steps above.'
+        f"still not visual, confirm that with `python3 {SCRIPT} skip --again` instead of the steps above."
         for path in stale_skips(root, changed_paths(root))
     ]
     return (
@@ -1044,6 +1044,39 @@ def record(root: Path, key: str, value: str) -> None:
     _git_required(root, "config", "--add", f"branch.{branch}.{key}", value)
 
 
+def skip_paths(root: Path, args: list[str]) -> list[str]:
+    if args[0] != "--from":
+        return args
+    if len(args) != 2:
+        raise GateError("skip --from takes one file that lists a path per line, then the reason")
+    try:
+        listed = Path(args[1]).read_text(encoding="utf-8").splitlines()
+    except OSError as error:
+        raise GateError(f"cannot read {args[1]}: {error}") from error
+    return [line.strip() for line in listed if line.strip()]
+
+
+def skip_requests(root: Path, args: list[str]) -> list[Skip]:
+    if args == ["--again"]:
+        valid = valid_skips(root)
+        stale = [skip for path, skip in skipped(root).items() if path not in valid]
+        if not stale:
+            raise GateError("no skipped file changed since its skip was confirmed")
+        return [Skip(skip.path, content_digest(root, skip.path), skip.reason) for skip in stale]
+    reason = args[-1].strip()
+    if len(args) < 2 or not reason:
+        raise GateError('skip takes the paths, then the reason: skip <path>... "<why it is not visual>"')
+    if (root / reason).is_file():
+        raise GateError(f"the last argument is the reason the change is not visual, and {reason} is a file")
+    paths = skip_paths(root, args[:-1])
+    outside = [path for path in paths if not is_ui_path(path)]
+    if not paths or outside:
+        raise GateError(
+            f"not UI files of this repository, so the flow does not cover them: {', '.join(outside) or 'none given'}"
+        )
+    return [Skip(path, content_digest(root, path), reason) for path in dict.fromkeys(paths)]
+
+
 def main(argv: list[str]) -> int:
     commands = ("status", "stamp", "review-path", "states")
     top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=False)
@@ -1052,12 +1085,13 @@ def main(argv: list[str]) -> int:
         return 2
     root = Path(top.stdout.strip())
     try:
-        if argv[1:2] == ["skip"] and len(argv) == 4 and argv[3].strip():
+        if argv[1:2] == ["skip"] and len(argv) > 2:
             if mode_of(root) == PROTOTYPE:
                 sys.stderr.write("ui_flow: FAILED a prototype is all visual; nothing in it is skipped\n")
                 return 1
-            record(root, SKIP_CONFIG_KEY, f"{argv[2]}\t{content_digest(root, argv[2])}\t{argv[3].strip()}")
-            print(f"ui flow: {argv[2]} is outside the flow on this branch ({argv[3].strip()}); say so in the PR body")
+            for skip in skip_requests(root, argv[2:]):
+                record(root, SKIP_CONFIG_KEY, f"{skip.path}\t{skip.digest}\t{skip.reason}")
+                print(f"ui flow: {skip.path} is outside the flow on this branch ({skip.reason}); say so in the PR body")
             return 0
         if argv[1:2] == ["tooling"] and len(argv) == 3 and argv[2].strip():
             if mode_of(root) == PROTOTYPE:
@@ -1069,7 +1103,9 @@ def main(argv: list[str]) -> int:
         if len(argv) != 2 or argv[1] not in commands:
             sys.stderr.write(
                 "usage: ui_flow.py status|stamp|review-path|states\n"
-                '       ui_flow.py skip <path> "<why it is not visual>"\n'
+                '       ui_flow.py skip <path>... "<why it is not visual>"\n'
+                '       ui_flow.py skip --from <file of paths> "<why it is not visual>"\n'
+                "       ui_flow.py skip --again\n"
                 '       ui_flow.py tooling "<the person\'s words>"\n'
             )
             return 2

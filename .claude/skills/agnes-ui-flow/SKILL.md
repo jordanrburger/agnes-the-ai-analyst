@@ -146,14 +146,28 @@ counts; the gate prints each exact path. The scripts are in
    starts with `UI flow not complete:` and lists each unmet step with what
    failed.
 
-**Non-visual edits.** A UI file whose change nobody can see (a type, a
-rename, an import) may be left out on an implementation branch, explicitly:
-`python3 scripts/dev/ui_flow.py skip <path> "<why it is not visual>"`, run
-again after the last edit of that file: a skip holds only for the content it
-was confirmed on, and an edit after it puts the file back in the flow
-(`skip-stale`). It is listed by `status` and before every ready pull request,
-and you name it in the PR body. Nothing is left out automatically, and a prototype leaves nothing
-out.
+**Non-visual edits.** A UI file whose change nobody can see may be left out
+on an implementation branch, explicitly. This is your call, not a question for
+the person, when the rendered screen is the same before and after: a type, a
+rename, an import, or text that reads the same on a default instance (a
+hardcoded name replaced by a setting whose default is that name). Anything
+that moves, restyles, adds, removes or rewords what a person sees is visual
+and takes the flow.
+
+- Before the edits, name the files once, with one reason:
+  `python3 scripts/dev/ui_flow.py skip <path>... "<why it is not visual>"`,
+  or `skip --from <file with one path per line> "<why>"` for a long list.
+- After the last edit: `python3 scripts/dev/ui_flow.py skip --again`. A skip
+  holds only for the content it was confirmed on, so an edit after it puts the
+  file back in the flow (`skip-stale`) until you confirm it again.
+- Prove the claim on a sample: open one changed screen per kind of change in
+  the running app and compare it with `main` (a text diff of the page is
+  enough). When the sample differs, the change is visual: drop the skip and
+  take the flow.
+- Skips are listed by `status` and before every ready pull request; name them
+  and the sample you checked in the PR body.
+
+Nothing is left out automatically, and a prototype leaves nothing out.
 
 ## Where the modes differ
 
