@@ -67,7 +67,13 @@ function DomainsField({
       error={error}
       help="One per line. Posters with these domains are matched to their users; with none, everyone posts as an external reporter."
     >
-      <Textarea id="icn-domains" value={value} placeholder="example.com" onValueChange={onChange} />
+      <Textarea
+        id="icn-domains"
+        value={value}
+        minRows={3}
+        placeholder="example.com"
+        onValueChange={onChange}
+      />
     </Field>
   )
 }
