@@ -242,7 +242,10 @@ to production.
    or the handoff note and the branch's commits; pass `--description
    en=<file> --description cs=<file>` to write it yourself (two languages give
    the reader a CS/EN switch). The prototype opens on the note's `Open:`
-   screen.
+   screen. It records only the screens the prototype is about (the state
+   inventory, the note's `Open:` and `Try:` paths, `--path`); anything else
+   shows Not recorded. Add `--whole-app` only when the person wants to click
+   around the whole app.
 3. **Look at it** with `python3 scripts/dev/prototype_artifact_verify.py <link>
    --out <run dir>/evidence/prototype/<branch>/artifact --token-file
    ~/.config/agnes/profiles/dev/token.json` before you give the link to the

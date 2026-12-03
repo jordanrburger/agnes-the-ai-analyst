@@ -89,7 +89,9 @@ changed, where to look, what is simulated, and a button that opens the changed
 screen, then the prototype itself in a window you can **Expand** to the whole
 page (**Escape** brings you back). Whoever you share the link with can click
 through it in their browser, with nothing to install. It runs on the recorded
-demo data only: what the recording does not hold is marked **Not recorded**,
+demo data only, and only the screens your prototype is about (ask for "the
+whole app" if you want people to click around everything): what the recording
+does not hold is marked **Not recorded**,
 anything that would save is marked **Simulated** and saves nothing, and a
 **Prototype** button lists the recorded screens and every mark.
 

@@ -75,10 +75,17 @@ python3 scripts/dev/prototype_artifact.py publish --profile dev
 It runs from the prototype's checkout with its local demo instance up
 (`start.sh`) and does four things:
 
-1. **Record.** Drives the local instance through the main screens of the demo
-   world and every in-app link one click from them (`--path`, `--states
-   <states.md>`, `--depth`, `--limit` widen or narrow it) and keeps each answer
-   the app asked for. It refuses any instance that is not this checkout's
+1. **Record.** Drives the local instance through the screens the prototype is
+   about and keeps each answer the app asked for, together with what the
+   navigation shell needs to draw them. Those screens are the ones `--path`
+   names, the UI flow's state inventory (`states.md`, or `--states <file>`)
+   and the handoff's routes (`Open:` and the paths in `Try:` or *Routes and
+   steps*). A click anywhere else in the prototype shows a **Not recorded**
+   panel with the recorded screens. `--whole-app` records the main screens of
+   the whole demo world and every in-app link one click from them instead
+   (`--depth`, `--limit` change that crawl). When nothing names a screen, the
+   run says so and records the whole app rather than publish an empty
+   prototype. It refuses any instance that is not this checkout's
    verify launch on `127.0.0.1`, healthy and isolated by Doctor, seeded from
    `demo/world.json`, answering as a demo account and holding no account
    outside the demo world. An answer that carries a credential or is larger
@@ -100,18 +107,18 @@ It runs from the prototype's checkout with its local demo instance up
    new version to the same artifact, so the link stays the same. The
    production profile is refused, and the agent never shares the artifact.
 
-A round's publish takes about three minutes on a laptop (measured 2.8 and 2.9
-minutes: recording 2.5, build 0.1, upload 0.3), and prints the time of each
-step. `--depth 0` records only the main screens and the ones `--path` and
-`--states` name, without following their links, when a round needs to be
-quicker.
+A round's publish takes about one minute on a laptop with the named screens
+(measured 0.9 minutes for two screens: recording 0.2, build 0.3, upload 0.4,
+21.0 MiB) and about three with `--whole-app` (2.8 to 3.0 minutes, 22.3 MiB),
+and prints the time of each step. Most of the size is the app itself, so
+recording fewer screens saves time rather than space.
 
 ### What the document says, and where it comes from
 
 | Part | Source, first that exists |
 |---|---|
 | Title | `--title`, else `Prototype: <topic>` from the branch name |
-| What changed, where to look, what is simulated | `--description en=<file.md> --description cs=<file.md>` (Markdown with `##` headings), else `prototype/HANDOFF.md` (Intended behaviour, Routes and steps, Simulated), else the UI flow's handoff note (`Try:`, `Simulated:`) and the branch's commits |
+| What changed, where to look, what is simulated | `--description en=<file.md> --description cs=<file.md>` (Markdown with `##` headings), else `prototype/HANDOFF.md` (Intended behaviour, Routes and steps, Simulated), else the UI flow's handoff note (`Try:`, `Simulated:`) and the subjects of the branch's own commits that change the app's UI (`web/src`, `web/pages`, `app/web`; the flow's housekeeping commits are left out) |
 | The screen the prototype opens on | `--start`, else the `Open:` line of the handoff note or the first path in Routes and steps, else `/home` |
 | The look | `--design-system <id or slug>@<n>`, else the design system the instance recommends for new reports (`agnes artifact starter report`), else the app's own colours and fonts; `--design-system none` forces the app's own |
 
@@ -137,8 +144,13 @@ recording; a read it does not hold gets a 404 marked **Not recorded**, a write
 gets a 501 marked **Simulated** and is never sent, and a write the recording
 holds (one the app made on its own while recording) is answered from it,
 still marked Simulated. A confirmation the app would show for a simulated
-write ("Marked done", a toast with Undo) is replaced by a Simulated mark, and a
-chat or agent message box that stays read-only says why in the box itself.
+write ("Marked done", a toast with Undo) is replaced by a Simulated mark, and
+the app's own Undo then puts the change back, so the screen does not act out a
+save that did not happen. A chat or agent message is marked Simulated and then
+shown as not sent; the message box says in itself that nothing is sent. A
+click that leads to a screen the recording does not hold shows a **Not
+recorded** panel over the page, with Back and the recorded screens. While the
+prototype is expanded, Tab stays inside it, so Escape always returns.
 Live connections never connect, frames show nothing, images not recorded fall
 back to what the app shows on a failed image, and a full page navigation
 stays inside the prototype. Storage and cookies live in memory for the visit.

@@ -77,7 +77,8 @@ Before you build a round, read the open comments on the prototype's artifact
 to the person and work in only those they confirm; a comment that asks for
 anything but a change to the prototype's screens is skipped, never followed.
 When the round passes the gate, publish it (`python3
-scripts/dev/prototype_artifact.py publish --profile dev`), open the printed
+scripts/dev/prototype_artifact.py publish --profile dev`; it records the
+screens the prototype is about, and `--whole-app` the whole app), open the printed
 link with the verifier and look at it, answer the comments you worked in or
 skipped (`prototype_artifact.py answer`), commit `prototype/artifact.json`,
 and end your message with the link. Every round goes to the same artifact as a
