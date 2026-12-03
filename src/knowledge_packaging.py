@@ -8,7 +8,7 @@ tables (RBAC = collection grants); ``agnes pull`` ships them to laptops.
 
 No new DB state: freshness lives in ``DATA_DIR/knowledge/state.json``
 (``{corpus_id: {fingerprint, md5, size_bytes, chunks, built_at}}``). The
-fingerprint hashes chunk ids + content, so any ingest/re-ingest/delete flips
+fingerprint hashes chunk ids, content and insert time, so any ingest/re-ingest/delete flips
 it and the next packaging pass rebuilds; unchanged corpora are skipped.
 
 The seam is deliberately generic ("assets" style): manifest entries carry a
@@ -245,7 +245,7 @@ def corpus_fingerprint(
     """Content fingerprint: flips on any chunk add/remove/edit/embedding change.
 
     Walks the corpus's chunks in bounded, id-ordered pages
-    (:func:`_iter_chunk_batches`) and hashes id|ordinal|text|has-vector —
+    (:func:`_iter_chunk_batches`) and hashes id|ordinal|text|insert time|has-vector —
     never materializing more than one page at once, unlike the old
     load-the-whole-corpus-then-sort implementation. Pages already arrive in
     ascending ``id`` order (the repo's keyset cursor), so hashing them as
@@ -260,7 +260,7 @@ def corpus_fingerprint(
         for ch in batch:
             embedding = ch.get("embedding")
             h.update(
-                f"{ch.get('id')}|{ch.get('ordinal')}|"
+                f"{ch.get('id')}|{ch.get('ordinal')}|{ch.get('created_at')}|"
                 f"{hashlib.md5((ch.get('text') or '').encode()).hexdigest()}|"
                 f"{1 if embedding and (len(embedding) == dim or not current_vectors_only) else 0}|".encode()
             )

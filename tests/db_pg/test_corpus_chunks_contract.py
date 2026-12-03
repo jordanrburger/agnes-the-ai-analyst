@@ -116,6 +116,44 @@ def test_add_many_then_list_for_file_round_trips(repo):
     assert "Second chunk" in texts
 
 
+def test_a_chunk_keeps_its_id_while_its_section_and_text_do_not_change(repo):
+    def rows(*texts):
+        return [
+            {"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": i, "text": text} for i, text in enumerate(texts)
+        ]
+
+    def ids():
+        return [c["id"] for c in repo.list_for_file(FILE_ID)]
+
+    repo.add_many([{**row, "embedding": [0.5] * 384} for row in rows("alpha", "repeated", "repeated")])
+    first = ids()
+    assert len(set(first)) == 3
+    written = [c["created_at"] for c in repo.list_for_file(FILE_ID)]
+
+    moved = [
+        {**row, "ordinal": row["ordinal"] + 10, "page": 2, "bbox": "b", "metadata": "m"}
+        for row in rows("alpha", "repeated", "repeated")
+    ]
+    repo.add_many(moved)
+    assert ids() == first
+    stored = repo.list_for_file(FILE_ID)
+    assert [(c["ordinal"], c["page"], c["bbox"], c["metadata"]) for c in stored] == [
+        (n, 2, "b", "m") for n in (10, 11, 12)
+    ]
+    assert all(c["embedding"] for c in stored)
+    assert all(c["created_at"] > before for c, before in zip(stored, written))
+
+    repo.delete_for_file(FILE_ID)
+    repo.add_many(rows("alpha changed", "repeated", "repeated"))
+    after = ids()
+    assert after[1:] == first[1:]
+    assert after[0] != first[0]
+
+    repo.delete_for_file(FILE_ID)
+    repo.add_many([{**row, "section_path": "Billing"} for row in rows("alpha changed", "repeated", "repeated")])
+    assert not set(ids()) & set(after)
+
+
 def test_ordinal_ordering_preserved(repo):
     chunks = [
         {"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 2, "text": "Third"},
