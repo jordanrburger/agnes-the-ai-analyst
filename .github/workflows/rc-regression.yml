@@ -42,6 +42,7 @@ env:
   RC_RUN_TITLE: ${{ inputs.target == 'daily' && 'Daily regression' || 'Release regression' }}
   RC_TEST_TIMEOUT_MINUTES: "120"
   RC_PURGE_TIMEOUT_MINUTES: "10"
+  RC_BROWSER_INSTALL_TIMEOUT_MINUTES: "15"
   RC_LLM: "1"
   RC_VOLUME: heavy
   RC_UI_BROWSERS: chromium,firefox,webkit
@@ -533,6 +534,7 @@ jobs:
 
       - name: Install the browsers
         if: matrix.shard.shard == 'ui'
+        timeout-minutes: ${{ fromJSON(env.RC_BROWSER_INSTALL_TIMEOUT_MINUTES) }}
         working-directory: candidate
         run: |
           set -euo pipefail
@@ -879,6 +881,7 @@ jobs:
 
       - name: Install the browsers
         if: steps.failed.outputs.has_ui != '0'
+        timeout-minutes: ${{ fromJSON(env.RC_BROWSER_INSTALL_TIMEOUT_MINUTES) }}
         working-directory: candidate
         run: |
           set -euo pipefail
@@ -1131,6 +1134,7 @@ jobs:
 
       - name: Install the browsers
         if: steps.failed.outputs.has_ui != '0'
+        timeout-minutes: ${{ fromJSON(env.RC_BROWSER_INSTALL_TIMEOUT_MINUTES) }}
         working-directory: candidate
         run: |
           set -euo pipefail
