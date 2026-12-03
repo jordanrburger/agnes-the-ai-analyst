@@ -41,12 +41,12 @@ launched_target() {
 target() {
   local requested="${AGNES_VERIFY_PORT:-}" found explicit="${AGNES_VERIFY_RUN_DIR:-}"
   if [[ "$requested" == auto ]]; then
-    found="$(auto_target)"
+    found="$(auto_target)" || exit 1
   elif [[ -n "$requested" ]]; then
     is_port "$requested" || { echo "port.sh: AGNES_VERIFY_PORT must be auto or a port between 1024 and 19535, not '$requested'" >&2; exit 2; }
     found="$(printf '%s\n%s\n' "$requested" "${explicit:-${TMP_ROOT%/}/agnes-verify-$requested}")"
   else
-    found="$(launched_target)"
+    found="$(launched_target)" || exit 1
   fi
   if [[ -n "$explicit" && "${explicit%/}" != "$(sed -n 2p <<<"$found" | sed 's#/*$##')" ]]; then
     refuse "AGNES_VERIFY_RUN_DIR=$explicit is not the run dir of the instance AGNES_VERIFY_PORT=${requested:-<unset>} names ($(sed -n 2p <<<"$found")); set both or neither"
@@ -61,7 +61,7 @@ case "${1:-}" in
   --auto-record-file) echo "$AUTO_RECORD" ;;
   --launched) launched_target ;;
   --auto) auto_target ;;
-  --run-dir) TARGET="$(target)"; sed -n 2p <<<"$TARGET" | sed 's#/*$##' ;;
-  "") TARGET="$(target)"; sed -n 1p <<<"$TARGET" ;;
+  --run-dir) TARGET="$(target)" || exit $?; sed -n 2p <<<"$TARGET" | sed 's#/*$##' ;;
+  "") TARGET="$(target)" || exit $?; sed -n 1p <<<"$TARGET" ;;
   *) echo "usage: port.sh [--run-dir|--derived|--record-file|--run-record-file|--auto-record-file|--launched|--auto]" >&2; exit 2 ;;
 esac
