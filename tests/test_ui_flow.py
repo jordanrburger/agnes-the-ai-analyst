@@ -206,7 +206,8 @@ def test_a_prototype_keeps_rules_but_may_fix_a_pattern_it_names_as_a_proposal(sa
     by_pattern_only = flow.pattern_proposal_todo(flow.PROTOTYPE, [shared], "Proposals: Note, used by Chat\n", "x")
     assert by_pattern_only is not None and "patterns.css" in by_pattern_only.text
     assert flow.pattern_proposal_todo(flow.PROTOTYPE, [shared], "Proposals: Note (patterns.css), Chat\n", "x") is None
-    assert flow.pattern_proposal_todo(flow.PROTOTYPE, [shared], "Proposals: Note: patterns.css, Chat\n", "x") is None
+    in_another_entry = "Proposals: ListRow, Inbox, compared with patterns.css before\n"
+    assert flow.pattern_proposal_todo(flow.PROTOTYPE, [shared], in_another_entry, "x") is not None
     (sandbox.root / PATTERN_FILE).unlink()
     assert sandbox.codes() == ["protected"]
 

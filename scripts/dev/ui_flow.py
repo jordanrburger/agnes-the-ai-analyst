@@ -708,8 +708,6 @@ def proposal_entries(note: str) -> list[str]:
 
 def entry_names(entry: str, name: str) -> bool:
     exact = rf"(?<![\w.]){re.escape(name)}(?![\w])"
-    if "." in name:
-        return bool(re.search(exact, entry))
     subject = ENTRY_SUBJECT_END.split(entry, maxsplit=1)[0]
     return bool(re.match(rf"[`*\s]*{exact}", subject) or re.search(rf"\([^)]*{exact}[^)]*\)", subject))
 
@@ -731,9 +729,8 @@ def pattern_proposal_todo(mode: str, changed: list[str], note: str, where: str) 
         "pattern-proposal",
         f"this prototype changes shared patterns the note does not name ({', '.join(unnamed)}): name each under "
         f"`Proposals:` in {where}, one entry per pattern that starts with its name, then the pages that use it and "
-        "that they look and behave as before; for a file "
-        "several patterns share (a lowercase name such as patterns.css) write the pattern you changed and that "
-        "file's name in the same entry",
+        "that they look and behave as before; a pattern changed in a stylesheet several patterns share is written "
+        "with that file in parentheses right after its name, as in `Note (patterns.css): Chat, Handover`",
     )
 
 
