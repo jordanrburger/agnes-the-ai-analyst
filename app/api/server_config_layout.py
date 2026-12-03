@@ -6751,6 +6751,17 @@ FIELDS: dict[str, _Field] = {
         "document shows the Open comments count.",
         "control": "toggle",
     },
+    "features.artifact_live_direct": {
+        "label": "Faster live-data opening",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Each server keeps an artifact version's checked query set in memory instead of checking it "
+        "again on every request, and refuses a query at run time when a table it reads has turned remote "
+        "and the artifact does not allow remote tables. A per-reader report opens with one request that streams "
+        "each result as it finishes; Check numbers is hidden on reports that open this way.",
+        "control": "toggle",
+    },
     "features.artifact_recently_opened": {
         "label": "Recently opened artifacts",
         "area": "integrations",
@@ -7392,6 +7403,14 @@ FIELDS: dict[str, _Field] = {
         "help": "A question that names an ontology term or one of its synonyms is also searched with the term's other names, and the answer lists the terms used. Nothing is stored per passage and no document is read again when the ontology changes.",
         "control": "toggle",
     },
+    "features.ontology_auto_proposal": {
+        "label": "Draft the ontology from imported documents",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "Once a day at most, newly imported documents of collections shared with everyone are sent to the model. An empty ontology draft is filled, and a draft with types gets suggested ones to add or dismiss. Nothing is published, and the cost counts against the daily extraction spend cap.",
+        "control": "toggle",
+    },
     "features.collections_search_index": {
         "label": "Collections search from the one index",
         "area": "knowledge",
@@ -7933,6 +7952,21 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "seconds",
         "help": "Time kept free for each screen size still to capture while a render waits for live data.",
+    },
+    "render.trace_max_elements": {
+        "label": "Render trace size",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Most numbers a render's trace lists per screen size; the rest are counted and the trace says it was cut.",
+    },
+    "render.trace_max_bytes": {
+        "label": "Render trace storage limit",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "bytes",
+        "help": "Largest trace kept for one screen size; numbers past it are left out and the trace says it was cut.",
     },
     "render.retention_minutes": {
         "label": "Keep render results",

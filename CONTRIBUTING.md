@@ -862,6 +862,28 @@ appended as one JSON line to
 (`git rev-parse --git-common-dir`), shared by all worktrees and never
 committed; that log is how the gate's effect is measured.
 
+The gate also reports, without ever refusing a command, the scenario evidence
+the change needs (`scripts/ci/pr_evidence.py`, rules in
+`scripts/ci/pr_evidence.json`). From the diff against `origin/main` it lists
+the surfaces the change reaches (web, API, CLI, MCP, chat, background, the iOS
+and macOS apps, deployment) by changed path and by what the lines the diff
+adds to a changelog fragment or user docs name. The bar is the change's main scenario
+run on the last commit with its observed result: the Validation section names
+the commit and says what the run returned or showed. A named commit older than
+the last one still counts when the commits after it change no behaviour path;
+otherwise the report names the surfaces those commits touch, since only the
+scenarios through them need a new run. Before the pull request exists (a push
+with none open) it prints what will be needed; at `gh pr create` it reads the
+`--body`, `--body-file` or `$(cat <<'EOF' …)` description from the command, and
+at `gh pr ready` or a push to a branch with an open pull request it reads that
+pull request's description. Statuses: `missing` (no filled-in Validation or
+Evidence section), `no revision named`, `run on an older commit`, `no observed
+result recognised` (it cannot judge the wording, so it reports instead of
+guessing), `present`. Whether the run is the main scenario stays a reviewer's
+call. The `PR evidence` CI job runs the same report on every pull request
+description. The gate's message reaches a Claude Code agent through the hook's
+`additionalContext` and a Codex agent through `scripts/codex_hook.py`.
+
 ### Test lanes — what to run locally, and what CI runs
 
 **Broad suites are CI's job, not yours.** The full suite is ~65 000 tests: 10
@@ -1222,10 +1244,15 @@ Only needed if your change touches `web/`. Node >= 22 with corepack
 `pnpm --dir web install`. The one command that mirrors CI is
 `pnpm --dir web check` (oxfmt + oxlint, the
 Agnes ESLint rules, tsc, vitest, vite build; `pnpm --dir web precheck` applies
-the fixes). The post-edit hook runs eslint and oxlint `--fix` + oxfmt on every edited
-`web/src/**/*.ts(x)` when `web/node_modules` exists; without it the hook
-prints a one-line install hint and exits 0, so a checkout that has only ever
-run the Python side never fails an edit over a missing optional toolchain. `web/src/api/schema.d.ts` is generated, committed current and never
+the fixes). The post-edit hook runs eslint and oxlint `--fix` on every edited
+`web/src/**/*.ts(x)` and the pinned oxfmt on every edited file under `web/`
+(CSS, JSON, Markdown, YAML, HTML and scripts too; oxfmt skips what
+`web/.oxfmtrc.json` ignores), so `Web static` does not fail on format. A file
+oxfmt cannot parse blocks the edit. The tools run from `web/node_modules/.bin`,
+not through pnpm, and `node` comes from `PATH` or, failing that, `fnm env`.
+Without `web/node_modules` or `node` the hook prints a one-line hint and exits
+0, so a checkout that has only ever run the Python side never fails an edit
+over a missing optional toolchain. `web/src/api/schema.d.ts` is generated, committed current and never
 hand-edited (`pnpm --dir web gen:api`); `web/src/routeTree.gen.ts` is generated
 and git-ignored (`pnpm --dir web gen:routes`, run by `typecheck`, `build`,
 `dev` and `test`). Full

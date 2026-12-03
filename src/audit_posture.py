@@ -68,6 +68,9 @@ POSTURE: dict[str, str] = {
     "DELETE /api/admin/brain-score/personas/{persona_id}": "brain_score_persona.remove",
     "POST /api/admin/brain-score/sets/{set_id}/runs": "brain_score.run.start",
     "POST /api/admin/brain-score/runs/{run_id}/cancel": "brain_score.run.cancel",
+    "DELETE /api/admin/brain-score/runs/{run_id}/test-data": "brain_score.run.test_data_delete",
+    "PUT /api/admin/brain-score/sets/{set_id}/story": "brain_score_story.set",
+    "DELETE /api/admin/brain-score/sets/{set_id}/story": "brain_score_story.remove",
     "POST /api/admin/brain-score/attempts/{attempt_id}/drift": "brain_score.drift.decide",
     "POST /api/admin/brain-score/attempts/{attempt_id}/review": "brain_score.review.send",
     "POST /api/v1/monitoring/sets": "monitoring.set_saved",
@@ -569,9 +572,6 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/users/{user_id}/revoke-sessions": "user.revoke_sessions",
     "PUT /api/admin/users/{user_id}/daily-budget": "user.daily_budget_topup.set",
     "DELETE /api/admin/users/{user_id}/daily-budget": "user.daily_budget_topup.remove",
-    # -- app.api.agent_builder -------------------------------------------------
-    "POST /api/agents/{agent_id}/builder/turn": "agent.builder_turn",
-    "POST /api/agents/{agent_id}/builder/engine-reply": "agent.builder_turn",
     # -- app.api.agent_memory --------------------------------------------------
     "POST /api/v1/sessions/{session_id}/memories": "agent.memory.write",
     # -- app.api.agent_runtime -------------------------------------------------
@@ -1156,6 +1156,8 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/ontology/drafts": "ontology_draft.create",
     "POST /api/admin/ontology/drafts/{draft_id}/import": "ontology_draft.import",
     "POST /api/admin/ontology/drafts/{draft_id}/propose": "ontology_draft.propose",
+    "POST /api/admin/ontology/drafts/{draft_id}/suggestions/{suggestion_id}/accept": "ontology_draft.suggestion_accept",
+    "POST /api/admin/ontology/drafts/{draft_id}/suggestions/{suggestion_id}/dismiss": "ontology_draft.suggestion_dismiss",
     "POST /api/admin/ontology/drafts/{draft_id}/save": "ontology_draft.save",
     "POST /api/admin/ontology/dry-run": "ontology_draft.dry_run",
     "PUT /api/admin/ontology/drafts/{draft_id}": "ontology_draft.update",
@@ -1645,6 +1647,7 @@ POSTURE: dict[str, str] = {
     # viewer path runs inline and the fallback middleware covers it.
     "POST /_pub/p/{share_id}/data/refresh": "artifact.data.refresh",
     "POST /_pub/p/{share_id}/data/auto-refresh": "artifact.data.refresh",
+    "POST /_pub/p/{share_id}/data/query": "artifact.data.refresh",
     "POST /_pub/p/{share_id}/data/{name}/runs": "artifact.data.filtered_run",
     "POST /_pub/p/{share_id}/unlock": "artifact.unlock",
     "POST /_pub/p/{share_id}/guest/code": "artifact.guest.sign_in_requested",
@@ -1754,6 +1757,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/brain-score/summary": "exempt:ui_support",
     "GET /api/admin/brain-score/sets": "exempt:ui_support",
     "GET /api/admin/brain-score/sets/{set_id}": "brain_score_set.read",
+    "GET /api/admin/brain-score/sets/{set_id}/story": "brain_score_set.read",
     "GET /api/admin/brain-score/people": "brain_score.people_search",
     "GET /api/admin/brain-score/definitions": "exempt:ui_support",
     "GET /api/admin/brain-score/sets/{set_id}/runs": "exempt:ui_support",
@@ -3578,6 +3582,7 @@ JOB_POSTURE: dict[str, str] = {
     "corpus-chunks-pages": "job.run",
     "collections-search-mirror": "job.run",
     "graph-record-reconcile": "job.run",
+    "ontology-auto-proposal": "job.run",
     "analytics-rebuild": "job.run",
     "collections-purge": "job.run",
     "collections-rebuild": "job.run",
@@ -4002,7 +4007,6 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "agent_ask": "agent.invoke",
     "agent_create": "agent.create",
     "agent_update": "agent.update",
-    "agent_builder_propose": "agent.builder_turn",
     # Non-admin owner-scoped job-status/result read — a thin HTTP self-call
     # onto "GET /api/v1/jobs/{job_id}" above, so it reuses that route's
     # exact action per the "names a more specific action" shape.

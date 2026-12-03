@@ -49,6 +49,7 @@ REVIEWED = {
     "src/artifacts/action_inputs.py": {"_from_result_id", "_from_snapshot"},
     "src/artifacts/agent_access.py": {"read_query"},
     "src/artifacts/certification_prefill.py": {"resolve"},
+    "src/artifacts/number_trace.py": {"_fetch"},
     "src/artifacts/reader_data_status.py": {"status_for"},
     "src/monitoring/authority.py": {"_artifact_withheld"},
     "src/monitoring/sources.py": {"_artifact_descriptor", "_observation", "_refresh_due"},

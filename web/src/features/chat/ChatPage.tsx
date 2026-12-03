@@ -73,6 +73,7 @@ import {
   useStartOverSend,
   useWorkflowBridge,
   withoutPendingClear,
+  withPrefill,
 } from './useWorkflowBridge'
 import { CLEAR_COMMAND, type StartOverState } from './workflowPropose'
 import { cannotContinue } from './useWorkflowSession'
@@ -131,7 +132,7 @@ import {
   targetFrom,
 } from './artifactTarget'
 import { intentOf, type DiscussSearch } from './discussLink'
-import { chatErrorCopy } from './errorCopy'
+import { chatErrorCopy, openEngineSetup } from './errorCopy'
 import { acceptBody, type ComposerSeed } from './nextActions'
 import { findMainConversation, useAgentLink } from './useAgentLink'
 import { useAgentPick, type AgentPick } from './useAgentPick'
@@ -1777,11 +1778,12 @@ export const ChatPage = ({
     ready: !session.loading,
     take: workflowBridge.takeAsk,
     prefill: (text) => {
-      setDraft(text)
+      const next = withPrefill(draft.value, text)
+      setDraft(next)
       requestAnimationFrame(() => {
         const box = textareaRef.current
         box?.focus()
-        box?.setSelectionRange(text.length, text.length)
+        box?.setSelectionRange(next.length, next.length)
       })
     },
     send: (text) => sendToDesigner(text),
@@ -2549,6 +2551,7 @@ export const ChatPage = ({
               </div>
             ) : (
               <Transcript
+                onSetupEngine={admin ? openEngineSetup : null}
                 onContinueTopic={
                   canContinueTopic ? (turnId) => continueTopic.mutate(turnId) : undefined
                 }

@@ -483,3 +483,108 @@ def test_http_guided_flow_keeps_questions_and_sample_and_never_publishes_a_docum
     assert accepted["saved_model_slug"] == saved.json()["model"]["slug"]
     types["service"]["description"] = "A changed description."
     assert client.put(url, json={"node_types": types}, headers=headers).json()["saved_model_slug"] is None
+
+
+class _ProposingExtractor:
+    def __init__(self, *entities, relationships=()):
+        self.result = {
+            "entity_types": [{"name": name, "description": f"A {name}."} for name in entities],
+            "relationship_types": [{"name": n, "from": a, "to": b} for n, a, b in relationships],
+        }
+        self.prompts = []
+
+    def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None, **_):
+        self.prompts.append((prompt, system))
+        return self.result
+
+
+def _add_document(corpus_id, name, text):
+    from src.repositories import corpus_chunks_repo, corpus_files_repo
+
+    file_id = corpus_files_repo().add(
+        corpus_id=corpus_id, filename=name, sha256=name, file_type="md", size_bytes=len(text), storage_path=f"/{name}"
+    )
+    corpus_files_repo().set_status(file_id, status="indexed", detail={})
+    corpus_chunks_repo().add_many([{"corpus_id": corpus_id, "file_id": file_id, "ordinal": 0, "text": text}])
+
+
+def test_auto_proposal_fills_a_draft_then_only_suggests(tmp_path, monkeypatch, pg_engine_at_head):
+    import app.instance_config as ic
+    import src.ontology_auto as ontology_auto
+    from src.repositories import file_corpora_repo, ontology_drafts_repo, users_repo
+
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine_at_head)
+    headers = _auth(admin_token)
+    corpus_id = _seed_documents(["The billing service is owned by the payments team."])
+    shared = client.put(
+        f"/api/sharing/collection/{corpus_id}",
+        json={"group_ids": ["everyone"], "confirm_broad_share": True},
+        headers=headers,
+    )
+    assert shared.status_code == 200, shared.text
+    person = users_repo().list_all()[0]["id"]
+    private = file_corpora_repo().create(name="mine", slug="mine", description=None, created_by=person)
+    _add_document(private, "secret.md", "Private salary notes.")
+
+    assert ontology_auto.run() == {"skipped": "off"}
+    monkeypatch.setattr(ic, "_instance_config", {"features": {"ontology_auto_proposal": True}})
+    first = _ProposingExtractor("service")
+    monkeypatch.setattr(ontology_auto, "make_extractor", lambda **_: first)
+    assert ontology_auto.run() == {"proposed": 1}
+    assert "billing service" in first.prompts[0][0] and "salary" not in first.prompts[0][0]
+    assert ontology_auto.run() == {"skipped": "cooldown"}
+
+    draft = ontology_drafts_repo().list()[0]
+    ontology_drafts_repo().update(draft["id"], node_types={"service": {"description": "Edited by hand."}})
+
+    def tick(*entities, relationships=()):
+        ontology_drafts_repo().edit_auto(
+            draft["id"], lambda row: {**row["auto"], "ran_at": "2026-01-01T00:00:00+00:00"}
+        )
+        extractor = _ProposingExtractor(*entities, relationships=relationships)
+        monkeypatch.setattr(ontology_auto, "make_extractor", lambda **_: extractor)
+        return ontology_auto.run()
+
+    assert tick("team") == {"skipped": "no_new_documents"}
+    _add_document(corpus_id, "contract.md", "The contract with the vendor.")
+    links = [("owned_by", "service", "team"), ("sells_to", "vendor", "team")]
+    assert tick("service", "team", "vendor", relationships=links) == {"suggested": 4}
+
+    body = client.get(f"/api/admin/ontology/drafts/{draft['id']}", headers=headers).json()
+    ids = {item["name"]: item["id"] for item in body["suggestions"]}
+    base = f"/api/admin/ontology/drafts/{draft['id']}/suggestions"
+    early = client.post(f"{base}/{ids['owned_by']}/accept", headers=headers)
+    assert early.status_code == 409 and "team" in early.json()["detail"]["message"]
+    renamed = client.put(
+        f"/api/admin/ontology/drafts/{draft['id']}",
+        json={"node_types": {"app": {"description": "Edited by hand."}}, "node_type_renames": {"app": "service"}},
+        headers=headers,
+    ).json()
+    assert {s["spec"].get("src") for s in renamed["suggestions"] if s["name"] == "owned_by"} == {"app"}
+    assert client.post(f"{base}/{ids['team']}/accept", headers=headers).status_code == 200
+    assert client.post(f"{base}/{ids['owned_by']}/accept", headers=headers).status_code == 200
+    after = client.post(f"{base}/{ids['vendor']}/dismiss", headers=headers).json()
+    assert after["node_types"]["app"] == {"description": "Edited by hand."}
+    assert set(after["node_types"]) == {"app", "team"} and set(after["edge_types"]) == {"owned_by"}
+    assert after["suggestions"] == []
+
+    _add_document(corpus_id, "invoice.md", "An invoice.")
+    assert tick("vendor", relationships=[("sells_to", "vendor", "team")]) == {"suggested": 0}
+    with ontology_drafts_repo().exclusive_run() as held:
+        assert held and ontology_auto.run() == {"skipped": "already_running"}
+
+    from datetime import datetime, timezone
+
+    from src.repositories import llm_calls_repo
+    from tests.db_pg.test_llm_calls_cost_since_pg import _row
+
+    now = datetime.now(timezone.utc)
+    llm_calls_repo().insert_batch([_row(workload="semantic_layer", purpose="ontology_draft", created_at=now, cost=60)])
+    _add_document(corpus_id, "memo.md", "A memo.")
+    assert tick("memo") == {"skipped": "spend_cap"}
+    blocked = client.post(
+        f"/api/admin/ontology/drafts/{draft['id']}/propose",
+        json={"collection_id": corpus_id, "replace": True},
+        headers=headers,
+    )
+    assert blocked.status_code == 429 and blocked.json()["detail"]["error"] == "spend_cap_reached"

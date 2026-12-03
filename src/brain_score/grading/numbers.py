@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
+from functools import lru_cache
 
 _SPACES = "     "
 _MINUS = "-−–"
@@ -24,6 +25,12 @@ _NUMBER = re.compile(
     r"(?P<close>(?(paren)\)|))"
 )
 _YEAR = re.compile(r"(?:19|20)\d{2}")
+_DOT_DECIMAL = re.compile(
+    r"(?<![\d.,])(?:0\.\d+|\d+\.(?:\d{1,2}|\d{4,})(?![\d.,])|\d{1,3}(?:,\d{3})+\.\d+|\d{1,3}(?:,\d{3}){2,}(?![\d.,]))"
+)
+_COMMA_DECIMAL = re.compile(
+    r"(?<![\d.,])(?:0,\d+|\d+,(?:\d{1,2}|\d{4,})(?![\d.,])|\d{1,3}(?:\.\d{3})+,\d+|\d{1,3}(?:\.\d{3}){2,}(?![\d.,]))"
+)
 _PERIOD_CODE = re.compile(r"(?:19|20)\d{2}(?:0[1-9]|1[0-2])")
 
 
@@ -100,8 +107,19 @@ def _matches(norm: str):
         i = m.end()
 
 
-def find_amounts(text: str) -> list[Amount]:
+@lru_cache(maxsize=16)
+def decimal_style(text: str) -> str | None:
     norm = unicodedata.normalize("NFC", text)
+    dot = _DOT_DECIMAL.search(norm) is not None
+    comma = _COMMA_DECIMAL.search(norm) is not None
+    if dot != comma:
+        return "." if dot else ","
+    return None
+
+
+def find_amounts(text: str, context: str | None = None) -> list[Amount]:
+    norm = unicodedata.normalize("NFC", text)
+    style = decimal_style(context if context is not None else norm)
     out: list[Amount] = []
     for m in _matches(norm):
         body, sep = m.group("body"), m.group("sep")
@@ -125,10 +143,12 @@ def find_amounts(text: str) -> list[Amount]:
                     end += offset + sm.end()
                     break
         scaled = factor != 1
-        decimal_mark = (
-            percent and sep in (".", ",") and body.count(sep) == 1 and ("," if sep == "." else ".") not in body
-        )
-        integer, frac = _split(body, sep, scaled or decimal_mark)
+        single = sep in (".", ",") and body.count(sep) == 1 and ("," if sep == "." else ".") not in body
+        decimal_mark = percent and single and style in (None, sep)
+        plain_three = not scaled and not percent and single and _AMBIGUOUS_SCALED.fullmatch(body) is not None
+        read_decimal = plain_three and style == sep
+        plain_ambiguous = plain_three and style is None and sep == "."
+        integer, frac = _split(body, sep, scaled or decimal_mark or read_decimal)
         digits = re.sub(r"\D", "", integer)
         frac_digits = re.sub(r"\D", "", frac)
         ambiguous = scaled and sep in (".", ",") and _AMBIGUOUS_SCALED.fullmatch(body) is not None
@@ -139,8 +159,10 @@ def find_amounts(text: str) -> list[Amount]:
                 alt_value = Decimal(digits + "." + frac_digits) * factor
             else:
                 value = Decimal(digits + ("." + frac_digits if frac_digits else "")) * factor
-            if decimal_mark:
+            if decimal_mark and style is None:
                 alt_value = Decimal(digits + frac_digits)
+            if plain_ambiguous:
+                alt_value = Decimal(body.replace(sep, "."))
         except InvalidOperation:
             continue
         if scaled:
@@ -169,6 +191,7 @@ def find_amounts(text: str) -> list[Amount]:
                 scaled=scaled,
                 grouped=sep is not None
                 and not decimal_mark
+                and not read_decimal
                 and (ambiguous or not (scaled and sep in ".," and body.count(sep) == 1)),
                 currency=currency,
                 significant=significant,
@@ -177,6 +200,127 @@ def find_amounts(text: str) -> list[Amount]:
                 alt_value=-alt_value if negative and alt_value is not None else alt_value,
             )
         )
+    return out
+
+
+TABLE_ROW = re.compile(r"^\s*\|.*\|\s*$")
+TABLE_RULE = re.compile(r"^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*(?::?-{2,}:?\s*)?\|?\s*$")
+
+
+@dataclass(frozen=True)
+class MarkdownTable:
+    first: int
+    stop: int
+    rows: list[list[tuple[int, int]]]
+
+
+def _row_spans(line: str, at: int) -> list[tuple[int, int]]:
+    bars = [i for i, ch in enumerate(line.rstrip("\r\n")) if ch == "|"]
+    return [(at + a + 1, at + b) for a, b in zip(bars, bars[1:])]
+
+
+def markdown_tables(text: str) -> list[MarkdownTable]:
+    lines = text.splitlines(keepends=True)
+    starts = [0]
+    for line in lines:
+        starts.append(starts[-1] + len(line))
+    tables: list[MarkdownTable] = []
+    i = 0
+    while i < len(lines):
+        if TABLE_ROW.match(lines[i]) and i + 1 < len(lines) and TABLE_RULE.match(lines[i + 1]):
+            first = i
+            rows = [_row_spans(lines[i], starts[i])]
+            i += 2
+            while i < len(lines) and TABLE_ROW.match(lines[i]):
+                rows.append(_row_spans(lines[i], starts[i]))
+                i += 1
+            tables.append(MarkdownTable(first, i, rows))
+        else:
+            i += 1
+    return tables
+
+
+def header_words(name: str) -> list[str]:
+    return re.sub(r"[_()\[\]]", " ", name).split()
+
+
+def word_scale(word: str) -> Decimal | None:
+    for pattern, scale in _SCALES:
+        if pattern.fullmatch(word):
+            return scale
+    return None
+
+
+_MILLIONS_SUFFIX = re.compile(r"_m(?:_|$)", re.IGNORECASE)
+
+
+def header_currency(name: str) -> str | None:
+    for word in header_words(name):
+        code = CURRENCY_CODES.get(word.casefold())
+        if code is not None:
+            return code
+    return None
+
+
+def header_scale(name: str) -> Decimal:
+    name = name.strip()
+    words = header_words(name)
+    for index, word in enumerate(words):
+        scale = word_scale(word)
+        if scale is None or index > 0 and words[index - 1].casefold() == "per":
+            continue
+        if word.casefold() == "m" and header_currency(name) is None and not _MILLIONS_SUFFIX.search(name):
+            continue
+        return scale
+    return Decimal(1)
+
+
+def scaled_by(amount: Amount, factor: Decimal) -> Amount:
+    if factor == 1 or amount.scaled or amount.percent:
+        return amount
+    digits = "".join(str(d) for d in abs(amount.value).as_tuple().digits)
+    return replace(
+        amount,
+        value=amount.value * factor,
+        alt_value=None if amount.alt_value is None else amount.alt_value * factor,
+        scaled=True,
+        significant=len(digits.lstrip("0")) or 1,
+    )
+
+
+def in_column(amount: Amount, factor: Decimal, code: str | None) -> Amount:
+    read = scaled_by(amount, factor)
+    if code is None or read.percent or read.currency_code is not None:
+        return read
+    return replace(read, currency=True, currency_code=code)
+
+
+def table_cells(text: str) -> list[tuple[int, int, str, Decimal, str | None]]:
+    cells: list[tuple[int, int, str, Decimal, str | None]] = []
+    for table in markdown_tables(text):
+        header = table.rows[0]
+        for index, (lo, hi) in enumerate(header):
+            name = text[lo:hi].strip()
+            factor, code = header_scale(name), header_currency(name)
+            cells.extend(
+                (row[index][0], row[index][1], name, factor, code) for row in table.rows[1:] if index < len(row)
+            )
+    return sorted(cells)
+
+
+def with_table_scales(text: str, amounts: list[Amount]) -> list[Amount]:
+    spans: list[tuple[int, int, Decimal, str | None]] = []
+    for table in markdown_tables(text):
+        for index, (lo, hi) in enumerate(table.rows[0]):
+            factor, code = header_scale(text[lo:hi]), header_currency(text[lo:hi])
+            if factor != 1 or code is not None:
+                spans.extend((row[index][0], row[index][1], factor, code) for row in table.rows[1:] if index < len(row))
+    if not spans:
+        return amounts
+    out = []
+    for a in amounts:
+        column = next(((f, c) for lo, hi, f, c in spans if lo <= a.start < hi), None)
+        out.append(a if column is None else in_column(a, *column))
     return out
 
 
@@ -194,10 +338,16 @@ def half_unit(a: Amount) -> Decimal:
 
 
 def rounded_match(amount: Amount, truth: Decimal) -> bool:
-    if truth == 0 or not amount.scaled:
+    if truth == 0:
         return False
     stated = abs(amount.value)
-    exponent = stated.adjusted() - amount.significant + 1
+    if amount.scaled:
+        exponent = stated.adjusted() - amount.significant + 1
+    else:
+        places = stated.as_tuple().exponent
+        if not isinstance(places, int) or places >= 0:
+            return False
+        exponent = places
     unit = Decimal(10) ** exponent
     gap = abs(stated - abs(truth))
     return 0 < gap <= unit / 2

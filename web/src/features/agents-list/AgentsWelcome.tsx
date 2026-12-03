@@ -1,9 +1,7 @@
-import { AppLink } from '../../patterns'
-import { Button, ButtonInline, Textarea, Label } from '@keboola/design'
+import { Button, Textarea, Label } from '@keboola/design'
 import { useId, useState, type FormEvent } from 'react'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { LeaveGuard } from '../../patterns/leaveGuard'
-import type { AgentTemplate } from './api'
 
 const TEAM = ['analyst', 'watcher', 'digest', 'brief']
 
@@ -16,23 +14,9 @@ const TRAITS = [
   },
 ]
 
-export const STARTERS_SHOWN = 3
-export const PAGE_STARTERS_SHOWN = 6
-export const blankAgentHref = () => '/agents'
-
-export interface WelcomeTemplateGroup {
-  key: string
-  title: string
-  templates: AgentTemplate[]
-}
-
 export interface AgentsWelcomeProps {
   brand: string
-  templates: AgentTemplate[]
-  groups?: WelcomeTemplateGroup[]
   variant?: 'page' | 'pane'
-  templateHref: (template: AgentTemplate) => string
-  onAllTemplates: () => void
   start: WelcomeStart
 }
 
@@ -42,28 +26,12 @@ export interface WelcomeStart {
   busy: boolean
 }
 
-export function AgentsWelcome({
-  brand,
-  templates,
-  groups,
-  variant = 'page',
-  templateHref,
-  onAllTemplates,
-  start,
-}: AgentsWelcomeProps) {
+export function AgentsWelcome({ brand, variant = 'page', start }: AgentsWelcomeProps) {
   const [brief, setBrief] = useState('')
   const titleId = useId()
   const briefId = useId()
   const hintId = useId()
   const page = variant === 'page'
-  const limit = page ? PAGE_STARTERS_SHOWN : STARTERS_SHOWN
-  const starters = templates.slice(0, limit)
-  const shownGroups = limitGroups(
-    page && groups ? groups : [{ key: 'starters', title: '', templates: starters }],
-    limit,
-  )
-  const more = templates.length > limit
-  const titled = shownGroups.length > 1
   const Title = variant === 'page' ? 'h1' : 'h2'
 
   const [handedOff, setHandedOff] = useState(false)
@@ -148,38 +116,6 @@ export function AgentsWelcome({
       ) : null}
 
       <div className="agents-welcome__starters">
-        {starters.length > 0 ? (
-          <>
-            <div className="agents-welcome__starters-head">
-              <span className="agents-welcome__label">Or start from a template</span>
-              {more ? (
-                <ButtonInline type="button" onClick={onAllTemplates}>
-                  Browse all templates ({templates.length})
-                </ButtonInline>
-              ) : null}
-            </div>
-            {shownGroups.map((g) => (
-              <section
-                key={g.key}
-                className="agents-welcome__group"
-                aria-label={g.title || undefined}
-              >
-                {titled ? <h2 className="agents-welcome__group-title">{g.title}</h2> : null}
-                <ul className="agents-welcome__grid">
-                  {g.templates.map((t) => (
-                    <li key={t.id}>
-                      <AppLink className="agents-welcome__starter" href={templateHref(t)}>
-                        <strong>{t.name}</strong>
-                        {t.description ? <span>{t.description}</span> : null}
-                        <em>Use template</em>
-                      </AppLink>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            ))}
-          </>
-        ) : null}
         <div className="agents-welcome__foot">
           <Button
             variant="secondary"
@@ -202,16 +138,4 @@ export function AgentsWelcome({
       </div>
     </section>
   )
-}
-
-function limitGroups(groups: WelcomeTemplateGroup[], limit: number): WelcomeTemplateGroup[] {
-  let left = limit
-  const out: WelcomeTemplateGroup[] = []
-  for (const g of groups) {
-    if (left <= 0) break
-    const templates = g.templates.slice(0, left)
-    left -= templates.length
-    if (templates.length > 0) out.push({ ...g, templates })
-  }
-  return out
 }

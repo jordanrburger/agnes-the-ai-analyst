@@ -4,6 +4,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from app.chat.profiles import live_profile
 from src.audit_helpers import log_safe
 from src.corporate_memory.explicit_capture import organization_capture_available
 
@@ -138,7 +139,7 @@ def session_agent_in_scope(session: Any, agent: dict[str, Any] | None, owner_use
     return bool(
         session is not None
         and not memory_audience_is_public(session)
-        and not getattr(session, "profile", None)
+        and not live_profile(session)
         and agent
         and agent.get("deleted_at") is None
         and agent.get("is_default")

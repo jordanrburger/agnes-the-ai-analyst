@@ -8172,63 +8172,6 @@
         "title": "AgentBuilderPageContext",
         "type": "object"
       },
-      "AgentBuilderTurnOut": {
-        "properties": {
-          "agent": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Agent"
-          },
-          "engine": {
-            "title": "Engine",
-            "type": "string"
-          },
-          "offered": {
-            "additionalProperties": true,
-            "title": "Offered",
-            "type": "object"
-          },
-          "patch": {
-            "additionalProperties": true,
-            "title": "Patch",
-            "type": "object"
-          },
-          "reply": {
-            "title": "Reply",
-            "type": "string"
-          },
-          "slots": {
-            "items": {
-              "$ref": "#/components/schemas/BuilderSlotOut"
-            },
-            "title": "Slots",
-            "type": "array"
-          },
-          "suggestions": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Suggestions",
-            "type": "array"
-          }
-        },
-        "required": [
-          "reply",
-          "patch",
-          "suggestions",
-          "engine",
-          "slots"
-        ],
-        "title": "AgentBuilderTurnOut",
-        "type": "object"
-      },
       "AgentCapabilityItem": {
         "additionalProperties": false,
         "properties": {
@@ -37748,6 +37691,155 @@
         "title": "BrainScoreSetRowOut",
         "type": "object"
       },
+      "BrainScoreStoryIn": {
+        "additionalProperties": false,
+        "properties": {
+          "steps": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "maxItems": 30,
+            "title": "Steps",
+            "type": "array"
+          }
+        },
+        "required": [
+          "steps"
+        ],
+        "title": "BrainScoreStoryIn",
+        "type": "object"
+      },
+      "BrainScoreStoryOut": {
+        "properties": {
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "set_id": {
+            "title": "Set Id",
+            "type": "string"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/BrainScoreStoryStepOut"
+            },
+            "title": "Steps",
+            "type": "array"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "updated_by": {
+            "title": "Updated By",
+            "type": "string"
+          }
+        },
+        "required": [
+          "set_id",
+          "digest",
+          "updated_by",
+          "updated_at",
+          "steps"
+        ],
+        "title": "BrainScoreStoryOut",
+        "type": "object"
+      },
+      "BrainScoreStoryPersonaOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "BrainScoreStoryPersonaOut",
+        "type": "object"
+      },
+      "BrainScoreStoryStepOut": {
+        "properties": {
+          "checks": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "kind": {
+            "enum": [
+              "chat",
+              "brain"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "messages": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Messages"
+          },
+          "persona": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrainScoreStoryPersonaOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "to": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To"
+          }
+        },
+        "required": [
+          "position",
+          "kind"
+        ],
+        "title": "BrainScoreStoryStepOut",
+        "type": "object"
+      },
       "BrainScoreSummaryOut": {
         "properties": {
           "change": {
@@ -38447,59 +38539,6 @@
           "tools_runtime"
         ],
         "title": "BuilderSwitches",
-        "type": "object"
-      },
-      "BuilderTurnRequest": {
-        "properties": {
-          "apply": {
-            "default": true,
-            "title": "Apply",
-            "type": "boolean"
-          },
-          "attachments": {
-            "items": {
-              "$ref": "#/components/schemas/BuilderAttachment"
-            },
-            "maxItems": 1,
-            "title": "Attachments",
-            "type": "array"
-          },
-          "config": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Config"
-          },
-          "history": {
-            "items": {
-              "$ref": "#/components/schemas/BuilderMessage"
-            },
-            "title": "History",
-            "type": "array"
-          },
-          "message": {
-            "maxLength": 20000,
-            "title": "Message",
-            "type": "string"
-          },
-          "plugin_candidates": {
-            "items": {
-              "$ref": "#/components/schemas/PluginCandidate"
-            },
-            "title": "Plugin Candidates",
-            "type": "array"
-          }
-        },
-        "required": [
-          "message"
-        ],
-        "title": "BuilderTurnRequest",
         "type": "object"
       },
       "BuilderViewer": {
@@ -75022,57 +75061,6 @@
           "epoch"
         ],
         "title": "EndGuestSessionsResponse",
-        "type": "object"
-      },
-      "EngineReplyRequest": {
-        "description": "One final reply from the engine session, raw, for parsing.\n\nThe page owns the transcript (the session's frames are its), so the page\nsends the reply and the SERVER does the parsing: the trailer is model\noutput and the sanitizer is the trust boundary, exactly as on the\none-shot path. ``config`` and ``plugin_candidates`` mean what they mean\non :class:`BuilderTurnRequest`.",
-        "properties": {
-          "config": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Config"
-          },
-          "patch": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Patch"
-          },
-          "plugin_candidates": {
-            "anyOf": [
-              {
-                "items": {
-                  "$ref": "#/components/schemas/PluginCandidate"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Plugin Candidates"
-          },
-          "text": {
-            "default": "",
-            "maxLength": 60000,
-            "title": "Text",
-            "type": "string"
-          }
-        },
-        "title": "EngineReplyRequest",
         "type": "object"
       },
       "EnqueueJobRequest": {
@@ -119603,6 +119591,13 @@
             ],
             "title": "Skipped Relationships"
           },
+          "suggestions": {
+            "items": {
+              "$ref": "#/components/schemas/OntologySuggestionOut"
+            },
+            "title": "Suggestions",
+            "type": "array"
+          },
           "updated_at": {
             "anyOf": [
               {
@@ -120080,6 +120075,39 @@
           "report"
         ],
         "title": "OntologySaveOut",
+        "type": "object"
+      },
+      "OntologySuggestionOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "entity",
+              "relationship"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "spec": {
+            "additionalProperties": true,
+            "title": "Spec",
+            "type": "object"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "spec"
+        ],
+        "title": "OntologySuggestionOut",
         "type": "object"
       },
       "OntologyTypeDrop": {
@@ -128805,33 +128833,6 @@
           "unbacked_evidence"
         ],
         "title": "PipelineOut",
-        "type": "object"
-      },
-      "PluginCandidate": {
-        "description": "A capability the page is offering in its picker.\n\nSent by the client because the marketplace ids the picker uses are\nassembled there (curated \u222a store, with their display prefixes); the\nserver validates the model's choices against this same list. Safe as a\ncandidate set for the reason in the module docstring: a declared scope id\ngrants nothing on its own.",
-        "properties": {
-          "description": {
-            "default": "",
-            "maxLength": 400,
-            "title": "Description",
-            "type": "string"
-          },
-          "id": {
-            "maxLength": 200,
-            "title": "Id",
-            "type": "string"
-          },
-          "name": {
-            "default": "",
-            "maxLength": 200,
-            "title": "Name",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id"
-        ],
-        "title": "PluginCandidate",
         "type": "object"
       },
       "PluginDetailResponse": {
@@ -139125,6 +139126,22 @@
             "title": "Full Page",
             "type": "boolean"
           },
+          "trace": {
+            "default": false,
+            "title": "Trace",
+            "type": "boolean"
+          },
+          "trace_selector": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trace Selector"
+          },
           "viewports": {
             "items": {
               "$ref": "#/components/schemas/RenderViewportShapeOut"
@@ -139255,6 +139272,25 @@
           "full_page": {
             "default": false,
             "title": "Full Page",
+            "type": "boolean"
+          },
+          "selector": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With trace: list only the numbers inside this CSS selector.",
+            "title": "Selector"
+          },
+          "trace": {
+            "default": false,
+            "description": "Also list each visible number bound to live data, read just before the screenshot; an artifact only.",
+            "title": "Trace",
             "type": "boolean"
           },
           "url": {
@@ -139419,6 +139455,16 @@
           },
           "target": {
             "$ref": "#/components/schemas/RenderTargetOut"
+          },
+          "trace_summary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RenderTraceSummaryOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "viewports": {
             "items": {
@@ -139654,6 +139700,308 @@
         "title": "RenderTargetOut",
         "type": "object"
       },
+      "RenderTraceCellOut": {
+        "properties": {
+          "field": {
+            "title": "Field",
+            "type": "string"
+          },
+          "format": {
+            "anyOf": [
+              {
+                "enum": [
+                  "number",
+                  "percent",
+                  "currency",
+                  "text"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Format"
+          },
+          "key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key"
+          },
+          "key_field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key Field"
+          },
+          "observed_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "render: read by the render browser itself.",
+            "title": "Observed By"
+          },
+          "query": {
+            "title": "Query",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result"
+          },
+          "row": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Row position in that exact result, for a table without a key.",
+            "title": "Row"
+          },
+          "selector": {
+            "default": "",
+            "title": "Selector",
+            "type": "string"
+          },
+          "separators": {
+            "default": ",.",
+            "description": "The group and decimal separators the page formats with.",
+            "title": "Separators",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "component",
+              "author",
+              "static"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "resolved",
+              "ambiguous",
+              "incomplete",
+              "expired",
+              "refused",
+              "not_found"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "text": {
+            "default": "",
+            "description": "What the render browser read from the screen, outside page code.",
+            "title": "Text",
+            "type": "string"
+          },
+          "unverifiable": {
+            "anyOf": [
+              {
+                "enum": [
+                  "styled_content",
+                  "obscured",
+                  "truncated_text"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the rendered text cannot stand for what was painted: CSS-generated content, a style that hides or distorts it, or text cut off by its box. Such a number is never verified.",
+            "title": "Unverifiable"
+          },
+          "value": {
+            "description": "The raw value the server read for you now; null unless state is resolved.",
+            "title": "Value"
+          },
+          "verdict": {
+            "enum": [
+              "verified",
+              "mismatch",
+              "unverified"
+            ],
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query",
+          "field",
+          "source",
+          "state",
+          "verdict"
+        ],
+        "title": "RenderTraceCellOut",
+        "type": "object"
+      },
+      "RenderTraceOut": {
+        "properties": {
+          "dropped": {
+            "default": 0,
+            "title": "Dropped",
+            "type": "integer"
+          },
+          "elements": {
+            "items": {
+              "$ref": "#/components/schemas/RenderTraceCellOut"
+            },
+            "title": "Elements",
+            "type": "array"
+          },
+          "generation_at_screenshot": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generation At Screenshot"
+          },
+          "generation_at_trace": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generation At Trace"
+          },
+          "hidden": {
+            "default": 0,
+            "title": "Hidden",
+            "type": "integer"
+          },
+          "mismatch": {
+            "default": 0,
+            "title": "Mismatch",
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "state": {
+            "enum": [
+              "collected",
+              "unstable",
+              "unobservable"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "total": {
+            "default": 0,
+            "title": "Total",
+            "type": "integer"
+          },
+          "truncated": {
+            "default": false,
+            "title": "Truncated",
+            "type": "boolean"
+          },
+          "untraced": {
+            "default": 0,
+            "title": "Untraced",
+            "type": "integer"
+          },
+          "unverified": {
+            "default": 0,
+            "title": "Unverified",
+            "type": "integer"
+          },
+          "verified": {
+            "default": 0,
+            "title": "Verified",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "RenderTraceOut",
+        "type": "object"
+      },
+      "RenderTraceSummaryOut": {
+        "properties": {
+          "mismatch": {
+            "default": 0,
+            "title": "Mismatch",
+            "type": "integer"
+          },
+          "unverified": {
+            "default": 0,
+            "title": "Unverified",
+            "type": "integer"
+          },
+          "verified": {
+            "default": 0,
+            "title": "Verified",
+            "type": "integer"
+          }
+        },
+        "title": "RenderTraceSummaryOut",
+        "type": "object"
+      },
       "RenderViewportOut": {
         "properties": {
           "console_errors": {
@@ -139759,6 +140107,16 @@
             "default": false,
             "title": "Timed Out",
             "type": "boolean"
+          },
+          "trace": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RenderTraceOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "width": {
             "default": 0,
@@ -204013,6 +204371,65 @@
         ]
       }
     },
+    "/api/admin/brain-score/runs/{run_id}/test-data": {
+      "delete": {
+        "description": "Delete the hidden test data a run's story wrote, at once rather than after its 7 days.\n\nDeleting data that is already gone answers 204 as well. 404 `test_data_not_found` when the run wrote none.",
+        "operationId": "delete_run_test_data_api_admin_brain_score_runs__run_id__test_data_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "maxLength": 256,
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Run Test Data",
+        "tags": [
+          "brain-score"
+        ]
+      }
+    },
     "/api/admin/brain-score/sets": {
       "get": {
         "description": "Every Brain Score set (archived ones with `archived=true`), each with its newest run's score.",
@@ -204809,6 +205226,200 @@
           }
         },
         "summary": "Start Run",
+        "tags": [
+          "brain-score"
+        ]
+      }
+    },
+    "/api/admin/brain-score/sets/{set_id}/story": {
+      "delete": {
+        "description": "Remove the set's story; its runs ask only the questions again.",
+        "operationId": "remove_story_api_admin_brain_score_sets__set_id__story_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "set_id",
+            "required": true,
+            "schema": {
+              "title": "Set Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Story",
+        "tags": [
+          "brain-score"
+        ]
+      },
+      "get": {
+        "description": "The set's story: the chats its personas say and the Brain steps a run plays before the questions.\n\n404 `story_not_found` when the set has none.",
+        "operationId": "get_story_api_admin_brain_score_sets__set_id__story_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "set_id",
+            "required": true,
+            "schema": {
+              "title": "Set Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrainScoreStoryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Story",
+        "tags": [
+          "brain-score"
+        ]
+      },
+      "put": {
+        "description": "Replace the set's story.\n\nEach step is `{\"chat\": {\"persona\", \"messages\": [{\"role\", \"content\"}]}}` or `{\"brain\": {\"to\"}}`, with optional\n`checks`. A persona is named by its id or label and must be one of the set's. A story starts with a chat; a\nbrain step runs the Brain over the chats since the previous one, up to `to` (`analyse`, `capture`, `propose`,\n`judge`, `store` or `page`, default `store`), and a story that ends on a chat gets one. A check is one of\n`proposal`, `held`, `stored`, `support`, `decision_request`, `card` or `page`. An invalid story answers 422\n`invalid_story` with the path of the first problem.",
+        "operationId": "set_story_api_admin_brain_score_sets__set_id__story_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "set_id",
+            "required": true,
+            "schema": {
+              "title": "Set Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BrainScoreStoryIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrainScoreStoryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Story",
         "tags": [
           "brain-score"
         ]
@@ -223126,6 +223737,154 @@
           }
         },
         "summary": "Save Draft",
+        "tags": [
+          "ontology"
+        ]
+      }
+    },
+    "/api/admin/ontology/drafts/{draft_id}/suggestions/{suggestion_id}/accept": {
+      "post": {
+        "description": "Add one suggested type to the draft's types. Nothing is published, and a\ntype already in the draft is never overwritten.",
+        "operationId": "accept_suggestion_api_admin_ontology_drafts__draft_id__suggestions__suggestion_id__accept_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "draft_id",
+            "required": true,
+            "schema": {
+              "title": "Draft Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "suggestion_id",
+            "required": true,
+            "schema": {
+              "title": "Suggestion Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OntologyDraftOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Accept Suggestion",
+        "tags": [
+          "ontology"
+        ]
+      }
+    },
+    "/api/admin/ontology/drafts/{draft_id}/suggestions/{suggestion_id}/dismiss": {
+      "post": {
+        "description": "Remove one suggestion and remember its name, so it is not suggested again.",
+        "operationId": "dismiss_suggestion_api_admin_ontology_drafts__draft_id__suggestions__suggestion_id__dismiss_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "draft_id",
+            "required": true,
+            "schema": {
+              "title": "Draft Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "suggestion_id",
+            "required": true,
+            "schema": {
+              "title": "Suggestion Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OntologyDraftOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Dismiss Suggestion",
         "tags": [
           "ontology"
         ]
@@ -249957,156 +250716,6 @@
         "summary": "Admin Preview Workspace Template",
         "tags": [
           "claude_md"
-        ]
-      }
-    },
-    "/api/agents/{agent_id}/builder/engine-reply": {
-      "post": {
-        "description": "Parse one engine reply into the builder's turn envelope. Never writes.\n\nThe chat conversation (the ``agent-builder`` chat profile, see\n``engine_context``) ends a configuring reply with a fenced\n``builder_patch`` block. This turns that reply into the same envelope\n``builder_turn`` answers with \u2014 ``reply`` stripped of its trailers,\n``patch`` reduced by ``_sanitize_patch`` to what the owner may set,\n``slots`` over the merged draft \u2014 so the page merges it into its unsaved\nworking copy exactly as it merges a one-shot turn's. ``agent`` is always\n``None``: there is no ``apply`` on this path, Save is the only write.",
-        "operationId": "builder_engine_reply_api_agents__agent_id__builder_engine_reply_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "agent_id",
-            "required": true,
-            "schema": {
-              "title": "Agent Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/EngineReplyRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AgentBuilderTurnOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Builder Engine Reply",
-        "tags": [
-          "agents"
-        ]
-      }
-    },
-    "/api/agents/{agent_id}/builder/turn": {
-      "post": {
-        "description": "Run one builder turn against an agent the caller owns.",
-        "operationId": "builder_turn_api_agents__agent_id__builder_turn_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "agent_id",
-            "required": true,
-            "schema": {
-              "title": "Agent Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/BuilderTurnRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AgentBuilderTurnOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Builder Turn",
-        "tags": [
-          "agents"
         ]
       }
     },
@@ -309115,7 +309724,7 @@
     },
     "/api/render-jobs/{job_id}": {
       "get": {
-        "description": "One render job of the caller: status, findings per viewport, screenshot links.\n\n``live_data`` other than ready or not_applicable makes the outcome errors_found, except unobservable with\nreason runner_without_live_data (a render runner older than the server), which is reported but not counted.",
+        "description": "One render job of the caller: status, findings per viewport, screenshot links.\n\n``live_data`` other than ready or not_applicable makes the outcome errors_found, except unobservable with\nreason runner_without_live_data (a render runner older than the server), which is reported but not counted.\nA ``trace`` keeps no raw values: each number's value and verdict are read again on every request, with the\nrender's own authority only when you present the credential that asked for it, else with this credential's\nown, so access you lost since the render removes them.",
         "operationId": "get_render_job_api_render_jobs__job_id__get",
         "parameters": [
           {

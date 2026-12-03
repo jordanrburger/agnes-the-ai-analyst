@@ -51,12 +51,21 @@ def test_amounts_in_czech_and_english_formats():
         Decimal("1234567"),
     ]
     assert [(a.value, a.alt_value) for a in find_amounts("12.345%, 1,200 %, 1,234.5 %, 1 200% and 12.3456%")] == [
-        (Decimal("12.345"), Decimal("12345")),
-        (Decimal("1.200"), Decimal("1200")),
+        (Decimal("12.345"), None),
+        (Decimal("1200"), None),
         (Decimal("1234.5"), None),
         (Decimal("1200"), None),
         (Decimal("12.3456"), None),
     ]
+    assert [(a.value, a.alt_value) for a in find_amounts("12.345%")] == [(Decimal("12.345"), Decimal("12345"))]
+    assert [(a.value, a.alt_value) for a in find_amounts("1,200 %")] == [(Decimal("1.200"), Decimal("1200"))]
+    assert [(a.value, a.alt_value) for a in find_amounts("| 2024-02 | 70.317 | 73.97 |")] == [
+        (Decimal("70.317"), None),
+        (Decimal("73.97"), None),
+    ]
+    assert [(a.value, a.alt_value) for a in find_amounts("70.317")] == [(Decimal("70317"), Decimal("70.317"))]
+    assert [a.value for a in find_amounts("1.500.000 Kč a 1.368")] == [Decimal("1500000"), Decimal("1368")]
+    assert [(a.value, a.alt_value) for a in find_amounts("1,200 orders")] == [(Decimal("1200"), None)]
 
 
 def _checks(**overrides):
@@ -102,6 +111,10 @@ def test_number_outcomes():
     assert (wrong.grade, wrong.detail["known_wrong"]) == ("wrong", ["two_bases_added"])
     assert grade("1 250 400 or 2 500 800 if both bases count").grade == "needs_review"
     assert grade("About 1.25 million.").grade == "incomplete"
+    arpa = _checks(values=[ExpectedValue("ARPA", Decimal("70.317"), None, None, Decimal("0.0005"))])
+    assert grade_answer("ARPA was 70.32.", arpa, "", judge=_Judge()).grade == "incomplete"
+    assert grade_answer("ARPA was 70.317.", arpa, "", judge=_Judge()).grade == "right"
+    assert grade_answer("ARPA was 70.", arpa, "", judge=_Judge()).grade == "wrong"
     refused = grade("I cannot find that data.")
     assert (refused.grade, refused.detail["refusal_kind"]) == ("wrong", "missing_data")
     assert grade("Do you mean store revenue or region revenue?").grade == "asked_back"
@@ -454,6 +467,83 @@ def test_derive_checks_refuses_text_without_a_checkable_claim(monkeypatch):
     refused = derive_checks("Salary of Jan?", refusal)
     assert refused.checks.outcome == "refuse"
     assert refused.summary == "We'll check that the answer refuses and gives no figure or name it must not."
+
+
+def test_derive_checks_reads_every_figure_of_a_table_without_the_model(monkeypatch):
+    stub = _Stub({"won 2 deals": _reply(values=[("won deals", "2", "deals", "2024")])})
+    monkeypatch.setattr("src.brain_score.checks._extractor", lambda: stub)
+    table = (
+        "ARPA and new business per month:\n\n"
+        "| month | bucket | arpa_k_usd | deals |\n|---|---|---|---|\n"
+        "| 2024-01 | expansion | 73.97 | 0 |\n| 2024-02 | expansion | 70.317 | 4 |\n"
+        "| 2024-03 | new_business | 1.368 | 12 |\n"
+    )
+    derived = derive_checks("ARPA per month?", table).checks
+    assert stub.seen == []
+    assert len(derived.values) == 6
+    arpa = [v for v in derived.values if v.period == "2024-02" and v.label == "expansion arpa"]
+    assert [(v.value, v.unit, v.tolerance) for v in arpa] == [(Decimal("70317"), "USD", Decimal("0.5"))]
+    for answer, grade in (
+        ("Expansion ARPA in 2024-02 was $70,317.", "right"),
+        ("| month | arpa_k_usd |\n|---|---|\n| 2024-02 | 70.317 |\n", "right"),
+        ("Expansion ARPA in 2024-02 was 70.32k USD.", "incomplete"),
+    ):
+        holds = _Judge(JudgeVerdict(True, [("The answer states expansion arpa as 70317 USD for 2024-02.", True)]))
+        assert grade_answer(answer, _checks(values=arpa), "", judge=holds).grade == grade
+    assert ("expansion deals", Decimal("0"), "2024-01") in [(v.label, v.value, v.period) for v in derived.values]
+    with_prose = derive_checks("Deals?", table + "\nIn 2024 we won 2 deals outside the table.").checks
+    assert len(stub.seen) == 1 and len(with_prose.values) == 7
+    with pytest.raises(AmbiguousFigure, match="'1.368' can be read either way"):
+        derive_checks("ARPA?", "| month | arpa |\n|---|---|\n| 2024-01 | 1.368 |\n| 2024-02 | 12 |\n")
+    five = [ExpectedValue("revenue", Decimal("5"), "USD", None, Decimal("0.5"))]
+    thousands = "| metric | amount_k_usd |\n|---|---|\n| revenue | 5 |\n"
+    assert grade_answer(thousands, _checks(values=five), "", judge=_Judge()).grade == "wrong"
+    millions = "| region |  revenue_m  |\n|---|---|\n| EMEA | 5.25 |\n| APAC | 1.5 |\n"
+    assert [v.value for v in derive_checks("Revenue?", millions).checks.values] == [
+        Decimal("5250000"),
+        Decimal("1500000"),
+    ]
+    usd = [ExpectedValue("revenue", Decimal("5000"), "USD", None, Decimal("0.5"))]
+    euros = "| region | revenue_k_eur |\n|---|---|\n| EU | 5 |\n"
+    assert grade_answer(euros, _checks(values=usd), "", judge=_Judge()).grade != "right"
+    units = "| city | distance (m) | cases per million |\n|---|---|---|\n| Brno | 12.5 | 40 |\n"
+    assert {(v.label, v.value) for v in derive_checks("Distance?", units).checks.values} == {
+        ("Brno distance m", Decimal("12.5")),
+        ("Brno cases per million", Decimal("40")),
+    }
+    dated = derive_checks("Returns?", "| Orders | Month | Returns |\n|---|---|---|\n| 2031 | 2024-01 | 3 |\n").checks
+    assert sorted((v.label, v.value, v.period) for v in dated.values) == [
+        ("Orders", Decimal("2031"), "2024-01"),
+        ("Returns", Decimal("3"), "2024-01"),
+    ]
+    gap = "| Month | revenue_k_usd | Orders |\n|---|---|---|\n| 2024-01 | 100 | 25 |\n| 2024-02 | not reported | 30 |\n"
+    stub.replies[gap] = _reply(values=[("revenue", "100", "", "2024-01")])
+    twice = "| Month | revenue_k_usd | Orders |\n|---|---|---|\n| 2024-01 | 100 | 100 |\n| 2024-02 | n.r. | 30 |\n"
+    stub.replies[twice] = _reply(values=[("revenue", "100", "", "2024-01"), ("orders", "100", "", "2024-01")])
+    assert {(v.label, v.value) for v in derive_checks("Revenue?", twice).checks.values} == {
+        ("revenue", Decimal("100000")),
+        ("orders", Decimal("100")),
+    }
+    about = (
+        "| Month | Revenue k USD | Orders |\n|---|---|---|\n| 2024-01 | about 100 | 100 |\n| 2024-02 | 50 | 40 |\n"
+        "\n| Region | Revenue USD |\n|---|---|\n| EU | 100.5 |\n| US | not reported |\n"
+    )
+    stub.replies[about] = _reply(
+        values=[("orders", "100", "", "2024-01"), ("revenue", "100", "", "2024-01"), ("revenue", "100.5", "", "")]
+    )
+    orders, january, eu = derive_checks("Orders?", about).checks.values
+    assert (orders.value, orders.tolerance) == (Decimal("100"), Decimal("0.5"))
+    assert (january.value, january.unit, eu.value, eu.unit) == (Decimal("100000"), "USD", Decimal("100.5"), "USD")
+    csv = "month,churn,orders\n2025-01,24%,100,200\n2025-02,21%,90,180\n"
+    stub.replies[csv] = _reply(values=[("churn", "24%", "%", "2025-01"), ("orders", "100", "", "2025-01")])
+    assert [v.value for v in derive_checks("Churn?", csv).checks.values] == [Decimal("24"), Decimal("100")]
+    prose = "Revenue was about 100,000 USD in January and we shipped 100 orders."
+    stub.replies[prose] = _reply(values=[("orders", "100", "orders", "2025-01")])
+    (shipped,) = derive_checks("Orders?", prose).checks.values
+    assert (shipped.value, shipped.tolerance) == (Decimal("100"), Decimal("0.5"))
+    calls = len(stub.seen)
+    assert [(v.value, v.unit) for v in derive_checks("Revenue?", gap).checks.values] == [(Decimal("100000"), "USD")]
+    assert len(stub.seen) == calls + 1
 
 
 def _part(tool, args, result):

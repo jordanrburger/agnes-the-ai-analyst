@@ -8499,6 +8499,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 10,
             "hint": "Seconds of the render's time limit kept for each viewport still to capture while live data loads (3-30); the data wait ends early enough to leave them. Read on every call.",
         },
+        "trace_max_elements": {
+            "kind": "int",
+            "default": 500,
+            "hint": "Most bound numbers one render's trace lists per viewport (1-2000); more are counted and reported as truncated. Read on every call.",
+        },
+        "trace_max_bytes": {
+            "kind": "int",
+            "default": 262144,
+            "hint": "Largest stored trace of one viewport, in bytes (16384-1048576); elements past it are dropped and the trace is reported as truncated. Read on every call.",
+        },
         "retention_minutes": {
             "kind": "int",
             "default": 60,

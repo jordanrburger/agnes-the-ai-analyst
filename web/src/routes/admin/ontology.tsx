@@ -25,10 +25,11 @@ import {
   GRAPH_OFF_MESSAGE,
 } from '../../features/admin-ontology/status'
 import { useDraftWriter } from '../../features/admin-ontology/useDraftWriter'
-import { FactStrip, PanelStepsIndicator, StateView } from '../../patterns'
+import { FactStrip, Note, PanelStepsIndicator, StateView } from '../../patterns'
 import { AppLink } from '../../patterns/AppLink'
 import { FormPage, type FormPageSection } from '../../patterns/FormPage'
 import { useUrlSearchTerm } from '../../patterns/listState'
+import { pluralize } from '../../patterns/pluralize'
 import { useValidatedSearch } from '../../useValidatedSearch'
 
 const SUBTITLE =
@@ -41,9 +42,10 @@ interface OntologySearch {
   step?: StepId
   type_q?: string
   sample_q?: string
+  suggestion_q?: string
 }
 
-const FILTER_PARAMS = ['type_q', 'sample_q'] as const
+const FILTER_PARAMS = ['type_q', 'sample_q', 'suggestion_q'] as const
 
 export const Route = createFileRoute('/admin/ontology')({
   validateSearch: (raw: Record<string, unknown>): OntologySearch => {
@@ -82,6 +84,7 @@ function AdminOntologyRoute() {
   const [sampleVersion, setSampleVersion] = useState(0)
   const typeSearch = useUrlSearchTerm('type_q')
   const sampleSearch = useUrlSearchTerm('sample_q')
+  const suggestionSearch = useUrlSearchTerm('suggestion_q')
   const [seenStep, setSeenStep] = useState(step)
   if (seenStep !== step) {
     setSeenStep(step)
@@ -165,7 +168,7 @@ function AdminOntologyRoute() {
           search: sampleSearch,
         }),
       proposal: () => proposalSections(deps, typeSearch),
-      review: () => reviewSections(deps, typeSearch),
+      review: () => reviewSections(deps, typeSearch, suggestionSearch),
       test: () => testSections(deps),
       publish: () => publishSections(deps, published, setNameEdit),
     }[step]()
@@ -204,6 +207,14 @@ function AdminOntologyRoute() {
       })}
       notes={(data) => (
         <>
+          {step !== 'review' && step !== 'publish' && !!data.draft.suggestions?.length && (
+            <Note
+              tone="neutral"
+              actions={[{ label: 'Review suggestions', onClick: () => goTo('review') }]}
+            >
+              {pluralize(data.draft.suggestions.length, 'suggested type')} found in your documents.
+            </Note>
+          )}
           {data.typeMap && data.typeMap.types.length > 0 && (
             <FactStrip
               label="What this ontology has extracted"

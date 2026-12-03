@@ -4461,6 +4461,31 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="artifact_live_direct",
+        purpose="rollout",
+        issue=2982,
+        introduced="2026-12-02",
+        config_keys=("features", "artifact_live_direct"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Faster opening of live-data artifacts: each server keeps an artifact version's checked query set "
+            "in memory instead of reading and checking it again on every request, and checks it again when a "
+            "new version is published, a data setting or query limit changes, or a remote table in the catalog "
+            "changes (seen within 30 seconds). While on, every query is also refused at run time when it reads a "
+            "remote table and the artifact does not allow remote tables. A per-reader report also opens with one "
+            "request that runs its queries as the reader and streams each result as it finishes, keeping nothing "
+            "on the server, instead of a read per query, a refresh and its polling; Check numbers is hidden on "
+            "reports that open this way. Off: every request reads and checks the query set and a per-reader "
+            "report opens through the refresh, as before. Live, read on every request; any server configuration "
+            "save, turning this switch off and on included, empties the kept query sets."
+        ),
+    ),
+    Switch(
         name="artifact_recently_opened",
         purpose="rollout",
         issue=2982,
@@ -5688,6 +5713,25 @@ SWITCHES: tuple[Switch, ...] = (
             "term, or one of its synonyms, is also searched with the term's other names, and the answer lists the "
             "terms it used. Nothing is stored per passage, so changing the ontology changes the next search at no "
             "cost and no document is read again. Off: Collections search ignores the ontology."
+        ),
+    ),
+    Switch(
+        name="ontology_auto_proposal",
+        purpose="rollout",
+        issue=9012,
+        introduced="2026-12-02",
+        config_keys=("features", "ontology_auto_proposal"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Drafts the ontology from newly imported documents without being asked. An hourly job makes at most one "
+            "model call a day: it fills an empty draft, or, once the draft has types, suggests missing ones for an "
+            "admin to accept or dismiss. Nothing is published. It reads only collections shared with everyone, and "
+            "spends from the daily extraction cap; it does nothing while the cap is reached, off or set to 0."
         ),
     ),
     Switch(

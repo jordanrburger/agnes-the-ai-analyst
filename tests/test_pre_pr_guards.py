@@ -13,6 +13,7 @@ from scripts.dev.pre_pr_guards import (
     Check,
     Result,
     checkout,
+    create_body,
     decide,
     docs_only,
     failed_ids,
@@ -241,3 +242,20 @@ def test_codex_runs_the_release_checks_before_a_shell_command(tmp_path, monkeypa
     denied = json.loads(codex_hook.pr_release_gate(str(tmp_path), payload))
     assert denied["hookSpecificOutput"]["permissionDecision"] == "deny"
     assert codex_hook.pr_release_gate(str(tmp_path), {**payload, "tool_input": {"command": "gh pr view"}}) == ""
+
+
+@pytest.mark.parametrize(
+    ("command", "body"),
+    [
+        ("gh pr create --title x --body 'On abc1234 it showed y'", "On abc1234 it showed y"),
+        ("gh pr create --body \"$(cat <<'EOF'\n## Validation\n\nran it\nEOF\n)\"", "## Validation\n\nran it"),
+        ('gh pr create --body "$BODY"', None),
+        ("gh pr create --fill", None),
+        ("gh pr create --head $(git branch --show-current) --body 'ran it'", "ran it"),
+        ("gh pr create --body 'On abc1234 `agnes ask` printed $5'", "On abc1234 `agnes ask` printed $5"),
+        ("gh pr create --body-file body.md", "from a file"),
+    ],
+)
+def test_the_description_is_read_from_the_create_command(tmp_path, command, body):
+    (tmp_path / "body.md").write_text("from a file")
+    assert create_body(match(command).args, tmp_path, command)[0] == body

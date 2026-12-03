@@ -75,7 +75,6 @@ export interface ConversationPaneProps {
   connectionPick?: number
   onConnectionsChanged?: () => void
   onConnectionAvailable?: (available: boolean) => void
-  onSaveTemplate?: () => void
   onChangeLook?: () => void
   onShare?: () => void
   onDuplicate?: () => void
@@ -439,7 +438,6 @@ export function ConversationPane(props: ConversationPaneProps) {
     () => ({
       share: () => latest.current.onShare?.(),
       changeLook: () => latest.current.onChangeLook?.(),
-      saveTemplate: () => latest.current.onSaveTemplate?.(),
       duplicate: () => latest.current.onDuplicate?.(),
       remove: () => latest.current.onDelete?.(),
     }),

@@ -11,7 +11,16 @@ import httpx
 import typer
 
 from cli.api_paths import encode_segment
-from cli.client import AgnesTransportError, api_delete, api_get, api_patch, api_post, error_detail, error_detail_object
+from cli.client import (
+    AgnesTransportError,
+    api_delete,
+    api_get,
+    api_patch,
+    api_post,
+    api_put,
+    error_detail,
+    error_detail_object,
+)
 from cli.commands.admin_artifacts import resolve_user_id
 from cli.lib.numbers import FiniteFloat
 from cli.lib.terminal_text import terminal_plain
@@ -35,6 +44,11 @@ drift_app = typer.Typer(help="Decide on answers whose figure changed.", no_args_
 brain_score_app.add_typer(personas_app, name="personas")
 brain_score_app.add_typer(runs_app, name="runs")
 brain_score_app.add_typer(drift_app, name="drift")
+story_app = typer.Typer(
+    help="Give a set a story its runs play before the questions.",
+    no_args_is_help=True,
+)
+brain_score_app.add_typer(story_app, name="story")
 
 _BASE = "/api/admin/brain-score"
 _INVISIBLE = re.compile("[\\u200b-\\u200f\\u2028-\\u202e\\u2066-\\u2069]")
@@ -915,3 +929,106 @@ def reject_drift(
     Needs your own sign-in, not a service token.
     """
     _decide(attempt_id, "reject", version, as_json)
+
+
+def _story_lines(story: dict) -> list[str]:
+    lines = [f"Story of {_plain(story['set_id'])} ({len(story['steps'])} steps, digest {_plain(story['digest'])[:12]})"]
+    for step in story["steps"]:
+        checks = len(step.get("checks") or [])
+        suffix = f", {checks} checks" if checks else ""
+        if step["kind"] == "chat":
+            persona = step.get("persona") or {}
+            name = persona.get("label") or persona.get("id")
+            lines.append(
+                f"  {step['position'] + 1}. chat by {_plain(name)}: {len(step.get('messages') or [])} messages{suffix}"
+            )
+        else:
+            lines.append(f"  {step['position'] + 1}. brain up to {_plain(step.get('to'))}{suffix}")
+    return lines
+
+
+@story_app.command("show")
+def show_story(
+    set_ref: str = typer.Argument(..., metavar="SET", help="Set id or exact title"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Show a set's story.
+
+    Stories live only on the server, so there is no --scope; the output says source: server.
+    """
+    set_id = _resolve_set(set_ref)
+    story = _ok(api_get(f"{_BASE}/sets/{encode_segment(set_id)}/story"))
+    if _emit(story, as_json):
+        return
+    for line in _story_lines(story):
+        typer.echo(line)
+    typer.echo("source: server")
+
+
+def _story_loader() -> Any:
+    import yaml
+
+    class TextDates(yaml.SafeLoader):
+        pass
+
+    TextDates.yaml_implicit_resolvers = {
+        first: [r for r in resolvers if r[0] != "tag:yaml.org,2002:timestamp"]
+        for first, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()
+    }
+    return TextDates
+
+
+@story_app.command("set")
+def set_story(
+    set_ref: str = typer.Argument(..., metavar="SET", help="Set id or exact title"),
+    file: str = typer.Option(..., "--file", help="The story as YAML or JSON: a list of steps under `steps`"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Replace a set's story from a YAML or JSON file.
+
+    Each step is a `chat` (persona by label or id, and its `messages`) or a `brain` step (`to`, default store),
+    with optional `checks`. See `agnes brain-score story show` for the stored result.
+    """
+    import yaml
+
+    try:
+        with open(file, encoding="utf-8") as handle:
+            document = yaml.load(handle, Loader=_story_loader())
+    except (OSError, yaml.YAMLError) as exc:
+        raise _stop(f"Could not read {_plain(file)}: {_plain(exc)}") from None
+    if not isinstance(document, dict) or "steps" not in document:
+        raise _stop("The file must hold a mapping with a `steps` list.")
+    set_id = _resolve_set(set_ref)
+    story = _ok(api_put(f"{_BASE}/sets/{encode_segment(set_id)}/story", json={"steps": document["steps"]}))
+    if _emit(story, as_json):
+        return
+    for line in _story_lines(story):
+        typer.echo(line)
+    typer.echo("source: server")
+
+
+@story_app.command("remove")
+def remove_story(
+    set_ref: str = typer.Argument(..., metavar="SET", help="Set id or exact title"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Remove a set's story; its runs ask only the questions again."""
+    set_id = _resolve_set(set_ref)
+    _ok(api_delete(f"{_BASE}/sets/{encode_segment(set_id)}/story"), 204)
+    if _emit({"removed_story": set_id}, as_json):
+        return
+    typer.echo(f"Removed the story of {_plain(set_id)}")
+    typer.echo("source: server")
+
+
+@runs_app.command("purge-test-data")
+def purge_test_data(
+    run_id: str = typer.Argument(..., help="The run's id"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Delete a run's hidden test data now, not after 7 days."""
+    _ok(api_delete(f"{_BASE}/runs/{encode_segment(run_id)}/test-data"), 204)
+    if _emit({"purged_test_data": run_id}, as_json):
+        return
+    typer.echo(f"Deleted the hidden test data of run {_plain(run_id)}")
+    typer.echo("source: server")

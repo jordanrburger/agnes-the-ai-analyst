@@ -1616,3 +1616,42 @@ def test_an_action_step_finished_through_the_receipt_emits_one_step_span(monkeyp
     )
     assert result is None
     assert emitted == [["wfs_1"]]
+
+
+def test_a_brain_step_span_records_its_decision_and_parents_the_model_calls_inside_it(otel_exporter):
+    from src.brain_testing.context import bind_test_run
+    from src.corporate_memory.autopilot import Settled, _judge_step
+    from src.observability.brain_step import brain_step
+
+    @brain_step("judge", _judge_step)
+    def settle(proposal_id: str) -> Settled:
+        with trace_generation(provider="anthropic", model="claude-x", purpose="judge"):
+            pass
+        return Settled(proposal_id=proposal_id, outcome="held", reason="conflict", item_id="mem_1")
+
+    @brain_step("judge", _judge_step)
+    def broken(proposal_id: str) -> Settled:
+        raise RuntimeError("boom")
+
+    @brain_step("judge", _judge_step)
+    def approve(proposal_id: str) -> Settled:
+        return Settled(proposal_id=proposal_id, outcome="approved", reason="Jana said the warranty is 24 months")
+
+    with bind_test_run("bsr_00000000000000aa"):
+        settle("prop_1")
+    with pytest.raises(RuntimeError):
+        broken("prop_2")
+    approve("prop_3")
+
+    model, step, failed, approved = otel_exporter.get_finished_spans()
+    attrs = dict(step.attributes)
+    assert step.name == "agnes.brain.step judge"
+    assert model.parent.span_id == step.context.span_id
+    assert attrs["agnes.brain.decision"] == "held"
+    assert attrs["agnes.brain.reason"] == "conflict"
+    assert list(attrs["agnes.brain.subject_ids"]) == ["prop_1", "mem_1"]
+    assert attrs["agnes.test_run_id"] == "bsr_00000000000000aa"
+    assert failed.status.status_code.name == "ERROR"
+    assert "agnes.brain.decision" not in dict(failed.attributes)
+    assert dict(approved.attributes)["agnes.brain.decision"] == "approved"
+    assert "agnes.brain.reason" not in dict(approved.attributes)

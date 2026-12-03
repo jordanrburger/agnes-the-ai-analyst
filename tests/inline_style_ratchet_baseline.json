@@ -2,8 +2,6 @@
  "web/src/features/admin-server-config/BrandPreview.tsx": 2,
  "web/src/features/admin-server-config/TransferActions.tsx": 1,
  "web/src/features/admin-server-config/connections/shared.tsx": 1,
- "web/src/features/agent-builder/TurnCard.tsx": 1,
- "web/src/features/agent-builder/useAboutPage.tsx": 1,
  "web/src/features/agnes-features/Article.tsx": 2,
  "web/src/features/agnes-features/Landing.tsx": 1,
  "web/src/features/agnes-features/editorial.tsx": 3,
