@@ -46,6 +46,7 @@ from app.instance_config import (
     get_instance_subtitle,
     get_sync_interval,
 )
+from connectors.internal.claude_enterprise_notes import with_claude_enterprise_notes
 from src.chat_icons import CHAT_INLINE_ICON_NAMES
 from src.how_to_talk import HOW_TO_TALK, HOW_TO_TALK_INTRO
 from src.prompt_render import make_prompt_env
@@ -132,7 +133,7 @@ def _list_tables(conn: duckdb.DuckDBPyConnection | None, *, user: dict) -> list[
             "query_mode": r.get("query_mode") or "local",
             "source_type": r.get("source_type") or "",
         }
-        for r in rows
+        for r in with_claude_enterprise_notes(rows)
     ]
 
 
