@@ -1496,6 +1496,7 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     # unconditionally — harmless on a legacy-backend instance.
     "ducklake-maintenance": {"kind": "ducklake-maintenance", "idempotency_key": "ducklake-maintenance"},
     "jobs-prune": {"kind": "jobs-prune", "idempotency_key": "jobs-prune"},
+    "usage-turn-days-check": {"kind": "usage-turn-days-check", "idempotency_key": "usage-turn-days-check"},
     "brain-test-cleanup": {"kind": "brain-test-cleanup", "idempotency_key": "brain-test-cleanup"},
     "extraction-runs-prune": {"kind": "extraction-runs-prune", "idempotency_key": "extraction-runs-prune"},
     "session-sensitivity-rate": {"kind": "session-sensitivity-rate", "idempotency_key": "session-sensitivity-rate"},
@@ -1944,6 +1945,14 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             "POST",
             _ENQUEUE_TIMEOUT_SEC,
             _ENQUEUE_BODIES["jobs-prune"],
+        ),
+        (
+            "usage-turn-days-check",
+            "every 30m",
+            "/api/jobs",
+            "POST",
+            _ENQUEUE_TIMEOUT_SEC,
+            _ENQUEUE_BODIES["usage-turn-days-check"],
         ),
         (
             "brain-test-cleanup",

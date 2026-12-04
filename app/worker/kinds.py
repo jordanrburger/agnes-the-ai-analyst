@@ -3134,6 +3134,12 @@ def _run_extraction_runs_prune(payload: dict) -> dict:
     return run_extraction_runs_prune(payload)
 
 
+def _run_usage_turn_days_check(payload: dict) -> dict:
+    from app.worker.kinds_usage_turn_days_check import run_usage_turn_days_check
+
+    return run_usage_turn_days_check(payload)
+
+
 def _run_jobs_prune(payload: dict) -> dict:
     from app.worker.kinds_jobs_prune import run_jobs_prune
 
@@ -4190,6 +4196,15 @@ def register_all_kinds() -> None:
         JobKind(
             name="brain-test-cleanup",
             handler=_run_brain_test_cleanup,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="usage-turn-days-check",
+            handler=_run_usage_turn_days_check,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
