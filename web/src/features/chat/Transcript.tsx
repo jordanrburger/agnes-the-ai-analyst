@@ -109,6 +109,16 @@ const isAnswering = (state: TranscriptState) => {
   )
 }
 
+const askNotSentYet = (state: TranscriptState) =>
+  state.items.some(
+    (item) =>
+      item.kind === 'message' &&
+      item.message.role === 'user' &&
+      item.message.status === 'sending' &&
+      !item.message.steering &&
+      !item.message.waiting,
+  )
+
 const lastIndexOf = (items: readonly TranscriptItem[], role: 'user' | 'assistant') => {
   for (let i = items.length - 1; i >= 0; i -= 1) {
     const item = items[i]
@@ -267,7 +277,8 @@ export const Transcript = ({
         const view = viewByKey.get(entry.key)
         return view ? [<RunCardSlot key={`run-${entry.key}`} view={view} api={runCardApi} />] : []
       })
-  const thinking = state.turnInFlight && !isAnswering(state) && waitingOn(state) === null
+  const thinking =
+    state.turnInFlight && !isAnswering(state) && waitingOn(state) === null && !askNotSentYet(state)
   const waiting = state.activity?.kind === 'tool_input' ? null : waitingLabel
   const newest = state.items.at(-1)
   const ownStatus =
