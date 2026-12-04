@@ -551,6 +551,7 @@ jobs:
 
       - name: Install the suite from the candidate's lock
         id: install
+        if: ${{ !cancelled() }}
         working-directory: candidate
         run: scripts/ci/install-from-lock.sh dev server
 
@@ -560,6 +561,14 @@ jobs:
           set -euo pipefail
           npm install --prefix "${RUNNER_TEMP}/codex" "@openai/codex@${RC_CODEX_VERSION}"
           echo "${RUNNER_TEMP}/codex/node_modules/.bin" >> "${GITHUB_PATH}"
+
+      - name: Prepare the suite in the browser image
+        if: steps.browsers.outputs.image != ''
+        timeout-minutes: ${{ fromJSON(env.RC_BROWSER_PULL_TIMEOUT_MINUTES) }}
+        working-directory: candidate
+        env:
+          BROWSER_IMAGE: ${{ steps.browsers.outputs.image }}
+        run: '"${GITHUB_WORKSPACE}/scripts/rc/run_in_browser_image.sh" true'
 
       - name: Run the shard
         id: pytest
@@ -909,7 +918,7 @@ jobs:
 
       - name: Install the suite from the candidate's lock
         id: install
-        if: steps.failed.outputs.count != '0'
+        if: ${{ !cancelled() && steps.failed.outputs.count != '0' }}
         working-directory: candidate
         run: scripts/ci/install-from-lock.sh dev server
 
@@ -919,6 +928,14 @@ jobs:
           set -euo pipefail
           npm install --prefix "${RUNNER_TEMP}/codex" "@openai/codex@${RC_CODEX_VERSION}"
           echo "${RUNNER_TEMP}/codex/node_modules/.bin" >> "${GITHUB_PATH}"
+
+      - name: Prepare the suite in the browser image
+        if: steps.browsers.outputs.image != ''
+        timeout-minutes: ${{ fromJSON(env.RC_BROWSER_PULL_TIMEOUT_MINUTES) }}
+        working-directory: candidate
+        env:
+          BROWSER_IMAGE: ${{ steps.browsers.outputs.image }}
+        run: '"${GITHUB_WORKSPACE}/scripts/rc/run_in_browser_image.sh" true'
 
       - name: Run the failures, first pass
         id: pass1
@@ -1179,7 +1196,7 @@ jobs:
 
       - name: Install the suite from the candidate's lock
         id: install
-        if: steps.failed.outputs.count != '0'
+        if: ${{ !cancelled() && steps.failed.outputs.count != '0' }}
         working-directory: candidate
         run: scripts/ci/install-from-lock.sh dev server
 
@@ -1189,6 +1206,14 @@ jobs:
           set -euo pipefail
           npm install --prefix "${RUNNER_TEMP}/codex" "@openai/codex@${RC_CODEX_VERSION}"
           echo "${RUNNER_TEMP}/codex/node_modules/.bin" >> "${GITHUB_PATH}"
+
+      - name: Prepare the suite in the browser image
+        if: steps.browsers.outputs.image != ''
+        timeout-minutes: ${{ fromJSON(env.RC_BROWSER_PULL_TIMEOUT_MINUTES) }}
+        working-directory: candidate
+        env:
+          BROWSER_IMAGE: ${{ steps.browsers.outputs.image }}
+        run: '"${GITHUB_WORKSPACE}/scripts/rc/run_in_browser_image.sh" true'
 
       - name: Run the failures, first pass
         id: pass1
