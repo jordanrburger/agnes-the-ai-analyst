@@ -19,6 +19,16 @@ BUDGET_EXHAUSTED_NOTE = (
     "The background task ran out of its spending limit for one run, so it did not finish. "
     "The run budget for this conversation is used up, so raise it in the agent's settings before trying again."
 )
+_UPDATABLE_RUN = (
+    " FROM copilot_background_runs b JOIN jobs j ON j.id=b.job_id "
+    "JOIN agent_runs r ON r.id=b.run_id AND r.job_id=b.job_id AND r.agent_id=b.agent_id "
+    "AND r.owner_user_id=b.actor_user_id "
+    "JOIN chat_sessions p ON p.id=b.parent_session_id AND p.agent_id=b.agent_id "
+    "JOIN agents a ON a.id=b.agent_id AND a.owner_user_id=b.actor_user_id AND a.deleted_at IS NULL "
+    "JOIN users u ON u.id=b.actor_user_id AND lower(u.email)=lower(p.user_email) AND u.active=TRUE "
+    "WHERE b.parent_session_id=:parent AND b.parent_executor_kind='native' AND b.stop_requested_at IS NULL "
+    "AND j.status IN ('queued','running') AND r.status IN ('queued','running') AND r.cancel_requested_at IS NULL"
+)
 
 
 class BackgroundRunRefused(RuntimeError):
@@ -324,6 +334,13 @@ class CopilotBackgroundRunsPgRepository:
     def get_for_run(self, run_id: str) -> dict[str, Any] | None:
         return self._one("run_id=:id", {"id": run_id})
 
+    def has_updatable_run(self, parent_session_id: str) -> bool:
+        with self._engine.connect() as conn:
+            return (
+                conn.execute(sa.text("SELECT 1" + _UPDATABLE_RUN + " LIMIT 1"), {"parent": parent_session_id}).first()
+                is not None
+            )
+
     def get_for_session(self, session_id: str) -> dict[str, Any] | None:
         row = self._one(
             "current_session_id=:id OR session_ids @> CAST(:needle AS jsonb) OR session_ids @> CAST(:receipt AS jsonb) "
@@ -552,14 +569,20 @@ class CopilotBackgroundRunsPgRepository:
             row = (
                 conn.execute(
                     sa.text(
-                        "SELECT b.* FROM copilot_background_runs b JOIN jobs j ON j.id=b.job_id WHERE b.parent_session_id=:p AND j.status IN ('queued','running') FOR UPDATE OF b"
+                        "SELECT b.*"
+                        + _UPDATABLE_RUN
+                        + " AND b.agent_id=:agent AND b.actor_user_id=:actor FOR UPDATE OF b"
                     ),
-                    {"p": authority["parent_session_id"]},
+                    {
+                        "parent": authority["parent_session_id"],
+                        "agent": authority["agent_id"],
+                        "actor": authority["actor_user_id"],
+                    },
                 )
                 .mappings()
                 .first()
             )
-            if row is None or row["stop_requested_at"] is not None:
+            if row is None:
                 raise BackgroundRunRefused("background_too_late")
             updates = list(row["updates"])
             for update in updates:

@@ -3429,7 +3429,8 @@ reasoning effort before API automatic-light or tools-runtime dispatch. The
 model is the agent's pinned model when it has one (which must be a Claude
 model), otherwise the live `chat.copilot.background_run_model` (default
 `claude-opus-5-5`). The worker keeps that admission-time policy for the whole
-run, including when its parent switches to a named provider. A PG-only
+run, including when its parent switches to a named provider. The parent can
+still send updates to that run. A PG-only
 lineage receipt preserves admission deduplication after terminal cleanup,
 retains retry-session identities for cost floors and binds result delivery.
 Permanent chat or account deletion scrubs identifying bindings and update

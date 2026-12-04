@@ -392,6 +392,7 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(co
     observed = []
 
     async def run():
+        parent_turn_id = "route-turn"
         if boundary in (
             "ordinary",
             "default",
@@ -418,7 +419,7 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(co
         if boundary == "routed":
             with engine.begin() as conn:
                 conn.execute(sa.text("UPDATE agents SET model='claude-sonnet-5-5' WHERE id='route-agent'"))
-        await _ready(parent)
+        parent_manager, parent_live = await _ready(parent)
         parent_scope = "main"
         background_path = "/api/broker/copilot-background"
         parent_headers = {}
@@ -744,6 +745,16 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(co
                     }
                 }
                 settings["chat"]["copilot"]["choice"] = {"models": ["qwen-chat"]}
+                turns = chat_turns_repo()
+                assert turns.record_done(
+                    parent.id,
+                    parent_turn_id,
+                    "route-gateway",
+                    1,
+                    evidence="verified",
+                    evidence_source="executor_end",
+                    failure_reason=None,
+                )
                 publish_executing_turn(parent.id, None)
                 chosen = await client.put(
                     "/api/chat/sessions/" + parent.id + "/model",
@@ -755,6 +766,45 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(co
                     "model": "qwen-chat",
                     "model_provider": "gateway-b",
                 }, chosen.text
+                parent_live.agent_id = parent.agent_id
+                parent_policy = await parent_manager._copilot_live_policy(parent_live)
+                assert parent_policy["model"] == "qwen-chat"
+                assert parent_policy["copilot_wire"] == "openai_completions"
+                assert parent_policy["copilot_background_updates"] is True
+                assert "copilot_background_runs" not in parent_policy
+                parent_turn_id = "named-provider-turn"
+                assert (
+                    turns.reserve_turn(
+                        parent.id, parent_turn_id, "route-gateway", 1, "route-sandbox", parent.user_email, 120
+                    ).status
+                    == "ok"
+                )
+                assert turns.mark_delivered(parent.id, parent_turn_id, "route-gateway", 1)
+                publish_turn(
+                    parent.id,
+                    TurnRecord(
+                        turn_id=parent_turn_id,
+                        trace_id=None,
+                        span_id=None,
+                        started_at=datetime.now(UTC).isoformat(),
+                        user_id="route-owner",
+                        agent_id=parent.agent_id,
+                        surface="web",
+                        workload="chat",
+                    ),
+                )
+                publish_executing_turn(parent.id, parent_turn_id)
+                refused = await client.post(
+                    background_path,
+                    json={
+                        "operation": "start",
+                        "goal": "Start another task.",
+                        "invocation_id": "named-provider-start",
+                        "expected_turn_id": parent_turn_id,
+                    },
+                    headers={"authorization": "Bearer " + parent_ticket},
+                )
+                assert (refused.status_code, refused.json()["detail"]["code"]) == (409, "background_parent_inactive")
             selected = await asyncio.to_thread(copilot_runner_policy, "route-agent", surface="api", session_id=child.id)
             assert selected == {
                 "model": "claude-sonnet-5-5" if boundary in ("current", "routed") else "claude-opus-5-5",
@@ -822,9 +872,6 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(co
                     {"type": "adaptive"},
                 )
                 assert observed[0]["messages"] == _body()["messages"]
-                if boundary == "current":
-                    chat_session_repo().set_model(parent.id, None)
-                    publish_executing_turn(parent.id, "route-turn")
                 usage_accumulator.flush()
                 with engine.connect() as conn:
                     row = (
@@ -901,7 +948,7 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(co
                             "operation": "update",
                             "goal": "Change the task: use only completed US sales; exclude CZ.",
                             "invocation_id": "native-update-1",
-                            "expected_turn_id": "route-turn",
+                            "expected_turn_id": parent_turn_id,
                         },
                         headers={"authorization": "Bearer " + parent_ticket, **parent_headers},
                     )

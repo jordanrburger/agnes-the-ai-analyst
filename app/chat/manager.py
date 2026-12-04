@@ -8592,13 +8592,9 @@ class ChatManager:
                     live.copilot_routed_turns.add(live.turn_id)
                 self._ensure_background_deadline(live, background)
         if live.surface == Surface.WEB.value and row is not None:
-            from app.chat.copilot_background_runs import enabled
-            from app.chat.copilot_policy import background_parent_allowed
+            from app.chat.copilot_background_runs import parent_tools
 
-            if await asyncio.to_thread(enabled, self._config) and await asyncio.to_thread(
-                background_parent_allowed, row, config=self._config
-            ):
-                policy["copilot_background_runs"] = True
+            policy.update(await asyncio.to_thread(parent_tools, row, self._config))
         return policy
 
     async def _pump_subprocess_to_ws(self, live: LiveSession) -> None:

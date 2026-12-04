@@ -485,6 +485,7 @@ class CopilotBridge:
         self.budget = budget
         self.context_fingerprint = ""
         self.background_runs = False
+        self.background_updates = False
         self.plan_mode = False
         self.subagent_types: frozenset[str] = frozenset()
         self.subagent_denials: dict[str, frozenset[str]] = {}
@@ -730,6 +731,11 @@ class CopilotBridge:
         if count <= COPILOT_TOOL_DENIAL_FRAMES_PER_TURN:
             self.emit({"type": "tool_denied", "turn_id": self.turn_id, "tool": tool[:128], "reason": reason})
 
+    def allows_background_tool(self, name: str | None) -> bool:
+        return (name == "BackgroundRun" and self.background_runs) or (
+            name == "BackgroundRunUpdate" and (self.background_runs or self.background_updates)
+        )
+
     async def decide_pre_tool(self, data: dict, context: dict) -> dict:
         from app.chat import copilot_native_tools, runner
 
@@ -759,7 +765,7 @@ class CopilotBridge:
                 return _deny("plan_mode", _PLAN_MODE_REFUSAL)
             root = isinstance(context, dict) and context.get("agent_id", context.get("agentId")) is None
             if (
-                not self.background_runs
+                not self.allows_background_tool(name)
                 or not root
                 or data.get("agentId")
                 or data.get("parentAgentId")
@@ -2047,6 +2053,7 @@ def _session_options(
     routing: dict | None = None,
     background_fraction: float = _DEFAULT_BACKGROUND_FRACTION,
     background_runs: bool = False,
+    background_updates: bool = False,
     context_files: tuple[str, str, list[str]] | None = None,
     agent_files: list[dict] | None = None,
     wire: str = _ANTHROPIC_WIRE,
@@ -2221,7 +2228,8 @@ def _session_options(
         options["tools"].extend(plan_tools)
         options["available_tools"].extend("custom:" + tool.name for tool in plan_tools)
     bridge.background_runs = background_runs and not action_mode
-    if bridge.background_runs:
+    bridge.background_updates = background_updates and not action_mode
+    if bridge.background_runs or bridge.background_updates:
         from app.chat.copilot_background_tools import definitions
 
         background_tools = definitions(bridge, _provider()["base_url"])
@@ -2252,10 +2260,10 @@ def _session_options(
         prompt.append(restored)
     if routing is not None:
         prompt.append(_ROUTING_PROMPT)
-    if bridge.background_runs:
-        from app.chat.copilot_background_tools import PROMPT
+    if bridge.background_runs or bridge.background_updates:
+        from app.chat.copilot_background_tools import PROMPT, UPDATE_PROMPT
 
-        prompt.append(PROMPT)
+        prompt.append(PROMPT if bridge.background_runs else UPDATE_PROMPT)
     options["system_message"] = {
         "mode": "replace",
         "content": copilot_view_image.harness_text("\n\n".join(prompt)),
@@ -2616,6 +2624,7 @@ async def copilot_agent_loop(
                 routing=frame.get("copilot_routing"),
                 background_fraction=background_fraction,
                 background_runs=frame.get("copilot_background_runs") is True,
+                background_updates=frame.get("copilot_background_updates") is True,
                 wire=_wire(frame),
             )
             bridge.diagnostics.setdefault("session_options_ms", runner._elapsed_ms(options_ns))
@@ -2651,6 +2660,7 @@ async def copilot_agent_loop(
                         routing=frame.get("copilot_routing"),
                         background_fraction=desired,
                         background_runs=frame.get("copilot_background_runs") is True,
+                        background_updates=frame.get("copilot_background_updates") is True,
                         wire=_wire(frame),
                     )
                     opened = await client.resume_session(session_id, continue_pending_work=True, **options)
@@ -2697,6 +2707,7 @@ async def copilot_agent_loop(
                     routing=frame.get("copilot_routing"),
                     background_fraction=desired,
                     background_runs=frame.get("copilot_background_runs") is True,
+                    background_updates=frame.get("copilot_background_updates") is True,
                     wire=_wire(frame),
                 )
                 if fingerprint != previous_fingerprint:
@@ -2823,6 +2834,7 @@ async def copilot_agent_loop(
                     routing=frame.get("copilot_routing"),
                     background_fraction=current_background_fraction,
                     background_runs=frame.get("copilot_background_runs") is True,
+                    background_updates=frame.get("copilot_background_updates") is True,
                     wire=_wire(frame),
                 )
                 if fingerprint != prepared_fingerprint or policy != current_policy:
