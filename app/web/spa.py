@@ -2185,10 +2185,14 @@ def literal_siblings_map(app: Any, routes: Iterable[SpaRoute]) -> dict[str, list
     return cached[1]
 
 
+def branded_route_title(title: str) -> str:
+    return title.replace("{{ brand }}", get_instance_brand_short())
+
+
 def _route_entry(route: SpaRoute, siblings: Mapping[str, list[str]]) -> dict[str, Any]:
     entry: dict[str, Any] = {"path": route.path, "spa": route.spa or switched_on(route), "chrome": route.chrome}
     if route.title:
-        entry["title"] = route.title
+        entry["title"] = branded_route_title(route.title)
     if route.sheet:
         entry["sheet"] = True
     if route.full_width:
@@ -2763,7 +2767,7 @@ def render_shell(
         ctx.update(
             spa_react_chrome=react_chrome,
             spa_admin_styles=react_chrome,
-            spa_title=route.title or route.path,
+            spa_title=branded_route_title(route.title) if route.title else route.path,
             spa_stylesheets=list(route.stylesheets),
             spa_sheet=route.sheet,
             spa_full_width=route.full_width or chrome != route.chrome or full_width_under_knowledge(route.path),

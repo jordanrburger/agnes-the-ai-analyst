@@ -32,7 +32,7 @@
 {% if can_notifications %}{{ _sp('Inbox', '/inbox', 'Page', 'notifications needs you updates alerts mentions access requests shares unread') }}{% endif %}
 {{ _sp('Take ' ~ instance_brand_short ~ ' to your tools', '/home#connect', 'Help', 'mcp cli claude code connect integrate') }}
 {{ _sp('How ' ~ instance_brand_short ~ ' works', '/documentation/getting-started', 'Help', 'tour guide onboarding') }}
-{% if can_agnes_features %}{{ _sp('Agnes features', '/features', 'Help', 'features product tour overview what can agnes do') }}{% endif %}
+{% if can_agnes_features %}{{ _sp(instance_brand_short ~ ' features', '/features', 'Help', 'features product tour overview what can agnes do') }}{% endif %}
 {{ _sp('Documentation', '/documentation', 'Help', 'help docs guide manual') }}
 {{ _sp('API docs', '/documentation/api', 'Help', 'swagger redoc reference') }}
 {% if can_agnes_features %}{{ _sp('What’s new', '/features/whats-new', 'Help', 'timeline news changes updates') }}{{ _sp('Formal changelog', '/whats-new', 'Help', 'changelog release notes versions') }}{% else %}{{ _sp('What’s new', '/whats-new', 'Help', 'changelog release notes') }}{% endif %}
