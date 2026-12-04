@@ -890,6 +890,78 @@ CATALOG: dict[str, AuditEvent] = {
     "slack.secret.read": AuditEvent(
         "slack.secret.read", "read", "The server-wide Slack bot secrets' presence/source status was read."
     ),
+    "knowledge_import.connect_start": AuditEvent(
+        "knowledge_import.connect_start", "mutation", "An admin started connecting Confluence to a knowledge import."
+    ),
+    "knowledge_import.connect": AuditEvent(
+        "knowledge_import.connect", "auth", "An admin connected Confluence to a knowledge import (OAuth or API token)."
+    ),
+    "knowledge_import.connect_refused": AuditEvent(
+        "knowledge_import.connect_refused",
+        "auth",
+        "A Confluence connection was refused: the consent was denied, the site is not the allowed one, or the "
+        "request did not match the admin session that started it.",
+    ),
+    "knowledge_import.close": AuditEvent(
+        "knowledge_import.close", "mutation", "A knowledge import was closed and its Confluence credentials wiped."
+    ),
+    "knowledge_import.reconnect_required": AuditEvent(
+        "knowledge_import.reconnect_required",
+        "system",
+        "Atlassian refused a knowledge import's refresh token; its credentials were wiped and it waits for a reconnect.",
+    ),
+    "knowledge_import.read": AuditEvent("knowledge_import.read", "read", "A knowledge import's state was read."),
+    "knowledge_import.inventory_start": AuditEvent(
+        "knowledge_import.inventory_start", "mutation", "An admin started or resumed a read-only Confluence inventory."
+    ),
+    "knowledge_import.inventory_cancel": AuditEvent(
+        "knowledge_import.inventory_cancel", "mutation", "An admin asked a running Confluence inventory to stop."
+    ),
+    "knowledge_import.inventory_finish": AuditEvent(
+        "knowledge_import.inventory_finish",
+        "system",
+        "A Confluence inventory ended: it finished, was cancelled, failed or lost its worker.",
+    ),
+    "knowledge_import.plan_start": AuditEvent(
+        "knowledge_import.plan_start",
+        "mutation",
+        "An admin asked for the plan of one Confluence Space import to be read and previewed, writing no artifact.",
+    ),
+    "knowledge_import.run_start": AuditEvent(
+        "knowledge_import.run_start", "mutation", "An admin started importing one Confluence Space into Artifacts."
+    ),
+    "knowledge_import.run_cancel": AuditEvent(
+        "knowledge_import.run_cancel", "mutation", "An admin asked a running Confluence Space import to stop."
+    ),
+    "knowledge_import.run_finish": AuditEvent(
+        "knowledge_import.run_finish",
+        "system",
+        "A Confluence Space import ended: done, failed or cancelled, with the number of artifacts it handled.",
+    ),
+    "knowledge_import.verify_start": AuditEvent(
+        "knowledge_import.verify_start",
+        "mutation",
+        "An admin started checking one imported Confluence Space against Confluence, writing no artifact.",
+    ),
+    "knowledge_import.verify_finish": AuditEvent(
+        "knowledge_import.verify_finish",
+        "system",
+        "A check of an imported Confluence Space ended, with its verdict when it finished.",
+    ),
+    "knowledge_import.evidence_read": AuditEvent(
+        "knowledge_import.evidence_read",
+        "read",
+        "The full evidence of a check of an imported Confluence Space was downloaded.",
+    ),
+    "knowledge_import.secret.set": AuditEvent(
+        "knowledge_import.secret.set", "mutation", "The Confluence OAuth client secret was set or rotated."
+    ),
+    "knowledge_import.secret.clear": AuditEvent(
+        "knowledge_import.secret.clear", "mutation", "The Confluence OAuth client secret was cleared."
+    ),
+    "knowledge_import.secret.read": AuditEvent(
+        "knowledge_import.secret.read", "read", "Whether the Confluence OAuth client secret is set was read."
+    ),
     "wallet.key.set": AuditEvent("wallet.key.set", "mutation", "The Agent Wallet operating key was set or rotated."),
     "wallet.key.delete": AuditEvent(
         "wallet.key.delete", "mutation", "The Agent Wallet operating key was deleted and its wallet retired."

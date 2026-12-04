@@ -810,6 +810,18 @@ def _artifact_visits_close_schedule() -> "str | None":
     return "every 1m"
 
 
+def _knowledge_import_sweep_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no knowledge-import-sweep row")
+        return None
+    return "every 1h"
+
+
 def _artifact_event_sequence_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -1640,6 +1652,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "artifact-visits-close": {
         "kind": "artifact-visits-close",
         "idempotency_key": "artifact-visits-close",
+    },
+    "knowledge-import-sweep": {
+        "kind": "knowledge-import-sweep",
+        "idempotency_key": "knowledge-import-sweep",
     },
     "artifact-event-sequence": {
         "kind": "artifact-event-sequence",
@@ -2558,6 +2574,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["artifact-visits-close"],
+            )
+        )
+
+    import_sweep_sched = _knowledge_import_sweep_schedule()
+    if import_sweep_sched is not None:
+        jobs.append(
+            (
+                "knowledge-import-sweep",
+                import_sweep_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["knowledge-import-sweep"],
             )
         )
 

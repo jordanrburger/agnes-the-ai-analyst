@@ -216,6 +216,8 @@ _DEFAULT_EXTRACTION_CONCURRENCY = 1
 #: natural sizing for that shape; 24 leaves room for it on a large box.
 _MIN_EXTRACTION_CONCURRENCY = 1
 _MAX_EXTRACTION_CONCURRENCY = 24
+_MIN_LIGHT_CONCURRENCY = 1
+_MAX_LIGHT_CONCURRENCY = 16
 
 #: Every lane this build knows about, in spawn order — the valid-token set
 #: ``selected_lanes()`` checks an ``AGNES_WORKER_LANES`` token against.
@@ -1458,14 +1460,38 @@ async def _drain_in_flight(
             obs_metrics.end_job_running(entry.kind_name, entry.lane)
 
 
+def _light_concurrency() -> int:
+    from app.instance_config import get_value
+
+    raw = get_value("worker", "light_concurrency", default=_LIGHT_CONCURRENCY)
+    if isinstance(raw, bool):
+        raw = None
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        logger.warning("worker: invalid worker.light_concurrency=%r, using default %d", raw, _LIGHT_CONCURRENCY)
+        return _LIGHT_CONCURRENCY
+    if value < _MIN_LIGHT_CONCURRENCY or value > _MAX_LIGHT_CONCURRENCY:
+        clamped = max(_MIN_LIGHT_CONCURRENCY, min(value, _MAX_LIGHT_CONCURRENCY))
+        logger.warning(
+            "worker: worker.light_concurrency=%d out of range [%d, %d], clamping to %d",
+            value,
+            _MIN_LIGHT_CONCURRENCY,
+            _MAX_LIGHT_CONCURRENCY,
+            clamped,
+        )
+        return clamped
+    return value
+
+
 async def worker_loop(*, worker_id: str, poll_interval_s: float = 5.0) -> None:
     """Run the worker runtime until cancelled.
 
     Starts the reaper task, then — for every lane :func:`selected_lanes`
     returns — that lane's own
-    concurrency worth of slots, and waits on all of them. HEAVY and LIGHT's
-    slot counts are the static :data:`_LANE_CONCURRENCY` values; EXTRACTION's
-    is resolved fresh HERE, once, via :func:`_extraction_concurrency` —
+    concurrency worth of slots, and waits on all of them. HEAVY's
+    slot count is the static :data:`_LANE_CONCURRENCY` value; LIGHT's and EXTRACTION's
+    are resolved fresh HERE, once, via :func:`_light_concurrency` and :func:`_extraction_concurrency` —
     baked into this call's slot count for its whole lifetime (see that
     function's docstring for why changing the underlying config needs a
     worker restart). Cancelling the
@@ -1481,11 +1507,9 @@ async def worker_loop(*, worker_id: str, poll_interval_s: float = 5.0) -> None:
     """
     install_log_containment()
     lanes = spawned_lanes(selected_lanes())
-    # EXTRACTION_LANE resolved fresh, not the static _EXTRACTION_CONCURRENCY
-    # placeholder — see _extraction_concurrency()'s docstring. HEAVY/LIGHT
-    # are untouched (Stage 1 scope — see module docstring).
     lane_concurrency = {
         **_LANE_CONCURRENCY,
+        LIGHT_LANE: _light_concurrency(),
         EXTRACTION_LANE: _extraction_concurrency(),
         INTERACTIVE_LANE: _INTERACTIVE_CONCURRENCY,
         WORKFLOW_LANE: _MAX_WORKFLOW_SLOTS,

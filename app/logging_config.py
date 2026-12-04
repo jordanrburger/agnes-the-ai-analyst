@@ -119,7 +119,13 @@ class _OAuthCallbackQueryRedactFilter(logging.Filter):
     version, a non-access logger) is left untouched.
     """
 
-    CALLBACK_PATHS = frozenset({"/api/mcp/oauth-client/callback", "/api/source-credentials/callback"})
+    CALLBACK_PATHS = frozenset(
+        {
+            "/api/mcp/oauth-client/callback",
+            "/api/source-credentials/callback",
+            "/api/knowledge-imports/confluence/callback",
+        }
+    )
     PRIVATE_PREFIXES = ("/api/me/recent-artifacts",)
 
     def _query_dropped(self, path: str) -> bool:

@@ -1818,6 +1818,25 @@ def _run_artifact_visits_close(payload: dict) -> dict:
     return run_close_tick(service())
 
 
+def _run_knowledge_import_sweep(payload: dict) -> dict:
+    """``knowledge-import-sweep`` — see ``src.knowledge_import.service.run_sweep``."""
+    from src.knowledge_import.service import run_sweep
+
+    return run_sweep()
+
+
+def _run_knowledge_import_inventory(payload: dict, claim: ClaimContext) -> Any:
+    from src.knowledge_import.inventory import run_inventory
+
+    return run_inventory(payload, claim)
+
+
+def _run_knowledge_import_run(payload: dict, claim: ClaimContext) -> Any:
+    from src.knowledge_import.run import run_import
+
+    return run_import(payload, claim)
+
+
 def _run_issue_connector_maintenance(payload: dict) -> dict:
     from src.issue_connector_feed import run_maintenance_job
 
@@ -3651,11 +3670,42 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="knowledge-import-sweep",
+            handler=_run_knowledge_import_sweep,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
             name="issue-connector-maintenance",
             handler=_run_issue_connector_maintenance,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="knowledge-import-inventory",
+            handler=_run_knowledge_import_inventory,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+            transient_retry_in_seconds=60,
+            takes_claim=True,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="knowledge-import-run",
+            handler=_run_knowledge_import_run,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+            transient_retry_in_seconds=60,
+            takes_claim=True,
         )
     )
     register_kind(

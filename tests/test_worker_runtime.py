@@ -355,6 +355,26 @@ def test_worker_loop_spawns_configured_extraction_slot_count(worker_db, monkeypa
     assert sum(n.startswith("worker-extraction-") for n in names) == 3
 
 
+@pytest.mark.parametrize(("configured", "slots"), [(5, 5), ("many", 2)])
+def test_worker_loop_spawns_the_configured_light_slot_count(worker_db, monkeypatch, configured, slots):
+    import app.instance_config as instance_config
+
+    monkeypatch.setenv("AGNES_WORKER_LANES", "light")
+    real = instance_config.get_value
+
+    def configured_light(*keys, default=None):
+        if keys == ("worker", "light_concurrency"):
+            return configured
+        return real(*keys, default=default)
+
+    monkeypatch.setattr(instance_config, "get_value", configured_light)
+    from app.worker.runtime import worker_loop
+
+    names = asyncio.run(_lane_task_names(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.2))
+
+    assert sum(n.startswith("worker-light-") for n in names) == slots
+
+
 def test_worker_loop_invalid_lane_raises_before_spawning_anything(worker_db, monkeypatch):
     monkeypatch.setenv("AGNES_WORKER_LANES", "bogus")
     from app.worker.runtime import worker_loop
