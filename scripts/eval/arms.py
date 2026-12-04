@@ -230,6 +230,9 @@ class AgentSurface(abc.ABC):
     ) -> list[dict[str, str]] | None:
         return None
 
+    def fetch_sources(self, result: dict[str, Any], *, token: str, timeout_s: float) -> dict[str, Any] | None:
+        return None
+
     def session_id(self, result: dict[str, Any]) -> str | None:
         return None
 
@@ -381,6 +384,24 @@ class ChatSurface(AgentSurface):
 
     def session_id(self, result: dict[str, Any]) -> str | None:
         return self._session_id(result)
+
+    def fetch_sources(self, result: dict[str, Any], *, token: str, timeout_s: float) -> dict[str, Any] | None:
+        session_id = self._session_id(result)
+        if not session_id:
+            return None
+        try:
+            with httpx.Client(
+                base_url=self.base_url,
+                headers={"Authorization": f"Bearer {token}"},
+                timeout=timeout_s,
+                transport=self._transport,
+            ) as client:
+                messages = self._messages(client, session_id)
+        except (ArmExecutionError, ValueError):
+            return None
+        answers = [m for m in messages if isinstance(m, dict) and m.get("role") == "assistant"]
+        sources = answers[-1].get("sources") if answers else None
+        return sources if isinstance(sources, dict) else None
 
     def fetch_tool_results(
         self, result: dict[str, Any], *, token: str, timeout_s: float

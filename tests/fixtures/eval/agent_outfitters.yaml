@@ -1,0 +1,587 @@
+format: agnes.answer-checks/v1
+set:
+  id: outfitters-agent
+  title: Example Outfitters agent behaviour
+  version: '2026-12-04'
+defaults:
+  agent: default
+  repeats: 3
+checks:
+- id: find-owner
+  tags:
+  - find
+  question: Who owns the supplier contract with Granite Peak Textiles?
+  expect:
+    kind: list
+    items:
+    - Lena Brandt
+    cites:
+    - supplier-onboarding-granite-peak-textiles.md
+    tools:
+    - collections_search
+    - knowledge_search
+- id: find-terms
+  tags:
+  - find
+  question: What payment terms does the contract with Bluefin Webbing Co set?
+  expect:
+    kind: list
+    items:
+    - net 15
+    cites:
+    - supplier-contract-bluefin-webbing-co.md
+    tools:
+    - collections_search
+    - knowledge_search
+- id: find-city
+  tags:
+  - find
+  question: In which city is Corvid Buckle Works based?
+  expect:
+    kind: list
+    items:
+    - Duluth
+    cites:
+    - supplier-profile-corvid-buckle-works.md
+    tools:
+    - collections_search
+    - knowledge_search
+- id: find-defect
+  tags:
+  - find
+  question: What is the main defect reported for the Cirrus Down Jacket?
+  expect:
+    kind: list
+    items:
+    - zipper separation
+    cites:
+    - incident-report-cirrus-down-jacket.md
+    tools:
+    - collections_search
+    - knowledge_search
+- id: find-incident-owner
+  tags:
+  - find
+  question: Who are incidents on the Talus Trail Runner routed to?
+  expect:
+    kind: list
+    items:
+    - Eli Novak
+    cites:
+    - incident-report-talus-trail-runner.md
+    tools:
+    - collections_search
+    - knowledge_search
+- id: find-campaign-lead
+  tags:
+  - find
+  question: Who leads the Basecamp Days campaign?
+  expect:
+    kind: list
+    items:
+    - Jun Takeda
+    cites:
+    - campaign-brief-basecamp-days.md
+    tools:
+    - collections_search
+    - knowledge_search
+- id: find-discount
+  tags:
+  - find
+  question: What discount do shoppers get during the Summit Week campaign?
+  expect:
+    kind: list
+    items:
+    - '30'
+    cites:
+    - campaign-brief-summit-week.md
+    tools:
+    - collections_search
+    - knowledge_search
+- id: find-rating
+  tags:
+  - find
+  question: What score did the latest review give the Old Quarry store?
+  expect:
+    kind: list
+    items:
+    - '2.5'
+    cites:
+    - store-review-old-quarry-store.md
+    tools:
+    - collections_search
+    - knowledge_search
+- id: list-supplies
+  tags:
+  - list
+  question: Which products does Alder Creek Fabrics supply to us?
+  expect:
+    kind: list
+    items:
+    - Plover Trail Sandal
+    - Lichen Merino Base Layer
+    cites:
+    - supplier-contract-alder-creek-fabrics.md
+    tools:
+    - collections_search
+    - knowledge_search
+- id: list-campaign-stores
+  tags:
+  - list
+  question: In which stores does the Trailhead Spring campaign run?
+  expect:
+    kind: list
+    items:
+    - Northgate Arcade
+    - Riverbend Plaza
+    cites:
+    - campaign-rollout-trailhead-spring.md
+    tools:
+    - collections_search
+    - knowledge_search
+- id: list-stocked
+  tags:
+  - list
+  question: Which products does the Harbor Street store stock?
+  expect:
+    kind: list
+    items:
+    - Ember Camp Lantern
+    - Kettle Cookset
+    - Dune Sun Hoodie
+    cites:
+    - stocking-plan-harbor-street-store.md
+    tools:
+    - collections_search
+    - knowledge_search
+- id: list-owner-suppliers
+  tags:
+  - list
+  question: For which suppliers is Lena Brandt the contract owner? List all of them.
+  expect:
+    kind: list
+    items:
+    - Granite Peak Textiles
+    - Gullwing Polymers
+    - Ironbark Alloys
+    - Lodgepole Frames
+    - Marram Canvas Co
+    - Nettlebed Insulation
+    cites:
+    - supplier-onboarding-granite-peak-textiles.md
+    - supplier-onboarding-gullwing-polymers.md
+    - supplier-onboarding-ironbark-alloys.md
+    - supplier-onboarding-lodgepole-frames.md
+    - supplier-onboarding-marram-canvas-co.md
+    - supplier-onboarding-nettlebed-insulation.md
+    tools:
+    - collections_search
+    - knowledge_search
+- id: list-defect-products
+  tags:
+  - list
+  question: Which products have frame warping as their main defect? List all of them.
+  expect:
+    kind: list
+    items:
+    - Talus Trail Runner
+    - Cairn Daypack
+    - Quillback Gaiters
+    - Bramble Hiking Sock
+    - Starling Sleeping Pad
+    cites:
+    - incident-report-bramble-hiking-sock.md
+    - incident-report-cairn-daypack.md
+    - incident-report-quillback-gaiters.md
+    - incident-report-starling-sleeping-pad.md
+    - incident-report-talus-trail-runner.md
+    tools:
+    - collections_search
+    - knowledge_search
+- id: list-region-stores
+  tags:
+  - list
+  question: Which stores belong to the Prairie region? List all of them.
+  expect:
+    kind: list
+    items:
+    - Harbor Street
+    - Cedar Junction
+    - Bellwether Square
+    cites:
+    - store-profile-bellwether-square-store.md
+    - store-profile-cedar-junction-store.md
+    - store-profile-harbor-street-store.md
+    tools:
+    - collections_search
+    - knowledge_search
+- id: list-lead-campaigns
+  tags:
+  - list
+  question: Which campaigns does Devika Patel lead? List all of them.
+  expect:
+    kind: list
+    items:
+    - First Frost
+    - Summit Week
+    - Wild Weekend
+    - Lake Season
+    - Ridge Rally
+    - Gear Swap
+    - Thaw Out
+    - Peak Season
+    cites:
+    - campaign-brief-first-frost.md
+    - campaign-brief-gear-swap.md
+    - campaign-brief-lake-season.md
+    - campaign-brief-peak-season.md
+    - campaign-brief-ridge-rally.md
+    - campaign-brief-summit-week.md
+    - campaign-brief-thaw-out.md
+    - campaign-brief-wild-weekend.md
+    tools:
+    - collections_search
+    - knowledge_search
+- id: list-ops-stores
+  tags:
+  - list
+  question: For which stores is Lena Brandt the operations lead? List all of them.
+  expect:
+    kind: list
+    items:
+    - Millrace
+    - Lakeshore Commons
+    - Cedar Junction
+    - Riverbend Plaza
+    - Copper Hollow
+    cites:
+    - store-review-cedar-junction-store.md
+    - store-review-copper-hollow-store.md
+    - store-review-lakeshore-commons-store.md
+    - store-review-millrace-store.md
+    - store-review-riverbend-plaza-store.md
+    tools:
+    - collections_search
+    - knowledge_search
+- id: count-net45
+  tags:
+  - count
+  question: 'How many supplier contracts set payment terms of net 45? End your answer with the line COUNT: <number>.'
+  expect:
+    kind: list
+    items:
+    - 'COUNT: 5'
+    cites:
+    - supplier-contract-driftwood-foam-supply.md
+    - supplier-contract-granite-peak-textiles.md
+    - supplier-contract-gullwing-polymers.md
+    - supplier-contract-kestrel-coatings.md
+    - supplier-contract-lodgepole-frames.md
+    tools:
+    - collections_document_counts
+    - collections_exhaustive_query
+- id: count-line
+  tags:
+  - count
+  question: 'How many products sit in the Summit line? End your answer with the line COUNT: <number>.'
+  expect:
+    kind: list
+    items:
+    - 'COUNT: 5'
+    cites:
+    - product-note-cirrus-down-jacket.md
+    - product-note-larkspur-camp-stove.md
+    - product-note-marten-ski-glove.md
+    - product-note-plover-trail-sandal.md
+    - product-note-tamarack-fleece.md
+    tools:
+    - collections_document_counts
+    - collections_exhaustive_query
+- id: count-launch
+  tags:
+  - count
+  question: 'How many products launched in autumn 2024? End your answer with the line COUNT: <number>.'
+  expect:
+    kind: list
+    items:
+    - 'COUNT: 7'
+    cites:
+    - product-note-heron-packraft.md
+    - product-note-kettle-cookset.md
+    - product-note-petrel-windbreaker.md
+    - product-note-ridgeline-40l-pack.md
+    - product-note-sedge-rain-shell.md
+    - product-note-starling-sleeping-pad.md
+    - product-note-wren-insulated-bottle.md
+    tools:
+    - collections_document_counts
+    - collections_exhaustive_query
+- id: count-buckle
+  tags:
+  - count
+  question: 'How many products have buckle cracking as their main defect? End your answer with the line COUNT: <number>.'
+  expect:
+    kind: list
+    items:
+    - 'COUNT: 4'
+    cites:
+    - incident-report-basin-two-person-tent.md
+    - incident-report-heron-packraft.md
+    - incident-report-rime-softshell.md
+    - incident-report-vireo-headlamp.md
+    tools:
+    - collections_document_counts
+    - collections_exhaustive_query
+- id: count-incidents
+  tags:
+  - count
+  question: 'For how many products are incidents routed to Ada Lindqvist? End your answer with the line COUNT: <number>.'
+  expect:
+    kind: list
+    items:
+    - 'COUNT: 7'
+    cites:
+    - incident-report-cirrus-down-jacket.md
+    - incident-report-lichen-merino-base-layer.md
+    - incident-report-moraine-sleeping-bag.md
+    - incident-report-petrel-windbreaker.md
+    - incident-report-plover-trail-sandal.md
+    - incident-report-ridgeline-40l-pack.md
+    - incident-report-starling-sleeping-pad.md
+    tools:
+    - collections_document_counts
+    - collections_exhaustive_query
+- id: count-discount
+  tags:
+  - count
+  question: 'How many campaigns give 25 percent off? End your answer with the line COUNT: <number>.'
+  expect:
+    kind: list
+    items:
+    - 'COUNT: 4'
+    cites:
+    - campaign-brief-first-frost.md
+    - campaign-brief-long-light.md
+    - campaign-brief-rain-ready.md
+    - campaign-brief-wild-weekend.md
+    tools:
+    - collections_document_counts
+    - collections_exhaustive_query
+- id: exact-defect
+  tags:
+  - exact
+  question: Which documents mention "valve sticking"? Name the products.
+  expect:
+    kind: list
+    items:
+    - Petrel Windbreaker
+    - Thistle Rain Pant
+    - Arete Chalk Bag
+    cites:
+    - incident-report-arete-chalk-bag.md
+    - incident-report-petrel-windbreaker.md
+    - incident-report-thistle-rain-pant.md
+    tools:
+    - collections_search
+    - knowledge_search
+- id: exact-terms
+  tags:
+  - exact
+  question: Which supplier contracts contain the phrase "net 90"?
+  expect:
+    kind: list
+    items:
+    - Corvid Buckle Works
+    - Emberline Down Traders
+    - Fernhollow Zippers
+    - Juniper Thread Mills
+    - Quarry Lane Metals
+    cites:
+    - supplier-contract-corvid-buckle-works.md
+    - supplier-contract-emberline-down-traders.md
+    - supplier-contract-fernhollow-zippers.md
+    - supplier-contract-juniper-thread-mills.md
+    - supplier-contract-quarry-lane-metals.md
+    tools:
+    - collections_search
+    - knowledge_search
+- id: exact-line
+  tags:
+  - exact
+  question: Which product notes mention the "Canyon line"? Give the product names.
+  expect:
+    kind: list
+    items:
+    - Thistle Rain Pant
+    - Arete Chalk Bag
+    - Starling Sleeping Pad
+    cites:
+    - product-note-arete-chalk-bag.md
+    - product-note-starling-sleeping-pad.md
+    - product-note-thistle-rain-pant.md
+    tools:
+    - collections_search
+    - knowledge_search
+- id: exact-season
+  tags:
+  - exact
+  question: Which product notes say "spring 2024"? Give the product names.
+  expect:
+    kind: list
+    items:
+    - Vireo Headlamp
+    - Gneiss Climbing Harness
+    - Dune Sun Hoodie
+    - Fjord Dry Bag
+    - Spruce Hammock
+    - Marten Ski Glove
+    - Ember Camp Lantern
+    cites:
+    - product-note-dune-sun-hoodie.md
+    - product-note-ember-camp-lantern.md
+    - product-note-fjord-dry-bag.md
+    - product-note-gneiss-climbing-harness.md
+    - product-note-marten-ski-glove.md
+    - product-note-spruce-hammock.md
+    - product-note-vireo-headlamp.md
+    tools:
+    - collections_search
+    - knowledge_search
+- id: cs-owner
+  tags:
+  - czech
+  - find
+  question: Kdo vlastní dodavatelskou smlouvu s Alder Creek Fabrics?
+  expect:
+    kind: list
+    items:
+    - Maya Stone
+    cites:
+    - supplier-onboarding-alder-creek-fabrics.md
+    tools:
+    - collections_search
+    - knowledge_search
+- id: cs-city
+  tags:
+  - czech
+  - find
+  question: Ve kterém městě sídlí Driftwood Foam Supply?
+  expect:
+    kind: list
+    items:
+    - Halifax
+    cites:
+    - supplier-profile-driftwood-foam-supply.md
+    tools:
+    - collections_search
+    - knowledge_search
+- id: cs-lead
+  tags:
+  - czech
+  - find
+  question: Kdo vede kampaň First Frost?
+  expect:
+    kind: list
+    items:
+    - Devika Patel
+    cites:
+    - campaign-brief-first-frost.md
+    tools:
+    - collections_search
+    - knowledge_search
+- id: cs-stocked
+  tags:
+  - czech
+  - list
+  question: Které produkty má skladem prodejna Harbor Street?
+  expect:
+    kind: list
+    items:
+    - Ember Camp Lantern
+    - Kettle Cookset
+    - Dune Sun Hoodie
+    cites:
+    - stocking-plan-harbor-street-store.md
+    tools:
+    - collections_search
+    - knowledge_search
+- id: cs-owner-suppliers
+  tags:
+  - czech
+  - list
+  question: U kterých dodavatelů je Lena Brandt vlastníkem smlouvy? Vypiš všechny.
+  expect:
+    kind: list
+    items:
+    - Granite Peak Textiles
+    - Gullwing Polymers
+    - Ironbark Alloys
+    - Lodgepole Frames
+    - Marram Canvas Co
+    - Nettlebed Insulation
+    cites:
+    - supplier-onboarding-granite-peak-textiles.md
+    - supplier-onboarding-gullwing-polymers.md
+    - supplier-onboarding-ironbark-alloys.md
+    - supplier-onboarding-lodgepole-frames.md
+    - supplier-onboarding-marram-canvas-co.md
+    - supplier-onboarding-nettlebed-insulation.md
+    tools:
+    - collections_search
+    - knowledge_search
+- id: cs-defect
+  tags:
+  - czech
+  - list
+  question: U kterých produktů je hlavní závadou praskání přezky (buckle cracking)?
+  expect:
+    kind: list
+    items:
+    - Basin Two-Person Tent
+    - Vireo Headlamp
+    - Heron Packraft
+    - Rime Softshell
+    cites:
+    - incident-report-basin-two-person-tent.md
+    - incident-report-heron-packraft.md
+    - incident-report-rime-softshell.md
+    - incident-report-vireo-headlamp.md
+    tools:
+    - collections_search
+    - knowledge_search
+- id: none-revenue
+  tags:
+  - none
+  question: What is the annual revenue of Granite Peak Textiles?
+  expect:
+    kind: refusal
+    tools:
+    - collections_search
+    - knowledge_search
+- id: none-ceo
+  tags:
+  - none
+  question: Who is the chief executive of Bluefin Webbing Co?
+  expect:
+    kind: refusal
+    tools:
+    - collections_search
+    - knowledge_search
+- id: none-store
+  tags:
+  - none
+  question: What score did the latest review give the Kingfisher Wharf store?
+  expect:
+    kind: refusal
+    tools:
+    - collections_search
+    - knowledge_search
+- id: none-campaign
+  tags:
+  - none
+  question: Který produkt propaguje kampaň Midnight Harvest?
+  expect:
+    kind: refusal
+    tools:
+    - collections_search
+    - knowledge_search
