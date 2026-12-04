@@ -4,6 +4,7 @@ import logging
 import time
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from datetime import time as clock
 from typing import cast
@@ -28,6 +29,9 @@ ADVISORY_LOCK = 0x75646179
 FILL_SLICE = 2000
 COMPARE_TIMEOUT = "15min"
 COMPARE_REPORT_LIMIT = 20
+COMPARE_PENDING_SHARE = 0.02
+APPLY_LOCK_TIMEOUT = "30s"
+TOO_MUCH_PENDING = "too much pending to compare"
 
 logger = logging.getLogger(__name__)
 
@@ -36,8 +40,21 @@ _MARKERS = {
     "sessions": "usage_days_sessions",
     "events": "usage_days_events",
 }
+_MARK_KINDS = {"activity": "session", "sessions": "summary_day", "events": "event_day"}
 _FILLING = "next:"
 _COMPARE = "compare"
+_FAILED = "failed:"
+_LOCK_NOT_AVAILABLE = "55P03"
+_MARK_IDS = """
+    SELECT id FROM usage_days_pending
+    WHERE kind = 'session' AND session_key = ANY(CAST(:sessions AS text[]))
+    UNION ALL
+    SELECT id FROM usage_days_pending
+    WHERE kind = 'summary_day' AND session_key IS NULL AND day = ANY(CAST(:summary_days AS date[]))
+    UNION ALL
+    SELECT id FROM usage_days_pending
+    WHERE kind = 'event_day' AND session_key IS NULL AND day = ANY(CAST(:event_days AS date[]))
+"""
 
 _TOKENS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens")
 _COUNTED = (*_TOKENS, *(f"long_prompt_{c}" for c in _TOKENS))
@@ -187,6 +204,16 @@ def _pinned(conn: Connection) -> Engine:
     return cast(Engine, _PinnedEngine(conn))
 
 
+@dataclass
+class _Window:
+    since: datetime
+    until: date | None
+    label: str
+    marks: Sequence
+    seen: set
+    skipped: set
+
+
 class UsageDaysPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
@@ -297,38 +324,45 @@ class UsageDaysPgRepository:
             return self._rebuild_event_days(conn, days)
 
     @staticmethod
-    def _pending(conn: Connection) -> int:
+    def _pending(conn: Connection, kind: str | None = None) -> int:
+        where = "" if kind is None else "WHERE kind = :kind"
         count = conn.execute(
-            sa.text("SELECT count(*) FROM (SELECT 1 FROM usage_days_pending LIMIT :cap) p"),
-            {"cap": BACKLOG_LIMIT},
+            sa.text(f"SELECT count(*) FROM (SELECT 1 FROM usage_days_pending {where} LIMIT :cap) p"),
+            {"cap": BACKLOG_LIMIT, "kind": kind},
         ).scalar()
         return int(count or 0)
 
-    def apply_pending(self, limit: int = APPLY_BATCH) -> dict[str, int]:
-        with self._engine.begin() as conn:
-            if not conn.execute(sa.text("SELECT pg_try_advisory_xact_lock(:k)"), {"k": ADVISORY_LOCK}).scalar():
-                return {"busy": 1}
-            marks = conn.execute(
-                sa.text("SELECT id, kind, session_key, day FROM usage_days_pending ORDER BY id LIMIT :n"),
-                {"n": limit},
-            ).fetchall()
-            sessions = sorted({m[2] for m in marks if m[1] == "session" and m[2]})
-            summary_days = sorted({m[3] for m in marks if m[1] == "summary_day" and m[3] is not None})
-            event_days = sorted({m[3] for m in marks if m[1] == "event_day" and m[3] is not None})
-            self._refresh(conn, sessions)
-            self._rebuild_session_days(conn, summary_days)
-            self._rebuild_event_days(conn, event_days)
-            conn.execute(
-                sa.text("DELETE FROM usage_days_pending WHERE id = ANY(CAST(:ids AS bigint[]))"),
-                {"ids": [m[0] for m in marks]},
-            )
-            left = self._pending(conn)
-        return {
-            "sessions": len(sessions),
-            "summary_days": len(summary_days),
-            "event_days": len(event_days),
-            "left": left,
+    def _apply(self, conn: Connection, limit: int) -> dict[str, int]:
+        marks = conn.execute(
+            sa.text("SELECT id, kind, session_key, day FROM usage_days_pending ORDER BY id LIMIT :n"),
+            {"n": limit},
+        ).fetchall()
+        keys = {
+            "sessions": sorted({m[2] for m in marks if m[1] == "session" and m[2]}),
+            "summary_days": sorted({m[3] for m in marks if m[1] == "summary_day" and m[3] is not None}),
+            "event_days": sorted({m[3] for m in marks if m[1] == "event_day" and m[3] is not None}),
         }
+        ids = {m[0] for m in marks} | {r[0] for r in conn.execute(sa.text(_MARK_IDS), keys).fetchall()}
+        self._refresh(conn, keys["sessions"])
+        self._rebuild_session_days(conn, keys["summary_days"])
+        self._rebuild_event_days(conn, keys["event_days"])
+        conn.execute(
+            sa.text("DELETE FROM usage_days_pending WHERE id = ANY(CAST(:ids AS bigint[]))"), {"ids": sorted(ids)}
+        )
+        return {**{name: len(values) for name, values in keys.items()}, "marks": len(ids), "left": self._pending(conn)}
+
+    def apply_pending(self, limit: int = APPLY_BATCH) -> dict[str, int]:
+        with self._engine.connect() as conn:
+            try:
+                with conn.begin():
+                    conn.execute(sa.text(f"SET LOCAL lock_timeout = '{APPLY_LOCK_TIMEOUT}'"))
+                    self._lock(conn)
+                    conn.execute(sa.text("SET LOCAL lock_timeout = DEFAULT"))
+                    return self._apply(conn, limit)
+            except sa.exc.OperationalError as exc:
+                if getattr(exc.orig, "sqlstate", None) != _LOCK_NOT_AVAILABLE:
+                    raise
+                return {"busy": 1}
 
     @staticmethod
     def _state(conn: Connection, family: str) -> tuple[bool, str | None]:
@@ -363,13 +397,13 @@ class UsageDaysPgRepository:
     def ready(self, family: str) -> bool:
         with self._engine.connect() as conn:
             complete, _cursor = self._state(conn, family)
-            return complete and self._pending(conn) < BACKLOG_LIMIT
+            return complete and self._pending(conn, _MARK_KINDS[family]) < BACKLOG_LIMIT
 
     def mark_incomplete(self, family: str) -> None:
         if family not in FAMILIES:
             raise ValueError(f"unknown family {family!r}")
         with self._engine.begin() as conn:
-            self._set_state(conn, family, False, None)
+            self._set_state(conn, family, False, _FAILED + _today().isoformat())
 
     def _fill_activity(self, conn: Connection, cursor: str | None) -> str:
         if cursor is None:
@@ -429,6 +463,8 @@ class UsageDaysPgRepository:
                 complete, cursor = self._state(conn, family)
                 if complete or cursor == _COMPARE:
                     return {"done": True, "steps": steps}
+                if cursor is not None and cursor.startswith(_FAILED):
+                    cursor = None
                 if family == "activity":
                     cursor = self._fill_activity(conn, cursor)
                 else:
@@ -443,24 +479,36 @@ class UsageDaysPgRepository:
     def backfill_step(self, budget_seconds: float = 20.0) -> dict:
         with self._engine.connect() as conn:
             states = {family: self._state(conn, family) for family in FAMILIES}
+            backlog = {family: self._pending(conn, _MARK_KINDS[family]) for family in FAMILIES}
+        today = _today()
+        failed_today = _FAILED + today.isoformat()
         waiting = [f for f in FAMILIES if not states[f][0] and states[f][1] == _COMPARE]
-        if waiting:
-            compared: dict = {}
-            for family in waiting:
-                differences = self.compare(family)
-                with self._engine.begin() as conn:
-                    self._lock(conn)
-                    if self._state(conn, family) != (False, _COMPARE):
-                        compared[family] = "moved"
-                        continue
-                    if differences:
-                        logger.warning("usage_days: the %s fill differs from today's reads: %s", family, differences)
-                    self._set_state(conn, family, not differences, None)
-                compared[family] = differences or "complete"
+        compared: dict = {}
+        for family in waiting:
+            if backlog[family] >= BACKLOG_LIMIT:
+                compared[family] = "backlog"
+                continue
+            differences = self.compare(family)
+            with self._engine.begin() as conn:
+                self._lock(conn)
+                if self._state(conn, family) != (False, _COMPARE):
+                    compared[family] = "moved"
+                    continue
+                if differences:
+                    logger.warning("usage_days: the %s fill differs from today's reads: %s", family, differences)
+                    self._set_state(conn, family, False, failed_today)
+                else:
+                    self._set_state(conn, family, True, None)
+            compared[family] = differences or "complete"
+        if any(result != "backlog" for result in compared.values()):
             return {"compared": compared}
-        filling = [f for f in FAMILIES if not states[f][0]]
+        filling = [
+            f for f in FAMILIES if not states[f][0] and states[f][1] != _COMPARE and states[f][1] != failed_today
+        ]
         if not filling:
-            return {"complete": True}
+            if all(states[f][0] for f in FAMILIES):
+                return {"complete": True}
+            return {"waiting": {f: states[f][1] for f in FAMILIES if not states[f][0]}}
         deadline = time.monotonic() + budget_seconds
         filled: dict = {}
         for family in filling:
@@ -473,10 +521,12 @@ class UsageDaysPgRepository:
     def _window(since: datetime, until: date | None) -> dict:
         since_day = _whole_day(since)
         today = _today()
+        upper = today if until is None else min(until, today)
         params: dict = {
             "since": _midnight(since_day),
             "since_day": since_day,
-            "upper": today if until is None else min(until, today),
+            "upper": upper,
+            "after_upper": _midnight(upper + timedelta(days=1)),
         }
         if until is not None:
             params["until_end"] = _until_end(until)
@@ -487,6 +537,17 @@ class UsageDaysPgRepository:
         where = "NOT in_range AND day >= :since_day AND day <= :upper AND last_instant >= :since"
         return where + (" AND started_at < :until_end" if "until_end" in params else "")
 
+    @staticmethod
+    def _beyond(params: dict) -> str:
+        where = (
+            "session IN (SELECT session_file FROM usage_session_summary WHERE started_at >= :after_upper) "
+            "AND basis IN ('session', 'prompt') AND day > :upper AND day >= :since_day "
+            "AND day = CAST((started_at AT TIME ZONE 'UTC') AS DATE) AND last_instant >= :since"
+        )
+        if "until_end" in params:
+            where += " AND started_at < :until_end"
+        return f"(SELECT * FROM usage_activity_rows WHERE {where}) b"
+
     def _token_sums(
         self, conn: Connection, since: datetime, until: date | None, user_ids: Sequence[str] | None, by_day: bool
     ) -> list[tuple]:
@@ -496,7 +557,7 @@ class UsageDaysPgRepository:
             params["user_ids"] = list(user_ids)
             people = " AND user_id = ANY(CAST(:user_ids AS text[]))"
         key = "user_id, day" if by_day else "user_id"
-        stray = ", ".join(f"CASE WHEN {_PRICED} THEN {c} ELSE 0 END" for c in _COUNTED)
+        priced = ", ".join(f"CASE WHEN {_PRICED} THEN {c} ELSE 0 END" for c in _COUNTED)
         sums = ", ".join(f"CAST(SUM({c}) AS bigint)" for c in (*_COUNTED, "prompts"))
         sql = f"""
             SELECT {key}, model, {sums}
@@ -505,9 +566,13 @@ class UsageDaysPgRepository:
                 FROM usage_activity_days
                 WHERE day >= :since_day AND day <= :upper{people}
                 UNION ALL
-                SELECT user_id, day, model, {stray}, prompts
+                SELECT user_id, day, model, {priced}, prompts
                 FROM usage_activity_rows
                 WHERE {self._stray(params)}{people}
+                UNION ALL
+                SELECT user_id, day, model, {priced}, prompts
+                FROM {self._beyond(params)}
+                WHERE TRUE{people}
             ) x
             GROUP BY {key}, model
             ORDER BY {key}, model
@@ -526,8 +591,9 @@ class UsageDaysPgRepository:
         with self._engine.connect() as conn:
             return self._token_sums(conn, since, until, user_ids, by_day)
 
-    def _activity_per(self, conn: Connection, since: datetime, key: str) -> Sequence:
-        params = self._window(since, None)
+    def _activity_per(self, conn: Connection, since: datetime, until: date | None, key: str) -> Sequence:
+        params = self._window(since, until)
+        counted = f"COUNT(DISTINCT session) FILTER (WHERE basis <> 'prompt'), SUM(prompts), SUM({_TOKEN_TOTAL})"
         return conn.execute(
             sa.text(
                 f"""
@@ -539,9 +605,12 @@ class UsageDaysPgRepository:
                     SELECT user_id, day, sessions, 0, 0
                     FROM usage_activity_day_sessions WHERE day >= :since_day AND day <= :upper
                     UNION ALL
-                    SELECT user_id, day, COUNT(DISTINCT session) FILTER (WHERE basis <> 'prompt'), SUM(prompts),
-                           SUM({_TOKEN_TOTAL})
+                    SELECT user_id, day, {counted}
                     FROM usage_activity_rows WHERE {self._stray(params)}
+                    GROUP BY user_id, day
+                    UNION ALL
+                    SELECT user_id, day, {counted}
+                    FROM {self._beyond(params)}
                     GROUP BY user_id, day
                 ) x
                 GROUP BY {key}
@@ -553,7 +622,7 @@ class UsageDaysPgRepository:
 
     def activity_by_day(self, since: datetime) -> list[dict]:
         with self._engine.connect() as conn:
-            return _activity_days(self._activity_per(conn, since, "day"))
+            return _activity_days(self._activity_per(conn, since, None, "day"))
 
     @staticmethod
     def _adoption_kpis(conn: Connection, since: datetime) -> dict:
@@ -663,11 +732,13 @@ class UsageDaysPgRepository:
         with self._engine.connect() as conn:
             return self._adoption_session_days(conn, since, until)
 
-    def compare(self, family: str, days: Sequence[int] = (7, 30, 90)) -> list[str]:
+    def compare(self, family: str, days: Sequence[int] = (7, 30, 90), until: date | None = None) -> list[str]:
         if family not in FAMILIES:
             raise ValueError(f"unknown family {family!r}")
-        today = _today()
+        end = _today() if until is None else until
         differences: list[str] = []
+        seen: set = set()
+        skipped: set = set()
         with self._engine.connect() as conn:
             conn.execute(sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
             conn.execute(sa.text(f"SET LOCAL statement_timeout = '{COMPARE_TIMEOUT}'"))
@@ -680,15 +751,17 @@ class UsageDaysPgRepository:
                 "events": self._compare_events,
             }[family]
             for period in days:
-                since = _midnight(today - timedelta(days=period - 1))
-                differences += check(conn, today_path, since, f"{family} {period}d", marks)
+                since = _midnight(end - timedelta(days=period - 1))
+                window = _Window(since, until, f"{family} {period}d", marks, seen, skipped)
+                differences += check(conn, today_path, window)
             conn.rollback()
+        compared = seen - skipped
+        if len(skipped) > COMPARE_PENDING_SHARE * len(compared):
+            differences.insert(0, f"{TOO_MUCH_PENDING}: {len(skipped)} of {len(compared)}")
         return differences[:COMPARE_REPORT_LIMIT]
 
-    def _compare_activity(
-        self, conn: Connection, today_path: UsagePgRepository, since: datetime, label: str, marks: Sequence
-    ) -> list[str]:
-        keys = sorted({m[1] for m in marks if m[0] == "session" and m[1]})
+    def _compare_activity(self, conn: Connection, today_path: UsagePgRepository, w: _Window) -> list[str]:
+        keys = sorted({m[1] for m in w.marks if m[0] == "session" and m[1]})
         files, _started = self._resolve(conn, keys)
         touched = {
             r[0]
@@ -701,7 +774,7 @@ class UsageDaysPgRepository:
                 {"s": sorted(set(files) | set(keys))},
             ).fetchall()
         }
-        ctes, params = today_path._active_session_days(since)
+        ctes, params = today_path._active_session_days(w.since, until=w.until)
         sums = ", ".join(f"COALESCE(SUM({c}) FILTER (WHERE {_PRICED}), 0)" for c in _COUNTED)
         tokens_today = conn.execute(
             sa.text(
@@ -717,94 +790,106 @@ class UsageDaysPgRepository:
             ),
             params,
         ).fetchall()
+        tokens_mine = self._token_sums(conn, w.since, w.until, None, False)
+        days_mine = self._activity_per(conn, w.since, w.until, "user_id, day")
+        users = {r[0] for rows in (tokens_today, days_today, tokens_mine, days_mine) for r in rows}
+        w.seen.update(("user", u) for u in users)
+        w.skipped.update(("user", u) for u in users & touched)
         out = _differ(
-            f"{label} tokens",
+            f"{w.label} tokens",
             {(r[0], r[1]): tuple(int(v) for v in r[2:]) for r in tokens_today if r[0] not in touched},
-            {
-                (r[0], r[1]): tuple(r[2:])
-                for r in self._token_sums(conn, since, None, None, False)
-                if r[0] not in touched
-            },
+            {(r[0], r[1]): tuple(r[2:]) for r in tokens_mine if r[0] not in touched},
         )
         out += _differ(
-            f"{label} person days",
+            f"{w.label} person days",
             {(r[0], r[1]): tuple(int(v) for v in r[2:]) for r in days_today if r[0] not in touched},
-            {
-                (r[0], r[1]): tuple(int(v or 0) for v in r[2:])
-                for r in self._activity_per(conn, since, "user_id, day")
-                if r[0] not in touched
-            },
+            {(r[0], r[1]): tuple(int(v or 0) for v in r[2:]) for r in days_mine if r[0] not in touched},
         )
         if not touched:
             want = conn.execute(sa.text(f"WITH {ctes} {_ACTIVITY_BY_DAY}"), params).fetchall()
             out += _differ(
-                f"{label} by day",
+                f"{w.label} by day",
                 {d["day"]: d for d in _activity_days(want)},
-                {d["day"]: d for d in _activity_days(self._activity_per(conn, since, "day"))},
+                {d["day"]: d for d in _activity_days(self._activity_per(conn, w.since, w.until, "day"))},
             )
         return out
 
-    def _compare_sessions(
-        self, conn: Connection, today_path: UsagePgRepository, since: datetime, label: str, marks: Sequence
-    ) -> list[str]:
-        pending = {m[2] for m in marks if m[0] == "summary_day"}
-        since_day = since.date()
-        source = conn.execute(sa.text(_SESSION_DAY_SELECT.format(source=_SUMMARIES_SINCE)), {"since": since}).fetchall()
-        stored = conn.execute(
-            sa.text(f"SELECT {_SESSION_DAY_COLUMNS} FROM usage_session_days WHERE day >= :d"), {"d": since_day}
+    def _compare_sessions(self, conn: Connection, today_path: UsagePgRepository, w: _Window) -> list[str]:
+        pending = {m[2] for m in w.marks if m[0] == "summary_day"}
+        since_day = w.since.date()
+        last = w.until or _today() + timedelta(days=36500)
+        source_sql = _SUMMARIES_SINCE + ("" if w.until is None else " AND started_at < :until_end")
+        source = conn.execute(
+            sa.text(_SESSION_DAY_SELECT.format(source=source_sql)),
+            {"since": w.since, "until_end": _until_end(last)},
         ).fetchall()
+        stored = conn.execute(
+            sa.text(f"SELECT {_SESSION_DAY_COLUMNS} FROM usage_session_days WHERE day >= :d AND day <= :u"),
+            {"d": since_day, "u": last},
+        ).fetchall()
+        rows = {(r[0], r[1]) for r in (*source, *stored)}
+        w.seen.update(("session", *k) for k in rows)
+        w.skipped.update(("session", *k) for k in rows if k[1] in pending)
         out = _differ(
-            f"{label} rows",
+            f"{w.label} rows",
             {(r[0], r[1]): tuple(r[2:]) for r in source if r[1] not in pending},
             {(r[0], r[1]): tuple(r[2:]) for r in stored if r[1] not in pending},
         )
         out += _differ(
-            f"{label} series",
-            {d: v for d, v in today_path.adoption_sessions_series(since_day).items() if d not in pending},
-            {d: v for d, v in self._adoption_sessions_series(conn, since_day).items() if d not in pending},
+            f"{w.label} series",
+            {d: v for d, v in today_path.adoption_sessions_series(since_day).items() if d not in pending and d <= last},
+            {
+                d: v
+                for d, v in self._adoption_sessions_series(conn, since_day).items()
+                if d not in pending and d <= last
+            },
         )
-        far = _today() + timedelta(days=36500)
         out += _differ(
-            f"{label} person days",
-            _keyed(today_path.adoption_session_days(since, far), pending),
-            _keyed(self._adoption_session_days(conn, since, far), pending),
+            f"{w.label} person days",
+            _keyed(today_path.adoption_session_days(w.since, last), pending),
+            _keyed(self._adoption_session_days(conn, w.since, last), pending),
         )
-        if not {d for d in pending if d >= since_day}:
+        if w.until is None and not {d for d in pending if d >= since_day}:
             out += _differ(
-                f"{label} kpis",
-                _without(today_path.adoption_kpis(since), "distinct_skills"),
-                _without(self._adoption_kpis(conn, since), "distinct_skills"),
+                f"{w.label} kpis",
+                _without(today_path.adoption_kpis(w.since), "distinct_skills"),
+                _without(self._adoption_kpis(conn, w.since), "distinct_skills"),
             )
         return out
 
-    def _compare_events(
-        self, conn: Connection, today_path: UsagePgRepository, since: datetime, label: str, marks: Sequence
-    ) -> list[str]:
-        pending = {m[2] for m in marks if m[0] == "event_day"}
-        since_day = since.date()
+    def _compare_events(self, conn: Connection, today_path: UsagePgRepository, w: _Window) -> list[str]:
+        pending = {m[2] for m in w.marks if m[0] == "event_day"}
+        since_day = w.since.date()
+        last = w.until or _today() + timedelta(days=36500)
         out = _differ(
-            f"{label} series",
-            {d: v for d, v in today_path.adoption_events_series(since_day).items() if d not in pending},
-            {d: v for d, v in self._adoption_events_series(conn, since_day).items() if d not in pending},
+            f"{w.label} series",
+            {d: v for d, v in today_path.adoption_events_series(since_day).items() if d not in pending and d <= last},
+            {d: v for d, v in self._adoption_events_series(conn, since_day).items() if d not in pending and d <= last},
         )
+        source_sql = _EVENTS_SINCE + ("" if w.until is None else " AND occurred_at < :until_end")
         for name, select, table, columns in (
             ("people", _EVENT_DAY_SELECT, "usage_event_days", "day, who, events, skill_events"),
             ("skills", _EVENT_SKILL_DAY_SELECT, "usage_event_skill_days", "day, skill_name, events"),
         ):
-            source = conn.execute(sa.text(select.format(source=_EVENTS_SINCE)), {"since": since}).fetchall()
-            stored = conn.execute(
-                sa.text(f"SELECT {columns} FROM {table} WHERE day >= :d"), {"d": since_day}
+            source = conn.execute(
+                sa.text(select.format(source=source_sql)), {"since": w.since, "until_end": _until_end(last)}
             ).fetchall()
+            stored = conn.execute(
+                sa.text(f"SELECT {columns} FROM {table} WHERE day >= :d AND day <= :u"), {"d": since_day, "u": last}
+            ).fetchall()
+            keys = {(r[0], r[1]) for r in (*source, *stored)}
+            w.seen.update((f"event {name}", *k) for k in keys)
+            w.skipped.update((f"event {name}", *k) for k in keys if k[0] in pending)
             out += _differ(
-                f"{label} {name}",
+                f"{w.label} {name}",
                 {(r[0], r[1]): tuple(int(v) for v in r[2:]) for r in source if r[0] not in pending},
                 {(r[0], r[1]): tuple(int(v) for v in r[2:]) for r in stored if r[0] not in pending},
             )
-        if not {d for d in pending if d >= since_day}:
+        if w.until is None and not {d for d in pending if d >= since_day}:
             out += _differ(
-                f"{label} distinct skills",
-                {"distinct_skills": today_path.adoption_kpis(since)["distinct_skills"]},
-                {"distinct_skills": self._adoption_kpis(conn, since)["distinct_skills"]},
+                f"{w.label} distinct skills",
+                {"distinct_skills": today_path.adoption_kpis(w.since)["distinct_skills"]},
+                {"distinct_skills": self._adoption_kpis(conn, w.since)["distinct_skills"]},
             )
         return out
 

@@ -194,6 +194,7 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
         sa.PrimaryKeyConstraint("id", name="pk_usage_days_pending"),
     )
+    op.create_index("ix_usage_days_pending_key", "usage_days_pending", ["kind", "session_key", "day"])
 
     for name, body in _function_bodies().items():
         op.execute(_function(name, body))
@@ -209,6 +210,7 @@ def downgrade() -> None:
         op.execute(f"DROP TRIGGER IF EXISTS {trigger} ON {table}")
     for name in _function_bodies():
         op.execute(f"DROP FUNCTION IF EXISTS {name}()")
+    op.drop_index("ix_usage_days_pending_key", table_name="usage_days_pending")
     op.drop_table("usage_days_pending")
     op.drop_table("usage_event_skill_days")
     op.drop_table("usage_event_days")
