@@ -17,7 +17,7 @@ const meta = {
     docs: {
       description: {
         component:
-          'The one loading state for a page. The shell draws the `page` kind before the bundle runs, the router draws it while a page’s code loads, and each archetype draws its own kind while its query is pending: `IndexPage` keeps its real header and toolbar and fills the table (`SkeletonRows`) or card grid (`SkeletonCards`); `DetailPage`, `FormPage` and `ProseView` draw `detail`, `form` and `prose`. `single` drops the detail aside for a `wide` page, and `nav` reserves a `ProseView` sibling-nav column, so the skeleton sits where the loaded page will. A page never renders a spinner or a “Loading…” card for its first load; the `loading` text it passes is what a screen reader announces.',
+          'The one loading state for a page. The shell draws the `page` kind before the bundle runs, the router draws it while a page’s code loads, and each archetype draws its own kind while its query is pending: `IndexPage` keeps its real header and toolbar and fills the table (`SkeletonRows`) or card grid (`SkeletonCards`); `DetailPage`, `FormPage` and `ProseView` draw `detail`, `form` and `prose`; `ViewerPage` draws `viewer`, its 48px bar over an empty canvas, so the bar and the document land where the skeleton stood. `single` drops the detail aside for a `wide` page, and `nav` reserves a `ProseView` sibling-nav column, so the skeleton sits where the loaded page will. A page never renders a spinner or a “Loading…” card for its first load; the `loading` text it passes is what a screen reader announces.',
       },
     },
   },
@@ -69,6 +69,8 @@ export const HomeClassicStartHere: Story = {
     ),
   ],
 }
+
+export const Viewer: Story = { args: { kind: 'viewer', label: 'Loading artifact…' } }
 
 export const Form: Story = { args: { kind: 'form', label: 'Loading settings…' } }
 
