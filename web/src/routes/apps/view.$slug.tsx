@@ -469,20 +469,30 @@ function DataAppViewRoute() {
   const flagTab = activeTab && activeTab.id !== ROOT_TAB ? activeTab.id : null
   const defaultFlagTab = declared.find((tab) => tab.id !== ROOT_TAB)?.id ?? null
   const trustDecl = access.data?.trust ?? null
-  const trustMonth = trustPeriod(trustDecl, urlPass)
+  const reportedMonth = trustPeriod(trustDecl, urlPass)
+  const lastMonth = useRef<{ page: string; month: string } | null>(null)
+  const monthPage = `${slug}:${activeTab?.id ?? ''}`
+  if (reportedMonth) lastMonth.current = { page: monthPage, month: reportedMonth }
+  const trustMonth =
+    reportedMonth ?? (lastMonth.current?.page === monthPage ? lastMonth.current.month : null)
   const trustCovered = running && app?.state === 'running' && trustCovers(trustDecl, flagTab)
-  const trustQuery = useAppTrust(api, slug, flagTab, trustMonth, trustCovered)
-  const trust = trustCovered ? trustQuery.data : undefined
-  const trustWaiting = trustCovered && trustQuery.isPending
-  const [trustGraceOver, setTrustGraceOver] = useState(false)
+  const [graceOverFor, setGraceOverFor] = useState<string | null>(null)
   useEffect(() => {
-    if (!trustWaiting) {
-      setTrustGraceOver(false)
-      return
-    }
-    const timer = window.setTimeout(() => setTrustGraceOver(true), TRUST_WAIT_MS)
+    if (!trustCovered) return
+    const timer = window.setTimeout(() => setGraceOverFor(monthPage), TRUST_WAIT_MS)
     return () => window.clearTimeout(timer)
-  }, [trustWaiting])
+  }, [monthPage, trustCovered])
+  const trustGraceOver = graceOverFor === monthPage
+  const awaitMonth = trustCovered && Boolean(trustDecl?.month_parameter) && trustMonth === null
+  const trustQuery = useAppTrust(
+    api,
+    slug,
+    flagTab,
+    trustMonth,
+    trustCovered && (!awaitMonth || trustGraceOver),
+  )
+  const trust = trustCovered ? trustQuery.data : undefined
+  const trustWaiting = trustCovered && (awaitMonth || trustQuery.isPending)
   const holdForTrust = trustWaiting && !trustGraceOver
   const blockKind = trustBlockKind(trust)
   const anywayKey =
