@@ -27,6 +27,7 @@ MERGE_RECORD = "merge record"
 WORKFLOW_BINDINGS = "workflow_versions.definition"
 NOTIFICATION_MERGED = "superseded: the same notice of the account it was merged into"
 REPOSITORY_SHARE_CONFIG = "mirrors a principal of the owner's repository share config, which lives in git"
+USAGE_DAYS_DERIVED = "derived from the usage tables the merge moves; the usage-days-apply job recomputes it"
 PREPARED_FOR_ACCOUNT = "encrypted for this account's id; the survivor's own numbers are prepared again"
 PREPARED_CONSENT = "a reader's own opt-in to keep their numbers; the survivor opts in again"
 READER_VERIFIED = "access verified through this account's own sign-in to the source; the survivor verifies again"
@@ -508,6 +509,10 @@ _OPERATIONS_REFS: tuple[Ref, ...] = (
     *_moves("usage_session_summary", "user_id"),
     *_moves("usage_turn_days", "user_id"),
     *_moves("usage_turns", "user_id"),
+    *_keeps("usage_activity_rows", "user_id", USAGE_DAYS_DERIVED, "user_id"),
+    *_keeps("usage_activity_days", "user_id", USAGE_DAYS_DERIVED, "user_id"),
+    *_keeps("usage_activity_day_sessions", "user_id", USAGE_DAYS_DERIVED, "user_id"),
+    *_keeps("usage_session_days", "user_id", USAGE_DAYS_DERIVED, "user_id"),
     *_not_refs("product_events", "actor_kind", "email_domain", "crm_account_id", "person_id"),
 )
 

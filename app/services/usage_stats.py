@@ -22,14 +22,14 @@ from __future__ import annotations
 
 import logging
 import os
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 
 from src import llm_pricing
 from src.llm_pricing import aggregate_cost_at, aggregate_cost_usd, known_model
-from src.repositories import usage_repo
+from src.repositories import usage_days_repo, usage_repo, use_pg
 
 logger = logging.getLogger(__name__)
 
@@ -290,6 +290,74 @@ def usage_by_user_day(since: datetime, until: date) -> dict[tuple[str, str], dic
     for row in usage_repo().activity_token_groups(since, None, until):
         by_day.setdefault((row["user_id"], row["day"]), []).append(row)
     return {key: _fold(rows) for key, rows in by_day.items()}
+
+
+TOTAL_KEYS = (*TOKEN_KEYS, "total", "prompts", "cost_usd", "cost_complete")
+_SUMMED = 8
+
+
+def _totals(folded: dict[str, Any]) -> dict[str, Any]:
+    return {key: folded[key] for key in TOTAL_KEYS}
+
+
+def _activity_days_ready() -> bool:
+    return use_pg() and usage_days_repo().ready("activity")
+
+
+def price_token_sums(rows: Iterable[Sequence[Any]], by_day: bool) -> dict[Any, dict[str, Any]]:
+    width = 2 if by_day else 1
+    groups: dict[Any, dict[str, list[int]]] = {}
+    prompts: dict[Any, int] = {}
+    for row in rows:
+        key = (row[0], row[1].isoformat()) if by_day else row[0]
+        model = row[width] or UNKNOWN_MODEL
+        counts = groups.setdefault(key, {}).setdefault(model, [0] * _SUMMED)
+        for index, value in enumerate(row[width + 1 : width + 1 + _SUMMED]):
+            counts[index] += int(value or 0)
+        prompts[key] = prompts.get(key, 0) + int(row[width + 1 + _SUMMED] or 0)
+    prices: dict[str, Any] = {}
+    out: dict[Any, dict[str, Any]] = {}
+    for key, models in groups.items():
+        totals = _zero()
+        cost = 0.0
+        complete = True
+        for model, counts in models.items():
+            tokens = dict(zip(TOKEN_KEYS, counts[:4], strict=True))
+            _add(totals, tokens)
+            if has_price_table(model) or not any(counts[:4]):
+                if model not in prices:
+                    prices[model] = llm_pricing.resolve_price(model)
+                long_prompt = dict(zip(TOKEN_KEYS, counts[4:], strict=True))
+                cost += round(_price_at(prices[model], tokens, long_prompt), _COST_PLACES)
+            else:
+                complete = False
+        out[key] = {
+            **totals,
+            "total": sum(totals.values()),
+            "prompts": prompts[key],
+            "cost_usd": round(cost, _COST_PLACES),
+            "cost_complete": complete,
+        }
+    return out
+
+
+def usage_totals_by_user(
+    user_ids: list[str] | None, since: datetime, until: date | None = None
+) -> dict[str, dict[str, Any]]:
+    if user_ids is not None and not user_ids:
+        return {}
+    if not _activity_days_ready():
+        return {uid: _totals(folded) for uid, folded in usage_by_user(user_ids, since, until).items()}
+    out = price_token_sums(usage_days_repo().token_sums(since, until, user_ids, False), by_day=False)
+    for uid in user_ids or ():
+        out.setdefault(uid, _totals(_fold([])))
+    return out
+
+
+def usage_totals_by_user_day(since: datetime, until: date) -> dict[tuple[str, str], dict[str, Any]]:
+    if not _activity_days_ready():
+        return {key: _totals(folded) for key, folded in usage_by_user_day(since, until).items()}
+    return price_token_sums(usage_days_repo().token_sums(since, until, None, True), by_day=True)
 
 
 def summed_cost(totals: Iterable[dict[str, Any]]) -> float | None:
