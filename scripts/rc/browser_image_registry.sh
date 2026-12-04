@@ -10,6 +10,8 @@ version="$2"
 image="${RC_BROWSER_REPOSITORY}:playwright-${version}"
 source="${RC_BROWSER_SOURCE//\{version\}/${version}}"
 here="$(cd "$(dirname "$0")" && pwd)"
+owner="${RC_BROWSER_REPOSITORY#ghcr.io/}"
+owner="${owner%%/*}"
 plugins="$(docker info --format '{{range .ClientInfo.Plugins}}{{if eq .Name "buildx"}}{{.Path}}{{end}}{{end}}')"
 
 DOCKER_CONFIG="$(mktemp -d)"
@@ -44,7 +46,7 @@ visibility() {
   out="$(mktemp)"
   status="$(curl --silent --show-error --connect-timeout 10 --max-time 30 --output "${out}" --write-out '%{http_code}' \
     -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" \
-    "${GITHUB_API_URL}/orgs/${GITHUB_REPOSITORY_OWNER}/packages/container/${RC_BROWSER_PACKAGE}")" || return 1
+    "${GITHUB_API_URL}/orgs/${owner}/packages/container/${RC_BROWSER_PACKAGE}")" || return 1
   case "${status}" in
     200) jq -er .visibility "${out}" || return 1 ;;
     404) echo absent ;;
@@ -97,8 +99,11 @@ case "${action}" in
     staged="$(digest_of "${RC_BROWSER_REPOSITORY}:staging-${version}")"
     [ "${staged}" = "${digest}" ] || { echo "::error::the staging copy is ${staged}, not ${digest}"; exit 1; }
     "${here}/browser_smoke.sh" "${RC_BROWSER_REPOSITORY}@${digest}"
-    copy "${image}" "${RC_BROWSER_REPOSITORY}@${digest}"
     published="$(digest_of "${image}")"
+    if [ "${published}" = missing ]; then
+      copy "${image}" "${RC_BROWSER_REPOSITORY}@${digest}"
+      published="$(digest_of "${image}")"
+    fi
     [ "${published}" = "${digest}" ] || { echo "::error::${image} is ${published} after publishing, not ${digest}"; exit 1; }
     echo "${image} published from ${source} (${digest})"
     ;;
