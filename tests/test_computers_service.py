@@ -759,6 +759,16 @@ def test_conversations_wait_for_the_host_until_its_runner_and_image_are_up(world
     assert service.host_ready() is True
 
 
+def test_a_pinned_image_makes_the_host_ready_only_once_the_runner_lists_it(world, monkeypatch):
+    monkeypatch.setattr(service, "_host_ready", False)
+    monkeypatch.setattr(service, "_host_checked_at", None)
+    monkeypatch.setattr(service, "HOST_READY_RECHECK_SECONDS", 0.0)
+    world.cfg["settings"] = make_settings(image="agnes-computer/team", image_pinned=True, kind="container")
+    assert service.host_ready() is False
+    world.client.images = ["agnes-computer/team/container"]
+    assert service.host_ready() is True
+
+
 def test_a_host_that_already_ran_a_computer_is_ready_without_its_runner(world, monkeypatch):
     monkeypatch.setattr(service, "_host_ready", False)
     monkeypatch.setattr(service, "_host_checked_at", None)

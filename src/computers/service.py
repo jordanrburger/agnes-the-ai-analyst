@@ -631,6 +631,16 @@ def own_computer(agent: dict, owner_user_id: str) -> dict:
     return row
 
 
+def _host_has_image(probe: dict) -> bool:
+    s = settings()
+    if not s.image_pinned:
+        return image_published(probe)
+    if not s.image.startswith(IMAGE_PREFIX):
+        return True
+    kind = s.kind if s.kind in ("vm", "container") else ("vm" if probe.get("kvm") else "container")
+    return _flavour(s.image, kind) in [str(alias) for alias in probe.get("images") or []]
+
+
 HOST_READY_RECHECK_SECONDS = 30.0
 _host_ready = False
 _host_checked_at: float | None = None
@@ -652,7 +662,7 @@ def host_ready() -> bool:
     except (ComputersRunnerUnavailable, ComputersRunnerError) as exc:
         logger.info("computers host not set up yet, conversations stay in the docker sandbox: %s", exc)
         return False
-    if not image_published(probe):
+    if not _host_has_image(probe):
         logger.info("computers host has no computer image yet, conversations stay in the docker sandbox")
         return False
     _host_ready = True
