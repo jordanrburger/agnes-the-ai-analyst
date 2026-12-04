@@ -713,11 +713,10 @@ def sign_in_page(share_id: str, *, sign_in_url: str, instructions: str, passage_
 <h1>Sign in to read this artifact</h1>
 <p>This artifact is shared with signed-in members of this Agnes instance.</p>
 <a class="btn btn-primary btn-wide" href="{html.escape(sign_in_url, quote=True)}">Sign in</a>
-{_gate_script(share_id, sign_in_url, passage_cookie)}
 </div>
 {_ai_section(instructions)}
 </div>""",
-        head_prefix=ai_head_snippet(share_id),
+        head_prefix=ai_head_snippet(share_id) + _gate_script(share_id, sign_in_url, passage_cookie) + "\n",
     )
 
 

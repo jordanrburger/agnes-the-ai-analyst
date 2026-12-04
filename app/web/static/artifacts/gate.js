@@ -31,5 +31,10 @@
       } catch (_) {}
     }
   }
-  if (signIn) { window.location.replace(signIn); }
+  if (signIn) {
+    var root = document.documentElement;
+    root.setAttribute("data-gate-continuing", "");
+    window.setTimeout(function () { root.removeAttribute("data-gate-continuing"); }, 4000);
+    window.location.replace(signIn);
+  }
 })();
