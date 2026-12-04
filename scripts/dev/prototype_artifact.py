@@ -61,7 +61,11 @@ RECORDING_ID = "agnes-prototype-recording"
 MAX_HTML_BYTES = 30 * 1024 * 1024
 BUDGET_BYTES = 27 * 1024 * 1024
 MAX_ANSWER_BYTES = 512 * 1024
-LIST_ROWS = "#agnes-spa .split-view__column--list :is([role=option], .list-row__main)"
+LIST_ROWS = (
+    "#agnes-spa .split-view__column--list :is([role=option], .list-row__main, "
+    "a[href]:not(:is([role=option], .list-row__main) a))"
+)
+LIST_VIEWS = "#agnes-spa .split-view__column--list [role=radio]"
 MAX_ROWS = 24
 READ_METHODS = ("GET", "HEAD", "OPTIONS")
 PLACEHOLDER_TOKEN = "prototype"
@@ -330,13 +334,25 @@ def here(page: Any) -> str:
     return landed.path + (f"?{landed.query}" if landed.query else "")
 
 
-def open_rows(page: Any, base: str, screen: str) -> list[str]:
+def show_list(page: Any, base: str, screen: str, view: int | None) -> None:
+    page.goto(urljoin(base, screen), wait_until="load", timeout=60_000)
+    settle(page)
+    if view is None:
+        return
+    try:
+        page.locator(LIST_VIEWS).nth(view).click(timeout=5_000)
+    except Exception:
+        return
+    settle(page)
+
+
+def open_view_rows(page: Any, base: str, screen: str, view: int | None) -> list[str]:
     opened: list[str] = []
-    count = min(page.locator(LIST_ROWS).count(), MAX_ROWS)
-    for index in range(count):
-        if urlsplit(page.url).path != urlsplit(urljoin(base, screen)).path:
-            page.goto(urljoin(base, screen), wait_until="load", timeout=60_000)
-            settle(page)
+    show_list(page, base, screen, view)
+    listed = page.locator(LIST_ROWS).count()
+    for index in range(min(listed, MAX_ROWS)):
+        if urlsplit(page.url).path != urlsplit(urljoin(base, screen)).path or page.locator(LIST_ROWS).count() != listed:
+            show_list(page, base, screen, view)
         rows = page.locator(LIST_ROWS)
         if rows.count() <= index:
             break
@@ -348,6 +364,14 @@ def open_rows(page: Any, base: str, screen: str) -> list[str]:
         detail = here(page)
         if detail != screen and detail not in opened:
             opened.append(detail)
+    return opened
+
+
+def open_rows(page: Any, base: str, screen: str) -> list[str]:
+    views = page.locator(LIST_VIEWS).count()
+    opened: list[str] = []
+    for view in range(views) if views else [None]:
+        opened += [d for d in open_view_rows(page, base, screen, view) if d not in opened]
     return opened
 
 

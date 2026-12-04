@@ -52,6 +52,15 @@ const screenOf = (href: string) => {
   return { path: url.pathname, params: url.searchParams }
 }
 
+const listOf = (href: string) => {
+  const { path, params } = screenOf(href)
+  for (const key of RECORD_KEYS) params.delete(key)
+  const query = params.toString()
+  return query ? `${path}?${query}` : path
+}
+
+const detailPane = () => document.querySelector<HTMLElement>('#agnes-spa .split-view__column--pane')
+
 const covers = (page: string, here: string) => {
   const recordedScreen = screenOf(page)
   const shown = screenOf(here)
@@ -101,33 +110,44 @@ export const createMissing = (recording: Recording): Missing => {
   root.append(element('style', STYLE), card)
   host.hidden = true
 
-  const shelter = (covered: boolean) => {
-    const app = document.getElementById('agnes-spa')
-    if (app) app.inert = covered
+  const coveredHere = () => [...recorded].some((page) => covers(page, here))
+
+  const listCoveredHere = () =>
+    listOf(here) !== here && [...recorded].some((page) => covers(listOf(page), listOf(here)))
+
+  let sheltered: HTMLElement | null = null
+
+  const covered = () =>
+    (listCoveredHere() ? detailPane() : null) ?? document.getElementById('agnes-spa')
+
+  const shelter = (target: HTMLElement | null) => {
+    if (sheltered) sheltered.inert = false
+    sheltered = target
+    if (target) target.inert = true
   }
 
   const place = () => {
     const stage = window.agnesPrototypeBody?.()
     if (!stage) return
-    const app = document.getElementById('agnes-spa')
-    const appBox = app ? localRect(app) : null
-    const side = Math.max(0, appBox?.left ?? 0)
-    const top = Math.max(0, appBox?.top ?? 0)
+    const target = covered()
+    const box = target ? localRect(target) : null
+    const side = Math.max(0, box?.left ?? 0)
+    const top = Math.max(0, box?.top ?? 0)
+    const pane = target !== null && target === detailPane()
     host.style.left = `${side}px`
     host.style.top = `${top}px`
-    host.style.width = `${stage.offsetWidth - side}px`
-    host.style.height = `${stage.offsetHeight - top}px`
+    host.style.width = `${pane && box ? box.width : stage.offsetWidth - side}px`
+    host.style.height = `${pane && box ? box.height : stage.offsetHeight - top}px`
+    shelter(target)
   }
 
   const show = () => {
     if (!host.isConnected) (window.agnesPrototypeBody?.() ?? document.body).append(host)
-    place()
     host.hidden = false
-    shelter(true)
+    place()
+    requestAnimationFrame(place)
     back.focus({ preventScroll: true })
   }
-
-  const coveredHere = () => [...recorded].some((page) => covers(page, here))
 
   window.addEventListener('resize', () => {
     if (!host.hidden) place()
@@ -137,7 +157,7 @@ export const createMissing = (recording: Recording): Missing => {
     at: (href) => {
       here = withoutHash(href)
       host.hidden = true
-      shelter(false)
+      shelter(null)
       if (!coveredHere()) show()
     },
     seen: () => {
