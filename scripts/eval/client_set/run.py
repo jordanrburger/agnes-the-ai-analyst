@@ -117,6 +117,13 @@ def _tool_calls(surface: AgentSurface, result: dict[str, Any], token: str, timeo
     return [{"name": c.name, "ordinal": c.ordinal, "arguments": c.arguments} for c in calls]
 
 
+def _sources(surface: AgentSurface, result: dict[str, Any], token: str, timeout_s: float) -> dict | None:
+    try:
+        return surface.fetch_sources(result, token=token, timeout_s=timeout_s)
+    except Exception:  # noqa: BLE001
+        return None
+
+
 @dataclass
 class AskPlan:
     qs: QuestionSet
@@ -213,6 +220,7 @@ def run_attempt(surface: AgentSurface, check: Check, repeat: int, plan: AskPlan)
         "replies": [],
         "session_id": None,
         "tool_calls": None,
+        "sources": None,
         "usage": None,
         "error": None,
         "error_code": None,
@@ -241,6 +249,7 @@ def run_attempt(surface: AgentSurface, check: Check, repeat: int, plan: AskPlan)
         row["replies"] = raw.get("replies") or []
         row["usage"] = _usage(raw)
         row["tool_calls"] = _tool_calls(surface, result, plan.token, min(plan.timeout_s, 60.0))
+        row["sources"] = _sources(surface, result, plan.token, min(plan.timeout_s, 60.0))
     row["latency_s"] = round(time.monotonic() - started, 1)
     return row
 

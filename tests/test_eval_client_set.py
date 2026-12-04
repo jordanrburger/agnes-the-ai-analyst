@@ -179,3 +179,45 @@ def test_waits_for_the_answer_after_a_handoff(question_set, tmp_path: Path):
     assert out["first_answer"] == "I asked the close agent."
     assert out["handoff"]["replied"] is True
     assert await_handoff({"session_id": "s", "answer": "a", "tool_calls": []}, plan)["answer"] == "a"
+
+
+def test_behaviour_counts_tools_and_verified_citations(tmp_path: Path):
+    path = tmp_path / "set.yaml"
+    path.write_text(
+        'format: agnes.answer-checks/v1\nset: {id: s, version: "1"}\nchecks:\n'
+        "  - {id: owner, tags: [find], question: 'Who?', "
+        "expect: {kind: list, items: [Lena], cites: [a.md, b.md], tools: [collections_search]}}\n"
+    )
+    claims = [
+        {"kind": "document", "ref": "a.md", "verified": True},
+        {"kind": "document", "ref": "b.md", "verified": False},
+    ]
+    attempts = [
+        {
+            "check_id": "owner",
+            "repeat": 1,
+            "answer": "Lena",
+            "tool_calls": [{"name": "mcp__agnes__collections_search"}],
+            "sources": {"declared": True, "claims": claims},
+            "usage": {"total": 100, "output": 10},
+            "latency_s": 20.0,
+        },
+        {"check_id": "owner", "repeat": 2, "answer": "Lena", "tool_calls": None, "sources": None, "latency_s": 40.0},
+    ]
+    qs = load_set(path)
+    (tmp_path / "attempts.jsonl").write_text("".join(json.dumps(a) + "\n" for a in attempts))
+
+    summary = write_report(tmp_path, qs, grade_attempts(qs, attempts, None), None)
+
+    find = summary["behaviour"]["groups"]["find"]
+    assert (find["right_tool"], find["cited"], find["unverified"], find["latency_s"]) == (1.0, 0.5, 1, 30.0)
+    assert summary["behaviour"]["tools"] == {"collections_search": 1}
+    assert "## Behaviour" in (tmp_path / "scorecard.md").read_text()
+
+
+def test_the_synthetic_agent_set_cites_documents_that_exist():
+    root = Path(__file__).parent / "fixtures" / "eval"
+    qs = load_set(root / "agent_outfitters.yaml")
+    documents = {p.name for p in (root / "outfitters" / "documents").glob("*.md")}
+
+    assert {name for c in qs.checks for name in c.expect.get("cites") or []} <= documents

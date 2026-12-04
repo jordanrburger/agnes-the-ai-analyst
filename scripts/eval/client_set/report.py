@@ -5,6 +5,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+from scripts.eval.client_set.behaviour import render_behaviour, summarise_behaviour
 from scripts.eval.client_set.grade import (
     ASKED_BACK,
     CONFIDENT_WRONG,
@@ -16,6 +17,7 @@ from scripts.eval.client_set.grade import (
     check_outcome,
     grade,
 )
+from scripts.eval.client_set.run import load_attempts
 from scripts.eval.client_set.spec import Check, QuestionSet
 from scripts.eval.client_set.truth import DRIFT, TRUTH_ERROR
 from scripts.eval.client_set.truth import load as load_truth
@@ -138,7 +140,7 @@ def _changed_fields(fields: dict[str, Any] | None) -> str:
     return ", ".join(parts)
 
 
-def render(summary: dict[str, Any], manifest: dict[str, Any] | None) -> str:
+def render(summary: dict[str, Any], manifest: dict[str, Any] | None, previous: dict[str, Any] | None = None) -> str:
     lines = [f"# Scorecard: {summary['set_title']}", ""]
     if manifest:
         version = manifest.get("instance_version") or {}
@@ -185,6 +187,8 @@ def render(summary: dict[str, Any], manifest: dict[str, Any] | None) -> str:
         why = "; ".join(sorted(set(c["details"])))[:180].replace("|", "/")
         lines.append(f"| {name} | {mark} {c['outcome']} | {attempts} | {why} |")
     lines.append("")
+    if summary.get("behaviour"):
+        lines += render_behaviour(summary["behaviour"], (previous or {}).get("behaviour"))
     return "\n".join(lines)
 
 
@@ -199,8 +203,9 @@ def write_report(out_dir: Path, qs: QuestionSet, graded: list[dict[str, Any]], c
     manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else None
     planned = (manifest or {}).get("repeats")
     summary = summarise(qs, graded, previous, load_truth(out_dir), planned if isinstance(planned, dict) else None)
+    summary["behaviour"] = summarise_behaviour(qs, load_attempts(out_dir))
     (out_dir / SCORECARD_JSON).write_text(json.dumps(summary, indent=2, default=str))
-    (out_dir / SCORECARD_MD).write_text(render(summary, manifest))
+    (out_dir / SCORECARD_MD).write_text(render(summary, manifest, previous))
     return summary
 
 
