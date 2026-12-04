@@ -458,7 +458,9 @@ def test_a_text_holding_the_first_marker_masks_with_the_next():
     assert ev._event("k", "user", text, None).sha256 == _main_sha("k", "user", text)
 
 
-def test_a_text_holding_every_marker_skips_only_the_tail_rules():
-    text = "".join(ev._MARKERS) + f" {GHP}_tail {SK} <secret>false"
-    assert ev.mask_secrets(text) == "".join(ev._MARKERS) + " <secret>_tail <secret> <secret>false"
+def test_a_text_holding_every_marker_still_masks_glued_tails_and_key_bodies():
+    text = "".join(ev._MARKERS) + f" {GHP}_tail {SK} <secret>false {PEM}"
+    sent = ev.mask_secrets(text)
+    assert sent == "".join(ev._MARKERS[1:]) + " <secret> <secret> <secret>false <secret>"
+    assert PEM_BODY not in sent
     assert ev._event("k", "user", text, None).sha256 == _main_sha("k", "user", text)

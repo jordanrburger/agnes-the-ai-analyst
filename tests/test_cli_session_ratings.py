@@ -90,6 +90,7 @@ def test_history_flags_are_refused_in_bad_mixes():
         ["--source", "chat"],
         ["--history", "--csv", "--json"],
         ["--cursor", "c2"],
+        ["--history", "--csv", "--cursor", "c2"],
         ["--history", "--offset", "5"],
     ):
         with patch("cli.client.api_get") as get:

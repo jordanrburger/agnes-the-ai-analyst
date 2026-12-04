@@ -104,13 +104,15 @@ class SessionEvent:
 def _masked(text: str) -> tuple[str, str]:
     """Return the text main's mask hashes and the text sent to the provider."""
     marker = next((marker for marker in _MARKERS if marker not in text), None)
+    hashed = None
     if marker is None:
-        # The text holds every marker: no marker is safe, so the glued-tail rules are skipped for it.
-        cut = _HASH_MASK.sub(SECRET_PLACEHOLDER, text)
-        return cut, _SECRET.sub(SECRET_PLACEHOLDER, cut)
+        # The text holds every marker: the sent text drops the first one, so every mask rule still runs.
+        marker = _MARKERS[0]
+        hashed = _HASH_MASK.sub(SECRET_PLACEHOLDER, text)
+        text = text.replace(marker, "")
     cut = _HASH_MASK.sub(marker, text)
-    sent = _SENT_MASKS[marker].sub(SECRET_PLACEHOLDER, cut)
-    return cut.replace(marker, SECRET_PLACEHOLDER), sent.replace(marker, SECRET_PLACEHOLDER)
+    sent = _SENT_MASKS[marker].sub(SECRET_PLACEHOLDER, cut).replace(marker, SECRET_PLACEHOLDER)
+    return (cut.replace(marker, SECRET_PLACEHOLDER) if hashed is None else hashed), sent
 
 
 def mask_secrets(text: str) -> str:

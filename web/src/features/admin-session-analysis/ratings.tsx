@@ -4,7 +4,7 @@ import { loadFailureReason } from '../../api/errorMessages'
 import { ApiError } from '../../api/errors'
 import { IndexBody, LoadMore, Timestamp, formatNumber, type Column } from '../../patterns'
 import { ListSearch } from '../../patterns/LongList'
-import { useUrlSearchTerm } from '../../patterns/listState'
+import { serverSearchTerm, useUrlSearchTerm } from '../../patterns/listState'
 import type { Rating, RatingsPage } from './api'
 
 const RATINGS_PAGE = 50
@@ -102,10 +102,10 @@ export function RatingsTable({
   searchParam?: string
 }) {
   const search = useUrlSearchTerm(searchParam, { enabled: searchParam !== undefined })
-  const q = search.committed
+  const q = serverSearchTerm(search.committed)
   const ratings = useInfiniteQuery({
     queryKey: [...queryKey, q],
-    queryFn: ({ pageParam }) => load(pageParam, RATINGS_PAGE, q || undefined),
+    queryFn: ({ pageParam }) => load(pageParam, RATINGS_PAGE, q),
     retry: (count, error) => !ratingDisabled(error) && count < 1,
     initialPageParam: 0,
     getNextPageParam: (last) => {
@@ -118,7 +118,7 @@ export function RatingsTable({
   if (disabledNote && ratingDisabled(ratings.error)) return disabledNote
   return (
     <>
-      {searchParam !== undefined && (q !== '' || total > 0) ? (
+      {searchParam !== undefined && (q !== undefined || total > 0) ? (
         <ListSearch
           count={total}
           noun={{ one: 'rating', other: 'ratings' }}

@@ -121,7 +121,7 @@ def ratings(
     bad = (
         (not history and (source or thread or as_csv), "--source, --thread and --csv need --history"),
         (as_csv and as_json, "--csv and --json do not combine"),
-        (as_csv and offset, "--csv always starts at the first row"),
+        (as_csv and (offset or cursor), "--csv always starts at the first row"),
         (not history and cursor, "--cursor needs --history"),
         (history and offset, "--history pages with --cursor, not --offset"),
     )
