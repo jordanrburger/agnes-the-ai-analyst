@@ -109,6 +109,22 @@ const simulatedSuccess = () =>
     headers: { 'content-type': 'application/json', 'x-agnes-prototype': 'simulated' },
   })
 
+const CHAT_TICKET = /^\/api\/chat\/sessions\/([^/]+)\/ticket$/
+
+const simulatedChatTicket = (session: string) =>
+  new Response(
+    JSON.stringify({
+      id: session,
+      ws_ticket: 'prototype',
+      ws_url: `/api/chat/sessions/${encodeURIComponent(session)}/stream`,
+      turn_in_flight: false,
+    }),
+    {
+      status: 201,
+      headers: { 'content-type': 'application/json', 'x-agnes-prototype': 'simulated' },
+    },
+  )
+
 export const createReplay = (recording: Recording, marks: Marks, onMissing: () => void): Replay => {
   const exact = new Map<string, RecordedAnswer>()
   const byPath = new Map<string, RecordedAnswer[]>()
@@ -166,11 +182,12 @@ export const createReplay = (recording: Recording, marks: Marks, onMissing: () =
       if (!quiet) onMissing()
       return explain(404, 'not-recorded', word('reply.not-recorded', { path: url.pathname }))
     }
+    const ticket = CHAT_TICKET.exec(url.pathname)
     marks.add('simulated', 'mark.live-server', {
-      quiet,
+      quiet: quiet || ticket !== null,
       detail: `${upper} ${url.pathname}`,
     })
-    return simulatedSuccess()
+    return ticket ? simulatedChatTicket(decodeURIComponent(ticket[1] ?? '')) : simulatedSuccess()
   }
 
   const dataUrl = (pathAndQuery: string) => {
