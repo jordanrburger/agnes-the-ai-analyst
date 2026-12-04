@@ -14501,6 +14501,120 @@ No authentication required; a signed-out caller gets `script: null`.
 - /api/slack/events
 - /api/slack/interactivity
 
+### `/api/knowledge-imports` — Connect Confluence for a knowledge import
+
+Admin-only, behind the `confluence_import` switch: with it off every route except
+`POST /api/knowledge-imports/{import_id}/close` answers `404 confluence_import_disabled`,
+and close still works so credentials can always be wiped. Postgres app-state only
+(`501 requires_postgres_backend` on DuckDB). One import is open per instance. Starting
+a connection and the API token path need an interactive admin session: a PAT, an agent
+credential or a Storage API token gets 403. Never MCP-exposed. No response carries a
+token, and an error names a fixed code, never text Atlassian sent.
+
+Settings (`/admin/server-config`): `knowledge_import.confluence.client_id`,
+`knowledge_import.confluence.allowed_site` (a hostname such as `name.atlassian.net`;
+empty refuses every connection), `knowledge_import.credential_max_age_days` (default 14:
+the import is closed and its credentials wiped that long after connecting, whatever its
+activity, by the `knowledge-import-sweep` job) and `knowledge_import.retention_days`
+(default 90). The OAuth client secret is the vault row `confluence_import/client_secret`,
+set write-only through `PUT /api/knowledge-imports/confluence/client-secret`.
+
+- `GET /api/knowledge-imports` — `{"setup": {allowed_site, allowed_site_set,
+  client_id_set, client_secret_set, public_url_set}, "imports": [...]}`, newest first.
+- `GET /api/knowledge-imports/{import_id}` — one import: `state` (`connecting`,
+  `connected`, `inventory_queued`, `inventory_running`, `needs_reconnect`,
+  `inventory_done`, `inventory_failed`, `closed`), `auth_kind` (`oauth`, `token`),
+  `site_url`, `connected_account`, `error` (a fixed code), timestamps.
+- `POST /api/knowledge-imports` — starts OAuth 3LO: `{"authorize_url"}` for Atlassian's
+  consent screen. The state is signed, bound to your session and the import, valid ten
+  minutes and single use. `409` with a code (`allowed_site_missing`,
+  `client_id_missing`, `client_secret_missing`, `public_url_unset`,
+  `inventory_running`, `import_open`) and a message.
+- `GET /api/knowledge-imports/confluence/callback` — Atlassian's redirect target
+  (`<public URL>/api/knowledge-imports/confluence/callback` is the callback URL of the
+  Atlassian app). Validates the state and its single-use flow before reading any error
+  parameter, exchanges the code, requires the allowed site, and answers a 303 to
+  `/artifacts?knowledge_import=connected` or `?knowledge_import=<code>`
+  (`denied`, `state_invalid`, `flow_consumed`, `session_mismatch`, `site_not_allowed`,
+  `forbidden`, ...). Nothing is stored on a refusal.
+- `POST /api/knowledge-imports/token` — the fallback: `{"site", "email", "api_token"}`.
+  The site must be `https://name.atlassian.net` and equal the allowed site; one read call
+  verifies the credentials before they are stored. An unscoped token, Basic auth only.
+- `POST /api/knowledge-imports/{import_id}/close` — wipes both token columns and closes
+  the import for good; idempotent; works with the switch off.
+- `POST /api/knowledge-imports/{import_id}/inventory` — starts or resumes the read-only
+  inventory: one transaction moves the import to `inventory_queued` and enqueues the job
+  `knowledge-import-inventory` (idempotency key `knowledge-import-inventory:<id>:<generation>`).
+  After `inventory_done` it starts fresh. `409` with `inventory_running`, `import_closed`,
+  `reconnect_required` or `not_connected`; `404` for an unknown import.
+- `POST /api/knowledge-imports/{import_id}/cancel` — asks a queued or running inventory to
+  stop before its next request; it ends as `inventory_failed` with `error: "cancelled"` and
+  keeps its checkpoint. `409 not_running` when nothing runs.
+- `GET /api/knowledge-imports/{import_id}/report` — `{"id", "state", "error", "progress",
+  "report"}`. `report` is built from the stored items at the end of each stage and is
+  "visible to the connected account": `complete` (`null` while running), `incomplete_reasons`,
+  `stages` (done, running, pending or not covered, with the reason and the count of refused
+  requests), `totals`, `spaces` (capped at 100, with page, attachment and restriction counts
+  and who has read access), `depth`, `age`, `files`, `authors` (counts only), `restrictions`
+  (direct only), `review_groups`, `reconciliation`, `requests` and `notes`. `progress` carries
+  `stage`, `done`, `not_covered`, `forbidden`, `requests`, `wait_until`, `capped` and
+  `counts` (items stored so far, by kind). `GET /api/knowledge-imports/{import_id}` and the
+  list carry the same `progress`.
+- `POST /api/knowledge-imports/{import_id}/plans` — body `{"space_id", "fresh"?}`; reads the Space and returns
+  `202` with a run of `mode` `preview` that writes no artifact. When it is `done`, `result.summary` has `spaces`,
+  `artifacts`, `pages`, `skipped` and `tree` (each Space with `depth`, `pages`, `artifacts`, `spaces`);
+  `result.refused` and the error `too_many_members` or `nothing_to_import` say why a plan was refused. `409
+  already_imported` for a Space that already has rows unless `fresh` is set (then as for `runs`).
+  `GET /api/knowledge-imports/{import_id}/plans/{plan_id}` reads one preview.
+- `POST /api/knowledge-imports/{import_id}/runs` — body `{"space_id", "plan_id"?}` (`plan_id` is a `done` preview of the same Space; the run is bound to that plan and takes `fresh` from it, which needs every previous artifact trashed, else `409 artifacts_not_trashed`; without `plan_id` only a Space that already has rows is continued, else `409 plan_required`; `409 plan_unknown` for a preview that does not qualify, `409 already_imported`); a run that finds the Space changed since the preview ends `failed` with `source_changed`; imports one Space of a finished
+  inventory into owner-only artifacts: one transaction locks the import, checks the Space is in the inventory
+  and not personal, inserts the run and enqueues the job `knowledge-import-run`. `202` with the run.
+  `409` with `inventory_required`, `inventory_running`, `reconnect_required`, `import_closed`, `run_active`,
+  `space_unknown`, `space_personal`, `artifact_knowledge_spaces_disabled` or `artifact_space_reader_disabled`;
+  `404` for an unknown import.
+- `GET /api/knowledge-imports/{import_id}/runs` and `GET /api/knowledge-imports/{import_id}/runs/{run_id}` — the
+  runs (latest first, ten) or one: `state` (`queued`, `running`, `done`, `failed`, `cancelled`), `phase`
+  (`planning`, `importing`), `error`, `progress` (`total`, `completed`, `failed`, `current`, `detail`, `requests` of the
+  current slice, `request_total` of the whole run, and `timings` with totals over the whole run: `build_seconds`,
+  `handover_seconds`, `importer_wait_seconds` summed over parallel builders, `request_seconds`, `download_seconds`,
+  `retry_wait_seconds`, `download_bytes`, `artifacts_built`),
+  `artifacts` (`title`, `state`, `artifact_id`, `error`, `notes`) and `result` (`space`, `summary`, `refused`, `top_space` with the artifact id of the imported top Space, `skipped` with `reason` and
+  `descendants`, `skipped_total`, `strip_macros`, `incomplete`), `mode` (`import`, `preview`) and `bound_plan_id`; `phase` is also `reconcile`
+  while the Spaces are built, and each artifact has `role` (`artifact`, `space`), `parent_key`, `position` and `synthetic`.
+- `POST /api/knowledge-imports/{import_id}/runs/{run_id}/cancel` — asks a queued or running run to stop before its
+  next request; `409 run_not_running` when it is not running.
+- `POST /api/knowledge-imports/{import_id}/verifications` — body `{"space_id"}`; starts a run with `mode` `verify`
+  that checks the imported Space against Confluence and writes no artifact. The run records the latest finished
+  import run of the Space (`verified_import_run_id`), its plan digest and the artifacts and pages it produced, then
+  compares both sides. `202` with the run; `409 verify_needs_import` when the Space has no finished import run,
+  `409 run_active` while another run of the import is queued or running, and the other `409` codes of starting a
+  run. The finished run carries `result`: `verdict` (`ready` only with every source category read completely and
+  no blocking item, else `not_ready`), `coverage`, `complete` per source category, `incomplete_reasons`, `totals`
+  per check category (`space_links` holds links to pages in Spaces not imported yet) and status (`ok`, `missing`, `different`, `unverified`, `excluded`), `blocking`,
+  `changed_since_import`, `differences` (up to 200 per category) with `truncated` counts, `notes`, `baseline`,
+  `importer_counters`, `allowed_transformations` and `evidence` (`sha256`, `bytes`, `items`).
+- `GET /api/knowledge-imports/{import_id}/runs/{run_id}/evidence` — the full check results of a finished
+  verification as a JSON Lines download (`application/x-ndjson`): a `header` line with the coverage and the allowed
+  transformations, one `item` line per checked item with its status, and a `summary` line with the verdict, totals
+  and importer counters. The file is written once, streamed, and checked against its recorded `sha256` before it
+  is sent; `404` when the run has no check results, `409 evidence_unavailable` when the stored file is missing or
+  changed.
+- `GET|PUT|DELETE /api/knowledge-imports/confluence/client-secret` — presence only (`{"is_set"}`),
+  set (write-only, `204`) and clear the OAuth client secret.
+
+- /api/knowledge-imports
+- /api/knowledge-imports/token
+- /api/knowledge-imports/confluence/callback
+- /api/knowledge-imports/confluence/client-secret
+- /api/knowledge-imports/{import_id}
+- /api/knowledge-imports/{import_id}/close
+- /api/knowledge-imports/{import_id}/inventory
+- /api/knowledge-imports/{import_id}/cancel
+- /api/knowledge-imports/{import_id}/runs
+- /api/knowledge-imports/{import_id}/runs/{run_id}
+- /api/knowledge-imports/{import_id}/runs/{run_id}/cancel
+- /api/knowledge-imports/{import_id}/report
+
 ### `/api/teams` — Microsoft Teams bot
 
 Postgres app-state only; a DuckDB-backed

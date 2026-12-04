@@ -2524,14 +2524,18 @@ Postgres — same dedup behavior, different mechanism per backend.
 **Worker loop** (`app/worker/runtime.py`, started from `app/main.py`'s
 lifespan when the process's `AGNES_ROLE` includes the worker plane): up to
 four lanes share one asyncio loop — heavy (concurrency 1), light
-(concurrency 2), agent (concurrency 4, the long `agent_response` turns, kept
+(concurrency **configurable**, default 2 — `worker.light_concurrency`, clamped
+to `[1, 16]`, resolved once at worker start), agent (concurrency 4, the long `agent_response` turns, kept
 apart so a 30-minute agent turn never holds up scheduled maintenance), and extraction (concurrency **configurable**, default 1 —
 `extraction.concurrency` / `AGNES_EXTRACTION_CONCURRENCY`, clamped to
 `[1, 8]`, resolved once at worker start; spec §7.5 — see below and
-`docs/DEPLOYMENT.md#multi-process`). Extraction's slot count is the only
-one of the four that isn't hardcoded — parallelism ACROSS connections
+`docs/DEPLOYMENT.md#multi-process`). Light and extraction are the two lanes
+whose slot counts are not hardcoded. Extraction's is parallelism ACROSS connections
 (the per-connection idempotency key still caps one in-flight job per
-connection), not sharding within one.
+connection), not sharding within one. A Confluence Space import
+(`knowledge-import-run`) and the artifact imports it hands over
+(`artifacts-import`) both run on the light lane, so the Space import holds one
+light slot and its artifacts are imported in the others.
 Each lane slot repeats `claim_next()` (highest `priority` first, then the
 oldest `created_at`; the levels are named in `src/job_priority.py`: 20 for an
 artifact's security check, which a reader is waiting for; 15 when a person or a
