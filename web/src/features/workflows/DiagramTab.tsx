@@ -226,13 +226,13 @@ export function DiagramTab({
   const aboutName = about?.name ?? null
   const clearAbout = useCallback(() => setClearedStep(aboutName), [aboutName])
   const onDesignerMessage = surface.onDesignerMessage
-  const live = surface.live
+  const takesProposals = surface.live || (designing && head !== null)
   const designerSurface = useMemo(
     () =>
       designable && !inRuns
-        ? { onMessage: onDesignerMessage, about, onAboutCleared: clearAbout, ready: live }
+        ? { onMessage: onDesignerMessage, about, onAboutCleared: clearAbout, ready: takesProposals }
         : null,
-    [designable, inRuns, onDesignerMessage, about, clearAbout, live],
+    [designable, inRuns, onDesignerMessage, about, clearAbout, takesProposals],
   )
   useDesignerSurface(designerSurface)
   const drawn = surface.definition

@@ -351,6 +351,22 @@ describe('Designer bridge', () => {
     await waitFor(async () => expect((await previewOps()).at(-1)).toEqual([goal('B')]))
   })
 
+  it('lands a proposal made on Settings in the working copy of the newest version when another version is active', async () => {
+    const view = renderAt(`${PAGE}?tab=settings`, EDITING)
+    const trigger = await screen.findByRole('button', { name: 'More actions for Support watch' })
+    trigger.focus()
+    fireEvent.keyDown(trigger, { key: 'Enter' })
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Ask the designer' }))
+    const region = await screen.findByRole('dialog', { name: 'Designer' })
+    const frame = region.querySelector('iframe')!
+    expect(view.router.state.location.searchStr).toContain('tab=settings')
+    post(frame, { type: WORKFLOW_FRAME_READY_MESSAGE, artifactId: WF_ID })
+    post(frame, proposal([goal('From settings')]))
+    expect(await screen.findByText('Changes to version 2')).toBeTruthy()
+    expect(view.router.state.location.searchStr).not.toContain('tab=settings')
+    await waitFor(async () => expect((await previewOps()).at(-1)).toEqual([goal('From settings')]))
+  })
+
   it('ignores proposals from another frame, origin, workflow or version', async () => {
     const { frame } = await openFrame()
     await waitFor(() => expect(requestsTo('POST', PREVIEW).length).toBeGreaterThan(0))
