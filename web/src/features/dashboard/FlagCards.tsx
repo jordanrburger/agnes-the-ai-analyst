@@ -17,7 +17,7 @@ import {
   type AgentFlag,
 } from '../notifications/panels/agentFlagModel'
 import type { DayItem } from './dayModel'
-import type { AgentFlagsGroup, FlagGroup } from './flagGroups'
+import { companyCount, type AgentFlagsGroup, type FlagGroup } from './flagGroups'
 import { FlagsTip } from './FlagsTip'
 import { TellSomeone } from './TellSomeone'
 import {
@@ -99,7 +99,8 @@ function CloseRow({
 }) {
   const action = flagAction(flag)
   const company = flag.entity_label ?? flag.entity ?? ''
-  const severity = flagSeverity(flag) ?? 'decide'
+  // A close flag that's neither a blocker nor a decision (rule 7) carries no tag.
+  const severity = flagSeverity(flag)
   // The line under the title says what state it's in and who answers for it; the reason is one click away.
   const note = owner ? `Owner: ${owner.name}` : firstSentence(flag.body)
   return (
@@ -120,8 +121,12 @@ function CloseRow({
         }
         sub={
           <>
-            <FlagTag severity={severity} />
-            <span className="tw:sr-only">. </span>
+            {severity ? (
+              <>
+                <FlagTag severity={severity} />
+                <span className="tw:sr-only">. </span>
+              </>
+            ) : null}
             {note}
           </>
         }
@@ -161,7 +166,9 @@ export function CloseCard({
   // Every count on the card is in companies; how many findings a company has goes on its row.
   const blocked = progress ? progress.counts.blocked : group.blockers
   // One source per card: the app's numbers when it reports them, otherwise the flags'.
-  const toDecide = progress ? progress.counts.open : group.items.length - group.blockers
+  const toDecide = progress
+    ? progress.counts.open
+    : companyCount(group.flags.filter((flag) => flagSeverity(flag) === 'decide'))
   const shown = group.items.slice(0, GROUP_ROWS)
   const more = group.items.length - shown.length
   return (
