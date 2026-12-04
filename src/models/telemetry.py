@@ -22,6 +22,7 @@ from sqlalchemy import (
     Integer,
     PrimaryKeyConstraint,
     String,
+    Text,
     UniqueConstraint,
     text,
 )
@@ -241,6 +242,128 @@ class UsageTurnDay(Base):
         Index("ix_usage_turn_days_unmodelled", "session_file", postgresql_where=text("model IS NULL")),
     )
     __mapper_args__: ClassVar[dict[str, Any]] = {"primary_key": [session_file, user_id, day, model]}
+
+
+class UsageActivityRow(Base):
+    __tablename__ = "usage_activity_rows"
+
+    user_id: Mapped[str] = mapped_column(Text, nullable=False)
+    session: Mapped[str] = mapped_column(Text, primary_key=True)
+    day: Mapped[_date] = mapped_column(Date, primary_key=True)
+    model: Mapped[str] = mapped_column(Text, primary_key=True, server_default=text("''"))
+    basis: Mapped[str] = mapped_column(Text, primary_key=True)
+    turns: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    input_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    output_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    cache_read_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    cache_creation_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    long_prompt_input_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    long_prompt_output_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    long_prompt_cache_read_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    long_prompt_cache_creation_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    prompts: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_instant: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    in_range: Mapped[bool] = mapped_column(Boolean, nullable=False)
+
+    __table_args__ = (
+        PrimaryKeyConstraint("session", "day", "model", "basis", name="pk_usage_activity_rows"),
+        Index("ix_usage_activity_rows_stray", "day", postgresql_where=text("NOT in_range")),
+    )
+
+
+class UsageActivityDay(Base):
+    __tablename__ = "usage_activity_days"
+
+    user_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    day: Mapped[_date] = mapped_column(Date, primary_key=True)
+    model: Mapped[str] = mapped_column(Text, primary_key=True, server_default=text("''"))
+    input_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    output_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    cache_read_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    cache_creation_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    long_prompt_input_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    long_prompt_output_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    long_prompt_cache_read_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    long_prompt_cache_creation_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    prompts: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+
+    __table_args__ = (
+        PrimaryKeyConstraint("user_id", "day", "model", name="pk_usage_activity_days"),
+        Index("ix_usage_activity_days_day", "day", "user_id"),
+    )
+
+
+class UsageActivityDaySession(Base):
+    __tablename__ = "usage_activity_day_sessions"
+
+    user_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    day: Mapped[_date] = mapped_column(Date, primary_key=True)
+    sessions: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+    __table_args__ = (
+        PrimaryKeyConstraint("user_id", "day", name="pk_usage_activity_day_sessions"),
+        Index("ix_usage_activity_day_sessions_day", "day"),
+    )
+
+
+class UsageSessionDay(Base):
+    __tablename__ = "usage_session_days"
+
+    who: Mapped[str] = mapped_column(Text, primary_key=True)
+    day: Mapped[_date] = mapped_column(Date, primary_key=True)
+    user_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    username: Mapped[str | None] = mapped_column(Text, nullable=True)
+    active_seconds: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    wall_seconds: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    sessions: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    prompts: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    skill_invocations: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    input_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    output_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    cache_read_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    cache_creation_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    calls: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    tool_errors: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    last_ended: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        PrimaryKeyConstraint("who", "day", name="pk_usage_session_days"),
+        Index("ix_usage_session_days_day", "day"),
+    )
+
+
+class UsageEventDay(Base):
+    __tablename__ = "usage_event_days"
+
+    day: Mapped[_date] = mapped_column(Date, primary_key=True)
+    who: Mapped[str] = mapped_column(Text, primary_key=True)
+    events: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    skill_events: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+    __table_args__ = (PrimaryKeyConstraint("day", "who", name="pk_usage_event_days"),)
+
+
+class UsageEventSkillDay(Base):
+    __tablename__ = "usage_event_skill_days"
+
+    day: Mapped[_date] = mapped_column(Date, primary_key=True)
+    skill_name: Mapped[str] = mapped_column(Text, primary_key=True)
+    events: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+    __table_args__ = (PrimaryKeyConstraint("day", "skill_name", name="pk_usage_event_skill_days"),)
+
+
+class UsageDaysPending(Base):
+    __tablename__ = "usage_days_pending"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    kind: Mapped[str] = mapped_column(Text, nullable=False)
+    session_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    day: Mapped[_date | None] = mapped_column(Date, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+    __table_args__ = (PrimaryKeyConstraint("id", name="pk_usage_days_pending"),)
 
 
 class UsageToolDaily(Base):
