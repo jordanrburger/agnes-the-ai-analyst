@@ -668,7 +668,9 @@ revision whose `down_revision` lists `F`:
 
 - `F`: `down_revision` = the heads of `R` that `F` descends from on `main`
   (`R'`; a tuple when there are several), and the same ids in its `Revises:`
-  line. A head of `R` that `F` does not descend from stays out.
+  line. A head of `R` that `F` does not descend from stays out. When `F`
+  descends from no head of `R`, stop and plan the patch with the release
+  operator.
 - Each `C`: `F`'s old parents `P` join `F` in its `down_revision`, except a `P`
   that another parent of `C` already descends from.
   `C` keeps its body and becomes the merge point of the two lines.
@@ -699,24 +701,30 @@ permutes only the tree's current heads, so it does not replace this reading.
 
 A database that a `main` build migrated to exactly `F` (its build had `F` as a
 head) really holds both lines, but the lifted chain reads a lone `F` as missing
-everything between `R` and `P`. Before the lifted `main` reaches it, add the
-missing `P` rows with the application stopped, in one transaction, keeping
-every row it has:
-`BEGIN; INSERT INTO alembic_version VALUES ('<P>'); COMMIT;` (one row per `P`
-the table does not hold). Never restamp a database the patch migrated: it is
+everything between `R` and `P`. Before the lifted `main` reaches it, add a
+row for each `P` that no row of `alembic_version` descends from in the lifted
+tree, with the application stopped, in one transaction, keeping every row it
+has: `BEGIN; INSERT INTO alembic_version VALUES ('<P>'); COMMIT;`. A `P` that
+another row already covers stays out: Alembic refuses overlapping rows. Never
+restamp a database the patch migrated: it is
 also at `F` but lacks those revisions. A database at any other revision
 upgrades without help.
 
 A build from before a lift names `F` with its old parents, so the lifted file
-gives the same id a different ancestry. To roll back from inside the image to
-such a build whose heads include `F` itself or a revision before `C`, pass
-every line as the target, repeating `--target-rev` for each `P` and for `F` (for
-the `0708_drop_data_app_signals` lift:
+gives the same id a different ancestry, and `scripts/ops/alembic_downgrade.py`
+reads the lifted tree of the image it runs in. To roll back from inside the
+image to such a build whose heads include `F` itself or a revision before `C`,
+repeat `--target-rev` for every head of the target build and for each `P` that
+none of those heads descends from in the lifted tree (for the
+`0708_drop_data_app_signals` lift:
 `--target-rev 0707_chat_message_copied_from --target-rev 0708_drop_data_app_signals`),
-and check the dry run reverts nothing the build has. A lone `F` makes the
-helper revert everything on the main line that the release does not have. When
-the build's heads are `C` or later, its own head ids are enough, because `C`
-descends from both lines.
+and check the dry run reverts nothing the target build has. A lone `F` makes
+the helper revert everything on the main line that the release does not have.
+The helper leaves the lifted tree's heads in `alembic_version`, which the old
+build reads as overlapping (`P` is an ancestor of `F` there): after it, with the
+application stopped, replace the rows with exactly the target build's heads in
+one transaction. When the build's heads are `C` or later, its own head ids are
+enough, because `C` descends from both lines.
 
 The full procedure, with the commands for the pick and its checks, is the fleet's
 [hotfix reference](https://github.com/keboola/agnes-fleet/blob/main/.claude/skills/agnes-release/references/hotfix.md#a-patch-that-carries-a-migration).
