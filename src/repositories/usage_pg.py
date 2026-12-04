@@ -412,11 +412,38 @@ class UsagePgRepository:
             ).fetchall()
         return {r[0]: int(r[1]) for r in rows}
 
+    _TURN_FALLBACK_ARM = f"""UNION ALL
+    SELECT
+        w.session,
+        t.day,
+        t.model,
+        t.turns,
+        t.placed,
+        t.input_tokens,
+        t.output_tokens,
+        t.cache_read_tokens,
+        t.cache_creation_tokens,
+        t.long_prompt_input_tokens,
+        t.long_prompt_output_tokens,
+        t.long_prompt_cache_read_tokens,
+        t.long_prompt_cache_creation_tokens,
+        t.prompts
+    FROM windowed w
+    CROSS JOIN LATERAL (
+        SELECT model, {TURN_DAY_AGGREGATES}
+        FROM usage_turns
+        WHERE usage_turns.session_file = w.turn_key
+            AND (usage_turns.user_id IS NULL OR usage_turns.user_id = w.user_id)
+        GROUP BY 1, 2
+    ) t
+    WHERE NOT EXISTS (SELECT 1 FROM usage_turn_days r WHERE r.session_file = w.turn_key)
+    """
+
     _ACTIVE_SESSION_DAYS = f"""
         shared_keys AS (
             SELECT {_TURN_KEY} AS turn_key
             FROM usage_session_summary
-            WHERE user_id IS NOT NULL AND (session_file NOT LIKE '%/%' OR session_file LIKE '%/chat-%.jsonl')
+            WHERE user_id IS NOT NULL AND (session_file NOT LIKE '%/%' OR session_file LIKE '%/chat-%.jsonl') {{keys_filter}}
             GROUP BY 1
             HAVING COUNT(*) > 1
         ),
@@ -436,7 +463,7 @@ class UsagePgRepository:
                 COALESCE(cache_creation_tokens, 0) AS cache_creation_tokens,
                 {_TOKENS_SUM} AS tokens
             FROM usage_session_summary
-            WHERE user_id IS NOT NULL {{user_filter}}
+            WHERE user_id IS NOT NULL {{user_filter}} {{session_filter}}
         ),
         windowed AS (
             SELECT * FROM owned WHERE GREATEST(started_at, COALESCE(ended_at, started_at)) >= :since {{until_filter}}
@@ -459,31 +486,7 @@ class UsagePgRepository:
                 r.prompts
             FROM windowed w
             JOIN usage_turn_days r ON r.session_file = w.turn_key AND (r.user_id IS NULL OR r.user_id = w.user_id)
-            UNION ALL
-            SELECT
-                w.session,
-                t.day,
-                t.model,
-                t.turns,
-                t.placed,
-                t.input_tokens,
-                t.output_tokens,
-                t.cache_read_tokens,
-                t.cache_creation_tokens,
-                t.long_prompt_input_tokens,
-                t.long_prompt_output_tokens,
-                t.long_prompt_cache_read_tokens,
-                t.long_prompt_cache_creation_tokens,
-                t.prompts
-            FROM windowed w
-            CROSS JOIN LATERAL (
-                SELECT model, {TURN_DAY_AGGREGATES}
-                FROM usage_turns
-                WHERE usage_turns.session_file = w.turn_key
-                    AND (usage_turns.user_id IS NULL OR usage_turns.user_id = w.user_id)
-                GROUP BY 1, 2
-            ) t
-            WHERE NOT EXISTS (SELECT 1 FROM usage_turn_days r WHERE r.session_file = w.turn_key)
+            {{turn_fallback}}
         ),
         turn_totals AS (
             SELECT
@@ -583,6 +586,11 @@ class UsagePgRepository:
         )
     """
 
+    def _turn_rollup_complete(self) -> bool:
+        from src.repositories.usage_turns_pg import UsageTurnsPgRepository
+
+        return UsageTurnsPgRepository(self._engine).turn_rollup_complete()
+
     def _active_session_days(
         self,
         since: datetime,
@@ -590,16 +598,32 @@ class UsagePgRepository:
         *,
         user_ids: Sequence[str] | None = None,
         until: date | None = None,
+        session_files: Sequence[str] | None = None,
+        unbounded: bool = False,
     ) -> tuple[str, dict]:
         params = _activity_params(since, user_id, until)
+        if unbounded:
+            params["since_day"] = date(1, 1, 1)
+            params["since"] = datetime(1, 1, 1, tzinfo=UTC)
+            params["until"] = date(9999, 12, 31)
         if user_ids is not None:
             params["user_ids"] = list(user_ids)
             user_filter = "AND user_id = ANY(CAST(:user_ids AS text[]))"
         else:
             user_filter = "" if user_id is None else "AND user_id = :user_id"
         until_filter = "" if until is None else "AND started_at < :until_end"
+        session_filter = ""
+        if session_files is not None:
+            params["session_files"] = list(session_files)
+            session_filter = "AND session_file = ANY(CAST(:session_files AS text[]))"
+        turn_fallback = "" if self._turn_rollup_complete() else self._TURN_FALLBACK_ARM
         ctes = self._ACTIVE_SESSION_DAYS.format(
-            user_filter=user_filter, until_filter=until_filter, active=_ACTIVE_FROM_TOKEN_GROUPS
+            user_filter=user_filter,
+            until_filter=until_filter,
+            session_filter=session_filter,
+            keys_filter=session_filter,
+            turn_fallback=turn_fallback,
+            active=_ACTIVE_FROM_TOKEN_GROUPS,
         )
         return ctes, params
 
