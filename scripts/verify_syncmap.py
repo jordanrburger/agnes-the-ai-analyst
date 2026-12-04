@@ -30,6 +30,7 @@ belongs in the edit loop instead:
 * ``query_mode='remote'`` in a connector without a ``_remote_attach`` row
 * a deleted or renamed ``migrations/shipped/<revision_id>`` marker (append-only)
 * an Alembic revision already on the base that gains a new parent
+* (WARN) a changed API contract that ``tests/remote/`` calls, without touching ``tests/remote/``
 * (WARN) a new entity-scoped endpoint carrying authn but no authz dependency
 * (WARN) a LIKE or ILIKE pattern from a bound value without an ESCAPE clause
 * (WARN) an added test assertion that compares user-visible prose (REVIEW.md section 7)
@@ -328,6 +329,128 @@ def check_openapi_spa_types(changed_paths: list[str], snapshot_before: str, snap
                 f"on the merge-queue build of some later PR rather than on this one."
             ),
             mirror=SPA_API_TYPES_PATH,
+        )
+    ]
+
+
+REMOTE_SUITE_DIR = "tests/remote/"
+REMOTE_SUITE_LISTED_OPERATIONS = 10
+_OPENAPI_METHODS = frozenset({"get", "put", "post", "delete", "options", "head", "patch", "trace"})
+_REMOTE_API_PATH_RE = re.compile(r"""["'](/(?:api|auth)/[^"'\s?#]*)""")
+
+
+def _path_shape(path: str) -> tuple[str, ...]:
+    return tuple("{}" if "{" in part else part for part in path.rstrip("/").split("/"))
+
+
+def remote_suite_paths(sources: dict[str, str]) -> dict[tuple[str, ...], list[str]]:
+    used: dict[tuple[str, ...], set[str]] = {}
+    for file, text in sources.items():
+        for match in _REMOTE_API_PATH_RE.finditer(text):
+            used.setdefault(_path_shape(match.group(1)), set()).add(file)
+    return {shape: sorted(files) for shape, files in used.items()}
+
+
+def _resolve_ref(document: dict, ref: str) -> object:
+    node: object = document
+    for part in ref.removeprefix("#/").split("/"):
+        if not isinstance(node, dict):
+            return None
+        node = node.get(part.replace("~1", "/").replace("~0", "~"))
+    return node
+
+
+def _refs_in(node: object) -> set[str]:
+    found: set[str] = set()
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, dict):
+            ref = current.get("$ref")
+            if isinstance(ref, str) and ref.startswith("#/"):
+                found.add(ref)
+            stack.extend(current.values())
+        elif isinstance(current, list):
+            stack.extend(current)
+    return found
+
+
+def _operation_contracts(snapshot: str) -> dict[tuple[str, str], str] | None:
+    try:
+        document = json.loads(snapshot)
+    except ValueError:
+        return None
+    if not isinstance(document, dict) or not isinstance(document.get("paths"), dict):
+        return None
+    contracts: dict[tuple[str, str], str] = {}
+    for path, item in document["paths"].items():
+        if not isinstance(item, dict):
+            continue
+        for method, operation in item.items():
+            if method not in _OPENAPI_METHODS:
+                continue
+            resolved: dict[str, object] = {}
+            pending = _refs_in(operation)
+            while pending:
+                ref = pending.pop()
+                if ref in resolved:
+                    continue
+                resolved[ref] = _resolve_ref(document, ref)
+                pending |= _refs_in(resolved[ref]) - resolved.keys()
+            contracts[(method, path)] = json.dumps(
+                _without_bounds({"operation": operation, "refs": resolved}), sort_keys=True
+            )
+    return contracts
+
+
+def check_remote_suite_contracts(
+    changed_paths: list[str],
+    snapshot_before: str,
+    snapshot_after: str,
+    remote_sources: dict[str, str],
+) -> list[Finding]:
+    """An API operation whose contract changed, called by ``tests/remote/``.
+
+    The release regression runs ``tests/remote/`` against a deployed build every
+    day, so a contract change that leaves the suite behind surfaces there as a
+    false regression. The refreshed OpenAPI snapshot names every operation whose
+    parameters, request or response schema (through its ``$ref``s) changed or
+    that was removed; a path literal in the suite names what it calls. WARN, not
+    BLOCKING: a compatible change leaves the tests valid, and a change to
+    behaviour behind an unchanged contract (a permission, a default) is not seen.
+    """
+    if OPENAPI_SNAPSHOT_PATH not in changed_paths:
+        return []
+    if any(path.startswith(REMOTE_SUITE_DIR) for path in changed_paths):
+        return []
+    before, after = _operation_contracts(snapshot_before), _operation_contracts(snapshot_after)
+    if before is None or after is None:
+        return []
+    used = remote_suite_paths(remote_sources)
+    hits: list[tuple[str, str, list[str]]] = []
+    for method, path in sorted(before, key=lambda key: (key[1], key[0])):
+        if after.get((method, path)) == before[(method, path)]:
+            continue
+        files = used.get(_path_shape(path))
+        if files:
+            hits.append((method, path, files))
+    if not hits:
+        return []
+    listed = [f"{method.upper()} {path} ({', '.join(files)})" for method, path, files in hits]
+    more = len(listed) - REMOTE_SUITE_LISTED_OPERATIONS
+    summary = "; ".join(listed[:REMOTE_SUITE_LISTED_OPERATIONS]) + (f"; and {more} more" if more > 0 else "")
+    return [
+        Finding(
+            file=OPENAPI_SNAPSHOT_PATH,
+            line=1,
+            severity=WARN,
+            rule="API contract the release regression calls → update tests/remote/ in the same PR",
+            message=(
+                f"The contract of operations that tests/remote/ calls changed, and no file under "
+                f"tests/remote/ did: {summary}. Check that those tests still assert the intended "
+                f"behaviour and update them in this PR; if they still hold, nothing to do."
+            ),
+            mirror=REMOTE_SUITE_DIR,
         )
     ]
 
@@ -2434,6 +2557,15 @@ def collect_findings(base: str, *, agent_rules_only: bool = False) -> list[Findi
         changed_paths,
         _git_or_empty("show", f"{base}:{OPENAPI_SNAPSHOT_PATH}"),
         _read_or_empty(REPO_ROOT / OPENAPI_SNAPSHOT_PATH),
+    )
+    findings += check_remote_suite_contracts(
+        changed_paths,
+        _git_or_empty("show", f"{base}:{OPENAPI_SNAPSHOT_PATH}"),
+        _read_or_empty(REPO_ROOT / OPENAPI_SNAPSHOT_PATH),
+        {
+            str(path.relative_to(REPO_ROOT)): path.read_text(encoding="utf-8", errors="ignore")
+            for path in sorted((REPO_ROOT / REMOTE_SUITE_DIR).rglob("*.py"))
+        },
     )
     name_status = _git_or_empty("diff", "--name-status", "-M", base)
     findings += check_shipped_markers(name_status)

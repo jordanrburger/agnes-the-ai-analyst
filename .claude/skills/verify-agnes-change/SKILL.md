@@ -160,6 +160,13 @@ Record the revision, environment, action and observed result in the PR. Fix
 failures on the same PR and repeat the affected scenario; a later commit that
 changes behavior repeats it too.
 
+When the change alters behaviour a `tests/remote/` test asserts (find them with
+`grep -rn '<route path, command or switch>' tests/remote`), update those tests in
+the same PR and run them against the local instance:
+`AGNES_RC_URL=<url> AGNES_RC_TOKEN=<admin PAT> .venv/bin/pytest tests/remote/<file> -m "remote and not sadpath and not disposable" -p no:xdist -q`.
+The daily release regression otherwise reports the intended change as a
+regression ([`docs/RELEASING.md`](../../../docs/RELEASING.md#keeping-the-suite-in-step-with-the-product)).
+
 ## Gate 4 — review (judgment only)
 
 ```

@@ -297,6 +297,11 @@ Full text: [`CONTRIBUTING.md` → "Tests are the exception, not the default"](CO
 - an unprotected test rewritten to pin a new incidental detail (copy, markup,
   a list, the shape of the implementation) — it should have been deleted;
 - a second test added beside an existing one for the same use case;
+- a change to behaviour a `tests/remote/` test asserts (status code,
+  permission, payload, CLI command, MCP tool, page, switch default) without
+  that test updated in the same PR, or an intended change parked in
+  `tests/remote/known_issues.yaml`, which holds confirmed bugs only; grep
+  `tests/remote` for the changed route, command or switch (`CONTRIBUTING.md` sync-map);
 - a raised count in `tests/test_value_ratchet_frozen.json` — the ratchet
   refuses new cases, and raising a count is how a PR would sneak one past it.
 

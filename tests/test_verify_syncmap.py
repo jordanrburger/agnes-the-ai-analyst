@@ -31,6 +31,7 @@ from scripts.verify_syncmap import (
     check_openapi_spa_types,
     check_product_event_attrs,
     check_remote_attach,
+    check_remote_suite_contracts,
     check_resource_type_registry,
     check_scope_flags,
     parse_added_lines,
@@ -590,6 +591,45 @@ def test_openapi_metadata_only_refresh_needs_no_regeneration():
             ["tests/snapshots/openapi.json"],
             _snapshot(version="0.1"),
             _snapshot(version="0.2"),
+        )
+        == []
+    )
+
+
+def _agent_snapshot(field_type: str, *, title: str = "Agent") -> str:
+    operation = {
+        "responses": {"200": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/Agent"}}}}}
+    }
+    return json.dumps(
+        {
+            "openapi": "3.1.0",
+            "paths": {"/api/v1/agents/{agent_id}": {"get": operation}, "/api/other": {"get": operation}},
+            "components": {
+                "schemas": {"Agent": {"title": title, "type": "object", "properties": {"scope": {"type": field_type}}}}
+            },
+        }
+    )
+
+
+_REMOTE_SOURCES = {"tests/remote/test_content_agents.py": "client.get(f\"/api/v1/agents/{agent['id']}\")"}
+
+
+def test_changed_contract_the_remote_suite_calls_warns_until_the_suite_moves():
+    changed = ["app/api/agents.py", "tests/snapshots/openapi.json"]
+    findings = check_remote_suite_contracts(
+        changed, _agent_snapshot("string"), _agent_snapshot("array"), _REMOTE_SOURCES
+    )
+    assert [f.severity for f in findings] == [WARN]
+    assert "GET /api/v1/agents/{agent_id} (tests/remote/test_content_agents.py)" in findings[0].message
+    assert "/api/other" not in findings[0].message
+    with_suite = [*changed, "tests/remote/test_content_agents.py"]
+    assert (
+        check_remote_suite_contracts(with_suite, _agent_snapshot("string"), _agent_snapshot("array"), _REMOTE_SOURCES)
+        == []
+    )
+    assert (
+        check_remote_suite_contracts(
+            changed, _agent_snapshot("string"), _agent_snapshot("string", title="Renamed"), _REMOTE_SOURCES
         )
         == []
     )
