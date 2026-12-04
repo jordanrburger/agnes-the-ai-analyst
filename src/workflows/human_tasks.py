@@ -41,6 +41,7 @@ TASK_KIND = "workflow_task"
 TASK_TARGET = "workflow_task"
 MESSAGE_KIND = "workflow_message"
 MESSAGE_NOT_STORED = "the message could not be put in the person's Inbox"
+PERSON_INACTIVE = "the person this step is for is no longer active in Agnes"
 DEFAULT_ANSWER_SCHEMA: dict[str, Any] = {"answer": "string"}
 MAX_TASK_CHARS = 10_000
 TASK_CUT_RESERVE = 200
@@ -155,7 +156,7 @@ class HumanStepExecutor:
         if assignee is None:
             return StepFailed(error=problem or "no person can get this message")
         if not _person_is_active(assignee):
-            return StepFailed(error="the person this step is for is no longer active in Agnes")
+            return StepFailed(error=PERSON_INACTIVE)
         text = task_text(ctx)
         if text is None:
             return StepFailed(error="the task text holds a NUL character")
@@ -202,7 +203,7 @@ class HumanStepExecutor:
         if assignee is None:
             return StepFailed(error=problem or "no person can answer this step")
         if not _person_is_active(assignee):
-            return StepFailed(error="the person this step is for is no longer active in Agnes")
+            return StepFailed(error=PERSON_INACTIVE)
         text = task_text(ctx)
         if text is None:
             return StepFailed(error="the task text holds a NUL character")

@@ -277,9 +277,8 @@ class Walk:
     def finish(
         self, sr: dict[str, Any], state: str, decision: dict[str, Any] | None, output: Any = None, in_txn: Any = None
     ) -> bool:
-        return self.repo.finish_step(
-            self.root_id, sr["id"], state, decision, output, fence=self.co.fence, in_txn=in_txn
-        )
+        hook = {"in_txn": in_txn} if in_txn is not None else {}
+        return self.repo.finish_step(self.root_id, sr["id"], state, decision, output, fence=self.co.fence, **hook)
 
     def blocked_by(self, exc: BaseException) -> Status:
         return S.blocked(str(exc), self.co.after(S.BLOCKED_RECHECK_SECONDS), getattr(exc, "code", None))
