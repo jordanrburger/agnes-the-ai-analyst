@@ -80,7 +80,6 @@ export function ReachChips({
                       <OverflowMenu
                         label={`More for ${chip.name}`}
                         variant="invisible"
-                        size="icon-xs"
                         items={[{ label: 'Remove…', danger: true, onSelect: remove }]}
                       />
                     ) : null}

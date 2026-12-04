@@ -885,6 +885,9 @@
   align-items: center;
   gap: 4px 6px;
 }
+.agent-detail__chips:has(> .agent-panel-about__line--removable) {
+  align-self: stretch;
+}
 .agent-panel-about__line--removable {
   flex: 1 0 100%;
   flex-wrap: nowrap;
@@ -892,8 +895,9 @@
 .agent-panel-about__line--removable > * {
   flex-shrink: 0;
 }
-.agent-panel-about__line--removable > .resource-chip {
+.agent-panel-about__line--removable > :is(.resource-chip, .agent-panel-about__trouble) {
   flex-shrink: 1;
+  overflow-wrap: anywhere;
 }
 .agent-panel-about__line--removable > :last-child {
   margin-inline-start: auto;
@@ -2254,6 +2258,10 @@ body:has(#agent-panel-asks-before[aria-expanded='true'])
 
   .agent-panel-about__line--removable {
     column-gap: 8px;
+  }
+
+  .agent-detail__chips:has(> .agent-panel-about__line--removable) {
+    row-gap: 8px;
   }
 
   .agents-split__list .list-pane-header__actions,
