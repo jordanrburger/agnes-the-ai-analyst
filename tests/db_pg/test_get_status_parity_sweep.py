@@ -298,6 +298,12 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "instance never collects a sample (the chat page does not enable the client there), so "
         "the 501 says so rather than reporting an empty distribution as if it were measured."
     ),
+    "GET /api/admin/telemetry/web-events": (
+        "web_journeys_repo() is PG-only and `web_events` is a PG-only table (261204_web_events, "
+        "TEAG-3463, A3 ratchet) -- DuckDB has no implementation to resolve; see "
+        "src/repositories/web_journeys_pg.py. A DuckDB instance stores no browser events (the "
+        "ingest route only logs errors there), so the 501 says so rather than reporting empty lists."
+    ),
     "GET /api/chat/uploads": (
         "chat_uploads_repo() is PG-only (0164_chat_upload_visibility, TEAG-212, A3 ratchet) -- "
         "DuckDB has no implementation to resolve; see src/repositories/chat_uploads_pg.py. The "
