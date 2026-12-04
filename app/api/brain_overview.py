@@ -395,7 +395,9 @@ def _admin_block(user: dict, conn: duckdb.DuckDBPyConnection) -> BrainOverviewAd
     )
 
 
-def build_overview(user: dict, conn: duckdb.DuckDBPyConnection, *, person: bool, admin: bool) -> BrainOverviewOut:
+def build_overview(
+    user: dict, conn: duckdb.DuckDBPyConnection, *, person: bool, admin: bool, admin_pages: bool
+) -> BrainOverviewOut:
     from app.api.knowledge_topics import visible_knowledge
     from app.chat.user_memory import user_memory_page_visible
     from app.switches import switch_value
@@ -467,7 +469,7 @@ def build_overview(user: dict, conn: duckdb.DuckDBPyConnection, *, person: bool,
     )
 
     answers = []
-    if admin and switch_value("brain_score"):
+    if admin_pages and switch_value("brain_score"):
         answers.append(_page("brain_score", "Brain Score", "/knowledge/score"))
 
     return BrainOverviewOut(
@@ -501,7 +503,7 @@ def brain_overview(
     user: dict = Depends(require_person_or_their_agent_surface),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> BrainOverviewOut:
-    from app.auth.access import require_admin_all_surface
+    from app.auth.access import require_admin, require_admin_all_surface
     from src.company_decisions.rights import holds_person_credential
 
     if not brain_home_enabled():
@@ -510,4 +512,10 @@ def brain_overview(
             detail={"error": "brain_home_disabled", "message": "Brain home is switched off on this instance."},
         )
     person = holds_person_credential(user, getattr(request.state, "token_payload", None))
-    return build_overview(user, conn, person=person, admin=_passes(require_admin_all_surface, user, conn))
+    return build_overview(
+        user,
+        conn,
+        person=person,
+        admin=_passes(require_admin_all_surface, user, conn),
+        admin_pages=_passes(require_admin, user, conn),
+    )

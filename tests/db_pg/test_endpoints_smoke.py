@@ -7619,7 +7619,7 @@ class TestBrainOverviewSmoke:
         assert set(admin.json()["admin"]["totals"]) == {"facts", "brain_pages", "domains", "proposals_waiting"}
 
     def test_a_stack_scoped_admin_token_gets_no_admin_block(self, seeded_app_both, monkeypatch):
-        self._on(monkeypatch)
+        self._on(monkeypatch, brain_score=True)
         c = seeded_app_both["client"]
         stack = TestCliAuthRescopeSmoke._mint_pat("admin1", "admin@test.com", surface="stack")
         full = TestCliAuthRescopeSmoke._mint_pat("admin1", "admin@test.com", surface="all")
@@ -7629,6 +7629,8 @@ class TestBrainOverviewSmoke:
         assert unscoped.status_code == 200, unscoped.text
         assert scoped.json()["admin"] is None
         assert unscoped.json()["admin"] is not None
+        answers = next(p for p in scoped.json()["parts"] if p["id"] == "answers")
+        assert [page["id"] for page in answers["pages"]] == ["brain_score"]
 
     def test_conversations_analysed_needs_transcript_access(self, seeded_app_both, monkeypatch, super_admin_on):
         from src.repositories import use_pg
