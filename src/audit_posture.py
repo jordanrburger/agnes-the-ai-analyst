@@ -3678,6 +3678,7 @@ JOB_POSTURE: dict[str, str] = {
     "product-events-flush": "job.run",
     "product-events-prune": "job.run",
     "jobs-prune": "job.run",
+    "usage-turn-days-check": "job.run",
     "extraction-runs-prune": "job.run",
     "session-sensitivity-rate": "job.run",
     "product-events-unfinished-turns": "job.run",
