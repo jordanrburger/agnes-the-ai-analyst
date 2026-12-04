@@ -135,7 +135,6 @@ class ArtifactPagesPgRepository:
                     {"a": artifact_id, "ids": chain},
                 ).mappings():
                     picked[r["id"]] = dict(r)
-            truncated = False
             tiers: builtins.list[tuple[str, dict[str, Any]]] = []
             if chain:
                 tiers.append(("p.parent_page_id = :t", {"t": chain[0]}))
@@ -148,14 +147,11 @@ class ArtifactPagesPgRepository:
                         f"SELECT {cols} FROM artifact_pages p WHERE {live} AND {condition} "
                         f"AND p.id <> ALL(:have) ORDER BY {order} LIMIT :n"
                     ),
-                    {"a": artifact_id, "have": builtins.list(picked), "n": room + 1, **extra},
+                    {"a": artifact_id, "have": builtins.list(picked), "n": room, **extra},
                 ).mappings()
-                fetched = [dict(r) for r in rows]
-                if len(fetched) > room:
-                    truncated = True
-                for r in fetched[:room]:
-                    picked[r["id"]] = r
-            return builtins.list(picked.values()), truncated
+                for r in rows:
+                    picked[r["id"]] = dict(r)
+            return builtins.list(picked.values()), True
 
     def navigation_pages(
         self, artifact_id: str, *, limit: int = 50, offset: int = 0, tree: bool = False
