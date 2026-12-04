@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from connectors.bigquery.access import BqQueryTimeout
 from src.source_access import bq_references
 from src.source_access.bq_references import DryRun
 from src.source_access.refusals import SourceAccessRefusal
@@ -155,9 +156,14 @@ def test_an_unrecorded_bigquery_snapshot_is_withheld_while_anything_reads_as_eac
     assert live.snapshot(pub, "sessions")["rows"] == [[1]]
 
     _base_turns_passthrough(monkeypatch)
+    runner.bases = [(PROJECT, "ops", "events")]
+    runner.default = BqQueryTimeout(58)
+    monkeypatch.setattr(live, "next_allowed_at", lambda *a, **k: None)
+    live.refresh_shared(repos["pub"].get(pub["id"]), actor_user_id="u1")
 
     with pytest.raises(SourceAccessRefusal):
         live.snapshot(pub, "sessions")
+    assert live.manifest_for(pub)["queries"][0]["withheld"] is True
 
 
 def test_an_unrecorded_snapshot_without_bigquery_stays_served(svc, repos, live, monkeypatch):
@@ -303,3 +309,41 @@ def test_a_throttled_refresh_keeps_the_counts_of_a_served_row(svc, repos, live, 
     answer = live.refresh_shared(repos["pub"].get(pub["id"]), actor_user_id="u1")
 
     assert answer["results"]["sessions"]["row_count"] == 1
+
+
+def test_a_query_that_never_succeeded_shows_its_error_instead_of_a_refusal(svc, repos, live, runner, monkeypatch):
+    _base_turns_passthrough(monkeypatch)
+    pub = _bq_shared_artifact(svc, repos, live)
+    runner.default = BqQueryTimeout(58)
+    live.refresh_shared(pub, actor_user_id="u1")
+    assert repos["data"].get(pub["id"], "sessions")["source_bases"] is None
+    runner.bases = [(PROJECT, "ops", "events")]
+    monkeypatch.setattr(live, "next_allowed_at", lambda *a, **k: None)
+    live.refresh_shared(repos["pub"].get(pub["id"]), actor_user_id="u1")
+    monkeypatch.delattr(live, "next_allowed_at")
+
+    snap = live.snapshot(pub, "sessions")
+    entry = live.manifest_for(pub)["queries"][0]
+    answer = live.refresh_shared(repos["pub"].get(pub["id"]), actor_user_id="u1")
+
+    timeout = str(BqQueryTimeout(58))
+    assert timeout in snap["last_error"]
+    assert snap["rows"] == []
+    assert timeout in entry["last_error"]
+    assert "withheld" not in entry
+    assert answer["refreshed"] is False
+    assert timeout in answer["results"]["sessions"]["error"]
+
+
+def test_the_error_of_a_query_that_read_a_passthrough_base_stays_withheld(svc, repos, live, runner, monkeypatch):
+    _base_turns_passthrough(monkeypatch)
+    pub = _bq_shared_artifact(svc, repos, live)
+    runner.bases = [HR_BASE]
+    runner.default = RuntimeError("Bad int64 value: 'a value from the table'")
+    live.refresh_shared(pub, actor_user_id="u1")
+
+    with pytest.raises(SourceAccessRefusal):
+        live.snapshot(pub, "sessions")
+    entry = live.manifest_for(pub)["queries"][0]
+    assert entry["withheld"] is True
+    assert entry["last_error"] is None
