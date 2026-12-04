@@ -17,7 +17,7 @@ checks:
     - Lena Brandt
     cites:
     - supplier-onboarding-granite-peak-textiles.md
-    tools: &id001
+    tools:
     - collections_search
     - knowledge_search
 - id: find-terms
@@ -30,7 +30,9 @@ checks:
     - net 15
     cites:
     - supplier-contract-bluefin-webbing-co.md
-    tools: *id001
+    tools:
+    - collections_search
+    - knowledge_search
 - id: find-city
   tags:
   - find
@@ -41,7 +43,9 @@ checks:
     - Duluth
     cites:
     - supplier-profile-corvid-buckle-works.md
-    tools: *id001
+    tools:
+    - collections_search
+    - knowledge_search
 - id: find-defect
   tags:
   - find
@@ -52,7 +56,9 @@ checks:
     - zipper separation
     cites:
     - incident-report-cirrus-down-jacket.md
-    tools: *id001
+    tools:
+    - collections_search
+    - knowledge_search
 - id: find-incident-owner
   tags:
   - find
@@ -63,7 +69,9 @@ checks:
     - Eli Novak
     cites:
     - incident-report-talus-trail-runner.md
-    tools: *id001
+    tools:
+    - collections_search
+    - knowledge_search
 - id: find-campaign-lead
   tags:
   - find
@@ -74,7 +82,9 @@ checks:
     - Jun Takeda
     cites:
     - campaign-brief-basecamp-days.md
-    tools: *id001
+    tools:
+    - collections_search
+    - knowledge_search
 - id: find-discount
   tags:
   - find
@@ -85,7 +95,9 @@ checks:
     - 30 percent off
     cites:
     - campaign-brief-summit-week.md
-    tools: *id001
+    tools:
+    - collections_search
+    - knowledge_search
 - id: find-rating
   tags:
   - find
@@ -96,7 +108,9 @@ checks:
     - 2.5 out of 5
     cites:
     - store-review-old-quarry-store.md
-    tools: *id001
+    tools:
+    - collections_search
+    - knowledge_search
 - id: list-supplies
   tags:
   - list
@@ -108,7 +122,9 @@ checks:
     - Lichen Merino Base Layer
     cites:
     - supplier-contract-alder-creek-fabrics.md
-    tools: *id001
+    tools:
+    - collections_search
+    - knowledge_search
 - id: list-campaign-stores
   tags:
   - list
@@ -120,7 +136,9 @@ checks:
     - Riverbend Plaza
     cites:
     - campaign-rollout-trailhead-spring.md
-    tools: *id001
+    tools:
+    - collections_search
+    - knowledge_search
 - id: list-stocked
   tags:
   - list
@@ -133,7 +151,9 @@ checks:
     - Dune Sun Hoodie
     cites:
     - stocking-plan-harbor-street-store.md
-    tools: *id001
+    tools:
+    - collections_search
+    - knowledge_search
 - id: list-owner-suppliers
   tags:
   - list
@@ -154,7 +174,9 @@ checks:
     - supplier-onboarding-lodgepole-frames.md
     - supplier-onboarding-marram-canvas-co.md
     - supplier-onboarding-nettlebed-insulation.md
-    tools: *id001
+    tools:
+    - collections_search
+    - knowledge_search
 - id: list-defect-products
   tags:
   - list
@@ -173,7 +195,9 @@ checks:
     - incident-report-quillback-gaiters.md
     - incident-report-starling-sleeping-pad.md
     - incident-report-talus-trail-runner.md
-    tools: *id001
+    tools:
+    - collections_search
+    - knowledge_search
 - id: list-region-stores
   tags:
   - list
@@ -188,7 +212,9 @@ checks:
     - store-profile-bellwether-square-store.md
     - store-profile-cedar-junction-store.md
     - store-profile-harbor-street-store.md
-    tools: *id001
+    tools:
+    - collections_search
+    - knowledge_search
 - id: list-lead-campaigns
   tags:
   - list
@@ -213,7 +239,9 @@ checks:
     - campaign-brief-summit-week.md
     - campaign-brief-thaw-out.md
     - campaign-brief-wild-weekend.md
-    tools: *id001
+    tools:
+    - collections_search
+    - knowledge_search
 - id: list-ops-stores
   tags:
   - list
@@ -232,7 +260,9 @@ checks:
     - store-review-lakeshore-commons-store.md
     - store-review-millrace-store.md
     - store-review-riverbend-plaza-store.md
-    tools: *id001
+    tools:
+    - collections_search
+    - knowledge_search
 - id: count-net45
   tags:
   - count
@@ -247,10 +277,9 @@ checks:
     - supplier-contract-gullwing-polymers.md
     - supplier-contract-kestrel-coatings.md
     - supplier-contract-lodgepole-frames.md
-    tools: &id002
+    tools:
     - collections_document_counts
     - collections_exhaustive_query
-    - collections_search
 - id: count-line
   tags:
   - count
@@ -265,7 +294,9 @@ checks:
     - product-note-marten-ski-glove.md
     - product-note-plover-trail-sandal.md
     - product-note-tamarack-fleece.md
-    tools: *id002
+    tools:
+    - collections_document_counts
+    - collections_exhaustive_query
 - id: count-launch
   tags:
   - count
@@ -282,7 +313,9 @@ checks:
     - product-note-sedge-rain-shell.md
     - product-note-starling-sleeping-pad.md
     - product-note-wren-insulated-bottle.md
-    tools: *id002
+    tools:
+    - collections_document_counts
+    - collections_exhaustive_query
 - id: count-buckle
   tags:
   - count
@@ -296,7 +329,9 @@ checks:
     - incident-report-heron-packraft.md
     - incident-report-rime-softshell.md
     - incident-report-vireo-headlamp.md
-    tools: *id002
+    tools:
+    - collections_document_counts
+    - collections_exhaustive_query
 - id: count-incidents
   tags:
   - count
@@ -313,7 +348,9 @@ checks:
     - incident-report-plover-trail-sandal.md
     - incident-report-ridgeline-40l-pack.md
     - incident-report-starling-sleeping-pad.md
-    tools: *id002
+    tools:
+    - collections_document_counts
+    - collections_exhaustive_query
 - id: count-discount
   tags:
   - count
@@ -327,7 +364,9 @@ checks:
     - campaign-brief-long-light.md
     - campaign-brief-rain-ready.md
     - campaign-brief-wild-weekend.md
-    tools: *id002
+    tools:
+    - collections_document_counts
+    - collections_exhaustive_query
 - id: exact-defect
   tags:
   - exact
@@ -342,7 +381,9 @@ checks:
     - incident-report-arete-chalk-bag.md
     - incident-report-petrel-windbreaker.md
     - incident-report-thistle-rain-pant.md
-    tools: *id001
+    tools:
+    - collections_search
+    - knowledge_search
 - id: exact-terms
   tags:
   - exact
@@ -361,7 +402,9 @@ checks:
     - supplier-contract-fernhollow-zippers.md
     - supplier-contract-juniper-thread-mills.md
     - supplier-contract-quarry-lane-metals.md
-    tools: *id001
+    tools:
+    - collections_search
+    - knowledge_search
 - id: exact-line
   tags:
   - exact
@@ -376,7 +419,9 @@ checks:
     - product-note-arete-chalk-bag.md
     - product-note-starling-sleeping-pad.md
     - product-note-thistle-rain-pant.md
-    tools: *id001
+    tools:
+    - collections_search
+    - knowledge_search
 - id: exact-season
   tags:
   - exact
@@ -399,7 +444,9 @@ checks:
     - product-note-marten-ski-glove.md
     - product-note-spruce-hammock.md
     - product-note-vireo-headlamp.md
-    tools: *id001
+    tools:
+    - collections_search
+    - knowledge_search
 - id: cs-owner
   tags:
   - czech
@@ -411,7 +458,9 @@ checks:
     - Maya Stone
     cites:
     - supplier-onboarding-alder-creek-fabrics.md
-    tools: *id001
+    tools:
+    - collections_search
+    - knowledge_search
 - id: cs-city
   tags:
   - czech
@@ -423,7 +472,9 @@ checks:
     - Halifax
     cites:
     - supplier-profile-driftwood-foam-supply.md
-    tools: *id001
+    tools:
+    - collections_search
+    - knowledge_search
 - id: cs-lead
   tags:
   - czech
@@ -435,7 +486,9 @@ checks:
     - Devika Patel
     cites:
     - campaign-brief-first-frost.md
-    tools: *id001
+    tools:
+    - collections_search
+    - knowledge_search
 - id: cs-stocked
   tags:
   - czech
@@ -449,7 +502,9 @@ checks:
     - Dune Sun Hoodie
     cites:
     - stocking-plan-harbor-street-store.md
-    tools: *id001
+    tools:
+    - collections_search
+    - knowledge_search
 - id: cs-owner-suppliers
   tags:
   - czech
@@ -471,7 +526,9 @@ checks:
     - supplier-onboarding-lodgepole-frames.md
     - supplier-onboarding-marram-canvas-co.md
     - supplier-onboarding-nettlebed-insulation.md
-    tools: *id001
+    tools:
+    - collections_search
+    - knowledge_search
 - id: cs-defect
   tags:
   - czech
@@ -489,32 +546,42 @@ checks:
     - incident-report-heron-packraft.md
     - incident-report-rime-softshell.md
     - incident-report-vireo-headlamp.md
-    tools: *id001
+    tools:
+    - collections_search
+    - knowledge_search
 - id: none-revenue
   tags:
   - none
   question: What is the annual revenue of Granite Peak Textiles?
   expect:
     kind: refusal
-    tools: *id001
+    tools:
+    - collections_search
+    - knowledge_search
 - id: none-ceo
   tags:
   - none
   question: Who is the chief executive of Bluefin Webbing Co?
   expect:
     kind: refusal
-    tools: *id001
+    tools:
+    - collections_search
+    - knowledge_search
 - id: none-store
   tags:
   - none
   question: What score did the latest review give the Kingfisher Wharf store?
   expect:
     kind: refusal
-    tools: *id001
+    tools:
+    - collections_search
+    - knowledge_search
 - id: none-campaign
   tags:
   - none
   question: Který produkt propaguje kampaň Midnight Harvest?
   expect:
     kind: refusal
-    tools: *id001
+    tools:
+    - collections_search
+    - knowledge_search
