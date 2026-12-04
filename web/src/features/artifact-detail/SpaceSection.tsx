@@ -1,5 +1,5 @@
 import { Button } from '@keboola/design'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { TitleCell, IndexSection, Note } from '../../patterns'
 import { toast } from '../../patterns/toast'
@@ -8,6 +8,7 @@ import { KEYS, type ArtifactDetailApi } from './api'
 import { AddArtifactsDialog, offerUndo } from './AddArtifactsDialog'
 import { InSpaces, lockedNote } from './InSpaces'
 import { SpaceCuration } from './SpaceCuration'
+import { useParentSpacesQuery, useSpaceMembersQuery } from './spaceQueries'
 import { spaceManageHref, spaceReaderHref, memberSpacePath } from './model'
 import { humanError } from '../../api/errorMessages'
 import { useUrlSearchTerm } from '../../patterns/listState'
@@ -40,15 +41,8 @@ export function SpaceSection({
   const [membershipDirty, setMembershipDirty] = useState(false)
   const [membershipGeneration, setMembershipGeneration] = useState(0)
   const { term: memberSearch, setTerm: setMemberSearch } = useUrlSearchTerm('space_items_q')
-  const members = useQuery({
-    queryKey: ['artifact-detail', artifactId, 'space-members'],
-    queryFn: () => client.spaceMembers(artifactId),
-    enabled,
-  })
-  const parents = useQuery({
-    queryKey: ['artifact-detail', artifactId, 'spaces'],
-    queryFn: () => client.spaces(artifactId),
-  })
+  const members = useSpaceMembersQuery(client, artifactId, enabled)
+  const parents = useParentSpacesQuery(client, artifactId)
   const spaces = useAllSpaces(() => client.allSpaces(), enabled && canEdit && pickerOpen)
   const locked = members.data?.locked_count ?? 0
   const refresh = async () => {

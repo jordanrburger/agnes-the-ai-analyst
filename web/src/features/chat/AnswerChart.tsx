@@ -1,10 +1,10 @@
-import { Button, Tooltip } from '@keboola/design'
-import { AreaChart, BarChart, LineChart, PieChart } from '@keboola/design/charts'
+import { Button, ButtonInline, Tooltip } from '@keboola/design'
+import { CatchBoundary } from '@tanstack/react-router'
 import { ChartColumn, ChartLine, ChartPie, Copy, Download, Maximize2 } from '@keboola/design/icons'
-import { memo, useState, type ReactNode } from 'react'
+import { lazy, memo, Suspense, useState, type ReactNode } from 'react'
 import { ChatCaption, ChatFigure } from '../../patterns'
 import { DialogShell } from '../../patterns/DialogShell'
-import { formatNumber, formatPercent } from '../../patterns/numberFormat'
+import { StateView } from '../../patterns/StateView'
 import { pluralize } from '../../patterns/pluralize'
 import { copyText } from '../../patterns/useCopy'
 import { downloadText } from './AnswerDataTable'
@@ -13,11 +13,6 @@ import type { AnswerChartSpec } from './chartSpec'
 import { readableName } from './stepLabels'
 
 const HEIGHT = 260
-
-const formatterOf = (unit: AnswerChartSpec['unit']) => (value: number) =>
-  unit === 'percent'
-    ? formatPercent(value / 100, { digits: 1 })
-    : formatNumber(value, { compact: Math.abs(value) >= 10_000, digits: 1 })
 
 const ICONS = {
   bar: <ChartColumn />,
@@ -42,41 +37,33 @@ const fileName = (title: string) =>
       .replace(/^-|-$/g, '') || 'agnes-chart'
   }.csv`
 
-const Plot = ({ spec, height }: { spec: AnswerChartSpec; height: number }) => {
-  const valueFormatter = formatterOf(spec.unit)
-  const pivoted = spec.columns.length === 3
-  const series = spec.series.map((key) => {
-    const slot = spec.colors?.[key]
-    return {
-      dataKey: key,
-      name: pivoted ? key : readableName(key),
-      ...(slot === undefined ? {} : { color: ((slot % 5) + 1) as 1 | 2 | 3 | 4 | 5 }),
+const Plot = lazy(() =>
+  import('./AnswerChartPlot').then((module) => ({ default: module.AnswerChartPlot })),
+)
+
+const chartResetKey = () => 'answer-chart'
+const ChartLoadFailed = () => (
+  <StateView
+    state="failed"
+    message="The chart could not load."
+    size="inline"
+    action={
+      <ButtonInline type="button" onClick={() => window.location.reload()}>
+        Reload page
+      </ButtonInline>
     }
-  })
-  const legend = spec.series.length > 1
-  if (spec.kind === 'pie')
-    return (
-      <PieChart
-        data={spec.data}
-        nameKey={spec.xKey}
-        dataKey={spec.series[0] ?? ''}
-        innerRadius="58%"
-        height={height}
-        valueFormatter={valueFormatter}
-      />
-    )
-  const common = {
-    data: spec.data,
-    xKey: spec.xKey,
-    series,
-    height,
-    showLegend: legend,
-    valueFormatter,
-  }
-  if (spec.kind === 'line') return <LineChart {...common} />
-  if (spec.kind === 'area') return <AreaChart {...common} />
-  return <BarChart {...common} stacked={spec.kind === 'stacked'} />
-}
+  />
+)
+
+const ChartPlot = ({ spec, height }: { spec: AnswerChartSpec; height: number }) => (
+  <div style={{ minHeight: height }}>
+    <CatchBoundary getResetKey={chartResetKey} errorComponent={ChartLoadFailed}>
+      <Suspense fallback={<StateView state="loading" message="Loading chart…" size="inline" />}>
+        <Plot spec={spec} height={height} />
+      </Suspense>
+    </CatchBoundary>
+  </div>
+)
 
 export const AnswerChart = memo(function AnswerChart({
   spec,
@@ -156,7 +143,7 @@ export const AnswerChart = memo(function AnswerChart({
         />
       }
     >
-      <Plot spec={spec} height={height} />
+      <ChartPlot spec={spec} height={height} />
       {expandable && (
         <DialogShell
           open={expanded}
@@ -165,7 +152,7 @@ export const AnswerChart = memo(function AnswerChart({
           onDismiss={() => setExpanded(false)}
           actions={null}
         >
-          {expanded && <Plot spec={spec} height={420} />}
+          {expanded && <ChartPlot spec={spec} height={420} />}
         </DialogShell>
       )}
     </ChatFigure>

@@ -337,7 +337,11 @@ If your admin has turned on the friendly-competition section of the
 [Activity center](/me/activity), people there are ranked by the tokens their
 sessions used in the selected period, then by their prompt count, then by
 their active days. A prompt is a message the person typed to an agent; tool
-results and messages the agent or its app add on their own do not count. Each person's team there is either their groups or, when
+results and messages the agent or its app add on their own do not count. When
+your admin has also turned on **Show how many Claude organizations each
+person used**, the ranking shows how many different Claude organizations each listed
+person's Claude Code sessions reported in the period; the organization ids
+themselves are never shown. Each person's team there is either their groups or, when
 your admin turned the directory on and chose it, their unit from the
 directory your admin imported. The team totals there never single anyone
 out: a team with fewer than 5 people is not listed on its own, its people
@@ -368,7 +372,8 @@ Your admin can let everyone see everyone's sessions. Then everyone who can open
 {{ brand }}'s usage tables can list your Claude Code, Codex and web chat
 sessions: your e-mail, the exact time each session started and ended, how long
 you were active, how many messages, tool calls, skills, subagents and MCP calls
-it had, the main model and the tokens it used. So they can see when you worked.
+it had, the main model, the tokens it used and which Claude account it ran under
+(your company's, another account or none). So they can see when you worked.
 They do not see what you typed or got back, your folders, which tools or skills
 you used by name, your per-turn record or your costs; those stay yours and your
 admins'. A session you marked private with `/agnes-private` (Codex:

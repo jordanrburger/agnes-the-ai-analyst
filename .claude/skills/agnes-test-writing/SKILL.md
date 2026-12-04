@@ -118,7 +118,8 @@ the weekly report shows, never a target.
 
 `tests/test_test_value_ratchet.py` fails CI on the kinds it can detect in a new test: no assertion,
 a copy or near copy of another test in the same file, a read of one source file with a string
-assertion, a fixed sleep, a started process, an own app. Never raise a count in
+assertion, a fixed sleep, a started process, an own app, a comparison of whole rows read before a
+migration call with whole rows read after it. Never raise a count in
 `tests/test_value_ratchet_frozen.json` to get past it.
 
 | Kind | Instead |

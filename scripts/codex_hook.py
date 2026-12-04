@@ -23,8 +23,10 @@ PR_COMMAND_PATTERN = r"\b(?:git\s+push|gh\s+pr\s+(?:create|ready|merge))\b"
 VENV_PYTHON = os.path.join(".venv", "bin", "python")
 RULES_DIR = os.path.join(".claude", "rules")
 UI_GATE_SCRIPT = os.path.join("scripts", "dev", "ui_review_gate.py")
+AUTH_FAILURE_SCRIPT = os.path.join("scripts", "dev", "auth_failure_hook.py")
 FEATURE_SWITCH_SCRIPT = os.path.join("scripts", "dev", "feature_switch_prompt_hook.py")
 PROTOTYPE_MODE_SCRIPT = os.path.join("scripts", "dev", "prototype_mode.py")
+WEB_TYPECHECK_SCRIPT = os.path.join("scripts", "dev", "web_typecheck.py")
 PR_GUARDS_SCRIPT = os.path.join("scripts", "dev", "pre_pr_guards.py")
 STATE_DIR = Path(tempfile.gettempdir()) / "agnes-codex-rules"
 _EVENTS = ("post-tool-use", "pre-tool-use", "stop", "subagent-stop", "user-prompt-submit")
@@ -304,6 +306,26 @@ def ui_gate(root: str, event: str, payload: dict) -> str:
     return json.dumps(decision) + "\n" if decision else ""
 
 
+def web_typecheck_message(root: str, payload: dict, event: str) -> str:
+    try:
+        module = _module(root, WEB_TYPECHECK_SCRIPT, "web_typecheck")
+        output = module.stop_output(payload, event, os.environ.get("CLAUDE_PROJECT_DIR")) if module is not None else ""
+    except Exception as error:  # noqa: BLE001
+        return f"Web typecheck did not run: {WEB_TYPECHECK_SCRIPT} failed to load: {error!r}"
+    if module is None:
+        return f"Web typecheck did not run: {WEB_TYPECHECK_SCRIPT} could not be loaded"
+    return str(json.loads(output).get("systemMessage", "")) if output else ""
+
+
+def with_web_typecheck(gate_output: str, message: str) -> str:
+    if not message:
+        return gate_output
+    decision = json.loads(gate_output) if gate_output.strip() else {}
+    earlier = decision.get("systemMessage")
+    decision["systemMessage"] = f"{earlier}\n\n{message}" if earlier else message
+    return json.dumps(decision) + "\n"
+
+
 def _module(root: str, rel: str, name: str):
     spec = importlib.util.spec_from_file_location(name, os.path.join(root, rel))
     if spec is None or spec.loader is None:
@@ -362,6 +384,13 @@ def prompt_contexts(root: str, payload: dict) -> str:
     return json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}}) + "\n"
 
 
+def auth_failure_output(root: str, payload: dict) -> str:
+    text = _context(root, AUTH_FAILURE_SCRIPT, "auth_failure_hook", payload)
+    if not text:
+        return ""
+    return json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": text}}) + "\n"
+
+
 def main(argv: list[str]) -> int:
     if len(argv) != 2 or argv[1] not in _EVENTS:
         sys.stderr.write(
@@ -382,11 +411,14 @@ def main(argv: list[str]) -> int:
         sys.stdout.write(prompt_contexts(root, payload))
         return 0
     if argv[1] in ("stop", "subagent-stop"):
-        sys.stdout.write(ui_gate(root, argv[1], payload))
+        sys.stdout.write(
+            with_web_typecheck(ui_gate(root, argv[1], payload), web_typecheck_message(root, payload, argv[1]))
+        )
         return 0
     if argv[1] == "post-tool-use" and payload.get("tool_name") == "Bash":
         noticed = ui_gate(root, "post-shell", payload)
-        sys.stdout.write(joined_contexts(noticed, pr_next_step_output(payload, root)))
+        others = joined_contexts(noticed, pr_next_step_output(payload, root))
+        sys.stdout.write(joined_contexts(auth_failure_output(root, payload), others))
         return 0
     if argv[1] == "post-tool-use":
         code, message = post_tool_use(payload, root)

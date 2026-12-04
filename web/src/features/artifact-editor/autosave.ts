@@ -6,11 +6,12 @@ import {
   isUpgrading,
   readableError,
   retryAfterSeconds,
-  STILL_UNREACHABLE,
-  UNREACHABLE_STATUS,
-  UPDATING_STATUS,
+  stillUnreachable,
+  unreachableStatus,
+  updatingStatus,
   type Draft,
 } from './api'
+import { currentBrand } from '../../brand'
 
 export type SaveState = 'saved' | 'unsaved' | 'saving' | 'offline' | 'failed' | 'conflict'
 
@@ -264,11 +265,13 @@ export class Autosaver {
       const since = this.outageSince ?? Date.now()
       this.outageSince = since
       if (Date.now() - since >= OUTAGE_WARNING_MS)
-        this.options.onStatus({ state: 'offline', message: STILL_UNREACHABLE })
+        this.options.onStatus({ state: 'offline', message: stillUnreachable(currentBrand().full) })
       else
         this.options.onStatus({
           state: 'unsaved',
-          message: isUpgrading(error) ? UPDATING_STATUS : UNREACHABLE_STATUS,
+          message: isUpgrading(error)
+            ? updatingStatus(currentBrand().full)
+            : unreachableStatus(currentBrand().full),
         })
       this.hold(retryAfterSeconds(error) * 1000)
       return 'offline'
@@ -279,7 +282,7 @@ export class Autosaver {
       const since = this.outageSince ?? Date.now()
       this.outageSince = since
       if (Date.now() - since >= OUTAGE_WARNING_MS)
-        this.options.onStatus({ state: 'offline', message: STILL_UNREACHABLE })
+        this.options.onStatus({ state: 'offline', message: stillUnreachable(currentBrand().full) })
       else this.options.onStatus({ state: 'offline' })
       this.hold(this.options.retryMs ?? 5000)
       return 'offline'

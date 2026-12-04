@@ -13,6 +13,7 @@ from cli.commands.admin_sensitivity_key import admin_sensitivity_key_app
 from cli.commands.session_ratings import sensitivity_backfill
 from cli.commands.admin_analytics import analytics_app as admin_analytics_app
 from cli.commands.admin_artifact_guests import admin_artifact_guests_app
+from cli.commands.admin_brain_artifacts import admin_brain_artifacts_app
 from cli.commands.admin_artifacts import admin_artifacts_app
 from cli.commands.admin_ask import ask as admin_ask
 from cli.commands.admin_autodoc import autodoc_tables
@@ -40,6 +41,7 @@ from cli.commands.admin_memory_domain import admin_memory_domain_app
 from cli.commands.admin_metrics import admin_metrics_app
 from cli.commands.admin_news import admin_news_app
 from cli.commands.admin_ops_export import admin_ops_export_app
+from cli.commands.admin_mirror import admin_mirror_app
 from cli.commands.admin_process import admin_process_app
 from cli.commands.admin_product_events import admin_product_events_app
 from cli.commands.admin_cards import admin_cards_app
@@ -183,9 +185,21 @@ admin_app.add_typer(
     rich_help_panel=_SECTION_CONTENT,
 )
 admin_app.add_typer(
+    admin_brain_artifacts_app,
+    name="brain-artifacts",
+    help="Add the Final artifacts that were never decided to the Brain, in batches.",
+    rich_help_panel=_SECTION_CONTENT,
+)
+admin_app.add_typer(
     admin_ops_export_app,
     name="ops-export",
     help="Configure and monitor the ops export to Keboola Storage.",
+    rich_help_panel=_SECTION_MONITORING,
+)
+admin_app.add_typer(
+    admin_mirror_app,
+    name="mirror",
+    help="Copy sessions and Brain knowledge from a source instance (instance mirror).",
     rich_help_panel=_SECTION_MONITORING,
 )
 admin_app.add_typer(

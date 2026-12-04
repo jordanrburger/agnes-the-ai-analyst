@@ -2135,7 +2135,9 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
         )
     if agent_row is not None:
         utility_models = getattr(chat_cfg, "agent_api_utility_models", []) or []
-        if vertex_target is not None:
+        if native_copilot and (agent_row.get("model_provider") is not None or agent_row.get("model_requires_provider")):
+            model_err = "model_not_allowed"
+        elif vertex_target is not None:
             model_err = check_model_value(vertex_target.model, agent_row, utility_models)
         else:
             model_err = check_model(raw_body, agent_row, utility_models)
@@ -2499,9 +2501,10 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
         if routed_attempt is not None:
             planned = routed_attempt
 
-            async def authorize_body(planned=planned):
+            async def authorize_body(begin_claim: Callable[[], None], planned=planned):
                 await require_native_copilot_rollout()
                 current_row, current_agent, _ = await _routing_authority(request, raw_body, chat_cfg)
+                begin_claim()
                 authorized = await prepare_routed_attempt(
                     current_row,
                     raw_body,
@@ -2561,7 +2564,8 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
                                     await routed_body.aclose()
                         except TimeoutError as exc:
                             raise httpx.WriteTimeout(
-                                "Routed provider body dispatch deadline reached", request=upstream_req
+                                f"Routed provider body dispatch deadline reached during {routed_body.phase}",
+                                request=upstream_req,
                             ) from exc
                 finally:
                     if routed_body is not None:

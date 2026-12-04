@@ -5,6 +5,7 @@ import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { SLIDE_BREAK_RULE_STYLE, SLIDE_BREAK_STYLE } from '../editorStyle'
 import { topLevelStarts } from '../transaction'
+import { currentBrand } from '../../../brand'
 
 export const OUTLINE_BUDGET = 3300
 export const MAX_BLOCKS = 300
@@ -83,7 +84,10 @@ const TEXTLESS: ReadonlySet<SlideBlockType> = new Set(['image', 'diagram', 'html
 
 export function buildOutline(doc: PmNode): OutlineResult {
   if (doc.childCount < 2) {
-    return { ok: false, reason: 'Write a few paragraphs first, then ask Agnes to split them.' }
+    return {
+      ok: false,
+      reason: `Write a few paragraphs first, then ask ${currentBrand().full} to split them.`,
+    }
   }
   if (doc.childCount > MAX_BLOCKS) return { ok: false, reason: TOO_LONG }
   const raw: SlideBlock[] = []

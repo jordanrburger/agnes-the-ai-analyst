@@ -56,6 +56,13 @@ What the launcher does, in order:
    listens on it or on its Postgres port and no other checkout owns its run
    dir. Every helper (`doctor.sh`, `cli.sh`, `cleanup.sh`, `port.sh`, ...)
    then finds the same port for this checkout without being told.
+   Each launch also records its run dir next to that port (`<key>.run`).
+   Only the UI flow gate reads the pair: it takes the instance the record
+   names when that instance belongs to this checkout and is running, so a
+   hook whose environment says `AGNES_VERIFY_PORT=auto` still finds an
+   instance launched on another port, and it prints its capture commands
+   with that `AGNES_VERIFY_PORT` and `AGNES_VERIFY_RUN_DIR`. It only reads;
+   the helpers resolve the port as described here.
    `AGNES_VERIFY_PORT=<n>` or `auto` (the derived port) pins it and refuses a
    taken port instead; pass the same value to every helper. A uvicorn left on
    the port by an earlier launch of the same checkout is stopped and replaced.
@@ -390,6 +397,11 @@ every capture, after the page settles:
 else a label or the visible text), `--press <keys>` (`Escape`, `Control+K`),
 `--fill '<field label>=<text>'`, `--wait <text>` (until that text is visible).
 A step that finds nothing fails the path with a line naming it.
+`--frame <text>` runs every step inside the frame whose address contains that
+text instead of the page itself, for content the app shows in a frame such as
+an artifact in the reader (`--frame artifacts.localhost`); `--press` first
+gives that frame the focus, unless a control in it already has it. When no
+frame matches, the path fails with a line listing the frames the page has.
 
 The browser is Playwright's bundled Chromium from `.venv`; when it is not
 installed, the system Google Chrome. With neither, it stops with
@@ -407,6 +419,13 @@ a template's detail on an instance with no agents yet:
 ```bash
 .claude/skills/verify-agnes-app/scripts/look.sh --label templates \
   --click "Browse all templates (12)" --click "Anomaly watcher" /agents
+```
+
+An artifact's expanded view, whose button is inside the reader's frame:
+
+```bash
+.claude/skills/verify-agnes-app/scripts/look.sh --label expanded \
+  --frame artifacts.localhost --click "Expand" /artifacts/<id>
 ```
 
 The report then says where the steps ended (`then at

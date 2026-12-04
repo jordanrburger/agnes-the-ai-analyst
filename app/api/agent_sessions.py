@@ -114,9 +114,11 @@ from app.chat.manager import (
     Delivery,
     SessionNotFound,
     SessionRuntimeUnavailable,
+    session_refusal_detail,
     get_current_chat_manager,
     is_blank_message,
 )
+from app.chat.presentation import parse as presentation_parse
 from app.chat.streaming_sink import StreamingSink
 from app.chat.structured_output import schema_directive
 from app.chat.types import Surface
@@ -324,6 +326,11 @@ class SendSessionMessageBody(BaseModel):
     #: that deserves its own task rather than a rushed fit here. Deferred,
     #: not forgotten — filed as a natural Task 7 follow-up.
     response_format: dict[str, Any] | None = None
+    presentation: str | None = Field(
+        default=None,
+        description='Optional presentation hint for this message only. "mobile" asks for a short answer that fits '
+        "a phone screen; other values are ignored. Never changes the session's surface or authority.",
+    )
 
     #: Opt-in interactivity (spec Decision 2). When true, THIS request's
     #: `StreamingSink` advertises `supports_approvals`, so an approval or
@@ -932,7 +939,9 @@ async def post_session_message(
         await manager.attach(session_id, sink)
     except SessionRuntimeUnavailable as exc:
         await _release_lease()
-        raise HTTPException(status_code=409, detail={"code": exc.code, "message": str(exc)}) from exc
+        raise HTTPException(
+            status_code=409, detail={"code": exc.code, "message": str(exc), **session_refusal_detail(exc)}
+        ) from exc
     except SessionNotFound as err:
         # attach() raised before seating the sink (see its docstring: every
         # branch that seats the sink returns immediately after) — nothing to
@@ -958,7 +967,11 @@ async def post_session_message(
         raise HTTPException(status_code=409, detail={"code": "turn_in_flight"})
 
     try:
-        output_kwargs = {"response_format": body.response_format} if body.response_format is not None else {}
+        output_kwargs: dict[str, Any] = (
+            {"response_format": body.response_format} if body.response_format is not None else {}
+        )
+        if (presentation := presentation_parse(body.presentation)) is not None:
+            output_kwargs["presentation"] = presentation
         await manager.send_user_message(
             session_id, effective_input, sender_email=principal.user["email"], **output_kwargs
         )
@@ -967,7 +980,9 @@ async def post_session_message(
             await manager.detach_sink(session_id, sink)
         finally:
             await _release_lease()
-        raise HTTPException(status_code=409, detail={"code": exc.code, "message": str(exc)}) from exc
+        raise HTTPException(
+            status_code=409, detail={"code": exc.code, "message": str(exc), **session_refusal_detail(exc)}
+        ) from exc
     except ConcurrencyCapHit as exc:
         # TEAG-214: this send would have resumed an idle/awaiting-answer
         # session into a running turn while the sender is already at their
@@ -993,7 +1008,9 @@ async def post_session_message(
             status = 422 if reason in ("message_too_long", "message_empty") else 429
             raise HTTPException(status_code=status, detail={"code": reason}) from exc
         if isinstance(exc, SessionRuntimeUnavailable):
-            raise HTTPException(status_code=409, detail={"code": exc.code, "message": str(exc)}) from exc
+            raise HTTPException(
+                status_code=409, detail={"code": exc.code, "message": str(exc), **session_refusal_detail(exc)}
+            ) from exc
         raise
     except Exception:
         # Unlike attach() above, the sink IS seated by this point (attach()

@@ -546,6 +546,11 @@ if [ -n "$EXTRACT_CID" ]; then
       || logger -t agnes-auto-upgrade "WARN: failed to extract $f from $IMAGE — keeping existing /opt/agnes/$f"
   done
 fi
+SPA_PUBLISHER=""
+if [ -n "$EXTRACT_CID" ] && extract_host_artifact scripts/ops/agnes_publish_spa_assets.py /opt/agnes/scripts/ops/agnes_publish_spa_assets.py; then
+  SPA_PUBLISHER=/opt/agnes/scripts/ops/agnes_publish_spa_assets.py
+fi
+
 RELEASE_CONFIG_HASH=$(agnes_config_hash /opt/agnes)
 CONFIG_HASH_FILE="${STATE_DIR}/config-hash"
 publish_config_hash() {
@@ -1173,6 +1178,14 @@ else
 fi
 
 TAG_ID=$(docker images --no-trunc --format '{{.ID}}' "$IMAGE" | head -1)
+if [ -n "$SPA_PUBLISHER" ] && [ -n "$TAG_ID" ]; then
+    EXTRACT_IMAGE_ID=$(docker inspect --format '{{.Image}}' "$EXTRACT_CID" 2>/dev/null || true)
+    if [ "$EXTRACT_IMAGE_ID" != "$TAG_ID" ]; then
+        logger -t agnes-auto-upgrade "image tag moved while refreshing host configuration — retrying next tick"
+        exit 0
+    fi
+fi
+
 # No local tag image (pull failed on a fresh host) → nothing to compare,
 # skip. No running reference container → recreate (compose up starts it).
 IMAGE_DRIFT=0
@@ -1217,6 +1230,38 @@ fi
 ROLLOUT_PENDING=0
 [ -f "$ROLLOUT_MARKER" ] && ROLLOUT_PENDING=1
 
+publish_spa_assets() {
+    local store=/opt/agnes/static/spa-static marker=/opt/agnes/static/spa-static/.image service cid
+    local publisher="$SPA_PUBLISHER" status=0
+    local previous=()
+    command -v agnes_publish_spa_or_detach >/dev/null 2>&1 || return 0
+    [ -n "$TAG_ID" ] || return 0
+    grep -qxE 'caddy|caddy-mtier' <<<"$RESOLVED_SERVICES" || return 0
+    if [ -n "$publisher" ]; then
+        [ "$(cat "$marker" 2>/dev/null || true)" != "$TAG_ID" ] || return 0
+        for service in "${DRIFT_REF_SERVICES[@]}"; do
+            case "$service" in worker*) continue ;; esac
+            if ! cid=$(docker compose ps -q "$service" | head -1); then
+                publisher=""
+                break
+            fi
+            [ -z "$cid" ] || previous+=("$cid")
+        done
+    elif [ ! -e "$store" ] && [ ! -L "$store" ]; then
+        return 0
+    fi
+    agnes_publish_spa_or_detach "$publisher" "$store" "$EXTRACT_CID" ${previous[@]+"${previous[@]}"} || status=$?
+    case "$status" in
+        0)
+            if ! (printf '%s\n' "$TAG_ID" > "$marker.new" && mv -f "$marker.new" "$marker"); then
+                logger -t agnes-auto-upgrade "WARN: SPA asset publication marker could not be recorded — will retry next tick"
+            fi
+            ;;
+        2) logger -t agnes-auto-upgrade "WARN: SPA publication failed; the application will serve its assets" ;;
+        *) return 1 ;;
+    esac
+}
+
 if [ "$IMAGE_DRIFT" = "1" ] || [ "$CONFIG_DRIFT" = "1" ] || [ "$ROLLOUT_PENDING" = "1" ]; then
     REASON=()
     [ "$IMAGE_DRIFT" = "1" ] && REASON+=("image drift")
@@ -1260,6 +1305,11 @@ if [ "$IMAGE_DRIFT" = "1" ] || [ "$CONFIG_DRIFT" = "1" ] || [ "$ROLLOUT_PENDING"
                 exit 0
             fi
         fi
+    fi
+
+    if ! publish_spa_assets; then
+        send_rollout_alert "agnes-auto-upgrade: unsafe SPA store could not be detached; serving containers were not replaced"
+        exit 1
     fi
 
     if [ "$CHAT_PROVIDER" = "docker" ]; then
@@ -1340,6 +1390,7 @@ if [ "$IMAGE_DRIFT" = "1" ] || [ "$CONFIG_DRIFT" = "1" ] || [ "$ROLLOUT_PENDING"
     # top of the next tick — 5 minutes, versus never on a box that stops
     # drifting. See the prune block above the pull.)
 else
+    publish_spa_assets || logger -t agnes-auto-upgrade "WARN: unsafe SPA store could not be detached; will retry next tick"
     # No pending drift on this tick, so any deferral clock belongs to a drift
     # that is gone — a stable tag rolled back onto the running image, or a
     # config file reverted to the applied hash. DEFER_MARKER timestamps the

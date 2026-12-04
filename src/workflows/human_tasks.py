@@ -8,6 +8,8 @@ from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from sqlalchemy.exc import DBAPIError, InterfaceError, OperationalError
+
 from src.job_priority import PERSON_STARTED
 from src.workflows.actions.common import digest_of
 from src.workflows.approvals import (
@@ -29,7 +31,7 @@ from src.workflows.engine.executors import (
     StepWaiting,
     registry,
 )
-from src.workflows.errors import InvalidAnswer, NotEligible, TaskClosed
+from src.workflows.errors import InvalidAnswer, NotEligible, StepNotStored, TaskClosed
 from src.workflows.shorthand import ShorthandError, compile_shorthand
 from src.workflows.task_parts import parts_fit
 
@@ -40,6 +42,8 @@ TASK_TARGET = "workflow_task"
 MESSAGE_KIND = "workflow_message"
 ESCALATED_KIND = "workflow_task_escalated"
 NOT_ESCALATED_KIND = "workflow_task_not_escalated"
+MESSAGE_NOT_STORED = "the message could not be put in the person's Inbox"
+PERSON_INACTIVE = "the person this step is for is no longer active in Agnes"
 DEFAULT_ANSWER_SCHEMA: dict[str, Any] = {"answer": "string"}
 MAX_TASK_CHARS = 10_000
 TASK_CUT_RESERVE = 200
@@ -59,14 +63,17 @@ def _switch_on() -> bool:
     return get_agent_workflows_works()
 
 
-def task_text(ctx: StepContext) -> str | None:
+def rendered_task(ctx: StepContext) -> str:
     task = ctx.resolved.get("task")
     if task is None:
-        text = f"The step {ctx.step_name!r} of the workflow needs your answer."
-    elif isinstance(task, str):
-        text = task
-    else:
-        text = json.dumps(task, sort_keys=True, default=str, ensure_ascii=False)
+        return f"The step {ctx.step_name!r} of the workflow needs your answer."
+    if isinstance(task, str):
+        return task
+    return json.dumps(task, sort_keys=True, default=str, ensure_ascii=False)
+
+
+def task_text(ctx: StepContext) -> str | None:
+    text = rendered_task(ctx)
     if "\x00" in text:
         return None
     if len(text) > MAX_TASK_CHARS:
@@ -179,34 +186,85 @@ class HumanStepExecutor:
         repo = workflow_human_tasks_repo()
         task = repo.for_step(ctx.step_run_id)
         if task is None:
+            if asks_no_answer(ctx.body):
+                return self._message(ctx, repo)
             opened = self._open(ctx, repo)
             if isinstance(opened, StepFailed):
                 return opened
             task = opened
         return self._outcome(repo, task, ctx)
 
+    def _message(self, ctx: StepContext, repo: Any) -> StepOutcome:
+        from src.workflows import notify
+
+        assignee, problem = assignee_for(ctx)
+        if assignee is None:
+            return StepFailed(error=problem or "no person can get this message")
+        if not _person_is_active(assignee):
+            return StepFailed(error=PERSON_INACTIVE)
+        text = task_text(ctx)
+        if text is None:
+            return StepFailed(error="the task text holds a NUL character")
+        parts = ctx.resolved.get("task_parts")
+        whole = len(rendered_task(ctx)) <= MAX_TASK_CHARS
+        body = notice_text(ctx, ctx.step_name)
+        sent: dict[str, Any] = {}
+
+        def store(conn: Any) -> None:
+            try:
+                row, _ = repo.open_in(
+                    conn,
+                    root_run_id=ctx.root_run_id,
+                    run_id=ctx.run_id,
+                    step_run_id=ctx.step_run_id,
+                    step_name=ctx.step_name,
+                    assignee_user_id=assignee,
+                    authority_epoch=ctx.authority_epoch,
+                    task=text,
+                    task_parts=parts if whole and parts_fit(parts, MAX_TASK_CHARS) else None,
+                    output_schema={},
+                    schema_digest=digest_of({}),
+                    expires_at=_now() + approval_ttl(),
+                    delivered=True,
+                )
+                sent.update(notice_payload(ctx, row, body))
+                stored = notify.store_in(conn, assignee, sent)
+            except (OperationalError, InterfaceError):
+                raise
+            except DBAPIError as exc:
+                logger.warning("the message of workflow step %s could not be stored", ctx.step_run_id, exc_info=True)
+                raise StepNotStored(MESSAGE_NOT_STORED) from exc
+            if not stored:
+                raise StepNotStored(MESSAGE_NOT_STORED)
+
+        def tell() -> None:
+            if sent:
+                notify.publish(assignee, sent)
+
+        return StepDone(output={}, in_txn=store, after_commit=tell)
+
     def _open(self, ctx: StepContext, repo: Any) -> dict[str, Any] | StepFailed:
         assignee, problem = assignee_for(ctx)
         if assignee is None:
             return StepFailed(error=problem or "no person can answer this step")
         if not _person_is_active(assignee):
-            return StepFailed(error="the person this step is for is no longer active in Agnes")
+            return StepFailed(error=PERSON_INACTIVE)
         text = task_text(ctx)
         if text is None:
             return StepFailed(error="the task text holds a NUL character")
         schema = answer_schema_of(ctx.body)
         if schema is None:
             return StepFailed(error="a human step's output_schema must describe an object")
-        if not asks_no_answer(ctx.body):
-            try:
-                compile_shorthand(schema)
-            except ShorthandError as exc:
-                return StepFailed(error=f"the output schema is not valid: {exc}")
+        try:
+            compile_shorthand(schema)
+        except ShorthandError as exc:
+            return StepFailed(error=f"the output schema is not valid: {exc}")
         expires = _now() + approval_ttl()
         for limit in (ctx.deadline_at, ctx.run_deadline_at):
             if limit is not None and limit < expires:
                 expires = limit
         parts = ctx.resolved.get("task_parts")
+        whole = len(rendered_task(ctx)) <= MAX_TASK_CHARS
         escalate = escalation_of(ctx)
         escalate_at = _now() + timedelta(hours=int(escalate["after_hours"])) if escalate else None
         row, _ = repo.open(
@@ -217,11 +275,10 @@ class HumanStepExecutor:
             assignee_user_id=assignee,
             authority_epoch=ctx.authority_epoch,
             task=text,
-            task_parts=parts if parts_fit(parts, MAX_TASK_CHARS) else None,
+            task_parts=parts if whole and parts_fit(parts, MAX_TASK_CHARS) else None,
             output_schema=schema,
             schema_digest=digest_of(schema),
             expires_at=expires,
-            delivered=asks_no_answer(ctx.body),
             escalate_at=escalate_at if escalate_at is not None and escalate_at < expires else None,
         )
         return row
@@ -246,7 +303,6 @@ class HumanStepExecutor:
         if state == "answered":
             return StepDone(output=dict(task["answer"]))
         if state == "delivered":
-            notify_assignee(ctx, task)
             return StepDone(output={})
         if state == "open" and task["expires_at"] <= _now():
             if not repo.expire_one(task["id"], _now()):
@@ -281,27 +337,33 @@ class HumanStepExecutor:
         workflow_human_tasks_repo().cancel_for_step(ctx.root_run_id, ctx.step_run_id)
 
 
-def notify_assignee(ctx: StepContext, task: Mapping[str, Any]) -> None:
+def notice_text(ctx: StepContext, step_name: str) -> str:
     from src.workflows.approvals import notice_context
+
+    context = notice_context(getattr(ctx, "artifact_id", None), step_name)
+    return context or f"Step {humanise_step(str(step_name))}"
+
+
+def notice_payload(ctx: StepContext, task: Mapping[str, Any], body: str | None = None) -> dict[str, Any]:
+    label = " (test run)" if ctx.mode == "test" else ""
+    message = task["state"] == "delivered"
+    return {
+        "kind": MESSAGE_KIND if message else TASK_KIND,
+        "title": f"A workflow sent you a message{label}"
+        if message
+        else f"A workflow step waits for your answer{label}",
+        "body": body if body is not None else notice_text(ctx, task["step_name"]),
+        "url": f"/workflow-tasks/{task['id']}",
+        "event_key": f"workflow-task:{task['id']}:{task['state']}",
+        "target_type": TASK_TARGET,
+        "target_id": str(task["id"]),
+    }
+
+
+def notify_assignee(ctx: StepContext, task: Mapping[str, Any]) -> None:
     from src.workflows.notify import deliver
 
-    label = " (test run)" if ctx.mode == "test" else ""
-    context = notice_context(getattr(ctx, "artifact_id", None), task["step_name"])
-    message = task["state"] == "delivered"
-    if not deliver(
-        task["assignee_user_id"],
-        {
-            "kind": MESSAGE_KIND if message else TASK_KIND,
-            "title": f"A workflow sent you a message{label}"
-            if message
-            else f"A workflow step waits for your answer{label}",
-            "body": context or f"Step {humanise_step(str(task['step_name']))}",
-            "url": f"/workflow-tasks/{task['id']}",
-            "event_key": f"workflow-task:{task['id']}:{task['state']}",
-            "target_type": TASK_TARGET,
-            "target_id": str(task["id"]),
-        },
-    ):
+    if not deliver(task["assignee_user_id"], notice_payload(ctx, task)):
         logger.warning("the person could not be told about workflow task %s", task["id"])
 
 
@@ -311,7 +373,6 @@ def handed_over(task: Mapping[str, Any]) -> bool:
 
 def notify_people(ctx: StepContext, task: Mapping[str, Any]) -> None:
     from app.notifications import resolve_target_notifications
-    from src.workflows.approvals import notice_context
     from src.workflows.notify import deliver
 
     second = task.get("escalated_to_user_id")
@@ -322,9 +383,7 @@ def notify_people(ctx: StepContext, task: Mapping[str, Any]) -> None:
         return
     if handed_over(task):
         resolve_target_notifications(TASK_KIND, TASK_TARGET, str(task["id"]), "Handed over", user_id=first)
-    where = notice_context(getattr(ctx, "artifact_id", None), task["step_name"]) or (
-        f"Step {humanise_step(str(task['step_name']))}"
-    )
+    where = notice_text(ctx, task["step_name"])
     shared = {
         "url": f"/workflow-tasks/{task['id']}",
         "target_type": TASK_TARGET,
@@ -360,11 +419,10 @@ def notify_people(ctx: StepContext, task: Mapping[str, Any]) -> None:
 
 
 def tell_owner_not_escalated(ctx: StepContext, task: Mapping[str, Any], problem: str) -> None:
-    from src.workflows.approvals import notice_context
     from src.workflows.notify import deliver, workflow_url
 
     artifact_id = getattr(ctx, "artifact_id", None)
-    where = notice_context(artifact_id, task["step_name"]) or f"Step {humanise_step(str(task['step_name']))}"
+    where = notice_text(ctx, task["step_name"])
     payload = {
         "kind": NOT_ESCALATED_KIND,
         "title": "A workflow question could not be escalated",

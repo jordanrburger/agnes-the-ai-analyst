@@ -2,6 +2,7 @@ import type { components } from '../../api/schema'
 import { ApiError } from '../../api/errors'
 import { pluralize } from '../../patterns/pluralize'
 import { formatNumber, formatUsd } from '../../patterns/numberFormat'
+import { currentBrand } from '../../brand'
 
 export type Trigger = components['schemas']['TriggerOut']
 export type TriggerWithSecret = components['schemas']['TriggerWithSecretOut']
@@ -71,8 +72,9 @@ export const MESSAGES: Record<string, string> = {
   invalid_event_filter: 'An event filter entry is not valid',
   invalid_payload_filter: 'A payload condition is not valid',
   invalid_rate_limit: 'Rate limit must be a whole number from 1 to 10000 per hour.',
-  secret_not_allowed:
-    'A secret can be supplied only for the github and linear verifiers — Agnes generates the agnes one.',
+  get secret_not_allowed() {
+    return `A secret can be supplied only for the github and linear verifiers — ${currentBrand().full} generates the agnes one.`
+  },
   invalid_secret: 'A supplied secret must be 16–512 characters.',
   trigger_limit: 'This agent already has the maximum of 20 triggers — delete one first.',
   trigger_name_taken: 'This agent already has a trigger with that name — pick another.',

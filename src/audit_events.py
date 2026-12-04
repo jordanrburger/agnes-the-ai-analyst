@@ -1485,6 +1485,11 @@ CATALOG: dict[str, AuditEvent] = {
     "chat.session.prepare": AuditEvent(
         "chat.session.prepare", "mutation", "A chat session's sandbox was pre-warmed before a turn."
     ),
+    "chat.session.without_plugins": AuditEvent(
+        "chat.session.without_plugins",
+        "mutation",
+        "A chat session whose plugins could not be checked was set to continue without plugins.",
+    ),
     "chat.session.ticket": AuditEvent(
         "chat.session.ticket", "mutation", "A fresh WebSocket ticket was issued for an existing chat session."
     ),
@@ -4941,6 +4946,16 @@ CATALOG: dict[str, AuditEvent] = {
     "artifact.cover.clear": AuditEvent(
         "artifact.cover.clear", "mutation", "An artifact's author cover image was removed."
     ),
+    "artifact.brain.add": AuditEvent(
+        "artifact.brain.add",
+        "mutation",
+        "A Final artifact was added to the Brain as a Brain Artifact (params: domain_id, described).",
+    ),
+    "artifact.brain.remove": AuditEvent(
+        "artifact.brain.remove",
+        "mutation",
+        "A Brain Artifact left the Brain: removed by its owner, an admin or a Domain Owner, reopened as Draft or trashed.",
+    ),
     "artifact.trash": AuditEvent("artifact.trash", "mutation", "An artifact was moved to trash."),
     "artifact.review.trash": AuditEvent(
         "artifact.review.trash",
@@ -4962,6 +4977,11 @@ CATALOG: dict[str, AuditEvent] = {
         "artifact.comment.reply", "mutation", "A reply was added to a comment thread."
     ),
     "artifact.comment.delete": AuditEvent("artifact.comment.delete", "mutation", "A comment thread was deleted."),
+    "artifact.comment.react": AuditEvent(
+        "artifact.comment.react",
+        "mutation",
+        "A person set, changed or took back their reaction on someone else's comment or reply.",
+    ),
     "artifact.comment.image_upload": AuditEvent(
         "artifact.comment.image_upload",
         "mutation",
@@ -6396,6 +6416,52 @@ CATALOG: dict[str, AuditEvent] = {
         "ops_export.token.set",
         "mutation",
         "The ops export Storage token was set/rotated in the vault.",
+    ),
+    "instance_mirror.export": AuditEvent(
+        "instance_mirror.export",
+        "read",
+        "A target instance's mirror read one page of this instance's sessions and Brain knowledge "
+        "(entity, page kind and row count only).",
+    ),
+    "instance_mirror.status.read": AuditEvent(
+        "instance_mirror.status.read",
+        "read",
+        "An admin read the instance mirror status (copies per kind, cursors, last runs).",
+    ),
+    "instance_mirror.run_requested": AuditEvent(
+        "instance_mirror.run_requested",
+        "mutation",
+        "An admin queued an instance mirror sync ahead of its schedule, optionally with a reconcile.",
+    ),
+    "instance_mirror.reset": AuditEvent(
+        "instance_mirror.reset",
+        "mutation",
+        "An admin deleted every copy the instance mirror made and queued a full copy again.",
+    ),
+    "instance_mirror.sample.release": AuditEvent(
+        "instance_mirror.sample.release",
+        "mutation",
+        "An admin released copied sessions from the mirror's cost gate for a deliberate paid re-run.",
+    ),
+    "instance_mirror.sample.clear": AuditEvent(
+        "instance_mirror.sample.clear",
+        "mutation",
+        "An admin put every released copy back behind the mirror's cost gate.",
+    ),
+    "instance_mirror.token.read": AuditEvent(
+        "instance_mirror.token.read",
+        "read",
+        "The instance mirror source token presence was read (never a value).",
+    ),
+    "instance_mirror.token.set": AuditEvent(
+        "instance_mirror.token.set",
+        "mutation",
+        "The instance mirror source token was set or rotated in the vault.",
+    ),
+    "instance_mirror.token.clear": AuditEvent(
+        "instance_mirror.token.clear",
+        "mutation",
+        "The instance mirror source token was cleared from the vault.",
     ),
     "ops_export.token.clear": AuditEvent(
         "ops_export.token.clear",

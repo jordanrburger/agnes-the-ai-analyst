@@ -49,7 +49,7 @@ A run leaves a person out, and says why, when:
 - you may not view as them;
 - their default agent is limited to some tables, tools or memory, so a run cannot answer as them yet.
 
-A run stops at its budget. Its cost counts every answer together with the grading and diagnosis of that answer, and an answer still running when the budget is reached can take the run slightly over it. When the budget would be crossed, the remaining questions are marked **Skipped** and the run has no score. An answer that reaches the budget is not sent to the judge or diagnosed, so it may read **Needs a look**, and a run whose cost reaches its budget has no score even when every question was answered. {{ brand }} asks one question at a time per person, and a few people at once.
+A run stops at its budget. Its cost counts every answer together with the grading and diagnosis of that answer, and an answer still running when the budget is reached can take the run slightly over it. When the budget would be crossed, the remaining questions are marked **Skipped** and the run has no score. An answer that reaches the budget is not sent to the judge or diagnosed, so it may read **Needs a look**, and a run whose cost reaches its budget has no score even when every question was answered. {{ brand }} asks several questions at once, across people, up to the **Answers at once** setting (8 by default). When the server has no free sandbox for an answer, it waits and asks again instead of failing the answer. An answer that fails shows what went wrong under its grade.
 
 Choose **Stop run** to cancel. Answers already graded stay, answers still running are marked **Skipped**, not failed, and the run has no score.
 
@@ -121,7 +121,7 @@ Answers and expected answers stay hidden unless you may view as that person; the
 
 ## A story before the questions
 
-A set can carry a **story**: a few chats in order, each said by one of the set's people, with Brain steps between them. A Brain step runs the Brain over the chats before it, the way it learns from real conversations, up to the step you name: `analyse`, `capture`, `propose`, `judge`, `store` (the default) or `page`. Checks after a step say what should be true then, for example that a fact was stored, held for people, or sent to someone to decide. Everything a story writes is hidden from everyone but admins and is deleted 7 days after the run.
+A set can carry a **story**: a few chats in order, each said by one of the set's people, with Brain steps between them. A Brain step runs the Brain over the chats before it, the way it learns from real conversations, up to the step you name: `analyse`, `capture`, `propose`, `judge` or `store` (the default). Analysis and capture always run together, and with Brain autopilot on, `propose` also judges and stores. Checks after a step say what should be true then, for example that a fact was stored, held for people, or sent to someone to decide. Everything a story writes is hidden from everyone but admins and is deleted 7 days after the run.
 
 Stories are written from the command line:
 
@@ -146,7 +146,7 @@ steps:
       - stored: {contains: "24 months"}
 ```
 
-This version stores the story; runs start playing it in a later release. `agnes brain-score runs purge-test-data RUN` deletes a run's hidden test data at once.
+A run plays the story first, then asks the questions as usual, so the answers see what the story taught. `agnes brain-score runs show RUN` adds a line with how many checks came out right and, for a check that failed, the first step of the Brain that did not do its part. While the run plays a story it cannot change a real fact, and nobody is told about it. `agnes brain-score runs purge-test-data RUN` deletes a run's hidden test data at once.
 
 ## Tips
 

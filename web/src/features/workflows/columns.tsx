@@ -5,6 +5,7 @@ import {
   type Column,
   type Facet,
   type IndexOrdering,
+  ORDER_LABELS,
 } from '../../patterns'
 import { whenShort } from '../agents-list/when'
 import { workflowPage, workflowRunDiagramHref, workflowRunHref } from './paths'
@@ -39,6 +40,10 @@ function activityOf(row: WorkflowListItem): number {
   return Date.parse(row.latest_run_activity_at ?? row.updated_at)
 }
 
+function createdOf(row: WorkflowListItem): number {
+  return Date.parse(row.created_at ?? row.updated_at)
+}
+
 export function byStateThenActivity(a: WorkflowListItem, b: WorkflowListItem): number {
   return (
     stateRank(a) - stateRank(b) ||
@@ -67,8 +72,14 @@ export const ORDERINGS: IndexOrdering<WorkflowListItem>[] = [
   },
   {
     id: 'name',
-    label: 'Name',
+    label: ORDER_LABELS.name,
     compare: (a, b) => workflowTitle(a).localeCompare(workflowTitle(b)),
+  },
+  {
+    id: 'created',
+    label: ORDER_LABELS.created,
+    compare: (a, b) =>
+      createdOf(b) - createdOf(a) || workflowTitle(a).localeCompare(workflowTitle(b)),
   },
   {
     id: 'next',

@@ -1,4 +1,5 @@
 import type { ConnectionCard, ConnectionOffer } from './api'
+import { currentBrand } from '../../brand'
 
 const agentName = (card: ConnectionCard) => card.agent_name ?? 'This agent'
 
@@ -19,7 +20,7 @@ export const cardTitle = (card: ConnectionCard): string => {
     case 'requested':
       return `Access to ${card.name} requested`
     case 'not_registered':
-      return `${card.name} isn’t set up in Agnes`
+      return `${card.name} isn’t set up in ${currentBrand().full}`
   }
 }
 
@@ -41,6 +42,11 @@ export const cardState = (card: ConnectionCard): string => {
       return 'Not set up'
   }
 }
+
+export const dismissedState = (card: ConnectionCard): string =>
+  card.kind === 'attach' || card.kind === 'not_in_agent'
+    ? `${agentName(card)} doesn’t use it`
+    : cardState(card)
 
 export const cardDetail = (card: ConnectionCard): string => {
   switch (card.kind) {

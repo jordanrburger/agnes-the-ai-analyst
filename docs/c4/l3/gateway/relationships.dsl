@@ -101,7 +101,7 @@ gwGrounding -> apiCatalog "Column schemas and accessible metric definitions for 
 gwArtifactChat -> apiArtifactsService "Reads the published version to ground a selection" "in-process"
 gwArtifactChat -> apiArtifacts "Previews comment and publish payloads" "in-process"
 gwArtifactChat -> stateDisk "Writes selection images into the user's uploads directory" "File"
-gwArtifactChat -> apiArtifactsLiveData "Reads the selected queries' results to ground a selection" "in-process"
+gwArtifactChat -> apiArtifactsLiveData "Reads the selected queries' results to ground a selection; computes them fresh for the reader through the compute core on a report that computes on read" "in-process"
 gwArtifactChat -> apiArtifacts "Checks the reader's role on the artifact" "in-process"
 
 gwArtifacts -> gwProvider "Reads output files from the sandbox" "in-process"

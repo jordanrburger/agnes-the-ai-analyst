@@ -2,7 +2,9 @@ import base64
 import logging
 import re
 import unicodedata
+from collections.abc import Iterable
 from datetime import UTC, datetime
+from functools import cached_property
 from typing import Any, Literal
 
 import duckdb
@@ -288,7 +290,10 @@ class _Reach:
         self.conn = conn
         self.allowed = get_accessible_tables(user, conn)
         self.allowed_set = None if self.allowed is None else set(self.allowed)
-        self.catalog = _CatalogSnapshot()
+
+    @cached_property
+    def catalog(self) -> _CatalogSnapshot:
+        return _CatalogSnapshot()
 
     def readable(self, sql: str, input_names: frozenset[str] = frozenset()) -> bool:
         if self.allowed_set is None:
@@ -447,9 +452,19 @@ def _find(ref: str) -> dict[str, Any] | None:
 
 def readable_certified_query(query_id: str, user: Any, conn: duckdb.DuckDBPyConnection | None) -> dict[str, Any] | None:
     query = certified_queries_repo().get(query_id)
-    if query is None or not _Reach(user, conn).readable(query["sql"], query_inputs.names(query.get("inputs"))):
+    if query is None or not readable_query_ids([query], user, conn):
         return None
     return query
+
+
+def readable_query_ids(
+    queries: Iterable[dict[str, Any]], user: Any, conn: duckdb.DuckDBPyConnection | None
+) -> set[str]:
+    queries = list(queries)
+    if not queries:
+        return set()
+    reach = _Reach(user, conn)
+    return {str(q["id"]) for q in queries if reach.readable(q["sql"], query_inputs.names(q.get("inputs")))}
 
 
 def _load_visible(ref: str, reach: _Reach) -> dict[str, Any]:

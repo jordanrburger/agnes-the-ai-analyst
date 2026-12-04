@@ -20,6 +20,7 @@ from app.auth.dependencies import (
 )
 from app.auth.rate_limit import limiter as _rate_limiter
 from app.auth.session_principal import PRINCIPAL_TYPES, AgentPrincipal
+from app.instance_config import get_instance_brand_short
 from src.audit_helpers import client_kind_from_user, log_safe
 from src.data_apps import ui_commands, views_service
 from src.data_apps.identity import data_identity_of
@@ -325,7 +326,7 @@ def _app_not_up_detail(was_sleeping: bool) -> dict[str, Any]:
             "state": "sleeping",
             "retry_after_seconds": APP_RETRY_AFTER_S,
             "message": (
-                "The app was asleep and Agnes has just started it; it is not up yet. Tell the person that the app "
+                f"The app was asleep and {get_instance_brand_short()} has just started it; it is not up yet. Tell the person that the app "
                 f"is waking up, then call the same action again in about {APP_RETRY_AFTER_S} seconds."
             ),
         }
@@ -345,7 +346,7 @@ def _access_error(exc: views_service.ViewAccessError) -> HTTPException:
     detail: Any = {"error": exc.code, **exc.detail} if exc.detail else exc.code
     if exc.code == "app_not_running" and isinstance(detail, dict):
         detail["message"] = (
-            f"The app is not running (state: {exc.detail.get('state')}). Agnes does not start it for a call in this "
+            f"The app is not running (state: {exc.detail.get('state')}). {get_instance_brand_short()} does not start it for a call in this "
             "state. Tell the person that the app's owner has to start or deploy it; do not retry."
         )
     return HTTPException(status_code=exc.status, detail=detail)

@@ -9,8 +9,15 @@ export const candidateKey = (c: { artifact_id: string; query_name: string }) =>
 
 export const candidateTileQuery = (client: Client, candidate: TileCandidate, enabled = true) => ({
   queryKey: ['home-dashboard', 'tile', candidate.artifact_id, candidate.query_name],
-  queryFn: () => client.tileData(candidate.artifact_id, candidate.query_name),
+  queryFn: () => client.candidateValue(candidate.artifact_id, candidate.query_name),
   enabled,
+  staleTime: 60_000,
+  retry: false,
+})
+
+export const storedCandidateQuery = (client: Client, candidate: TileCandidate) => ({
+  queryKey: ['home-dashboard', 'tile-stored', candidate.artifact_id, candidate.query_name],
+  queryFn: () => client.tileData(candidate.artifact_id, candidate.query_name, false),
   staleTime: 60_000,
   retry: false,
 })
@@ -41,7 +48,7 @@ function pinQuery(client: Client, pin: HomePin) {
     }
   return {
     queryKey: ['home-dashboard', 'tile', pin.artifact_id, pin.query_name],
-    queryFn: () => client.tileData(pin.artifact_id, pin.query_name),
+    queryFn: () => client.pinValue(pin.id),
   }
 }
 

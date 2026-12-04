@@ -132,6 +132,50 @@ someone saved in between: pull, rebase your commits onto theirs, and push
 again. Keep their change where your commit touches the same lines, and never
 force-push a draft.
 
+## 2b. Before touching code: can this sandbox build this app?
+
+Not every app follows the scaffold's build-at-deploy contract
+(`keboola-config/setup.sh` running `npm install && npm run build` inside the
+deploy container, `dist/` gitignored). Some apps commit a prebuilt `dist/`
+and their own `setup.sh` skips install+build entirely — check
+`keboola-config/setup.sh` and `.gitignore` for `dist/` before assuming either.
+
+If the app expects you to produce a build yourself (prebuilt-`dist/`
+contract), check this sandbox can actually do it before editing anything:
+
+    node -v && npm -v && npm ping
+    uname -m   # compare against any bundled native binary (esbuild, etc.)
+
+If either check fails, **do not hand-edit the compiled `dist/`** as a
+substitute for a real build — and do not push the unbuilt source change to
+the draft's branch either. Any push to a draft's branch auto-reloads the
+running draft (`_reload_pushed_drafts` in `app/api/data_apps_git.py` restarts
+it on every push its commits land on), so a source-only push leaves the
+draft running with the new source against the old, now-mismatched `dist/`.
+Instead:
+1. Make the source edit in your checkout as normal, but **never push it**
+   — not even as a standalone patch tied to a recorded base SHA. The
+   draft's Code tab can commit to the same branch while you're working
+   (§2's rebase only covers what existed *before* you started), so a base
+   you fetched or recorded earlier can go stale under you; a patch built
+   against it can silently drop or revert whatever landed after. There is
+   no safe way from this sandbox to guarantee a handed-over patch still
+   matches the draft's current state once a human applies it.
+2. Show the user the change itself — the diff, inline, in your reply — and
+   the exact reason the build can't happen here (no npm registry /
+   wrong-arch binary / etc.). That's already a complete, accurate record;
+   it doesn't need a separate applicable-patch artifact to be useful.
+3. Tell the user: pull the draft branch fresh themselves, make the same
+   change, run the real build, and push source and rebuilt `dist/`
+   **together as one commit** — that single push is the only one that
+   should reach the draft branch, so the auto-reload it triggers serves a
+   consistent build. Discard your own local commit; it was never meant to
+   be pushed or handed over. Stop here yourself — push nothing.
+
+A hand-patched `dist/` is a last resort, not a routine path: if you take it,
+say so explicitly to the user (never silently), and flag in the same place
+that the next real `npm run build` must replace it.
+
 ## 3. Preview cadence
 
 **Showing an app that already exists** — the user says "show me X", "ozobraz

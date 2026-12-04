@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts.ci import quarantine
+from scripts.ci import flaky_evidence, quarantine, quarantine_update
 
 pytest_plugins = ["pytester"]
 
@@ -25,14 +25,12 @@ def _today() -> date:
     return datetime.now(UTC).date()
 
 
-def test_quarantine_list_is_current_and_names_real_tests():
+def test_quarantine_entries_are_bounded_and_name_real_tests():
     data = json.loads(quarantine.QUARANTINE_PATH.read_text(encoding="utf-8"))
     assert data["default_owner"]
     problems = []
     for entry in quarantine.load():
         label = entry.test
-        if entry.expired(_today()):
-            problems.append(f"{label}: expired on {entry.expires}; fix the test or remove the entry")
         if entry.expires > entry.added + timedelta(days=MAX_QUARANTINE_DAYS):
             problems.append(f"{label}: quarantined for more than {MAX_QUARANTINE_DAYS} days")
         if not entry.issue or not entry.reason:
@@ -101,3 +99,44 @@ def test_expired_entry_stops_quarantining(pytester: pytest.Pytester):
     _project(pytester, _today() - timedelta(days=1))
     result = pytester.runpytest_inprocess("-p", "no:cacheprovider")
     result.assert_outcomes(passed=1, failed=2)
+
+
+def test_a_test_that_failed_and_passed_on_one_commit_in_two_runs_is_flagged_and_proposed():
+    as_of = datetime(2026, 11, 20, 5, 15, tzinfo=UTC)
+    window = timedelta(days=14)
+    pytest_id = flaky_evidence.test_id("tests/test_quarantine.py::test_ci_owner_owns_the_ci_paths[x]")
+    vitest_id = flaky_evidence.test_id("vitest:src/patterns/IndexPage.single.test.tsx > IndexPage — nothing found")
+    assert pytest_id == "tests/test_quarantine.py::test_ci_owner_owns_the_ci_paths"
+    assert vitest_id == "web/src/patterns/IndexPage.single.test.tsx > IndexPage — nothing found"
+    assert flaky_evidence.test_id("vitest-unhandled:src/a.ts") is None
+
+    def event(test: str, kind: str, run: str, days_ago: float) -> flaky_evidence.Event:
+        return flaky_evidence.Event(test, kind, run, (as_of - timedelta(days=days_ago)).isoformat())
+
+    events = [
+        event(pytest_id, flaky_evidence.RERUN_PASS, "1", 1),
+        event(pytest_id, flaky_evidence.ATTEMPT_PASS, "2", 3),
+        event(vitest_id, flaky_evidence.ATTEMPT_PASS, "3", 2),
+        event(vitest_id, flaky_evidence.ATTEMPT_PASS, "3", 2),
+        event(vitest_id, flaky_evidence.ATTEMPT_PASS, "4", 15),
+        event("tests/test_quarantine.py::test_gone", flaky_evidence.RERUN_PASS, "5", 1),
+        event("tests/test_quarantine.py::test_gone", flaky_evidence.RERUN_PASS, "6", 2),
+    ]
+    found = flaky_evidence.flagged(events, as_of, window, 2)
+    assert sorted(found) == [pytest_id, "tests/test_quarantine.py::test_gone"]
+    assert [e.run for e in found[pytest_id]] == ["2", "1"]
+
+    found[vitest_id] = [events[2], events[4]]
+    flagged = flaky_evidence.flagged_report(found, "o/r")
+    listed = quarantine.Entry(pytest_id, "r", "o", date(2026, 11, 1), date(2026, 11, 15), "TEAG-1")
+    today = as_of.date()
+    proven = quarantine_update.proven_flaky(flagged, [listed], quarantine_update.test_exists(REPO), today)
+    assert [item.test for item in proven] == [vitest_id]
+    assert proven[0].expires == "2026-12-04" and len(proven[0].runs) == 2
+    assert not quarantine_update.test_exists(REPO)(vitest_id + " > a name no longer in the file")
+
+    data = {"default_owner": "someone", "entries": [{"test": pytest_id}]}
+    merged = quarantine_update.add_entries(data, [{"test": pytest_id}, {"test": vitest_id}])
+    assert [e["test"] for e in merged["entries"]] == [pytest_id, vitest_id]
+    assert quarantine_update.ticket_identifier("https://linear.app/o/issue/TEAG-812/flaky-test") == "TEAG-812"
+    assert quarantine_update.ticket_identifier("#7") is None

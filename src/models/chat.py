@@ -53,6 +53,7 @@ class ChatSession(TestRunTagged, Base):
     """Per-session chat transcript header (v68)."""
 
     __tablename__ = "chat_sessions"
+    mirrored_from: Mapped[str | None] = mapped_column(String, nullable=True)
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
     user_email: Mapped[str] = mapped_column(String, nullable=False)
@@ -111,6 +112,7 @@ class ChatSession(TestRunTagged, Base):
     knowledge_repository_touched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     shared_reads: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     model: Mapped[str | None] = mapped_column(String, nullable=True)
+    model_provider: Mapped[str | None] = mapped_column(String, nullable=True)
     delegated_from: Mapped[str | None] = mapped_column(String, nullable=True)
     agent_thread: Mapped[str | None] = mapped_column(String, nullable=True)
     thread_agent_post_seq: Mapped[int] = mapped_column(BigInteger, server_default=text("0"), nullable=False)

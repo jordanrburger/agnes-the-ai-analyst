@@ -75,7 +75,7 @@ struct AppListView: View {
       .searchable(text: $query, prompt: PhoneText.searchApps)
       .serverBanner(shown: model.phase == .loaded)
       .refreshable { await reload() }
-      .onServerReturn(visible: app.tab == .apps) { Task { await reload() } }
+      .onServerReturn() { Task { await reload() } }
       .task(id: "\(scope.rawValue)|\(query)") {
         guard !model.shows("\(scope.rawValue)|\(query)") else { return }
         if !query.isEmpty {
@@ -85,6 +85,7 @@ struct AppListView: View {
         await reload()
       }
       .toolbar {
+        SheetDoneToolbar()
         AccountToolbar(session: session, confirmingSignOut: $confirmingSignOut, signingOut: signingOut)
       }
       .signOutConfirmation(isPresented: $confirmingSignOut, signingOut: $signingOut)

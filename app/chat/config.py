@@ -5,14 +5,22 @@ from __future__ import annotations
 import ipaddress
 import logging
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import yaml
 
 from app.auth.scoring_identity import is_scoring_runner
 from app.auth.system_users import is_check_runner
-from app.instance_config import coerce_flag_value, get_memory_config, get_value
+from app.instance_config import (
+    BRAIN_SCORE_PARALLEL_BOUNDS,
+    coerce_flag_value,
+    get_instance_brand_short,
+    get_memory_config,
+    get_value,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -20,7 +28,6 @@ logger = logging.getLogger(__name__)
 #: applies to an unset key, and the floor :func:`concurrency_cap` falls back to
 #: when every other source says something it must not honour.
 DEFAULT_CONCURRENCY_PER_USER = 3
-SCORING_RUNNER_MIN_CONCURRENCY = 4
 
 #: ``chat.max_session_tokens`` at or below this is one model context window —
 #: the pre-0.96 example value that tripped mid-conversation (TCRD-291); the
@@ -441,7 +448,7 @@ def concurrency_cap(config: ChatConfig) -> int:
 def concurrency_cap_for(config: ChatConfig, user_email: str) -> int:
     cap = concurrency_cap(config)
     if is_scoring_runner(user_email):
-        return max(cap, SCORING_RUNNER_MIN_CONCURRENCY)
+        return max(cap, BRAIN_SCORE_PARALLEL_BOUNDS[2])
     if not is_check_runner(user_email):
         return cap
     memory = get_memory_config() or {}
@@ -539,6 +546,15 @@ def _resolve_chat_provider(raw: dict) -> str:
     return _raw_str(raw, "provider", "docker")
 
 
+def _resolve_chat_harness(raw: Mapping[str, Any]) -> str:
+    explicit = _raw_str(dict(raw), "harness", "")
+    if explicit:
+        return explicit
+    from src.repositories import use_pg
+
+    return "copilot" if use_pg() else "claude-code"
+
+
 def _main_ai_section(data: dict) -> dict:
     from app.instance_config import _deep_merge, load_instance_config
 
@@ -567,6 +583,7 @@ def load_chat_config(instance_yaml: Path) -> ChatConfig:
             # infra-pinned provider — without this the first boot ran the
             # default provider regardless of the deployment env.
             provider=_resolve_chat_provider({}),
+            harness=_resolve_chat_harness({}),
             approvals_enabled=_resolve_chat_approvals({}),
         )
     data = yaml.safe_load(instance_yaml.read_text()) or {}
@@ -591,7 +608,7 @@ def load_chat_config(instance_yaml: Path) -> ChatConfig:
     return ChatConfig(
         enabled=_resolve_chat_enabled(raw),
         provider=_resolve_chat_provider(raw),
-        harness=_raw_str(raw, "harness", "claude-code"),
+        harness=_resolve_chat_harness(raw),
         concurrency_per_user=_raw_int(raw, "concurrency_per_user", DEFAULT_CONCURRENCY_PER_USER),
         idle_ttl_seconds=_raw_int(raw, "idle_ttl_seconds", 30 * 60),
         per_tool_call_seconds=_raw_int(raw, "per_tool_call_seconds", 90),
@@ -916,7 +933,7 @@ def egress_compose_mismatches(cfg: ChatConfig) -> list[str]:
         if host and not sandbox_can_reach_directly(host):
             out.append(
                 f"the sandbox rails URL resolves from {src} to {host!r}, which the internal "
-                "no-route-out network cannot reach directly — sandbox traffic to Agnes will be "
+                f"no-route-out network cannot reach directly — sandbox traffic to {get_instance_brand_short()} will be "
                 f"forced through the egress proxy, so {host!r} must also be in the sidecar's "
                 "EGRESS_ALLOW_HOSTS. Set AGNES_INTERNAL_URL to a container-reachable address "
                 "(e.g. http://app:8000) to keep it off the proxy entirely; it takes precedence "

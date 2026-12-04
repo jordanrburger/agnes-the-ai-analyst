@@ -25,14 +25,14 @@ import { SharePointOps } from './SharePointOps'
 import { SharePointSettings } from './SharePointSettings'
 import type { DataSource, SourceConnection } from './types'
 import { humanError } from '../../api/errorMessages'
+import { currentBrand, useBrand } from '../../brand'
 
 const count = (n: number | undefined) => String(n ?? 0)
 
-const ENFORCEMENT_MEANING = {
-  service:
-    'Every query runs as the connection’s service identity; Agnes grants decide who sees which table.',
+const enforcementMeaning = (brand: string) => ({
+  service: `Every query runs as the connection’s service identity; ${brand} grants decide who sees which table.`,
   passthrough: 'Every query runs as the person asking, with their own BigQuery permissions.',
-} as const
+})
 
 const PASSTHROUGH_PREREQUISITES =
   'Passthrough needs three things: every user connects their Google account (on their profile, or by signing in with Google); every user holds roles/bigquery.jobUser on the billing project plus read access to the data in BigQuery; and no materialized (saved-query) BigQuery tables on this connection.'
@@ -142,12 +142,13 @@ function connectionFacts(s: DataSource, c: SourceConnection, actions: SourceActi
   }
   if (s.source_type === 'bigquery') {
     const mode = connectionMode(c)
+    const meaning = enforcementMeaning(currentBrand().full)
     facts.push({
       label: 'Enforcement',
       title:
         mode === 'passthrough'
-          ? `${ENFORCEMENT_MEANING[mode]} ${PASSTHROUGH_PREREQUISITES}`
-          : `${ENFORCEMENT_MEANING[mode]} To switch to Passthrough: ${PASSTHROUGH_PREREQUISITES.replace('Passthrough needs three things: ', '')}`,
+          ? `${meaning[mode]} ${PASSTHROUGH_PREREQUISITES}`
+          : `${meaning[mode]} To switch to Passthrough: ${PASSTHROUGH_PREREQUISITES.replace('Passthrough needs three things: ', '')}`,
       value: ENFORCEMENT_MODES.find((m) => m.value === mode)?.label,
       edit: {
         kind: 'menu',
@@ -276,6 +277,7 @@ function ChatTools({
 }
 
 function DerivedSection({ source, actions }: { source: DataSource; actions: SourceActions }) {
+  const brand = useBrand()
   return (
     <SidePanelSection
       title="Managed in"
@@ -311,7 +313,7 @@ function DerivedSection({ source, actions }: { source: DataSource; actions: Sour
                 {
                   label: 'Enforcement',
                   value: withActions(
-                    `Service: ${ENFORCEMENT_MEANING.service}`,
+                    `Service: ${enforcementMeaning(brand.full).service}`,
                     <AppLink href="/admin/data-sources?add=bigquery">
                       Store a connection to change it
                     </AppLink>,

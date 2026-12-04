@@ -1,7 +1,7 @@
 import { Button, ButtonInline } from '@keboola/design'
 import { RefreshCw, Sparkles } from '@keboola/design/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { createContext, useContext, useState, type ReactNode } from 'react'
+import { useState } from 'react'
 import { ApiError } from '../../api/errors'
 import { AppLink, clock, shortDate, toDate } from '../../patterns'
 import { FactList, type Fact } from '../../patterns/FactList'
@@ -21,6 +21,7 @@ import { IssueSections } from './IssueDetails'
 import { useLivePins } from './livePins'
 import { meetingFact, taskFact } from './rowFacts'
 import { tileLabel, tileView } from './tileView'
+import { useBrand } from '../../brand'
 
 type Client = ReturnType<typeof homeDashboardApi>
 const dayStamp = (now: Date) =>
@@ -44,47 +45,6 @@ const STATE_LINE: Partial<Record<DayBrief['state'], (source: string) => string>>
   not_connected: (source) => `Connect ${source} to prepare a brief.`,
   expired: (source) => `Sign in to ${source} again to prepare a brief.`,
   unavailable: (source) => `${source} can’t be read for a brief from here.`,
-}
-
-interface Opened {
-  item: PanelItem
-  prepare: boolean
-  from: HTMLElement | null
-}
-
-const DayPanelContext = createContext<((item: PanelItem, prepare?: boolean) => void) | null>(null)
-
-export function useOpenDayItem() {
-  return useContext(DayPanelContext)
-}
-
-export function DayPanelProvider({ client, children }: { client: Client; children: ReactNode }) {
-  const [opened, setOpened] = useState<Opened | null>(null)
-  const open = (item: PanelItem, prepare = false) =>
-    setOpened({
-      item,
-      prepare,
-      from: document.activeElement instanceof HTMLElement ? document.activeElement : null,
-    })
-  const close = () => {
-    const from = opened?.from
-    setOpened(null)
-    if (from) setTimeout(() => from.isConnected && from.focus())
-  }
-  return (
-    <DayPanelContext.Provider value={open}>
-      {children}
-      {opened && (
-        <DayPanel
-          key={opened.item.id}
-          client={client}
-          item={opened.item}
-          prepare={opened.prepare}
-          onClose={close}
-        />
-      )}
-    </DayPanelContext.Provider>
-  )
 }
 
 const briefKey = (item: PanelItem, now: Date) =>
@@ -167,6 +127,7 @@ function BriefBody({
   onPrepare: () => void
   item: PanelItem
 }) {
+  const brand = useBrand()
   if (pending)
     return (
       <StateView
@@ -190,7 +151,7 @@ function BriefBody({
       <div className="tw:flex tw:flex-col tw:items-start tw:gap-2">
         <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
           {item.kind === 'meeting'
-            ? 'Agnes reads the last time you met, your related Linear issues and your Home numbers.'
+            ? `${brand.full} reads the last time you met, your related Linear issues and your Home numbers.`
             : 'Where this stands and the next step, from its comments and today’s meetings.'}{' '}
           Only you see it.
         </p>
@@ -266,7 +227,7 @@ function BriefBody({
   )
 }
 
-function DayPanel({
+export default function DayPanel({
   client,
   item,
   prepare,

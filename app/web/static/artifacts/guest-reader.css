@@ -330,6 +330,8 @@ body {
 
 .gr-gate .gate { width: 100%; max-width: 400px; }
 
+html[data-gate-continuing] .gr-gate .gate { visibility: hidden; }
+
 .gr-gate .rule { display: none; }
 
 .gr-gate .card {

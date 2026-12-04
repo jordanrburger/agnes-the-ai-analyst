@@ -10,6 +10,7 @@ import {
 } from '@keboola/design'
 import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
+import { useBrand } from '../../../brand'
 import { ConfirmAction } from '../../../patterns/ConfirmAction'
 import { DialogShell } from '../../../patterns/DialogShell'
 import { EditableRows } from '../../../patterns/EditableRows'
@@ -51,8 +52,9 @@ interface Asking {
   body: string
 }
 
-const FAILED = 'Agnes couldn’t save this provider. Check its fields and try again.'
-const NO_EFFORT = 'none'
+const failedText = (brandName: string): string =>
+  `${brandName} couldn’t save this provider. Check its fields and try again.`
+const AUTOMATIC_EFFORT = 'automatic'
 
 export function ProviderDialog({
   target,
@@ -71,6 +73,7 @@ export function ProviderDialog({
   chatFollowsMain?: boolean
   onClose: () => void
 }) {
+  const brand = useBrand()
   const main = target.main
   const adding = !target.main && target.name === null
   const [start] = useState(() => (target.main ? mainForm(data) : namedForm(data, target.name)))
@@ -124,7 +127,7 @@ export function ProviderDialog({
         return
       }
       setAsking(null)
-      setRefusal(refusalOf(err, FAILED))
+      setRefusal(refusalOf(err, failedText(brand.full)))
       return
     }
     setAsking(null)
@@ -171,8 +174,8 @@ export function ProviderDialog({
       title={title}
       body={
         main
-          ? 'Agnes’s own AI calls (summaries, analysis and checks) go here.'
-          : 'Another AI service next to the main provider. Agnes uses it for any task or chat that is set to one of its models.'
+          ? `${brand.full}’s own AI calls (summaries, analysis and checks) go here.`
+          : `Another AI service next to the main provider. ${brand.full} uses it for any task or chat that is set to one of its models.`
       }
       dirty={dirty}
       error={refusal && !refusal.field ? refusal.text : undefined}
@@ -320,6 +323,7 @@ export function ProviderDialog({
           <Label id="ai-provider-models">Models</Label>
           <FormGroup.Help>
             The model IDs this provider serves, exactly as the provider names them.
+            {form.kind === 'openai_compat' && ' Leave empty for a server that only search uses.'}
           </FormGroup.Help>
           <EditableRows<{ id: string; model: string }>
             label="Models"
@@ -365,17 +369,17 @@ export function ProviderDialog({
           <Select
             id="ai-provider-effort"
             items={[
-              { value: NO_EFFORT, label: 'Not sent' },
+              { value: AUTOMATIC_EFFORT, label: 'Automatic' },
+              { value: 'none', label: 'Off' },
               ...EFFORTS.map((e) => ({ value: e, label: e.charAt(0).toUpperCase() + e.slice(1) })),
             ]}
-            value={form.effort || NO_EFFORT}
+            value={form.effort || AUTOMATIC_EFFORT}
             onValueChange={(value) =>
-              value && set({ effort: String(value) === NO_EFFORT ? '' : String(value) })
+              value && set({ effort: String(value) === AUTOMATIC_EFFORT ? '' : String(value) })
             }
           />
           <FormGroup.Help>
-            How hard its models think before answering in chat. Keep Not sent for models that don’t
-            support it.
+            Off asks the provider to disable reasoning when the model supports it.
           </FormGroup.Help>
         </FormGroup>
       )}
@@ -390,7 +394,10 @@ export function ProviderDialog({
             onValueChange={(key) => set({ key })}
           />
           <FormGroup.Help>
-            Calls to this provider fail until it has a key. A saved key is never shown again.
+            {form.kind === 'openai_compat' && !form.models.length && !form.anthropicOn
+              ? 'Search sends this key to the server. Leave it empty if the server takes none.'
+              : 'Calls to this provider fail until it has a key.'}{' '}
+            A saved key is never shown again.
           </FormGroup.Help>
           {at('key') && <FormGroup.Error role="alert">{at('key')}</FormGroup.Error>}
         </FormGroup>
@@ -400,7 +407,7 @@ export function ProviderDialog({
       )}
       {!needsKey(form.kind) && form.kind && (
         <FormGroup.Help>
-          Google Cloud signs Agnes in with the server’s own account, so no key is needed.
+          Google Cloud signs {brand.full} in with the server’s own account, so no key is needed.
         </FormGroup.Help>
       )}
       <ConfirmAction

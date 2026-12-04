@@ -5,6 +5,7 @@ import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { DialogShell } from '../../patterns/DialogShell'
 import { gelSupported } from '../../patterns/gel/engine'
 import { toast } from '../../patterns/toast'
+import { useBrand } from '../../brand'
 import {
   GLASS_COLORS,
   GLASS_SHAPES,
@@ -85,6 +86,7 @@ export function AgentLookDialog({
   onSave,
   onAuto,
 }: AgentLookDialogProps) {
+  const brand = useBrand()
   const base = useId()
   const [look, setLook] = useState<GlassLook>(current)
   const dirty = look.colour !== current.colour || look.shape !== current.shape
@@ -114,7 +116,7 @@ export function AgentLookDialog({
       body={
         chosenByOwner
           ? 'You picked this look.'
-          : 'Agnes picked a look none of your other agents use, so each one is easy to tell apart.'
+          : `${brand.full} picked a look none of your other agents use, so each one is easy to tell apart.`
       }
       onDismiss={onCancel}
       error={error}
@@ -122,7 +124,7 @@ export function AgentLookDialog({
         <>
           {chosenByOwner ? (
             <Button variant="secondary" onClick={onAuto} disabled={busy}>
-              Let Agnes choose
+              Let {brand.full} choose
             </Button>
           ) : null}
           <Button variant="invisible" onClick={onCancel} disabled={busy}>
@@ -192,6 +194,7 @@ export const canChangeLook = (agent: AgentIndexRow) =>
 export function useAgentLook(client: AgentsListApi, brand: string) {
   const queryClient = useQueryClient()
   const [target, setTarget] = useState<AgentIndexRow | null>(null)
+  const fullBrand = useBrand().full
   const name = target ? agentDisplayName(target, brand) : ''
   const done = (
     look: { colour: string; accessory: string; shape?: string | null },
@@ -210,7 +213,7 @@ export function useAgentLook(client: AgentsListApi, brand: string) {
   const auto = useMutation({
     meta: { success: { inPlace: true } },
     mutationFn: () => client.resetLook(target?.id ?? ''),
-    onSuccess: (look) => done(look, `Agnes picked a look for ${name}.`),
+    onSuccess: (look) => done(look, `${fullBrand} picked a look for ${name}.`),
   })
   const openLook = (agent: AgentIndexRow) => {
     window.focus()

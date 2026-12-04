@@ -26,6 +26,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react'
+import { useBrand } from '../brand'
 import { ConfirmAction } from './ConfirmAction'
 import { multiPicker, type PickerGroup } from './EditableRows'
 import { StateView } from './StateView'
@@ -923,6 +924,7 @@ export function ConfigRow({
   onEdit,
   onUndo,
 }: RowProps) {
+  const brand = useBrand()
   const id = useId()
   const helpId = `${id}-help`
   const editable = isEditable(item) && !readOnly
@@ -984,7 +986,7 @@ export function ConfigRow({
           <StatusMark tone="needs-you" label="Saved · waiting for a restart" />
         )}
         {!pending && editable && item.effect !== 'live' && (
-          <span title="Agnes keeps using the old value until it restarts.">
+          <span title={`${brand.full} keeps using the old value until it restarts.`}>
             <Badge variant="pill" color="gray-inverse">
               {item.effect === 'deploy' ? 'Needs a redeploy' : 'Needs a restart'}
             </Badge>
@@ -1116,6 +1118,7 @@ export function Review({
   onCancel,
   onSave,
 }: ReviewProps) {
+  const brand = useBrand()
   const [ack, setAck] = useState(false)
   useEffect(() => {
     if (open) setAck(false)
@@ -1180,13 +1183,13 @@ export function Review({
                 {restart.length === changes.length
                   ? pluralWord(
                       changes.length,
-                      'This applies after Agnes restarts.',
-                      'These apply after Agnes restarts.',
+                      `This applies after ${brand.full} restarts.`,
+                      `These apply after ${brand.full} restarts.`,
                     )
-                  : `${pluralize(restart.length, 'change')} of these apply after Agnes restarts.`}
+                  : `${pluralize(restart.length, 'change')} of these apply after ${brand.full} restarts.`}
               </strong>{' '}
-              Until then Agnes keeps using the old values. A restart pauses chat and the API for
-              about a minute.
+              Until then {brand.full} keeps using the old values. A restart pauses chat and the API
+              for about a minute.
             </p>
             <p>
               {canRestart
@@ -1232,6 +1235,7 @@ export interface RestartState {
 }
 
 export function RestartBanner({ state }: { state: RestartState }) {
+  const brand = useBrand()
   const [showList, setShowList] = useState(false)
   const [asking, setAsking] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -1257,7 +1261,7 @@ export function RestartBanner({ state }: { state: RestartState }) {
               "saved changes aren't live yet.",
             )}
           </strong>{' '}
-          {names} {pluralWord(pending.length, 'applies', 'apply')} after Agnes restarts.
+          {names} {pluralWord(pending.length, 'applies', 'apply')} after {brand.full} restarts.
           {failed && <> {failed}</>}
         </span>
         <span className="settings__banner-actions">
@@ -1295,13 +1299,13 @@ export function RestartBanner({ state }: { state: RestartState }) {
           ))}
         </ul>
         <p className="settings__hint">
-          These are saved, but Agnes keeps using the old values until it restarts.
+          These are saved, but {brand.full} keeps using the old values until it restarts.
         </p>
       </DialogShell>
       {state.canRestart && state.onRestart ? (
         <ConfirmAction
           open={asking}
-          title="Restart Agnes?"
+          title={`Restart ${brand.full}?`}
           body="Chat and the API pause for about a minute. People in the middle of a chat may need to send their last message again."
           confirmLabel="Restart now"
           busyLabel="Restarting…"
@@ -1328,7 +1332,7 @@ export function RestartBanner({ state }: { state: RestartState }) {
       ) : (
         <DialogShell
           open={asking}
-          title="Ask your server operator to restart Agnes"
+          title={`Ask your server operator to restart ${brand.full}`}
           onDismiss={() => setAsking(false)}
           actions={
             <Button variant="secondary" onClick={() => setAsking(false)}>
@@ -1339,7 +1343,9 @@ export function RestartBanner({ state }: { state: RestartState }) {
           <p>{state.reason ?? "This server can't restart itself from the admin page."}</p>
           <p>
             Send them this:{' '}
-            <em>“Please restart Agnes so these saved settings take effect: {names}.”</em>
+            <em>
+              “Please restart {brand.full} so these saved settings take effect: {names}.”
+            </em>
           </p>
         </DialogShell>
       )}

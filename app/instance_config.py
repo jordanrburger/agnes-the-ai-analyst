@@ -10,6 +10,7 @@ import re
 import threading
 import time
 from dataclasses import dataclass, field
+from html import escape as html_escape
 from typing import Any, Final
 from urllib.parse import unquote_to_bytes
 
@@ -24,6 +25,8 @@ from src.session_analysis.agent_findings import (
     AgentFindingThresholds,
 )
 from src.session_analysis.naming import NamingPolicy
+from src.session_analysis.taxonomy import DEFAULT_MATCH_THRESHOLD, DEFAULT_RETIRE_AFTER_COLD_REFITS, MatchPolicy
+from src.session_analysis.topic_findings import FindingThresholds
 from src.session_sensitivity.policy import ACTIONS as SENSITIVITY_ACTIONS
 from src.session_sensitivity.policy import AGGREGATES as SENSITIVITY_AGGREGATES
 from src.session_sensitivity.policy import DEFAULT_ACTIONS as SENSITIVITY_DEFAULT_ACTIONS
@@ -31,8 +34,6 @@ from src.session_sensitivity.policy import DEFAULT_BUILTIN_CATEGORIES as SENSITI
 from src.session_sensitivity.policy import ERASE as SENSITIVITY_ERASE
 from src.session_sensitivity.policy import RESTRICT as SENSITIVITY_RESTRICT
 from src.session_sensitivity.policy import BuiltinCategory, SensitivityConfig
-from src.session_analysis.taxonomy import DEFAULT_MATCH_THRESHOLD, DEFAULT_RETIRE_AFTER_COLD_REFITS, MatchPolicy
-from src.session_analysis.topic_findings import FindingThresholds
 
 logger = logging.getLogger(__name__)
 
@@ -1375,12 +1376,6 @@ def get_admin_apps_status_marks_enabled() -> bool:
     return bool(switch_value("admin_apps_status_marks"))
 
 
-def get_agent_first_prompts_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("agent_first_prompts"))
-
-
 def get_simple_agents_list_enabled() -> bool:
     from app.switches import switch_value
 
@@ -2204,6 +2199,31 @@ def get_instance_brand_short() -> str:
         raw = get_value("instance", "brand_short", default="")
     value = (raw or "").strip()
     return value or get_instance_brand()
+
+
+BRAND_PLACEHOLDER = "{brand}"
+_ARTICLE_BEFORE_BRAND = re.compile(r"\b([Aa])n? \{brand\}")
+
+
+def with_brand(text: str, *, html: bool = False) -> str:
+    if BRAND_PLACEHOLDER not in text:
+        return text
+    brand = html_escape(get_instance_brand_short()) if html else get_instance_brand_short()
+    article = "n" if brand[:1].lower() in "aeiou" else ""
+    text = _ARTICLE_BEFORE_BRAND.sub(lambda m: f"{m.group(1)}{article} {BRAND_PLACEHOLDER}", text)
+    return text.replace(BRAND_PLACEHOLDER, brand)
+
+
+def with_brand_deep(value: Any) -> Any:
+    if isinstance(value, str):
+        return with_brand(value)
+    if isinstance(value, dict):
+        return {key: with_brand_deep(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [with_brand_deep(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(with_brand_deep(item) for item in value)
+    return value
 
 
 def get_instance_logo_svg() -> str:
@@ -4643,7 +4663,7 @@ def _clamped_float(raw: object, *, default: float, lo: float, hi: float) -> floa
 
 
 BRAIN_SCORE_BUDGET_BOUNDS = (15.0, 0.0, 1000.0)
-BRAIN_SCORE_PARALLEL_BOUNDS = (2, 1, 4)
+BRAIN_SCORE_PARALLEL_BOUNDS = (8, 1, 25)
 BRAIN_SCORE_TIMEOUT_BOUNDS = (600, 60, 3600)
 BRAIN_SCORE_WEIGHT_DEFAULTS: dict[str, float] = {"trusted": 1.0, "sourced": 0.75, "improvised": 0.5, "wrong": 0.0}
 

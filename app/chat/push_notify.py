@@ -2,11 +2,17 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from typing import TYPE_CHECKING, Any
 
+from app.chat import approval_level
 from app.chat.types import SessionState
 from src.push import presence
 from src.push.config import apns_enabled
+from src.push.text import clip
+from src.redaction import scrub
+from src.secret_masking import mask_secret_headers
+from src.secret_redact import redact_text
 from src.push.service import (
     CARD_KINDS,
     KIND_ANSWER,
@@ -24,6 +30,36 @@ logger = logging.getLogger(__name__)
 
 CARD_FRAME_KINDS = {"approval_request": KIND_APPROVAL, "question_request": KIND_QUESTION}
 RESOLVED_FRAME_TYPES = frozenset({"approval_resolved", "question_resolved"})
+SUMMARY_MAX_CHARS = 120
+_KEY_LIKE = re.compile(r"(?=[\w\-]*\d)(?=[\w\-]*[A-Za-z])[\w\-]{16,}")
+
+
+def _safe_text(value: Any, limit: int) -> str:
+    if not isinstance(value, str):
+        return ""
+    bounded = value[: 4 * limit]
+    masked = mask_secret_headers(bounded)
+    text = masked if isinstance(masked, str) else bounded
+    return clip(_KEY_LIKE.sub("[redacted]", redact_text(scrub(text, limit=4 * limit))), limit)
+
+
+def _own_tool(tool: Any) -> str | None:
+    if not isinstance(tool, str) or not tool.startswith("mcp__"):
+        return None
+    parts = tool.split("__", 2)
+    if len(parts) != 3 or parts[1] not in approval_level.FIRST_PARTY_SERVERS or "." in parts[2]:
+        return None
+    return parts[2]
+
+
+def approval_summary(frame: dict) -> str | None:
+    tool = frame.get("tool")
+    own = _own_tool(tool)
+    entry = approval_level.NOTIFICATION_DECIDABLE.get(own) if own else None
+    if entry is not None:
+        return entry[0]
+    words = " ".join(approval_level.bare_name(tool).replace("_", " ").replace("-", " ").split())
+    return _safe_text(f"{words[:1].upper()}{words[1:]}", SUMMARY_MAX_CHARS) or None
 
 
 def interactive_emails(live: LiveSession) -> set[str]:
@@ -48,6 +84,10 @@ def _enqueue(email: str, intent: PushIntent) -> None:
     from app.notifications import enqueue_push_for_email
 
     enqueue_push_for_email(email, intent)
+
+
+def _classify(frame: dict) -> tuple[bool, bool]:
+    return approval_level.decidable_from_notification(frame), approval_level.owner_check(frame)
 
 
 class ChatPushNotifier:
@@ -96,8 +136,31 @@ class ChatPushNotifier:
             return
         timeout = frame.get("timeout_seconds")
         has_deadline = isinstance(timeout, (int, float)) and not isinstance(timeout, bool) and timeout > 0
-        intent = PushIntent(kind, live.chat_id, str(request_id), int(timeout) if has_deadline else None)
+        approval = kind == KIND_APPROVAL
+        intent = PushIntent(
+            kind,
+            live.chat_id,
+            str(request_id),
+            int(timeout) if has_deadline else None,
+            decide=approval and frame.get("decidable") is True,
+            summary=approval_summary(frame) if approval else None,
+        )
         self._spawn(self._run_enqueue(recipient, intent))
+
+    async def classify_card(self, live: LiveSession, frame: dict) -> None:
+        if frame.get("type") != "approval_request":
+            return
+        frame["decidable"] = False
+        frame["owner_check"] = True
+        if not frame.get("request_id"):
+            return
+        try:
+            decidable, owner_check = await asyncio.to_thread(_classify, frame)
+        except Exception:
+            logger.warning("approval classification failed for session %s", live.chat_id, exc_info=True)
+            return
+        frame["owner_check"] = owner_check is not False
+        frame["decidable"] = decidable is True and not frame["owner_check"]
 
     def cards_if_recipient_absent(self, live: LiveSession, recipient: str | None) -> None:
         for frame in [*live.pending_approvals.values(), *live.pending_questions.values()]:

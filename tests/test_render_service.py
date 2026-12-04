@@ -396,7 +396,8 @@ def test_f1_a_pat_caller_reads_back_the_viewer_result_its_render_kept(jobs, read
     live.viewer_inspection_gate = lambda artifact, user, http_request=None, rendered_version=None: None
     monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: live)
     monkeypatch.setattr(
-        "src.artifacts.filtered_runs.filtered_runs", lambda: type("R", (), {"action_result": lambda *a, **k: None})()
+        "src.artifacts.filtered_runs.filtered_runs",
+        lambda consumer: type("R", (), {"action_result": lambda *a, **k: None})(),
     )
     readable["data_mode"] = "viewer"
     pat = {**PERSON, "token_type": "pat", "pat_kind": "pat", "pat_scope": ""}

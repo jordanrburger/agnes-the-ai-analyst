@@ -9,7 +9,7 @@ import { KEYS, type FiltersApi } from './api'
 import { T } from './styles'
 
 export const CONTENT_SYSTEM_PROMPT =
-  'Create an Agnes content system, either a document type for <kind of document> or a writing style for <language and audience>, read by <reader>. Follow the artifact-content-systems skill from the artifact-publisher plugin, model a document type on agnes/design-proposal or a writing style on agnes/plain-language, validate it with agnes content-system check, and publish it to the Store with agnes content-system publish.'
+  'Create a content system, either a document type for <kind of document> or a writing style for <language and audience>, read by <reader>. Follow the artifact-content-systems skill from the artifact-publisher plugin, model a document type on agnes/design-proposal or a writing style on agnes/plain-language, validate it with agnes content-system check, and publish it to the Store with agnes content-system publish.'
 
 export interface ContentSystemRow {
   ref: string
@@ -51,8 +51,8 @@ export const isStyle = (row: ContentSystemRow) => row.content_kind === 'style'
 
 export function contentSystemChatPrompt(row: ContentSystemRow): string {
   return isStyle(row)
-    ? `Write it in the ${row.title} writing style (Agnes content system ${row.ref}).`
-    : `Write it as a ${row.title}, following the Agnes content system ${row.ref}.`
+    ? `Write it in the ${row.title} writing style (content system ${row.ref}).`
+    : `Write it as a ${row.title}, following the content system ${row.ref}.`
 }
 
 function plainClick(event: MouseEvent<HTMLElement>): boolean {

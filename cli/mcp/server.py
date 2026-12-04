@@ -177,6 +177,7 @@ def _dry_run_query(sql: str, scope: str) -> dict:
 
 
 def _run_local_query(sql: str, limit: int, workspace: Path, tool_name: str) -> dict:
+    from cli.lib.snapshot_notice import snapshot_notices
     from src.duckdb_conn import _open_duckdb
     from src.sql_error_context import error_without_prefix
     from src.sql_masking import strip_one_trailing_semicolon, terminate_subquery_body
@@ -201,16 +202,17 @@ def _run_local_query(sql: str, limit: int, workspace: Path, tool_name: str) -> d
             if unwrapped is exc:
                 raise
             raise unwrapped from exc
+        notices = snapshot_notices(conn, sql, workspace, surface="mcp")
 
-    return ensure_output_size(
-        {
-            "columns": columns,
-            "rows": [list(r) for r in rows],
-            "row_count": len(rows),
-            "truncated": len(rows) == limit,
-        },
-        tool_name,
-    )
+    result: dict[str, Any] = {
+        "columns": columns,
+        "rows": [list(r) for r in rows],
+        "row_count": len(rows),
+        "truncated": len(rows) == limit,
+    }
+    if notices:
+        result["note"] = "\n".join(notices)
+    return ensure_output_size(result, tool_name)
 
 
 # ── tools ──────────────────────────────────────────────────────────────────
@@ -494,9 +496,14 @@ def collections_exhaustive_query(
 
 @tool(read_only=True)
 def collections_search(
-    query: str, k: int = 10, collection_id: str = "", path_prefix: str = "", formats: list[str] | None = None
+    query: str,
+    k: int = 10,
+    collection_id: str = "",
+    path_prefix: str = "",
+    formats: list[str] | None = None,
+    count_mentions: list[str] | None = None,
 ) -> dict:
-    """Hybrid search across your accessible file Collections (RBAC-filtered). Open a relevant document hit with collection_file_read using all of its read.arguments. Use collections_document_counts for Collection-wide title counts and duplicate content. Verify folder membership for folder totals. Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
+    """Hybrid search across your accessible file Collections (RBAC-filtered). Open a relevant document hit with collection_file_read using all of its read.arguments. For "how many" or "list every" questions about a word or phrase, pass count_mentions. Use collections_document_counts for Collection-wide title counts and duplicate content. Verify folder membership for folder totals. Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
 
     Returns ranked chunks with citations (``filename``, ``ordinal``, ``text``,
     ``score``). Optionally restrict to one collection via ``collection_id``.
@@ -584,6 +591,16 @@ def collections_search(
             (e.g. ``"00_Customers/Acme/"``). Empty string means no filter.
         formats: Optional file formats (extensions without the dot, e.g.
             ``["pdf", "docx"]``) to restrict the search to. Empty means no filter.
+        count_mentions: Words or phrases to count, for "how many" and "list
+            every" questions. The response gains ``mentions``: ``documents``
+            readable documents contain at least one of them, ``listed`` names
+            up to 50 with one passage each, ``counted`` shows what was matched.
+            Pass the term itself, never the question, and every form you want
+            counted (``["incident", "incidents"]``). Say that the number counts
+            documents that MENTION the term, not documents about it. When
+            ``status`` is ``incomplete`` say so (with ``unread_files`` the
+            number is a lower bound); ``unavailable`` means search cannot count here:
+            use collections_document_counts and state its limits.
     """
     params: dict = {"q": query, "k": k}
     if collection_id:
@@ -592,6 +609,8 @@ def collections_search(
         params["path_prefix"] = path_prefix
     if formats:
         params["format"] = list(formats)
+    if count_mentions:
+        params["count_mentions"] = list(count_mentions)
     try:
         return compact_search_results(api_get_json("/api/collections/search", **params), "collections_search")
     except V2ClientError as exc:
@@ -837,7 +856,8 @@ def query(
                apply.
 
     Returns ``{"columns": [...], "rows": [[...], ...], "truncated": bool,
-    "scope": "local" | "server", "note": str (only on a fallback),
+    "scope": "local" | "server", "note": str (on a fallback, or naming each
+    local snapshot a local run read and how old it is),
     "row_scope": {"policied_tables": [...], "note": str} | None,
     "semantic_validation": {...} | None}``.
     A truncated server answer includes ``truncated_reason`` (``limit``,
@@ -916,8 +936,9 @@ def query_local(sql: str, limit: int = 1000) -> dict:
         sql:   DuckDB-flavoured SQL.
         limit: Maximum rows to return (default 1000).
 
-    Returns ``{"columns": [...], "rows": [[...], ...]}`` or raises if
-    the local DuckDB file does not exist (run ``pull()`` first).
+    Returns ``{"columns": [...], "rows": [[...], ...]}``, plus ``note``
+    naming each local snapshot the query read and how old it is, or raises
+    if the local DuckDB file does not exist (run ``pull()`` first).
 
     The workspace is resolved from AGNES_LOCAL_DIR, else the current
     directory when it is a workspace, else the workspace anchored by
@@ -967,7 +988,7 @@ def snapshot_create(
         limit: Max rows.
         as_name: Local name, letters/digits/underscore (default: the table id).
         ttl: ``7d`` / ``24h`` / ``90m`` / ``none``. Defaults to 4h for a
-            policied table, no expiry otherwise.
+            policied table, 24h for a ``server_only`` one, no expiry otherwise.
         estimate: Dry run only — do not fetch.
 
     Returns ``{"name", "rows", "bytes_local", "estimated_scan_bytes",
@@ -1313,6 +1334,9 @@ def pull(skip_materialize: bool = False) -> dict:
             "directory, and the anchored workspace_root). Run `agnes init` "
             "on this machine first."
         )
+    from cli.snapshot_meta import sweep_expired_in
+
+    sweep_expired_in(workspace)
     result = run_pull(
         server_url,
         token,
@@ -3734,6 +3758,17 @@ def install_client_record(server: MCPServer) -> None:
     server.__dict__[_CLIENT_RECORD_INSTALLED_ATTR] = True
 
 
+async def _run_handshake_stdio(server: MCPServer) -> None:
+    from mcp.server.runner import serve_loop
+    from mcp.server.stdio import stdio_server
+
+    lowlevel = server._lowlevel_server
+    async with stdio_server() as (reader, writer), lowlevel.lifespan(lowlevel) as state:
+        await serve_loop(
+            lowlevel, reader, writer, lifespan_state=state, init_options=lowlevel.create_initialization_options()
+        )
+
+
 def run() -> None:
     """Entry point — start the MCP server (stdio transport).
 
@@ -3782,7 +3817,10 @@ def run() -> None:
         step_data.register(mcp)
     else:
         install_client_record(mcp)
-    mcp.run()
+    if os.environ.get("AGNES_HARNESS") == "copilot":
+        asyncio.run(_run_handshake_stdio(mcp))
+    else:
+        mcp.run()
 
 
 if __name__ == "__main__":

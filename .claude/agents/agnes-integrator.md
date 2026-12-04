@@ -20,6 +20,8 @@ commit per task), passed by the parent.
    (if any) is applied **LAST**, so a migration lands after all other schema-touching
    work. Run `alembic heads` afterwards: several heads are fine, and
    `tests/db_pg/test_alembic_head_order.py` checks that their order does not matter.
+   Never change the `down_revision` or id of a revision the target branch already
+   has (`docs/migrations.md` → *A revision on more than one branch*).
 2. **Bring in each task** in order. For each worktree, apply its commits to the
    target branch (e.g. `git cherry-pick <range>` or `git merge --no-ff` the task
    branch). A clean apply -> continue.

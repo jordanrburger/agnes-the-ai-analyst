@@ -1,12 +1,13 @@
 import { Button } from '@keboola/design'
 import { AppLink, Note, type StateMessage } from '../../patterns'
+import { useBrand } from '../../brand'
 import type { PeopleSearchResponse } from './model'
 
 export const PEOPLE_SUBTITLE =
   'Who is who, who reports to whom and what each person answers for. Someone the directory does not know yet reads “Not in the directory”.'
 
-export const ACCOUNTS_ONLY =
-  'The Directory has not been imported yet, so only Agnes accounts are listed.'
+export const accountsOnly = (brandName: string) =>
+  `The Directory has not been imported yet, so only ${brandName} accounts are listed.`
 
 export function emptyMessage({
   directoryEmpty,
@@ -40,9 +41,10 @@ export function emptyAdminAction() {
 }
 
 export function AccountsOnlyNote() {
+  const brand = useBrand()
   return (
     <Note tone="neutral" action={{ label: 'Open Admin → Directory', href: '/admin/directory' }}>
-      {ACCOUNTS_ONLY}
+      {accountsOnly(brand.full)}
     </Note>
   )
 }

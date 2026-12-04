@@ -72,6 +72,7 @@ EMAIL_HANDLERS = frozenset(
 COUNTED_HANDLERS = frozenset(
     {
         "artifact_user_ends",
+        "artifact_comment_reactions",
         "notification_targets",
         "client_identity_emails",
     }
@@ -128,6 +129,10 @@ _ACCOUNT_REFS: tuple[Ref, ...] = (
     *_not_refs("sp_site_group_snapshot_members", "principal_kind", "principal_ref"),
     *_not_refs("sp_site_policy_principals", "principal_kind", "principal_ref"),
     *_moves("personal_access_tokens", "user_id"),
+    *_moves("instance_mirror_people", "user_id"),
+    *_labels("instance_mirror_people", "email"),
+    *_not_refs("instance_mirror_people", "source_user_id"),
+    *_keeps("instance_mirror_samples", "user_id", AUDIT_TRAIL, "released_by"),
     *_moves("oauth_access_tokens", "subject"),
     *_moves("oauth_auth_codes", "subject"),
     *_moves("oauth_refresh_tokens", "subject"),
@@ -281,6 +286,7 @@ _ARTIFACT_REFS: tuple[Ref, ...] = (
     _handler("artifact_versions", "code_review_reviewer", "artifact_authorship"),
     _handler("artifact_page_versions", "author_user_id", "artifact_authorship"),
     _handler("artifacts", "data_identity_user_id", "artifact_authorship"),
+    *_moves("artifacts", "brain_changed_by"),
     *_keeps("artifact_prepared_consents", "user_id", PREPARED_CONSENT, "user_id"),
     *_keeps("document_reader_access", "user_id", READER_VERIFIED, "user_id"),
     *_not_refs("document_reader_access", "subject"),
@@ -296,6 +302,7 @@ _ARTIFACT_REFS: tuple[Ref, ...] = (
     *_moves("artifact_assets", "created_by"),
     *_moves("artifact_comment_mentions", "mentioned_by_user_id", "mentioned_user_id"),
     *_not_refs("artifact_comment_mentions", "email_sent_at"),
+    _handler("artifact_comment_reactions", "user_id", "artifact_comment_reactions"),
     *_moves("artifact_comment_replies", "author_user_id"),
     *_moves("artifact_comment_threads", "author_user_id", "status_by"),
     *_moves("artifact_data_snapshots", "refreshed_by"),
@@ -942,6 +949,31 @@ def _client_identity_emails(conn: Connection, old: str, new: str) -> tuple[int, 
     return moved, int(kept or 0)
 
 
+def _artifact_comment_reactions(conn: Connection, old: str, new: str) -> tuple[int, int]:
+    params = {"old": old, "new": new}
+    dropped = conn.execute(
+        sa.text(
+            "DELETE FROM artifact_comment_reactions o WHERE o.user_id = :old AND EXISTS "
+            "(SELECT 1 FROM artifact_comment_reactions n WHERE n.target_id = o.target_id AND n.user_id = :new)"
+        ),
+        params,
+    ).rowcount
+    moved = conn.execute(
+        sa.text("UPDATE artifact_comment_reactions SET user_id = :new WHERE user_id = :old"), params
+    ).rowcount
+    conn.execute(
+        sa.text(
+            "DELETE FROM artifact_comment_reactions r WHERE r.user_id = :new AND ("
+            "(r.reply_id IS NULL AND EXISTS (SELECT 1 FROM artifact_comment_threads t "
+            "WHERE t.id = r.thread_id AND t.author_user_id IN (:old, :new))) "
+            "OR EXISTS (SELECT 1 FROM artifact_comment_replies p "
+            "WHERE p.id = r.reply_id AND p.author_user_id IN (:old, :new)))"
+        ),
+        params,
+    )
+    return int(moved or 0) + int(dropped or 0), 0
+
+
 def _artifact_authorship(conn: Connection, old: str, new: str) -> tuple[int, int]:
     from src.artifacts.service import ArtifactsService
 
@@ -956,6 +988,7 @@ HANDLERS: dict[str, Callable[[Connection, str, str], tuple[int, int]]] = {
     "wallet_notice_recipients": _wallet_notice_recipients,
     "chat_shared_reads_owners": _chat_shared_reads_owners,
     "artifact_authorship": _artifact_authorship,
+    "artifact_comment_reactions": _artifact_comment_reactions,
     "memory_revision_scope": _memory_revision_scope,
     "improvement_proposal_scope": _improvement_proposal_scope,
     "memory_placement_scope": _memory_placement_scope,

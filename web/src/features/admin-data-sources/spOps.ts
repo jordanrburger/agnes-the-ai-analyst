@@ -3,6 +3,7 @@ import { FINISHED_WORD, type StatusTone } from '../../patterns/statusWords'
 import type { components } from '../../api/schema'
 import { pluralWord } from '../../patterns/pluralize'
 import { formatNumber } from '../../patterns/numberFormat'
+import { currentBrand } from '../../brand'
 
 export type SpRun = components['schemas']['ExtractionRunOut']
 export type SpRunDetail = components['schemas']['ExtractionRunDetailOut']
@@ -587,7 +588,7 @@ export function runItemGroups(report: unknown): RunItemGroup[] {
     .filter((g) => g.items.length > 0)
 }
 
-const REJECTION_REASON: Record<string, string> = {
+const rejectionReason = (brand: string): Record<string, string> => ({
   verbatim_gate_failed:
     "Quote not found in the document's text — the claim was rejected, nothing was stored. Usually the producer cited text outside the uploaded content (e.g. a filename).",
   quote_not_meaningful:
@@ -602,9 +603,8 @@ const REJECTION_REASON: Record<string, string> = {
     'The producer sent a source_url with no host — dropped rather than stored, so the claim was written but has no citation link.',
   too_long:
     'The producer sent a source_url over the length cap — dropped rather than stored, so the claim was written but has no citation link.',
-  unparseable:
-    "The producer sent a source_url Agnes couldn't parse — dropped rather than stored, so the claim was written but has no citation link.",
-}
+  unparseable: `The producer sent a source_url ${brand} couldn't parse — dropped rather than stored, so the claim was written but has no citation link.`,
+})
 
 export const REJECTION_CATEGORIES = [
   ['rejected_quotes', 'Rejected quotes'],
@@ -644,7 +644,7 @@ export function rejectionGroups(
       key,
       document,
       count: 1,
-      reason: (row.reason && REJECTION_REASON[row.reason]) || row.reason || '',
+      reason: (row.reason && rejectionReason(currentBrand().full)[row.reason]) || row.reason || '',
     })
   }
   return [...groups.values()]

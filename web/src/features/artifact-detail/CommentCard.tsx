@@ -1,6 +1,6 @@
 import { Badge, Button, Select } from '@keboola/design'
 import { useState } from 'react'
-import { AppLink, Timestamp } from '../../patterns'
+import { AppLink, CommentReactionsBar, type CommentReactions, Timestamp } from '../../patterns'
 import { ProseBlock } from '../../patterns/ProseView'
 import { resolveCommentImages } from './commentImages'
 import type { CommentThread } from './api'
@@ -17,6 +17,7 @@ import { TEXT_LINK } from '../../patterns/textLink'
 export interface CommentCardProps {
   row: CommentThread
   canModerate: boolean
+  reactions?: CommentReactions
   foldUrl: string | null | undefined
   reviewUrl: string | null | undefined
   liveVersions: number[]
@@ -31,6 +32,7 @@ export interface CommentCardProps {
 export function CommentCard({
   row,
   canModerate,
+  reactions,
   foldUrl,
   reviewUrl,
   liveVersions,
@@ -69,6 +71,7 @@ export function CommentCard({
           }
         />
       )}
+      {reactions && <CommentReactionsBar reactions={reactions} />}
       <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
         {commentExpandable(row) && (
           <Button

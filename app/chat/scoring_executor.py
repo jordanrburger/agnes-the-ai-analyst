@@ -24,6 +24,20 @@ WAIT_MARGIN_S = 60
 CLOSE_TIMEOUT_S = 60
 
 
+def _exception_message(exc: BaseException) -> str:
+    return type(exc).__name__
+
+
+def _result_message(error: object) -> str | None:
+    if not isinstance(error, dict):
+        return str(error) if error else None
+    kind = str(error.get("kind") or "").strip()
+    text = str(error.get("message") or "").strip()
+    if kind and text and not text.startswith(kind):
+        return f"{kind}: {text}"
+    return text or kind or None
+
+
 class ScoringExecutor:
     def __init__(self, manager: Any, loop: asyncio.AbstractEventLoop, *, poll_s: float = 5.0) -> None:
         self._manager = manager
@@ -46,6 +60,7 @@ class ScoringExecutor:
 
         result: dict = {}
         error: str | None = None
+        message: str | None = None
         try:
             with llm_context(workload="brain_score", purpose="answer", job_id=job_id or None):
                 result = await run_one_shot(
@@ -63,6 +78,7 @@ class ScoringExecutor:
         except Exception as exc:  # noqa: BLE001
             refused = isinstance(exc, ValueError) and str(exc) == RUNTIME_REFUSAL
             error = UNSUPPORTED_RUNTIME if refused else _error_code(exc, LOG_LABEL)
+            message = _exception_message(exc)
         messages: list[dict] = []
         if created:
             try:
@@ -71,6 +87,7 @@ class ScoringExecutor:
                 logger.exception("brain score: reading session %s failed", created[0])
         if error is None and result.get("error"):
             error = _result_error_code(result.get("error"), LOG_LABEL)
+            message = _result_message(result.get("error"))
         return AttemptOutcome(
             chat_id=created[0] if created else None,
             answer=str(result.get("answer") or ""),
@@ -78,6 +95,7 @@ class ScoringExecutor:
             timed_out=bool(result.get("timed_out")),
             error=error,
             cost_usd=await asyncio.to_thread(session_cost_usd, created[0]) if created else Decimal(0),
+            error_message=message,
         )
 
     def kill(self, chat_id: str) -> None:
@@ -99,6 +117,7 @@ class ScoringExecutor:
             timed_out=bool(fields.get("timed_out")),
             error=fields.get("error"),
             cost_usd=session_cost_usd(chat_id),
+            error_message=fields.get("error_message"),
         )
 
     def run(
@@ -125,7 +144,9 @@ class ScoringExecutor:
             except ScoringAuthorityLost:
                 raise
             except Exception as exc:  # noqa: BLE001
-                return self._abandoned(future, created, error=_error_code(exc, LOG_LABEL))
+                return self._abandoned(
+                    future, created, error=_error_code(exc, LOG_LABEL), error_message=_exception_message(exc)
+                )
             if should_stop():
                 return self._abandoned(future, created, error=CANCELLED_ERROR)
             if time.monotonic() > deadline:

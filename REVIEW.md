@@ -174,6 +174,7 @@ code is not precedent
 |---|---|---|
 | Read or write app-state | the `*_repo()` factory from `src/repositories/` | instantiating a repository class, raw `get_system_db()` |
 | New app-state table or repository | `src/repositories/<name>_pg.py` registered `PG`-only + an Alembic revision + `src/db_pg.py` model | a DuckDB repository module, a `src/db.py` `_vN_to_v(N+1)` step |
+| Move a migration between branches ([`docs/migrations.md`](docs/migrations.md#a-revision-on-more-than-one-branch)) | the same file with its parents, or a new idempotent revision | a new parent on a revision the target branch has, a renumber |
 | A Postgres-only feature on the DuckDB backend | raise `RequiresPostgresBackend` (a typed `501`) | an unhandled `500` |
 | Gate an endpoint | a gate dependency from `app/auth/access.py` — `require_admin`, `require_admin_all_surface`, `require_resource_access(...)`, `require_collection_access(...)` — or an existing entity-authorizing dependency such as `require_session_principal` (`app/api/agent_sessions.py`) | a hand-written role or group check |
 | Apply an account, credential or access policy (password rules, account state at sign-in, credential surface, admin reach, owner-only operations, name validators) | the one shared policy function, called from every entry point (REST, web form, CLI, MCP, bulk and single route); `is_unrestricted_admin` / `admin_reach` with the user dict (`app/auth/access.py`, `app/auth/elevation.py`) for an admin bypass on a read path whose contract depends on the credential surface (`docs/RBAC.md` names the identity-only paths), and the resource's owner-aware helper for another person's private item | an inline `len(password) < N`, a hand-copied account-state check, `is_user_admin` as an admin bypass on a read path, a bulk route without the single route's validator |
@@ -310,8 +311,9 @@ for `scripts/verify_syncmap.py`.
 ## 8. Container images come from our private registries
 
 **Rule.** Every image a component, instance, CI job, test harness or
-development environment pulls comes from `agnes-upstream`, `agnes-releases` or
-another private Keboola Artifact Registry repository, and a bumped version
+development environment pulls comes from `agnes-upstream`, `agnes-releases`,
+another private Keboola Artifact Registry repository or a private GitHub
+package listed in `docs/container-images.md`, and a bumped version
 becomes available there without a person copying it (preferred: the
 keboola/agnes-fleet release and platform manifests). A public image is allowed
 only on a branch before the merge; a manual copy needs the approval of the
@@ -321,11 +323,12 @@ details: [`docs/container-images.md`](docs/container-images.md).
 
 **Flag** an added or changed line that:
 
-- references an image on a public registry — `ghcr.io/...`, a bare Docker Hub
+- runs or pulls an image from a public registry — a public `ghcr.io/...` package (a private package counts only when `docs/container-images.md` lists it with its approval), a bare Docker Hub
   name (`postgres:16-alpine`, `redis:7-alpine`) or `docker.io/...`, `gcr.io/...`,
   `quay.io/...`, a public ACR — in a compose file, a Terraform variable
   default, a startup or host script, a `FROM` line, a workflow, or code that
-  pulls an image at runtime, including as a `${VAR:-default}` fallback;
+  pulls an image at runtime, including as a `${VAR:-default}` fallback (the
+  source a copy workflow mirrors into a private registry is not flagged);
 - adds or bumps a private image reference without the pull request
   description naming the mechanism that makes that version available in the
   registry (a fleet manifest, the app build, or a copy workflow with a check);

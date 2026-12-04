@@ -40,14 +40,15 @@ import { SitesSection } from './SitesSection'
 import { TeachDialog } from './TeachDialog'
 import { humanError } from '../../api/errorMessages'
 import { SnapshotsActions, SnapshotsSection } from './SnapshotsSection'
+import { useBrand } from '../../brand'
 import {
-  BROWSER_UNKNOWN_HEADING,
+  browserUnknownHeading,
   BROWSER_UNKNOWN_NOTE,
   KIND_WORDS,
   LEAD_DEFAULT,
   LEAD_OTHER,
   NO_BROWSER_HEADING,
-  NO_BROWSER_NOTE,
+  noBrowserNote,
   OWNER_DISPLAY,
   computerStatus,
   handControl,
@@ -77,6 +78,7 @@ export function ComputerDetail({
   onAddSiteDone?: () => void
   onRemoved: () => void
 }) {
+  const brand = useBrand()
   const client = useQueryClient()
   const query = useComputer(id)
   const start = useStartComputer()
@@ -254,11 +256,11 @@ export function ComputerDetail({
                 />
                 {hasNoBrowser(computer) ? (
                   <Note tone="warn" heading={NO_BROWSER_HEADING}>
-                    {NO_BROWSER_NOTE}
+                    {noBrowserNote(brand.full)}
                   </Note>
                 ) : null}
                 {hasUnknownBrowser(computer) ? (
-                  <Note tone="neutral" heading={BROWSER_UNKNOWN_HEADING}>
+                  <Note tone="neutral" heading={browserUnknownHeading(brand.full)}>
                     {BROWSER_UNKNOWN_NOTE}
                   </Note>
                 ) : null}

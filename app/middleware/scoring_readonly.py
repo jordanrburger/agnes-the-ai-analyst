@@ -16,6 +16,7 @@ from app.auth.scoring_identity import (
     stash_on_scope,
 )
 from app.middleware.view_as_readonly import routed_path
+from src.brain_testing.context import bind_test_run
 
 _REFUSED_BODY = json.dumps({"error": REFUSAL_CODE, "detail": REFUSAL_DETAIL}).encode()
 _AUTHORIZATION = b"authorization"
@@ -66,6 +67,16 @@ def _record_refusal(binding: ScoringBinding, method: str, path: str) -> None:
     )
 
 
+def _has_test_data(run_id: str) -> bool:
+    from src.repositories import RequiresPostgresBackend, brain_test_data_repo
+
+    try:
+        data = brain_test_data_repo().get(run_id)
+    except RequiresPostgresBackend:
+        return False
+    return data is not None and data.get("deleted_at") is None
+
+
 class ScoringReadOnlyMiddleware:
     def __init__(self, app):
         self.app = app
@@ -91,7 +102,11 @@ class ScoringReadOnlyMiddleware:
         stash_on_scope(scope, binding)
         token = set_active_binding(binding)
         try:
-            await self.app(scope, receive, send)
+            if await run_in_threadpool(_has_test_data, binding.run_id):
+                with bind_test_run(binding.run_id):
+                    await self.app(scope, receive, send)
+            else:
+                await self.app(scope, receive, send)
         finally:
             reset_active_binding(token)
 

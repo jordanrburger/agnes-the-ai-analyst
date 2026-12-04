@@ -998,18 +998,28 @@ Human tasks: a `human` step is run by `HumanStepExecutor` (`src/workflows/human_
 the agent executor in the `workflow-run` job. The first pass opens one row in `workflow_human_tasks` for the
 step run (a unique key, so a repeated pass finds it), with the assignee resolved from the pinned person binding
 (never from a model; for `human: $run.starter`, the run's `initiator_user_id` when it is a person, which a
-nested run inherits from its parent, else the `fallback` binding, else the owner), the rendered `task` text (at most 10,000 characters; a longer rendered text is cut and ends with a line saying how long the full text is, while a literal `task` over the limit is refused when the definition is saved), the same task split into passages and labelled values (`task_parts`, from the template's `Label: $ref` lines, resolved with the same references; `src/workflows/task_parts.py`; null when the template has no such line or the parts would not fit the same limit), the answer schema, the authority
+nested run inherits from its parent, else the `fallback` binding, else the owner), the rendered `task` text (at most 10,000 characters; a longer rendered text is cut and ends with a line saying how long the full text is, while a literal `task` over the limit is refused when the definition is saved), the same task split into passages and labelled values (`task_parts`, from the template's `Label: $ref` lines, resolved with the same references; `src/workflows/task_parts.py`; null when the template has no such line, the parts would not fit the same limit or the text was cut, so every client reads the same shortened text), the answer schema, the authority
 epoch and an expiry of `workflows.approval_ttl_hours`, the step deadline or the root run's `budget.minutes` deadline, whichever is earliest. Every pass
 returns `StepWaiting("human")` while the row is open, `StepDone(answer)` once answered, and a non-retryable
 `StepFailed` when it is expired or cancelled. The Inbox item is a `workflow_task` notification in "Needs you"
 that the sweep resolves once the row is no longer open. A test run assigns the task to the run's initiator.
 With `answer: none` (validator: only `required` or `none`; `none` refuses `output_schema` and `checks`, code
 `invalid_answer`, and gives the step an empty closed output, so `$step.output.<field>` is `unknown_output_field`)
-the same pass stores the row in the state `delivered` (migration `261203_wf_task_delivered` adds it to
-`ck_workflow_human_tasks_state`), sends a `workflow_message` notification that is not in "Needs you" and returns
-`StepDone({})` at once: the run never waits, no `task_waiting` event is queued and the row is neither listed by
-`/api/workflow-tasks` nor answerable (`409`). The assignee still opens it with `GET /api/workflow-tasks/{id}` and
-`/workflow-tasks/<id>`, which shows the text and that no answer is needed.
+the step returns `StepDone({})` at once with a hook for its finish transaction (`StepDone.in_txn`): the row in the
+state `delivered` (migration `261203_wf_task_delivered` adds it to `ck_workflow_human_tasks_state`), the
+`workflow_message` Inbox item, which is not in "Needs you", and the step's end are written in that one transaction
+(`finish_step`), so no state exists in which the message is delivered and the step is still open, or the step is
+done and the person was not told. When that transaction fails, nothing is stored: a lost database connection is
+retried with the tick like any other (`RETRIED_BY_THE_SWEEP`), any other database error fails the step with a fixed
+reason (`StepNotStored`), never the database's own text. The Inbox item's text, which names the workflow, is read
+before the transaction, so the hook uses only the transaction's own connection. The live push to the person's open
+pages happens after the commit (`StepDone.after_commit`) and is best effort. The run never waits, no `task_waiting`
+event is queued and the row is neither listed by `/api/workflow-tasks` nor answerable (`409`). The assignee still
+opens it with `GET /api/workflow-tasks/{id}` and `/workflow-tasks/<id>`, which shows the text and that no answer is
+needed. The migration's downgrade
+turns `delivered` rows into `cancelled` and marks them in `idempotency_key`, so upgrading again restores exactly
+those rows and leaves cancelled questions alone. In the editor, choosing *No answer, only a message* on a step that
+has answer fields, checks or an escalation removes them in the same edit.
 
 **Escalation of an unanswered question.** A `human` step that waits for an answer may carry
 `escalate: {after_hours, to, mode}` (schema: `after_hours` a whole number from 1 to 720, `to` and `after_hours`
@@ -1035,9 +1045,10 @@ People section is off, the directory names no active manager, a role nobody hold
 person is the assignee) the row is still marked escalated with no second person, the task stays with the assignee
 and the workflow's owner gets one `workflow_task_not_escalated` notification that says why. Workflow approvals are
 not escalated this way.
+
 Answering is `POST /api/workflow-tasks/{id}/answer` in an interactive session by the assignee only (no owner,
-deputy, token or agent path): under the root-run lock the row must be open, unexpired and the caller the
-assignee, the answer must be an object that is storable and fits the schema, and it is saved once; a
+deputy, token or agent path; after an escalation, whoever `may_answer` allows): under the root-run lock the row must
+be open, unexpired and the caller the assignee, the answer must be an object that is storable and fits the schema, and it is saved once; a
 second concurrent answer gets `task_closed`. The run is kicked after the commit. Cancel (`cleanup`), handover
 (`void_open_tasks_in`, same locks as approvals) and the sweep's expiry close open rows; expiry also ends the
 step.

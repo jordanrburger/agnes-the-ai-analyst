@@ -783,6 +783,7 @@ from app.api.admin_sensitivity_provider_key import router as admin_sensitivity_p
 from app.api.admin_analytics import router as admin_analytics_router
 from app.api.admin_artifact_data_approvals import router as admin_artifact_data_approvals_router
 from app.api.admin_artifact_guests import router as admin_artifact_guests_router
+from app.api.admin_brain_artifacts import router as admin_brain_artifacts_router
 from app.api.admin_bigquery_test import router as admin_bigquery_test_router
 from app.api.admin_chat import router as admin_chat_router
 from app.api.admin_contributed_skills import router as admin_contributed_skills_router
@@ -815,6 +816,8 @@ from app.api.admin_mcp_member_access import router as admin_mcp_member_access_ro
 from app.api.admin_mcp_source_instructions import router as admin_mcp_source_instructions_router
 from app.api.admin_memory_notes import router as admin_memory_notes_router
 from app.api.admin_ops_export import router as admin_ops_export_router
+from app.api.admin_instance_mirror import export_router as instance_mirror_export_router
+from app.api.admin_instance_mirror import router as admin_instance_mirror_router
 from app.api.admin_otlp_headers import router as admin_otlp_headers_router
 from app.api.admin_processes import router as admin_processes_router
 from app.api.admin_scheduler import router as admin_scheduler_router
@@ -1083,6 +1086,7 @@ from app.api.memory_source_gaps import router as memory_source_gaps_router
 from app.api.memory_received import router as memory_received_router
 from app.api.brain_pages import router as brain_pages_router
 from app.api.brain_learned import router as brain_learned_router
+from app.api.brain_overview import router as brain_overview_router
 from app.api.memory_review import admin_router as memory_review_admin_router
 from app.api.memory_review import router as memory_review_router
 from app.api.memory_signals import router as memory_signals_router
@@ -4083,6 +4087,7 @@ def create_app() -> FastAPI:
     app.include_router(memory_review_admin_router)
     app.include_router(brain_pages_router)
     app.include_router(brain_learned_router)
+    app.include_router(brain_overview_router)
     app.include_router(memory_received_router)
     app.include_router(memory_router)
     app.include_router(upload_router)
@@ -4098,6 +4103,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_bigquery_test_router)
     app.include_router(admin_artifact_data_approvals_router)
     app.include_router(admin_artifact_guests_router)
+    app.include_router(admin_brain_artifacts_router)
     app.include_router(admin_doctor_router)
     app.include_router(admin_keboola_test_router)
     app.include_router(access_router)
@@ -4441,6 +4447,8 @@ def create_app() -> FastAPI:
     app.include_router(artifacts_usage_telemetry_admin_router)
     app.include_router(admin_workflow_reply_mailbox_router)
     app.include_router(admin_ops_export_router)
+    app.include_router(admin_instance_mirror_router)
+    app.include_router(instance_mirror_export_router)
     app.include_router(admin_product_events_router)
     app.include_router(me_product_events_router)
     app.include_router(artifacts_store_credentials_admin_router)

@@ -30,6 +30,7 @@ import { approvableHere } from './learnedChecks'
 import { CheckMark } from '../improvement/CheckMark'
 import { memoryMenu, type MemoryActions } from './memoryActions'
 import type { ApiClient } from '../../api/client'
+import { currentBrand } from '../../brand'
 import { OpenReports } from './OpenReports'
 import {
   Lead,
@@ -67,7 +68,10 @@ export function askAboutMemory(row: KnowledgeMemoryRow) {
 export function memoryPanelMark(row: KnowledgeMemoryRow): PanelStatus {
   const mark = row.mark
   if (mark.label === CHECKED || mark.label === VERIFIED)
-    return { ...mark, hint: 'Agnes checked this against its sources and it still holds.' }
+    return {
+      ...mark,
+      hint: `${currentBrand().full} checked this against its sources and it still holds.`,
+    }
   if (mark.label === APPLIED_WITHOUT_CHECKS)
     return { ...mark, hint: 'Approved before its checks passed. Agents still use it.' }
   if (mark.label === COULD_NOT_CHECK)

@@ -9,13 +9,9 @@ export type LayerFacet = components['schemas']['SemanticLayerFacet']
 export const LAYER_TABS = ['models', 'all_metrics', 'all_glossary'] as const
 export type LayerTab = (typeof LAYER_TABS)[number]
 
-export const LAYER_SORTS = ['name_asc', 'name_desc'] as const
-export type LayerSort = (typeof LAYER_SORTS)[number]
-
 export interface LayerSearch {
   tab?: LayerTab
   q?: string
-  sort?: LayerSort
   source_ref?: string
   from_chat?: string
 }

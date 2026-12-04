@@ -118,6 +118,7 @@ ROUTE_CATEGORIES: dict[str, str] = {
     "DELETE /api/admin/brain-score/runs/{run_id}/test-data": "deletes_and_purges",
     "DELETE /api/admin/brain-score/sets/{set_id}/story": "deletes_and_purges",
     "POST /api/admin/brain-score/runs/{run_id}/cancel": "other_admin",
+    "POST /api/admin/brain-artifacts/backfill": "knowledge",
     "POST /api/admin/brain-score/sets": "knowledge",
     "PATCH /api/admin/brain-score/sets/{set_id}": "knowledge",
     "POST /api/admin/brain-score/sets/{set_id}/archive": "knowledge",
@@ -286,6 +287,11 @@ ROUTE_CATEGORIES: dict[str, str] = {
     "POST /api/admin/ontology/drafts/{draft_id}/suggestions/{suggestion_id}/dismiss": "knowledge",
     "POST /api/admin/ontology/drafts/{draft_id}/save": "knowledge",
     "POST /api/admin/ontology/dry-run": "knowledge",
+    "POST /api/admin/instance-mirror/runs": "deletes_and_purges",
+    "POST /api/admin/instance-mirror/sample": "other_admin",
+    "DELETE /api/admin/instance-mirror/sample": "other_admin",
+    "PUT /api/admin/instance-mirror/token": "secrets_and_sign_in",
+    "DELETE /api/admin/instance-mirror/token": "secrets_and_sign_in",
     "POST /api/admin/ops-export/runs": "audit_trail",
     "POST /api/admin/ops-export/setup": "audit_trail",
     "DELETE /api/admin/ops-export/token": "audit_trail",
@@ -523,6 +529,7 @@ _DELETES = frozenset(
         "artifacts-access-ends",
         "service-account-token-expiry",
         "brain-test-cleanup",
+        "instance-mirror-sync",
     }
 )
 
@@ -639,6 +646,7 @@ _ROUTINE = frozenset(
         "distribution-mirror",
         "document-reader-refresh",
         "document-source-sync",
+        "graph-extraction-sweep",
         "graph-record-reconcile",
         "ontology-auto-proposal",
         "issue-triage",

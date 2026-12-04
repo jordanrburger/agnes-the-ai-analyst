@@ -2261,6 +2261,27 @@ class TestSessionsListing:
         assert "ValidationError" not in result.stdout + result.stderr
 
 
+def test_session_model_choices_escape_text_and_preserve_json():
+    model = "qwen\u0085chat\nmodel"
+    provider = "gateway-a"
+    listed = {"choices": [{"model": model, "provider": provider}], "models": [model]}
+    selected = {"model": model, "model_provider": provider}
+    command = ["chat", "sessions", "model", "c1"]
+
+    with patch("cli.commands.chat.api_get_json", side_effect=[listed, listed, {"models": [model]}]):
+        text = runner.invoke(app, command)
+        machine = runner.invoke(app, [*command, "--json"])
+        legacy = runner.invoke(app, command)
+    with patch("cli.commands.chat.api_put_json", return_value=selected):
+        confirmation = runner.invoke(app, [*command, model, "--provider", provider])
+
+    assert text.exit_code == machine.exit_code == legacy.exit_code == confirmation.exit_code == 0
+    assert text.stdout == "qwen\\u0085chat\\nmodel (gateway-a)\nsource: server\n"
+    assert json.loads(machine.stdout) == listed
+    assert legacy.stdout == "qwen\\u0085chat\\nmodel\nsource: server\n"
+    assert confirmation.stdout == "c1 runs on qwen\\u0085chat\\nmodel (gateway-a).\n"
+
+
 class TestSessionsDelete:
     def test_permanent_delete_refuses_a_live_conversation(self):
         """spec §5.3: --permanent is only for an already-archived conversation."""

@@ -46,7 +46,6 @@ def test_dashboard_is_the_home_page_when_switched_on(home_env, monkeypatch):
     assert set(_get(home_env, "/api/page-data/home", home_env["analyst_token"]).json()) == {
         "artifacts",
         "agents",
-        "guided_add",
         "monitored_indicators",
         "focus",
     }

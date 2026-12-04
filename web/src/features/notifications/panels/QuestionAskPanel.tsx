@@ -23,6 +23,7 @@ import type { NotificationItem } from '../api'
 import { InboxMark } from '../InboxMark'
 import { Unavailable } from './Unavailable'
 import { PassToOwnersDialog } from '../../improvement/PassToOwnersDialog'
+import { currentBrand } from '../../../brand'
 
 export interface QuestionAskPanelProps {
   api: ApiClient
@@ -40,15 +41,18 @@ type Settle =
 
 const REASON_TEXT: Record<string, string> = {
   metric_owner: 'You own a metric this question is about.',
-  teacher: 'You taught Agnes about this topic before.',
+  get teacher() {
+    return `You taught ${currentBrand().full} about this topic before.`
+  },
   curator: 'You own this domain.',
   decision_owner: 'You decide for this domain, and nobody closer to the topic could be asked.',
   admin: 'Nobody closer to the topic could be asked, so it came to an admin.',
 }
 
 function askedBy(count: number | null | undefined): string {
-  if (!count) return 'People asked this in conversations with Agnes.'
-  return `${pluralize(count, 'person', 'people')} asked this in conversations with Agnes.`
+  const brand = currentBrand().full
+  if (!count) return `People asked this in conversations with ${brand}.`
+  return `${pluralize(count, 'person', 'people')} asked this in conversations with ${brand}.`
 }
 
 export function QuestionAskPanel({ api, item, askId, now, onDirtyChange }: QuestionAskPanelProps) {

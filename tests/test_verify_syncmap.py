@@ -27,6 +27,7 @@ from scripts.verify_syncmap import (
     check_cli_click_imports,
     check_entity_scoped_authz,
     check_label_exemptions,
+    check_migration_reparented,
     check_openapi_spa_types,
     check_product_event_attrs,
     check_remote_attach,
@@ -978,3 +979,28 @@ def test_cli_click_import_ignores_typer_click_other_paths_and_untouched_lines():
     assert check_cli_click_imports({path: [(2, "import typer")]}, {path: legacy}) == []
     outside = "scripts/cli_help_lint.py"
     assert check_cli_click_imports(_added_for(legacy, outside), {outside: legacy}) == []
+
+
+def _revision(revision: str, down: str) -> str:
+    return f'revision: str = "{revision}"\ndown_revision: str | None = {down}\n'
+
+
+@pytest.mark.parametrize(
+    ("revision", "new_parents", "blocked"),
+    [
+        ("f", '"sibling"', True),
+        ("f", '("p", "sibling")', True),
+        ("f", '"r"', False),
+        ("c", '("p", "f")', False),
+        ("new_in_this_change", '"sibling"', False),
+    ],
+)
+def test_a_revision_on_the_base_never_gains_a_parent(revision, new_parents, blocked):
+    base = [
+        _revision(name, down)
+        for name, down in (("r", "None"), ("p", '"r"'), ("f", '"p"'), ("c", '"f"'), ("sibling", '"r"'))
+    ]
+    findings = check_migration_reparented(
+        base, {f"migrations/versions/{revision}.py": _revision(revision, new_parents)}
+    )
+    assert _rules(findings) == ({"migration-reparented"} if blocked else set())

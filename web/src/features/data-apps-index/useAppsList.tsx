@@ -152,6 +152,7 @@ export function useAppsList(config: AppsListConfig): {
 
   const ctx: RowContext = {
     me: userId || null,
+    cardDate: sort === 'created' ? 'created' : 'edited',
     checked: new Set(),
     onCheck: () => undefined,
     detailsHref: (row, hash) =>

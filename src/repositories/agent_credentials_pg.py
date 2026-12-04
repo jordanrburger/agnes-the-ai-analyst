@@ -240,3 +240,11 @@ class AgentCredentialsPgRepository:
                 {"agent_id": agent_id},
             )
         return result.rowcount or 0
+
+    def delete_for_binding(self, kind: str, ref: str) -> int:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text("DELETE FROM agent_credentials WHERE binding_kind = :kind AND binding_ref = :ref"),
+                {"kind": kind, "ref": ref},
+            )
+        return result.rowcount or 0

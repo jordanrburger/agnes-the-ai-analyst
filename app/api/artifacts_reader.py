@@ -104,8 +104,8 @@ from app.artifacts.reader_auth import (
     encode_return_cookie,
     mint_csrf,
     mint_data_token,
-    render_bound,
     passage_fragment,
+    render_bound,
     renew_data_token,
     resolve_reader_context,
     resolve_space_context,
@@ -120,6 +120,7 @@ from app.artifacts.reader_auth import (
     view_as_refresh_refused,
 )
 from app.file_response import DisconnectAwareFileResponse
+from app.instance_config import get_instance_brand_short
 from src.artifacts import (
     covers,
     engagement,
@@ -480,16 +481,30 @@ def _service():
     return service()
 
 
-def live_data_dependency():
+def live_data_dependency(request: Request):
     """The :class:`~src.artifacts.live_data.LiveDataService` the data routes use.
 
     A dependency rather than a direct call so a test can inject a double
     without standing up an analytics DuckDB, a table registry and a bucket
     (``tests/test_artifacts_data_routes.py`` overrides exactly this).
     """
+    from src.artifacts.ledger_access import attribute
     from src.artifacts.live_data import live_data_service
 
-    return live_data_service()
+    return attribute(live_data_service(), ledger_consumer(request))
+
+
+_LEDGER_CONSUMERS_BY_ROUTE = (
+    ("/numbers", "numbers_page"),
+    ("/prepared", "prepared_numbers"),
+    ("/data/refresh", "refresh_viewer"),
+    ("/data/auto-refresh", "refresh_viewer"),
+)
+
+
+def ledger_consumer(request: Request) -> str:
+    path = str(getattr(request.scope.get("route"), "path", "") or "")
+    return next((consumer for marker, consumer in _LEDGER_CONSUMERS_BY_ROUTE if marker in path), "reader_snapshot")
 
 
 _LIVE = Depends(live_data_dependency)
@@ -2206,10 +2221,11 @@ def _menu_tail(
         manage_url += "#pd-sheet"
     if copy_path is None:
         copy_path = "/p/" + quote(str(pub["share_id"]), safe="")
-        if number is not None and not head:
-            copy_path += f"/v/{int(number)}"
+        query = {"latest": "1"} if page is None else {}
         if space_parent is not None:
-            copy_path += "?" + urlencode(pages.space_context_query(space_parent))
+            query.update(pages.space_context_query(space_parent))
+        if query:
+            copy_path += "?" + urlencode(query)
     from app.switches import switch_value
 
     open_comments = (
@@ -2244,7 +2260,10 @@ def _menu_tail(
         space_home=space_home,
         copy_path=copy_path,
         share_url=(
-            _share_url(pub) if page is None and copy_path == "/p/" + quote(str(pub["share_id"]), safe="") else None
+            _share_url(pub)
+            if page is None
+            and copy_path in {"/p/" + quote(str(pub["share_id"]), safe="") + tail for tail in ("", "?latest=1")}
+            else None
         ),
         open_comments=open_comments,
         xlsx=page is None and _serves_sheet(ctx, number if number is not None else pub.get("head_version")),
@@ -2287,6 +2306,9 @@ def _serves_sheet(ctx: ReaderContext, number: Any) -> bool:
 
 
 NUMBERS_DATA_MODES = ("shared", "viewer")
+DIRECT_NUMBERS_UNAVAILABLE = (
+    "This report computes your numbers when you open it; saved-result inspection is unavailable."
+)
 
 
 def verifiable_numbers_capability(artifact: dict, *, signed_in: bool, version: Any = None, live: Any = None) -> bool:
@@ -2317,7 +2339,9 @@ def _direct_open_offered_for(artifact: dict, live: Any = None) -> bool:
 
         live = live_data_service()
     try:
-        return not _runs_with_own_sign_in(live.manifest(artifact))
+        from src.artifacts import certified_input_live
+
+        return certified_input_live.direct_eligible(live, artifact, live.manifest(artifact))
     except Exception:
         log.warning("artifacts: could not tell whether %s opens directly", artifact.get("id"), exc_info=True)
         return False
@@ -3122,7 +3146,7 @@ def _guest_reader(
     page_title: str | None = None
     shown = number or int(head)
     markdown_url = f"/p/{share}/export/markdown?v={shown}"
-    copy_path = f"/p/{share}"
+    copy_path = f"/p/{share}?latest=1"
     if page_id:
         _page, row = _reader_page(ctx, page_id, page_version)
         page_title = str(row["title"])
@@ -3133,7 +3157,6 @@ def _guest_reader(
         copy_path = _page_path(ctx, page_id)
     elif number:
         frame_query["v"] = str(number)
-        copy_path = f"/p/{share}/v/{number}"
     else:
         frame_query["v"] = str(shown)
         frame_query["latest"] = "1"
@@ -3404,7 +3427,7 @@ def _page_response(request: Request, ctx: ReaderContext, page_id: str, number: i
         _linked(stream, ctx.artifact, row.get("source_type", "markdown")), ctx, int(row["number"]), ref.canonical_id
     )
     parent = resolve_space_context(request, ctx)
-    path = _context_path(_page_path(ctx, page_id, number), parent)
+    path = _context_path(_page_path(ctx, page_id), parent)
     from src.artifacts import page_tree
     from src.repositories import artifact_pages_repo, artifact_spaces_repo
 
@@ -5037,9 +5060,8 @@ def diff(spec: str, format: str = "unified", ctx: ReaderContext = _READ) -> Resp
 
 @router.get("/p/{share_id}/signin", dependencies=[Depends(_require_host_scope)])
 def reader_sign_in(request: Request, page: str = "", ctx: ReaderContext = _READ) -> Response:
-    from app.artifacts.reader_auth import sign_in_challenge
-
     from app.artifacts.access import effective_level
+    from app.artifacts.reader_auth import sign_in_challenge
     from app.instance_config import get_artifact_viewer_enabled
 
     if not get_artifact_viewer_enabled():
@@ -5221,7 +5243,7 @@ def _closed_note(ctx: ReaderContext) -> str:
         return "As a guest Reader you can read this document and its comments, but not comment."
     if ctx.actor is not None:
         return "Comments are closed for you on this artifact."
-    return "Sign in to this Agnes instance to comment."
+    return f"Sign in to this {get_instance_brand_short()} instance to comment."
 
 
 def _guest_identity_note(ctx: ReaderContext) -> str | None:
@@ -5409,7 +5431,9 @@ async def create_form_response(request: Request, ctx: ReaderContext = _READ) -> 
     from src.artifacts.errors import ArtifactError
 
     if ctx.actor is None and ctx.guest is None:
-        raise ArtifactError("sign_in_required", 403, "sign in to this Agnes instance to send an answer")
+        raise ArtifactError(
+            "sign_in_required", 403, f"sign in to this {get_instance_brand_short()} instance to send an answer"
+        )
     if ctx.read_only:
         raise view_as_read_only_error()
     if not ctx.artifact.get("form_responses"):
@@ -5832,7 +5856,9 @@ def _require_comment_gate(ctx: ReaderContext) -> None:
             )
         return
     if ctx.actor is None:
-        raise InsufficientLevel("commenting needs a signed-in reader", hint="sign in to this Agnes instance")
+        raise InsufficientLevel(
+            "commenting needs a signed-in reader", hint=f"sign in to this {get_instance_brand_short()} instance"
+        )
     if not may_comment(ctx.level, ctx.artifact):
         raise InsufficientLevel("commenting is not open to you on this artifact")
 
@@ -6531,9 +6557,8 @@ def data_refresh(request: Request, progressive: bool = False, ctx: DataContext =
         finally:
             refresh_timing.finish(timing, status=status, error_type=refresh_timing.error_code(failure))
         return _data_body(_viewer_refresh_answer(request, ctx, live, answer))
-    from src.artifacts.live_data import shared_refresh_pending
-
     from src.artifacts.data_approvals import open_manifest
+    from src.artifacts.live_data import shared_refresh_pending
 
     if shared_refresh_pending(live, ctx.artifact) is not None:
         manifest = open_manifest(ctx.artifact, ctx.reader, live.manifest_for(ctx.artifact, viewer=ctx.user))
@@ -6596,21 +6621,6 @@ def direct_open_offered(ctx: DataContext, live: Any) -> bool:
     return ctx.user is not None and not render_bound(ctx.claims or {}) and _direct_open_offered_for(ctx.artifact, live)
 
 
-def _direct_unavailable() -> ArtifactError:
-    return ArtifactError(
-        "direct_unavailable", 404, "this report does not open its numbers in one request; use a refresh instead"
-    )
-
-
-def _direct_admissible(ctx: DataContext) -> None:
-    from src.artifacts import manifest_cache
-
-    if (ctx.artifact.get("data_mode") or "none") != "viewer" or ctx.user is None or not manifest_cache.enabled():
-        raise _direct_unavailable()
-    if render_bound(ctx.claims or {}):
-        raise _direct_unavailable()
-
-
 DIRECT_BODY_MAX_BYTES = 65536
 
 
@@ -6641,31 +6651,6 @@ def _direct_body_too_large() -> ArtifactError:
     )
 
 
-def _direct_plan(request: Request, ctx: DataContext, live: Any, body: dict) -> tuple[list[Any], int, int, str]:
-    from app.artifacts import direct_stream
-
-    generation = body.get("generation")
-    if isinstance(generation, bool) or not isinstance(generation, int) or not 0 <= generation <= 2**31:
-        raise ArtifactError("invalid_body", 400, "generation must be a whole number")
-    hold = _viewer_hold(ctx)
-    if hold:
-        from src.artifacts.code_review import hold_error
-
-        raise hold_error(hold)
-    live.refuse_view_as_passthrough(ctx.artifact, ctx.user)
-    live.require_person_session(ctx.artifact, ctx.user, request)
-    queries = live.direct_items(ctx.artifact, ctx.user, body.get("queries"))
-    variants = sum(1 for query in queries if query.plan is not None)
-    opens = int(any(query.plan is None and query.refusal is None for query in queries))
-    admission = direct_stream.admit(ctx.user_id)
-    try:
-        live.charge_direct_open(ctx.artifact, ctx.user, opens=opens, variants=variants)
-    except BaseException:
-        direct_stream.release(admission)
-        raise
-    return queries, generation, direct_stream.buffered_lines(live.viewer_query_workers()), admission
-
-
 @router.post("/p/{share_id}/data/query", dependencies=[Depends(_require_host_scope)])
 async def data_query(request: Request, ctx: DataContext = _DATA, live=_LIVE) -> Response:
     """Run the named queries of a per-reader report for this reader and stream each result as it finishes.
@@ -6687,12 +6672,18 @@ async def data_query(request: Request, ctx: DataContext = _DATA, live=_LIVE) -> 
     that is not per-reader, it answers ``404 direct_unavailable`` and the page
     uses the refresh.
     """
+    import asyncio
+    from functools import partial
+
     from starlette.concurrency import run_in_threadpool
 
     from app.artifacts import direct_stream
+    from src.artifacts.compute import ArtifactCompute, ComputeContext
 
     entered = refresh_timing.clock()
-    await run_in_threadpool(_direct_admissible, ctx)
+    core = ArtifactCompute(live)
+    context = ComputeContext.for_reader(ctx, request)
+    available = await run_in_threadpool(core.refuse_unavailable, context)
     timing = refresh_timing.begin(
         "direct",
         user_id=ctx.user_id,
@@ -6702,26 +6693,30 @@ async def data_query(request: Request, ctx: DataContext = _DATA, live=_LIVE) -> 
     )
     try:
         body = await _direct_body(request)
-        queries, generation, buffered, admission = await run_in_threadpool(_direct_plan, request, ctx, live, body)
     except Exception as exc:
         refresh_timing.admitted(timing, entered)
         await run_in_threadpool(
             refresh_timing.finish, timing, status="refused", error_type=refresh_timing.error_code(exc)
         )
         raise
-    refresh_timing.admitted(timing, entered)
-    run = direct_stream.start(
-        live,
-        ctx,
-        request,
-        queries,
-        generation=generation,
-        timing=timing,
-        buffered=buffered,
-        admission=admission,
-        stall_s=float(max(1, int(live.limits.get("query_timeout_s", 60)))),
+    queries = body.get("queries")
+    asked_variants = isinstance(queries, list) and any(isinstance(query, dict) for query in queries)
+    queue: asyncio.Queue = asyncio.Queue()
+    run = await run_in_threadpool(
+        partial(
+            core.compute,
+            context,
+            queries,
+            generation=body.get("generation"),
+            purpose="filter" if asked_variants else "open",
+            emit=direct_stream.sink(asyncio.get_running_loop(), queue),
+            timing=timing,
+            entered=entered,
+            available=available,
+        )
     )
-    return direct_stream.response(run, request)
+    run.start()
+    return direct_stream.response(run, queue, request)
 
 
 def _prepared_gate(request: Request, ctx: DataContext, live: Any) -> None:
@@ -7134,6 +7129,8 @@ def _viewer_numbers(live: Any, runs: Any, ctx: ReaderContext, request: Request, 
     if result_id:
         return [_viewer_result_item(live, runs, ctx, request, result_id)]
     artifact = ctx.artifact
+    if _direct_open_offered_for(artifact, live):
+        return _held_items(live, artifact, DIRECT_NUMBERS_UNAVAILABLE)
     from src.source_access.refusals import SourceAccessRefusal
 
     try:
@@ -7173,7 +7170,9 @@ def numbers(
     ):
         raise ArtifactError("navigation_required", 403, "open this page from the document menu; scripts cannot read it")
     if ctx.actor is None or ctx.user is None:
-        raise ArtifactError("sign_in_required", 403, "sign in to this Agnes instance to check the numbers")
+        raise ArtifactError(
+            "sign_in_required", 403, f"sign in to this {get_instance_brand_short()} instance to check the numbers"
+        )
     artifact = ctx.artifact
     items: list[dict] = []
     data_mode = artifact.get("data_mode") or "none"

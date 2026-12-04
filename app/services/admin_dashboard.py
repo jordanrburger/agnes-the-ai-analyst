@@ -166,17 +166,19 @@ def nav_signals(resolved: list[ResolvedSignal]) -> list[NavSignal]:
     return out
 
 
-def _attention(resolved: list[ResolvedSignal]) -> tuple[dict[str, int], dict[str, str]]:
+def rail_waiting(signals: list[NavSignal]) -> tuple[dict[str, int], dict[str, str]]:
     from app.web.admin_nav import attention_counts, attention_hints
 
-    signals = nav_signals(resolved)
     counts = attention_counts((item.path, item.count) for item in signals)
     hints = attention_hints((item.path, item.phrase) for item in signals)
     return counts, hints
 
 
 def nav_waiting(resolved: list[ResolvedSignal]) -> list[dict[str, Any]]:
-    counts, hints = _attention(resolved)
+    return nav_waiting_sections(*rail_waiting(nav_signals(resolved)))
+
+
+def nav_waiting_sections(counts: dict[str, int], hints: dict[str, str]) -> list[dict[str, Any]]:
     prefix = "section:"
     return [
         {"section": key.removeprefix(prefix), "count": count, "label": hints.get(key, f"{count} waiting")}

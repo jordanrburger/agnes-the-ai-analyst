@@ -1,13 +1,28 @@
 import { PromptInput } from '@keboola/design'
 import { DropdownMenu } from '../../patterns/DropdownMenu'
-import { FileText, History, Paperclip, Plug, Puzzle, Table2 } from '@keboola/design/icons'
+import {
+  FileText,
+  History,
+  NotebookIcon,
+  Paperclip,
+  Plug,
+  Puzzle,
+  Table2,
+} from '@keboola/design/icons'
 import { Fragment, useState, type ReactNode } from 'react'
 import { pickFiles } from '../../patterns/pickFiles'
+import { MEMORY_OFF_HINT } from './memory'
 import { DATA_ACCEPT } from './uploadCopy'
 
 export type UploadAction = 'data' | 'store' | 'media' | 'artifact' | 'existing' | 'connection'
 
 export type ConnectMode = 'agent' | 'mine'
+
+export interface MemorySwitch {
+  off: boolean
+  disabled: boolean
+  onToggle: () => void
+}
 
 interface Entry {
   key: string
@@ -31,6 +46,7 @@ export const PlusMenu = ({
   mediaAccept,
   onFiles,
   onChoose,
+  memory = null,
 }: {
   artifacts: boolean
   connection?: ConnectMode | null
@@ -38,6 +54,7 @@ export const PlusMenu = ({
   mediaAccept: string | undefined
   onFiles: (files: File[]) => void
   onChoose: (action: UploadAction) => void
+  memory?: MemorySwitch | null
 }) => {
   const [open, setOpen] = useState(false)
   const choose = (action: UploadAction) => () => onChoose(action)
@@ -116,6 +133,22 @@ export const PlusMenu = ({
             ))}
           </Fragment>
         ))}
+        {memory && (
+          <>
+            <DropdownMenu.Separator />
+            <DropdownMenu.CheckboxItem
+              icon={<NotebookIcon size={ICON} />}
+              indicator="checkbox"
+              indicatorAlign="end"
+              checked={memory.off}
+              disabled={memory.disabled}
+              title={MEMORY_OFF_HINT}
+              onCheckedChange={memory.onToggle}
+            >
+              Chat without memory
+            </DropdownMenu.CheckboxItem>
+          </>
+        )}
       </DropdownMenu.Content>
     </DropdownMenu>
   )

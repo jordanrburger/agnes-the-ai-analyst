@@ -3,6 +3,7 @@ import { useMutation } from '@tanstack/react-query'
 import { useId, useState, type ReactNode } from 'react'
 import { placeErrors } from '../../api/errorMessages'
 import { ApiError } from '../../api/errors'
+import { currentBrand } from '../../brand'
 import { Timestamp } from '../../patterns'
 import { DialogShell } from '../../patterns/DialogShell'
 import { peopleApi } from './api'
@@ -66,7 +67,7 @@ const SOURCE_KEY: Partial<Record<CorrectionField, string>> = {
 
 export function sourcePhrase(source: string): string {
   if (source === 'admin') return 'an admin edit'
-  if (source === 'account') return 'the Agnes account'
+  if (source === 'account') return `the ${currentBrand().full} account`
   if (source.startsWith('sync:')) return `the ${source.slice(5)} sync`
   return `the ${source} import`
 }

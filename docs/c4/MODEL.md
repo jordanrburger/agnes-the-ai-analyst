@@ -61,6 +61,7 @@ Source-available, self-hosted AI harness: governed data access, agent profiles w
   - → `webhookReceivers` Webhook receivers — Signed webhook deliveries and conversation export
   - → `supportTracker` Support tracker — Mirrors problem reports, and fetches their changes when the tracker cannot reach the instance
   - → `otlpCollector` OTLP collector — Exports LLM traces and artifact usage
+  - → `peerAgnes` Peer Agnes instance — Copies finished sessions and Brain knowledge from the source instance (instance mirror target) [HTTPS + scoped service account token]
   - → `usageReceiver` Usage receiver — Product events as JSON batches [HTTPS]
   - → `evmChain` EVM chain (Base) — Reads USDC state
   - → `x402Network` x402 merchants and discovery — Buys access over x402
@@ -81,6 +82,7 @@ Source-available, self-hosted AI harness: governed data access, agent profiles w
   - ← `twilio` Twilio — Delivers phone calls as signed webhooks and media streams
   - ← `supportTracker` Support tracker — Pushes status changes of mirrored reports
   - ← `issueConnector` Issue Connector — Files reports and comments, reads the feed of its linked reports and acks what it posted, through the connector API
+  - ← `peerAgnes` Peer Agnes instance — A target instance reads finished sessions and Brain knowledge from this one (instance mirror source) [HTTPS + scoped service account token]
   - ← `slack` Slack — Delivers signed events, slash commands and interactivity over HTTP
   - ← `msTeams` Microsoft Teams — Delivers Bot Framework-signed activities from 1:1 chats over HTTP
   - ← `sharepoint` Microsoft SharePoint — Graph change notifications for subscribed drives
@@ -373,6 +375,7 @@ instance.yaml (the static file plus the admin-writable overlay, re-read when its
   - ← `apiPeople` People API — The people switch, people.hidden_groups, people.unlisted_groups, capabilities.help_counts, capabilities.propose_after and capabilities.stale_after_days [in-process]
   - ← `apiArtifactsPreparedNumbers` Prepared numbers — The switch, the morning window and the vault key that wraps each data key [in-process]
   - ← `wkProductEventsJobs` Product-event jobs — The switch, the settings and the receiver's vault secrets [in-process]
+  - ← `wkInstanceMirror` Instance mirror job — The source address, interval and kinds; the source token in the vault [in-process]
   - ← `wkOpsExport` Ops export job — The switch, the settings and the Storage token in the vault [in-process]
   - ← `wkMirror` Object store and distribution mirror — Distribution bucket and signed-URL mode [in-process]
 
@@ -1413,7 +1416,7 @@ Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, 
   - → `apiSheetEngine` Sheet engine — Creates, imports, edits, reads and renders Sheet workbooks in a limited child process per operation [subprocess]
   - → `appState` App state — Artifacts tables, and the editor assistant's per-day spend reservations [SQL]
   - → `apiArtifactsBlobStore` Artifacts blob store — Uploads design-system bundle versions; probes the store [in-process]
-  - → `apiArtifactsLiveData` Artifacts live data — Reads data manifests and snapshots; queues a shared refresh; summarises a version's freshness for the viewer, and per query with timing for agents [in-process]
+  - → `apiArtifactsLiveData` Artifacts live data — Reads data manifests and snapshots; queues a shared refresh; summarises a version's freshness for the viewer, and per query with timing for agents; computes an agent's read or filtered run of a per-reader report through the compute core [in-process]
   - → `apiArtifactsReader` Artifacts reader host — Lists who is reading an artifact page from the live-cursor rooms and applies a reader's Show/Hide choice to their open sockets [in-process]
   - → `wkArtifactsJobs` Artifacts maintenance jobs — Suggests a summary on request, sends the telemetry test batch, reads and resets review state [in-process]
   - → `coordination` Coordination backend — One-time reader embed and editor preview codes and per-user rate windows [in-process or Redis]
@@ -1545,7 +1548,7 @@ Direct-grant diffs, the audience rule that keeps a service-account-backed artifa
 
 *Component · Python, DuckDB*
 
-Runs an artifact version's queries.json through the same catalog query path as POST /api/query: shared mode as the artifact's service account into one fenced stored snapshot, viewer mode as the reader into a per-reader cache re-checked on every serve, or, behind artifact_live_direct, as the reader straight into one streamed answer that keeps nothing on the server and shares the reader's query slots with the refresh. Viewer-mode queries over MCP tool fetches run the fetches as the reader and their SQL in an isolated child, cached per reader, day and connection. A certified query entry runs the newest certification, or the definition its author locked. An authorization failure drops the previous rows, and so does a result over the row cap, which is an error rather than partial rows. Each query records how long the run behind its result and its latest attempt took.
+Runs an artifact version's queries.json through the same catalog query path as POST /api/query: shared mode as the artifact's service account into one fenced stored snapshot, viewer mode as the reader into a per-reader cache re-checked on every serve, or, behind artifact_live_direct, as the reader straight into one streamed answer that keeps nothing on the server and shares the reader's query slots with the refresh. That direct answer comes from one compute core, the only path that runs a viewer-mode query outside the legacy refresh: it takes the caller's authenticated principal and origin, and owns the version hold, view-as and person-session rules, the request plan, budgets, admission, query slots and size limits, so a caller cannot skip a gate, and it fetches the MCP inputs of a certified query entry inside the same request and re-checks the reader's access and binding before it sends the rows, and labels each approved-metric or certified-query line with the verification a refresh would show, evaluated from evidence captured during the run against current approvals and certifications; every read and write of a per-reader cache key is counted by the consumer that made it. An agent's read or filtered run of a per-reader report (REST, CLI, MCP, chat tools) goes through the same core for the calling person and keeps nothing; Chat grounding computes the selected queries of such a report through the same core; Home pins still read the per-reader cache. Viewer-mode queries over MCP tool fetches run the fetches as the reader and their SQL in an isolated child, cached per reader, day and connection. A certified query entry runs the newest certification, or the definition its author locked. An authorization failure drops the previous rows, and so does a result over the row cap, which is an error rather than partial rows. Each query records how long the run behind its result and its latest attempt took.
 
 - Uses:
   - → `apiQuery` Query API — run_catalog_query with RBAC, policies and engine caps [in-process]
@@ -1562,12 +1565,12 @@ Runs an artifact version's queries.json through the same catalog query path as P
   - → `apiProductEvents` Product events — Records product events [in-process]
   - → `apiNotify` Notifications and operator mirrors — Tells the owner when a committed shared refresh turns a query over its row cap [in-process]
 - Used by:
-  - ← `apiArtifacts` Artifacts API — Reads data manifests and snapshots; queues a shared refresh; summarises a version's freshness for the viewer, and per query with timing for agents [in-process]
+  - ← `apiArtifacts` Artifacts API — Reads data manifests and snapshots; queues a shared refresh; summarises a version's freshness for the viewer, and per query with timing for agents; computes an agent's read or filtered run of a per-reader report through the compute core [in-process]
   - ← `apiRender` Render service — Reads each traced number's stored result again under the caller's current access whenever a render job with a trace is read [in-process]
   - ← `apiArtifactsReader` Artifacts reader host — Serves live data, queues a refresh and streams a per-reader open in one request [in-process]
   - ← `apiArtifactsService` Artifacts service — Validates a version's queries.json at publish; runs new or changed shared-mode queries once against the row cap before writing [in-process]
   - ← `apiArtifactsPreparedNumbers` Prepared numbers — Runs a reader's refresh for a preparation through a private result cache; re-checks kept results with the serve-time checks [in-process]
-  - ← `gwArtifactChat` Ask Agnes in artifacts — Reads the selected queries' results to ground a selection [in-process]
+  - ← `gwArtifactChat` Ask Agnes in artifacts — Reads the selected queries' results to ground a selection; computes them fresh for the reader through the compute core on a report that computes on read [in-process]
   - ← `wkRuntime` Job runtime — artifacts-refresh under a per-artifact lease [in-process]
   - ← `wkMonitoring` Indicator evaluation — Refreshes and reads authorized numeric snapshots [in-process]
 
@@ -2042,6 +2045,18 @@ The product-events emitter (record, called beside existing audit writes) with it
   - ← `apiSessionPipeline` Session pipeline — Records product events [in-process]
   - ← `gwChatApi` Chat API — Records product events [in-process]
   - ← `gwChatManager` ChatManager — Records product events [in-process]
+
+##### Instance mirror routes — `apiInstanceMirror`
+
+*Component · Python*
+
+Source side: the read-only export of settled, eligible sessions and Brain rows at /api/instance-mirror/manifest, rows, children and eligible, with explicit column lists and instance-neutral references, reached only by a service account token carrying read:instance-mirror and audited per page. Target side, under /api/admin/instance-mirror: status, run now or reset, the released sample and the write-only source token.
+
+- Uses:
+  - → `appState` App state — Reads settled, eligible sessions and Brain rows; mirror status, samples and the source token in the vault; audit [SQL]
+  - → `wkRuntime` Job runtime — Queues manual runs and resets as instance-mirror-sync jobs [job queue]
+- Used by:
+  - ← `peerAgnes` Peer Agnes instance — A target's mirror reads export pages [HTTPS + scoped service account token]
 
 ##### Ops export admin and provisioning — `apiOpsExport`
 
@@ -2557,7 +2572,7 @@ The artifact-companion profile (read-only, bound to one artifact version) and th
   - → `apiArtifactsService` Artifacts service — Reads the published version to ground a selection [in-process]
   - → `apiArtifacts` Artifacts API — Previews comment and publish payloads [in-process]
   - → `stateDisk` Instance data disk — Writes selection images into the user's uploads directory [File]
-  - → `apiArtifactsLiveData` Artifacts live data — Reads the selected queries' results to ground a selection [in-process]
+  - → `apiArtifactsLiveData` Artifacts live data — Reads the selected queries' results to ground a selection; computes them fresh for the reader through the compute core on a report that computes on read [in-process]
   - → `apiArtifacts` Artifacts API — Checks the reader's role on the artifact [in-process]
 - Used by:
   - ← `gwChatApi` Chat API — Validates artifact bindings and grounds reader selections [in-process]
@@ -2684,6 +2699,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `wkKnowledgePackaging` Knowledge packaging and digests — knowledge-packaging [in-process]
   - → `wkOntologyProposal` Ontology auto proposal — ontology-auto-proposal [in-process]
   - → `wkGraphRecords` Record Route sweep — graph-record-reconcile [in-process]
+  - → `wkExtractionSweep` Graph extraction sweep — graph-extraction-sweep [in-process]
   - → `wkBrainPages` Brain pages — brain-pages-sync, brain-pages-settle and brain-pages-audit [in-process]
   - → `wkBrainTesting` Brain test cleanup — brain-test-cleanup [in-process]
   - → `wkBrainScore` Brain Score runs — brain-score-run, claimed only by a process that runs chat [in-process]
@@ -2700,6 +2716,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `wkPush` Push delivery — push-deliver and push-inbox-drain jobs [in-process]
   - → `wkProductEventsJobs` Product-event jobs — product-events flush, prune and backfill jobs [in-process]
   - → `wkOpsExport` Ops export job — ops-export jobs [in-process]
+  - → `wkInstanceMirror` Instance mirror job — instance-mirror-sync jobs [in-process]
   - → `wkPersonalAgent` Personal artifact agent — personal-agent-provision, -sweep, -wake, -digest and -deliver jobs [in-process]
   - → `wkWorkflowWatcher` Workflow watcher — workflow-sweep counts failures, workflow-watch explains and notifies [in-process]
   - → `wkSessionAnalysis` Session facet analysis — session-facets, session-topics, session-taxonomy-name, session-failure-issues, session-data-requests, session-topic-findings, skill-draft, route-compare, conversation-export and client-session projection [in-process]
@@ -2725,6 +2742,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - ← `apiDataAppTables` Data app tables write-back — Queues data-app-tables-rebuild [job queue]
   - ← `apiInstanceAdmin` Instance admin and operations — Queues analytics-rebuild, knowledge-packaging and other registered kinds [job queue]
   - ← `apiOnboarding` Onboarding and self-service API — Refresh my access marks the caller's Membership Snapshot due now and queues the users part [job queue]
+  - ← `apiInstanceMirror` Instance mirror routes — Queues manual runs and resets as instance-mirror-sync jobs [job queue]
   - ← `apiOpsExport` Ops export admin and provisioning — Queues the first run and manual runs as ops-export jobs [job queue]
   - ← `apiPeople` People API — A Correction Report and its decision queue admin-queue-notifications [job queue]
   - ← `apiBrainScore` Brain Score API — Queues brain-score-run after the admin confirms the price [job queue]
@@ -2852,6 +2870,19 @@ The four product-events worker jobs. product-events-flush claims a batch from th
   - → `apiConfig` Runtime configuration, switches and secrets — The switch, the settings and the receiver's vault secrets [in-process]
 - Used by:
   - ← `wkRuntime` Job runtime — product-events flush, prune and backfill jobs [in-process]
+
+##### Instance mirror job — `wkInstanceMirror`
+
+*Component · Python, HTTPS*
+
+The instance-mirror-sync worker job, enqueued by the scheduler every instance_mirror.interval_minutes once a source address and its token are set. Under an advisory lock it pages each kind of root row from the source's export from its cursor, fetches the rows' children, maps people by email (creating missing people through the first sign-in path), groups by name (creating missing ones empty), agents by owner and name and domains by slug, and upserts each page in one transaction, marking every copy with the source's instance id. Once a day it deletes copies the source no longer lists; a reset deletes every copy and copies again. Every Brain step that calls a model or reaches a person skips marked rows unless an admin released them as a sample.
+
+- Uses:
+  - → `peerAgnes` Peer Agnes instance — Pages finished sessions and Brain rows from the source's export [HTTPS + scoped service account token]
+  - → `appState` App state — Upserts marked copies; cursors, the person map, run reports and released samples; deletes copies on reconcile and reset [SQL]
+  - → `apiConfig` Runtime configuration, switches and secrets — The source address, interval and kinds; the source token in the vault [in-process]
+- Used by:
+  - ← `wkRuntime` Job runtime — instance-mirror-sync jobs [in-process]
 
 ##### Ops export job — `wkOpsExport`
 
@@ -3349,6 +3380,17 @@ ontology-auto-proposal: hourly and behind a rollout switch, at most one structur
 - Used by:
   - ← `wkRuntime` Job runtime — ontology-auto-proposal [in-process]
 
+##### Graph extraction sweep — `wkExtractionSweep`
+
+*Component · Python*
+
+graph-extraction-sweep: every 10 minutes and only with fact extraction on, with no model call, queues fact-extraction jobs, at most two at once, for plain Collections shared with a group whose indexed files changed. Private, SharePoint-fed and managed Collections are left out.
+
+- Uses:
+  - → `appState` App state — Newest indexed change per Collection, and the job it queues [SQL]
+- Used by:
+  - ← `wkRuntime` Job runtime — graph-extraction-sweep [in-process]
+
 ##### Record Route sweep — `wkGraphRecords`
 
 *Component · Python*
@@ -3678,6 +3720,7 @@ The only container that talks to the host's Incus socket, in the computers compo
 
 - Uses:
   - → `computer` Computer — Creates, starts, hibernates, resets; exec, files, screen relay [Incus socket]
+  - → `computersPool` Computers pool — Creates, snapshots, restores and removes home volumes and machines [Incus socket]
 - Used by:
   - ← `api` role: api — Computer lifecycle, files, services and the screen relay [HTTP]
   - ← `gateway` role: gateway — Starts the computer; runs the session; stdin and frame stream [HTTP]
@@ -3687,10 +3730,11 @@ The only container that talks to the host's Incus socket, in the computers compo
 
 *Container · bash, Incus CLI*
 
-scripts/ops/agnes-computers-host.sh, run by every auto-upgrade tick while features.computers_enabled is on: installs and prepares Incus, keeps the egress rules and the computers sidecar, and builds the agnes-computer image in a detached background process when none fits the running release and cloud-init.yaml (not when computers.image pins one), then deletes the older image of that flavour.
+scripts/ops/agnes-computers-host.sh, run by every auto-upgrade tick (by a cron line of its own where upgrades are manual) while features.computers_enabled is on: installs and prepares Incus, creates a missing pool on the dedicated Computers disk or recovers a btrfs pool from there after a VM replacement (a pool on the boot disk is not protected), keeps the egress rules and the computers sidecar, and builds the agnes-computer image in a detached background process when none fits the running release and cloud-init.yaml (not when computers.image pins one), then deletes the older image of that flavour.
 
 - Uses:
   - → `computersRunner` computers-runner — Starts the sidecar; reads the running version and the image build files from it [Docker CLI]
+  - → `computersPool` Computers pool — Creates it, recovers it from the dedicated disk after a VM replacement, grows it [Incus CLI, btrfs]
   - → `computer` Computer — Builds and replaces the agnes-computer image computers start from [Incus CLI]
   - → `stateDisk` Instance data disk — Reads the features and computers blocks of the instance.yaml overlay [File]
 
@@ -3701,6 +3745,7 @@ scripts/ops/agnes-computers-host.sh, run by every auto-upgrade tick while featur
 Owned by a person and shared by their agents by default, with more only up to computers.max_per_owner (default 1): an Incus virtual machine or system container from the agnes-computer image with Docker, a desktop and browser, and the in-sandbox runner executing the owner's agent sessions as the agent user. Persistent: its home volume survives hibernation and Reset; Remove deletes it. Holds no model credential: model calls go through the broker.
 
 - Uses:
+  - → `computersPool` Computers pool — Its machine disk and home volume [Incus storage]
   - → `apiBroker` Secret broker — Every model call, ticket-gated [HTTP]
   - → `publicWeb` Public web sites — The agent's browser opens and drives sites, limited to the computer's allowed sites [HTTPS]
   - → `api` role: api — The saved-logins filler in the agent's browser waits for a fill request and redeems a signed single-use grant for one login [HTTP, per-computer credential]
@@ -3944,6 +3989,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiSessionPipeline` Session pipeline — Processor state, knowledge, usage, usage_turns and telemetry session events [SQL]
   - ← `apiLlmObservability` LLM observability and cost — llm_calls ledger and conversation-owned llm_call_intents [SQL]
   - ← `apiProductEvents` Product events — Product events outbox, delivery state and MCP client names [SQL]
+  - ← `apiInstanceMirror` Instance mirror routes — Reads settled, eligible sessions and Brain rows; mirror status, samples and the source token in the vault; audit [SQL]
   - ← `apiOpsExport` Ops export admin and provisioning — Provisioning marker and run state; the Storage token in the vault; audit [SQL]
   - ← `apiIssues` Issue reports and support mirror — issue_reports and comments, issue_triage, issue_responder_moves and issue_triage_rubric, and the Issue Connector links, messages and feed events, which Postgres triggers write for linked reports [SQL]
   - ← `apiPushDevices` Push devices and notification queue — Device bindings, delivery ledger with first opens, the chat card report and signing keys in the vault [SQL]
@@ -3984,6 +4030,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `wkWorkflowWatcher` Workflow watcher — Watch items, the failure streak reset, workflow pause and deputy lookups [SQL]
   - ← `wkDeliveries` Outbound deliveries — Delivery outbox, watch channels and agent webhooks [SQL]
   - ← `wkProductEventsJobs` Product-event jobs — Claims, sends and prunes the outbox [SQL]
+  - ← `wkInstanceMirror` Instance mirror job — Upserts marked copies; cursors, the person map, run reports and released samples; deletes copies on reconcile and reset [SQL]
   - ← `wkOpsExport` Ops export job — Reads the ops\_\* views; run state and per-table watermarks; claims and marks the product-events outbox [SQL]
   - ← `wkKeboola` Keboola connector — table_registry, source_connections and connection secrets; sync_state [SQL]
   - ← `wkBigQuery` BigQuery connector — bq_metadata_cache and table_registry [SQL]
@@ -4005,6 +4052,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `wkSessionAnalysis` Session facet analysis — Chat sessions and messages, facets, topics and export watermarks [SQL]
   - ← `wkCapabilityEvidence` Capability evidence — capabilities and capability_evidence; reads help_records, artifact_reads, agent_questions, delegations, memory items, certification requests, chat_message_feedback and session_topic_assignments; writes capability_evidence Inbox items to notifications_inbox [SQL]
   - ← `wkGraphRecords` Record Route sweep — Tables, metrics and artifacts it reads, and the Claims and source anchors it writes [SQL]
+  - ← `wkExtractionSweep` Graph extraction sweep — Newest indexed change per Collection, and the job it queues [SQL]
   - ← `wkOntologyProposal` Ontology auto proposal — Collection files and chunk text it samples, and the ontology draft it writes [SQL]
   - ← `wkKnowledgePackaging` Knowledge packaging and digests — Corpus chunks and files, file corpora and knowledge_digests [SQL]
   - ← `wkMarketplaceSync` Marketplace sync — marketplace_registry rows and sync state [SQL]
@@ -4061,6 +4109,17 @@ legacy: a file rebuilt and swapped in atomically; ducklake: catalog in Postgres 
   - ← `apiMcp` MCP server — Constrained SELECT for /api/mcp/query-table [DuckDB]
   - ← `apiInstanceAdmin` Instance admin and operations — Master-view rebuild after a remote Keboola registration in every role; other rebuilds only with the worker role [DuckDB]
   - ← `wkOrchestrator` SyncOrchestrator — Rebuilds master views, or copy-ingests into DuckLake [DuckDB / DuckLake]
+
+### Computers pool — `computersPool`
+
+*Container · Incus storage pool, btrfs*
+
+The Incus storage pool agnes: every computer's home volume, machine disk and snapshots, and the computer images. As a btrfs pool on the dedicated Computers disk it survives a VM replacement; as a file on the boot disk it is lost with the VM.
+
+- Used by:
+  - ← `computersHost` Computers host setup — Creates it, recovers it from the dedicated disk after a VM replacement, grows it [Incus CLI, btrfs]
+  - ← `computersRunner` computers-runner — Creates, snapshots, restores and removes home volumes and machines [Incus socket]
+  - ← `computer` Computer — Its machine disk and home volume [Incus storage]
 
 ### Instance data disk — `stateDisk`
 
@@ -4495,7 +4554,7 @@ The cloud computer a Grok Bot works on. It reads skills only from its own skill 
 - **Google Gemini API** — `geminiApi`: Gemini models the in-process LLM runtime reaches with the AI key. Linked to: `agnes`, `wkLlmClient`.
 - **OpenAI API** — `openaiApi`: OpenAI models the in-process LLM runtime reaches with the AI key. Linked to: `agnes`, `apiBroker`, `wkLlmClient`.
 - **OpenAI-compatible endpoint** — `openaiCompat`: LiteLLM, OpenRouter, vLLM or a self-hosted detector: any endpoint the LLM client or anonymization reaches by base URL. Linked to: `agnes`, `apiBroker`, `wkAnonymize`, `wkLlmClient`.
-- **Search model server** — `searchModels`: Embedding and re-ranking models, typically vLLM on the instance's own network, that artifact search reaches by the URLs in the search settings. Linked to: `agnes`, `apiSearchModelClient`.
+- **Search model server** — `searchModels`: Embedding and re-ranking models, typically vLLM on the instance's own network, that artifact search reaches by the URLs, or the named providers, in the search settings. Linked to: `agnes`, `apiSearchModelClient`.
 - **Sensitivity provider** — `sensitivityProvider`: An organization-hosted sensitivity provider: an optional HTTPS service, configured per instance, that rates conversations for session sensitivity in place of the built-in provider. Linked to: `agnes`, `wkSessionAnalysis`.
 - **LLM dispatcher** — `llmDispatcher`: Deprecated optional proxy the broker forwards /v1/messages to instead of Anthropic (LLM_DISPATCHER_URL); the LLM gateway replaces it. Linked to: `agnes`, `apiBroker`.
 - **LLM gateway** — `llmGateway`: An Anthropic-compatible endpoint the instance's owner runs, such as a LiteLLM proxy, that chat sends its model calls to when chat.llm.provider is gateway. Linked to: `agnes`, `apiBroker`, `gwChatManager`, `wkPersonalAgent`.
@@ -4522,6 +4581,7 @@ The cloud computer a Grok Bot works on. It reads skills only from its own skill 
 - **Public web sites** — `publicWeb`: Public https pages a workflow's web.fetch step reads from the domains the workflow binds, without credentials or cookies, the pages a workflow agent step's web_fetch tool reads from the hosts the step lists, and the sites an agent's browser opens in its Computer, signed in with the Computer's own profile. Linked to: `agnes`, `apiWorkflows`, `computer`, `stepEgressProxy`.
 - **Reply mailbox** — `replyMailbox`: The instance's technical IMAP mailbox that receives replies to workflow emails; Agnes reads it read-only. Linked to: `agnes`, `apiWorkflows`.
 - **Webhook receivers** — `webhookReceivers`: Owner-registered agent and artifact webhooks, operator chat webhooks and the conversation-export endpoint. Linked to: `agnes`, `apiArtifactsSharing`, `apiNotify`, `apiStackApi`, `wkDeliveries`, `wkSessionAnalysis`.
+- **Peer Agnes instance** — `peerAgnes`: Another Agnes instance in an instance mirror: the source a staging instance copies finished sessions and Brain knowledge from, or the target that copies them from this one. Linked to: `agnes`, `apiInstanceMirror`, `wkInstanceMirror`.
 - **Support tracker** — `supportTracker`: External issue tracker that receives mirrored problem reports and pushes status changes back. Linked to: `agnes`, `apiIssues`, `apiNotify`, `wkProductJobs`.
 - **Issue Connector** — `issueConnector`: A program an admin registers that carries issue reports between the instance and a chat or ticketing tool, calling the connector API with its own scoped token. Linked to: `agnes`, `apiIssues`.
 - **OTLP collector** — `otlpCollector`: Admin-configured endpoint for LLM traces and artifact usage logs. Linked to: `agnes`, `apiArtifacts`, `apiBroker`, `apiLlmObservability`, `apiUsage`, `wkArtifactsJobs`.
@@ -4530,7 +4590,8 @@ The cloud computer a Grok Bot works on. It reads skills only from its own skill 
 - **x402 merchants and discovery** — `x402Network`: Merchants selling access over x402 payment headers, and the discovery catalog. Linked to: `agnes`, `apiWalletAccess`, `apiWalletPayments`, `wkProductJobs`.
 - **Client application** — `clientApp`: Calls a named agent profile with a PAT, or fires a signed trigger webhook, and gets a one-shot or streamed answer. Linked to: `agnes`, `apiAgentsApi`, `apiWorkflows`, `caddy`, `gwAgentSessions`.
 - **Apple associated domains CDN** — `appleAssociatedDomains`: Fetches /.well-known/apple-app-site-association from the artifacts host without credentials, caches it and gives it to iPhones that have the app, so artifact links open in it. Linked to: `agnes`, `apiArtifactsReader`, `caddy`, `iphoneApp`.
-- **iPhone app** — `iphoneApp`: The native Agnes app for an iPhone: signs in through the browser approval with PKCE, holds its own PAT, chats with the user's agents and registers its APNs device token to receive push notifications. A network-free notification service extension applies each alert's badge count to a SQLite badge store in the App Group container it shares with the app (counts per push binding, no tokens), so the icon badge stays current while the app is closed. Saves artifacts with their Pages on the phone, per server and person, and shows them without a connection in a reader that can send nothing out. Linked to: `analyst`, `apns`, `appleAssociatedDomains`, `caddy`.
+- **iPhone app** — `iphoneApp`: The native Agnes app for an iPhone: signs in through the browser approval with PKCE, holds its own PAT, chats with the user's agents and registers its APNs device token to receive push notifications. A network-free notification service extension applies each alert's badge count to a SQLite badge store in the App Group container it shares with the app (counts per push binding, no tokens), so the icon badge stays current while the app is closed. Saves artifacts with their Pages on the phone, per server and person, and shows them without a connection in a reader that can send nothing out. Linked to: `analyst`, `apns`, `appleAssociatedDomains`, `appleSpeech`, `caddy`.
+- **Apple speech services** — `appleSpeech`: Apple's speech services reached from a person's iPhone, never from the Agnes server, when they dictate a message in the iPhone app: on iOS 26 or later the on-device speech model for the chosen language downloads on first use, and only after the person agrees once for that language, when the phone cannot recognise it on the device, the dictated audio goes to Apple's server speech recognition. The app keeps no audio. Linked to: `iphoneApp`.
 - **Identity-aware edge proxy** — `edgeIdentityProxy`: A proxy such as Cloudflare Access in front of Agnes's MCP endpoint: signs a person in with the company identity provider, forwards each MCP call with a signed identity assertion, and publishes the public keys that verify it. Linked to: `apiMcp`, `mcpClients`.
 - **MCP client** — `mcpClients`: An MCP-capable tool such as Claude Desktop or Cursor connected to Agnes's MCP server with OAuth 2.1 or a PAT. Linked to: `agnes`, `apiMcp`, `caddy`, `edgeIdentityProxy`.
 - **Confluence Cloud** — `confluenceCloud`: Pages and attachments in configured workspaces. Linked to: `agnes`, `wkDocumentSources`, `wkDriveSync`.

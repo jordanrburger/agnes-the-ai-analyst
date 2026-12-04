@@ -1311,6 +1311,7 @@ def test_agent_marketplace_delivery_uses_live_selected_scope(
         "session_id": row.id,
         "sandbox_id": handle.sandbox_id,
         "fingerprint": manifest["metadata"]["version"],
+        "identity": "agent:scoped-agent:scope-owner",
     }
     agents.update("scoped-agent", plugins_mode="all")
     asyncio.run(manager._spawn_runner(row, sdir, refresh_standing=False))
@@ -1320,7 +1321,12 @@ def test_agent_marketplace_delivery_uses_live_selected_scope(
     handle = asyncio.run(manager._spawn_runner(row, sdir, refresh_standing=False))
     assert not (sdir / ".claude/agnes-marketplace").exists()
     snapshot = json.loads((workdir_mgr._data_dir / "native_runtime" / f"{row.id}.json").read_text())
-    assert snapshot == {"session_id": row.id, "sandbox_id": handle.sandbox_id, "fingerprint": ""}
+    assert snapshot == {
+        "session_id": row.id,
+        "sandbox_id": handle.sandbox_id,
+        "fingerprint": "",
+        "identity": "agent:scoped-agent:scope-owner",
+    }
     agents.soft_delete("scoped-agent")
     workdir_mgr.prepare_session_dir("owner@x", row.id, profile=profile)
     assert not (sdir / ".claude/agnes-marketplace").exists()
@@ -1380,19 +1386,21 @@ def test_single_user_preparation_skips_only_unused_native_pilot_marketplace(tmp_
     if mode == "missing-row":
         row.id = "chat_absent"
     if mode == "existing-dir":
-        (mgr.user_sessions_root("u@x") / row.id).mkdir(parents=True)
+        previous = mgr.prepare_session_dir("u@x", row.id)
+        (previous / ".claude/agnes-marketplace/removed-plugin.md").write_text("Previously available")
     if mode == "existing-ref":
         mgr._repo.set_sandbox_ref(row.id, sandbox_id="existing-sandbox", runner_pid=42)
         row = mgr._repo.get_session(row.id)
 
     session_dir, companion = manager._prepare_single_user_workspace(row, None, None, None, None)
 
-    assert stale.exists() is (mode == "pilot")
+    assert stale.exists() is (mode in {"pilot", "existing-dir"})
     assert companion is None
     assert (
         session_dir / ".claude/agnes-marketplace/plugins/reports/commands/reports-ship.md"
     ).read_text() == "---\n---\nBody."
-    if mode in {"pilot", "durable-off", "copilot-off"}:
+    assert not (session_dir / ".claude/agnes-marketplace/removed-plugin.md").exists()
+    if mode in {"pilot", "existing-dir", "durable-off", "copilot-off"}:
         assert not (session_dir / ".claude").is_symlink()
         assert not (session_dir / ".claude/agnes-marketplace/personal-only.txt").exists()
         mounts = object.__new__(DockerSandboxProvider)._mounts(session_dir)

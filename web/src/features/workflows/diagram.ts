@@ -26,6 +26,7 @@ import { describeCondition } from './conditions'
 import { describeApproval, describeReferences, loopScope } from './plain'
 import { stepMark, stepState } from './runs'
 import type { Definition, RunStep } from './types'
+import { currentBrand } from '../../brand'
 
 export interface DiagramInfo {
   path: string
@@ -97,7 +98,14 @@ export const WORKFLOW_LANES: readonly FlowLane[] = [
   { id: 'people', label: 'People', color: 'violet', glyph: 'person' },
   { id: 'agents', label: 'Agents', color: 'navy', glyph: 'agent' },
   { id: 'checks', label: 'Checks', color: 'amber', glyph: 'decision' },
-  { id: 'data', label: 'Agnes data', color: 'aqua', glyph: 'database' },
+  {
+    id: 'data',
+    get label() {
+      return `${currentBrand().full} data`
+    },
+    color: 'aqua',
+    glyph: 'database',
+  },
   { id: 'artifacts', label: 'Artifacts', color: 'sky', glyph: 'artifact' },
   { id: 'actions', label: 'Actions', color: 'slate', glyph: 'action' },
 ]

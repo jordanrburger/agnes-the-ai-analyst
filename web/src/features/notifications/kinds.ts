@@ -1,5 +1,6 @@
 import type { KindGlyphName } from '../../patterns/KindGlyph'
 import { pluralWord } from '../../patterns/pluralize'
+import { currentBrand } from '../../brand'
 
 export type KindTone = 'library' | 'plugin' | 'memory' | 'agent' | 'neutral'
 export type InboxGlyph = KindGlyphName | 'wallet'
@@ -28,6 +29,14 @@ export const TONES: Record<KindTone, { background: string; color: string }> = {
     color: 'var(--ds-kind-agent-mark, var(--ds-kind-agent))',
   },
   neutral: { background: 'var(--ds-surface-sunken)', color: 'var(--ds-text-secondary)' },
+}
+
+const REMEMBERS: KindStyle = {
+  get label() {
+    return `What ${currentBrand().full} remembers`
+  },
+  glyph: 'memory',
+  tone: 'memory',
 }
 
 const KINDS: Record<string, KindStyle> = {
@@ -74,14 +83,14 @@ const KINDS: Record<string, KindStyle> = {
   template_share_decision: { label: 'Template sharing', glyph: 'agent', tone: 'agent' },
   template_share_declined: { label: 'Template sharing', glyph: 'agent', tone: 'agent' },
   template_shared_with_you: { label: 'Template sharing', glyph: 'agent', tone: 'agent' },
-  memory_auto_default: { label: 'What Agnes remembers', glyph: 'memory', tone: 'memory' },
-  memory_capture: { label: 'What Agnes remembers', glyph: 'memory', tone: 'memory' },
+  memory_auto_default: REMEMBERS,
+  memory_capture: REMEMBERS,
   memory_curator: { label: 'Memory review', glyph: 'memory', tone: 'memory' },
   memory_curator_role: { label: 'Memory review', glyph: 'memory', tone: 'memory' },
   memory_question_ask: { label: 'Question you may know', glyph: 'memory', tone: 'memory' },
   memory_owner_digest: { label: 'Waiting on you', glyph: 'memory', tone: 'memory' },
   open_question_resolved: { label: 'Your question was answered', glyph: 'memory', tone: 'memory' },
-  memory_sensitive_archive: { label: 'What Agnes remembers', glyph: 'memory', tone: 'memory' },
+  memory_sensitive_archive: REMEMBERS,
   decision_confirmation_requested: {
     label: 'Decision waiting for your confirmation',
     glyph: 'flag',

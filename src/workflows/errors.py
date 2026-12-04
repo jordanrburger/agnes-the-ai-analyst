@@ -35,6 +35,10 @@ class ActivationInactive(WorkflowError):
     code = "activation_inactive"
 
 
+class ActivationReplaced(ActivationInactive):
+    code = "activation_replaced"
+
+
 class RunCancelled(WorkflowError):
     code = "run_cancelled"
 
@@ -81,6 +85,10 @@ class ApprovalClosed(WorkflowError):
 
 class ReasonRequired(WorkflowError):
     code = "reason_required"
+
+
+class StepNotStored(WorkflowError):
+    code = "step_not_stored"
 
 
 class TaskClosed(WorkflowError):

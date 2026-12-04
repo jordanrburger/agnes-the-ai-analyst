@@ -176,10 +176,12 @@ under `infra/`, which is the managed-cloud path by definition.
 Every container image any component, instance, CI job, test harness or
 development environment pulls comes from a private registry Keboola controls:
 `agnes-upstream` for Agnes app builds, `agnes-releases` for everything a fleet
-release or platform runs, or another private Keboola Artifact Registry
-repository. That covers compose services and overlays, Terraform module
+release or platform runs, another private Keboola Artifact Registry
+repository, or a private GitHub package that
+[`docs/container-images.md`](docs/container-images.md#the-registries) lists
+with its approval (a CI-only image a workflow reads with its own token). That covers compose services and overlays, Terraform module
 defaults, startup and host scripts, images the app pulls at runtime (data-app
-runtimes, sandboxes) and `FROM` stages. A public registry — `ghcr.io/keboola/*`,
+runtimes, sandboxes) and `FROM` stages. A public registry — a public `ghcr.io/keboola/*` package,
 Docker Hub, `gcr.io`, a public ACR — is not a place Agnes pulls from, including
 as a fallback default.
 
@@ -192,7 +194,8 @@ as a fallback default.
   manifests in keboola/agnes-fleet: they name each image by source and digest,
   and the pull request that adds the manifest checks it and its merge copies it
   into `agnes-releases`. The pull request description names the mechanism for
-  each image.
+  each image. The source a copying mechanism reads from may be a public image;
+  what a component or CI job runs is the private copy.
 - **A manual copy** is the exception: only with the explicit approval of the
   person you work for, recorded in the pull request description, following
   the documented procedure and listed in its register.
@@ -265,11 +268,16 @@ How to offload without breaking anything, what the move changes and must be
 listed in the PR description, how to find offenders and the incidents behind
 this rule: [`docs/event-loop.md`](docs/event-loop.md).
 
-`scripts/verify_syncmap.py` (`check_async_route_blocking_repo`) is a partial
-syntactic check: it blocks a direct `*_repo()` call on the loop in some async
-routes the diff declares or re-declares (its code and
-`tests/test_verify_syncmap_agent_rules.py` define which);
-anything it does not match is left to review.
+`scripts/verify_syncmap.py` holds two partial syntactic checks. `check_async_route_blocking_repo`
+blocks a direct `*_repo()` call on the loop in some async routes the diff declares or
+re-declares. `check_async_blocking_on_added_lines` warns on a line the diff adds inside any
+`async def` under `app/`, `src/`, `services/` or `connectors/` that calls, without `await`, a
+`*_repo()` function, a known synchronous wait (file, `stat`, `shutil`, subprocess, a database
+cursor, `acquire`, `time.sleep`, a synchronous HTTP client) or a plain `def` of the same module
+that makes one; arguments of `asyncio.to_thread(...)` still run on the loop, so only a function
+reference or a `lambda` leaves it. Both read one module and know nothing of a wait behind a
+call into another module; their code and `tests/test_verify_syncmap_agent_rules.py` define
+what they match, and anything else is left to review.
 `tests/test_event_loop_offload_guard.py` pins the auth dependencies and a list
 of routes as plain `def`, and targeted regression tests cover a few more paths
 (`tests/test_blocking_routes_run_in_threadpool.py`,
@@ -734,8 +742,9 @@ sweeps. For those, the code or the test is fixed.
 counts test lines or caps how many tests a PR adds.
 `tests/test_test_value_ratchet.py` refuses a new test that asserts nothing,
 copies or nearly copies another test of the same file, reads one source file
-and asserts a string in it, waits with a fixed sleep, starts a process, or
-builds its own app. Existing cases are frozen per file in
+and asserts a string in it, waits with a fixed sleep, starts a process,
+builds its own app, or compares whole rows (`SELECT *`, `to_jsonb(t)`) read
+before a migration call with whole rows read after it. Existing cases are frozen per file in
 `tests/test_value_ratchet_frozen.json` and the counts only go down. Reviewers
 (Devin through `REVIEW.md`, the `/agnes-review` team) point out the rest as a
 recommendation, and the PR description names the exception each new test uses.
@@ -1054,24 +1063,52 @@ reds. Quarantine keeps it running and visible without letting it gate.
   the CI owner (today `jhvlk-keb`); `.github/CODEOWNERS` lists the same handle for
   the CI paths and `tests/test_quarantine.py` fails when the two drift. An entry
   carries `test` (a file or node id), `reason`, `added`, `expires`, `issue` and an
-  optional `owner`.
+  optional `owner`. A vitest entry names the test as vitest prints it, from the
+  repository root: `web/src/x.test.tsx > describe > test`; a file or a describe
+  block quarantines everything under it.
 - **What it does:** in `pull_request` and `merge_group` runs the root `conftest.py`
   registers `scripts/ci/quarantine.py`. A quarantined test still runs; a failure
   is reported as an xfail (`wasxfail` starts with `quarantined`), does not fail the
   job and does not trigger a rerun, and every quarantined test is listed in the
   pytest output and the job's step summary. In the nightly, on push to `main` and
-  locally it runs as a normal test; `--quarantine` opts a local run in.
+  locally it runs as a normal test; `--quarantine` opts a local run in. A
+  quarantined vitest test is skipped in the same runs (`web/src/test-quarantine.ts`,
+  the reason shows on the skipped line); `AGNES_QUARANTINE=1` opts a local run in.
 - **When to quarantine:** only a test shown flaky by evidence (it failed and passed
   on the same commit, in logs you link in the issue) and whose fix is not in the
   current PR. A test that is red every time is broken: fix or revert, never quarantine.
+- **Who adds an entry:** `.github/workflows/quarantine-update.yml` runs every weekday
+  morning. `scripts/ci/flaky_evidence.py` flags a pytest or vitest test that failed and
+  then passed on the same commit in at least `QUARANTINE_MIN_EVENTS` (2) distinct `ci.yml`
+  runs within `QUARANTINE_WINDOW_DAYS` (14): a pass on pytest's rerun in the merge queue
+  (the run's rerun annotation), or a failed attempt of a `pull_request` run whose re-run
+  passed (the test named in the failed attempt's job log). For each flagged test that is not
+  listed yet and still exists it opens a Linear ticket assigned to the owner and one pull
+  request (`bot/quarantine/<date>`) adding the entries; the owner reviews it through
+  CODEOWNERS. While one such PR is open the next run adds nothing. A "pass" inferred from
+  another run of the same commit does not count: that run may never have selected the test.
+  The evidence read on earlier days is kept in the Actions cache, so a run reads only the
+  new runs. Playwright tests and failures the log names no test for (a crash, a timeout)
+  are not flagged. It runs as a dry run until the
+  repository variable `QUARANTINE_UPDATE_LIVE` is `true`. A live run needs a GitHub App
+  (`QUARANTINE_APP_CLIENT_ID`, `QUARANTINE_APP_PRIVATE_KEY`; Contents and Pull requests
+  write) so the PR gets CI, and a Linear OAuth app with the client-credentials grant
+  (`QUARANTINE_LINEAR_CLIENT_ID`, `QUARANTINE_LINEAR_CLIENT_SECRET`) plus the target
+  `QUARANTINE_LINEAR_TEAM_ID`, `QUARANTINE_LINEAR_PROJECT_ID` and
+  `QUARANTINE_LINEAR_ASSIGNEE_ID`; without them it stops with an error. A person may still
+  add an entry by hand; `issue` is the Linear ticket (`TEAG-123` or its URL).
 - **Expiry:** at most 30 days; an entry without `expires` gets `added` plus 14 days. An expired entry stops quarantining
-  (the test gates again) and `tests/test_quarantine.py` fails until the test is fixed
-  and the entry removed, or the entry is renewed with a new reason.
-- **Who fixes:** the CI owner triages the linked issue and assigns it; the guard
-  refuses an entry with no linked issue, and closing the issue is the owner's cue to remove the entry.
-  How to fix one: the `agnes-flaky-tests` skill; its PR removes the entry and closes the issue.
-- **vitest:** not covered; a flaky vitest test is listed in the linked issue and
-  retried by hand until the owner decides.
+  (the test gates again); it does not fail anyone's CI. The same workflow comments once on
+  the entry's Linear ticket, which notifies its assignee, until the test is fixed and the
+  entry removed, or the entry is renewed with a new reason.
+- **Who fixes:** the CI owner triages the linked ticket and assigns it; the guard
+  refuses an entry with no linked ticket, and closing the ticket is the owner's cue to remove the entry.
+  A quarantine hides only failures in the test call, not fixture errors, so a test whose
+  flakes are setup or teardown errors still gates and needs its fixture fixed.
+  How to fix one: the `agnes-flaky-tests` skill; its PR removes the entry and closes the ticket.
+- **vitest:** covered like pytest: the daily workflow reads vitest failures from the job
+  logs, and an entry has the same format, owner and expiry; a quarantined vitest test is
+  skipped rather than run, since vitest cannot turn a failure into a non-gating result.
 ## Sync-map
 
 Surfaces that must change together — and that CI does **not** fully guard. When
@@ -1086,7 +1123,7 @@ mirror is missing.
 | New app-state repo (PG-first ratchet, A3 — DuckDB app-state is frozen) | `src/repositories/<name>_pg.py` ONLY, registered `PG`-only in the `_REGISTRY` factory table — no DuckDB module, no DuckDB `_REGISTRY` entry | BLOCKING | `tests/test_repository_registry.py` + `tests/test_repository_registry_pg_first_ratchet.py` + `tests/db_pg/test_repo_module_pg_first_ratchet.py` (all static) |
 | New callsite reading app-state | go through a `*_repo()` factory fn — never direct repo instantiation or raw `get_system_db()` | BLOCKING | `tests/test_backend_split_guard.py` (static) + `tests/db_pg/_parity_sweep_util.py` (dynamic: every parameter-free route answers the same status on both backends and never a raw 500; PG-only routes use the documented `_PG_ONLY_ROUTE_EXEMPTIONS` mechanism, not a bare skip) |
 | New repo method on an EXISTING (frozen pre-A3) pair | extend the matching `tests/db_pg/test_<cluster>_contract.py` | BLOCKING | partial |
-| New schema change (A3 — DuckDB ladder frozen) | Alembic revision ONLY (`migrations/versions/`), made with `python3 scripts/dev/new_migration.py <slug>` (id `YYMMDD_<slug>`, never renamed; `down_revision` is every head of your tree; it also creates the empty `migrations/shipped/<revision_id>` marker) + `src/db_pg.py` `Base.metadata` — several heads are normal and order is written only in `down_revision`, never `depends_on`; no `_vN_to_v(N+1)` step in `src/db.py`; `SCHEMA_VERSION` must stay at `FROZEN_DUCKDB_SCHEMA_VERSION` | BLOCKING | `tests/test_alembic_revision_ratchet.py` (markers, single root, dated ids, no `depends_on` or redundant parent) + `tests/db_pg/test_alembic_head_order.py` (heads commute); `tests/test_db_schema_version_frozen.py` (freeze) — `tests/test_db_schema_version.py` remains the integration gate for the frozen ladder's pre-A3 steps |
+| New schema change (A3 — DuckDB ladder frozen) | Alembic revision ONLY (`migrations/versions/`), made with `python3 scripts/dev/new_migration.py <slug>` (id `YYMMDD_<slug>`, never renamed; `down_revision` is every head of your tree; it also creates the empty `migrations/shipped/<revision_id>` marker) + `src/db_pg.py` `Base.metadata` — several heads are normal and order is written only in `down_revision`, never `depends_on`; a revision a branch already deploys from keeps its id and parents ([`docs/migrations.md` → *A revision on more than one branch*](docs/migrations.md#a-revision-on-more-than-one-branch): cherry-picks, side-branch merges, red checks); no `_vN_to_v(N+1)` step in `src/db.py`; `SCHEMA_VERSION` must stay at `FROZEN_DUCKDB_SCHEMA_VERSION` | BLOCKING | `tests/test_alembic_revision_ratchet.py` (markers, single root, dated ids, no `depends_on` or redundant parent) + `tests/db_pg/test_alembic_head_order.py` (heads commute); `scripts/verify_syncmap.py` (`migration-reparented`); `tests/test_db_schema_version_frozen.py` (freeze) — `tests/test_db_schema_version.py` remains the integration gate for the frozen ladder's pre-A3 steps |
 | `SCHEMA_VERSION` bump in `src/db.py` | the version stated in `docs/runbooks/wal-recovery.md` — it is what an operator compares a recovered database against, so a stale one sends them to restore a database the binary would reject | BLOCKING | `tests/test_runbook_wal_recovery.py` |
 | New `ResourceType` enum value | `ResourceTypeSpec` in `app/resource_types.py` `RESOURCE_TYPES` | BLOCKING | `scripts/verify_syncmap.py` (full sweep) |
 | New entity-scoped endpoint | `Depends(require_admin)` or `require_resource_access(...)` from `app/auth/access.py` | BLOCKING | `tests/test_route_auth_guard.py` (proves *some* auth) + `scripts/verify_syncmap.py` (WARN on authn-only entity routes) |
@@ -1126,9 +1163,9 @@ mirror is missing.
 | New local client adapter (a coding client Agnes converges on a user's machine, next to Claude Code and Codex) | a `ClientDef` in `src/clients.py` `CLIENTS` + `cli/clients/<id>.py` registered in `cli/clients/__init__.py` + shim-based contract tests (model: `tests/test_client_codex.py`) + its row in the `docs/clients.md` capability table + a `scripts/dev/codex_compat_probe.py`-style probe of the real client | BLOCKING | `tests/test_clients_docs.py` (table vs `CLIENTS`) + `tests/test_client_adapter_boundary.py` + `tests/test_clients_registry.py` |
 | New Access Adapter (a Merchant whose prepaid access an agent can buy) | the adapter in `src/wallet/access_adapters.py` `ADAPTERS` with its pinned purchase URL, extraction pointer, MCP endpoint, balance URL and tool allowlist + its foundation tools in `app/api/mcp/foundation_tools.py` and its runtime tools in every agent runtime + the approval classification of each tool name + captured fixtures + `docs/on-prem-deployment.md` Appendix A row for its hosts + `app/user_docs/purchased-access.md` | BLOCKING | none — review only |
 | New dependency on a cloud provider's own service (Secret Manager, a native GCS/S3/Blob client, a managed queue, Cloud Logging, KMS, the metadata server, a `google.cloud.*`/`boto3`/`azure.*` import outside `connectors/`) | explicit approval before it is written, and the PR body states the on-prem outcome: the same code path through a portable seam (the default), an on-prem alternative behind the same interface, or deliberately unavailable on-prem with a clean failure and a row in `docs/on-prem-deployment.md` Appendix B. A new outbound destination adds a row to Appendix A. Full rule: [Cloud-agnostic by default — on-prem parity](#cloud-agnostic-by-default--on-prem-parity) | BLOCKING | none — review only |
-| New or bumped container image reference — a compose `image:` or `${VAR:-default}` fallback, a Terraform variable default, a startup or host script, a `FROM` line, a workflow, an image the app pulls at runtime | the reference points at a private Keboola registry (`agnes-upstream`, `agnes-releases` or another private Keboola Artifact Registry repository), and the PR body names the mechanism that makes that version available there (preferred: a keboola/agnes-fleet release or platform manifest); a manual copy only with recorded approval and a row in [`docs/container-images.md`](docs/container-images.md) | BLOCKING | none — review only |
+| New or bumped container image reference — a compose `image:` or `${VAR:-default}` fallback, a Terraform variable default, a startup or host script, a `FROM` line, a workflow, an image the app pulls at runtime | the reference points at a private Keboola registry (`agnes-upstream`, `agnes-releases`, another private Keboola Artifact Registry repository, or a private GitHub package listed in [`docs/container-images.md`](docs/container-images.md#the-registries)), and the PR body names the mechanism that makes that version available there (preferred: a keboola/agnes-fleet release or platform manifest); a manual copy only with recorded approval and a row in [`docs/container-images.md`](docs/container-images.md) | BLOCKING | none — review only |
 | New process, datastore or outside system; a new call between components, or from a component to a datastore or an outside system | a container (`docs/c4/l2/containers.dsl`), a software system (`docs/c4/model/external-systems.dsl`) or a relationship (`docs/c4/l3/<container>/relationships.dsl`) in the same PR, then `python3 scripts/c4.py generate` | BLOCKING for a process, datastore or outside system; advisory for a relationship | none — review only (`REVIEW.md` §5, `agnes-reviewer-rules` §12; `tests/test_c4_model.py` keeps the model itself sound) |
-| Synchronous work added to async code of a uvicorn server process (`app`, `api`, `gateway`, `worker`) — an `async def` route, a dependency, middleware, a lifespan hook or a background coroutine | a synchronous wait is always offloaded and CPU work that can exceed 10 ms on production-size input is offloaded (a worker thread, or a subprocess for work that holds the GIL), and the PR description lists what the move changes ([Keep the event loop free](#keep-the-event-loop-free)) | BLOCKING | partial — `scripts/verify_syncmap.py` (direct `*_repo()` calls in some new or re-declared async routes), `tests/test_event_loop_offload_guard.py` and targeted regression tests (named paths); the rest is review only |
+| Synchronous work added to async code of a uvicorn server process (`app`, `api`, `gateway`, `worker`) — an `async def` route, a dependency, middleware, a lifespan hook or a background coroutine | a synchronous wait is always offloaded and CPU work that can exceed 10 ms on production-size input is offloaded (a worker thread, or a subprocess for work that holds the GIL), and the PR description lists what the move changes ([Keep the event loop free](#keep-the-event-loop-free)) | BLOCKING | partial — `scripts/verify_syncmap.py` (direct `*_repo()` calls in some new or re-declared async routes; a warning on added lines that call a repository, a known synchronous wait or a same-module helper that makes one), `tests/test_event_loop_offload_guard.py` and targeted regression tests (named paths); the rest is review only |
 | Any added or changed code line, in any language, tests included | no comment, `TODO`/`FIXME` or commented-out code — the why goes in the PR description. Runtime-consumed docstrings (FastAPI route/model, MCP tool, Typer/Click command) and tool directives (`# noqa`, `# type: ignore[...]`) are not comments. Full rule: [No comments in code](#no-comments-in-code) | BLOCKING | none — review only |
 | New configuration value or secret | a setting is an `instance.yaml` key read with `get_value(...)` on every call and editable in `/admin/server-config`; a secret is a `system_secrets` vault row (`<feature>/<name>`) read on every call and set through a write-only admin endpoint — never a new env var, Terraform variable, Secret Manager entry, `${VAR}` reference or `*_env` field, and never read once at import or in `create_app()`. Only tier-0 bootstrap values are exempt, and the PR says why; so is a first-boot seed input of the instance module that meets the predicate in [`REVIEW.md` §3](REVIEW.md#3-configuration-values-and-secrets-are-runtime-resolved): an existing setting, written into the `instance.yaml` overlay only while that file is absent, no `.env` line, its key listed as `first-boot-seed` in the config ownership map. Full rule: [`docs/CONFIGURATION.md` → *Adding a configuration value or secret*](docs/CONFIGURATION.md#adding-a-configuration-value-or-secret) | BLOCKING | none — review only |
 | A new entry point to an account, credential or access policy, or a change to one | every other entry point calls the same policy function, and the PR lists the callers found with `git grep`. Full rule: [One policy, one function](#existing-code-is-not-precedent) | BLOCKING | none — review only (`REVIEW.md` §4, §11) |
@@ -1273,7 +1310,16 @@ Agnes ESLint rules, tsc, vitest, vite build; `pnpm --dir web precheck` applies
 the fixes). The post-edit hook runs eslint and oxlint `--fix` on every edited
 `web/src/**/*.ts(x)` and the pinned oxfmt on every edited file under `web/`
 (CSS, JSON, Markdown, YAML, HTML and scripts too; oxfmt skips what
-`web/.oxfmtrc.json` ignores), so `Web static` does not fail on format. A file
+`web/.oxfmtrc.json` ignores), so `Web static` does not fail on format. It does
+not run tsc: a whole-project typecheck took about 50 s per edit. Instead the
+`Stop` hook (`scripts/dev/web_typecheck.py`) runs `tsr generate` and an
+incremental `tsc --noEmit` once at the end of a turn that edited web
+TypeScript (and `SubagentStop` does the same for a subagent working in a
+worktree of its own, such as an `/agnes-build` builder; a subagent sharing the
+parent's checkout leaves the check to the parent's `Stop`), skips it when the web TypeScript is unchanged since the last clean
+run, and reports the result to the person without blocking; a typecheck that
+cannot run says so instead of passing. Its build-info and state files live in
+the worktree's git directory, never in the tracked tree. A file
 oxfmt cannot parse blocks the edit. The tools run from `web/node_modules/.bin`,
 not through pnpm, and `node` comes from `PATH` or, failing that, `fnm env`.
 Without `web/node_modules` or `node` the hook prints a one-line hint and exits

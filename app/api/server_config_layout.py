@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from typing import TypedDict
 
+from app.instance_config import with_brand
 from app.switches import switch_value
 from src.ingest.document_source_config import REVIEWED_MANIFESTS_HELP
 
@@ -40,13 +41,13 @@ AREAS: list[_Area] = [
     {
         "id": "access",
         "name": "Sign-in & access",
-        "about": "Who can get into Agnes, how they sign in, and what they're allowed to see.",
+        "about": "Who can get into {brand}, how they sign in, and what they're allowed to see.",
         "operator": False,
     },
     {
         "id": "ai",
         "name": "AI",
-        "about": "Which AI company powers Agnes, which model it uses, and the key that pays for it.",
+        "about": "Which AI company powers {brand}, which model it uses, and the key that pays for it.",
         "operator": False,
     },
     {"id": "chat", "name": "Chat", "about": "The chat people use to ask questions about your data.", "operator": False},
@@ -65,25 +66,25 @@ AREAS: list[_Area] = [
     {
         "id": "data",
         "name": "Data sources",
-        "about": "Where Agnes reads your data from, like Keboola or BigQuery.",
+        "about": "Where {brand} reads your data from, like Keboola or BigQuery.",
         "operator": False,
     },
     {
         "id": "knowledge",
         "name": "Knowledge & memory",
-        "about": "What Agnes learns from conversations and documents, and how that knowledge is approved and shared.",
+        "about": "What {brand} learns from conversations and documents, and how that knowledge is approved and shared.",
         "operator": False,
     },
     {
         "id": "integrations",
         "name": "Integrations",
-        "about": "Other tools Agnes connects to: Slack, Jira, email and more.",
+        "about": "Other tools {brand} connects to: Slack, Jira, email and more.",
         "operator": False,
     },
     {
         "id": "privacy",
         "name": "Privacy & data kept",
-        "about": "How long Agnes keeps session transcripts and backups, and how it protects document permissions.",
+        "about": "How long {brand} keeps session transcripts and backups, and how it protects document permissions.",
         "operator": False,
     },
     {
@@ -355,7 +356,7 @@ FIELDS: dict[str, _Field] = {
         "area": "chat",
         "group": "Chat",
         "tier": "basic",
-        "help": "Lets everyone chat with Agnes in the browser.",
+        "help": "Lets everyone chat with {brand} in the browser.",
         "control": "toggle",
         "essential": 8,
     },
@@ -444,7 +445,7 @@ FIELDS: dict[str, _Field] = {
         "unit": "tokens",
         "help": "Total AI usage allowed in one conversation, counted in tokens across "
         "its whole life. Long agent runs use many tokens, so keep this "
-        "generous.",
+        "generous. An agent's conversation is never refused by it.",
     },
     "chat.rate_messages_per_hour": {
         "label": "Messages per person per hour",
@@ -462,7 +463,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Integrations",
         "tier": "advanced",
         "unit": "seconds",
-        "help": "When an Ask Agnes conversation is copied into full "
+        "help": "When an Ask {brand} conversation is copied into full "
         "chat, a question this young with no answer yet is "
         "treated as still being answered, and the copy is "
         "refused.",
@@ -490,7 +491,7 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "SharePoint & extraction",
         "tier": "basic",
-        "help": "Agnes can search and learn from your SharePoint documents, respecting who can open them.",
+        "help": "{brand} can search and learn from your SharePoint documents, respecting who can open them.",
         "control": "toggle",
         "essential": 21,
     },
@@ -509,7 +510,7 @@ FIELDS: dict[str, _Field] = {
         "area": "privacy",
         "group": "Document permissions",
         "tier": "advanced",
-        "help": "How much Microsoft Graph capacity Agnes may use per minute to read document permissions.",
+        "help": "How much Microsoft Graph capacity {brand} may use per minute to read document permissions.",
     },
     "sharepoint.access.refresh_interval_hours": {
         "label": "How often SharePoint permissions are refreshed",
@@ -553,7 +554,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Off reads nothing. Audit reads labels and records what would be skipped without skipping anything, "
         "so you can check the result first. Enforce skips a file carrying a listed label before it is "
-        "downloaded, removes a copy Agnes already stored and holds back a file whose label could not be read "
+        "downloaded, removes a copy {brand} already stored and holds back a file whose label could not be read "
         "until it is read.",
         "control": "radio",
         "option_labels": {
@@ -741,7 +742,7 @@ FIELDS: dict[str, _Field] = {
         "area": "access",
         "group": "Group sync",
         "tier": "basic",
-        "help": "Shows the client ID of the Okta app Agnes signs in with. Nothing "
+        "help": "Shows the client ID of the Okta app {brand} signs in with. Nothing "
         "is saved here. Edit Okta in the Group sync card instead.",
         "hidden": "duplicate",
     },
@@ -767,7 +768,7 @@ FIELDS: dict[str, _Field] = {
         "area": "access",
         "group": "Group sync",
         "tier": "basic",
-        "help": "Shows the application (client) ID Agnes reads groups with. Nothing "
+        "help": "Shows the application (client) ID {brand} reads groups with. Nothing "
         "is saved here. Edit Entra in the Group sync card instead.",
         "hidden": "duplicate",
     },
@@ -856,7 +857,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Jira",
         "tier": "advanced",
         "help": "Only needed with a scoped API token, where calls go through Atlassian's gateway. "
-        "Leave empty otherwise and Agnes looks it up itself.",
+        "Leave empty otherwise and {brand} looks it up itself.",
     },
     "jira.refresh_fields": {
         "label": "Custom fields to refresh",
@@ -887,7 +888,7 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "Observability",
         "tier": "advanced",
-        "help": "Web address of the collector that receives traces from Agnes. Must "
+        "help": "Web address of the collector that receives traces from {brand}. Must "
         "be a public https address. Leave empty to send no traces.",
     },
     "data_apps.credential_refresh_days": {
@@ -933,7 +934,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "minutes",
         "help": "How long the same app error, or a failed wake of an app, alerts its owner only once, "
-        "1 to 10080 minutes. A failed deploy always reaches the Agnes bell.",
+        "1 to 10080 minutes. A failed deploy always reaches the {brand} bell.",
     },
     "data_apps.alerts.tests_per_hour": {
         "label": "Alert tests per app per hour",
@@ -1072,7 +1073,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Retention",
         "tier": "advanced",
         "unit": "backups",
-        "help": "How many nightly backups of Agnes's own settings and records are kept.",
+        "help": "How many nightly backups of {brand}'s own settings and records are kept.",
         "control": "number",
     },
     "backup.daily_schedule": {
@@ -1462,6 +1463,39 @@ FIELDS: dict[str, _Field] = {
         "unit": "days",
         "help": "How long events are kept before the daily clean-up deletes them, sent or not. 7 to 365.",
     },
+    "instance_mirror.source_url": {
+        "label": "Source instance address",
+        "area": "integrations",
+        "group": "Instance mirror",
+        "tier": "advanced",
+        "help": "Empty by default. The address of the instance this one copies finished sessions and Brain "
+        "knowledge from: https, or http on this machine only. Its service account token goes in the vault "
+        "(agnes admin mirror token set). Copies never trigger paid Brain steps or messages to people.",
+    },
+    "instance_mirror.interval_minutes": {
+        "label": "Copy every",
+        "area": "integrations",
+        "group": "Instance mirror",
+        "tier": "advanced",
+        "unit": "minutes",
+        "help": "Minutes between syncs, 15 to 1440. Once a day the sync also removes copies the source no longer lists.",
+    },
+    "instance_mirror.since": {
+        "label": "Copy sessions since",
+        "area": "integrations",
+        "group": "Instance mirror",
+        "tier": "advanced",
+        "help": "Empty copies all history. An ISO date such as 2026-11-27 copies only sessions last active on or "
+        "after it, with their analysis and signals; Brain knowledge is always copied in full.",
+    },
+    "instance_mirror.entities": {
+        "label": "Kinds to copy",
+        "area": "integrations",
+        "group": "Instance mirror",
+        "tier": "advanced",
+        "help": "Empty copies everything. Otherwise any of: client_sessions, chat_sessions, memory_signals, "
+        "memory_items, improvement_proposals, memory_checks, company_decisions, memory_open_questions, memory_open_question_groups.",
+    },
     "ops_export.enabled": {
         "label": "Export operating numbers",
         "area": "integrations",
@@ -1541,15 +1575,15 @@ FIELDS: dict[str, _Field] = {
         "group": "Storage",
         "tier": "advanced",
         "help": "How raw artifact downloads are delivered: send the reader to a "
-        "short-lived storage link, or stream the file through Agnes when "
+        "short-lived storage link, or stream the file through {brand} when "
         "readers cannot reach the storage.",
     },
     "artifacts.chat.enabled": {
-        "label": "Allow Ask Agnes in artifacts",
+        "label": "Allow Ask {brand} in artifacts",
         "area": "integrations",
         "group": "Artifacts",
         "tier": "basic",
-        "help": "Lets editors turn on Ask Agnes chat for individual artifacts. Off by "
+        "help": "Lets editors turn on Ask {brand} chat for individual artifacts. Off by "
         "default. While off, every per-artifact chat setting is refused.",
         "control": "toggle",
         "essential": 33,
@@ -1912,7 +1946,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The most bytes one artifact or page version may hold, built HTML or Markdown source, 1 MiB to "
         "100 MiB. A publish or import over it is refused; lowering it never changes stored versions. A reverse "
-        "proxy in front of Agnes needs a request body limit above about 6 x this value + 1 MiB.",
+        "proxy in front of {brand} needs a request body limit above about 6 x this value + 1 MiB.",
     },
     "artifacts.limits.max_live_versions": {
         "label": "Versions kept per artifact",
@@ -2064,7 +2098,7 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Session analysis",
         "tier": "basic",
-        "help": "Agnes reviews conversations to find what people struggle with and what they teach it.",
+        "help": "{brand} reviews conversations to find what people struggle with and what they teach it.",
         "control": "toggle",
         "essential": 25,
     },
@@ -3140,7 +3174,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Knowledge Graph",
         "tier": "advanced",
         "help": "When a graph answer about relationships includes a table or a metric, it also says that data apps and "
-        "pipelines outside Agnes are not recorded, so whether any of them depends on it is unknown. Without this, "
+        "pipelines outside {brand} are not recorded, so whether any of them depends on it is unknown. Without this, "
         'agents can read their absence as "nothing depends on it".',
         "control": "toggle",
     },
@@ -3197,11 +3231,11 @@ FIELDS: dict[str, _Field] = {
         "help": "Under the collection model SharePoint content is shown to the readers of the collection it "
         "sits in. The document model judges each document by its own SharePoint permissions, on top of the "
         "collection grant; a library whose permissions were not read recently is hidden. "
-        "Agnes does not enforce SharePoint's restricted site access or restricted content discovery: a file "
-        "on such a site is readable in Agnes by everyone its own permissions name. Confirm with the tenant's "
+        "{brand} does not enforce SharePoint's restricted site access or restricted content discovery: a file "
+        "on such a site is readable in {brand} by everyone its own permissions name. Confirm with the tenant's "
         "IT that neither policy is used before you switch to document. "
         "A site that defines a custom permission level without Open Items is not hidden: SharePoint may report "
-        "that level as read, and Agnes may then let its holders read the content. The connection panel lists "
+        "that level as read, and {brand} may then let its holders read the content. The connection panel lists "
         "such sites; discuss how the level is used with the tenant's IT before you switch. "
         "Switching to the document model is refused until every document's origin has been classified.",
         "control": "radio",
@@ -3218,7 +3252,7 @@ FIELDS: dict[str, _Field] = {
         "area": "privacy",
         "group": "Document permissions",
         "tier": "basic",
-        "help": "How strictly Agnes avoids showing a document to someone who can't open it in SharePoint.",
+        "help": "How strictly {brand} avoids showing a document to someone who can't open it in SharePoint.",
         "control": "radio",
         "option_labels": {
             "must_not": ["Strict", "When unsure, hide the document. Recommended"],
@@ -3242,7 +3276,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "hours",
         "help": "How often SharePoint permissions are re-read, in hours. A removed "
-        "permission can take up to this long to reach Agnes.",
+        "permission can take up to this long to reach {brand}.",
     },
     "acl_sync.sweep_interval_days": {
         "label": "Full folder sweep every",
@@ -3717,32 +3751,14 @@ FIELDS: dict[str, _Field] = {
         "help": "While Home in one column is on, only members of these groups get it; everyone else keeps "
         "the classic Home. Empty means everyone.",
     },
-    "features.home_numbers_guided_add": {
-        "label": "Guided number adding on Home",
-        "area": "look",
-        "group": "Optional pages",
-        "tier": "advanced",
-        "help": "Keeps Your numbers on Home with nothing pinned, explains in plain words what a person "
-        "can do when there is nothing to pick, and lets them describe a number to track inside the "
-        "Add numbers dialog.",
-        "control": "toggle",
-    },
-    "features.home_usage_numbers": {
-        "label": "Usage numbers on Home",
-        "area": "look",
-        "group": "Optional pages",
-        "tier": "advanced",
-        "help": "Lets people pin counted usage figures to Home, such as questions asked and agent "
-        "runs finished, without building an artifact. Admins can also pin instance-wide ones.",
-        "control": "toggle",
-    },
     "features.home_semantic_metric_numbers": {
         "label": "Metrics on Home",
         "area": "look",
         "group": "Optional pages",
         "tier": "advanced",
         "help": "Lets people pin the metrics defined in the semantic layer to Home as live numbers, "
-        "each computed with the person's own access. Needs Home and Artifacts on.",
+        "each computed with the person's own access. On by default; every view of a pinned metric runs "
+        "its SQL, so turn it off where those warehouse queries cost too much. Needs Home and Artifacts on.",
         "control": "toggle",
     },
     "features.new_look": {
@@ -3784,7 +3800,7 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Library",
         "tier": "advanced",
-        "help": "A map of what Agnes knows at the top of the Library. Needs the Knowledge Graph on.",
+        "help": "A map of what {brand} knows at the top of the Library. Needs the Knowledge Graph on.",
         "control": "toggle",
     },
     "features.news_enabled": {
@@ -3792,7 +3808,7 @@ FIELDS: dict[str, _Field] = {
         "area": "look",
         "group": "Optional pages",
         "tier": "advanced",
-        "help": "A page with news about Agnes for everyone.",
+        "help": "A page with news about {brand} for everyone.",
         "control": "toggle",
     },
     "features.metric_governance_enabled": {
@@ -3813,11 +3829,11 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
     },
     "features.agnes_features": {
-        "label": "Agnes features pages",
+        "label": "{brand} features pages",
         "area": "look",
         "group": "Optional pages",
         "tier": "advanced",
-        "help": "Pages that explain what Agnes can do and what is new, reached from the Help menu. Off by default.",
+        "help": "Pages that explain what {brand} can do and what is new, reached from the Help menu. Off by default.",
         "control": "toggle",
     },
     "features.agent_workflows": {
@@ -3927,11 +3943,14 @@ FIELDS: dict[str, _Field] = {
         "help": "How much one Brain Score run may spend by default. Between 0 and 1000.",
     },
     "brain_score.parallel_attempts": {
-        "label": "People asked at once",
+        "label": "Answers at once",
         "area": "knowledge",
         "group": "Brain Score",
         "tier": "advanced",
-        "help": "How many personas Brain Score asks at the same time. Between 1 and 4.",
+        "help": (
+            "How many Brain Score answers run at the same time, across questions and people. Between 1 and 25. "
+            "Each answer holds one sandbox, so keep it within the host's sandbox limit."
+        ),
     },
     "brain_score.attempt_timeout_s": {
         "label": "Time limit per question",
@@ -4070,7 +4089,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Hosted apps",
         "tier": "advanced",
         "help": "Lets an app owner allow agents to read the app through its description, over REST, the CLI and "
-        "MCP, under the app's data identity. Also opens apps inside Agnes with an Ask Agnes bar and lets "
+        "MCP, under the app's data identity. Also opens apps inside {brand} with an Ask {brand} bar and lets "
         "people pin an app or a page of an app to the left menu. Needs a Postgres-backed instance. Off by default.",
         "control": "toggle",
     },
@@ -4079,7 +4098,7 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Corporate memory",
         "tier": "advanced",
-        "help": "Agnes publishes company memory as pages in Artifacts, one set per audience, with each statement's "
+        "help": "{brand} publishes company memory as pages in Artifacts, one set per audience, with each statement's "
         "sources. Comments on a page become suggestions for the memory. Needs Artifact knowledge for agents, "
         "Published Spaces and the artifact viewer. Off: the pages cannot be opened and comments are not taken.",
         "control": "toggle",
@@ -4187,7 +4206,7 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "MCP access",
         "tier": "advanced",
-        "help": "Where an AI tool may send people back after signing in to Agnes. When not "
+        "help": "Where an AI tool may send people back after signing in to {brand}. When not "
         "set, the built-in list of supported tools applies; a list you set replaces it, "
         "and an empty list allows only the person's own computer. HTTP(S) callbacks to "
         "localhost, 127.0.0.1 or ::1 are always allowed.",
@@ -4442,7 +4461,7 @@ FIELDS: dict[str, _Field] = {
         "area": "look",
         "group": "Branding",
         "tier": "basic",
-        "help": "Replaces the Agnes logo in the menu and on the sign-in page.",
+        "help": "Replaces the {brand} logo in the menu and on the sign-in page.",
         "control": "upload",
         "essential": 41,
     },
@@ -4472,11 +4491,20 @@ FIELDS: dict[str, _Field] = {
         "invitation linking to a chat space, mailing list or runbook.",
     },
     "instance.activity_leaderboard": {
-        "label": "Show who uses Agnes most",
+        "label": "Show who uses {brand} most",
         "area": "privacy",
         "group": "Optional pages",
         "tier": "advanced",
         "help": "A top-10 list of the most active people, visible to everyone.",
+        "control": "toggle",
+    },
+    "instance.activity_leaderboard_organizations": {
+        "label": "Show how many Claude organizations each person used",
+        "area": "privacy",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "A column on the leaderboard with how many different Claude organizations each "
+        "listed person's Claude Code sessions ran under, visible to everyone.",
         "control": "toggle",
     },
     "instance.activity_leaderboard_teams": {
@@ -4576,7 +4604,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session telemetry",
         "tier": "advanced",
         "help": "Saves each telemetry batch as soon as it arrives and processes it in the background, so a slow "
-        "database never makes Agnes refuse or lose a batch. Off by default.",
+        "database never makes {brand} refuse or lose a batch. Off by default.",
         "control": "toggle",
     },
     "features.otlp_grouped_drain": {
@@ -4778,7 +4806,7 @@ FIELDS: dict[str, _Field] = {
         "area": "privacy",
         "group": "Optional pages",
         "tier": "advanced",
-        "help": "How many confirmed pieces of work in one Conversation Topic before Agnes proposes a Capability "
+        "help": "How many confirmed pieces of work in one Conversation Topic before {brand} proposes a Capability "
         "to the person or agent who did them.",
         "unit": "pieces of evidence",
         "control": "number",
@@ -4937,7 +4965,7 @@ FIELDS: dict[str, _Field] = {
         "unit": "seconds",
         "display_scale": 1000,
         "help": "How long a BigQuery query may run before it is cut off. "
-        "Applies to every BigQuery session Agnes opens.",
+        "Applies to every BigQuery session {brand} opens.",
     },
     "data_source.keboola.stack_url": {
         "label": "Keboola address",
@@ -5074,7 +5102,7 @@ FIELDS: dict[str, _Field] = {
         "area": "data",
         "group": "Snowflake",
         "tier": "advanced",
-        "help": "The Snowflake user Agnes signs in as. Its default role applies unless a role is set below.",
+        "help": "The Snowflake user {brand} signs in as. Its default role applies unless a role is set below.",
         "hidden": "duplicate",
     },
     "data_source.snowflake.database": {
@@ -5091,7 +5119,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Snowflake",
         "tier": "advanced",
         "help": "The Snowflake warehouse that runs saved and live queries. You "
-        "size and bill it in Snowflake. Agnes does not start or stop "
+        "size and bill it in Snowflake. {brand} does not start or stop "
         "it.",
         "hidden": "duplicate",
     },
@@ -5108,7 +5136,7 @@ FIELDS: dict[str, _Field] = {
         "area": "data",
         "group": "Snowflake",
         "tier": "advanced",
-        "help": "How Agnes signs in to Snowflake: with a password or with a key pair.",
+        "help": "How {brand} signs in to Snowflake: with a password or with a key pair.",
         "hidden": "duplicate",
     },
     "data_source.snowflake.token_env": {
@@ -5326,7 +5354,7 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Company memory",
         "tier": "advanced",
-        "help": "Scores each new message on the server. When a person corrects Agnes or teaches a fact, the "
+        "help": "Scores each new message on the server. When a person corrects {brand} or teaches a fact, the "
         "conversation is analysed at once instead of after the quiet period, so the fact can reach others in "
         "minutes. Approval rules do not change. Off by default.",
         "control": "toggle",
@@ -5336,7 +5364,7 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Company memory",
         "tier": "advanced",
-        "help": "Company memory runs on its own: Agnes keeps every correction, approves or rejects each change itself, "
+        "help": "Company memory runs on its own: {brand} keeps every correction, approves or rejects each change itself, "
         "sends conflicts to the people behind them as decision cards, and gives conversations company memory as "
         "Brain pages. No memory checks run and memory domains no longer limit who receives a fact. Off by default.",
         "control": "toggle",
@@ -5349,6 +5377,16 @@ FIELDS: dict[str, _Field] = {
         "help": "A page in the Brain Space that shows what changed in company memory and why: facts learned, changed "
         "and removed, contradictions to settle, each with the reason it was decided. People who may retire memory can undo a "
         "fact there. Needs Brain pages. Off by default.",
+        "control": "toggle",
+    },
+    "features.brain_home": {
+        "label": "Brain home",
+        "area": "knowledge",
+        "group": "Company memory",
+        "tier": "advanced",
+        "help": "Brain opens on Your Brain: an overview of what each person's Brain holds, the parts map with every "
+        "Brain page, and what waits for them. Adds the new Brain menu and Admin › Brain. Needs Brain (knowledge) on. "
+        "Off by default.",
         "control": "toggle",
     },
     "features.memory_team_hint_scope": {
@@ -5461,7 +5499,7 @@ FIELDS: dict[str, _Field] = {
         "help": "How many decision requests one person, or their agents, may file a minute. Between 1 and 120.",
     },
     "features.connect_page": {
-        "label": "Use Agnes in your AI tool page",
+        "label": "Use {brand} in your AI tool page",
         "area": "integrations",
         "group": "MCP access",
         "tier": "advanced",
@@ -5485,7 +5523,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Data sources",
         "tier": "advanced",
         "help": "Lets a service account named on a SharePoint connection add, remove and list its sites by URL. "
-        "A removed site, or one whose grant SharePoint confirms is revoked, is purged from Agnes.",
+        "A removed site, or one whose grant SharePoint confirms is revoked, is purged from {brand}.",
         "control": "toggle",
     },
     "features.google_group_source": {
@@ -5513,7 +5551,7 @@ FIELDS: dict[str, _Field] = {
         "area": "chat",
         "group": "Chat",
         "tier": "advanced",
-        "help": "The Agents page lists Agnes first with her own conversation, then your agents by recent activity, "
+        "help": "The Agents page lists {brand} first with her own conversation, then your agents by recent activity, "
         "with a mark only when one needs you. Rename and delete are in each row's menu. On by default.",
         "control": "toggle",
     },
@@ -5523,7 +5561,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Chat",
         "tier": "advanced",
         "help": "Ctrl/Cmd K and the rail's search open one palette that finds agents, your conversations with them "
-        "and words from your earlier plain chats with Agnes, and opens the one you pick. Off, they open the classic search.",
+        "and words from your earlier plain chats with {brand}, and opens the one you pick. Off, they open the classic search.",
         "control": "toggle",
     },
     "features.diagram_full_screen": {
@@ -5544,33 +5582,14 @@ FIELDS: dict[str, _Field] = {
         "page. Off, they show the generated face.",
         "control": "toggle",
     },
-    "features.agent_first_prompts": {
-        "label": "First prompts for a new agent chat",
-        "area": "chat",
-        "group": "Chat",
-        "tier": "advanced",
-        "help": "An agent with no conversation yet shows its greeting and suggested first prompts instead of an "
-        "empty page. Off by default.",
-        "control": "toggle",
-    },
     "features.chat_views": {
         "label": "Interactive chat answers",
         "area": "chat",
         "group": "Chat",
         "tier": "advanced",
-        "help": "Agnes may answer with an interactive view (key numbers, charts and tables you can filter, "
+        "help": "{brand} may answer with an interactive view (key numbers, charts and tables you can filter, "
         "checklists, a week planner, comparisons, run timelines) when that helps more than text. Short questions "
         "still get short answers. Off by default.",
-        "control": "toggle",
-    },
-    "features.answer_card": {
-        "label": "Answer card",
-        "area": "chat",
-        "group": "Chat",
-        "tier": "advanced",
-        "help": "A chat answer with one headline number declares the number, its period, what it is compared with "
-        "and the filters used, so the chat can show it as a card. An instance with its own saved workspace prompt "
-        "keeps it. Off by default.",
         "control": "toggle",
     },
     "features.monitored_indicators": {
@@ -5591,15 +5610,6 @@ FIELDS: dict[str, _Field] = {
         "help": "A person can ask an agent in a live chat to create a new agent for them, and it is created at once "
         "without an approval card, or create and edit agents from Claude and the CLI. The new agent never gets "
         "more access than the person has. On by default.",
-        "control": "toggle",
-    },
-    "features.chat_artifact_sharing": {
-        "label": "Share artifacts from chat",
-        "area": "ai",
-        "group": "Agents",
-        "tier": "advanced",
-        "help": "A person asks the chat to share an artifact with people or groups, and in their own live chat it "
-        "is shared at once with an Undo. Sharing with everyone still asks. Off by default.",
         "control": "toggle",
     },
     "features.approval_levels": {
@@ -5627,27 +5637,6 @@ FIELDS: dict[str, _Field] = {
             "except_critical": ["Everything except critical", "Live chat requests run without a card"],
             "everything": ["Everything", "Also scheduled, triggered and delegated runs"],
         },
-    },
-    "features.agent_surface_parity": {
-        "label": "Manage agents from the CLI and Claude too",
-        "area": "ai",
-        "group": "Agents",
-        "tier": "advanced",
-        "help": "A person lists, refuses and stops agent handoffs and sets their approval level from the CLI and "
-        "their Claude connector, not only in the web chat. Allowing a handoff stays in the web chat or with a full-surface personal token. "
-        "Agent runs still cannot do any of it for themselves. Off by default.",
-        "control": "toggle",
-    },
-    "features.quick_choices": {
-        "label": "Answer chat cards with the keyboard",
-        "area": "chat",
-        "group": "Chat",
-        "tier": "advanced",
-        "help": "A question or approval card in chat takes the keyboard while it is open: number keys choose, Enter "
-        "continues and Esc skips the question or denies the action. The agent also asks only when the answer "
-        "changes the result, offers at most three described options, and keeps plans to five steps with a time "
-        "estimate. A saved workspace prompt is unaffected. Off by default.",
-        "control": "toggle",
     },
     "features.semantic_drafter_access": {
         "label": "Show tables the auto-draft sweep cannot read",
@@ -5917,8 +5906,9 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "Chat",
         "tier": "advanced",
-        "help": "Which engine runs inside Docker sandboxes: claude-code or copilot. Copilot requires its "
-        "conversation rollout and durable-run prerequisites on Postgres. Changing the engine needs a restart.",
+        "help": "Which engine runs inside Docker sandboxes: claude-code or copilot. Unset, it is copilot on "
+        "Postgres and claude-code otherwise. Copilot requires its conversation rollout and durable-run "
+        "prerequisites on Postgres. Changing the engine needs a restart.",
     },
     "chat.copilot.conversation.model": {
         "label": "Copilot conversation model",
@@ -6357,7 +6347,7 @@ FIELDS: dict[str, _Field] = {
         "area": "ai",
         "group": "AI provider",
         "tier": "advanced",
-        "help": "Runs the server's own AI calls and the personal agent on one runtime inside Agnes, and adds Google "
+        "help": "Runs the server's own AI calls and the personal agent on one runtime inside {brand}, and adds Google "
         "Gemini and OpenAI as AI companies. Chat is unchanged. Off by default.",
         "control": "toggle",
     },
@@ -6367,7 +6357,7 @@ FIELDS: dict[str, _Field] = {
         "group": "AI provider",
         "tier": "advanced",
         "help": "Shows every AI provider of this instance, including chat's, as one list with forms to add and edit "
-        "them, instead of separate fields and a JSON block, and the models for Agnes's own work and for chat under "
+        "them, instead of separate fields and a JSON block, and the models for {brand}'s own work and for chat under "
         "it as pickers. Nothing about how AI calls run changes. Off by default.",
         "control": "toggle",
     },
@@ -6377,7 +6367,7 @@ FIELDS: dict[str, _Field] = {
         "group": "AI provider",
         "tier": "advanced",
         "help": "Lets each AI call take its model from the routes and tiers you set, so light tasks can use a "
-        "cheaper model and hard ones a stronger one. Also lets Agnes repeat a sample of agent runs that only read "
+        "cheaper model and hard ones a stronger one. Also lets {brand} repeat a sample of agent runs that only read "
         "data in the background on other models and compare the answers (shadow runs), once a sample rate and a "
         "daily budget are set; nothing is shown to people. Off by default.",
         "control": "toggle",
@@ -6434,7 +6424,7 @@ FIELDS: dict[str, _Field] = {
         "area": "ai",
         "group": "AI provider",
         "tier": "basic",
-        "help": "The key that lets Agnes use the AI company's service for summaries, analysis and "
+        "help": "The key that lets {brand} use the AI company's service for summaries, analysis and "
         "checks. It's billed to your account. Chat uses its own key, set in the Chat area.",
         "control": "secret",
         "essential": 5,
@@ -6554,7 +6544,7 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "Server",
         "tier": "basic",
-        "help": "The web address people use to reach Agnes. Links in Slack and emails use it.",
+        "help": "The web address people use to reach {brand}. Links in Slack and emails use it.",
         "control": "text",
         "essential": 45,
     },
@@ -6598,7 +6588,7 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Email",
         "tier": "basic",
-        "help": "The address Agnes sends email from. The mail server itself is set up on the server.",
+        "help": "The address {brand} sends email from. The mail server itself is set up on the server.",
         "control": "text",
         "essential": 31,
     },
@@ -6955,7 +6945,7 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Artifact search",
         "tier": "advanced",
-        "help": "A built-in model reads document collections and artifacts when no model address is set below, and always reads notes, corporate memory and session analysis. Keboola GPU fills in the embedding and re-ranking model settings below from this server's setup. Changing the model re-embeds stored texts in the background; until then a text matches by words only.",
+        "help": "A built-in model reads document collections and artifacts when no model address or provider is set below, and always reads notes, session analysis and company memory search. Keboola GPU fills in the embedding and re-ranking model settings below from this server's setup. Changing the model re-embeds stored texts in the background; until then a text matches by words only.",
         "control": "radio",
         "option_labels": {
             "bge-small": [
@@ -6968,7 +6958,7 @@ FIELDS: dict[str, _Field] = {
             ],
             "keboola-gpu": [
                 "Keboola GPU",
-                "A model service from Keboola. You add only its access key (agnes admin search-key set). Text of documents and artifacts is sent to it.",
+                "A model service run by Keboola. You add only its access key (agnes admin search-key set). Sent to it: text of documents and artifacts, search queries and the text found for them, and the Brain's open knowledge questions, source gaps and the memory items compared with them.",
             ],
         },
     },
@@ -6977,7 +6967,7 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Artifact search",
         "tier": "advanced",
-        "help": "How much of a CPU the built-in model may use to embed stored texts in the background. A smaller number leaves more room for the app and takes longer. Not used with a model address below.",
+        "help": "How much of a CPU the built-in model may use to embed stored texts in the background. A smaller number leaves more room for the app and takes longer. Not used with a model address or provider below.",
         "unit": "percent",
         "control": "number",
     },
@@ -6986,16 +6976,24 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Artifact search",
         "tier": "advanced",
-        "help": "The most of a CPU that each background embedding job may use while the app is idle (two jobs can run at once). It starts at the share above, rises while nothing waits for CPU and falls back to it as soon as something does. Set it equal to the share above to keep it fixed. Not used with a model address below.",
+        "help": "The most of a CPU that each background embedding job may use while the app is idle (two jobs can run at once). It starts at the share above, rises while nothing waits for CPU and falls back to it as soon as something does. Set it equal to the share above to keep it fixed. Not used with a model address or provider below.",
         "unit": "percent",
         "control": "number",
+    },
+    "search.embeddings.provider": {
+        "label": "Embedding model provider",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "An “Other compatible service” provider from the AI providers list, so a model server is entered once. Its address plus /embeddings is called with that provider's own key, never the search key; with no key saved, none is sent. Sent to it: text of documents and artifacts, search queries and, with a bge-m3 model, the Brain's open knowledge questions, source gaps and the memory items compared with them. Notes, session analysis and company memory search stay on the built-in model. Set the model below too. An address typed below wins over this.",
+        "control": "text",
     },
     "search.embeddings.url": {
         "label": "Embedding model address",
         "area": "integrations",
         "group": "Artifact search",
         "tier": "advanced",
-        "help": "Address of an OpenAI-compatible embeddings endpoint. Its host must be on the deployment's allowlist for AI model hosts. Empty, with the model also empty, uses the model built into the image. Set with the model, it serves artifact search and Collections; notes, corporate memory and session analysis stay on the built-in model. Removing it, or pointing it elsewhere, keeps the stored vectors while the model, its vector length and its revision stay the same.",
+        "help": "Address of an OpenAI-compatible embeddings endpoint. Its host must be on the deployment's allowlist for AI model hosts. Empty, with the provider and model also empty, uses the model built into the image. Set with the model, it serves artifact search and Collections. Sent to it: text of documents and artifacts, search queries and, with a bge-m3 model, the Brain's open knowledge questions, source gaps and the memory items compared with them. Notes, session analysis and company memory search stay on the built-in model. Removing it, or pointing it elsewhere, keeps the stored vectors while the model, its vector length and its revision stay the same.",
     },
     "search.embeddings.model": {
         "label": "Embedding model",
@@ -7041,7 +7039,7 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Artifact search",
         "tier": "advanced",
-        "help": "A re-ranking model that runs on the instance CPU, for instances without a model server. Used when the re-ranking address and model below are empty. A model server is faster and more accurate when there is one.",
+        "help": "A re-ranking model that runs on the instance CPU, for instances without a model server. Used when the re-ranking provider, address and model are empty. A model server is faster and more accurate when there is one.",
         "control": "radio",
         "option_labels": {
             "none": ["None", "No re-ranking: results are ranked by meaning and words only. The default."],
@@ -7051,12 +7049,20 @@ FIELDS: dict[str, _Field] = {
             ],
         },
     },
+    "search.reranker.provider": {
+        "label": "Re-ranking model provider",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "An “Other compatible service” provider from the AI providers list. Its address plus /rerank is called with that provider's own key, never the search key; with no key saved, none is sent. Sent to it: search queries and the text found for them. Set the re-ranking model below too. An address typed below wins over this.",
+        "control": "text",
+    },
     "search.reranker.url": {
         "label": "Re-ranking model address",
         "area": "integrations",
         "group": "Artifact search",
         "tier": "advanced",
-        "help": "Address of a rerank endpoint (vLLM or Jina shape). Its host must be on the deployment's allowlist for AI model hosts. Empty skips re-ranking.",
+        "help": "Address of a rerank endpoint (vLLM or Jina shape). Its host must be on the deployment's allowlist for AI model hosts. Sent to it: search queries and the text found for them. Empty, with no provider picked, skips re-ranking.",
     },
     "search.reranker.model": {
         "label": "Re-ranking model",
@@ -7275,13 +7281,14 @@ FIELDS: dict[str, _Field] = {
         "Needs service accounts for automations.",
     },
     "features.usage_visible_to_everyone": {
-        "label": "Everyone sees everyone's sessions",
+        "label": "Everyone sees everyone's usage",
         "area": "access",
         "group": "Access policies",
         "tier": "advanced",
-        "help": "Adds a table of everyone's sessions (agnes_sessions_everyone: when each started and ended, "
-        "activity counts, model and tokens) for everyone who can open the Agnes Usage tables, except sessions "
-        "marked private. Their own sessions table, tool use, per-turn tokens, LLM costs, the audit log, issue "
+        "help": "Adds two tables for everyone who can open the {brand} Usage tables, leaving out sessions marked "
+        "private: everyone's sessions (agnes_sessions_everyone: when each started and ended, activity counts, "
+        "model and tokens) and their tool, skill and sub-agent events (agnes_telemetry_everyone, without working "
+        "directories). Their own sessions and telemetry tables, per-turn tokens, LLM costs, the audit log, issue "
         "reports and conversations stay private.",
         "control": "toggle",
     },
@@ -7291,7 +7298,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Artifacts",
         "tier": "advanced",
         "help": "People write and edit Markdown artifacts in the browser, with a private working copy, a preview, "
-        "slides and page settings (fonts and width), and Agnes assistance in the editor: rewrites, summaries, slides, "
+        "slides and page settings (fonts and width), and {brand} assistance in the editor: rewrites, summaries, slides, "
         "diagrams and a message box, which send the selected text and the document text to the AI model. Agents keep "
         "publishing as before.",
         "control": "toggle",
@@ -7318,11 +7325,11 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
     },
     "features.artifact_agnes_panel": {
-        "label": "Edit with Agnes",
+        "label": "Edit with {brand}",
         "area": "integrations",
         "group": "Artifacts",
         "tier": "advanced",
-        "help": "An Editor's edits made through Agnes go to a private working copy of an HTML artifact that only "
+        "help": "An Editor's edits made through {brand} go to a private working copy of an HTML artifact that only "
         "that Editor sees; readers keep seeing the published version until the Editor publishes the working copy "
         "or discards it. Needs the artifact viewer and the edit operations switches. Off: working copies cannot "
         "be read, changed or published.",
@@ -7400,6 +7407,15 @@ FIELDS: dict[str, _Field] = {
         "group": "Knowledge Graph",
         "tier": "advanced",
         "help": "Once a day at most, newly imported documents of collections shared with everyone are sent to the model. An empty ontology draft is filled, and a draft with types gets suggested ones to add or dismiss. Nothing is published, and the cost counts against the daily extraction spend cap.",
+        "control": "toggle",
+    },
+    "features.collections_mention_count": {
+        "label": "Count the documents that mention a term",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "Collections search can answer how many documents a person can read mention a word or phrase, "
+        "with up to 50 of them and one passage each. It counts mentions, not what a document is about. Off by default.",
         "control": "toggle",
     },
     "features.collections_search_index": {
@@ -7498,7 +7514,7 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Push notifications",
         "tier": "advanced",
-        "help": "An Inbox notification older than this when Agnes gets to it is not pushed to iPhones. It stays in the Inbox.",
+        "help": "An Inbox notification older than this when {brand} gets to it is not pushed to iPhones. It stays in the Inbox.",
     },
     "push.inbox_burst_limit": {
         "label": "Inbox pushes per iPhone per minute",
@@ -7762,7 +7778,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Costs & limits",
         "tier": "advanced",
         "unit": "seconds",
-        "help": "When a price is higher than expected, Agnes re-reads the "
+        "help": "When a price is higher than expected, {brand} re-reads the "
         "seller's price list before refusing. 0 turns this off.",
     },
     "artifacts.external_access": {
@@ -7803,7 +7819,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A message sent while the agent is still answering shows as Waiting until the agent takes it "
         "at the next safe point, and the agent answers all waiting messages in one reply, unrelated tasks in "
-        "separate parts. Web chat only, agents' conversations included. Off by default: each message gets its "
+        "separate parts. Web chat only, agents' conversations included. On by default; off: each message gets its "
         "own answer.",
         "control": "toggle",
     },
@@ -8010,7 +8026,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Artifacts",
         "tier": "advanced",
         "control": "toggle",
-        "help": "Agnes photographs artifacts that have no picture of their own and shows the screenshot on cards and link previews.",
+        "help": "{brand} photographs artifacts that have no picture of their own and shows the screenshot on cards and link previews.",
     },
     "render.previews.timeout_seconds": {
         "label": "Screenshot time limit",
@@ -8143,7 +8159,7 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "AI",
         "tier": "advanced",
-        "help": "Agnes follows the artifacts each person interacts with and records every change, for the person's artifact feed and personal agent. Off by default.",
+        "help": "{brand} follows the artifacts each person interacts with and records every change, for the person's artifact feed and personal agent. Off by default.",
     },
     "features.chief_of_staff_enabled": {
         "label": "One agent per person",
@@ -8253,7 +8269,7 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Personal Knowledge Repositories",
         "tier": "advanced",
-        "help": "Lets people keep a private git copy of their Scout vault in Agnes that only they can fetch and push. "
+        "help": "Lets people keep a private git copy of their Scout vault in {brand} that only they can fetch and push. "
         "Admins see sizes and can erase one, never read it. Off by default. Needs the Postgres app-state backend.",
     },
     "features.agent_git_github_app": {
@@ -8262,7 +8278,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Agents",
         "tier": "advanced",
         "help": "An agent can push to GitHub as a GitHub App instead of with a stored token: its owner saves the "
-        "App's private key, and Agnes asks GitHub for a short-lived token for each push. Off by default.",
+        "App's private key, and {brand} asks GitHub for a short-lived token for each push. Off by default.",
         "control": "toggle",
     },
     "features.scout_runtime": {
@@ -8271,7 +8287,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Personal Knowledge Repositories",
         "tier": "advanced",
         "help": "A person's own agent can clone and push their repository from its sandbox, with no password in "
-        "the sandbox; Agnes holds the writer lease for the run. Needs Personal Knowledge Repositories and the "
+        "the sandbox; {brand} holds the writer lease for the run. Needs Personal Knowledge Repositories and the "
         "docker chat provider. Off by default.",
         "control": "toggle",
     },
@@ -8322,7 +8338,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "minutes",
         "help": "How long the writer lease of a repository lasts unless its holder renews it. After that, another "
-        "place, a laptop or a run in Agnes, may take it over.",
+        "place, a laptop or a run in {brand}, may take it over.",
     },
     "features.knowledge_repository_sharing": {
         "label": "Shared Areas",
@@ -8570,7 +8586,7 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "AI",
         "tier": "advanced",
-        "help": "A person's lasting preferences for an agent are recorded when they say them, applied in every run of that agent for them, and shown and edited in Agnes. Artifact updates rules become standing instructions. Off by default.",
+        "help": "A person's lasting preferences for an agent are recorded when they say them, applied in every run of that agent for them, and shown and edited in {brand}. Artifact updates rules become standing instructions. Off by default.",
     },
     "standing_instructions.max_count": {
         "label": "Standing instructions per person and agent",
@@ -8884,7 +8900,7 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Corporate memory",
         "tier": "advanced",
-        "help": "Show the same cards in Claude Code in Agnes workspaces, as a note to the person after the answer. "
+        "help": "Show the same cards in Claude Code in {brand} workspaces, as a note to the person after the answer. "
         "Needs Ask people to settle open knowledge in chat on.",
         "control": "toggle",
     },
@@ -8902,7 +8918,7 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Company memory",
         "tier": "advanced",
-        "help": "Show who asked an open question, draft an answer with Agnes, approve it as a memory item, a decision "
+        "help": "Show who asked an open question, draft an answer with {brand}, approve it as a memory item, a decision "
         "or a metric note in one step, tell the people who asked, and export the Improvement Summary for a period.",
         "control": "toggle",
     },
@@ -9123,6 +9139,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (("wallet.",), {"key": "wallet.enabled", "values": [True]}),
     (("mcp_edge_identity.",), {"key": "features.mcp_edge_identity", "values": [True]}),
     (("instance.activity_leaderboard_teams",), {"key": "instance.activity_leaderboard", "values": [True]}),
+    (("instance.activity_leaderboard_organizations",), {"key": "instance.activity_leaderboard", "values": [True]}),
     (("features.activity_skills",), {"key": "instance.activity_leaderboard", "values": [True]}),
     (("features.artifact_search_index",), {"key": "features.better_search", "values": [True]}),
     (("features.collections_search_index",), {"key": "features.search_index_mirror", "values": [True]}),
@@ -9189,7 +9206,7 @@ def _shown_together(key: str, switch: str) -> bool:
 
 
 def setting_label(key: str) -> str:
-    return FIELDS[key]["label"]
+    return with_brand(FIELDS[key]["label"])
 
 
 def setting_path(key: str) -> str:

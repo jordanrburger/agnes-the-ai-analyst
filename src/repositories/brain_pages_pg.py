@@ -147,6 +147,16 @@ class BrainPagesPgRepository:
             rows = conn.execute(sa.select(keys.c.artifact_id, keys.c.audience_key)).all()
         return {str(artifact_id): str(key) for artifact_id, key in rows}
 
+    def open_page_keys(self) -> dict[str, str]:
+        query = (
+            sa.select(_topics.c.artifact_id, _areas.c.audience_key)
+            .join(_areas, _areas.c.slug == _topics.c.area_slug)
+            .where(_topics.c.artifact_id.is_not(None), _topics.c.closed_at.is_(None))
+        )
+        with self._engine.connect() as conn:
+            rows = conn.execute(query).all()
+        return {str(artifact_id): str(key) for artifact_id, key in rows}
+
     def artifacts_for_key(self, audience_key: str) -> list[str]:
         keys = self._artifact_keys(open_only=False)
         query = sa.select(keys.c.artifact_id).where(keys.c.audience_key == audience_key)

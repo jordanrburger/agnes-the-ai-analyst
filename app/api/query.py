@@ -33,7 +33,7 @@ from app.auth.access import is_unrestricted_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.session_principal import PRINCIPAL_TYPES, ChannelPrincipal
 from app.auth.super_admin import can_read_audit_log, can_read_transcripts, reads_transcript_derived
-from app.instance_config import _warn_once, get_value
+from app.instance_config import _warn_once, get_instance_brand_short, get_value
 from app.serialization import AgnesJSONResponse
 from app.services.restricted_tables import policy_restricted_tables
 from connectors.bigquery.access import (
@@ -54,6 +54,7 @@ from connectors.internal.access import (
     is_internal_table,
     is_people_table,
     people_scope_revision,
+    private_scope_revision,
     withheld_from_sessions,
 )
 from src import query_inputs
@@ -467,7 +468,7 @@ def _local_extract_catalogs(conn) -> set[str]:
             status_code=503,
             detail={
                 "reason": "catalog_gate_unavailable",
-                "hint": "Agnes could not verify which data sources this query may reference; retry the query.",
+                "hint": f"{get_instance_brand_short()} could not verify which data sources this query may reference; retry the query.",
             },
         ) from None
     reserved = {default, "system", "temp", "memory"}
@@ -1009,6 +1010,8 @@ def _execute_internal_statement(
     *,
     timeout_s: float | None = None,
     plan_only: bool = False,
+    registered: list[dict] | None = None,
+    registered_source=None,
 ) -> tuple[list[str], list[tuple], _TruncationFields, bool, dict | None]:
     from src.db import _get_state_dir
 
@@ -1034,6 +1037,7 @@ def _execute_internal_statement(
         params: dict[str, object] = {
             "sql_hash": _internal_query_sql_hash(request.sql or "", dry_run=plan_only),
             "internal_tables": internal_refs,
+            **_registered_audit_fields(registered),
             "is_admin": is_admin,
             "refusal": refusal,
             "duration_ms": int((time.monotonic() - t0) * 1000),
@@ -1046,7 +1050,7 @@ def _execute_internal_statement(
             first_table = _first_table_from_sql(request.sql)
             resource = f"table:{first_table}" if first_table else "adhoc"
         else:
-            resource = "table:" + ",".join(internal_refs)
+            resource = _internal_audit_resource(internal_refs, registered)
         log_safe(
             user_id=_identity_for_audit(user)[0],
             action=_audit_action(plan_only, "query.internal"),
@@ -1075,6 +1079,8 @@ def _execute_internal_statement(
             withhold_transcript_columns=not reads_transcript_derived(user, conn),
             reads_transcripts=internal_reads_transcripts(user, conn),
             plan_only=plan_only,
+            registered_tables=tuple(view_name_for_registry_row(row) for row in registered or ()),
+            registered_source=registered_source,
         )
     except InternalAccessError as exc:
         raise _refused("internal_access", f"Internal query rejected: {exc}") from exc
@@ -1103,6 +1109,8 @@ def _run_internal_query(
     internal_refs: list[str],
     *,
     timeout_s: float | None = None,
+    registered: list[dict] | None = None,
+    registered_source=None,
 ) -> "QueryResponse":
     """Execute a SELECT against system.duckdb under per-request RBAC views.
 
@@ -1112,7 +1120,14 @@ def _run_internal_query(
     a hint that points at ``agnes catalog`` for the registered ids.
     """
     columns, rows, truncation, is_admin, row_scope = _execute_internal_statement(
-        request, user, conn, t0, internal_refs, timeout_s=timeout_s
+        request,
+        user,
+        conn,
+        t0,
+        internal_refs,
+        timeout_s=timeout_s,
+        registered=registered,
+        registered_source=registered_source,
     )
     audit_user_id, _audit_email = _identity_for_audit(user)
     serializable = [
@@ -1121,6 +1136,7 @@ def _run_internal_query(
     params: dict[str, object] = {
         "sql_hash": _internal_query_sql_hash(request.sql or "", dry_run=False),
         "internal_tables": internal_refs,
+        **_registered_audit_fields(registered),
         "is_admin": is_admin,
         "rows_returned": len(serializable),
         "duration_ms": int((time.monotonic() - t0) * 1000),
@@ -1129,7 +1145,7 @@ def _run_internal_query(
     log_safe(
         user_id=audit_user_id,
         action="query.internal",
-        resource=("table:" + ",".join(internal_refs))[:256],
+        resource=_internal_audit_resource(internal_refs, registered)[:256],
         params=with_data_app_slug(params, user),
         result="success",
         client_kind=client_kind_from_user(user),
@@ -1141,6 +1157,14 @@ def _run_internal_query(
         row_scope=row_scope,
         **truncation,
     )
+
+
+def _registered_audit_fields(registered: list[dict] | None) -> dict[str, object]:
+    return {"registered_tables": [str(row["id"]) for row in registered]} if registered else {}
+
+
+def _internal_audit_resource(internal_refs: list[str], registered: list[dict] | None) -> str:
+    return "table:" + ",".join([*internal_refs, *(str(row["id"]) for row in registered or ())])
 
 
 AUDIT_LOG_TABLE_ID = "agnes_audit"
@@ -1185,8 +1209,8 @@ def internal_scope_revision(user, table_id: str, conn) -> str:
         "view_as": viewed and is_view_as(user),
     }
     revision = "internal:" + ",".join(name for name, held in facts.items() if held)
-    people = people_scope_revision(table_id)
-    return f"{revision};people:{people}" if people else revision
+    scopes = (("people", people_scope_revision(table_id)), ("private", private_scope_revision(table_id)))
+    return revision + "".join(f";{name}:{value}" for name, value in scopes if value)
 
 
 def _usage_visible_to(user) -> bool:
@@ -1225,7 +1249,7 @@ def _internal_row_scope(
         notes.append(f"rows in {names} are limited to your own rows — this is your slice, not the whole table")
     if shared:
         names = ", ".join(f"'{i}'" for i in shared)
-        notes.append(f"rows in {names} leave out the sessions other people marked private")
+        notes.append(f"rows in {names} leave out what comes from sessions other people marked private")
     if people:
         names = ", ".join(f"'{i}'" for i in people)
         notes.append(f"rows in {names} cover the people the People page shows, everyone's alike")
@@ -1347,7 +1371,7 @@ def _assert_googlesql_reading_agrees(sql: str) -> None:
             "reason": "bq_sql_read_differently",
             "message": (
                 "Refused: this statement runs on BigQuery, and BigQuery would read a string or comment in it "
-                "differently than Agnes's access checks do (backslash escapes, `#` comments, double-quoted "
+                f"differently than {get_instance_brand_short()}'s access checks do (backslash escapes, `#` comments, double-quoted "
                 "strings, triple quotes and nested block comments differ between the two)."
             ),
             "hint": (
@@ -2543,7 +2567,41 @@ def _dry_run_report(
     return report
 
 
-def _prepare_catalog_request(sql: str, *, max_rows: int, user, conn, local_gate) -> tuple[QueryRequest, str, list[str]]:
+def _joinable_registered_rows(references, user, conn, sql_lower: str) -> list[dict]:
+    from src.repositories import use_pg
+
+    rows = [
+        row
+        for row in table_registry_repo().list_all()
+        if row.get("id")
+        and not is_internal_table(row["id"])
+        and (references(str(row["id"]).lower()) or references(view_name_for_registry_row(row).lower()))
+    ]
+    for row in rows:
+        rid = str(row["id"])
+        require_table_access(user, rid, conn, surface="query")
+        reason = (
+            "joins happen only on a Postgres-backed instance"
+            if not use_pg()
+            else "it has an access policy, and only registered tables without one join built-in tables"
+            if row.get("access_policy_sql")
+            else "its rows are not stored on the server"
+            if not _schema_is_read_locally(row)
+            else None
+        )
+        if reason:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Built-in tables can't be joined with registered table {rid!r} in a single SELECT: {reason}.",
+            )
+    if rows:
+        _refuse_materialized_bigquery_reference(sql_lower, user, references)
+    return rows
+
+
+def _prepare_catalog_request(
+    sql: str, *, max_rows: int, user, conn, local_gate, analytics=None
+) -> tuple[QueryRequest, str, list[str], list[dict]]:
     request = QueryRequest(sql=sql, limit=max_rows)
     sql_lower = request.sql.strip().lower()
 
@@ -2572,16 +2630,6 @@ def _prepare_catalog_request(sql: str, *, max_rows: int, user, conn, local_gate)
     request.sql = _strip_trailing_semicolon_outside_comments(request.sql)
     sql_lower = request.sql.strip().lower()
 
-    # ----- Internal-source short-circuit ----------------------------------
-    # SQL referencing one of the seeded internal tables (agnes_sessions,
-    # agnes_usage, agnes_audit) is executed against system.duckdb with a
-    # per-request RBAC view, not against analytics.duckdb. Mixing internal
-    # + BQ/local refs in one SQL is rejected — the two backends live in
-    # different DuckDB instances, joining across requires materialising
-    # one side and isn't worth the complexity in v1. The BQ guardrail
-    # logic doesn't apply (no BQ traffic), and the view-name RBAC check
-    # below doesn't either (internal tables don't live in analytics.duckdb
-    # at all).
     internal_refs = find_internal_refs(request.sql)
     if internal_refs:
         parsed = local_gate.enforce()
@@ -2599,27 +2647,21 @@ def _prepare_catalog_request(sql: str, *, max_rows: int, user, conn, local_gate)
         if not isinstance(user, PRINCIPAL_TYPES):
             for _rid in internal_refs:
                 require_table_access(user, _rid, conn, surface="query.internal")
-        references = _relation_names_test(parsed)
-        registry_rows = table_registry_repo().list_all()
-        for r in registry_rows:
-            rid = r.get("id") or ""
-            if not rid or is_internal_table(rid):
-                continue
-            if references(rid.lower()):
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Internal tables can't be joined with registered "
-                    f"table {rid!r} in a single SELECT (v1 limitation).",
-                )
-    return request, sql_lower, internal_refs
+        registered = _joinable_registered_rows(_relation_names_test(parsed), user, conn, sql_lower)
+        if registered and analytics is None:
+            from src.sql_gate import catalog_unavailable_refusal, refusal_to_http
+
+            raise refusal_to_http(catalog_unavailable_refusal())
+        return request, sql_lower, internal_refs, registered
+    return request, sql_lower, internal_refs, []
 
 
 def _catalog_request_prelude(
-    sql: str, *, max_rows: int, user, conn, timeout_s, local_gate, _t0: float, dry_run: bool = False
+    sql: str, *, max_rows: int, user, conn, timeout_s, local_gate, _t0: float, dry_run: bool = False, analytics=None
 ):
     try:
-        request, sql_lower, internal_refs = _prepare_catalog_request(
-            sql, max_rows=max_rows, user=user, conn=conn, local_gate=local_gate
+        request, sql_lower, internal_refs, registered = _prepare_catalog_request(
+            sql, max_rows=max_rows, user=user, conn=conn, local_gate=local_gate, analytics=analytics
         )
     except HTTPException as exc:
         _audit_query_http_error(user, sql, exc, _t0, action=None, dry_run=dry_run)
@@ -2628,7 +2670,15 @@ def _catalog_request_prelude(
     if internal_refs:
         if dry_run:
             *_planned, row_scope = _execute_internal_statement(
-                request, user, conn, _t0, internal_refs, timeout_s=timeout_s, plan_only=True
+                request,
+                user,
+                conn,
+                _t0,
+                internal_refs,
+                timeout_s=timeout_s,
+                plan_only=True,
+                registered=registered,
+                registered_source=analytics,
             )
             report = QueryDryRunResponse(
                 engine="duckdb",
@@ -2641,7 +2691,19 @@ def _catalog_request_prelude(
         return (
             request,
             sql_lower,
-            QueryResult.of(_run_internal_query(request, user, conn, _t0, internal_refs, timeout_s=timeout_s), _t0),
+            QueryResult.of(
+                _run_internal_query(
+                    request,
+                    user,
+                    conn,
+                    _t0,
+                    internal_refs,
+                    timeout_s=timeout_s,
+                    registered=registered,
+                    registered_source=analytics,
+                ),
+                _t0,
+            ),
         )
     return request, sql_lower, None
 
@@ -2743,6 +2805,7 @@ def run_catalog_query(
     """
     _assert_sql_within_length_cap(sql)
     _t0 = time.monotonic()
+    sql, _rewritten_paths = _rewrite_registered_bq_paths(user, sql, conn)
     if isinstance(user, ChannelPrincipal) and find_internal_refs(sql):
         refusal = HTTPException(status_code=403, detail="channel_internal_tables_not_available")
         _audit_query_http_error(user, sql, refusal, _t0, action=None, dry_run=dry_run)
@@ -2807,6 +2870,7 @@ def run_catalog_query(
             local_gate=local_gate,
             _t0=_t0,
             dry_run=dry_run,
+            analytics=analytics,
         )
         _steps.lap("gate_ms")
     except BaseException:
@@ -3292,6 +3356,8 @@ def run_catalog_query(
         }
         if _passthrough is not None:
             _audit_params["credential"] = "delegated"
+        if _rewritten_paths:
+            _audit_params["rewritten_paths"] = len(_rewritten_paths)
         if _bq_job_info:
             _audit_params["bq_job_id"] = _bq_job_info.get("bq_job_id")
             _audit_params["bytes_billed"] = _bq_job_info.get("bytes_billed")
@@ -3323,7 +3389,8 @@ def run_catalog_query(
                     {
                         "sql_preview": (request.sql or "")[:200],
                         "error": refusal.reason,
-                        "credential": "delegated",
+                        **refusal.audit_fields(bound=_passthrough is not None),
+                        **({"rewritten_paths": len(_rewritten_paths)} if _rewritten_paths else {}),
                         "duration_ms": int((time.monotonic() - _t0) * 1000),
                     },
                     user,
@@ -3813,6 +3880,12 @@ def _assert_service_catalog_names(user, sql: str, sys_conn=None) -> None:
     assert_catalog_names_only(user, sql, admin=_bq_path_admin(user, sys_conn))
 
 
+def _rewrite_registered_bq_paths(user, sql: str, sys_conn=None) -> tuple[str, dict[str, str]]:
+    from src.source_access.catalog_names import rewrite_registered_paths
+
+    return rewrite_registered_paths(user, sql, is_admin=lambda: _bq_path_admin(user, sys_conn))
+
+
 def _bq_guardrail_inputs(
     sql: str,
     sql_lower: str,
@@ -4150,7 +4223,7 @@ def _bq_physical_reference_block(
             {
                 "reason": "bq_statement_unverifiable",
                 "hint": (
-                    "Agnes could not read which BigQuery tables this statement names, so it does not send it to "
+                    f"{get_instance_brand_short()} could not read which BigQuery tables this statement names, so it does not send it to "
                     "BigQuery. Rewrite it as a single standard-SQL SELECT over registered tables from "
                     "`agnes catalog`."
                 ),
@@ -4169,7 +4242,7 @@ def _bq_physical_reference_block(
                 {
                     "reason": "bq_path_not_registered",
                     "path": spelled,
-                    "hint": "Table functions are not available through Agnes; query a registered table instead.",
+                    "hint": f"Table functions are not available through {get_instance_brand_short()}; query a registered table instead.",
                 },
                 [],
             )
@@ -6397,6 +6470,7 @@ def _passthrough_bq_or_none(
             "passthrough_path_unsupported",
             hint=SHARED_IDENTITY_HINT,
             user_id=acting_user_id(user),
+            variant="shared_identity",
         )
 
     inner_sql: str | None = None
@@ -6547,7 +6621,9 @@ def _run_passthrough_select(
         )
         return table, job_info
     if passthrough.inner_sql is None:
-        raise SourceAccessRefusal("passthrough_path_unsupported", user_id=getattr(passthrough.bq, "user_id", None))
+        raise SourceAccessRefusal(
+            "passthrough_path_unsupported", user_id=getattr(passthrough.bq, "user_id", None), variant="not_pushed_down"
+        )
     bq_sql = passthrough.inner_sql
     if outer_limit is not None:
         bq_sql = f"SELECT * FROM ({terminate_subquery_body(bq_sql)}) AS _bqq_outer LIMIT {int(outer_limit)}"
@@ -6939,6 +7015,7 @@ def run_remote_select_to_arrow(
         QuotaExceededError — daily-budget / concurrent-slot exhaustion.
     """
     _assert_sql_within_length_cap(sql)
+    sql, _ = _rewrite_registered_bq_paths(user, sql, conn)
     allowed = _allowed_tables_for_gates(user, conn)
     analytics = get_analytics_db_readonly()
     try:

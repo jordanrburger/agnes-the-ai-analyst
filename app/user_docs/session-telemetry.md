@@ -144,12 +144,25 @@ uses it to label each Claude Code session as run under your company's **Claude
 Enterprise organization**, under **another account** (for example a personal
 subscription), or under **no account** (an API key, Bedrock or Vertex). Your
 [Activity center](/me/activity) shows the split for the period as **Claude
-account**, and the `claude_account` column of the `agnes_sessions` table holds
+account**, and the `claude_account` column of the `agnes_sessions` and
+`agnes_sessions_everyone` tables holds
 `enterprise_org`, `other_account` or `no_account`. The organization id itself is
 not shown to you. Sessions from before the label existed, uploaded sessions,
 sessions from other tools and sessions whose client was signed in but reported
 no organization are not labelled: the column is empty and the Activity center
 counts them as **Not labelled**.
+
+The same card shows **Different Claude organizations**: how many different
+Claude organizations your Claude Code sessions in the period reported, for
+example 2 when some ran under your company's organization and some under a
+personal subscription. Two subscriptions on the same Claude login are two
+organizations, so the number counts subscriptions, not logins. Every session
+signed in to one organization counts once, an Enterprise seat included, and
+sessions that reported no organization are not counted. The count starts when
+your instance began recording organizations: earlier sessions are not
+backfilled, so they stay **Not labelled** until they fall out of the period you
+pick. When your administrator turns on **Show how many Claude organizations each
+person used**, the leaderboard shows the same number for each listed person.
 
 An administrator names the Enterprise organization with
 `session_telemetry.enterprise_organization_ids` in `/admin/server-config`: the

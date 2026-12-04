@@ -1,6 +1,7 @@
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 import { formatNumber } from '../../patterns/numberFormat'
 import { formatBytes as bytesText } from '../../patterns/numberFormat'
+import { currentBrand } from '../../brand'
 type Rec = Record<string, unknown>
 
 export interface ApprovalCard {
@@ -52,7 +53,6 @@ interface Part {
   href?: string
 }
 
-const DEFAULT_BRAND = 'Agnes'
 const UNREADABLE = 'an artifact you cannot open'
 const MAX_NAMES = 10
 const QUOTE_IN_TITLE_MAX = 60
@@ -631,7 +631,7 @@ export const describePreview = (
 ): ApprovalPreview | null => {
   const p = rec(preview)
   if (!p) return null
-  const who = brand.trim() || DEFAULT_BRAND
+  const who = brand.trim() || currentBrand().full
   if (p.kind === 'action') return describeAction(p, who, args)
   if (p.kind === 'comment' || p.kind === 'reply' || p.kind === 'version') {
     return describeWrite(p, p.kind)

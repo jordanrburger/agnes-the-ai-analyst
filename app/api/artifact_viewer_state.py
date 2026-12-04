@@ -90,9 +90,10 @@ def _under_limit(limit: str, scope: str, *identifiers: str) -> None:
 
 
 def _live() -> Any:
+    from src.artifacts.ledger_access import attribute
     from src.artifacts.live_data import live_data_service
 
-    return live_data_service()
+    return attribute(live_data_service(), "reader_snapshot")
 
 
 def _caller(request: Request, user: Any, level: str) -> reader_data_status.Caller:

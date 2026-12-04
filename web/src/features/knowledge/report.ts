@@ -2,6 +2,7 @@ import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
 import { pluralize } from '../../patterns/pluralize'
+import { currentBrand } from '../../brand'
 
 export type ReportTargetType = components['schemas']['ReportIn']['target_type']
 export type ReportIntent = components['schemas']['ReportIn']['intent']
@@ -41,7 +42,7 @@ export function intentChoices(type: ReportTargetType): IntentChoice[] {
       value: 'wrong',
       title: 'This is wrong',
       description: memory
-        ? 'Agnes remembers something that isn’t true or no longer applies.'
+        ? `${currentBrand().full} remembers something that isn’t true or no longer applies.`
         : 'The meaning, number or wording is wrong or out of date.',
       label: 'What’s wrong?',
       placeholder: 'e.g. The total doesn’t match the board pack',

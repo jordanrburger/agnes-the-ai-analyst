@@ -58,6 +58,7 @@ from src.workflows.errors import (
     NOT_SENT,
     WORKFLOW_PAUSED,
     ActivationInactive,
+    ActivationReplaced,
     AlreadyCompleted,
     AlreadyInFlight,
     ApprovalNotValid,
@@ -68,6 +69,7 @@ from src.workflows.errors import (
     OutcomeUnknown,
     PayloadConflict,
     RunCancelled,
+    StepNotStored,
     WorkflowPaused,
 )
 from src.workflows.expressions import references_in
@@ -272,8 +274,11 @@ class Walk:
         parent = self.run.get("parent_invocation_key")
         return f"{parent}/{sr['invocation_key']}" if parent else sr["invocation_key"]
 
-    def finish(self, sr: dict[str, Any], state: str, decision: dict[str, Any] | None, output: Any = None) -> bool:
-        return self.repo.finish_step(self.root_id, sr["id"], state, decision, output, fence=self.co.fence)
+    def finish(
+        self, sr: dict[str, Any], state: str, decision: dict[str, Any] | None, output: Any = None, in_txn: Any = None
+    ) -> bool:
+        hook = {"in_txn": in_txn} if in_txn is not None else {}
+        return self.repo.finish_step(self.root_id, sr["id"], state, decision, output, fence=self.co.fence, **hook)
 
     def blocked_by(self, exc: BaseException) -> Status:
         return S.blocked(str(exc), self.co.after(S.BLOCKED_RECHECK_SECONDS), getattr(exc, "code", None))
@@ -633,7 +638,12 @@ class Walk:
             "cost_usd": str(outcome.cost_usd) if outcome.cost_usd is not None else None,
             "unverified_checks": self.unverified_checks(body),
         }
-        self.finish(sr, "succeeded", done_decision, output)
+        try:
+            finished = self.finish(sr, "succeeded", done_decision, output, outcome.in_txn)
+        except StepNotStored as exc:
+            return self.fail_step(sr, exc.message)
+        if finished and outcome.after_commit is not None:
+            outcome.after_commit()
         self.record_step(scope, name, "succeeded", output)
         return S.DONE
 
@@ -1148,6 +1158,8 @@ class Walk:
             return S.waiting("the round is being retired", self.co.after(S.CLAIM_CONTENTION_SECONDS))
         except WorkflowPaused:
             return S.blocked("the workflow is paused", self.co.after(S.BLOCKED_RECHECK_SECONDS), WORKFLOW_PAUSED)
+        except ActivationReplaced:
+            return S.failed(ACTIVATION_REPLACED_REASON, ACTIVATION_REPLACED)
         except ActivationInactive as exc:
             return S.failed(f"authority changed: {exc.message}")
         except DryRunWrite:

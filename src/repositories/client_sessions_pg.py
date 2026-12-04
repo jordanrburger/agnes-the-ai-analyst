@@ -14,6 +14,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.engine import Connection, Engine
 
+from src.instance_mirror.gate import own_sql
 from src.repositories.usage_turns_pg import delete_turns_in
 from src.session_telemetry.account import merge_organization_id
 from src.session_telemetry.clients import STORED_CLIENTS
@@ -67,10 +68,12 @@ _PURGE_DELETE_CHUNK = 500
 _MERGE_CHUNK = 1000
 _HASHED_MATCH_WINDOW = timedelta(hours=1)
 _UNTIMED = datetime(1970, 1, 2, tzinfo=UTC)
+_OWN_SESSION = own_sql("s", source="'analyst'", thread="s.client_session_id")
 _ANALYSIS_PENDING = (
     "from client_sessions s left join session_processor_state p "
     "on p.processor_name = :ledger and p.session_file = s.legacy_key "
     "where s.has_telemetry and s.legacy_key is not null and s.owner_user_id is not null "
+    f"and {_OWN_SESSION} "
     "and not exists (select 1 from private_client_sessions pc "
     "where pc.client_session_id = s.client_session_id and pc.user_id = s.owner_user_id) "
     "and s.last_received_at < :settled and not coalesce("
@@ -1390,6 +1393,17 @@ class ClientSessionsPgRepository:
                 {"u": sorted({u for u, _ in wanted}), "s": sorted({s for _, s in wanted})},
             ).all()
         return {(row.user_id, row.client_session_id) for row in rows} & wanted
+
+    def private_sessions_revision(self) -> str:
+        with self._engine.connect() as conn:
+            return str(
+                conn.execute(
+                    sa.text(
+                        "select md5(coalesce(string_agg(client_session_id || ':' || user_id, ',' "
+                        "order by client_session_id, user_id), '')) from private_client_sessions"
+                    )
+                ).scalar_one()
+            )
 
     @contextmanager
     def private_mark_held(self, client_session_id: str, user_id: str) -> Iterator[bool]:

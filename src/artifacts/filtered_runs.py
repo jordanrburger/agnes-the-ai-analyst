@@ -51,6 +51,7 @@ class Plan:
     sql: str | None = None
     param_echo: dict[str, Any] | None = None
     param_names: tuple[str, ...] = ()
+    run_date: str | None = None
 
 
 def _entry_key(run_key: str) -> str:
@@ -269,6 +270,7 @@ class FilteredRuns:
                 hint='send params, for example {"params": {"from": "2026-01-01", "to": "2026-03-31"}}',
             )
         values = reader_params.decode(raw_params)
+        day = reader_params.today()
         if not values:
             raise ArtifactError(
                 "no_filters",
@@ -276,7 +278,7 @@ class FilteredRuns:
                 "send at least one parameter value in params",
                 hint="the defaults are the published result: read it with GET .../data/{name} instead",
             )
-        bound = reader_params.bind_entry(query, values)
+        bound = reader_params.bind_entry(query, values, day)
         principal, budget_user_id = self._principal(artifact, viewer)
         live = self.live
         key = reader_filters.run_key(
@@ -311,6 +313,7 @@ class FilteredRuns:
             sql=bound.sql,
             param_echo=bound.values,
             param_names=tuple(sorted(values)),
+            run_date=day.isoformat(),
         )
 
     def _load(self, run_key: str) -> dict | None:
@@ -564,6 +567,26 @@ class FilteredRuns:
                 hint="run the filters again to compute a fresh result",
             )
         return self._body(artifact, run_key, entry, viewer, viewer, disclosed_to=reader)
+
+    def charge_artifact_hour(self, artifact_id: str) -> str:
+        per_artifact = self._limit("max_filtered_runs_per_hour", 60)
+        hour = _now().strftime("%Y-%m-%dT%H")
+        repo = self.live.repo
+        with repo.engine.begin() as conn:
+            used = repo.bump_counter(conn, "filtered_runs", artifact_id, hour, amount=1)
+            if per_artifact and used > per_artifact:
+                raise ArtifactError(
+                    "filtered_runs_quota_exhausted",
+                    429,
+                    f"this artifact reached its hourly limit of {per_artifact} filtered runs",
+                    hint="try again next hour, or raise artifacts.limits.max_filtered_runs_per_hour",
+                )
+        return hour
+
+    def give_back_artifact_hour(self, artifact_id: str, hour: str) -> None:
+        repo = self.live.repo
+        with repo.engine.begin() as conn:
+            repo.bump_counter(conn, "filtered_runs", artifact_id, hour, amount=-1)
 
     def _reserve(self, artifact_id: str, budget_user_id: str) -> None:
         self._bump(artifact_id, budget_user_id, 1, enforce=True)
@@ -1052,10 +1075,11 @@ class FilteredRuns:
         }
 
 
-def filtered_runs() -> FilteredRuns:
+def filtered_runs(consumer: str) -> FilteredRuns:
+    from src.artifacts.ledger_access import attribute
     from src.artifacts.live_data import live_data_service
 
-    return FilteredRuns(live_data_service())
+    return FilteredRuns(attribute(live_data_service(), consumer))
 
 
 __all__ = ["JOB_KIND", "FilteredRuns", "filtered_runs"]

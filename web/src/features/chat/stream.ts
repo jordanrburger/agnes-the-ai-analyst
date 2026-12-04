@@ -3,12 +3,12 @@ import type { ChatAbout } from '../../patterns/askHandoff'
 import { localTimeZone } from '../../patterns/moment'
 import { errorStatus, type TurnCancel, type TurnStatus } from './api'
 import {
+  CONVERSATION_GONE_COPY,
   QUIESCE_COPY,
-  RECONNECT_FAILED_COPY,
-  START_FAILED_COPY,
   SEND_FAILURE_COPY,
   isEngineMissing,
   isReadOnlyKind,
+  PLUGINS_UNVERIFIABLE,
   readOnlyCopy,
 } from './errorCopy'
 import {
@@ -53,6 +53,10 @@ export const STOP_FALLBACK_MS = 5_000
 export const QUIESCE_DEADLINE_MS = 120_000
 const QUIESCE_FIRST_DELAY_MS = 2_000
 const QUIESCE_MAX_DELAY_MS = 10_000
+export const IDLE_RETRY_FIRST_MS = 15_000
+export const IDLE_RETRY_MAX_MS = 60_000
+export const OUTBOX_DEADLINE_MS = 120_000
+const OUTBOX_RETRY_MS = 5_000
 const ABNORMAL_CLOSE = 1006
 
 export const CLOSE = {
@@ -137,16 +141,18 @@ export interface StreamDeps {
   onSendFailure: (copy: string) => void
   onStopCopy: (copy: string, tone: StopTone) => void
   onTicket: (chatId: string, ticket: Ticket) => void
-  onOpenFailure: (error: unknown) => void
   onRefused: (error: unknown) => void
   onTurn: (inFlight: boolean) => void
   onConnected: (inFlight: boolean) => void
   onReadOnly: (message: string) => void
+  isHidden?: () => boolean
+  isOnline?: () => boolean
   waitForServer?: () => Promise<void>
 }
 
 export type CloseAction =
   | 'rejected'
+  | 'plugins_unverifiable'
   | 'shutting_down'
   | 'start_failed'
   | 'read_only'
@@ -158,7 +164,8 @@ const AWAITING_IMPORT = 'session_awaiting_import'
 
 export const closeAction = (code: number, reason: string, readOnly: boolean): CloseAction => {
   if (readOnly || isReadOnlyKind(reason)) return 'read_only'
-  if (code === CLOSE.sessionNotFound || code === CLOSE.refused) return 'rejected'
+  if (reason === PLUGINS_UNVERIFIABLE) return 'plugins_unverifiable'
+  if (code === CLOSE.refused) return 'rejected'
   if (code === CLOSE.shuttingDown) return 'shutting_down'
   if (code === CLOSE.sandboxStartFailed) return 'start_failed'
   if (code === CLOSE.tryAgainLater && reason in QUIESCE_COPY) return 'quiesce_retry'
@@ -220,6 +227,13 @@ export const createChatStream = (deps: StreamDeps) => {
   let startFailures = 0
   let gen = 0
   let retryTimer: ReturnType<typeof setTimeout> | null = null
+  let idleTimer: ReturnType<typeof setTimeout> | null = null
+  let idleRound = 0
+  let dormant = false
+  let outage = false
+  let refused = false
+  const waiting = new Set<string>()
+  const nudges = new Set<() => void>()
   let reopening: Promise<boolean> | null = null
   let resolveReopening: ((ok: boolean) => void) | null = null
   let stopTimer: ReturnType<typeof setTimeout> | null = null
@@ -231,7 +245,7 @@ export const createChatStream = (deps: StreamDeps) => {
   } | null = null
   let restart: { startedAt: number; attempt: number; outlasted?: boolean } | null = null
   let outlasting: number | null = null
-  let runnerRecovery: 'waiting' | 'expired' | null = null
+  let runnerRecovery = false
   let runnerRecoveryTimer: ReturnType<typeof setTimeout> | null = null
   let readOnly = false
   // Without a chat engine the server reports the failed hand-over as
@@ -258,11 +272,7 @@ export const createChatStream = (deps: StreamDeps) => {
     if (preparation) return
     deps.onStatus(
       phase === 'open' && runnerRecovery
-        ? {
-            phase: runnerRecovery === 'expired' ? 'failed' : 'reconnecting',
-            message:
-              runnerRecovery === 'expired' ? RECONNECT_FAILED_COPY : QUIESCE_COPY.server_upgrading,
-          }
+        ? { phase: 'reconnecting' }
         : phase === 'open' && live?.admissionReady && !live.runnerReady
           ? { phase: 'starting', message: 'Getting the agent ready…' }
           : { phase, message },
@@ -277,7 +287,7 @@ export const createChatStream = (deps: StreamDeps) => {
   const clearRunnerRecovery = () => {
     if (runnerRecoveryTimer !== null) clearTimeout(runnerRecoveryTimer)
     runnerRecoveryTimer = null
-    runnerRecovery = null
+    runnerRecovery = false
   }
 
   const startRuntime = (current: Live) => {
@@ -292,23 +302,28 @@ export const createChatStream = (deps: StreamDeps) => {
 
   const recoverRunner = (current: Live) => {
     if (runnerRecovery) return
-    runnerRecovery = 'waiting'
+    runnerRecovery = true
     current.runnerReady = false
     current.ready = new Promise<boolean>((resolve) => {
       current.resolveReady = resolve
     })
-    status('reconnecting', QUIESCE_COPY.server_upgrading)
+    status('reconnecting')
     runnerRecoveryTimer = setTimeout(() => {
       runnerRecoveryTimer = null
-      runnerRecovery = 'expired'
-      live?.resolveReady(false)
-      status('failed', RECONNECT_FAILED_COPY)
+      runnerRecovery = false
+      if (live === current) dropSocket(current)
     }, QUIESCE_DEADLINE_MS)
   }
 
   const clearRetry = () => {
     if (retryTimer !== null) clearTimeout(retryTimer)
     retryTimer = null
+  }
+
+  const clearIdle = () => {
+    if (idleTimer !== null) clearTimeout(idleTimer)
+    idleTimer = null
+    dormant = false
   }
 
   const settleReopening = (ok: boolean) => {
@@ -325,7 +340,7 @@ export const createChatStream = (deps: StreamDeps) => {
   const restorePending = (note: boolean) => {
     if (pending.size === 0) return
     const submits = [...pending]
-      .filter(([clientMsgId]) => !earlyPending.has(clientMsgId))
+      .filter(([clientMsgId]) => !earlyPending.has(clientMsgId) && !waiting.has(clientMsgId))
       .map(([clientMsgId, text]) => ({ clientMsgId, text }))
     for (const submit of submits) pending.delete(submit.clientMsgId)
     if (submits.length > 0) deps.onUndelivered(submits, note)
@@ -337,12 +352,69 @@ export const createChatStream = (deps: StreamDeps) => {
     stopPoll = null
   }
 
-  const giveUp = (copy: string = RECONNECT_FAILED_COPY) => {
+  const stopTrying = (phase: StreamPhase, copy?: string) => {
     clearRunnerRecovery()
+    clearRetry()
+    clearIdle()
+    quiesce = null
+    restart = null
     settleReopening(false)
-    status('failed', copy)
-    if (earlyPending.size === 0 && admittedTurns.size === 0) deps.onTurn(false)
+    status(phase, copy)
+    if (earlyPending.size === 0 && admittedTurns.size === 0 && waiting.size === 0)
+      deps.onTurn(false)
     restorePending(true)
+  }
+
+  const giveUp = (copy: string) => stopTrying('failed', copy)
+
+  const refuse = (error: unknown) => {
+    refused = true
+    if (errorStatus(error) === 404) {
+      giveUp(CONVERSATION_GONE_COPY)
+      return
+    }
+    stopTrying('closed')
+    deps.onRefused(error)
+  }
+
+  const rest = () => {
+    const id = chatId
+    stopTrying('idle')
+    if (!id || readOnly || revoked) return
+    dormant = true
+    const delay = Math.min(IDLE_RETRY_MAX_MS, IDLE_RETRY_FIRST_MS * 2 ** idleRound)
+    idleRound += 1
+    const at = gen
+    idleTimer = setTimeout(() => {
+      idleTimer = null
+      if (at !== gen || chatId !== id || live || deps.isHidden?.() === true) return
+      void openConnection(id)
+    }, delay)
+  }
+
+  const nudgeWaiting = () => {
+    for (const nudge of [...nudges]) nudge()
+  }
+
+  const pauseForConnection = (ms: number) =>
+    new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(timer)
+        nudges.delete(done)
+        resolve()
+      }
+      const timer = setTimeout(done, ms)
+      nudges.add(done)
+    })
+
+  const wake = () => {
+    nudgeWaiting()
+    if (!chatId || live || preparation || readOnly || revoked || refused) return
+    if (!dormant && retryTimer === null && outlasting === null) return
+    clearIdle()
+    clearRetry()
+    idleRound = 0
+    void openConnection(chatId)
   }
 
   const teardown = () => {
@@ -390,6 +462,7 @@ export const createChatStream = (deps: StreamDeps) => {
   }
 
   const scheduleRestartReconnect = (id: string) => {
+    outage = true
     const now = Date.now()
     restart = restart ?? { startedAt: now, attempt: 0 }
     const delay = restartReconnectDelay(restart.startedAt, now, restart.attempt)
@@ -403,7 +476,7 @@ export const createChatStream = (deps: StreamDeps) => {
       )
         return
       restart = null
-      giveUp()
+      rest()
       return
     }
     restart.attempt += 1
@@ -422,7 +495,7 @@ export const createChatStream = (deps: StreamDeps) => {
     }
     if (attempts >= RECONNECT_MAX_ATTEMPTS) {
       if (abnormal) scheduleQuiesce(id, 'server_upgrading')
-      else giveUp()
+      else rest()
       return
     }
     const delay = reconnectDelay(attempts)
@@ -434,7 +507,10 @@ export const createChatStream = (deps: StreamDeps) => {
   const scheduleQuiesce = (id: string, reason: string) => {
     const now = Date.now()
     quiesce = quiesce ?? { startedAt: now, attempt: 0 }
-    if (reason === 'server_upgrading') quiesce.upgrade = true
+    if (reason === 'server_upgrading') {
+      quiesce.upgrade = true
+      outage = true
+    }
     const delay = quiesceDelay(quiesce.startedAt, now, quiesce.attempt)
     if (delay === null) {
       if (
@@ -447,11 +523,11 @@ export const createChatStream = (deps: StreamDeps) => {
       )
         return
       quiesce = null
-      giveUp()
+      rest()
       return
     }
     quiesce.attempt += 1
-    status('quiescing', QUIESCE_COPY[reason])
+    status('quiescing', reason === 'server_upgrading' ? undefined : QUIESCE_COPY[reason])
     reopenAfter(id, delay, () => scheduleQuiesce(id, reason))
   }
 
@@ -471,7 +547,7 @@ export const createChatStream = (deps: StreamDeps) => {
         },
         (error: unknown) => {
           if (at !== gen || chatId !== id) return
-          if (isFatalStatus(error)) giveUp()
+          if (isFatalStatus(error)) refuse(error)
           else if (isTemporaryUnavailable(error) && !restart)
             scheduleQuiesce(id, 'server_upgrading')
           else onMintFailure()
@@ -501,8 +577,12 @@ export const createChatStream = (deps: StreamDeps) => {
       case 'read_only':
         markReadOnly(readOnlyCopy(reason))
         return
+      case 'plugins_unverifiable':
+        holdForPluginCheck()
+        return
       case 'rejected':
-        giveUp()
+        refused = true
+        stopTrying('closed')
         return
       case 'shutting_down':
         clearRunnerRecovery()
@@ -511,8 +591,8 @@ export const createChatStream = (deps: StreamDeps) => {
         return
       case 'start_failed':
         startFailures += 1
-        if (startFailures > RECONNECT_MAX_ATTEMPTS) giveUp(START_FAILED_COPY)
-        else scheduleReconnect(id)
+        if (startFailures <= RECONNECT_MAX_ATTEMPTS) scheduleReconnect(id)
+        else rest()
         return
       case 'quiesce_retry':
         scheduleQuiesce(id, reason)
@@ -525,6 +605,17 @@ export const createChatStream = (deps: StreamDeps) => {
         if (earlyPending.size > 0) deps.onFullRefresh()
         scheduleReconnect(id, code === ABNORMAL_CLOSE)
     }
+  }
+
+  const holdForPluginCheck = () => {
+    clearRunnerRecovery()
+    clearRetry()
+    settleReopening(false)
+    clearStop()
+    teardown()
+    status('closed')
+    deps.onTurn(false)
+    restorePending(false)
   }
 
   const markReadOnly = (message: string) => {
@@ -631,6 +722,7 @@ export const createChatStream = (deps: StreamDeps) => {
         if (isRuntimeReadyFrame(frame, deps.requiresRuntimeReady?.() === true)) {
           if (frame.type === 'runner_ready' || frame.heartbeat !== true) clearRunnerRecovery()
           attempts = 0
+          idleRound = 0
           quiesce = null
           restart = null
           if (!runnerRecovery) {
@@ -638,6 +730,7 @@ export const createChatStream = (deps: StreamDeps) => {
             current.resolveReady(true)
           }
           status('open')
+          nudgeWaiting()
           if (earlyPending.size > 0) deps.onFullRefresh()
         }
         break
@@ -817,6 +910,7 @@ export const createChatStream = (deps: StreamDeps) => {
   }
 
   const connect = (id: string, ticket: Ticket) => {
+    outage = false
     teardown()
     if (!preparation) {
       if (ticket.turnStatus) noteTurnStatus(id, ticket.turnStatus)
@@ -901,7 +995,6 @@ export const createChatStream = (deps: StreamDeps) => {
   const openConnection = async (
     id: string,
     wsUrl?: string,
-    report = true,
     prepared: Preparation | null = null,
   ): Promise<void> => {
     if (preparation) teardown()
@@ -910,6 +1003,7 @@ export const createChatStream = (deps: StreamDeps) => {
     gen += 1
     checkingAdmissions = false
     clearRetry()
+    clearIdle()
     settleReopening(false)
     clearStop()
     if (chatId !== id) {
@@ -935,6 +1029,7 @@ export const createChatStream = (deps: StreamDeps) => {
     }
     attempts = 0
     startFailures = 0
+    refused = false
     chatId = id
     if (readOnly || revoked) return
     status('connecting')
@@ -950,17 +1045,16 @@ export const createChatStream = (deps: StreamDeps) => {
         scheduleQuiesce(id, 'server_upgrading')
         return
       }
-      status('closed')
-      if (report) deps.onOpenFailure(error)
+      if (isFatalStatus(error)) refuse(error)
+      else rest()
     }
   }
 
-  const open = (id: string, wsUrl?: string, report = true): Promise<void> =>
-    openConnection(id, wsUrl, report)
+  const open = (id: string, wsUrl?: string): Promise<void> => openConnection(id, wsUrl)
 
   const preconnect = (id: string, wsUrl: string): PreparedConnection => {
     const prepared: Preparation = { frames: new Map(), timer: null }
-    void openConnection(id, wsUrl, false, prepared)
+    void openConnection(id, wsUrl, prepared)
     prepared.timer = setTimeout(() => {
       prepared.timer = null
       if (preparation === prepared) teardown()
@@ -990,13 +1084,12 @@ export const createChatStream = (deps: StreamDeps) => {
   }
 
   const ensureReady = async (): Promise<Live | string | null> => {
-    if (!chatId || preparation || readOnly || revoked) return null
-    if (runnerRecovery === 'expired') return RECONNECT_FAILED_COPY
+    if (!chatId || preparation || readOnly || revoked || refused) return null
     const id = chatId
     if (!live && !reopening) {
       attempts = 0
       startFailures = 0
-      await open(chatId, undefined, false)
+      await open(chatId)
     }
     if (!live && reopening) await reopening
     if (chatId !== id) return null
@@ -1007,7 +1100,7 @@ export const createChatStream = (deps: StreamDeps) => {
       current.admission,
       new Promise<boolean | null>((resolve) => setTimeout(() => resolve(null), READY_TIMEOUT_MS)),
     ])
-    if (ok === null) return SEND_FAILURE_COPY.notReady('server-ready timeout 30 s')
+    if (ok === null) return SEND_FAILURE_COPY.notReady
     return ok && live === current && current.socket.isOpen()
       ? current
       : SEND_FAILURE_COPY.droppedBeforeReady
@@ -1020,6 +1113,31 @@ export const createChatStream = (deps: StreamDeps) => {
     return false
   }
 
+  const awaitConnection = async (clientMsgId: string): Promise<Live | string | null> => {
+    let current: Live | string | null = SEND_FAILURE_COPY.notReady
+    let attempt: Promise<Live | string | null> | null = null
+    let spent = 0
+    let last = Date.now()
+    while (pending.has(clientMsgId)) {
+      attempt ??= ensureReady()
+      const outcome = await Promise.race([
+        attempt.then((result) => ({ result })),
+        pauseForConnection(OUTBOX_RETRY_MS),
+      ])
+      const now = Date.now()
+      if (deps.isOnline?.() !== false && !outage) spent += Math.min(now - last, OUTBOX_RETRY_MS * 2)
+      last = now
+      if (outcome) {
+        attempt = null
+        current = outcome.result
+        if (typeof current !== 'string') return current
+      }
+      if (spent >= OUTBOX_DEADLINE_MS) return current
+      if (outcome) await pauseForConnection(OUTBOX_RETRY_MS)
+    }
+    return current
+  }
+
   const send = async (
     clientMsgId: string,
     text: string,
@@ -1028,7 +1146,9 @@ export const createChatStream = (deps: StreamDeps) => {
   ): Promise<boolean> => {
     stopPendingSubmits.delete(clientMsgId)
     pending.set(clientMsgId, text)
-    const current = await ensureReady()
+    waiting.add(clientMsgId)
+    const current = await awaitConnection(clientMsgId)
+    waiting.delete(clientMsgId)
     if (current === null || typeof current === 'string' || !pending.has(clientMsgId)) {
       return failSend(clientMsgId, text, typeof current === 'string' ? current : null)
     }
@@ -1173,10 +1293,25 @@ export const createChatStream = (deps: StreamDeps) => {
     })
   }
 
+  const withdrawWaiting = () => {
+    const withdrawn = [...waiting].flatMap((clientMsgId) => {
+      const text = pending.get(clientMsgId)
+      pending.delete(clientMsgId)
+      return text === undefined ? [] : [{ clientMsgId, text }]
+    })
+    nudgeWaiting()
+    if (withdrawn.length > 0) deps.onUndelivered(withdrawn, false)
+    return withdrawn.length > 0
+  }
+
   const stop = () => {
     const id = chatId
     if (!id || preparation) return
     clearStop()
+    if (withdrawWaiting() && admittedTurns.size === 0 && earlyPending.size === 0) {
+      deps.onTurn(false)
+      return
+    }
     const current = live
     if (admittedTurns.size > 0 || (current?.admissionReady && pending.size > 0)) {
       for (const submit of pending.keys()) stopPendingSubmits.add(submit)
@@ -1200,11 +1335,21 @@ export const createChatStream = (deps: StreamDeps) => {
     clearRunnerRecovery()
     gen += 1
     clearRetry()
+    clearIdle()
+    idleRound = 0
     settleReopening(false)
     clearStop()
     clearStopPoll()
     chatId = null
+    for (const clientMsgId of waiting) pending.delete(clientMsgId)
     teardown()
+    nudgeWaiting()
+  }
+
+  const drop = (clientMsgId: string) => {
+    if (!waiting.has(clientMsgId) || !pending.delete(clientMsgId)) return false
+    nudgeWaiting()
+    return true
   }
 
   return {
@@ -1213,6 +1358,8 @@ export const createChatStream = (deps: StreamDeps) => {
     send,
     stop,
     close,
+    drop,
+    wake,
     noteStops,
     noteAccepted,
     noteTurnStatus,
@@ -1220,6 +1367,7 @@ export const createChatStream = (deps: StreamDeps) => {
     isLive: () => live !== null && live.socket.isOpen(),
     isRuntimeReady: (id: string) => chatId === id && live?.runnerReady === true,
     pendingCount: () => pending.size,
+    isQueued: (clientMsgId: string) => waiting.has(clientMsgId),
     lastSeq: () => lastSeq,
   }
 }

@@ -14,7 +14,6 @@
   "checks_deadline_minutes": 15,
   "health_slow_seconds": 2,
   "load_cap": {"browsers_per_agent": 1, "concurrent_requests_per_agent": 2},
-  "linear_parent": "TEAG-2310",
   "skip_paths": "^(tests/|docs/|changelog\\.d/|clients/|app/user_docs/|\\.github/|\\.claude/|\\.agents/|\\.codex/|GLOSSARY|CHANGELOG|scripts/|infra/|.*\\.md$|uv\\.lock|web/pnpm-lock)",
   "areas": [
     ["chat", "^(app/chat/|app/api/chat|web/src/features/chat/|services/chat)"],

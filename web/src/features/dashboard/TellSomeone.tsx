@@ -2,6 +2,7 @@ import { Button, FormGroup, Label, Textarea, TextInput } from '@keboola/design'
 import { useId, useRef, useState } from 'react'
 import { askInChat } from '../../patterns/askHandoff'
 import { hostedIn } from '../../patterns/leaveGuard'
+import { currentBrand } from '../../brand'
 
 hostedIn('SidePanel')
 
@@ -33,7 +34,7 @@ export function TellSomeone({
   headline,
   about,
   to = '',
-  brand = 'Agnes',
+  brand = currentBrand().full,
   message,
   whoHint = 'Slack name or #channel',
   onCancel,

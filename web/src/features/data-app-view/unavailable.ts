@@ -1,3 +1,5 @@
+import { currentBrand } from '../../brand'
+
 export type UnavailableAction =
   | 'start'
   | 'settings'
@@ -41,11 +43,11 @@ export function ownerLabel(name: string | null | undefined, email: string | null
 
 export function unavailableView(app: UnavailableInput): UnavailableView | null {
   const ask = app.hasOwnerEmail ? 'ask_owner' : null
+  const brand = currentBrand().full
   if (app.kind === 'linked') {
     return {
-      title: `${app.name} runs outside Agnes`,
-      message:
-        'Agnes lists it so people can find it. The service it runs on decides who can open it.',
+      title: `${app.name} runs outside ${brand}`,
+      message: `${brand} lists it so people can find it. The service it runs on decides who can open it.`,
       action: 'external',
       tone: 'empty',
       icon: 'external',
@@ -75,7 +77,7 @@ export function unavailableView(app: UnavailableInput): UnavailableView | null {
     return app.isOwner
       ? {
           title: 'Not published yet',
-          message: 'Push code to this app, then deploy it. Agnes hosts it from there.',
+          message: `Push code to this app, then deploy it. ${brand} hosts it from there.`,
           action: 'settings',
           tone: 'empty',
           icon: 'unpublished',
@@ -128,8 +130,7 @@ export function unavailableView(app: UnavailableInput): UnavailableView | null {
     return app.canManage
       ? {
           title: `${app.name} isn't answering`,
-          message:
-            'Agnes shows it as running, but it did not respond. Try again, or check the logs. Redeploying restarts it.',
+          message: `${brand} shows it as running, but it did not respond. Try again, or check the logs. Redeploying restarts it.`,
           action: 'retry',
           also: 'logs',
           tone: 'failed',
@@ -146,7 +147,7 @@ export function unavailableView(app: UnavailableInput): UnavailableView | null {
   }
   if (!app.servable) {
     return {
-      title: `${app.name} can't be shown inside Agnes`,
+      title: `${app.name} can't be shown inside ${brand}`,
       message: 'It has no address of its own yet, so only its owner can open it here.',
       action: null,
       tone: 'blocked',

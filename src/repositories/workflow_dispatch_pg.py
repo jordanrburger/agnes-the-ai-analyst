@@ -12,7 +12,9 @@ from src.repositories.workflow_engine_pg import (
     settle_pending_in,
 )
 from src.workflows.errors import (
+    ACTIVATION_REPLACED_REASON,
     ActivationInactive,
+    ActivationReplaced,
     AlreadyCompleted,
     AlreadyInFlight,
     ApprovalNotValid,
@@ -28,6 +30,7 @@ from src.workflows.errors import (
 )
 from src.workflows.fence import Fence, assert_fence
 from src.workflows.locks import (
+    activation_replaced,
     chain_gates,
     chain_problem,
     lock_root,
@@ -201,6 +204,8 @@ class WorkflowDispatchPgRepository:
             if problem == "paused":
                 raise WorkflowPaused("the workflow or one of its parents is paused")
             if problem == "authority":
+                if activation_replaced(gates):
+                    raise ActivationReplaced(ACTIVATION_REPLACED_REASON)
                 raise ActivationInactive("the run's authority epoch is no longer current")
             if inv["effect"] == "write" and gate["mode"] == "test":
                 raise DryRunWrite("a test run sends nothing")

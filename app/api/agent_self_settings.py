@@ -120,21 +120,12 @@ def _snapshot(agent: dict[str, Any]) -> dict[str, Any]:
 
 def _connections(agent: dict[str, Any]) -> list[dict[str, Any]]:
     try:
-        from app.api.mcp_policy import agent_sign_in_modes
-        from app.services import agent_share_preview as preview_svc
+        from app.services.agent_share_preview import own_settings_connections
 
-        built = preview_svc.build_share_preview(agent, "", "", True, show_all=True, attached_connections=True)
-        modes = agent_sign_in_modes(str(agent["id"])) or {}
+        return own_settings_connections(agent)
     except Exception:
         logger.warning("own settings: connections unreadable for agent %s", agent.get("id"), exc_info=True)
         return []
-    out = []
-    for item in built.get("items") or []:
-        if item.get("type") != "connection":
-            continue
-        mode = modes.get(str(item["id"])) or ("owner" if item.get("acts_as_owner") else "caller")
-        out.append({"id": str(item["id"]), "name": item.get("name") or str(item["id"]), "mode": mode})
-    return out
 
 
 def _standing_instructions(agent_id: str, owner_id: str) -> list[dict[str, Any]]:

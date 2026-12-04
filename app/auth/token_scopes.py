@@ -8,6 +8,7 @@ from fastapi import Depends, HTTPException, Path, Request
 
 from app.auth.dependencies import get_current_user
 from app.auth.pat_resolver import _DATA_APP_ALLOWED_EXACT, _DATA_APP_ALLOWED_SUBTREES, _data_app_path_allowed
+from app.instance_config import get_instance_brand_short
 from src.service_accounts import is_service_account
 
 READ_DATA_SCOPE = "read:data"
@@ -17,7 +18,8 @@ SERVICE_PROBLEMS_SCOPE = "write:service-problems"
 ACCESS_POLICIES_SCOPE = "write:access-policies"
 ISSUE_CONNECTOR_SCOPE = "write:issue-connector"
 SHAREPOINT_SITES_SCOPE = "write:sharepoint-sites"
-MINTABLE_SCOPES = frozenset({READ_DATA_SCOPE})
+INSTANCE_MIRROR_SCOPE = "read:instance-mirror"
+MINTABLE_SCOPES = frozenset({READ_DATA_SCOPE, INSTANCE_MIRROR_SCOPE})
 SERVER_MINTED_SCOPES = frozenset({OWN_GROUPS_SCOPE, USER_LOOKUP_SCOPE, SERVICE_PROBLEMS_SCOPE, ACCESS_POLICIES_SCOPE})
 DATA_APP_SCOPE_PREFIX = "data-app:"
 DIRECTORY_IMPORT_SCOPE_PREFIX = "directory-import:"
@@ -31,6 +33,14 @@ SERVICE_PROBLEMS_PATH = "/api/service-problems"
 ACCESS_POLICIES_PATH = "/api/access-policies"
 ISSUE_CONNECTOR_PATH_PREFIX = "/api/issue-connector/v1/"
 SHAREPOINT_SITES_PATH_PREFIX = "/api/sharepoint/connections/"
+INSTANCE_MIRROR_EXPORT_PATHS = frozenset(
+    {
+        "/api/instance-mirror/manifest",
+        "/api/instance-mirror/rows",
+        "/api/instance-mirror/children",
+        "/api/instance-mirror/eligible",
+    }
+)
 
 _READ_METHODS = frozenset({"GET", "HEAD"})
 _QUERY_METHODS = _READ_METHODS | {"POST"}
@@ -62,6 +72,10 @@ def _on_access_policies_surface(method: str, path: str) -> bool:
     return method == "PUT" and table_id != path and bool(table_id) and "/" not in table_id
 
 
+def _on_instance_mirror_surface(method: str, path: str) -> bool:
+    return method in _READ_METHODS and path in INSTANCE_MIRROR_EXPORT_PATHS
+
+
 def _on_issue_connector_surface(method: str, path: str) -> bool:
     return path.startswith(ISSUE_CONNECTOR_PATH_PREFIX)
 
@@ -81,6 +95,7 @@ _SURFACES: dict[str, Callable[[str, str], bool]] = {
     SERVICE_PROBLEMS_SCOPE: _on_service_problems_surface,
     ACCESS_POLICIES_SCOPE: _on_access_policies_surface,
     ISSUE_CONNECTOR_SCOPE: _on_issue_connector_surface,
+    INSTANCE_MIRROR_SCOPE: _on_instance_mirror_surface,
 }
 
 
@@ -141,18 +156,20 @@ class InvalidTokenScope(ValueError):
     def __init__(self, scope_id: object):
         self.scope_id = scope_id
         if scope_id in SERVER_MINTED_SCOPES:
-            super().__init__(f"{scope_id!r} is given only by Agnes to a job run's token: use {READ_DATA_SCOPE}")
+            super().__init__(
+                f"{scope_id!r} is given only by {get_instance_brand_short()} to a job run's token: use {READ_DATA_SCOPE}"
+            )
         elif scope_id == ISSUE_CONNECTOR_SCOPE:
             super().__init__(
-                f"{scope_id!r} is given only by Agnes to an Issue Connector's token: use {READ_DATA_SCOPE}"
+                f"{scope_id!r} is given only by {get_instance_brand_short()} to an Issue Connector's token: use {READ_DATA_SCOPE}"
             )
         elif str(scope_id).startswith(SHAREPOINT_SITES_SCOPE):
             super().__init__(
-                f"{scope_id!r} is given only by Agnes to a SharePoint site registrar's token: use {READ_DATA_SCOPE}"
+                f"{scope_id!r} is given only by {get_instance_brand_short()} to a SharePoint site registrar's token: use {READ_DATA_SCOPE}"
             )
         else:
             super().__init__(
-                f"{scope_id!r} is not a token scope: use {READ_DATA_SCOPE} or "
+                f"{scope_id!r} is not a token scope: use {READ_DATA_SCOPE}, {INSTANCE_MIRROR_SCOPE} or "
                 f"{DIRECTORY_IMPORT_SCOPE_PREFIX}<source> (a source name of 1-64 characters, not 'admin' or 'sync:...')"
             )
 

@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { addPersonProblem, groupAudience, passwordProblem, reachChoices, reachOf } from './access'
+import {
+  addPersonProblem,
+  groupAudience,
+  passwordProblem,
+  reachChoices,
+  reachOf,
+  rulesSummary,
+} from './access'
 
 describe('reachOf', () => {
   it('reads the reach from visibility and the instance audience', () => {
@@ -55,5 +62,30 @@ describe('groupAudience', () => {
     expect(groupAudience({ members: 1 })).toBe('1 member')
     expect(groupAudience({ members: 12 })).toBe('12 members')
     expect(groupAudience({ members: null })).toBeNull()
+  })
+})
+
+describe('rulesSummary', () => {
+  const defaults = {
+    comments_open: true,
+    comments_visible: true,
+    form_responses: false,
+    live_cursors: true,
+  }
+
+  it('names only the rules that differ from a new artifact', () => {
+    const standard = rulesSummary(defaults)
+    expect(rulesSummary({ ...defaults, live_cursors: undefined })).toBe(standard)
+    const changed = rulesSummary({ ...defaults, comments_visible: false, form_responses: true })
+    expect(changed).not.toBe(standard)
+    expect(changed.split(' · ')).toHaveLength(2)
+    expect(
+      rulesSummary({
+        ...defaults,
+        comments_open: false,
+        comments_visible: false,
+        live_cursors: false,
+      }).split(' · '),
+    ).toHaveLength(3)
   })
 })
