@@ -44185,6 +44185,11 @@ export interface components {
         KnowledgeImportRunList: {
             runs: components["schemas"]["KnowledgeImportRun"][];
         };
+        KnowledgeImportRunStart: {
+            fresh: boolean;
+            plan_id?: string | null;
+            space_id: string;
+        };
         KnowledgeMemoryConflictSide: {
             id: string;
             kind: "item" | "proposal";
@@ -51673,6 +51678,10 @@ export interface components {
         RunScriptRequest: {
             name?: string | null;
             source?: string | null;
+        };
+        RunStart: {
+            expected_activation_id?: string | null;
+            idempotency_key?: string | null;
         };
         RunStartBody: {
             budget_usd?: number | null;
@@ -59223,11 +59232,6 @@ export interface components {
             attachment_file?: string | null;
             body: string;
         };
-        app__api__knowledge_imports__RunStart: {
-            fresh: boolean;
-            plan_id?: string | null;
-            space_id: string;
-        };
         app__api__people_models__PersonRefOut: {
             email: string;
             name?: string | null;
@@ -59272,10 +59276,6 @@ export interface components {
             decided_via?: string | null;
             id: string;
             state: string;
-        };
-        app__api__workflow_runs__RunStart: {
-            expected_activation_id?: string | null;
-            idempotency_key?: string | null;
         };
     };
     responses: never;
@@ -116689,7 +116689,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["app__api__knowledge_imports__RunStart"];
+                "application/json": components["schemas"]["KnowledgeImportRunStart"];
             };
         };
         responses: {
@@ -155249,7 +155249,7 @@ export interface operations {
         };
         requestBody?: {
             content: {
-                "application/json": components["schemas"]["app__api__workflow_runs__RunStart"] | null;
+                "application/json": components["schemas"]["RunStart"] | null;
             };
         };
         responses: {
