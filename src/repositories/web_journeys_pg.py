@@ -13,6 +13,7 @@ it on a DuckDB-backed instance raises
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
@@ -31,6 +32,20 @@ JOURNEYS = ("chat_load", "chat_new", "chat_open", "chat_first_token")
 #: percentiles and flags it, mirroring ``admin_usage.py``'s next-actions
 #: min-sample handling.
 MIN_SAMPLES_FOR_PERCENTILES = 5
+
+EVENT_KINDS = ("pageview", "action", "error", "timing")
+
+_ID_SEGMENT = re.compile(
+    r"^(?:\d+|[0-9a-fA-F]{8}-[0-9a-fA-F-]{27}|(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{12,})$"
+)
+
+
+def route_of(path: str) -> str:
+    """The page a path belongs to: identifier-like segments become ``:id`` so
+    one page with many records counts as one route."""
+    clean = path.split("?", 1)[0].split("#", 1)[0]
+    parts = [":id" if _ID_SEGMENT.match(seg) else seg for seg in clean.split("/")]
+    return "/".join(parts) or "/"
 
 
 class WebJourneysPgRepository:
@@ -119,6 +134,112 @@ class WebJourneysPgRepository:
             )
         return out
 
+    def record_events(self, user_id: str | None, events: list[dict[str, Any]]) -> int:
+        if not events:
+            return 0
+        rows = [
+            {
+                "id": str(uuid4()),
+                "user_id": user_id,
+                "visit_id": e["visit"],
+                "kind": e["kind"],
+                "path": e["path"],
+                "route": route_of(e["path"]),
+                "name": e.get("name"),
+                "detail": e.get("detail"),
+                "status": e.get("status"),
+                "duration_ms": e.get("duration_ms"),
+            }
+            for e in events
+        ]
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    """
+                    INSERT INTO web_events
+                      (id, user_id, visit_id, kind, path, route, name, detail, status, duration_ms)
+                    VALUES
+                      (:id, :user_id, :visit_id, :kind, :path, :route, :name, :detail, :status, :duration_ms)
+                    """
+                ),
+                rows,
+            )
+        return len(rows)
+
+    def events_summary(self, since: datetime, limit: int = 20) -> dict[str, list[dict[str, Any]]]:
+        """What people did in the browser since ``since``, as five ranked
+        lists: pages viewed, pages where a visit ended, errors, actions, and
+        page load times."""
+        p = {"since": since, "limit": limit}
+        queries = {
+            "pages": """
+                SELECT e.route, COUNT(*) AS views, COUNT(DISTINCT e.user_id) AS users,
+                       (SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY t.duration_ms)
+                          FROM web_events t
+                         WHERE t.kind = 'timing' AND t.name = 'page_time'
+                           AND t.route = e.route AND t.recorded_at >= :since) AS median_time_ms
+                  FROM web_events e
+                 WHERE e.kind = 'pageview' AND e.recorded_at >= :since
+                 GROUP BY e.route ORDER BY views DESC, e.route LIMIT :limit
+            """,
+            "exits": """
+                SELECT route, COUNT(*) AS visits, COUNT(DISTINCT user_id) AS users FROM (
+                    SELECT DISTINCT ON (visit_id) visit_id, route, user_id
+                      FROM web_events
+                     WHERE kind = 'pageview' AND recorded_at >= :since
+                     ORDER BY visit_id, recorded_at DESC, id DESC
+                ) last_page
+                 GROUP BY route ORDER BY visits DESC, route LIMIT :limit
+            """,
+            "errors": """
+                SELECT name AS kind, detail AS message, status, route,
+                       COUNT(*) AS count, COUNT(DISTINCT user_id) AS users, MAX(recorded_at) AS last_seen
+                  FROM web_events
+                 WHERE kind = 'error' AND recorded_at >= :since
+                 GROUP BY name, detail, status, route ORDER BY count DESC, last_seen DESC LIMIT :limit
+            """,
+            "actions": """
+                SELECT route, name AS action, detail AS target,
+                       COUNT(*) AS count, COUNT(DISTINCT user_id) AS users
+                  FROM web_events
+                 WHERE kind = 'action' AND recorded_at >= :since
+                 GROUP BY route, name, detail ORDER BY (name = 'rage_click') DESC, count DESC LIMIT :limit
+            """,
+            "load": """
+                SELECT route, COUNT(*) AS n,
+                       percentile_cont(0.5) WITHIN GROUP (ORDER BY duration_ms) AS p50_ms,
+                       percentile_cont(0.95) WITHIN GROUP (ORDER BY duration_ms) AS p95_ms
+                  FROM web_events
+                 WHERE kind = 'timing' AND name = 'page_load' AND recorded_at >= :since
+                 GROUP BY route ORDER BY p95_ms DESC NULLS LAST LIMIT :limit
+            """,
+        }
+        out: dict[str, list[dict[str, Any]]] = {}
+        with self._engine.connect() as conn:
+            for key, sql in queries.items():
+                out[key] = [dict(r) for r in conn.execute(sa.text(sql), p).mappings().all()]
+        return out
+
+    def user_timeline(self, user_id: str, since: datetime, limit: int = 200) -> list[dict[str, Any]]:
+        """One person's browser events since ``since``, newest first."""
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        """
+                        SELECT recorded_at, visit_id, kind, path, name, detail, status, duration_ms
+                          FROM web_events
+                         WHERE user_id = :user_id AND recorded_at >= :since
+                         ORDER BY recorded_at DESC, id DESC LIMIT :limit
+                        """
+                    ),
+                    {"user_id": user_id, "since": since, "limit": limit},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
     def prune_older_than(self, days: int) -> int:
         """Delete samples older than ``days``. Wired to the daily
         ``retention-prune`` sweep as the ``web_journeys`` trail
@@ -128,4 +249,5 @@ class WebJourneysPgRepository:
             result = conn.execute(
                 sa.text("DELETE FROM web_journey_samples WHERE recorded_at < :cutoff"), {"cutoff": cutoff}
             )
-        return result.rowcount or 0
+            events = conn.execute(sa.text("DELETE FROM web_events WHERE recorded_at < :cutoff"), {"cutoff": cutoff})
+        return (result.rowcount or 0) + (events.rowcount or 0)
