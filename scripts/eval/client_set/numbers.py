@@ -179,13 +179,14 @@ def normalise(text: str) -> str:
 
 
 def mentions(text: str, needle: str) -> bool:
-    pin = normalise(needle)
-    return bool(pin) and pin in normalise(text)
+    return first_mention(text, needle) is not None
 
 
 def first_mention(text: str, needle: str) -> int | None:
     pin = normalise(needle)
     if not pin:
         return None
-    pos = normalise(text).find(pin)
-    return pos if pos >= 0 else None
+    head = r"(?<!\d)" if pin[0].isdigit() else ""
+    tail = r"(?!\d)" if pin[-1].isdigit() else ""
+    found = re.search(head + re.escape(pin) + tail, normalise(text))
+    return found.start() if found else None

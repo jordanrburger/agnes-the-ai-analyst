@@ -2,12 +2,12 @@ import { useQuery } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import { SectionTabs, type SectionTab } from '../../patterns'
-import { dashboardApi, type DashboardOverview } from '../admin-dashboard/api'
+import { ADMIN_OVERVIEW_KEY, dashboardApi, type DashboardOverview } from '../admin-dashboard/api'
 import { improvementTabs } from './paths'
 
 type TabWaiting = NonNullable<DashboardOverview['tabs']>[number]
 
-export const WAITING_TABS_KEY = ['improvement', 'waiting-tabs'] as const
+export const WAITING_TABS_KEY = ADMIN_OVERVIEW_KEY
 
 export function withWaiting(
   tabs: readonly SectionTab[],

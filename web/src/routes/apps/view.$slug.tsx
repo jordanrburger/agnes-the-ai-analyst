@@ -102,6 +102,9 @@ import {
 } from '../../features/data-app-view/model'
 import { useAppAsk } from '../../features/data-app-view/useAppAsk'
 import { FlagBar } from '../../features/data-app-view/FlagBar'
+import { TrustBar, TrustStop } from '../../features/data-app-view/TrustNotice'
+import { trustBlockKind, trustView } from '../../features/data-app-view/trustModel'
+import { trustCovers, trustPeriod, useAppTrust } from '../../features/data-app-view/useAppTrust'
 import { PageFlags, usePageFlagCount } from '../../features/data-app-view/PageFlags'
 import { usePageKnown } from '../../features/data-app-view/usePageKnown'
 import { usePreviewGrant } from '../../features/data-app-view/usePreviewGrant'
@@ -465,6 +468,57 @@ function DataAppViewRoute() {
   const [flagsOpen, setFlagsOpen] = useState(false)
   const flagTab = activeTab && activeTab.id !== ROOT_TAB ? activeTab.id : null
   const defaultFlagTab = declared.find((tab) => tab.id !== ROOT_TAB)?.id ?? null
+  const trustDecl = access.data?.trust ?? null
+  const reportedMonth = trustPeriod(trustDecl, urlPass)
+  const lastMonth = useRef<{ page: string; month: string } | null>(null)
+  const monthPage = `${slug}:${activeTab?.id ?? ''}`
+  if (reportedMonth) lastMonth.current = { page: monthPage, month: reportedMonth }
+  const trustMonth =
+    reportedMonth ?? (lastMonth.current?.page === monthPage ? lastMonth.current.month : null)
+  const trustCovered = running && app?.state === 'running' && trustCovers(trustDecl, flagTab)
+  const monthKey = `${monthPage}:${trustMonth ?? ''}`
+  const [graceOverFor, setGraceOverFor] = useState<string | null>(null)
+  const waitFrom = useRef<{ key: string; at: number } | null>(null)
+  useEffect(() => {
+    if (!trustCovered) return
+    const before = waitFrom.current
+    const at = before?.key === `${monthPage}:` ? before.at : Date.now()
+    waitFrom.current = { key: monthKey, at }
+    const timer = window.setTimeout(
+      () => setGraceOverFor(monthKey),
+      Math.max(0, at + TRUST_WAIT_MS - Date.now()),
+    )
+    return () => window.clearTimeout(timer)
+  }, [monthKey, monthPage, trustCovered])
+  const trustGraceOver = graceOverFor === monthKey || graceOverFor === `${monthPage}:`
+  const awaitMonth = trustCovered && Boolean(trustDecl?.month_parameter) && trustMonth === null
+  const trustQuery = useAppTrust(
+    api,
+    slug,
+    flagTab,
+    trustMonth,
+    trustCovered && (!awaitMonth || trustGraceOver),
+  )
+  const trust = trustCovered ? trustQuery.data : undefined
+  const trustWaiting = trustCovered && (awaitMonth || trustQuery.isPending)
+  const holdForTrust = trustWaiting && !trustGraceOver
+  const blockKind = trustBlockKind(trust)
+  const anywayKey =
+    trust?.applies && blockKind ? `agnes:trust-anyway:${slug}:${trust.period}:${blockKind}` : null
+  const [anywayHere, setAnywayHere] = useState<string[]>([])
+  const shownAnyway =
+    anywayKey !== null && (anywayHere.includes(anywayKey) || storedAnyway(anywayKey))
+  const trustShown = trustView(trust, { shownAnyway })
+  const trustHref = (tab: string | null | undefined) => {
+    if (!tab) return undefined
+    const params = new URLSearchParams(urlPass ?? {})
+    params.set('tab', tab)
+    return `/apps/view/${encodeURIComponent(slug)}?${params.toString()}`
+  }
+  const trustHrefs = {
+    details: trustHref(trust?.details_tab),
+    sources: trustHref(trust?.sources_tab),
+  }
   // A close link names its company as `focus`; a statement link as `entity`.
   // The company on screen: the address's (the app mirrors it there), or the one a close link focused.
   const flagEntity =
@@ -683,6 +737,7 @@ function DataAppViewRoute() {
       window.clearTimeout(arrivalTimer.current)
     }
     setLocation(next)
+    if (next.params !== null && !trustPeriod(trustDecl, next.params)) lastMonth.current = null
     frameShows.current = tab
     const root = rootOnly.current
     if (!root && (tab === null || !knownTabs.current.has(tab))) return
@@ -1245,8 +1300,27 @@ function DataAppViewRoute() {
         const canvas = frameTab
           ? open(withPass(frameTab.path, framePass), `${entity.name} — ${frameTab.label}`)
           : open(withPass('', framePass), entity.name)
+        const trustCover = holdForTrust ? (
+          <StateView size="page" state="loading" message="Checking the data…" />
+        ) : trustShown.kind === 'stop' ? (
+          <TrustStop
+            view={trustShown}
+            hrefs={trustHrefs}
+            onShowAnyway={() => {
+              if (!anywayKey) return
+              setAnywayHere((keys) => [...keys, anywayKey])
+              focusLater(() => document.querySelector<HTMLElement>('.trust-bar'))
+              try {
+                window.sessionStorage.setItem(anywayKey, '1')
+              } catch {
+                return
+              }
+            }}
+          />
+        ) : null
         return withAsk(
           <>
+            <TrustBar view={trustShown} hrefs={trustHrefs} />
             {search.flag ? (
               <FlagBar
                 key={search.flag}
@@ -1255,12 +1329,13 @@ function DataAppViewRoute() {
                 slug={slug}
                 tab={flagTab}
                 defaultTab={defaultFlagTab}
-                onDismissed={() =>
+                onDismissed={() => {
+                  lastMonth.current = null
                   void navigate({
                     search: ({ line: _line, month: _month, ...rest }) => rest,
                     replace: true,
                   })
-                }
+                }}
                 onClose={() => {
                   void navigate({ search: ({ flag: _shown, ...rest }) => rest, replace: true })
                   // The close button goes away with the bar; keep focus on the page, not the body.
@@ -1271,7 +1346,12 @@ function DataAppViewRoute() {
               />
             ) : null}
             {skipToAsk}
-            {canvas}
+            <div className="trust-host">
+              <div className="trust-host__frame" inert={trustCover !== null}>
+                {canvas}
+              </div>
+              {trustCover ? <div className="trust-cover">{trustCover}</div> : null}
+            </div>
           </>,
         )
       }}
@@ -1309,4 +1389,14 @@ function DataAppViewRoute() {
       {canAsk && <LeaveGuard dirty={ask.value.trim() !== ''} samePage copy={ASK_LEAVE_COPY} />}
     </ViewerPage>
   )
+}
+
+const TRUST_WAIT_MS = 4000
+
+function storedAnyway(key: string): boolean {
+  try {
+    return window.sessionStorage.getItem(key) === '1'
+  } catch {
+    return false
+  }
 }

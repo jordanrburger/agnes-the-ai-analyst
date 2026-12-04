@@ -1,7 +1,7 @@
 ---
 title: Topics with an agent
 summary: Keep several topics with one agent, each with its own history, and let the agent post a result into the right one.
-section: Building with Agnes
+section: Building with {{ brand }}
 order: 13
 requires: agent_topics
 ---
@@ -84,4 +84,4 @@ When an agent reports something it found in your data, it can list where the fac
 
 If your administrator has turned on autonomous agents, a message that an agent posts without you typing to it also reaches you in Slack, as a direct message from the Agnes bot. It shows only the title of the conversation and a link to open it; the message itself is never copied into Slack. You get one such message per run and conversation, however many posts the run makes there.
 
-This needs Slack to be set up on your instance and your Slack account linked to Agnes (send `/agnes link` in Slack). If it is not, or Slack refuses the message, the conversation gets a short note from Agnes saying so, and the message stays here in Agnes either way. Agnes tries a failed send once more before it adds the note. In the rare case that Slack's answer is lost on the way, you may get the direct message twice, or a note that it may not have arrived.
+This needs Slack to be set up on your instance and your Slack account linked to {{ brand }} (send `/agnes link` in Slack). If it is not, or Slack refuses the message, the conversation gets a short note from {{ brand }} saying so, and the message stays here in {{ brand }} either way. {{ brand }} tries a failed send once more before it adds the note. In the rare case that Slack's answer is lost on the way, you may get the direct message twice, or a note that it may not have arrived.

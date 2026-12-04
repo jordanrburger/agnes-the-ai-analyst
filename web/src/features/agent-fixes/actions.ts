@@ -34,7 +34,13 @@ export function matchTool(available: ToolAvailable[], tool: string): ToolAvailab
   const lower = (value: unknown) => String(value || '').toLowerCase()
   const exact = available.filter((item) => lower(item.key) === name || lower(item.label) === name)
   if (exact.length === 1) return exact[0] ?? null
+  const segments = tool.split('__')
+  const namespaced = segments.length >= 3 && segments[0]?.toLowerCase() === 'mcp'
+  const runServer = namespaced ? segments[1]?.toLowerCase() : undefined
+  const runName = namespaced ? segments.slice(2).join('__') : tool
   const hits = available.filter((item) => {
+    if (runServer === 'agnes' && item.kind === 'passthrough')
+      return item.run_names.includes(runName)
     const key = lower(item.key)
     return lower(item.label) === tail || key.slice(key.lastIndexOf(':') + 1) === tail
   })

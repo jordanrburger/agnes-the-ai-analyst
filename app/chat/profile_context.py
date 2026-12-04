@@ -260,9 +260,16 @@ def _data_app_discuss_context(context: dict[str, Any], user: dict[str, Any]) -> 
     row = _get_row_or_404(ctx.data_app_slug)
     _require_app_editor(user, row)
     _reject_linked(row)
+    from app.instance_config import get_agent_data_app_access_enabled
+
+    access = (
+        "Agent access to data apps is on for this instance, so the app's data can be read."
+        if get_agent_data_app_access_enabled()
+        else "Agent access to data apps is off for this instance, so the app's data cannot be read here."
+    )
     return (
         f"This conversation is about the data app with slug {ctx.data_app_slug} "
-        f"(state: {row.get('state')}). Start by reading it with data_app_get."
+        f"(state: {row.get('state')}). Start by reading it with data_app_get. {access}"
     )
 
 

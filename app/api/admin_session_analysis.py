@@ -185,7 +185,7 @@ class BrainUseKindRow(BrainUseCounts):
 
 
 class BrainUseSummary(BrainUseCounts):
-    analysed: int = Field(description="Conversations analysed while the brain_use_metric switch was on.")
+    analysed: int = Field(description="Conversations judged for Brain use.")
     by_kind: list[BrainUseKindRow]
 
 
@@ -215,8 +215,7 @@ class SessionAnalysisSummary(BaseModel):
     by_agent: list[AgentRow] = []
     brain_use: BrainUseSummary | None = Field(
         default=None,
-        description="Brain definitions used and accepted. Null while the brain_use_metric switch is off and no "
-        "conversation was judged.",
+        description="Brain definitions used and accepted. Null while no conversation was judged.",
     )
 
 
@@ -394,8 +393,7 @@ class PromptDisclosure(BaseModel):
     sentiments: list[str]
     brain_use_section: str | None = Field(
         default=None,
-        description="Added to the extraction prompt, for conversations that received a Brain definition, while "
-        "the brain_use_metric switch is on.",
+        description="Added to the extraction prompt for conversations that received a Brain definition.",
     )
 
 
@@ -754,7 +752,7 @@ def summary(
         "taxonomy": _taxonomy(repo),
         **data,
         **breakdowns,
-        "brain_use": brain_use if brain_use["analysed"] or brain_use_on() else None,
+        "brain_use": brain_use,
     }
 
 
@@ -1232,7 +1230,7 @@ def prompt_disclosure(_user: dict = Depends(require_transcript_access)) -> dict:
         "outcome_types": list(OUTCOME_TYPES),
         "failure_types": list(FAILURE_TYPES),
         "sentiments": list(SENTIMENTS),
-        "brain_use_section": BRAIN_USE_SECTION if brain_use_on() else None,
+        "brain_use_section": BRAIN_USE_SECTION,
     }
 
 
@@ -1651,12 +1649,6 @@ def _brain_definitions_for(record: Any) -> tuple | None:
     from src.corporate_memory.brain_links import definitions_for_record
 
     return definitions_for_record(record)
-
-
-def brain_use_on() -> bool:
-    from src.corporate_memory.brain_links import brain_use_on as switched_on
-
-    return switched_on()
 
 
 CAPTURE_SECONDS = 240.0

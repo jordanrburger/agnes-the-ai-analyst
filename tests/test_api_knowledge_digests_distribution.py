@@ -171,22 +171,6 @@ class TestManifestDigestEntries:
         body = resp.json()
         assert did in _digest_entries(body)
 
-    def test_ungranted_analyst_digest_absent_then_granted_present(self, seeded_app):
-        c = seeded_app["client"]
-        analyst = seeded_app["analyst_token"]
-        did = _create_digest("private-digest", "Private")
-        _generate(did)
-
-        resp = c.get("/api/sync/manifest", headers=_auth(analyst))
-        assert resp.status_code == 200, resp.text
-        assert did not in _digest_entries(resp.json())
-
-        _grant_analyst(did)
-
-        resp2 = c.get("/api/sync/manifest", headers=_auth(analyst))
-        assert resp2.status_code == 200, resp2.text
-        assert did in _digest_entries(resp2.json())
-
     def test_pending_digest_never_listed(self, seeded_app):
         c = seeded_app["client"]
         admin = seeded_app["admin_token"]

@@ -3,7 +3,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo } from 'react'
 import { workflowsApi } from '../../features/workflows/api'
 import { TASK_KEY } from '../../features/workflows/keys'
-import { TaskAnswerForm } from '../../features/workflows/TaskAnswerForm'
+import { TaskAnswerForm, TaskMessage } from '../../features/workflows/TaskAnswerForm'
 import { useAnswerTask } from '../../features/workflows/useAnswerTask'
 import type { WorkflowTask } from '../../features/workflows/types'
 import { DetailPage, LoadFailed, Note, StateView } from '../../patterns'
@@ -27,16 +27,20 @@ function WorkflowTaskRoute() {
     <DetailPage<WorkflowTask>
       query={query}
       header={(task) => ({
-        eyebrow: 'Workflow question',
-        title: task.workflow_title?.trim() || 'Workflow question',
+        eyebrow: task.state === 'delivered' ? 'Workflow message' : 'Workflow question',
+        title:
+          task.workflow_title?.trim() ||
+          (task.state === 'delivered' ? 'Workflow message' : 'Workflow question'),
         facts: [{ label: 'Step', value: task.step }],
       })}
       sections={(task) => [
         {
           id: 'question',
-          title: 'Your answer',
+          title: task.state === 'delivered' ? 'Message' : 'Your answer',
           body:
-            task.state === 'open' ? (
+            task.state === 'delivered' ? (
+              <TaskMessage task={task} />
+            ) : task.state === 'open' ? (
               <TaskAnswerForm
                 task={task}
                 busy={busyTaskId === task.id}

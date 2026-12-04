@@ -20,4 +20,6 @@ class PassthroughFileCatalogReader:
         self.close()
 
     def __getattr__(self, name: str) -> NoReturn:
-        raise SourceAccessRefusal("passthrough_path_unsupported", hint=DUCKLAKE_FILE_CATALOG_HINT)
+        raise SourceAccessRefusal(
+            "passthrough_path_unsupported", hint=DUCKLAKE_FILE_CATALOG_HINT, variant="ducklake_file_catalog"
+        )

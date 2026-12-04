@@ -1,7 +1,7 @@
 ---
 title: Calling an agent
 summary: Talk to an agent out loud, from its card in the browser or by dialling its phone number, and find the transcript in your chats afterwards.
-section: Building with Agnes
+section: Building with {{ brand }}
 order: 15
 requires: voice_calls
 ---

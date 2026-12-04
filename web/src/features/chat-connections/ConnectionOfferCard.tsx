@@ -21,7 +21,8 @@ import { useAgentConversationHost } from '../agent-conversation/host'
 import { sameOriginParent } from '../chat/railBridge'
 import { connectionCardKey, type ChatConnectionsClient, type ConnectionCard } from './api'
 import { cardHintFor, rememberCardHint } from '../agents-list/revealHints'
-import { cardDetail, cardState, cardTitle, oauthHint } from './copy'
+import { cardDetail, cardState, cardTitle, dismissedState, oauthHint } from './copy'
+import { dismissedKindOf, forgetCardDismissed, rememberCardDismissed } from './dismissedCards'
 import { returnParams } from './returnParams'
 import { markSignInStarted } from './signInReturn'
 
@@ -124,9 +125,11 @@ export function useConnectionCardsLive(
 export const ConnectionOfferCard = ({
   card,
   client,
+  offerId,
 }: {
   card: ConnectionCard
   client: ChatConnectionsClient
+  offerId?: string
 }) => {
   const queryClient = useQueryClient()
   const host = useAgentConversationHost()
@@ -145,12 +148,17 @@ export const ConnectionOfferCard = ({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(() => (signInFailed(card.source_id) ? SIGN_IN_FAILED : ''))
   const [undoable, setUndoable] = useState(() => justConnected(card.source_id))
+  const [dismissedKind, setDismissedKind] = useState<string | null>(() =>
+    offerId ? dismissedKindOf(card.session_id, offerId) : null,
+  )
+  const [justDismissed, setJustDismissed] = useState(false)
 
   const liveHref = useRef(card.href ?? '')
   liveHref.current = current.href ?? liveHref.current
   const liveSourceId = useRef(card.source_id)
   liveSourceId.current = current.source_id ?? liveSourceId.current
   const startSignIn = () => {
+    if (offerId) forgetCardDismissed(card.session_id, offerId)
     markSignInStarted(card.session_id, liveSourceId.current)
     openConnect(liveHref.current)
   }
@@ -172,6 +180,13 @@ export const ConnectionOfferCard = ({
     if (justConnected(liveSource)) setUndoable(true)
     if (signInFailed(liveSource)) setError(SIGN_IN_FAILED)
   }, [liveSource, card.source_id])
+  const liveKind = live.dataUpdatedAt > 0 ? current.kind : null
+  useEffect(() => {
+    if (!offerId || dismissedKind === null || liveKind === null || liveKind === dismissedKind)
+      return
+    forgetCardDismissed(card.session_id, offerId)
+    setDismissedKind(null)
+  }, [offerId, dismissedKind, liveKind, card.session_id])
 
   const run = (
     work: () => Promise<ConnectionCard | null>,
@@ -272,6 +287,16 @@ export const ConnectionOfferCard = ({
         <SkeletonBlock label={`Checking ${current.name}`} lines={3} />
       </ChatCard>
     )
+  const dismissed = dismissedKind === current.kind
+  const dismiss = () => {
+    if (!offerId) return
+    setError('')
+    rememberCardDismissed(card.session_id, offerId, current.kind)
+    setDismissedKind(current.kind)
+    setJustDismissed(true)
+  }
+  const folded = current.kind === 'ready' ? known : dismissed
+  const onDismiss = !offerId || current.kind === 'ready' || folded ? undefined : dismiss
   const cardView = (
     <ChatCard label={`Connection: ${current.name}`}>
       {current.agent_id ? (
@@ -282,6 +307,8 @@ export const ConnectionOfferCard = ({
                 ? `${current.agent_name ?? 'This agent'} needs ${current.name}`
                 : cardTitle(current)
             }
+            onDismiss={onDismiss}
+            dismissLabel={`Dismiss ${current.name}`}
           />
           <PairStage
             left={
@@ -295,7 +322,13 @@ export const ConnectionOfferCard = ({
           />
         </>
       ) : (
-        <ChatCardHead mark={logo} title={cardTitle(current)} sub={cardState(current)} />
+        <ChatCardHead
+          mark={logo}
+          title={cardTitle(current)}
+          sub={cardState(current)}
+          onDismiss={onDismiss}
+          dismissLabel={`Dismiss ${current.name}`}
+        />
       )}
       <ChatCardActions note={cardDetail(current)}>{action}</ChatCardActions>
       {current.kind === 'connect' && current.oauth_setup_href && known && (
@@ -317,9 +350,10 @@ export const ConnectionOfferCard = ({
       )}
     </ChatCard>
   )
-  if (!known || current.kind !== 'ready') return cardView
+  if (!folded) return cardView
   return (
     <ChatFold
+      focusOnMount={justDismissed}
       summary={
         <>
           <LogoOrMonogram
@@ -329,9 +363,11 @@ export const ConnectionOfferCard = ({
             size={18}
           />
           <span>
-            {current.agent_id
-              ? `${current.agent_name ?? 'This agent'}: ${cardTitle(current)}`
-              : cardTitle(current)}
+            {current.kind !== 'ready'
+              ? `${current.name}: ${dismissedState(current)}`
+              : current.agent_id
+                ? `${current.agent_name ?? 'This agent'}: ${cardTitle(current)}`
+                : cardTitle(current)}
           </span>
         </>
       }

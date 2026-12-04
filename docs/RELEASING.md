@@ -342,7 +342,7 @@ To get changes onto one instance before the next week's release, pick one of:
 |---|---|---|
 | A. A pinned `main` build | A `rel-dev-trial-*` fleet manifest of one `main` build (`stable-YYYY.MM.N`), pinned on the instance with `release_channel = "none"` and no `follow_tag` (a set one overrides the pin); outside the fleet, the instance pins that build's image. No version, no tag. | Preferred when a patch would carry too many commits or migrations. |
 | B. `follow_tag` | The instance follows `daily`, `stable` or a `dev-*` tag (`release_channel = "none"`, `auto_upgrade = true`) and runs whatever that tag names. | Test and internal instances only: the instance pulls a build without waiting for its tests to pass. |
-| D. A patch | Cherry-picks on `release/YYYY.W`, cut with `release_cut.py --patch`; a migration whose parent is not the release's head is lifted on `main` first ([`migrations.md`](migrations.md#a-migration-a-patch-release-carries)). | A few fixes. |
+| D. A patch | Cherry-picks on `release/YYYY.W`, cut with `release_cut.py --patch`; a migration with a parent the release lacks is lifted on `main` first ([`migrations.md`](migrations.md#a-migration-a-patch-release-carries)). | A few fixes. |
 
 With A or B the instance has every migration of that build, so it cannot go
 back to the release line. It rejoins only on a release that carries every
@@ -495,6 +495,22 @@ The last job then opens a revert PR (`revert/<pr>-<short sha>`, `git revert -m 1
 reviewed by and assigned to the owner, mentioning the culprit PR's author.
 Nothing is merged automatically, at most 4 revert PRs open per day, and a
 release-cut PR is never reverted by the bot.
+
+**A red nightly is triaged too.** The hourly run never runs `rich-extras`, so a
+nightly-only red would otherwise find no culprit. When the scheduled `ci.yml`
+run fails a `test`, `test-shard`, `test-pg` or `rich-extras` job, its
+`nightly-triage` job dispatches `postmerge.yml` with `run_id` set to that run
+(`dry_run` follows `POSTMERGE_LIVE`). The adopt step waits up to
+`POSTMERGE_ADOPT_WAIT_S` for the run's test jobs to finish, not for the slower
+Docker E2E. When `rich-extras` failed, triage takes only its failures and
+installs exactly what that job installs (`dev server docling embeddings`, no
+`extraction`), so a test cannot pass on a parser the nightly does not have; the
+shard failures of the same run are left to the hourly run. The last good commit
+is then one whose scheduled or dispatched run passed `rich-extras` as well as
+every shard, searched `POSTMERGE_NIGHTLY_LOOKBACK` commits back. A run
+started with `run_id` (the nightly or by hand) reports only the bisect result,
+never writes `postmerge-state` and never posts the green message, so the hourly
+state of `main` stays what the hourly runs saw.
 
 Slack, not an issue, carries the news, through the `POSTMERGE_SLACK_WEBHOOK`
 secret (an incoming webhook of the channel that should get these messages; when
@@ -1755,7 +1771,21 @@ A `known_issues.yaml` entry is keyed by the node id relative to `tests/remote`:
 `intermittent: true` (only with a `match`) marks a defect that fails only some
 of the time on any build: a pass on qa-baseline then does not make its failure a `regression`, and
 a pass on the candidate does not ask to remove the entry.
-The list only shrinks: the fix PR removes its entry.
+An entry is added only for a confirmed defect (a reproduced sad-path
+hypothesis, or a defect a PR exposes but does not fix), and the fix PR removes it.
+
+#### Keeping the suite in step with the product
+
+A PR that changes behaviour a test here asserts (a route's status code,
+permission or payload, a CLI command or MCP tool, a page, a switch default, the
+meaning of a seeded fixture) updates that test in the same PR; find them with
+`grep -rn '<route path, command or switch>' tests/remote`. Otherwise the next
+daily run reports the intended change as a regression. An intended change never
+goes in `known_issues.yaml`; a defect the PR exposes but does not fix gets an
+entry naming its issue. `scripts/verify_syncmap.py` warns when the OpenAPI
+snapshot changes an operation whose path the suite mentions and no file under `tests/remote/`
+changed; a permission or default behind an unchanged contract is left to review
+(`CONTRIBUTING.md` sync-map).
 
 **Sad-path hypotheses.** A sad-path test asserts the intended behaviour for a defect the code
 predicts but no run has reproduced yet. Until a run confirms it, it carries

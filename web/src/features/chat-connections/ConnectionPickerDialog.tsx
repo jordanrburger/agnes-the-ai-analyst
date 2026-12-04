@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { DialogShell, ListRow, LogoOrMonogram, StateView } from '../../patterns'
 import type { ChatConnectionsClient, ConnectionCard, ConnectionOffer } from './api'
 import { offerState } from './copy'
+import { useBrand } from '../../brand'
 import {
   offerTarget,
   offersMatching,
@@ -29,6 +30,7 @@ export const ConnectionPickerDialog = ({
   onPicked: (card: ConnectionCard) => void
   onClose: () => void
 }) => {
+  const brand = useBrand()
   const [query, setQuery] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -123,7 +125,7 @@ export const ConnectionPickerDialog = ({
             size="large"
             mark={<LogoOrMonogram name={unlisted} size={32} />}
             title={unlisted}
-            sub="Not set up in Agnes yet"
+            sub={`Not set up in ${brand.full} yet`}
             disabled={busy}
             onClick={() => pick(serviceTarget(unlisted))}
           />

@@ -119,7 +119,7 @@ class _Service(ArtifactsService):
         return None
 
     @staticmethod
-    def _with_author_names(threads):
+    def _with_author_names(threads, *, viewer=None):
         return threads
 
 

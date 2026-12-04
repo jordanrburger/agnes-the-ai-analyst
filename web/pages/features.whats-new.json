@@ -5,7 +5,7 @@
   },
   "route": {
     "spa": true,
-    "title": "What's new in Agnes",
+    "title": "What's new in {{ brand }}",
     "chrome": "app",
     "admin": false,
     "guard": "agnes_features"

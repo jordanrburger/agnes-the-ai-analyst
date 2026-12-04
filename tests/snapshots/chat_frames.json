@@ -652,6 +652,18 @@
             "default": null,
             "title": "Command Cut"
           },
+          "decidable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Decidable"
+          },
           "durable": {
             "anyOf": [
               {
@@ -675,6 +687,18 @@
             ],
             "default": null,
             "title": "Id"
+          },
+          "owner_check": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Owner Check"
           },
           "parked": {
             "anyOf": [

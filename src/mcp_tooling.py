@@ -27,6 +27,7 @@ import inspect
 import json
 import os
 import re
+from bisect import bisect_left
 from collections.abc import Callable, Iterable, Mapping, MutableMapping
 from typing import Any, Literal
 
@@ -709,9 +710,58 @@ def _with_document_read(hit: Any, tool_name: str) -> dict | None:
     }
 
 
+_MENTION_FIELDS = ("file_id", "corpus_id", "chunk_id", "page", "passages", "source_url", "filename", "snippet")
+
+
+def _fitting_prefix(items: list, fits: Callable[[list], bool]) -> list:
+    return items[: bisect_left(range(1, len(items) + 1), True, key=lambda count: not fits(items[:count]))]
+
+
+def _list_citations(mentions: dict, listed: list, total: int) -> dict:
+    out = {**mentions, "listed": listed}
+    if len(listed) < total:
+        out["listed_note"] = (
+            f"{len(listed)} of {total} listed documents fit here; narrow with collection_id or path_prefix to see others."
+        )
+    return out
+
+
+def _fit_mentions(mentions: dict, budget: int) -> dict:
+    from src.artifacts.agent_access import fence_untrusted
+
+    fitted = dict(mentions)
+    if counted := mentions.get("counted"):
+        whole = list(counted)
+        if budget > 0:
+            whole = _fitting_prefix(whole, lambda names: len(json.dumps(names, ensure_ascii=False)) <= budget * 0.15)
+        fitted["counted"] = fence_untrusted(json.dumps(whole, ensure_ascii=False))
+        if len(whole) < len(counted):
+            fitted["counted_note"] = f"{len(whole)} of {len(counted)} counted words and phrases fit here."
+    if "listed" not in mentions:
+        return fitted
+    listed = [
+        {
+            field: fence_untrusted(item[field]) if field in ("filename", "snippet") else item[field]
+            for field in _MENTION_FIELDS
+            if item.get(field) not in (None, "")
+        }
+        for item in mentions["listed"]
+    ]
+    total = len(listed)
+    if budget > 0:
+        listed = _fitting_prefix(listed, lambda items: wire_size({**fitted, "listed": items}) <= budget * 0.75)
+    return _list_citations(fitted, listed, total)
+
+
 def compact_search_results(payload: Any, tool_name: str, *, budget: int | None = None) -> Any:
     if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
         return payload
+    limit = search_max_chars() if budget is None else budget
+    mentions = payload.get("mentions")
+    if isinstance(mentions, dict):
+        total_citations = len(mentions.get("listed") or [])
+        mentions = _fit_mentions(mentions, limit)
+        payload = {**payload, "mentions": mentions}
     first_document = len(payload["results"])
     if tool_name in {"knowledge_search", "collections_search"} and payload.get("source") != "local":
         hits = []
@@ -735,6 +785,21 @@ def compact_search_results(payload: Any, tool_name: str, *, budget: int | None =
                 "sources. Cite source_url when available, else file_id."
             )
         return protected
+
+    if isinstance(mentions, dict) and limit > 0 and mentions.get("listed") and wire_size(protect(payload)) > limit:
+
+        def smallest(items: list) -> dict:
+            bare = {**payload, "mentions": _list_citations(mentions, items, total_citations)}
+            return _with_results(
+                _cap_envelope(bare, SEARCH_TEXT_FLOOR),
+                tool_name,
+                [],
+                total=len(payload["results"]),
+                budget=limit,
+            )
+
+        listed = _fitting_prefix(mentions["listed"], lambda items: wire_size(protect(smallest(items))) <= limit)
+        payload = {**payload, "mentions": _list_citations(mentions, listed, total_citations)}
 
     return _compact_search_results(payload, tool_name, budget=budget, finalize=protect)
 
@@ -1504,6 +1569,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "brain_score_sets_list": "List Brain Score Sets",
     "brain_score_run_show": "Show A Brain Score Run",
     "brain_score_compare": "Compare Two Brain Score Runs",
+    "brain_overview": "Show Your Brain Overview",
     "cant_answer_reports_list": "List My Can't-Answer Reports",
     "data_request_list": "List Data Requests",
     "data_request_get": "Get Data Request",
@@ -1856,6 +1922,7 @@ def progressive_tool(
             }
             if idempotent is not None:
                 annotations["idempotentHint"] = idempotent
+            TOOL_ANNOTATIONS[fn.__name__] = dict(annotations)
 
             return mcp.tool(description=description, annotations=annotations)(fn)
 
@@ -1865,6 +1932,7 @@ def progressive_tool(
 
 
 TOOL_CONTENT_ORIGIN: dict[str, str] = {}
+TOOL_ANNOTATIONS: dict[str, dict[str, Any]] = {}
 OPEN_WORLD_WITHOUT_ORIGIN: set[str] = set()
 
 DEFAULT_PASSTHROUGH_MAX_CHARS = 100_000

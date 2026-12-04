@@ -1,7 +1,7 @@
 ---
 title: Edit one section of a page
 summary: Read the outline of a page and one section of it, and replace a section of a Markdown page without sending the whole page.
-section: Building with Agnes
+section: Building with {{ brand }}
 order: 32
 requires: artifact_knowledge_spaces
 ---

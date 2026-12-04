@@ -98,14 +98,15 @@ table for the visibility half, and forks in two for the row half:
   `agnes_turns`) = unchanged and independent of the grant: a non-admin sees
   only their own rows, an admin on a full-surface credential sees the
   unscoped table. There is no "grantee sees everyone" tier — granting the
-  package never widens row scope. Everyone's sessions live in a separate
-  table, `agnes_sessions_everyone`, which exists only while the
-  `usage_visible_to_everyone` rollout switch is on: every signed-in person
-  reads every session there except the ones another person marked private,
-  while `agnes_sessions` keeps its own-rows scope (never `agnes_telemetry`,
-  `agnes_turns`, `agnes_llm_calls`, `agnes_audit` or the issue tables);
-  principals get 403 on it and service accounts and system identities read
-  only their own sessions in it ([`feature-flags.md`](feature-flags.md)).
+  package never widens row scope. Everyone's usage lives in two separate
+  tables, `agnes_sessions_everyone` and `agnes_telemetry_everyone`, which
+  exist only while the `usage_visible_to_everyone` rollout switch is on:
+  every signed-in person reads every session and event there except those
+  of a session another person marked private, while `agnes_sessions` and
+  `agnes_telemetry` keep their own-rows scope (never `agnes_turns`,
+  `agnes_llm_calls`, `agnes_audit` or the issue tables); principals get 403
+  on them and service accounts and system identities read only their own
+  rows in them ([`feature-flags.md`](feature-flags.md)).
 - **Sensitive sessions.** While the `session_sensitivity` switch is on, a rated
   session (analyst sessions and chats) is read by people other than its
   participants only under its decision: `normal` up to its checked part, by
@@ -925,7 +926,16 @@ for the residual risks.
 #### The card, the trace and the routes
 
 An `ask` answers the chat `202` with `X-Agnes-Admin-Change: <id>` and holds the
-exact request, encrypted, for `chat.approval_timeout_seconds` (default 300). The
+exact request, encrypted. In a web conversation on the Copilot engine
+(`parks_on_card` in `app/chat/admin_changes.py`) the hold has no expiry and the
+turn parks the way a parked tool approval does: the manager sends
+`admin_change_park` to the runner, which stops the turn (`local_cause`
+`awaiting_approval`), and once the change is decided and has run, the manager
+starts a resume turn whose message carries the outcome note. Its Inbox item
+(`admin_change_request`) shows after the same grace as a tool approval's
+(`card_inbox.GRACE_S`) and is resolved when the change is run, declined, fails
+or expires. Everywhere else the hold lasts `chat.approval_timeout_seconds`
+(default 300). The
 card is rendered on the server and decided only by the person's browser session
 (`POST /api/chat/admin-changes/{id}/decision` with the shown digest: **Run it**
 or **Don't run**). A decision on a stale digest is 409, a second **Run it** is
@@ -938,10 +948,11 @@ The chat's clients answer the agent at once and do not hold the call while the
 card waits, so no engine's per-call limit (`chat.per_tool_call_seconds`, which
 the Copilot engine applies to every MCP call and the sandbox applies to every
 command) can cut a change the person has not decided yet. A foundation tool
-answers `409 admin_change_waiting_on_card` with the request id and tells the
-agent to follow it with `admin_change_wait` (one wait of up to 25 seconds per
-call); the `agnes` CLI exits `2` with the same id and `agnes chat admin-change
-wait <id>` waits up to 50 seconds. When the person decides after the agent
+answers `409 admin_change_waiting_on_card` with the request id. For a parked
+hold (`parks: true` in the pending body) it tells the agent to end its turn;
+otherwise it tells the agent to follow it with `admin_change_wait` (one wait of
+up to 25 seconds per call). The `agnes` CLI exits `2` with the same id and the
+same advice, and `agnes chat admin-change wait <id>` waits up to 50 seconds. When the person decides after the agent
 stopped checking, its next message starts with what happened to each card it
 was waiting on (`app/chat/admin_change_outcomes.py`: ran, declined, expired or
 did not complete, the last five in 48 hours).

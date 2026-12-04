@@ -71,15 +71,26 @@ struct CardView: View {
     return joined.isEmpty ? Vocabulary.chatQuestionAnswered : "\(Vocabulary.chatQuestionAnswered): \(joined)"
   }
 
+  static let commandLimit = 300
+
   @ViewBuilder
   private func approvalBody(_ request: ApprovalRequest) -> some View {
+    if let agent = model.agentName, !agent.isEmpty {
+      fact(PhoneText.approvalAgent, agent)
+    }
+    if let tool = request.tool, !tool.isEmpty, request.plan == nil {
+      fact(PhoneText.approvalTool, ToolSteps.humanize(tool))
+    }
     if let plan = request.plan {
       Text(Vocabulary.chatApprovalPlanQuestion).font(.headline)
       MarkdownBlocksView(text: plan)
+    } else if let preview = request.preview {
+      Text(PhoneText.approvalWhatHappens).font(.headline)
+      Text(preview).font(.subheadline)
     } else if let command = request.command {
       Text(Vocabulary.chatApprovalRunCommand).font(.headline)
       ScrollView(.horizontal, showsIndicators: false) {
-        Text(command)
+        Text(ApprovalRequest.cut(command, limit: Self.commandLimit))
           .font(.system(.footnote, design: .monospaced))
           .padding(8)
       }
@@ -91,9 +102,7 @@ struct CardView: View {
       Text(Vocabulary.chatApprovalContinue(brand: PhoneText.brand)).font(.headline)
     }
     if let reason = request.reason, !reason.isEmpty {
-      Text(reason)
-        .font(.subheadline)
-        .foregroundStyle(Paper.textSecondary)
+      fact(PhoneText.approvalReason, reason)
     }
     if card.phase.acceptsInput {
       ViewThatFits(in: .horizontal) {
@@ -101,6 +110,18 @@ struct CardView: View {
         VStack(alignment: .leading) { approvalButtons }
       }
     }
+  }
+
+  private func fact(_ label: String, _ value: String) -> some View {
+    VStack(alignment: .leading, spacing: 2) {
+      Text(label)
+        .font(.caption)
+        .foregroundStyle(Paper.textMuted)
+      Text(value)
+        .font(.subheadline)
+        .foregroundStyle(Paper.textSecondary)
+    }
+    .accessibilityElement(children: .combine)
   }
 
   @ViewBuilder

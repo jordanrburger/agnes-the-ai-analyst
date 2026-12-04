@@ -112,6 +112,19 @@ class FileCorporaRepository:
         ).fetchall()
         return {r[0]: r[1] for r in rows}
 
+    def names_for_ids(self, corpus_ids: list[str]) -> dict[str, str]:
+        if not corpus_ids:
+            return {}
+        rows = self.conn.execute(
+            f"""
+            SELECT id, COALESCE(NULLIF(name, ''), slug, '')
+            FROM file_corpora
+            WHERE id IN (SELECT unnest(?)) AND {_NOT_ANCHOR} AND deleted_at IS NULL
+            """,
+            [corpus_ids],
+        ).fetchall()
+        return {corpus_id: name for corpus_id, name in rows}
+
     def list(
         self,
         *,

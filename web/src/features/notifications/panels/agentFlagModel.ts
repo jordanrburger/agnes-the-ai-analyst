@@ -140,8 +140,8 @@ export function askText(flag: AgentFlag): string {
 }
 
 /** The flag's app page with the question waiting in its Ask chat, or null when the flag doesn't point into an app. */
-export function askHref(flag: AgentFlag): string | null {
-  const base = appPath(flag.action?.link ?? flag.link)
+export function askHref(flag: AgentFlag, link?: string | null): string | null {
+  const base = appPath(link ?? flag.action?.link ?? flag.link)
   if (!base) return null
   const url = new URL(base, 'https://agnes.invalid')
   url.searchParams.set('ask', askText(flag))
@@ -150,13 +150,41 @@ export function askHref(flag: AgentFlag): string | null {
 }
 
 /** Where in an app a flag points: the app, its page (tab) and the company, when its link is an app page. */
-export function flagPage(
+export function flagPage(flag: AgentFlag): FlagPage | null {
+  return pageOf(flag, flag.action?.link ?? flag.link)
+}
+
+export type FlagPage = { slug: string; tab: string | null; entity: string | null; href: string }
+
+export function flagPageOn(
   flag: AgentFlag,
-): { slug: string; tab: string | null; entity: string | null; href: string } | null {
-  const base = appPath(flag.action?.link ?? flag.link)
+  slug: string,
+  tab: string | null,
+  defaultTab: string | null = null,
+  anyTab = false,
+): FlagPage | null {
+  const here = [flag.action?.link, flag.link]
+    .map((link) => pageOf(flag, link))
+    .filter(
+      (page): page is FlagPage =>
+        page !== null && page.slug === slug && (anyTab || (page.tab ?? defaultTab) === tab),
+    )
+  return here.find((page) => page.entity) ?? here[0] ?? null
+}
+
+function decodeSlug(raw: string): string {
+  try {
+    return decodeURIComponent(raw)
+  } catch {
+    return ''
+  }
+}
+
+function pageOf(flag: AgentFlag, link: string | null | undefined): FlagPage | null {
+  const base = appPath(link)
   if (!base) return null
   const url = new URL(base, 'https://agnes.invalid')
-  const slug = decodeURIComponent(url.pathname.slice(APP_VIEW.length).split('/')[0] ?? '')
+  const slug = decodeSlug(url.pathname.slice(APP_VIEW.length).split('/')[0] ?? '')
   if (!slug) return null
   return {
     slug,

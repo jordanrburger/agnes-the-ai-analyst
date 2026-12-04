@@ -1139,6 +1139,18 @@ def _ontology_auto_proposal_schedule() -> "str | None":
     return "every 1h"
 
 
+def _graph_extraction_sweep_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no graph-extraction-sweep row")
+        return None
+    return "every 10m"
+
+
 def _graph_record_reconcile_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -1747,6 +1759,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "ontology-auto-proposal": {
         "kind": "ontology-auto-proposal",
         "idempotency_key": "ontology-auto-proposal",
+    },
+    "graph-extraction-sweep": {
+        "kind": "graph-extraction-sweep",
+        "idempotency_key": "graph-extraction-sweep",
     },
     "graph-record-reconcile": {
         "kind": "graph-record-reconcile",
@@ -2909,6 +2925,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["ontology-auto-proposal"],
+            )
+        )
+
+    extraction_sweep_sched = _graph_extraction_sweep_schedule()
+    if extraction_sweep_sched is not None:
+        jobs.append(
+            (
+                "graph-extraction-sweep",
+                extraction_sweep_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["graph-extraction-sweep"],
             )
         )
 

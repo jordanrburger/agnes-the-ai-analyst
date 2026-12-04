@@ -99,6 +99,7 @@ import {
   identitySummary,
 } from './summaries'
 import type { SectionSummaries } from './useSectionSummaries'
+import { useBrand } from '../../brand'
 
 const IDENTITY_OPTIONS: SelectOption[] = [
   {
@@ -372,6 +373,7 @@ function IdentitySection({
   canBindServiceAccount: boolean
   form: FormSections
 }) {
+  const brand = useBrand()
   const note = (
     <p id="dda-identity-note">
       {app.service_account
@@ -393,7 +395,7 @@ function IdentitySection({
         canBindServiceAccount={canBindServiceAccount}
         intro={
           <p>
-            Decides whose data grants the app reads Agnes data with. Pick one, then save.
+            Decides whose data grants the app reads {brand.full} data with. Pick one, then save.
             {isAdmin &&
               (canBindServiceAccount || app.service_account != null) &&
               ' Binding the app to a service account, or moving it off one, redeploys it and revokes the tokens it held.'}

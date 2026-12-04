@@ -10,6 +10,7 @@ import {
 } from './api'
 import { AppSecretOfferCard } from './AppSecretOfferCard'
 import { SecretForm } from './SecretForm'
+import { useBrand } from '../../brand'
 
 export function SecretOfferCard({
   card,
@@ -32,6 +33,7 @@ function AgentSecretOfferCard({
   card: SecretCard
   client: SettingsChangesClient
 }) {
+  const brand = useBrand()
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [issued, setIssued] = useState('')
@@ -61,8 +63,8 @@ function AgentSecretOfferCard({
         {card.agent_name ? `${card.agent_name}: ${card.label}` : card.label}
       </span>
       <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-        This form sends the secret straight to Agnes from your browser. It never goes into this chat
-        or to the agent.
+        This form sends the secret straight to {brand.full} from your browser. It never goes into
+        this chat or to the agent.
       </p>
       {issued ? (
         <>

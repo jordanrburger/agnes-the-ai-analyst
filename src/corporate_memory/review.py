@@ -22,7 +22,6 @@ from src.corporate_memory.check_recovery import unrevised_recheck
 from src.corporate_memory.check_summary import stopped_early
 from src.corporate_memory.checks import request_item_rechecks, request_memory_checks
 from src.corporate_memory.conflict_owner import decision_owner, is_conflict
-from src.corporate_memory.curator_routing import routing_on
 from src.corporate_memory.neighbour_checks import neighbour_hold
 from src.corporate_memory.payload import edited_fields, merged_payload
 from src.corporate_memory.proposal_combine import COMBINABLE_ACTION, kept_reach, same_reach
@@ -868,7 +867,7 @@ def _dismiss_source_gap(
     if curated is not None:
         raise ReviewError("not_a_curator", 403)
     payload = proposal.get("payload") or {}
-    resolves = decision == "approve" and payload.get("gap_kind") == GAP_FIX and routing_on()
+    resolves = decision == "approve" and payload.get("gap_kind") == GAP_FIX
     if decision != "reject" and not resolves:
         raise ReviewError("source_gap_needs_promotion", 409)
     improvement_proposals_repo().mark_decided(

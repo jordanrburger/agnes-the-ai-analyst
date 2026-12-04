@@ -6,7 +6,7 @@ import { dataAppsApi } from '../../features/data-apps-index/api'
 import { SHARING_QUERY_KEYS } from '../../features/data-app-detail/keys'
 import {
   LINK_APP_HINT,
-  NEW_APP_HINT,
+  newAppHint,
   NewAppDialog,
   type NewAppKind,
 } from '../../features/data-apps-index/NewAppDialog'
@@ -35,6 +35,7 @@ import { CollaboratorsEditor } from '../../features/data-app-detail/collaborator
 import { ShareDialog } from '../../features/share-dialog/ShareDialog'
 import { AppLink, IndexPage } from '../../patterns'
 import { useValidatedSearch } from '../../useValidatedSearch'
+import { useBrand } from '../../brand'
 
 const DISABLED_MESSAGE = {
   title: 'Apps aren’t turned on here',
@@ -46,15 +47,15 @@ const DISABLED_MESSAGE = {
   ),
 }
 
-const NO_APPS_MESSAGE = {
+const noAppsMessage = (brand: string) => ({
   title: 'No apps yet',
   message: (
     <>
-      Build one with your coding agent or ask Agnes in chat. The{' '}
+      Build one with your coding agent or ask {brand} in chat. The{' '}
       <AppLink href="/documentation/data-apps">Apps guide</AppLink> shows how.
     </>
   ),
-}
+})
 
 export const Route = createFileRoute('/apps/')({
   validateSearch: validateAppsSearch,
@@ -62,6 +63,7 @@ export const Route = createFileRoute('/apps/')({
 })
 
 function AppsIndexRoute() {
+  const brand = useBrand()
   const { api, bootstrap } = Route.useRouteContext()
   const search = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
@@ -106,11 +108,11 @@ function AppsIndexRoute() {
     primaryAction: {
       label: 'New',
       menu: [
-        { label: 'New app', onClick: () => setCreating('hosted'), hint: NEW_APP_HINT },
+        { label: 'New app', onClick: () => setCreating('hosted'), hint: newAppHint(brand.full) },
         { label: 'Link an app', onClick: () => setCreating('linked'), hint: LINK_APP_HINT },
       ],
     },
-    messages: { empty: NO_APPS_MESSAGE, disabled: DISABLED_MESSAGE },
+    messages: { empty: noAppsMessage(brand.full), disabled: DISABLED_MESSAGE },
     ordering: {
       items: SORT_IDS.map((id) => ({ value: id, label: SORT_LABELS[id] })),
       fallback: 'deployed',

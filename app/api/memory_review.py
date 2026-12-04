@@ -68,7 +68,7 @@ from src.corporate_memory.owner_handoff import (
 from src.repositories.improvement_proposals_pg import PASSED_TO_OWNERS_KEY
 from src.corporate_memory.delivery import delivery_enabled, mark_disputed
 from src.corporate_memory.evidence_links import ChatAccess, chat_thread_ids, chats_by_id, conversation_url
-from src.corporate_memory.knowledge_scope import TEAM_HINT_CHOICES_KEY, TEAM_HINT_GROUP_KEY, team_hint_scope_on
+from src.corporate_memory.knowledge_scope import TEAM_HINT_CHOICES_KEY, TEAM_HINT_GROUP_KEY
 from src.corporate_memory.neighbour_checks import fairly_scored, neighbour_hold, skipped_neighbours
 from src.corporate_memory.policy import SCOPE_HELD_KEY, SCOPE_KEEPING_ACTIONS
 from src.corporate_memory.retarget import retarget_to_memory
@@ -429,19 +429,16 @@ class MemoryProposalSummaryOut(BaseModel):
     team_hint_group: TeamHintKeptGroupOut | None = Field(
         None,
         description="The group a proposal hinted as one team's knowledge was kept to: the author's only group, or, "
-        "when the author is in several, the one of them granted the proposal's memory domain (see `reason`). Null "
-        "while the `memory_team_hint_scope` switch is off.",
+        "when the author is in several, the one of them granted the proposal's memory domain (see `reason`).",
     )
     team_hint_choices: list[TeamHintGroupOut] = Field(
         default_factory=list,
         description="For an open proposal hinted as one team's knowledge whose author is in several groups: those "
-        "groups, each a scope the reviewer may choose instead of everyone. Empty while `memory_team_hint_scope` is "
-        "off.",
+        "groups, each a scope the reviewer may choose instead of everyone.",
     )
     single_person_org_wide: bool = Field(
         False,
-        description="An open memory proposal that would reach everyone on evidence from one person. Always false "
-        "while `memory_team_hint_scope` is off.",
+        description="An open memory proposal that would reach everyone on evidence from one person.",
     )
     suggested_scope: SuggestedScopeOut | None = Field(
         None,
@@ -545,7 +542,7 @@ class MemoryProposalSummaryOut(BaseModel):
         None,
         description="Set once a curator asked the Decision Owners of the proposal's domains to decide it, with their "
         "reason. A Decision Owner of every one of its domains may then approve or reject it, and it is never "
-        "approved automatically. Only while business-owner routing (`memory_business_owner_routing`) is on.",
+        "approved automatically.",
     )
     can_merge: bool = Field(
         False,
@@ -1356,8 +1353,6 @@ def _reaches_everyone(shared_with: Mapping[str, Any]) -> bool:
 
 
 def _team_hint_fields(row: Mapping[str, Any], scope: str, people: int, everyone: bool) -> dict[str, Any]:
-    if not team_hint_scope_on():
-        return {"team_hint_group": None, "team_hint_choices": [], "single_person_org_wide": False}
     payload = row.get("payload") or {}
     open_memory = row["status"] in OPEN_STATUSES and row["target_kind"] == TARGET_KIND_MEMORY
     group = _kept_group(payload.get(TEAM_HINT_GROUP_KEY))
@@ -2437,8 +2432,8 @@ def decide_memory_proposal(
     skill_groups_required` for a new skill without `groups`. Every decision on a skill proposal answers `404
     proposal_not_found` while the `session_analysis_skill_proposals` switch is off.
 
-    A source gap (`target_kind=source_gap`) is decided by an admin: `reject` dismisses it, and while curator
-    routing (`memory_curator_routing`) is on, `approve` resolves a gap that needs a fix at the source
+    A source gap (`target_kind=source_gap`) is decided by an admin: `reject` dismisses it, and `approve`
+    resolves a gap that needs a fix at the source
     (`gap_kind=fix`); any other approval of a gap answers `409 source_gap_needs_promotion`.
     """
     row = _proposal_or_404(proposal_id)
@@ -2871,7 +2866,7 @@ def preview_memory_reach(
 ) -> MemoryReachPreviewOut:
     """Who an item with this scope and these domains would reach, as `shared_with` says it on proposals and items.
 
-    Admins, or a curator of every domain asked about, or, while business-owner routing is on, a Decision Owner of
+    Admins, or a curator of every domain asked about, or a Decision Owner of
     every one (`403 not_a_curator` otherwise). Used by the Approve dialog before a decision.
     `reaches_almost_no_one` is true when the scope names a group that cannot read the
     domains.
@@ -3167,8 +3162,8 @@ def pass_memory_proposal_to_owners(
     may decide it (`403 not_a_curator`). A Decision Owner of every one of its domains may then approve or reject it
     on the Review list, where those owners see it, and it is never approved automatically while it waits; its
     evidence quotes stay withheld from a Decision Owner who does not curate it. `409 already_passed` once passed
-    on, `409 proposal_decided` once decided. `404 not_found` while business-owner routing
-    (`memory_business_owner_routing`) is off.
+    on, `409 proposal_decided` once decided. `404 not_found` while corporate memory
+    (`corporate_memory_v2`) is off.
     """
     try:
         row = pass_to_owners(proposal_id, actor_id=reviewer.id, curated=reviewer.curated, reason=body.reason)

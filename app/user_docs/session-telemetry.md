@@ -1,7 +1,7 @@
 ---
 title: Sending your Claude Code and Codex sessions
 summary: What `agnes telemetry enable` sets up, what is sent to {{ brand }}, who can read it, and how to stop.
-section: Using Agnes in your tools
+section: Using {{ brand }} in your tools
 order: 27
 ---
 
@@ -26,7 +26,7 @@ configures each client it finds:
 
 - **Claude Code**: telemetry settings go into your `~/.claude/settings.json`.
   The token is not written into that file. `agnes telemetry enable` writes it
-  as a header into `telemetry-headers.json` next to your Agnes configuration
+  as a header into `telemetry-headers.json` next to your {{ brand }} configuration
   (`~/.config/agnes`, readable by you only), and Claude Code reads it through a
   small helper script beside it (`telemetry-headers.cmd` on Windows,
   `telemetry-headers.sh` elsewhere) that `otelHeadersHelper` points at. The
@@ -144,12 +144,25 @@ uses it to label each Claude Code session as run under your company's **Claude
 Enterprise organization**, under **another account** (for example a personal
 subscription), or under **no account** (an API key, Bedrock or Vertex). Your
 [Activity center](/me/activity) shows the split for the period as **Claude
-account**, and the `claude_account` column of the `agnes_sessions` table holds
+account**, and the `claude_account` column of the `agnes_sessions` and
+`agnes_sessions_everyone` tables holds
 `enterprise_org`, `other_account` or `no_account`. The organization id itself is
 not shown to you. Sessions from before the label existed, uploaded sessions,
 sessions from other tools and sessions whose client was signed in but reported
 no organization are not labelled: the column is empty and the Activity center
 counts them as **Not labelled**.
+
+The same card shows **Different Claude organizations**: how many different
+Claude organizations your Claude Code sessions in the period reported, for
+example 2 when some ran under your company's organization and some under a
+personal subscription. Two subscriptions on the same Claude login are two
+organizations, so the number counts subscriptions, not logins. Every session
+signed in to one organization counts once, an Enterprise seat included, and
+sessions that reported no organization are not counted. The count starts when
+your instance began recording organizations: earlier sessions are not
+backfilled, so they stay **Not labelled** until they fall out of the period you
+pick. When your administrator turns on **Show how many Claude organizations each
+person used**, the leaderboard shows the same number for each listed person.
 
 An administrator names the Enterprise organization with
 `session_telemetry.enterprise_organization_ids` in `/admin/server-config`: the
@@ -215,7 +228,7 @@ When your workspace policy sets `"session_content_export"` to `false`, a
 session started there is marked private as it starts. Content sent in the
 seconds before the mark is erased by it, not prevented. This covers only that
 workspace, and sessions in other folders are unaffected: `agnes telemetry
-status` says what applies in the folder you run it from. Agnes servers support
+status` says what applies in the folder you run it from. {{ brand }} servers support
 this policy; `agnes update` installs the workspace hook that applies it.
 
 ### Cowork
@@ -242,7 +255,7 @@ category labels and values are also available in an accessible data table.
 
 ## What it is used for
 
-When your administrator has turned on session analysis, a session that has
+Unless your administrator has turned session analysis off, a session that has
 been quiet for 30 minutes is analysed like an uploaded one: what the task was,
 whether it succeeded and, with company memory on, the moments where you
 taught or corrected the agent. A session that is both sent and uploaded is

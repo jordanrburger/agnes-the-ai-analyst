@@ -1,6 +1,6 @@
 # Company data and access
 
-**In Agnes:** Library, data packages
+**In {{ brand }}:** Library, data packages
 
 One catalog of your organization's data, where each person sees the tables their groups were granted.
 
@@ -14,15 +14,15 @@ Getting a number often starts with a search for the right table and the
 right permission. AI assistants add a risk: one connected with a broad
 warehouse account can read far more than the person asking it.
 
-In Agnes, an administrator connects the data sources once, groups tables
+In {{ brand }}, an administrator connects the data sources once, groups tables
 into **data packages** (such as "Sales" or "Finance") and grants each
 package to groups of people. Every way you reach data, from web chat to a
 scheduled agent, then follows the same catalog and rules.
 
 **A concrete scenario.** A regional sales lead asks: "How did repeat orders
-develop by country over the last 30 days?" Agnes finds the orders table in
+develop by country over the last 30 days?" {{ brand }} finds the orders table in
 the Sales package she was granted. The table is large and lives in the
-warehouse, so Agnes sends one filtered question there and answers. A
+warehouse, so {{ brand }} sends one filtered question there and answers. A
 colleague without the Sales package does not see that table in the catalog
 and cannot query it himself. If she shares one of her agents with him, he
 can ask through that agent, which works with her access; a row-level policy
@@ -40,7 +40,7 @@ lists its tables with descriptions, example questions and known pitfalls.
 
 **Check a table before you ask** · Available — A table page shows columns,
 a small sample of real rows, the admin's notes and when it last updated.
-**Ask Agnes** opens a chat that starts from that table.
+**Ask {{ brand }}** opens a chat that starts from that table.
 
 **Use data from many systems** · Available — An admin connects Keboola,
 Google BigQuery, Jira, Databricks, Snowflake or tools on other MCP servers.
@@ -51,24 +51,24 @@ are crawled together with their permissions. What you can do with them is
 described in [Company knowledge](/features/company-knowledge).
 
 **Copied tables and live tables** · Available — Most tables are *copied
-periodically*: Agnes fetches them on a schedule, answers are fast, and the
+periodically*: {{ brand }} fetches them on a schedule, answers are fast, and the
 data is as fresh as the last copy. Very large tables are *queried live*:
 they stay in the warehouse, every question goes there, the answer is
 current, and the warehouse does the work (and may charge for it).
 
 **Safety limits on live questions** · Available — Limits differ by
-warehouse. For BigQuery, Agnes estimates how much data a question will read
+warehouse. For BigQuery, {{ brand }} estimates how much data a question will read
 and stops it before it runs if the estimate is over the limit. Databricks
-cannot estimate in advance, so Agnes caps how much data may come back and
+cannot estimate in advance, so {{ brand }} caps how much data may come back and
 refuses an answer that hit the cap rather than returning part of it.
 
 **Keep a filtered copy for your own analysis** · Available — Copy only the
 rows and columns you need from a large live table to your computer, after
 checking the size.
-**Requires:** the Agnes command-line tool.
+**Requires:** the {{ brand }} command-line tool.
 
 **See BigQuery as your own Google account sees it** · Admin turns on — For
-tables an admin switches to this mode, Agnes asks BigQuery with your own
+tables an admin switches to this mode, {{ brand }} asks BigQuery with your own
 Google account, so you get the rows and columns BigQuery allows you. You
 connect your account once on **Settings › Connections**.
 **Requires:** Postgres app-state; Google sign-in set up by your operator;
@@ -76,7 +76,7 @@ BigQuery permissions for each person in Google Cloud.
 
 **Row and column protection inside a table** · Admin turns on [access_policies] — An admin
 attaches an access policy so that, for example, each cost centre sees only
-its own invoices and personal columns are masked. Agnes tells you when you
+its own invoices and personal columns are masked. {{ brand }} tells you when you
 are looking at a filtered slice.
 
 ## How it looks {#looks}
@@ -105,7 +105,7 @@ caption: The table page lists the columns, shows at a glance whether the table i
 **Walkthrough.** In the **Library**, search for what the data is about
 ("invoices"), open the matching package and then the table. For a live
 table, give a time range and columns ("last 30 days, by country"), then
-click **Ask Agnes**.
+click **Ask {{ brand }}**.
 
 ## Who controls it {#controls}
 
@@ -138,7 +138,7 @@ click **Ask Agnes**.
 ## How it works {#how}
 
 ```diagram
-title: From source to Agnes
+title: From source to {{ brand }}
 kind: layers
 nodes: Keboola and uploaded files; Jira; BigQuery, Databricks, Snowflake; MCP server tools; Connector (extract.duckdb); Sync orchestrator; Analytics DuckDB
 edges: Keboola and uploaded files -> Connector (extract.duckdb): batch pull, local; Jira -> Connector (extract.duckdb): webhooks update local tables; BigQuery, Databricks, Snowflake -> Connector (extract.duckdb): materialize or remote; MCP server tools -> Connector (extract.duckdb): materialize; Connector (extract.duckdb) -> Sync orchestrator: _meta + views; Sync orchestrator -> Analytics DuckDB: ATTACH
@@ -146,7 +146,7 @@ caption: Every source produces the same extract contract, which the orchestrator
 ```
 
 ```diagram
-title: From Agnes to your answer
+title: From {{ brand }} to your answer
 kind: layers
 nodes: Analytics DuckDB; Query API (grants, access policies, engine cost guards); Web chat and agents; MCP connector; CLI and laptop
 edges: Analytics DuckDB -> Query API (grants, access policies, engine cost guards): views; Query API (grants, access policies, engine cost guards) -> Web chat and agents: rows; Query API (grants, access policies, engine cost guards) -> MCP connector: rows; Analytics DuckDB -> CLI and laptop: agnes pull, granted tables
@@ -165,7 +165,7 @@ Each registered table has one of three query modes:
 | `query_mode` | Meaning | Typical sources |
 |---|---|---|
 | `local` | Copied from the source on a schedule into parquet. Jira webhooks update these tables as issues change. | Keboola, Jira, uploaded files |
-| `materialized` | Agnes runs a registered SQL query on a schedule and keeps the result as parquet; it then behaves like `local`. | BigQuery, Keboola, Databricks, Snowflake, MCP server tools |
+| `materialized` | {{ brand }} runs a registered SQL query on a schedule and keeps the result as parquet; it then behaves like `local`. | BigQuery, Keboola, Databricks, Snowflake, MCP server tools |
 | `remote` | The data stays in the warehouse; each statement runs there. | BigQuery, Databricks, Snowflake |
 
 Independently of the mode, a row can be `server_only`: queryable on the
@@ -188,7 +188,7 @@ dry run, so `data_source.databricks.max_bytes_per_remote_query` (default
 returned short.
 
 With BigQuery passthrough, the read runs under the person's own Google
-credential. Agnes keeps no shared copy of that data (no snapshot,
+credential. {{ brand }} keeps no shared copy of that data (no snapshot,
 materialized table or shared cache) and never falls back to the service
 account.
 

@@ -15,8 +15,8 @@ FILTER is an `EXISTS` join on that same `(source, thread_id)` key inside the
 listing's own query, so it windows exactly like the rows it filters. Design rationale:
 [`superpowers/specs/2026-09-14-session-analysis-facet-extraction-design.md`](superpowers/specs/2026-09-14-session-analysis-facet-extraction-design.md).
 
-Off by default. Turn it on with `session_analysis.enabled: true` in
-`instance.yaml` — see [Configuration](#configuration) below.
+On by default and kept as a kill switch: `session_analysis.enabled: false` in
+`instance.yaml` turns it off — see [Configuration](#configuration) below.
 
 Who reads it: facets, summaries and topics are derived from conversations, so
 with super admin mode on the page, its API routes and the CLI need Transcript
@@ -1020,7 +1020,7 @@ mining, the `knowledge_items` store and the `corporate_memory` settings
 section — has been removed (#3838). With the switch off, no corporate memory
 is delivered.
 
-With `corporate_memory_v2.enabled` on (`instance.yaml`, off by default,
+With `corporate_memory_v2.enabled` on (`instance.yaml`, on by default,
 Postgres-only), facet extraction runs the signals prompt version
 (`SIGNALS_PROMPT_VERSION`, currently 5), which also asks the model for
 `knowledge_signals` of four kinds: `user_taught` and `user_corrected` (a person
@@ -1293,12 +1293,11 @@ explicitly.
 conversations in which the agent got a definition from the Brain, its answer
 used it, and the user accepted the result. Example: a user asks for ARR in one
 country, the agent reads the ARR metric definition, queries with it, and the
-user is satisfied. It is behind the `brain_use_metric` rollout switch
-(`session_analysis.brain_use.enabled`, off).
+user is satisfied.
 
 **Per conversation** (stored as `session_facets.brain_definitions`, migration
-`0645`; JSON `null` while the switch was off, an empty array when the switch
-was on and nothing was found):
+`0645`; JSON `null` for a conversation analysed before the check existed, an
+empty array when nothing was found):
 
 1. *Which definitions it got*, found with no model call
    (`src/session_analysis/brain_use.py`, `src/corporate_memory/brain_links.py`):
@@ -1331,7 +1330,7 @@ was on and nothing was found):
    stored with `answered: false` and does not count. A conversation with no
    definition sends today's prompt byte for byte.
    A re-extraction of the same conversation state that carries no judgment
-   (the switch off) keeps the stored one; a new state replaces it. The
+   keeps the stored one; a new state replaces it. The
    telemetry store's prompt hash includes the definitions block, so a lookup
    result that arrives later is analysed again.
 
@@ -1348,8 +1347,8 @@ the ops export sends the daily counts as `brain_use_daily` (view
 **Limits.** Use is the analysis model's reading of the conversation, the
 fenced excerpts and the queries; treat the rate as an estimate. There is no
 backfill and no `PROMPT_VERSION` bump: a conversation is judged when it is
-analysed (first time, or again because it continued) while the switch is on,
-so the rate starts on the day the switch goes on. Cost: only conversations
+analysed (first time, or again because it continued), so the rate starts
+on the day the check reached the instance. Cost: only conversations
 with a definition send more, about 800 to 2,000 input tokens and 100 output
 tokens; the calls stay under purpose `session_facets` in `llm_calls`.
 
@@ -1770,7 +1769,31 @@ scoring 50 or more, threshold 30) and `pii_high` (highest chunk score, threshold
 90); question, threshold and aggregate are configurable per category under
 `builtin.categories`. Raising the version re-asks pieces of sessions that are
 rated from now on; to re-rate stored sessions, run a backfill for their date
-range. The HTTP provider posts the session to `http.url` under contract version
+range.
+
+**Decision model scorer.** With `builtin.scorer: decision_model` (switch
+`session_sensitivity_scorer`), the built-in provider asks the decision model in
+`decision_model.url` (Kev's `/v1/systemone` API, see
+[corporate-memory-v2.md → Decision model](corporate-memory-v2.md#decision-model))
+instead of the session-analysis model: one call per chunk, the chunk text as the
+state and each category's question as a yes/no question. The probability × 100
+is the chunk score, so aggregation, thresholds, actions and the answer cache
+work as with the model; the cache key is `decision_model/<model>@<address hash>`,
+so a session already rated keeps its rating and is rated again by the decision
+model only when it changes, and pointing `decision_model.url` at another server
+asks every piece again. A call costs nothing in LLM spend: it lands in the
+LLM call ledger at $0 (provider `decision_model`, purpose `sensitivity`), and the
+backfill estimate is $0. A failed call fails that session's round, which stays
+pending and is tried again on the next run, as with the model. The decision
+model's probabilities are not the model's: before switching, run
+`python -m scripts.eval.sensitivity_agreement --out <file>` in the app
+container. It scores the pieces of recently rated sessions (every one of a
+session that was rated yes, plus a sample of the others) with the decision model
+and writes the score pairs and, per category, how often the two agree on pieces
+and on sessions at the configured thresholds; it writes numbers only. Set each
+category's threshold from it in the same change that sets the scorer.
+
+The HTTP provider posts the session to `http.url` under contract version
 1 with the bearer token of the vault row
 `session_analysis/sensitivity/provider_token` (`agnes admin sensitivity-key
 status|set|clear`, `/api/admin/session-analysis/sensitivity/provider-key`); its
@@ -2132,12 +2155,7 @@ when a fit that is not cold is already queued or running.
 
 A **warm refit** is the routine. It starts KMeans from the active run's
 centroids (the miscellaneous bucket excluded) and runs it once from there
-(`n_init = 1`). When the new `k` is larger, the extra centres are
-farthest-point seeds: each is the conversation farthest from every centre
-chosen so far. That conversation is usually an outlier, so the new cluster
-tends to stay too small and collapse into the miscellaneous bucket, and `k` can
-grow while the number of topics does not. With the
-`session_topic_name_fit_check` switch on, each extra centre is instead the
+(`n_init = 1`). When the new `k` is larger, each extra centre is the
 conversation that most reduces total squared distance to the nearest centre,
 chosen from at most 200 evenly spaced candidates. When it is smaller, the start is the previous topics with
 the most members today (fit-time members plus incremental assignments). A topic that started from a previous centroid keeps that topic's
@@ -2304,7 +2322,7 @@ places them under Conversation Categories and Conversation Themes. Design:
   the cosine between their centroid and the centroid they were named at
   (`named_centroid`) fell below `session_analysis.taxonomy.rename_check_below`
   (default 0.92).
-- **Name-fit check**, behind the `session_topic_name_fit_check` rollout switch.
+- **Name-fit check**.
   A centroid barely moves when a Topic's members change, so after each refit the
   job also compares each unpinned Topic's name with its members' `task_label`
   and `task_summary`. When under `session_analysis.taxonomy.name_fit_below`
@@ -2576,9 +2594,7 @@ transcript.
 
 #### Agent findings
 
-With the `agent_instruction_proposals` rollout switch also on
-(`features.agent_instruction_proposals`, off by default), the same job
-evaluates every named agent: not the default agent, whose sessions follow the
+The same job also evaluates every named agent: not the default agent, whose sessions follow the
 workspace prompt, and not a deleted one. Design: spec
 `2026-10-22-prompts-as-a-loop-target-design.md` §2.1–2.2 and §7.
 
@@ -2620,7 +2636,7 @@ workspace prompt, and not a deleted one. Design: spec
   The rule outcomes are stored, never re-derived counts, so nothing a daily
   run writes can be differenced to single one person out.
 - **Who sees them.** Admins only, on the same list, CLI and MCP tool as Topic
-  Findings (`level` `agent`), and only while the switch is on. Nothing is
+  Findings (`level` `agent`). Nothing is
   drafted from a finding yet.
 
 ### Skill proposals
@@ -2911,8 +2927,8 @@ taxonomy level), not one query per week. `small_sample` marks a bucket under
 the page's `MIN_RATE_COUNT`); the page leaves those weeks out of the rate line.
 Neither is gated by a switch.
 
-The `session_analysis_snapshots` rollout switch gates `/snapshots`. A snapshot
-row (`session_analysis_snapshots`, Postgres-only, `0584`) holds `label`,
+A snapshot
+row (table `session_analysis_snapshots`, Postgres-only, `0584`) holds `label`,
 `taken_at`, `as_of`, `since` (the launch day, or null for all time),
 `backdated` and a JSON `payload` built by `build_snapshot_payload`: adoption
 since launch and over the four weeks before `as_of` from the facets, and the

@@ -73,6 +73,7 @@ def test_the_job_flags_a_failing_topic_and_an_admin_reads_and_dismisses_it(world
         "opened": 2,
         "held": 0,
         "resolved": 0,
+        "agents": {"held": 0, "opened": 0, "qualified": 0, "resolved": 0},
     }
     body = client.get(ROOT, params={"level": "topic"}, headers=admin).json()
     by_kind = {f["kind"]: f for f in body["findings"]}
@@ -172,7 +173,6 @@ def agent_world(seeded_app_both, monkeypatch, tmp_path):
     static.mkdir()
     config = {
         "instance": {"name": "Test"},
-        "features": {"agent_instruction_proposals": True},
         "session_analysis": {
             "enabled": True,
             "findings": {"enabled": True, "agent": {"min_conversations": 3}},
@@ -240,9 +240,7 @@ def agent_world(seeded_app_both, monkeypatch, tmp_path):
     return seeded_app_both, w
 
 
-def test_an_agent_finding_leaves_out_private_conversations_and_waits_for_a_proposal_on_its_evidence(
-    agent_world, monkeypatch
-):
+def test_an_agent_finding_leaves_out_private_conversations_and_waits_for_a_proposal_on_its_evidence(agent_world):
     world, w = agent_world
     client, admin = world["client"], _auth(world["admin_token"])
 
@@ -281,10 +279,6 @@ def test_an_agent_finding_leaves_out_private_conversations_and_waits_for_a_propo
     assert held["qualification"]["qualifies"] is False
     assert held["qualification"]["waiting_on"] == ["mem1"]
     assert held["qualification"]["rules"]["many_people"] is False
-
-    monkeypatch.setattr("app.api.admin_session_taxonomy_findings.agent_findings_on", lambda: False)
-    assert client.get(ROOT, params={"level": "agent"}, headers=admin).json()["findings"] == []
-    assert client.post(f"{ROOT}/{finding['id']}/dismiss", headers=admin).status_code == 404
 
 
 def test_a_conversation_made_private_after_analysis_is_neither_counted_nor_keyed(world):

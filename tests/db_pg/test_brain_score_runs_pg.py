@@ -649,3 +649,111 @@ def test_transport_failure_exits_two(scored_set, cli_client_both, monkeypatch):
     with pytest.raises(bs.typer.Exit) as stopped:
         bs._wait("bsr_x")
     assert stopped.value.exit_code == 2
+
+
+def test_a_run_plays_its_story_first_and_answers_inside_the_run(scored_set, monkeypatch):
+    from src.brain_score import story_phase
+    from src.brain_testing.context import current_test_run, every_test_run
+    from src.corporate_memory.scope import MemoryReader
+    from src.repositories import chat_session_repo, memory_domains_repo, memory_items_repo
+
+    _settings(monkeypatch)
+    c, h, set_id = scored_set["client"], scored_set["admin_headers"], scored_set["set_id"]
+    story = {
+        "steps": [
+            {"chat": {"persona": "Eva", "messages": [{"role": "user", "content": "Revenue is 1,300 CZK now."}]}},
+            {"brain": {"to": "store"}, "checks": [{"stored": {"contains": "1,300"}}, {"proposal": "update"}]},
+        ]
+    }
+    assert c.put(f"/api/admin/brain-score/sets/{set_id}/story", json=story, headers=h).status_code == 200
+    preview = c.post(f"/api/admin/brain-score/sets/{set_id}/runs", json={}, headers=h).json()
+    assert preview["story"] == {"chats": 1, "estimate_usd": 0.3}
+    memory_domains_repo().ensure_seed(domain_id="md_fin", slug="finance", name="Finance")
+    played = []
+
+    def brain(chats, stretch):
+        played.append((current_test_run(), [chat.thread_id for chat in chats], stretch))
+        memory_items_repo().create_item(
+            item_id="mem_story",
+            title="revenue",
+            statement="Revenue is 1,300 CZK.",
+            entities=[],
+            scope="all",
+            domain_ids=["md_fin"],
+            provenance="proposal",
+            proposal_id="prop_story",
+            created_by="persona_eva",
+        )
+        return [{"thread_id": chat.thread_id, "analyse": "analysed"} for chat in chats]
+
+    class BoundExecutor(StubExecutor):
+        def run(self, **kwargs):
+            seen.append(current_test_run())
+            return super().run(**kwargs)
+
+    seen: list[str | None] = []
+    monkeypatch.setattr(story_phase, "_run_brain", brain)
+    run_id = _confirmed_run(scored_set)
+    run_brain_score(run_id, executor=BoundExecutor(ANSWERS), judge=StubJudge(), diagnoser=StubDiagnoser())
+
+    ((bound, threads, stretch),) = played
+    assert (bound, stretch) == (run_id, "store")
+    with every_test_run():
+        assert chat_session_repo().get_session(threads[0]).test_run_id == run_id
+    assert memory_items_repo().get("mem_story", reader=MemoryReader.organisation()) is None
+    assert seen and set(seen) == {run_id}
+    detail = c.get(f"/api/admin/brain-score/runs/{run_id}", headers=h).json()
+    assert detail["run"]["status"] == "finished"
+    assert (detail["story"]["checks_ok"], detail["story"]["checks_total"]) == (1, 2)
+    failed = [ch for step in detail["story"]["steps"] for ch in step["checks"] if ch["ok"] is False]
+    assert failed[0]["check"] == {"proposal": "update"} and failed[0]["step_failed"] == "capture"
+
+
+def test_a_story_stops_at_the_budget_before_its_brain_step(scored_set, monkeypatch):
+    from src.brain_score import story_phase
+
+    _settings(monkeypatch)
+    c, h, set_id = scored_set["client"], scored_set["admin_headers"], scored_set["set_id"]
+    story = {"steps": [{"chat": {"persona": "Eva", "messages": [{"role": "user", "content": "Revenue is 1,300."}]}}]}
+    assert c.put(f"/api/admin/brain-score/sets/{set_id}/story", json=story, headers=h).status_code == 200
+    played = []
+    monkeypatch.setattr(story_phase, "_run_brain", lambda chats, stretch: played.append(stretch) or [])
+    run_id = _confirmed_run(scored_set, budget_usd=0.1)
+    run_brain_score(run_id, executor=StubExecutor(ANSWERS), judge=StubJudge(), diagnoser=StubDiagnoser())
+    run = brain_score_repo().get_run(run_id)
+    assert played == []
+    assert (run["status"], run["stop_reason"]) == ("stopped_budget", runner.BUDGET)
+
+
+def test_a_resumed_story_settles_the_spend_of_the_attempt_that_died(scored_set, monkeypatch):
+    from src.brain_score import story_phase
+    from src.observability.llm_context import llm_context
+
+    _settings(monkeypatch)
+    c, h, set_id = scored_set["client"], scored_set["admin_headers"], scored_set["set_id"]
+    story = {"steps": [{"chat": {"persona": "Eva", "messages": [{"role": "user", "content": "Revenue is 1,300."}]}}]}
+    assert c.put(f"/api/admin/brain-score/sets/{set_id}/story", json=story, headers=h).status_code == 200
+    played = []
+    monkeypatch.setattr(story_phase, "_run_brain", lambda chats, stretch: played.append(stretch) or [])
+    run_id = _confirmed_run(scored_set, budget_usd=0.6)
+    story_phase.brain_test_data_repo().record(run_id, now=datetime.now(UTC) - timedelta(minutes=5))
+    with llm_context(job_id="job_story"):
+        record = build_record(
+            kind="generation",
+            context=current_llm_context(),
+            provider="stub",
+            upstream="stub",
+            model_requested="stub",
+            model_response=None,
+            usage=None,
+            latency_ms=1,
+            status="ok",
+        )
+        record_call(replace(record, cost_usd=0.5))
+    run_brain_score(
+        run_id, executor=StubExecutor(ANSWERS), judge=StubJudge(), diagnoser=StubDiagnoser(), job_id="job_story"
+    )
+    run = brain_score_repo().get_run(run_id)
+    assert played == []
+    assert Decimal(str(run["cost_usd"])) >= Decimal("0.5")
+    assert (run["status"], run["stop_reason"]) == ("stopped_budget", runner.BUDGET)

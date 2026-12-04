@@ -73,12 +73,15 @@ def export_marketplace_tree(
     marketplace is not worth registering, and Claude Code would reject a
     manifest with no plugins).
     """
+    from app.chat.early_admission import mark_startup
     from app.marketplace_server.packager import _collect_members, compute_etag_for_user
 
+    mark_startup("marketplace_resolve_begin")
     if plugins is None:
         etag, plugins = compute_etag_for_user(conn, user)
     else:
         etag, _ = compute_etag_for_user(conn, user)
+    mark_startup("marketplace_resolve_done")
 
     if not plugins:
         if dest.exists():
@@ -90,9 +93,12 @@ def export_marketplace_tree(
         shutil.rmtree(staging, ignore_errors=True)
     staging.mkdir(parents=True, exist_ok=True)
 
+    mark_startup("marketplace_collect_begin")
     shadowed_prefixes = _shadowed_member_prefixes(plugins)
     losing_members = _losing_members(plugins) if skills_only else frozenset()
-    for arcname, payload, executable in _collect_members(plugins, etag):
+    members = _collect_members(plugins, etag)
+    mark_startup("marketplace_write_begin")
+    for arcname, payload, executable in members:
         if _is_shadowed_member(arcname, shadowed_prefixes) or arcname in losing_members:
             continue
         target = staging / arcname
@@ -113,6 +119,7 @@ def export_marketplace_tree(
     if dest.exists():
         shutil.rmtree(dest, ignore_errors=True)
     staging.replace(dest)
+    mark_startup("marketplace_write_done")
     return [p["manifest_name"] for p in plugins]
 
 

@@ -593,9 +593,13 @@ class ChatRepository:
         if self._sessions_pg is not None:
             self._sessions_pg.record_shared_reads(chat_id, owner_user_id, paths)
 
-    def set_model(self, chat_id: str, model: str | None) -> None:
+    def set_model(self, chat_id: str, model: str | None, model_provider: str | None = None) -> None:
         if self._sessions_pg is not None:
-            self._sessions_pg.set_model(chat_id, model)
+            self._sessions_pg.set_model(chat_id, model, model_provider=model_provider)
+        elif model is not None and model_provider is not None:
+            from src.repositories import RequiresPostgresBackend
+
+            raise RequiresPostgresBackend("chat model providers")
 
     def shared_reads(self, chat_id: str) -> dict[str, list[str]]:
         return self._sessions_pg.shared_reads(chat_id) if self._sessions_pg is not None else {}

@@ -680,7 +680,11 @@ def _wait_for_held_change(path: str, resp: httpx.Response) -> httpx.Response:
         return resp
     raise AdminChangeWaiting(
         "The change waits for the person on a card in the chat and has not run. Do not run the command again. "
-        + admin_change_wait.keep_waiting_hint(request_id),
+        + (
+            admin_change_wait.parked_hint()
+            if admin_change_wait.parks(resp)
+            else admin_change_wait.keep_waiting_hint(request_id)
+        ),
         request_id,
     )
 

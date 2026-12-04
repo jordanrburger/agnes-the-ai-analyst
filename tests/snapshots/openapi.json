@@ -3550,6 +3550,17 @@
             "title": "No Account",
             "type": "integer"
           },
+          "organizations": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Organizations"
+          },
           "other_account": {
             "title": "Other Account",
             "type": "integer"
@@ -3701,6 +3712,11 @@
               }
             ],
             "title": "Top Count"
+          },
+          "with_organizations": {
+            "default": false,
+            "title": "With Organizations",
+            "type": "boolean"
           },
           "with_seat": {
             "default": false,
@@ -7811,6 +7827,19 @@
             "title": "Tabs",
             "type": "array"
           },
+          "trust": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The pages the app's data check covers (`tabs`), the parameter that carries the month on screen and the pages that explain a failure; null when the app declares no check.",
+            "title": "Trust"
+          },
           "ui_targets": {
             "items": {
               "additionalProperties": true,
@@ -8481,6 +8510,18 @@
           },
           "counts": {
             "$ref": "#/components/schemas/AgentIndexCounts"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the agent was first saved.",
+            "title": "Created At"
           },
           "deletable": {
             "default": false,
@@ -12817,7 +12858,8 @@
               "cascade",
               "fallback",
               "chat",
-              "chat_model"
+              "chat_model",
+              "search"
             ],
             "title": "Kind",
             "type": "string"
@@ -13847,6 +13889,163 @@
           "name"
         ],
         "title": "AppProgressOwnerOut",
+        "type": "object"
+      },
+      "AppTrustEntityOut": {
+        "description": "A company whose data for the month hasn't arrived, by the app's code and its name.",
+        "properties": {
+          "entity": {
+            "title": "Entity",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "entity",
+          "label"
+        ],
+        "title": "AppTrustEntityOut",
+        "type": "object"
+      },
+      "AppTrustOut": {
+        "description": "Whether the data behind a month's numbers can be trusted on one page, from the app's declared check.",
+        "properties": {
+          "app": {
+            "title": "App",
+            "type": "string"
+          },
+          "applies": {
+            "description": "False when the page isn't one the app's check covers; nothing else is set then.",
+            "title": "Applies",
+            "type": "boolean"
+          },
+          "details_tab": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Details Tab"
+          },
+          "failed_count": {
+            "default": 0,
+            "title": "Failed Count",
+            "type": "integer"
+          },
+          "freshness_measured": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Freshness Measured"
+          },
+          "missing": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/AppTrustEntityOut"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "no_data": {
+            "default": false,
+            "title": "No Data",
+            "type": "boolean"
+          },
+          "period": {
+            "title": "Period",
+            "type": "string"
+          },
+          "reasons": {
+            "description": "Up to three failed checks as plain sentences.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
+          },
+          "sources_tab": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sources Tab"
+          },
+          "stale_tables": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/AppTrustTableOut"
+            },
+            "title": "Stale Tables",
+            "type": "array"
+          },
+          "verdict": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ok",
+                  "stale",
+                  "blocked"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verdict"
+          }
+        },
+        "required": [
+          "app",
+          "period",
+          "applies"
+        ],
+        "title": "AppTrustOut",
+        "type": "object"
+      },
+      "AppTrustTableOut": {
+        "description": "A key table the app imported too long ago, by the app's own key and a readable name.",
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "last_import": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Import"
+          }
+        },
+        "required": [
+          "key",
+          "label"
+        ],
+        "title": "AppTrustTableOut",
         "type": "object"
       },
       "AppliedPurchaseFilters": {
@@ -15676,6 +15875,52 @@
         "title": "ArtifactCommentMention",
         "type": "object"
       },
+      "ArtifactCommentReactions": {
+        "properties": {
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "How many people gave each reaction: `up`, `down`, `heart`.",
+            "title": "Counts",
+            "type": "object"
+          },
+          "mine": {
+            "anyOf": [
+              {
+                "enum": [
+                  "up",
+                  "down",
+                  "heart"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The caller's own reaction.",
+            "title": "Mine"
+          },
+          "names": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "description": "The display names of the people behind each count.",
+            "title": "Names",
+            "type": "object"
+          }
+        },
+        "required": [
+          "counts",
+          "names"
+        ],
+        "title": "ArtifactCommentReactions",
+        "type": "object"
+      },
       "ArtifactCommentReply": {
         "properties": {
           "artifact_title": {
@@ -15784,6 +16029,27 @@
               }
             ],
             "title": "Mentions"
+          },
+          "mine": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mine"
+          },
+          "reactions": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactCommentReactions"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "thread_id": {
             "anyOf": [
@@ -16030,6 +16296,16 @@
               }
             ],
             "title": "Page Id"
+          },
+          "reactions": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactCommentReactions"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "replies": {
             "anyOf": [
@@ -16788,6 +17064,83 @@
       },
       "ArtifactCreated": {
         "properties": {
+          "brain": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrainOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only after a PATCH that carried brain or moved status: what happened to the Brain."
+          },
+          "brain_changed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brain Changed At"
+          },
+          "brain_domain_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brain Domain Id"
+          },
+          "brain_state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "added",
+                  "declined"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Brain Artifact state: added, declined, or null when never decided.",
+            "title": "Brain State"
+          },
+          "can_add_to_brain": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the caller may add this artifact to the Brain (owner or admin).",
+            "title": "Can Add To Brain"
+          },
+          "can_remove_from_brain": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the caller may take this artifact out of the Brain (owner, admin or a Domain Owner of its domain).",
+            "title": "Can Remove From Brain"
+          },
           "chat_agent_id": {
             "anyOf": [
               {
@@ -18717,6 +19070,18 @@
             "title": "Can Refresh",
             "type": "boolean"
           },
+          "computed_on_read": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "True when each read computes the caller's own numbers (viewer data mode): nothing is kept, no refresh is offered, and the numbers come from GET .../data/{name}.",
+            "title": "Computed On Read"
+          },
           "fetches": {
             "anyOf": [
               {
@@ -19275,6 +19640,107 @@
       "ArtifactDetail": {
         "description": "``GET /api/artifacts/{id}`` \u2014 the artifact plus its head version's summary and cover.",
         "properties": {
+          "brain": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrainOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only after a PATCH that carried brain or moved status: what happened to the Brain."
+          },
+          "brain_available": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether this instance can add Final artifacts to the Brain.",
+            "title": "Brain Available"
+          },
+          "brain_changed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brain Changed At"
+          },
+          "brain_domain_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brain Domain Id"
+          },
+          "brain_domain_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Name of the Memory Domain a Brain Artifact was routed to; null means Company.",
+            "title": "Brain Domain Label"
+          },
+          "brain_state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "added",
+                  "declined"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Brain Artifact state: added, declined, or null when never decided.",
+            "title": "Brain State"
+          },
+          "can_add_to_brain": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the caller may add this artifact to the Brain (owner or admin).",
+            "title": "Can Add To Brain"
+          },
+          "can_remove_from_brain": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the caller may take this artifact out of the Brain (owner, admin or a Domain Owner of its domain).",
+            "title": "Can Remove From Brain"
+          },
           "chat_agent_id": {
             "anyOf": [
               {
@@ -20721,7 +21187,7 @@
                 "type": "null"
               }
             ],
-            "description": "On a failed run: row_cap_exceeded when the result would exceed the query's row cap, result_too_large when it reached the byte limit first.",
+            "description": "On a failed run: row_cap_exceeded when the result would exceed the query's row cap, result_too_large when it reached the byte limit first; a run computed on read names every failure's code.",
             "title": "Error Code"
           },
           "expires_at": {
@@ -20868,6 +21334,7 @@
             "title": "Rows"
           },
           "run_key": {
+            "description": "The run; a fresh-... key names a run computed on read, which is not kept and cannot be polled.",
             "title": "Run Key",
             "type": "string"
           },
@@ -22910,6 +23377,107 @@
             ],
             "description": "With a search term and semantic search on: the section of the current document that matched best."
           },
+          "brain": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrainOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only after a PATCH that carried brain or moved status: what happened to the Brain."
+          },
+          "brain_available": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether this instance can add Final artifacts to the Brain.",
+            "title": "Brain Available"
+          },
+          "brain_changed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brain Changed At"
+          },
+          "brain_domain_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brain Domain Id"
+          },
+          "brain_domain_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Name of the Memory Domain a Brain Artifact was routed to; null means Company.",
+            "title": "Brain Domain Label"
+          },
+          "brain_state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "added",
+                  "declined"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Brain Artifact state: added, declined, or null when never decided.",
+            "title": "Brain State"
+          },
+          "can_add_to_brain": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the caller may add this artifact to the Brain (owner or admin).",
+            "title": "Can Add To Brain"
+          },
+          "can_remove_from_brain": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the caller may take this artifact out of the Brain (owner, admin or a Domain Owner of its domain).",
+            "title": "Can Remove From Brain"
+          },
           "capabilities": {
             "anyOf": [
               {
@@ -24328,13 +24896,14 @@
             "title": "Stale Seconds"
           },
           "state": {
-            "description": "ready: a result is shown (last_attempt_status says whether the latest attempt failed); withheld: a result exists but is not shown, and its counts and timing are hidden; failed: the latest attempt left no result; refused: the caller's access refuses it; not_run: no attempt on record (for personal results, none kept).",
+            "description": "ready: a result is shown (last_attempt_status says whether the latest attempt failed); withheld: a result exists but is not shown, and its counts and timing are hidden; failed: the latest attempt left no result; refused: the caller's access refuses it; not_run: no attempt on record (for personal results, none kept); computed_on_read: each read computes this query for you and nothing is kept.",
             "enum": [
               "ready",
               "withheld",
               "failed",
               "refused",
-              "not_run"
+              "not_run",
+              "computed_on_read"
             ],
             "title": "State",
             "type": "string"
@@ -24528,7 +25097,8 @@
                   "not_observable_to_this_credential",
                   "never_run",
                   "no_kept_result",
-                  "version_not_current"
+                  "version_not_current",
+                  "computed_on_read"
                 ],
                 "type": "string"
               },
@@ -24536,7 +25106,7 @@
                 "type": "null"
               }
             ],
-            "description": "Why there is nothing to report: no_live_data (data mode none), held (the version's security check), not_observable_to_this_credential (per-reader results belong to the person in their own browser session), never_run (shared: no query ran under the current settings), no_kept_result (personal: nothing is kept for you, because nothing ran yet or what ran has expired), version_not_current (live data belongs to served_version, not the version asked for).",
+            "description": "Why there is nothing to report: no_live_data (data mode none), held (the version's security check), not_observable_to_this_credential (per-reader results belong to the person in their own browser session), never_run (shared: no query ran under the current settings), no_kept_result (personal: nothing is kept for you, because nothing ran yet or what ran has expired), version_not_current (live data belongs to served_version, not the version asked for), computed_on_read (personal: each read computes your numbers and nothing is kept, so there is no state to report).",
             "title": "Reason"
           },
           "refresh": {
@@ -25090,6 +25660,83 @@
       "ArtifactOut": {
         "description": "One artifact as the service hands it out (``_decorated``): the stored\nrow without its password hash, plus ``password_active`` /\n``has_password`` and the reader URLs.",
         "properties": {
+          "brain": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrainOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only after a PATCH that carried brain or moved status: what happened to the Brain."
+          },
+          "brain_changed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brain Changed At"
+          },
+          "brain_domain_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brain Domain Id"
+          },
+          "brain_state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "added",
+                  "declined"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Brain Artifact state: added, declined, or null when never decided.",
+            "title": "Brain State"
+          },
+          "can_add_to_brain": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the caller may add this artifact to the Brain (owner or admin).",
+            "title": "Can Add To Brain"
+          },
+          "can_remove_from_brain": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the caller may take this artifact out of the Brain (owner, admin or a Domain Owner of its domain).",
+            "title": "Can Remove From Brain"
+          },
           "chat_agent_id": {
             "anyOf": [
               {
@@ -26493,7 +27140,7 @@
                 "type": "null"
               }
             ],
-            "description": "Per-reader results: when the shown numbers were fetched (data_as_of for certified entries with MCP inputs, else the refresh time).",
+            "description": "Per-reader results: when the shown numbers' data was current (data_as_of of a certified entry or an approved metric where known, else when the result was computed).",
             "title": "As Of"
           },
           "attempt": {
@@ -26559,7 +27206,7 @@
                 "type": "null"
               }
             ],
-            "description": "Per-reader results: true when the kept result is older than one refresh period or from an earlier UTC day; reads answer from the kept result and never refresh it.",
+            "description": "Per-reader kept results: true when the kept result is older than one refresh period or from an earlier UTC day; reads answer from the kept result and never refresh it. Absent when the read computed the result.",
             "title": "Due"
           },
           "error": {
@@ -26629,6 +27276,7 @@
                 "type": "null"
               }
             ],
+            "description": "When the result shown was computed; null when the query failed and no result is shown.",
             "title": "Refreshed At"
           },
           "refusal": {
@@ -26709,6 +27357,7 @@
                 "type": "null"
               }
             ],
+            "description": "Age of a kept result, in seconds; absent when the read computed it.",
             "title": "Stale Seconds"
           },
           "title": {
@@ -31454,6 +32103,11 @@
             "title": "Apps",
             "type": "boolean"
           },
+          "brain_available": {
+            "default": false,
+            "title": "Brain Available",
+            "type": "boolean"
+          },
           "confluence_import_enabled": {
             "default": false,
             "title": "Confluence Import Enabled",
@@ -33206,6 +33860,74 @@
         "title": "BackfillEstimateOut",
         "type": "object"
       },
+      "BackfillRequest": {
+        "properties": {
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "limit": {
+            "default": 20,
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "title": "BackfillRequest",
+        "type": "object"
+      },
+      "BackfillResponse": {
+        "properties": {
+          "added": {
+            "items": {
+              "$ref": "#/components/schemas/BackfilledArtifact"
+            },
+            "title": "Added",
+            "type": "array"
+          },
+          "failed": {
+            "items": {
+              "$ref": "#/components/schemas/FailedArtifact"
+            },
+            "title": "Failed",
+            "type": "array"
+          },
+          "remaining": {
+            "title": "Remaining",
+            "type": "integer"
+          },
+          "skipped_decided": {
+            "items": {
+              "$ref": "#/components/schemas/SkippedArtifact"
+            },
+            "title": "Skipped Decided",
+            "type": "array"
+          },
+          "skipped_no_description": {
+            "items": {
+              "$ref": "#/components/schemas/SkippedArtifact"
+            },
+            "title": "Skipped No Description",
+            "type": "array"
+          },
+          "skipped_no_description_total": {
+            "title": "Skipped No Description Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "added",
+          "skipped_no_description",
+          "skipped_no_description_total",
+          "skipped_decided",
+          "failed",
+          "remaining"
+        ],
+        "title": "BackfillResponse",
+        "type": "object"
+      },
       "BackfillResult": {
         "properties": {
           "job_id": {
@@ -33254,6 +33976,41 @@
           "to"
         ],
         "title": "BackfillWindow",
+        "type": "object"
+      },
+      "BackfilledArtifact": {
+        "properties": {
+          "domain_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Domain Label"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "BackfilledArtifact",
         "type": "object"
       },
       "Backlink": {
@@ -35576,6 +36333,471 @@
         "title": "BrainLearnedWeekOut",
         "type": "object"
       },
+      "BrainOut": {
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "domain_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Domain Id"
+          },
+          "domain_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Domain Label"
+          },
+          "listed_on_brain_page": {
+            "default": false,
+            "title": "Listed On Brain Page",
+            "type": "boolean"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "result": {
+            "enum": [
+              "added",
+              "declined",
+              "removed",
+              "owner_only",
+              "unchanged"
+            ],
+            "title": "Result",
+            "type": "string"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "added",
+                  "declined"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          }
+        },
+        "required": [
+          "result",
+          "message"
+        ],
+        "title": "BrainOut",
+        "type": "object"
+      },
+      "BrainOverviewAdminOut": {
+        "properties": {
+          "brain_score": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrainOverviewScoreOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The headline Brain Score set's latest score and change; null while `brain_score` is off."
+          },
+          "conversations_analysed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Conversations session analysis has analysed; null unless the caller may read transcripts.",
+            "title": "Conversations Analysed"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/BrainOverviewTotalsOut"
+          }
+        },
+        "required": [
+          "totals"
+        ],
+        "title": "BrainOverviewAdminOut",
+        "type": "object"
+      },
+      "BrainOverviewDomainOut": {
+        "properties": {
+          "facts": {
+            "description": "Memory items of the domain the caller sees in Brain.",
+            "title": "Facts",
+            "type": "integer"
+          },
+          "href": {
+            "title": "Href",
+            "type": "string"
+          },
+          "metrics": {
+            "description": "Metrics of the domain the caller may read.",
+            "title": "Metrics",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "slug",
+          "href",
+          "facts",
+          "metrics"
+        ],
+        "title": "BrainOverviewDomainOut",
+        "type": "object"
+      },
+      "BrainOverviewOut": {
+        "properties": {
+          "admin": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrainOverviewAdminOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only for an admin on a full-surface credential (a browser session or an unscoped token): numbers across all people. Null for a stack-scoped token."
+          },
+          "domains": {
+            "items": {
+              "$ref": "#/components/schemas/BrainOverviewDomainOut"
+            },
+            "title": "Domains",
+            "type": "array"
+          },
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/BrainOverviewPartOut"
+            },
+            "title": "Parts",
+            "type": "array"
+          },
+          "waiting": {
+            "$ref": "#/components/schemas/BrainOverviewWaitingOut"
+          }
+        },
+        "required": [
+          "parts",
+          "waiting",
+          "domains"
+        ],
+        "title": "BrainOverviewOut",
+        "type": "object"
+      },
+      "BrainOverviewPageOut": {
+        "properties": {
+          "count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How many things the page holds for the caller; null when not counted.",
+            "title": "Count"
+          },
+          "href": {
+            "title": "Href",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "noun": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What `count` counts, in the plural or singular that fits it.",
+            "title": "Noun"
+          },
+          "sub_pages": {
+            "items": {
+              "$ref": "#/components/schemas/BrainOverviewSubPageOut"
+            },
+            "title": "Sub Pages",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "href"
+        ],
+        "title": "BrainOverviewPageOut",
+        "type": "object"
+      },
+      "BrainOverviewPartOut": {
+        "properties": {
+          "id": {
+            "enum": [
+              "conversations",
+              "learning",
+              "your_brain",
+              "answers"
+            ],
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "pages": {
+            "items": {
+              "$ref": "#/components/schemas/BrainOverviewPageOut"
+            },
+            "title": "Pages",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "pages"
+        ],
+        "title": "BrainOverviewPartOut",
+        "type": "object"
+      },
+      "BrainOverviewScoreOut": {
+        "properties": {
+          "change": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          },
+          "set_id": {
+            "title": "Set Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "set_id",
+          "title",
+          "score",
+          "change"
+        ],
+        "title": "BrainOverviewScoreOut",
+        "type": "object"
+      },
+      "BrainOverviewSubPageOut": {
+        "properties": {
+          "count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How many things the page holds for the caller; null when not counted.",
+            "title": "Count"
+          },
+          "href": {
+            "title": "Href",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "noun": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What `count` counts, in the plural or singular that fits it.",
+            "title": "Noun"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "href"
+        ],
+        "title": "BrainOverviewSubPageOut",
+        "type": "object"
+      },
+      "BrainOverviewTotalsOut": {
+        "properties": {
+          "brain_pages": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Open Brain pages, in every Brain; Brain Spaces are not counted.",
+            "title": "Brain Pages"
+          },
+          "domains": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Memory domains.",
+            "title": "Domains"
+          },
+          "facts": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Active company memory items, for everyone.",
+            "title": "Facts"
+          },
+          "proposals_waiting": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Open proposals only a person can move, the human-review bucket of Improvement's loop health.",
+            "title": "Proposals Waiting"
+          }
+        },
+        "title": "BrainOverviewTotalsOut",
+        "type": "object"
+      },
+      "BrainOverviewWaitingOut": {
+        "properties": {
+          "conflicts": {
+            "description": "Contradictions in company memory the caller may settle.",
+            "title": "Conflicts",
+            "type": "integer"
+          },
+          "count": {
+            "description": "Everything on Needs review that waits on the caller.",
+            "title": "Count",
+            "type": "integer"
+          },
+          "decisions": {
+            "description": "Company decisions recorded in the caller's name, waiting for them to confirm.",
+            "title": "Decisions",
+            "type": "integer"
+          },
+          "definitions": {
+            "description": "Metrics and certified queries the caller owns that are not reviewed or out of date.",
+            "title": "Definitions",
+            "type": "integer"
+          },
+          "href": {
+            "title": "Href",
+            "type": "string"
+          },
+          "learned": {
+            "description": "Company memory proposals the caller may approve.",
+            "title": "Learned",
+            "type": "integer"
+          },
+          "questions": {
+            "description": "Open decision requests in domains the caller decides for.",
+            "title": "Questions",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count",
+          "conflicts",
+          "decisions",
+          "questions",
+          "definitions",
+          "learned",
+          "href"
+        ],
+        "title": "BrainOverviewWaitingOut",
+        "type": "object"
+      },
       "BrainPageEntryOut": {
         "properties": {
           "id": {
@@ -37262,6 +38484,16 @@
           },
           "run": {
             "$ref": "#/components/schemas/BrainScoreRunOut"
+          },
+          "story": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrainScoreStoryResultOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -37526,6 +38758,16 @@
           "questions": {
             "title": "Questions",
             "type": "integer"
+          },
+          "story": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrainScoreStoryPlanOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -37968,6 +39210,66 @@
         "title": "BrainScoreStoryPersonaOut",
         "type": "object"
       },
+      "BrainScoreStoryPlanOut": {
+        "properties": {
+          "chats": {
+            "title": "Chats",
+            "type": "integer"
+          },
+          "estimate_usd": {
+            "title": "Estimate Usd",
+            "type": "number"
+          }
+        },
+        "required": [
+          "chats",
+          "estimate_usd"
+        ],
+        "title": "BrainScoreStoryPlanOut",
+        "type": "object"
+      },
+      "BrainScoreStoryResultOut": {
+        "properties": {
+          "checks_ok": {
+            "title": "Checks Ok",
+            "type": "integer"
+          },
+          "checks_total": {
+            "title": "Checks Total",
+            "type": "integer"
+          },
+          "first_failed_step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Failed Step"
+          },
+          "not_checked": {
+            "title": "Not Checked",
+            "type": "integer"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/BrainScoreStoryStepResultOut"
+            },
+            "title": "Steps",
+            "type": "array"
+          }
+        },
+        "required": [
+          "checks_ok",
+          "checks_total",
+          "not_checked",
+          "steps"
+        ],
+        "title": "BrainScoreStoryResultOut",
+        "type": "object"
+      },
       "BrainScoreStoryStepOut": {
         "properties": {
           "checks": {
@@ -38035,6 +39337,43 @@
           "kind"
         ],
         "title": "BrainScoreStoryStepOut",
+        "type": "object"
+      },
+      "BrainScoreStoryStepResultOut": {
+        "properties": {
+          "checks": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "kind": {
+            "enum": [
+              "chat",
+              "brain"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "outcome": {
+            "additionalProperties": true,
+            "title": "Outcome",
+            "type": "object"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "position",
+          "kind",
+          "outcome",
+          "checks"
+        ],
+        "title": "BrainScoreStoryStepResultOut",
         "type": "object"
       },
       "BrainScoreSummaryOut": {
@@ -38307,6 +39646,31 @@
         "title": "BrainSourceOut",
         "type": "object"
       },
+      "BrainUpdate": {
+        "properties": {
+          "added": {
+            "title": "Added",
+            "type": "boolean"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          }
+        },
+        "required": [
+          "added"
+        ],
+        "title": "BrainUpdate",
+        "type": "object"
+      },
       "BrainUseKindRow": {
         "properties": {
           "kind": {
@@ -38352,7 +39716,7 @@
       "BrainUseSummary": {
         "properties": {
           "analysed": {
-            "description": "Conversations analysed while the brain_use_metric switch was on.",
+            "description": "Conversations judged for Brain use.",
             "title": "Analysed",
             "type": "integer"
           },
@@ -45326,12 +46690,54 @@
         "title": "ChatMessage",
         "type": "object"
       },
+      "ChatModelChoiceOption": {
+        "properties": {
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "provider_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Label"
+          }
+        },
+        "required": [
+          "model"
+        ],
+        "title": "ChatModelChoiceOption",
+        "type": "object"
+      },
       "ChatModelChoices": {
         "description": "``GET /api/chat/models``: the models a person may choose for a conversation.",
         "properties": {
           "cache_seconds": {
             "title": "Cache Seconds",
             "type": "integer"
+          },
+          "choices": {
+            "items": {
+              "$ref": "#/components/schemas/ChatModelChoiceOption"
+            },
+            "title": "Choices",
+            "type": "array"
           },
           "models": {
             "items": {
@@ -45343,6 +46749,7 @@
         },
         "required": [
           "models",
+          "choices",
           "cache_seconds"
         ],
         "title": "ChatModelChoices",
@@ -45367,6 +46774,11 @@
               }
             ],
             "title": "Blocked"
+          },
+          "choice_available": {
+            "default": false,
+            "title": "Choice Available",
+            "type": "boolean"
           },
           "claude": {
             "title": "Claude",
@@ -45502,10 +46914,6 @@
             "title": "Question Offers",
             "type": "boolean"
           },
-          "quick_choices": {
-            "title": "Quick Choices",
-            "type": "boolean"
-          },
           "stream_block_sealing": {
             "title": "Stream Block Sealing",
             "type": "boolean"
@@ -45531,7 +46939,6 @@
           "voice",
           "stream_block_sealing",
           "merge_follow_ups",
-          "quick_choices",
           "message_max_chars"
         ],
         "title": "ChatPageData",
@@ -45982,6 +47389,17 @@
               }
             ],
             "title": "Model"
+          },
+          "model_provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Provider"
           },
           "paused": {
             "title": "Paused",
@@ -58322,6 +59740,18 @@
             ],
             "title": "Model"
           },
+          "model_provider": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z][a-z0-9_-]{0,31}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Provider"
+          },
           "preview_skill": {
             "anyOf": [
               {
@@ -59519,6 +60949,16 @@
             },
             "title": "Needs You",
             "type": "array"
+          },
+          "rail_waiting": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RailWaiting"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "server_resources": {
             "default": false,
@@ -66278,6 +67718,50 @@
         "title": "DecisionDraft",
         "type": "object"
       },
+      "DecisionModelTokenBody": {
+        "properties": {
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "title": "DecisionModelTokenBody",
+        "type": "object"
+      },
+      "DecisionModelTokenStatus": {
+        "description": "Whether the decision model's bearer token is saved and whether `decision_model.url` and `.model` are set.\nWith `check`, the result of one test call. Never the token itself.",
+        "properties": {
+          "check": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Check"
+          },
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "set": {
+            "title": "Set",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "set",
+          "configured"
+        ],
+        "title": "DecisionModelTokenStatus",
+        "type": "object"
+      },
       "DecisionOfferEnvelope": {
         "properties": {
           "offer": {
@@ -67096,7 +68580,7 @@
                 "type": "null"
               }
             ],
-            "description": "The curator who asked the domain's Decision Owners to decide this, with their reason in `context`; such requests list first for the Decision Owners while business-owner routing is on.",
+            "description": "The curator who asked the domain's Decision Owners to decide this, with their reason in `context`; such requests list first for the Decision Owners.",
             "title": "Passed By"
           },
           "pending_decision_id": {
@@ -79972,6 +81456,40 @@
         "title": "FactsResetNoClaimsRequest",
         "type": "object"
       },
+      "FailedArtifact": {
+        "properties": {
+          "error": {
+            "title": "Error",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "id",
+          "error",
+          "message"
+        ],
+        "title": "FailedArtifact",
+        "type": "object"
+      },
       "FailureTypeRow": {
         "properties": {
           "failure_type": {
@@ -90235,10 +91753,6 @@
             "title": "Focus",
             "type": "boolean"
           },
-          "guided_add": {
-            "title": "Guided Add",
-            "type": "boolean"
-          },
           "monitored_indicators": {
             "default": false,
             "title": "Monitored Indicators",
@@ -90247,8 +91761,7 @@
         },
         "required": [
           "artifacts",
-          "agents",
-          "guided_add"
+          "agents"
         ],
         "title": "HomePageData",
         "type": "object"
@@ -99239,6 +100752,17 @@
           "active_days": {
             "title": "Active Days",
             "type": "integer"
+          },
+          "claude_organizations": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Claude Organizations"
           },
           "display_name": {
             "title": "Display Name",
@@ -110471,7 +111995,7 @@
                 "type": "null"
               }
             ],
-            "description": "Set once a curator asked the Decision Owners of the proposal's domains to decide it, with their reason. A Decision Owner of every one of its domains may then approve or reject it, and it is never approved automatically. Only while business-owner routing (`memory_business_owner_routing`) is on."
+            "description": "Set once a curator asked the Decision Owners of the proposal's domains to decide it, with their reason. A Decision Owner of every one of its domains may then approve or reject it, and it is never approved automatically."
           },
           "policy_decision": {
             "anyOf": [
@@ -110537,7 +112061,7 @@
           },
           "single_person_org_wide": {
             "default": false,
-            "description": "An open memory proposal that would reach everyone on evidence from one person. Always false while `memory_team_hint_scope` is off.",
+            "description": "An open memory proposal that would reach everyone on evidence from one person.",
             "title": "Single Person Org Wide",
             "type": "boolean"
           },
@@ -110607,7 +112131,7 @@
             "title": "Target Scope"
           },
           "team_hint_choices": {
-            "description": "For an open proposal hinted as one team's knowledge whose author is in several groups: those groups, each a scope the reviewer may choose instead of everyone. Empty while `memory_team_hint_scope` is off.",
+            "description": "For an open proposal hinted as one team's knowledge whose author is in several groups: those groups, each a scope the reviewer may choose instead of everyone.",
             "items": {
               "$ref": "#/components/schemas/TeamHintGroupOut"
             },
@@ -110623,7 +112147,7 @@
                 "type": "null"
               }
             ],
-            "description": "The group a proposal hinted as one team's knowledge was kept to: the author's only group, or, when the author is in several, the one of them granted the proposal's memory domain (see `reason`). Null while the `memory_team_hint_scope` switch is off."
+            "description": "The group a proposal hinted as one team's knowledge was kept to: the author's only group, or, when the author is in several, the one of them granted the proposal's memory domain (see `reason`)."
           },
           "title": {
             "title": "Title",
@@ -110989,7 +112513,7 @@
                 "type": "null"
               }
             ],
-            "description": "Set once a curator asked the Decision Owners of the proposal's domains to decide it, with their reason. A Decision Owner of every one of its domains may then approve or reject it, and it is never approved automatically. Only while business-owner routing (`memory_business_owner_routing`) is on."
+            "description": "Set once a curator asked the Decision Owners of the proposal's domains to decide it, with their reason. A Decision Owner of every one of its domains may then approve or reject it, and it is never approved automatically."
           },
           "policy_decision": {
             "anyOf": [
@@ -111055,7 +112579,7 @@
           },
           "single_person_org_wide": {
             "default": false,
-            "description": "An open memory proposal that would reach everyone on evidence from one person. Always false while `memory_team_hint_scope` is off.",
+            "description": "An open memory proposal that would reach everyone on evidence from one person.",
             "title": "Single Person Org Wide",
             "type": "boolean"
           },
@@ -111125,7 +112649,7 @@
             "title": "Target Scope"
           },
           "team_hint_choices": {
-            "description": "For an open proposal hinted as one team's knowledge whose author is in several groups: those groups, each a scope the reviewer may choose instead of everyone. Empty while `memory_team_hint_scope` is off.",
+            "description": "For an open proposal hinted as one team's knowledge whose author is in several groups: those groups, each a scope the reviewer may choose instead of everyone.",
             "items": {
               "$ref": "#/components/schemas/TeamHintGroupOut"
             },
@@ -111141,7 +112665,7 @@
                 "type": "null"
               }
             ],
-            "description": "The group a proposal hinted as one team's knowledge was kept to: the author's only group, or, when the author is in several, the one of them granted the proposal's memory domain (see `reason`). Null while the `memory_team_hint_scope` switch is off."
+            "description": "The group a proposal hinted as one team's knowledge was kept to: the author's only group, or, when the author is in several, the one of them granted the proposal's memory domain (see `reason`)."
           },
           "title": {
             "title": "Title",
@@ -111779,17 +113303,6 @@
               }
             ],
             "title": "Skill Proposals"
-          },
-          "team_hint": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Team Hint"
           },
           "topic_findings": {
             "anyOf": [
@@ -120817,6 +122330,13 @@
             "title": "Edge Types",
             "type": "object"
           },
+          "example_links": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Example Links",
+            "type": "object"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -121669,7 +123189,7 @@
                 "type": "null"
               }
             ],
-            "description": "Who asked, while deciding in place (`memory_question_decide`) is on: each person the viewer may see with how many times and when they first and last asked, most times first."
+            "description": "Who asked: each person the viewer may see with how many times and when they first and last asked, most times first."
           },
           "conversations": {
             "items": {
@@ -122024,13 +123544,13 @@
           },
           "domain_confident": {
             "default": false,
-            "description": "True when the suggested domain clears the confidence bar: it comes from source gaps in the same conversations whose domain a person set, or the wording covers at least `corporate_memory_v2.question_domain_coverage` of a domain's words and scores `question_domain_margin` times the runner-up. While question routing is on (`memory_question_routing`), such a domain reaches its curators without an admin confirming it, until one of them says Not me to the question.",
+            "description": "True when the suggested domain clears the confidence bar: it comes from source gaps in the same conversations whose domain a person set, or the wording covers at least `corporate_memory_v2.question_domain_coverage` of a domain's words and scores `question_domain_margin` times the runner-up. Such a domain reaches its curators without an admin confirming it, until one of them says Not me to the question.",
             "title": "Domain Confident",
             "type": "boolean"
           },
           "domain_suggested": {
             "default": false,
-            "description": "True when no admin set `domain` and it was suggested from the source gaps found in the same conversations or from the wording of the domain and its knowledge. Only while curator routing is on.",
+            "description": "True when no admin set `domain` and it was suggested from the source gaps found in the same conversations or from the wording of the domain and its knowledge.",
             "title": "Domain Suggested",
             "type": "boolean"
           },
@@ -122058,7 +123578,7 @@
           },
           "is_question": {
             "default": true,
-            "description": "False when every wording states that something is missing rather than asks. Such entries are left out of the curated list and the open count while curator routing is on.",
+            "description": "False when every wording states that something is missing rather than asks. Such entries are left out of the curated list and the open count.",
             "title": "Is Question",
             "type": "boolean"
           },
@@ -122074,7 +123594,7 @@
             "title": "Last Seen At"
           },
           "linked_gaps": {
-            "description": "Open source gaps found in the same conversations or worded alike, which would answer it. Only while curator routing is on.",
+            "description": "Open source gaps found in the same conversations or worded alike, which would answer it.",
             "items": {
               "$ref": "#/components/schemas/OpenQuestionGapOut"
             },
@@ -130059,7 +131579,7 @@
                 "type": "null"
               }
             ],
-            "description": "Asks to the person most likely to know an open question, over the last 7 days whatever `days` is. Null while `memory_question_routing` is off."
+            "description": "Asks to the person most likely to know an open question, over the last 7 days whatever `days` is. Null while `corporate_memory_v2` is off."
           },
           "question_offers": {
             "anyOf": [
@@ -130070,7 +131590,7 @@
                 "type": "null"
               }
             ],
-            "description": "Open knowledge questions offered in chat in the window and what became of them; null while the memory_question_offers switch is off."
+            "description": "Open knowledge questions offered in chat in the window and what became of them; null while corporate memory is off or chat user memory is unavailable."
           },
           "reread_evidence": {
             "anyOf": [
@@ -133373,7 +134893,7 @@
                 "type": "null"
               }
             ],
-            "description": "Added to the extraction prompt, for conversations that received a Brain definition, while the brain_use_metric switch is on.",
+            "description": "Added to the extraction prompt for conversations that received a Brain definition.",
             "title": "Brain Use Section"
           },
           "failure_types": {
@@ -135668,7 +137188,7 @@
           },
           "can_ask_decision_owners": {
             "default": false,
-            "description": "Whether you may ask the Decision Owners of the question's domain to decide it (`POST /api/memory/question-asks/{ask_id}/decision-owners`): you curate its domain, the ask waits for you, and business-owner routing and company decisions are on.",
+            "description": "Whether you may ask the Decision Owners of the question's domain to decide it (`POST /api/memory/question-asks/{ask_id}/decision-owners`): you curate its domain, the ask waits for you, and company decisions are on.",
             "title": "Can Ask Decision Owners",
             "type": "boolean"
           },
@@ -135790,7 +137310,7 @@
           },
           "can_ask_decision_owners": {
             "default": false,
-            "description": "Whether you may ask the Decision Owners of the question's domain to decide it (`POST /api/memory/question-asks/{ask_id}/decision-owners`): you curate its domain, the ask waits for you, and business-owner routing and company decisions are on.",
+            "description": "Whether you may ask the Decision Owners of the question's domain to decide it (`POST /api/memory/question-asks/{ask_id}/decision-owners`): you curate its domain, the ask waits for you, and company decisions are on.",
             "title": "Can Ask Decision Owners",
             "type": "boolean"
           },
@@ -135904,7 +137424,7 @@
           },
           "escalated": {
             "default": 0,
-            "description": "Inbox asks a curator passed to the domain's Decision Owners as a Decision Request in the last 7 days, while `memory_business_owner_routing` is on.",
+            "description": "Inbox asks a curator passed to the domain's Decision Owners as a Decision Request in the last 7 days.",
             "title": "Escalated",
             "type": "integer"
           },
@@ -136526,6 +138046,30 @@
         "title": "RailTopicOut",
         "type": "object"
       },
+      "RailWaiting": {
+        "properties": {
+          "attention": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Attention",
+            "type": "object"
+          },
+          "hints": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Hints",
+            "type": "object"
+          }
+        },
+        "required": [
+          "attention",
+          "hints"
+        ],
+        "title": "RailWaiting",
+        "type": "object"
+      },
       "RateRequest": {
         "properties": {
           "vote": {
@@ -136949,6 +138493,39 @@
           "anchor"
         ],
         "title": "ReactionBody",
+        "type": "object"
+      },
+      "ReactionSet": {
+        "properties": {
+          "comment_id": {
+            "description": "The thread's id for its opening comment, or the id of one of its replies.",
+            "maxLength": 64,
+            "title": "Comment Id",
+            "type": "string"
+          },
+          "reaction": {
+            "anyOf": [
+              {
+                "enum": [
+                  "up",
+                  "down",
+                  "heart"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Your reaction; `null` takes yours back. One per person per comment, a new one replaces it.",
+            "title": "Reaction"
+          }
+        },
+        "required": [
+          "comment_id",
+          "reaction"
+        ],
+        "title": "ReactionSet",
         "type": "object"
       },
       "ReadingOut": {
@@ -155319,6 +156896,18 @@
             "title": "Interactive",
             "type": "boolean"
           },
+          "presentation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional presentation hint for this message only. \"mobile\" asks for a short answer that fits a phone screen; other values are ignored. Never changes the session's surface or authority.",
+            "title": "Presentation"
+          },
           "response_format": {
             "anyOf": [
               {
@@ -157614,7 +159203,7 @@
                 "type": "null"
               }
             ],
-            "description": "Brain definitions used and accepted. Null while the brain_use_metric switch is off and no conversation was judged."
+            "description": "Brain definitions used and accepted. Null while no conversation was judged."
           },
           "by_agent": {
             "default": [],
@@ -159077,6 +160666,18 @@
               }
             ],
             "title": "Model"
+          },
+          "model_provider": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z][a-z0-9_-]{0,31}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Provider"
           }
         },
         "title": "SessionModelBody",
@@ -159099,6 +160700,17 @@
               }
             ],
             "title": "Model"
+          },
+          "model_provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Provider"
           }
         },
         "required": [
@@ -161324,6 +162936,30 @@
       },
       "SettingsUpdate": {
         "properties": {
+          "brain": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With status final: whether the artifact also goes into the Brain. Only the owner or an admin can add it.",
+            "title": "Brain"
+          },
+          "brain_description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What search shows about a Brain Artifact; replaces the head version's summary.",
+            "title": "Brain Description"
+          },
           "chat_agent_id": {
             "anyOf": [
               {
@@ -165729,6 +167365,30 @@
           "skills"
         ],
         "title": "SkillsResponse",
+        "type": "object"
+      },
+      "SkippedArtifact": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "SkippedArtifact",
         "type": "object"
       },
       "SkippedEventOut": {
@@ -176737,7 +178397,7 @@
             "type": "array"
           },
           "usage": {
-            "description": "Counted usage numbers the caller may pin; empty while the `home_usage_numbers` switch is off.",
+            "description": "Counted usage numbers the caller may pin; empty while Home is off.",
             "items": {
               "$ref": "#/components/schemas/UsageCandidate"
             },
@@ -177242,6 +178902,14 @@
           "mutating": {
             "title": "Mutating",
             "type": "boolean"
+          },
+          "run_names": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Run Names",
+            "type": "array"
           },
           "source": {
             "title": "Source",
@@ -193667,6 +195335,19 @@
             "title": "Artifact Id",
             "type": "string"
           },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the workflow was first saved.",
+            "title": "Created At"
+          },
           "instance": {
             "default": false,
             "description": "True for a service workflow, owned by the Agnes identity.",
@@ -198317,7 +199998,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.49.0"
+    "version": "2026.48.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -202122,7 +203803,7 @@
     },
     "/api/admin/ai/providers/{name}/key": {
       "delete": {
-        "description": "Remove a named provider's key. Calls routed to that provider fail until a key is set again. Only while the\nllm_model_routing switch is on.",
+        "description": "Remove a named provider's key. Calls routed to that provider fail until a key is set again. Only while the\nllm_model_routing switch is on, or for a provider chat's gateway or search uses.",
         "operationId": "remove_provider_key_api_admin_ai_providers__name__key_delete",
         "parameters": [
           {
@@ -202178,7 +203859,7 @@
         ]
       },
       "get": {
-        "description": "Whether a named provider has its own key saved, and whether `ai.providers` names it. Only while the\nllm_model_routing switch is on.",
+        "description": "Whether a named provider has its own key saved, and whether `ai.providers` names it. Only while the\nllm_model_routing switch is on, or for a provider chat's gateway or search uses.",
         "operationId": "provider_key_status_api_admin_ai_providers__name__key_get",
         "parameters": [
           {
@@ -202241,7 +203922,7 @@
         ]
       },
       "put": {
-        "description": "Store a named provider's key in the secrets vault. Calls routed to that provider use it on their next\ncall; no other provider ever does, and the provider never uses the instance's own AI key. Only while the\nllm_model_routing switch is on.",
+        "description": "Store a named provider's key in the secrets vault. Calls routed to that provider use it on their next\ncall; no other provider ever does, and the provider never uses the instance's own AI key. Only while the\nllm_model_routing switch is on, or for a provider chat's gateway or search uses.",
         "operationId": "set_provider_key_api_admin_ai_providers__name__key_put",
         "parameters": [
           {
@@ -204984,6 +206665,72 @@
           }
         },
         "summary": "Test Connection",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/brain-artifacts/backfill": {
+      "post": {
+        "description": "Add up to `limit` Final artifacts that have a summary and no Brain decision to the Brain, oldest first; with `dry_run` nothing is written. An artifact whose Brain decision changed after it was selected is listed under `skipped_decided`. Artifacts without a summary are listed as skipped (the first 50, with the full count), artifacts that could not be added are listed as failed, and `remaining` counts those with a summary still waiting.",
+        "operationId": "backfill_brain_artifacts_api_admin_brain_artifacts_backfill_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackfillRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackfillResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Backfill Brain Artifacts",
         "tags": [
           "admin"
         ]
@@ -211057,6 +212804,178 @@
         "summary": "Get Db State",
         "tags": [
           "admin-db"
+        ]
+      }
+    },
+    "/api/admin/decision-model/token": {
+      "delete": {
+        "description": "Remove the decision model's bearer token. Calls fail until a token is set again.",
+        "operationId": "remove_decision_model_token_api_admin_decision_model_token_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Decision Model Token",
+        "tags": [
+          "admin-decision-model"
+        ]
+      },
+      "get": {
+        "description": "Whether the decision model's bearer token is saved and its address is set; with `check=true`, whether\none test call answers.",
+        "operationId": "decision_model_token_status_api_admin_decision_model_token_get",
+        "parameters": [
+          {
+            "description": "Also make one test call to the decision model",
+            "in": "query",
+            "name": "check",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Also make one test call to the decision model",
+              "title": "Check",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecisionModelTokenStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Decision Model Token Status",
+        "tags": [
+          "admin-decision-model"
+        ]
+      },
+      "put": {
+        "description": "Store the bearer token the decision model is called with. Read on its next call.",
+        "operationId": "set_decision_model_token_api_admin_decision_model_token_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecisionModelTokenBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Decision Model Token",
+        "tags": [
+          "admin-decision-model"
         ]
       }
     },
@@ -220557,7 +222476,7 @@
         ]
       },
       "put": {
-        "description": "Partial update. Audit row carries before/after for the changed fields.\n\n**Changing ``url`` on an http/sse source discards every stored credential\nfor it** \u2014 the shared vault secret, all per-user secrets, and (when the\nsource is OAuth) its client registration, user tokens and in-flight flows.\nThis is irreversible and happens without a separate confirmation, because\na credential must never be forwarded to a host that did not issue it, and\na path-only edit can still be a different protected resource. Users\nre-connect afterwards. The audit row records ``credentials_purged`` so the\neffect is traceable after the fact.\n\nFlipping a ``stdio`` source to http/sse purges too: it makes an already\nstored ``url`` live for the first time. Editing ``url`` on a row that stays\n``stdio`` does not \u2014 there the secret goes into the subprocess environment\nand the url is never read.\n\nSwitching ``auth_method`` to ``oauth`` discards every agent's own\ncredential for the source. An OAuth source is always called with a\nperson's own sign-in, so an agent then uses its owner's. The audit row\nlists ``agent_credentials`` in ``purged_kinds`` when any were removed.",
+        "description": "Partial update. Audit row carries before/after for the changed fields.\n\n**Changing ``url`` on an http/sse source discards every stored credential\nfor it** \u2014 the shared vault secret, all per-user secrets, and (when the\nsource is OAuth) its client registration, user tokens and in-flight flows.\nThis is irreversible and happens without a separate confirmation, because\na credential must never be forwarded to a host that did not issue it, and\na path-only edit can still be a different protected resource. Users\nre-connect afterwards. The audit row records ``credentials_purged`` so the\neffect is traceable after the fact.\n\nFlipping a ``stdio`` source to http/sse purges too: it makes an already\nstored ``url`` live for the first time. Editing ``url`` on a row that stays\n``stdio`` does not \u2014 there the secret goes into the subprocess environment\nand the url is never read.\n\nEvery agent's own credential for the source is discarded when the ``url``\nan http/sse source is called at changes (a ``stdio`` source turned\nhttp/sse included) and when ``auth_method`` switches to or from\n``oauth``. An OAuth source is always called with a person's own sign-in,\nso an agent then uses its owner's. The audit row lists\n``agent_credentials`` in ``purged_kinds`` when any were removed.\n\nOn Postgres every discard above commits in the same transaction as the\nupdate, so an update that fails discards nothing.\n\nAnswers ``404 mcp_source_not_found`` when the source was deleted while\nthe request was in flight; the update never creates a source. Answers\n``409 mcp_source_changed`` when another request changed the source after\nthis one read it; nothing is written, so read the source and send the\nupdate again.",
         "operationId": "update_mcp_source_api_admin_mcp_sources__source_id__put",
         "parameters": [
           {
@@ -221587,7 +223506,7 @@
         ]
       },
       "put": {
-        "description": "Store (or rotate) the server-wide vault secret for ``source_id``.\n\nThe plaintext lives only in the request body \u2014 Fernet-encrypted at\nrest in ``mcp_secrets``. ``connectors/mcp/client._lookup_secret_for_source``\npulls it on every call, falling back to the legacy\n``auth_secret_env`` lookup if the vault has no row, so an operator\ncan roll out the vault without a flag-day rewrite of source rows.",
+        "description": "Store (or rotate) the server-wide vault secret for ``source_id``.\n\nThe plaintext lives only in the request body \u2014 Fernet-encrypted at\nrest in ``mcp_secrets``. ``connectors/mcp/client._lookup_secret_for_source``\npulls it on every call, falling back to the legacy\n``auth_secret_env`` lookup if the vault has no row, so an operator\ncan roll out the vault without a flag-day rewrite of source rows.\n\nAnswers ``409 mcp_source_changed`` when the source's address or sign-in\nmethod changed while the secret was being saved; nothing is stored.",
         "operationId": "set_mcp_source_secret_api_admin_mcp_sources__source_id__secret_put",
         "parameters": [
           {
@@ -236343,7 +238262,7 @@
     },
     "/api/admin/session-analysis/taxonomy/findings": {
       "get": {
-        "description": "Topic Findings, newest first: Conversation Topics and Categories with low success, recurring missing knowledge or repeated teaching, and agents with low success.\n\nA daily job evaluates every active Topic and Category over a trailing\nwindow and records at most one open finding per node and kind. While the\n`agent_instruction_proposals` switch is on it also evaluates every named\nagent against the rest of the instance on the same Topics, records at\nmost one open agent finding per agent, and keeps its `qualification` for\nan Instruction Proposal current; while that switch is off agent findings\nare left out. A finding resolves itself once its condition has stayed\nclear for a full window; it never changes anything by itself. `evidence`\nnames sample conversations by key, so this read is audited. Answers\n`404` while session analysis is off.",
+        "description": "Topic Findings, newest first: Conversation Topics and Categories with low success, recurring missing knowledge or repeated teaching, and agents with low success.\n\nA daily job evaluates every active Topic and Category over a trailing\nwindow and records at most one open finding per node and kind. It also\nevaluates every named agent against the rest of the instance on the same\nTopics, records at most one open agent finding per agent, and keeps its\n`qualification` for an Instruction Proposal current. A finding resolves itself once its condition has stayed\nclear for a full window; it never changes anything by itself. `evidence`\nnames sample conversations by key, so this read is audited. Agent findings\nare left out for a caller without Transcript access. Answers `404` while\nsession analysis is off.",
         "operationId": "list_findings_api_admin_session_analysis_taxonomy_findings_get",
         "parameters": [
           {
@@ -236526,7 +238445,7 @@
     },
     "/api/admin/session-analysis/taxonomy/findings/{finding_id}/dismiss": {
       "post": {
-        "description": "Dismiss an open or acted-on finding.\n\nIt stops flagging its node or agent. The same node or agent and kind are\nflagged again only after the condition has stayed clear for a full window\nand then returns. An agent finding answers `404` while the\n`agent_instruction_proposals` switch is off.",
+        "description": "Dismiss an open or acted-on finding.\n\nIt stops flagging its node or agent. The same node or agent and kind are\nflagged again only after the condition has stayed clear for a full window\nand then returns. An agent finding answers `404` to a caller without\nTranscript access.",
         "operationId": "dismiss_finding_api_admin_session_analysis_taxonomy_findings__finding_id__dismiss_post",
         "parameters": [
           {
@@ -253180,7 +255099,7 @@
     },
     "/api/artifacts": {
       "get": {
-        "description": "One page of the caller's artifacts list.\n\n``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a\nCommenter/Editor role or instance-wide visibility, not owned), ``all``\n(both \u2014 the default), ``instance`` (every artifact; admins only, or super\nadmins while super admin mode is on: ``403 super_admin_required`` for a\nContent admin, ``403 admin_required`` for anyone else). ``q`` searches title, owner name/email, the caller's own\ntags, the head version's summary and keywords and the text of the head\ndocument, ranked by relevance unless ``sort`` says otherwise (each row\nthen carries ``search_snippet``). With the ``better_search`` switch on and\na search ranked by relevance, the response adds ``search_mode``:\n``semantic`` when the configured embedding model ranked the results by\nmeaning (each row may then carry ``best_section``\n``{heading, snippet, page_id, page_title, section_id, revision,\nsection_sha256, address_unavailable}``, ``page_id`` null for the home\ndocument; the section address (``section_id`` at ``revision``, read through\nthe Page section routes with page ``home`` for the home document) is set only\nwhen the caller may read the retained source and the index matches the\ncurrent revision, else ``address_unavailable`` names the reason; for the\nfirst five results the re-ranking model picks the best section among up to\neight matching passages;\npaging covers at most 200 results and ``reranked`` says whether the\nre-ranking model reordered them and ``search_stats`` what the search did:\n``dimensions``, ``candidates`` and, for a stage that ran, ``reread``,\n``vectors_compared`` rounded down to two significant digits and\n``compare_ms``, both left out below 100 vectors), ``degraded`` when it fell back to\nword matching, and ``partial`` is true when the search deadline cut or\nskipped a stage (re-ranking, snippets, or the meaning ranking itself),\nand an admin's response carries a ``Server-Timing`` header with the time\neach stage took, wall clock and thread CPU (``<stage>_cpu``), in ms;\n``tag`` filters to one\nof the caller's tags, ``keyword`` to one keyword of the head version.\n``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only\nORs an owner name/email substring in with other fields) \u2014 an unknown id,\nor one whose artifacts are not visible to the caller, returns the same\nempty page as any other filter that matches nothing, never a 404.\nEach row adds ``owner_name``, ``owner_email``, ``via_group_ids``,\n``open_comments``, ``opens_total``/``opens_unique``\n(``null`` unless readership is on and the caller may see it; with the\n``open_counts`` switch on, set on every row for every caller),\n``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``,\n``head_topics`` (up to two normalized topics), ``all_topics`` (every one), ``access_label`` and\n``created_by_agent_name``. ``keyword`` matches the normalized topic;\n``agent`` is an exact creating-agent id, ``made_by_agents`` keeps the\ncaller's own artifacts made by an agent, ``watching`` the ones the\ncaller watches. ``report=true`` keeps only reports: artifacts whose\ncurrent version holds at least one query bound to an approved metric or\na certified query; each row's ``verifiable_numbers`` counts those bound\nqueries (0 when the metric governance switch is off, in which case\n``report`` is ignored). ``id`` is an exact artifact id, still subject to the\ncaller's visibility. A restricted principal gets ``400 person_only_filter``\nfor ``tag``, ``watching`` and ``made_by_agents``. ``origin`` keeps one\norigin (``person``, ``agent``, ``confluence``, ``notion``); it answers\n``404 confluence_import_disabled`` while the ``confluence_import`` switch is off.\nWith Spaces on, ``space`` keeps the members of one space (each still under\nits own access) and ``is_space`` keeps or drops spaces; each row adds\n``is_space``, ``space_member_count`` (every member that isn't trashed,\nincluding the ones the caller can't open), ``space_locked_count`` (how many\nof those the caller can't open), ``space_preview`` (the titles of a space's\nfirst three members the caller can read, in the space's order),\n``space_preview_items`` (the same members as ``{id, title, thumb}``, ``thumb``\nset under the same rules as a row's own) and\n``spaces`` (the spaces it sits in that the caller can read, as ``{id, title}``).",
+        "description": "One page of the caller's artifacts list.\n\n``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a\nCommenter/Editor role or instance-wide visibility, not owned), ``all``\n(both \u2014 the default), ``instance`` (every artifact; admins only, or super\nadmins while super admin mode is on: ``403 super_admin_required`` for a\nContent admin, ``403 admin_required`` for anyone else). ``q`` searches title, owner name/email, the caller's own\ntags, the head version's summary and keywords and the text of the head\ndocument, ranked by relevance unless ``sort`` says otherwise (each row\nthen carries ``search_snippet``). With the ``better_search`` switch on and\na search ranked by relevance, the response adds ``search_mode``:\n``semantic`` when the configured embedding model ranked the results by\nmeaning (each row may then carry ``best_section``\n``{heading, snippet, page_id, page_title, section_id, revision,\nsection_sha256, address_unavailable}``, ``page_id`` null for the home\ndocument; the section address (``section_id`` at ``revision``, read through\nthe Page section routes with page ``home`` for the home document) is set only\nwhen the caller may read the retained source and the index matches the\ncurrent revision, else ``address_unavailable`` names the reason; for the\nfirst five results the re-ranking model picks the best section among up to\neight matching passages;\npaging covers at most 200 results and ``reranked`` says whether the\nre-ranking model reordered them and ``search_stats`` what the search did:\n``dimensions``, ``candidates`` and, for a stage that ran, ``reread``,\n``vectors_compared`` rounded down to two significant digits and\n``compare_ms``, both left out below 100 vectors), ``degraded`` when it fell back to\nword matching, and ``partial`` is true when the search deadline cut or\nskipped a stage (re-ranking, snippets, or the meaning ranking itself),\nand an admin's response carries a ``Server-Timing`` header with the time\neach stage took, wall clock and thread CPU (``<stage>_cpu``), in ms;\n``tag`` filters to one\nof the caller's tags, ``keyword`` to one keyword of the head version.\n``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only\nORs an owner name/email substring in with other fields) \u2014 an unknown id,\nor one whose artifacts are not visible to the caller, returns the same\nempty page as any other filter that matches nothing, never a 404.\nEach row adds ``owner_name``, ``owner_email``, ``via_group_ids``,\n``open_comments``, ``opens_total``/``opens_unique``\n(``null`` unless readership is on and the caller may see it; with the\n``open_counts`` switch on, set on every row for every caller),\n``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``,\n``head_topics`` (up to two normalized topics), ``all_topics`` (every one), ``access_label`` and\n``created_by_agent_name``. ``keyword`` matches the normalized topic;\n``agent`` is an exact creating-agent id, ``made_by_agents`` keeps the\ncaller's own artifacts made by an agent, ``watching`` the ones the\ncaller watches. ``report=true`` keeps only reports: artifacts whose\ncurrent version holds at least one query bound to an approved metric or\na certified query; each row's ``verifiable_numbers`` counts those bound\nqueries (0 when the metric governance switch is off, in which case\n``report`` is ignored). ``id`` is an exact artifact id, still subject to the\ncaller's visibility. A restricted principal gets ``400 person_only_filter``\nfor ``tag``, ``watching`` and ``made_by_agents``. ``origin`` keeps one\norigin (``person``, ``agent``, ``confluence``, ``notion``); it answers\n``404 confluence_import_disabled`` while the ``confluence_import`` switch is off.\nWith Spaces on, ``space`` keeps the members of one space (each still under\nits own access) and ``is_space`` keeps or drops spaces; each row adds\n``is_space``, ``space_member_count`` (every member that isn't trashed,\nincluding the ones the caller can't open), ``space_locked_count`` (how many\nof those the caller can't open), ``space_preview`` (the titles of a space's\nfirst three members the caller can read, in the space's order),\n``space_preview_items`` (the same members as ``{id, title, thumb}``, ``thumb``\nset under the same rules as a row's own) and\n``spaces`` (the spaces it sits in that the caller can read, as ``{id, title}``).\n``in_brain=true`` keeps the Brain Artifacts (Final artifacts added to the Brain) and ``false``\nthe rest; Brain Artifacts rank above equal matches, and each row adds ``brain_state``.",
         "operationId": "list_artifacts_api_artifacts_get",
         "parameters": [
           {
@@ -253425,6 +255344,22 @@
                 }
               ],
               "title": "Is Space"
+            }
+          },
+          {
+            "in": "query",
+            "name": "in_brain",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "In Brain"
             }
           },
           {
@@ -257717,6 +259652,80 @@
         ]
       }
     },
+    "/api/artifacts/{artifact_id}/brain": {
+      "put": {
+        "operationId": "set_artifact_brain_api_artifacts__artifact_id__brain_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BrainUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrainOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Artifact Brain",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/api/artifacts/{artifact_id}/code-review": {
       "get": {
         "description": "The security review ``viewer``-mode data waits for, for one version\n(the head by default): state, findings, reviewer, the admin's note, and\nwhether the version's publisher is an approved live-data author. Editors\nand admins \u2014 the reader page only says whether data is held.",
@@ -258647,6 +260656,90 @@
         ]
       }
     },
+    "/api/artifacts/{artifact_id}/comments/{thread_id}/reactions": {
+      "put": {
+        "description": "Set or take back your reaction (`up`, `down` or `heart`) on the thread's opening comment or one of its\nreplies. Whoever may reply may react, never to their own comment (`403`). Answers the whole thread, each\ncomment with its `reactions`. Only a person in their own browser session reacts: a personal access token, an\nagent, a chat credential or an admin's view-as get `403 interactive_session_required`.",
+        "operationId": "set_comment_reaction_api_artifacts__artifact_id__comments__thread_id__reactions_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReactionSet"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactCommentThread"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Comment Reaction",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/api/artifacts/{artifact_id}/comments/{thread_id}/replies": {
       "post": {
         "operationId": "reply_to_thread_api_artifacts__artifact_id__comments__thread_id__replies_post",
@@ -259117,7 +261210,7 @@
     },
     "/api/artifacts/{artifact_id}/data": {
       "get": {
-        "description": "Manifest + current snapshots for scripts (CLI/MCP), main-origin \u2014\nthe reader-host counterpart lives under ``/_pub/p/{share_id}/data``.\n``viewer`` mode has nothing to show here: a viewer-mode snapshot belongs\nto one reader's own refresh, which this route \u2014 caller-agnostic by\n``require_artifact_level`` \u2014 has no single viewer identity for.\n\nA ``shared`` artifact answers only while its backing account's audience\ncovers the artifact's current audience \u2014 the same rule the reader host's\ndata token enforces (``409 audience_exceeded`` otherwise; with\n``artifact_data_approvals`` on, ``reason`` says ``reader`` or\n``artifact``).",
+        "description": "Manifest + current snapshots for scripts (CLI/MCP), main-origin \u2014\nthe reader-host counterpart lives under ``/_pub/p/{share_id}/data``.\n``viewer`` mode has nothing to show here: a viewer-mode snapshot belongs\nto one reader's own refresh, which this route \u2014 caller-agnostic by\n``require_artifact_level`` \u2014 has no single viewer identity for. Where\neach read computes the caller's own numbers (``computed_on_read`` true),\nthe answer only describes the queries: no refresh is offered and no\npersonal result state is read; read numbers with ``GET .../data/{name}``.\n\nA ``shared`` artifact answers only while its backing account's audience\ncovers the artifact's current audience \u2014 the same rule the reader host's\ndata token enforces (``409 audience_exceeded`` otherwise; with\n``artifact_data_approvals`` on, ``reason`` says ``reader`` or\n``artifact``).",
         "operationId": "get_data_api_artifacts__artifact_id__data_get",
         "parameters": [
           {
@@ -259590,7 +261683,7 @@
     },
     "/api/artifacts/{artifact_id}/data/{name}": {
       "get": {
-        "description": "One published query's current result, as the CALLER would see it.\n\nDeclared after ``/data``/``/data/refresh`` so a literal path segment is\nnever mistaken for a query ``name``. Mirrors the reader host's\n``/data/{name}`` gate: a ``shared`` artifact answers only while its\nbacking account's audience still covers the current sharing (``409\naudience_exceeded``); a ``viewer``-mode query answers as the caller's own\nheld/cached result, and a held security check refuses with ``409``\n(``src/artifacts/code_review.py::hold_error``) before anything runs. A\n``viewer``-mode caller's FIRST read (no cached result for them yet)\ncomputes that caller's own rows on the spot rather than answering ``404``\n\u2014 it runs the artifact's queries as the caller, subject to the same\nrefresh cooldown and daily refresh cap a manual refresh is (``409`` once\nthe daily cap is exhausted). ``artifact.data_mode == \"none\"`` is ``409\ndata_disabled``; an unknown query ``name`` is ``404 no_such_query``; a\nknown query with genuinely no result (after the compute-on-read above has\nhad its chance) is ``404 no_snapshot``. The result's ``error`` field\ncarries a failed or entitlement-denied query's message \u2014 such a query\nstill answers ``200`` with its rows emptied out, which without ``error``\nwould read indistinguishably from \"the query ran and found nothing\".",
+        "description": "One published query's current result, as the CALLER would see it.\n\nDeclared after ``/data``/``/data/refresh`` so a literal path segment is\nnever mistaken for a query ``name``. Mirrors the reader host's\n``/data/{name}`` gate: a ``shared`` artifact answers only while its\nbacking account's audience still covers the current sharing (``409\naudience_exceeded``); a held security check of a ``viewer``-mode version\nrefuses with ``409`` (``src/artifacts/code_review.py::hold_error``)\nbefore anything runs. Where the instance computes per-reader numbers on\nread (``artifact_live_direct``), every ``viewer``-mode read computes the\nquery fresh for the caller and keeps nothing: it costs one open of the\ncaller's daily allowance for the report (``429\ndirect_open_quota_exhausted`` once spent, ``429 direct_open_busy`` while\ntoo many of the caller's opens run, ``503 query_slots_busy`` when no query\nslot frees in time), a repeated or retried read computes and costs again,\nand a read the caller abandons stops (``409 compute_cancelled``).\n``refreshed_at`` is when it was computed; ``stale_seconds`` and ``due``\nare absent. Otherwise a ``viewer``-mode query answers as the caller's own\nkept result, and a caller's FIRST read computes it on the spot, subject\nto the same refresh cooldown and daily refresh cap a manual refresh is\n(``409`` once the daily cap is exhausted). ``compute=false`` never\ncomputes: it reads only a stored result, runs nothing and requests no\nsecurity review (a query needing a connection the caller lacks still\nanswers with that error, as by default). ``artifact.data_mode ==\n\"none\"`` is ``409 data_disabled``; an unknown query ``name`` is ``404\nno_such_query``; a known query with genuinely no result is ``404\nno_snapshot``. A query over its row cap is ``422 row_cap_exceeded``. The\nresult's ``error`` field carries a failed or entitlement-denied query's\nmessage \u2014 such a query still answers ``200`` with its rows emptied out,\nwhich without ``error`` would read indistinguishably from \"the query ran\nand found nothing\".",
         "operationId": "get_data_query_api_artifacts__artifact_id__data__name__get",
         "parameters": [
           {
@@ -259600,6 +261693,18 @@
             "schema": {
               "title": "Name",
               "type": "string"
+            }
+          },
+          {
+            "description": "False answers only from a result already stored for the caller and never runs the query: a viewer-mode query with none answers `404 no_snapshot`, except one that needs a connection the caller has not made, which answers as a normal read does (200 with the connection error and no rows).",
+            "in": "query",
+            "name": "compute",
+            "required": false,
+            "schema": {
+              "default": true,
+              "description": "False answers only from a result already stored for the caller and never runs the query: a viewer-mode query with none answers `404 no_snapshot`, except one that needs a connection the caller has not made, which answers as a normal read does (200 with the connection error and no rows).",
+              "title": "Compute",
+              "type": "boolean"
             }
           },
           {
@@ -259655,7 +261760,7 @@
     },
     "/api/artifacts/{artifact_id}/data/{name}/runs": {
       "post": {
-        "description": "Run a verified-metric entry with the caller's own filters, or a sql entry with the caller's own parameters.\n\n`200` with the result when an identical run is cached; `202` with the\n`run_key` and `result_url` to poll when it was queued (`shared` mode) or is\nalready in flight; `viewer` mode runs inline as the caller. Filters must be\nones the entry (`reader_filters`), the approved contract and the metric\nowner's live policy all allow (`403 filter_not_allowed`); values are typed\nand never coerced (`422 invalid_filters`). A sql entry that declares\nparameters takes `params` instead (`422 invalid_parameter_value`,\n`parameter_out_of_range`, `unexpected_parameter`). Counts against the artifact's and\nthe data identity's hourly filtered-run budgets and the daily refresh cap\n(`429`); a cache hit or a wait on an in-flight run costs nothing.",
+        "description": "Run a verified-metric entry with the caller's own filters, or a sql entry with the caller's own parameters.\n\n`200` with the result when an identical run is cached; `202` with the\n`run_key` and `result_url` to poll when it was queued (`shared` mode) or is\nalready in flight; `viewer` mode runs inline as the caller. Where the\ninstance computes per-reader numbers on read (`artifact_live_direct`), a\n`viewer`-mode run is computed fresh and answered at once with `status`\n`ready` or `failed` (`error`, `error_code`) and nothing is kept: no\n`result_url`, `expires_at` or `result_id`, and its `run_key` (`fresh-...`)\nnames the variant but cannot be read back. Each such run, a retry\nincluded, costs one filtered run of the caller's daily allowance for the\nreport and of the identity's and the artifact's hourly limits (`429`).\nFilters must be ones the entry (`reader_filters`), the approved contract\nand the metric owner's live policy all allow (`403 filter_not_allowed`);\nvalues are typed and never coerced (`422 invalid_filters`). A sql entry\nthat declares parameters takes `params` instead (`422\ninvalid_parameter_value`, `parameter_out_of_range`, `unexpected_parameter`).\nOtherwise it counts against the artifact's and the data identity's hourly\nfiltered-run budgets and the daily refresh cap (`429`); a cache hit or a\nwait on an in-flight run costs nothing.",
         "operationId": "create_filtered_run_api_artifacts__artifact_id__data__name__runs_post",
         "parameters": [
           {
@@ -259749,7 +261854,7 @@
     },
     "/api/artifacts/{artifact_id}/data/{name}/runs/{run_key}": {
       "get": {
-        "description": "One filtered run's state: `202` while it runs, `200` with rows and the\nverification projection when ready (or failed, with `error`). Only the\nprincipal that started the run can read it; an expired run is\n`404 run_not_found`. Every serve re-checks the artifact's access, the\napproval, the owner's live policy and the identity's table grants.",
+        "description": "One filtered run's state: `202` while it runs, `200` with rows and the\nverification projection when ready (or failed, with `error`). Only the\nprincipal that started the run can read it; an expired run is\n`404 run_not_found`. Every serve re-checks the artifact's access, the\napproval, the owner's live policy and the identity's table grants. A\n`fresh-...` key names a run computed on read, which is never kept:\n`404 run_not_found`.",
         "operationId": "get_filtered_run_api_artifacts__artifact_id__data__name__runs__run_key__get",
         "parameters": [
           {
@@ -267504,6 +269609,62 @@
         ]
       }
     },
+    "/api/brain/overview": {
+      "get": {
+        "description": "Your Brain: what the caller's Brain holds, in the caller's reach, part by part (Conversations, Learning, Your Brain, Answers). Each page has its id, label and link, and a count with its noun where one exists (company memory facts that reach the caller, their notes, metrics, terms, models, certified queries, Brain pages). `waiting` counts what waits on the caller on Needs review, `domains` lists the domains the caller sees with their facts and metrics, and `admin` (admins on a full-surface credential only) adds totals across all people, the headline Brain Score while `brain_score` is on and, for a caller who may read transcripts, the conversations analysed. Behind the `brain_home` switch and `knowledge` (`404 brain_home_disabled` while off). A person's own sign-in, token, chat or connector.",
+        "operationId": "brain_overview_api_brain_overview_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrainOverviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Brain Overview",
+        "tags": [
+          "brain"
+        ]
+      }
+    },
     "/api/broker/agnes-api": {
       "post": {
         "description": "Replay a main-CLI request under the ticket's resolved identity.",
@@ -273684,7 +275845,7 @@
     },
     "/api/chat/{chat_id}/question-offer": {
       "get": {
-        "description": "The open knowledge question offered in the caller's own conversation, if one was. `offer` is null when none\nwas. Needs `memory_question_offers` on (`404 question_offers_disabled` otherwise).",
+        "description": "The open knowledge question offered in the caller's own conversation, if one was. `offer` is null when none\nwas. Needs corporate memory (`corporate_memory_v2`) on and chat user memory available\n(`404 question_offers_disabled` otherwise).",
         "operationId": "get_question_offer_api_chat__chat_id__question_offer_get",
         "parameters": [
           {
@@ -273982,7 +276143,7 @@
     },
     "/api/collections/search": {
       "get": {
-        "description": "Hybrid search across the caller's accessible collections.\n\nFail-closed: only the caller's granted collections are searched; an\noptional ``corpus_id`` narrows to one (ignored if not accessible). Declared\nbefore ``/{collection_id}`` so ``search`` isn't captured as a collection id.\n\nThe response carries ``retrieval`` (``hybrid | lexical_only``) so clients\ncan tell semantic-scored results from the lexical-only degradation that\nkicks in when the embeddings extra is not installed (#898).\n\nAn empty result also carries ``searched_collections`` and a ``hint``.\nNothing in a bare ``[]`` separates \"you cannot see any collection\" from\n\"your words are not in the text\", and an agent handed that ambiguity\npicks the scarier reading: observed live, a chat agent searched six\nways, found nothing, and told the owner of the file \"I don't have\naccess to your files or collections\" \u2014 which then became the\nconversation's permanent title. The count is what makes the difference\ncheckable, and the hint names the three engine behaviors that make a\nreasonable query miss (see ``src.ingest.retrieval``).\n\n``body_only=true`` returns only passages whose text matched: the file-name\nfallback is skipped, so files matched by name cannot take the ``k`` slots\na caller listing content matches needs.\n\nVery large corpora are bounded server-side: candidate selection runs in\nSQL under ``min(knowledge.retrieval.max_candidate_chunks,\ncollections.search_max_chunks)`` (P0 OOM fix 2026-09 \u00d7 #2151 \u2014 see\n``src.ingest.retrieval``'s \"Scale bounds\"). When that bound is hit the\nresponse carries ``truncated: true`` (plus ``truncated_cap`` and a\n``truncated_note``) and the additive ``candidates_capped: true`` \u2014\nthe same event under both names \u2014 instead of ranking every accessible\nchunk; narrow with ``corpus_id`` or a more specific query to search the\nexcluded rest. A query with no usable term to narrow BY that still hits\nthe bound is refused with a typed ``422 search_query_too_broad`` rather\nthan ranking an arbitrary slice \u2014 and so is a capped scan that ranked\nNOTHING (``reason: \"capped_no_match\"``), which used to come back as a\nplain empty list that no caller could tell from \"no such document\nexists\". A search backend outage answers a typed ``503\nsearch_unavailable`` instead of an anonymous server error.\n\n``path_prefix`` narrows the search to files under one folder within the\ncollections in scope \u2014 a crawled bucket is routinely ONE collection\nholding every client's documents, so ``corpus_id`` alone could not\nexpress \"only this engagement's folder\".\n\n``format`` (repeatable) narrows the search to files whose extension is one\nof the given values (``pdf``, ``docx``, ``md`` ...; case-insensitive, no\ndot). It is applied while candidates are selected, not to the top ``k``\nafterwards, so a format filter never hides a real match. Blank values mean\nno filter; a value that is not a short alphanumeric extension, or more than\n``MAX_FORMATS`` values, is a 422. The applied list is echoed in\n``searched_in.formats`` (``null`` when unfiltered).",
+        "description": "Hybrid search across the caller's accessible collections.\n\nFail-closed: only the caller's granted collections are searched; an\noptional ``corpus_id`` narrows to one (ignored if not accessible). Declared\nbefore ``/{collection_id}`` so ``search`` isn't captured as a collection id.\n\nThe response carries ``retrieval`` (``hybrid | lexical_only``) so clients\ncan tell semantic-scored results from the lexical-only degradation that\nkicks in when the embeddings extra is not installed (#898).\n\nAn empty result also carries ``searched_collections`` and a ``hint``.\nNothing in a bare ``[]`` separates \"you cannot see any collection\" from\n\"your words are not in the text\", and an agent handed that ambiguity\npicks the scarier reading: observed live, a chat agent searched six\nways, found nothing, and told the owner of the file \"I don't have\naccess to your files or collections\" \u2014 which then became the\nconversation's permanent title. The count is what makes the difference\ncheckable, and the hint names the three engine behaviors that make a\nreasonable query miss (see ``src.ingest.retrieval``).\n\n``body_only=true`` returns only passages whose text matched: the file-name\nfallback is skipped, so files matched by name cannot take the ``k`` slots\na caller listing content matches needs.\n\nVery large corpora are bounded server-side: candidate selection runs in\nSQL under ``min(knowledge.retrieval.max_candidate_chunks,\ncollections.search_max_chunks)`` (P0 OOM fix 2026-09 \u00d7 #2151 \u2014 see\n``src.ingest.retrieval``'s \"Scale bounds\"). When that bound is hit the\nresponse carries ``truncated: true`` (plus ``truncated_cap`` and a\n``truncated_note``) and the additive ``candidates_capped: true`` \u2014\nthe same event under both names \u2014 instead of ranking every accessible\nchunk; narrow with ``corpus_id`` or a more specific query to search the\nexcluded rest. A query with no usable term to narrow BY that still hits\nthe bound is refused with a typed ``422 search_query_too_broad`` rather\nthan ranking an arbitrary slice \u2014 and so is a capped scan that ranked\nNOTHING (``reason: \"capped_no_match\"``), which used to come back as a\nplain empty list that no caller could tell from \"no such document\nexists\". A search backend outage answers a typed ``503\nsearch_unavailable`` instead of an anonymous server error.\n\n``path_prefix`` narrows the search to files under one folder within the\ncollections in scope \u2014 a crawled bucket is routinely ONE collection\nholding every client's documents, so ``corpus_id`` alone could not\nexpress \"only this engagement's folder\".\n\n``format`` (repeatable) narrows the search to files whose extension is one\nof the given values (``pdf``, ``docx``, ``md`` ...; case-insensitive, no\ndot). It is applied while candidates are selected, not to the top ``k``\nafterwards, so a format filter never hides a real match. Blank values mean\nno filter; a value that is not a short alphanumeric extension, or more than\n``MAX_FORMATS`` values, is a 422. The applied list is echoed in\n``searched_in.formats`` (``null`` when unfiltered).\n\n``count_mentions`` (repeatable, rollout switch ``collections_mention_count``)\nadds a ``mentions`` block: how many readable documents in the same scope\ncontain any of the given words or phrases, whole and exact, plus their\nontology names while ``ontology_query_map`` is on. ``status`` is\n``complete``, ``incomplete`` (``time_limit``, or ``unread_files`` when some\nfiles have no searchable text, so ``documents`` is a lower bound) or\n``unavailable`` (``switched_off``, ``requires_postgres``). ``listed`` holds\nup to 50 of the documents, each with one passage to cite. Documents whose\ntext is withheld from the caller are neither counted nor listed.",
         "operationId": "search_collections_api_collections_search_get",
         "parameters": [
           {
@@ -274068,6 +276229,27 @@
               "default": false,
               "title": "Body Only",
               "type": "boolean"
+            }
+          },
+          {
+            "description": "Also count the readable documents that contain any of these words or phrases. Repeat the parameter for several, e.g. `?count_mentions=incident&count_mentions=incidents`.",
+            "in": "query",
+            "name": "count_mentions",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Also count the readable documents that contain any of these words or phrases. Repeat the parameter for several, e.g. `?count_mentions=incident&count_mentions=incidents`.",
+              "title": "Count Mentions"
             }
           },
           {
@@ -281025,6 +283207,107 @@
         ]
       }
     },
+    "/api/data-apps/{slug}/trust": {
+      "get": {
+        "description": "Whether the data behind ``period``'s numbers can be trusted, from the app's own check.\n\nThe app declares which read action answers this in ``trust`` in ``agnes-config/views.json``;\nit runs as the person asking. The app page shows an Old data bar or a Not ready stop from it.",
+        "operationId": "read_data_app_trust_api_data_apps__slug__trust_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The month as YYYY-MM; the month being closed when omitted.",
+            "in": "query",
+            "name": "period",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The month as YYYY-MM; the month being closed when omitted.",
+              "title": "Period"
+            }
+          },
+          {
+            "description": "The page on screen; a page the check doesn't cover isn't asked about.",
+            "in": "query",
+            "name": "tab",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page on screen; a page the check doesn't cover isn't asked about.",
+              "title": "Tab"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppTrustOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Data App Trust",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
     "/api/data-apps/{slug}/ui-commands": {
       "get": {
         "operationId": "poll_data_app_ui_commands_api_data_apps__slug__ui_commands_get",
@@ -281563,7 +283846,7 @@
     },
     "/api/data-packages/{slug}/access-requests": {
       "post": {
-        "description": "Ask the operator's own approval process for access to restricted tables of a data package.\n\n`tables` are table ids of the package that are restricted for the caller; an empty list asks for the\npackage itself and is accepted only for a package that is not shared with the caller. The reason is plain\ntext of at most 500 characters. A destination of `url` answers the address to open (`409\naccess_request_destination_invalid` when the URL template is not a valid https address); a destination of\n`webhook` delivers the request signed, and answers `502 access_request_delivery_failed` when the receiver\ncannot be reached after three attempts. The request only reaches the operator; it never grants access.\nOnly a browser session can file it. A person's CLI login token or personal token is accepted only while the\n`agent_surface_parity` switch is on (it is off by default), and a chat sandbox's credential is refused.\nOne open request per reader, package and table: tables that already have a pending or opened request are\nnot filed again, and `requests` lists every request that covers the submission (the new one first) with\n`created` true when a new one was filed. A declined request does not block a new one. Answers `404\naccess_requests_off` while the switch is off or no destination is set up.",
+        "description": "Ask the operator's own approval process for access to restricted tables of a data package.\n\n`tables` are table ids of the package that are restricted for the caller; an empty list asks for the\npackage itself and is accepted only for a package that is not shared with the caller. The reason is plain\ntext of at most 500 characters. A destination of `url` answers the address to open (`409\naccess_request_destination_invalid` when the URL template is not a valid https address); a destination of\n`webhook` delivers the request signed, and answers `502 access_request_delivery_failed` when the receiver\ncannot be reached after three attempts. The request only reaches the operator; it never grants access.\nA browser session, a person's CLI login token or their personal token can file it; a chat sandbox's\ncredential is refused.\nOne open request per reader, package and table: tables that already have a pending or opened request are\nnot filed again, and `requests` lists every request that covers the submission (the new one first) with\n`created` true when a new one was filed. A declined request does not block a new one. Answers `404\naccess_requests_off` while the switch is off or no destination is set up.",
         "operationId": "create_access_request_api_data_packages__slug__access_requests_post",
         "parameters": [
           {
@@ -296146,7 +298429,7 @@
         ]
       },
       "put": {
-        "description": "Store (or rotate) the caller's per-user secret for this source.\n\nThe value is Fernet-encrypted at rest in ``mcp_user_secrets`` using\nthe same vault key as the shared secrets table; if you wonder where\nyour token lives, it's in there. Cleartext is never returned.",
+        "description": "Store (or rotate) the caller's per-user secret for this source.\n\nThe value is Fernet-encrypted at rest in ``mcp_user_secrets`` using\nthe same vault key as the shared secrets table; if you wonder where\nyour token lives, it's in there. Cleartext is never returned.\n\nAnswers ``409 mcp_source_changed`` when the source's address or sign-in\nmethod changed while the secret was being saved; nothing is stored.",
         "operationId": "set_my_secret_api_mcp_sources__source_id__my_secret_put",
         "parameters": [
           {
@@ -298923,6 +301206,80 @@
         ]
       }
     },
+    "/api/me/home/candidates/{artifact_id}/{name}/value": {
+      "get": {
+        "description": "One query's value for a preview in Add a number, as the caller may read it now: the report's shared result,\nor the caller's own kept per-reader result, computed on a first read exactly like a refresh. It never computes a\nquery on every read, so browsing the gallery spends none of the caller's daily opens. `404 artifact_not_found`\nwhen the artifact is gone or not readable; otherwise the same answers and errors as\n`GET /api/artifacts/{id}/data/{name}` gives without computing on read.",
+        "operationId": "candidate_value_api_me_home_candidates__artifact_id___name__value_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactQueryResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Candidate Value",
+        "tags": [
+          "me-home"
+        ]
+      }
+    },
     "/api/me/home/day/brief": {
       "post": {
         "description": "A short cited brief on one of the caller's meetings or issues from\ntoday's Home lists, written on request from what their own connections\nreturn (the item, the meeting's previous occurrence, related issues) and\nthe Home numbers the page sends, and kept for the rest of the day.",
@@ -299908,6 +302265,71 @@
           }
         },
         "summary": "Delete Pin",
+        "tags": [
+          "me-home"
+        ]
+      }
+    },
+    "/api/me/home/pins/{pin_id}/value": {
+      "get": {
+        "description": "One artifact pin's value as its owner may read it now: the report's shared result, or the owner's own kept\nper-reader result, computed on a first read exactly like a refresh. It never computes a query on every read, so\nloading Home spends none of the owner's daily opens. `404 pin_not_found` for a pin that is not the caller's\nartifact pin, `404 artifact_not_found` when the artifact is gone or no longer readable; otherwise the same\nanswers and errors as `GET /api/artifacts/{id}/data/{name}` gives without computing on read.",
+        "operationId": "pin_value_api_me_home_pins__pin_id__value_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pin_id",
+            "required": true,
+            "schema": {
+              "title": "Pin Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactQueryResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Pin Value",
         "tags": [
           "me-home"
         ]
@@ -301990,7 +304412,7 @@
     },
     "/api/me/preferences/approval-level": {
       "get": {
-        "description": "Your default approval level for every agent you use. `ask` until you choose otherwise. `limit` is the highest level the instance admin allows (`features.approval_level_limit`) and `effective` your level held to it. With `agent_surface_parity` on, also readable with the CLI login token and your Claude connector; never from an agent run.",
+        "description": "Your default approval level for every agent you use. `ask` until you choose otherwise. `limit` is the highest level the instance admin allows (`features.approval_level_limit`) and `effective` your level held to it. Also readable with the CLI login token and your Claude connector; never from an agent run.",
         "operationId": "get_approval_level_api_me_preferences_approval_level_get",
         "parameters": [
           {
@@ -302044,7 +304466,7 @@
         ]
       },
       "put": {
-        "description": "Choose your default approval level. Only you, signed in, can change it: never an agent or a token. A level above the instance limit is refused (`400 approval_level_above_instance_limit`). With `agent_surface_parity` on, also with your own full-surface personal token (`agnes agent approval-level set`); never with the CLI login token, a Claude connector or an agent run.",
+        "description": "Choose your default approval level. Only you can change it, signed in or with your own full-surface personal token (`agnes agent approval-level set`); never with the CLI login token, a Claude connector or an agent run. A level above the instance limit is refused (`400 approval_level_above_instance_limit`).",
         "operationId": "set_approval_level_api_me_preferences_approval_level_put",
         "parameters": [
           {
@@ -302110,7 +304532,7 @@
     },
     "/api/me/preferences/approval-level/agents/{agent_id}": {
       "get": {
-        "description": "Your approval level for one agent you own or that is shared with you. With `agent_surface_parity` on, also readable with the CLI login token and your Claude connector.",
+        "description": "Your approval level for one agent you own or that is shared with you. Also readable with the CLI login token and your Claude connector.",
         "operationId": "get_agent_approval_level_api_me_preferences_approval_level_agents__agent_id__get",
         "parameters": [
           {
@@ -302173,7 +304595,7 @@
         ]
       },
       "put": {
-        "description": "Set your approval level for one agent, or null to use your default. It applies to you only, also on an agent shared with you. A level above the instance limit is refused (`400 approval_level_above_instance_limit`). With `agent_surface_parity` on, also with your own full-surface personal token; never with the CLI login token, a Claude connector or an agent run.",
+        "description": "Set your approval level for one agent, or null to use your default. It applies to you only, also on an agent shared with you. A level above the instance limit is refused (`400 approval_level_above_instance_limit`). Also with your own full-surface personal token; never with the CLI login token, a Claude connector or an agent run.",
         "operationId": "set_agent_approval_level_api_me_preferences_approval_level_agents__agent_id__put",
         "parameters": [
           {
@@ -304898,7 +307320,7 @@
     },
     "/api/memory/curated-questions": {
       "get": {
-        "description": "The open knowledge questions in the domains you curate, for reading: an admin who may read conversation\ntranscripts sees every question that has a domain, any other caller only the domains their curation grants name\n(curators already read their domains' conversation evidence). Same rows as `GET /api/memory/open-questions` without the conversations they came from (`samples` is\nempty) and without merge suggestions; answering, dismissing and every other change stay admin-only. A question\nwith no domain set by an admin is not listed (a suggested domain does not count unless question asks are on and\nit clears the confidence bar, `domain_confident`), and while curator routing is\non an entry that is not a question is left out. While business-owner routing is on\n(`memory_business_owner_routing`), a Decision Owner also sees the questions of the domains they hold decision\nrights on, limited to the questions that reach them. Needs a curation grant or, with business-owner routing on,\ndecision rights (`403 not_a_curator`).",
+        "description": "The open knowledge questions in the domains you curate, for reading: an admin who may read conversation\ntranscripts sees every question that has a domain, any other caller only the domains their curation grants name\n(curators already read their domains' conversation evidence). Same rows as `GET /api/memory/open-questions` without the conversations they came from (`samples` is\nempty) and without merge suggestions; answering, dismissing and every other change stay admin-only. A question\nwith no domain set by an admin is not listed (a suggested domain does not count unless it clears the confidence\nbar, `domain_confident`), and an entry that is not a question is left out. A Decision Owner also sees the\nquestions of the domains they hold decision rights on, limited to the questions that reach them. Needs a\ncuration grant or decision rights (`403 not_a_curator`).",
         "operationId": "list_curated_open_questions_api_memory_curated_questions_get",
         "parameters": [
           {
@@ -305185,7 +307607,7 @@
     },
     "/api/memory/improvements": {
       "get": {
-        "description": "The Improvement Summary: what was improved in a period, for release notes. Admin only.\n\nCompany decisions confirmed in the period, company-wide memory items and semantic-layer proposals approved in\nit (most supported first), and open knowledge questions answered or decided in it with how many people asked\n(most first). A question whose wording names a person, pay, health, a client or another sensitive subject is\ncounted in `questions_not_listed` instead of listed. At most 100 of each. `markdown` is the same summary ready\nto paste. Admins with transcript access only, like the open questions it lists. The period is at most 92 days (`422 period_too_long`, `422 empty_period`). `404 not_found` while\ndeciding in place (`memory_question_decide`) is off.",
+        "description": "The Improvement Summary: what was improved in a period, for release notes. Admin only.\n\nCompany decisions confirmed in the period, company-wide memory items and semantic-layer proposals approved in\nit (most supported first), and open knowledge questions answered or decided in it with how many people asked\n(most first). A question whose wording names a person, pay, health, a client or another sensitive subject is\ncounted in `questions_not_listed` instead of listed. At most 100 of each. `markdown` is the same summary ready\nto paste. Admins with transcript access only, like the open questions it lists. The period is at most 92 days (`422 period_too_long`, `422 empty_period`). `404 not_found` while\ncorporate memory (`corporate_memory_v2`) is off.",
         "operationId": "get_memory_improvements_api_memory_improvements_get",
         "parameters": [
           {
@@ -305661,7 +308083,7 @@
     },
     "/api/memory/open-questions": {
       "get": {
-        "description": "Open knowledge questions: what people needed the organisation to have decided, and it had not.\n\nOne row per group of paraphrased questions, most people first. A question gathers the `knowledge_missing`\nmemory signals whose wording matches once case and spacing are ignored; questions join one group when their\nconversations share a dominant Conversation Topic and their wording overlaps, or when an admin merged them, and\nleave it when an admin splits one out. `wordings` lists every question in the group with its own counts; the\ngroup's `signals`, `distinct_users` and `conversations` count them together, and `question_id` and `subject`\nare the most-asked wording's. Answering, dismissing or deciding a group closes every question in it, and a\nlater paraphrase joins the closed group. A closed group is open again (`reopened`) when a conversation no\ndecision considered asks one of its questions after the decision. `domain` is the group's owning domain with\nthe people who hold decision rights on it. On an open group, `suggested_merges` names the other open groups\nworded alike that were not grouped, also across Conversation Topics (sharing at least two content words\nand 60% of the shorter wording's, and neither negated where the other is not), at most six, closest\nfirst, then the open groups close in meaning (a stored bge-m3 embedding at cosine 0.75\nor more), for an admin to merge; nothing is merged until they do. While curator routing is on\n(`memory_curator_routing`), groups sort by distinct people, then conversations, then the longest waiting;\n`suggested_merges` names every other open group in the same cluster of alike wordings, then those close in\nmeaning; a group with no domain\nset gets a suggested one (`domain_suggested`); `is_question` is false for an entry that states something is\nmissing rather than asks; and `linked_gaps` names the open source gaps that would answer it. Pass\n`include_decided=true` to list answered, dismissed and decided groups too. `total` counts every matching group\nbefore `limit`, so a caller can tell a full page from the whole list. A decided group names the company decision that answered it (`decision_id`, `decision_title`).\nAdmin only.",
+        "description": "Open knowledge questions: what people needed the organisation to have decided, and it had not.\n\nOne row per group of paraphrased questions, most people first. A question gathers the `knowledge_missing`\nmemory signals whose wording matches once case and spacing are ignored; questions join one group when their\nconversations share a dominant Conversation Topic and their wording overlaps, or when an admin merged them, and\nleave it when an admin splits one out. `wordings` lists every question in the group with its own counts; the\ngroup's `signals`, `distinct_users` and `conversations` count them together, and `question_id` and `subject`\nare the most-asked wording's. Answering, dismissing or deciding a group closes every question in it, and a\nlater paraphrase joins the closed group. A closed group is open again (`reopened`) when a conversation no\ndecision considered asks one of its questions after the decision. `domain` is the group's owning domain with\nthe people who hold decision rights on it. On an open group, `suggested_merges` names the other open groups\nworded alike that were not grouped, also across Conversation Topics (sharing at least two content words\nand 60% of the shorter wording's, and neither negated where the other is not), at most six, closest\nfirst, then the open groups close in meaning (a stored bge-m3 embedding at cosine 0.75\nor more), for an admin to merge; nothing is merged until they do. Groups sort\nby distinct people, then conversations, then the longest waiting;\n`suggested_merges` names every other open group in the same cluster of alike wordings, then those close in\nmeaning; a group with no domain\nset gets a suggested one (`domain_suggested`); `is_question` is false for an entry that states something is\nmissing rather than asks; and `linked_gaps` names the open source gaps that would answer it. Pass\n`include_decided=true` to list answered, dismissed and decided groups too. `total` counts every matching group\nbefore `limit`, so a caller can tell a full page from the whole list. A decided group names the company decision that answered it (`decision_id`, `decision_title`).\nAdmin only.",
         "operationId": "list_memory_open_questions_api_memory_open_questions_get",
         "parameters": [
           {
@@ -305739,7 +308161,7 @@
     },
     "/api/memory/open-questions/domain-confirmations": {
       "post": {
-        "description": "Confirm the suggested domain of each listed open knowledge question's group, so its curators see it.\n\nA group with no domain set takes the domain suggested for it (`domain_suggested`); a group that already has a\ndomain or has no suggestion is left as it is. `confirmed` counts the groups that took their suggestion. Admin\nonly. `404 question_not_found` when none of the ids is known; `404 not_found` while curator routing\n(`memory_curator_routing`) is off.",
+        "description": "Confirm the suggested domain of each listed open knowledge question's group, so its curators see it.\n\nA group with no domain set takes the domain suggested for it (`domain_suggested`); a group that already has a\ndomain or has no suggestion is left as it is. `confirmed` counts the groups that took their suggestion. Admin\nonly. `404 question_not_found` when none of the ids is known; `404 not_found` while company memory\n(`corporate_memory_v2`) is off.",
         "operationId": "confirm_memory_open_question_domains_api_memory_open_questions_domain_confirmations_post",
         "parameters": [
           {
@@ -306217,7 +308639,7 @@
     },
     "/api/memory/open-questions/{question_id}/draft": {
       "post": {
-        "description": "Ask Agnes to draft an answer to an open knowledge question, with the destination it suggests. Admin only.\n\nOne model call reads only the group's wordings, its Conversation Topics, its domain and how many people asked;\nno conversation text is sent; its cost is recorded under purpose `open_question_draft` for the caller, who\nmay draft 20 times an hour (`429 rate_limited`). `destination` is `decision` for a business call or rule, `metric` for how a\nnumber is defined and `memory` for a fact, with a one-sentence `reason`; the admin still picks. Nothing is\nstored. On no configured model or a failed call `answer` is null and `failure` says why. `409 question_decided`\nfor a closed question. `404 not_found` while deciding in place (`memory_question_decide`) is off.",
+        "description": "Ask Agnes to draft an answer to an open knowledge question, with the destination it suggests. Admin only.\n\nOne model call reads only the group's wordings, its Conversation Topics, its domain and how many people asked;\nno conversation text is sent; its cost is recorded under purpose `open_question_draft` for the caller, who\nmay draft 20 times an hour (`429 rate_limited`). `destination` is `decision` for a business call or rule, `metric` for how a\nnumber is defined and `memory` for a fact, with a one-sentence `reason`; the admin still picks. Nothing is\nstored. On no configured model or a failed call `answer` is null and `failure` says why. `409 question_decided`\nfor a closed question. `404 not_found` while corporate memory (`corporate_memory_v2`) is off.",
         "operationId": "draft_memory_open_question_answer_api_memory_open_questions__question_id__draft_post",
         "parameters": [
           {
@@ -306282,7 +308704,7 @@
     },
     "/api/memory/open-questions/{question_id}/resolution": {
       "post": {
-        "description": "Decide an open knowledge question in one step and tell the people who asked. Admin only.\n\n`target` says where the approved `text` goes. `memory`: the answer path, a memory signal that reaches review as\na proposal with its checks. `decision`: a company decision in the caller's name in the question's domain\n(`title` defaults to the question), which closes the question as decided; it needs decision rights on that\ndomain (`403 decision_rights_required`). `metric`: a note appended to the existing metric at `metric_address`,\nproposed for semantic review (`409 feature_disabled` while annotations are off), and the question closes as\nanswered. For `decision` and `metric`, every person who asked, except the caller, is notified now with their own\nwording when they can see the result; `notified` counts them. For `memory` nobody is notified yet: the askers are\ntold when the proposal is applied, by a reviewer or by policy, and never if it is rejected. `409 question_decided` for a closed question or one being decided at the same\nmoment. `404 not_found` while deciding in place (`memory_question_decide`) is off.",
+        "description": "Decide an open knowledge question in one step and tell the people who asked. Admin only.\n\n`target` says where the approved `text` goes. `memory`: the answer path, a memory signal that reaches review as\na proposal with its checks. `decision`: a company decision in the caller's name in the question's domain\n(`title` defaults to the question), which closes the question as decided; it needs decision rights on that\ndomain (`403 decision_rights_required`). `metric`: a note appended to the existing metric at `metric_address`,\nproposed for semantic review (`409 feature_disabled` while annotations are off), and the question closes as\nanswered. For `decision` and `metric`, every person who asked, except the caller, is notified now with their own\nwording when they can see the result; `notified` counts them. For `memory` nobody is notified yet: the askers are\ntold when the proposal is applied, by a reviewer or by policy, and never if it is rejected. `409 question_decided` for a closed question or one being decided at the same\nmoment. `404 not_found` while corporate memory (`corporate_memory_v2`) is off.",
         "operationId": "resolve_memory_open_question_api_memory_open_questions__question_id__resolution_post",
         "parameters": [
           {
@@ -306534,7 +308956,7 @@
     },
     "/api/memory/owner-digest": {
       "get": {
-        "description": "What waits on you as an owner of a memory domain, passed-on items first, then the most asked and the oldest:\nthe open questions you were asked, the memory proposals you may decide and the open Decision Requests for the\ndomains you hold decision rights on. The same list as your Owner digest notification, read now. Only your own\nitems; `404 not_found` while business-owner routing (`memory_business_owner_routing`) is off.",
+        "description": "What waits on you as an owner of a memory domain, passed-on items first, then the most asked and the oldest:\nthe open questions you were asked, the memory proposals you may decide and the open Decision Requests for the\ndomains you hold decision rights on. The same list as your Owner digest notification, read now. Only your own\nitems; `404 not_found` while corporate memory (`corporate_memory_v2`) is off.",
         "operationId": "get_my_owner_digest_api_memory_owner_digest_get",
         "parameters": [
           {
@@ -306939,7 +309361,7 @@
         ]
       },
       "patch": {
-        "description": "Approve (optionally with edits) or reject a memory proposal. Approval applies it to the item store.\n\nA curator rejects only a proposal whose domains are all domains they curate. A curator approves only when they\nalso curate every domain the approval touches: the domains after any edit, and the current domains of the\nitem it updates or retires and of every item a conflict resolution retires. A reject ignores edits.\n\nA semantic-layer finding (`target_kind=semantic_model`) is decided by an admin, or by the owner of the metric\nit is about when it is organisation-wide: approving it writes a semantic annotation, returned as `annotation`,\nand `new_text` is the one field an approval may edit.\n\n`expected_statement` and `expected_title`, when sent with an approval of a memory proposal, are the wording the\napprover was looking at; if someone edited the statement meanwhile the answer is `409 statement_changed` and\nnothing is applied. A proposal with a `suggested_scope` approved without `scope` applies at that suggested\nscope. An update or conflict resolution whose current item was retired answers\n`409 target_not_active` unless `as_new_item` is sent, which adds its statement as a new item instead; a retire\nproposal whose item is already retired closes as applied without changing it.\n\nA skill proposal (`target_kind=skill`) is decided by an admin. Approving one applies it: a new skill is\npublished to the Store as an organisation skill (listed for everyone once the Store's review approves it) and\ninstalled for `groups`, an update to a Store skill becomes\na pending Store version, and an update to a curated-marketplace skill is recorded for its maintainers to apply;\nthe proposal's `skill.applied` says which. Approval answers `409 skill_apply_unavailable` while skill checks\nand apply are off, `409 skill_checks_running` while its checks run, `409 skill_not_checked` before\nany check run, `409 skill_check_incomplete` when its last check run did not finish (the daily budget ran out or a\nrun failed), `409 skill_check_failed` when a check got\nworse with the skill, `409 skill_store_blocked` when the Store's safety review refuses it, `409\nskill_target_pending` while the Store skill it updates has a version under review, and `422\nskill_groups_required` for a new skill without `groups`. Every decision on a skill proposal answers `404\nproposal_not_found` while the `session_analysis_skill_proposals` switch is off.\n\nA source gap (`target_kind=source_gap`) is decided by an admin: `reject` dismisses it, and while curator\nrouting (`memory_curator_routing`) is on, `approve` resolves a gap that needs a fix at the source\n(`gap_kind=fix`); any other approval of a gap answers `409 source_gap_needs_promotion`.",
+        "description": "Approve (optionally with edits) or reject a memory proposal. Approval applies it to the item store.\n\nA curator rejects only a proposal whose domains are all domains they curate. A curator approves only when they\nalso curate every domain the approval touches: the domains after any edit, and the current domains of the\nitem it updates or retires and of every item a conflict resolution retires. A reject ignores edits.\n\nA semantic-layer finding (`target_kind=semantic_model`) is decided by an admin, or by the owner of the metric\nit is about when it is organisation-wide: approving it writes a semantic annotation, returned as `annotation`,\nand `new_text` is the one field an approval may edit.\n\n`expected_statement` and `expected_title`, when sent with an approval of a memory proposal, are the wording the\napprover was looking at; if someone edited the statement meanwhile the answer is `409 statement_changed` and\nnothing is applied. A proposal with a `suggested_scope` approved without `scope` applies at that suggested\nscope. An update or conflict resolution whose current item was retired answers\n`409 target_not_active` unless `as_new_item` is sent, which adds its statement as a new item instead; a retire\nproposal whose item is already retired closes as applied without changing it.\n\nA skill proposal (`target_kind=skill`) is decided by an admin. Approving one applies it: a new skill is\npublished to the Store as an organisation skill (listed for everyone once the Store's review approves it) and\ninstalled for `groups`, an update to a Store skill becomes\na pending Store version, and an update to a curated-marketplace skill is recorded for its maintainers to apply;\nthe proposal's `skill.applied` says which. Approval answers `409 skill_apply_unavailable` while skill checks\nand apply are off, `409 skill_checks_running` while its checks run, `409 skill_not_checked` before\nany check run, `409 skill_check_incomplete` when its last check run did not finish (the daily budget ran out or a\nrun failed), `409 skill_check_failed` when a check got\nworse with the skill, `409 skill_store_blocked` when the Store's safety review refuses it, `409\nskill_target_pending` while the Store skill it updates has a version under review, and `422\nskill_groups_required` for a new skill without `groups`. Every decision on a skill proposal answers `404\nproposal_not_found` while the `session_analysis_skill_proposals` switch is off.\n\nA source gap (`target_kind=source_gap`) is decided by an admin: `reject` dismisses it, and `approve`\nresolves a gap that needs a fix at the source\n(`gap_kind=fix`); any other approval of a gap answers `409 source_gap_needs_promotion`.",
         "operationId": "decide_memory_proposal_api_memory_proposals__proposal_id__patch",
         "parameters": [
           {
@@ -307089,7 +309511,7 @@
     },
     "/api/memory/proposals/{proposal_id}/decision-owners": {
       "post": {
-        "description": "Ask the Decision Owners of a memory proposal's domains to decide it, with a short reason. Only a curator who\nmay decide it (`403 not_a_curator`). A Decision Owner of every one of its domains may then approve or reject it\non the Review list, where those owners see it, and it is never approved automatically while it waits; its\nevidence quotes stay withheld from a Decision Owner who does not curate it. `409 already_passed` once passed\non, `409 proposal_decided` once decided. `404 not_found` while business-owner routing\n(`memory_business_owner_routing`) is off.",
+        "description": "Ask the Decision Owners of a memory proposal's domains to decide it, with a short reason. Only a curator who\nmay decide it (`403 not_a_curator`). A Decision Owner of every one of its domains may then approve or reject it\non the Review list, where those owners see it, and it is never approved automatically while it waits; its\nevidence quotes stay withheld from a Decision Owner who does not curate it. `409 already_passed` once passed\non, `409 proposal_decided` once decided. `404 not_found` while corporate memory\n(`corporate_memory_v2`) is off.",
         "operationId": "pass_memory_proposal_to_owners_api_memory_proposals__proposal_id__decision_owners_post",
         "parameters": [
           {
@@ -307529,7 +309951,7 @@
     },
     "/api/memory/question-asks": {
       "get": {
-        "description": "The open knowledge questions you were asked because you may know the answer, waiting for you, newest\nfirst. Needs question asks on (`memory_question_routing`, `404 not_found` otherwise).",
+        "description": "The open knowledge questions you were asked because you may know the answer, waiting for you, newest\nfirst. Needs corporate memory on (`corporate_memory_v2`, `404 not_found` otherwise).",
         "operationId": "list_my_question_asks_api_memory_question_asks_get",
         "parameters": [
           {
@@ -307725,7 +310147,7 @@
     },
     "/api/memory/question-asks/{ask_id}/decision-owners": {
       "post": {
-        "description": "Ask the Decision Owners of the question's domain to decide a question you were asked as one of its curators,\nwith a short reason. It becomes a Decision Request routed to them (or joins the one already open for it), shown\nfirst in their list, and nobody else is asked it while that request is open. An open request with no domain moves\nto the question's domain and gets the reason added; one in another domain answers `409 request_routed_elsewhere`.\nOnly a curator of the question's domain (`403 not_a_curator`); `409 ask_settled` once the ask is settled. Needs question asks and business-owner\nrouting on (`memory_question_routing`, `memory_business_owner_routing`) and company decisions on,\n`404 not_found` otherwise.",
+        "description": "Ask the Decision Owners of the question's domain to decide a question you were asked as one of its curators,\nwith a short reason. It becomes a Decision Request routed to them (or joins the one already open for it), shown\nfirst in their list, and nobody else is asked it while that request is open. An open request with no domain moves\nto the question's domain and gets the reason added; one in another domain answers `409 request_routed_elsewhere`.\nOnly a curator of the question's domain (`403 not_a_curator`); `409 ask_settled` once the ask is settled. Needs corporate memory\n(`corporate_memory_v2`) and company decisions on, `404 not_found` otherwise.",
         "operationId": "pass_my_question_ask_to_owners_api_memory_question_asks__ask_id__decision_owners_post",
         "parameters": [
           {
@@ -307940,7 +310362,7 @@
     },
     "/api/memory/reach": {
       "get": {
-        "description": "Who an item with this scope and these domains would reach, as `shared_with` says it on proposals and items.\n\nAdmins, or a curator of every domain asked about, or, while business-owner routing is on, a Decision Owner of\nevery one (`403 not_a_curator` otherwise). Used by the Approve dialog before a decision.\n`reaches_almost_no_one` is true when the scope names a group that cannot read the\ndomains.",
+        "description": "Who an item with this scope and these domains would reach, as `shared_with` says it on proposals and items.\n\nAdmins, or a curator of every domain asked about, or a Decision Owner of\nevery one (`403 not_a_curator` otherwise). Used by the Approve dialog before a decision.\n`reaches_almost_no_one` is true when the scope names a group that cannot read the\ndomains.",
         "operationId": "preview_memory_reach_api_memory_reach_get",
         "parameters": [
           {
@@ -308373,7 +310795,7 @@
     },
     "/api/memory/source-gaps": {
       "get": {
-        "description": "Source gaps found in conversations, with their status, domain and the open questions they answer.\n\n`status` picks open (waiting), resolved (fixed at the source) or dismissed gaps. Gaps sort by distinct people,\nthen conversations, then the longest waiting. `domain` is the domain an admin or the improvement run set, or,\nwhen none is set, one suggested from the wording of the domain and its knowledge (`domain_suggested`); a suggested domain\nis shown to admins only and reaches no curator until an admin confirms it.\n`linked_questions` names the open knowledge questions asked in the same conversations or worded alike. On an\nopen gap, `suggested_merges` names the other open gaps worded alike, then those close in meaning (a stored\nbge-m3 embedding at cosine 0.75 or more), for an admin to merge. Resolve a gap\nthat needs a fix (`gap_kind=fix`) with `PATCH /api/memory/proposals/{id}` `decision=approve`, and dismiss\nany gap with `decision=reject`. Admin only; `404 not_found` while curator routing (`memory_curator_routing`)\nis off.",
+        "description": "Source gaps found in conversations, with their status, domain and the open questions they answer.\n\n`status` picks open (waiting), resolved (fixed at the source) or dismissed gaps. Gaps sort by distinct people,\nthen conversations, then the longest waiting. `domain` is the domain an admin or the improvement run set, or,\nwhen none is set, one suggested from the wording of the domain and its knowledge (`domain_suggested`); a suggested domain\nis shown to admins only and reaches no curator until an admin confirms it.\n`linked_questions` names the open knowledge questions asked in the same conversations or worded alike. On an\nopen gap, `suggested_merges` names the other open gaps worded alike, then those close in meaning (a stored\nbge-m3 embedding at cosine 0.75 or more), for an admin to merge. Resolve a gap\nthat needs a fix (`gap_kind=fix`) with `PATCH /api/memory/proposals/{id}` `decision=approve`, and dismiss\nany gap with `decision=reject`. Admin only; `404 not_found` while company memory (`corporate_memory_v2`) is off.",
         "operationId": "list_memory_source_gaps_api_memory_source_gaps_get",
         "parameters": [
           {
@@ -308444,7 +310866,7 @@
     },
     "/api/memory/source-gaps/domain-confirmations": {
       "post": {
-        "description": "Confirm the suggested domain of each listed open source gap, so it is stored as the gap's domain.\n\nA gap with no domain takes the one suggested for it (`domain_suggested`); others are left as they are.\n`confirmed` counts the gaps that took their suggestion. Admin only. `404 gap_not_found` when none of the ids is\nan open gap; `404 not_found` while curator routing is off.",
+        "description": "Confirm the suggested domain of each listed open source gap, so it is stored as the gap's domain.\n\nA gap with no domain takes the one suggested for it (`domain_suggested`); others are left as they are.\n`confirmed` counts the gaps that took their suggestion. Admin only. `404 gap_not_found` when none of the ids is\nan open gap; `404 not_found` while company memory (`corporate_memory_v2`) is off.",
         "operationId": "confirm_memory_source_gap_domains_api_memory_source_gaps_domain_confirmations_post",
         "parameters": [
           {
@@ -308510,7 +310932,7 @@
     },
     "/api/memory/source-gaps/merge": {
       "post": {
-        "description": "Merge open source gaps that describe the same gap into one, keeping every count.\n\nThe gap backed by the most people keeps its id and wording and takes the conversations of the others, so its\npeople and conversation counts cover them all; the others close as merged into it. A kept gap with no domain\ntakes the first domain the others name. Admin only. `422 nothing_to_merge` when the ids name fewer than two\ngaps, `404 gap_not_found` for an unknown id, `409 gap_not_open` for a gap that is no longer open; `404\nnot_found` while curator routing is off.",
+        "description": "Merge open source gaps that describe the same gap into one, keeping every count.\n\nThe gap backed by the most people keeps its id and wording and takes the conversations of the others, so its\npeople and conversation counts cover them all; the others close as merged into it. A kept gap with no domain\ntakes the first domain the others name. Admin only. `422 nothing_to_merge` when the ids name fewer than two\ngaps, `404 gap_not_found` for an unknown id, `409 gap_not_open` for a gap that is no longer open;\n`404 not_found` while company memory (`corporate_memory_v2`) is off.",
         "operationId": "merge_memory_source_gaps_api_memory_source_gaps_merge_post",
         "parameters": [
           {
@@ -308576,7 +310998,7 @@
     },
     "/api/memory/source-gaps/{gap_id}/domain": {
       "put": {
-        "description": "Set the domain of an open source gap, or clear it with `null`, so the gap reaches that domain's curators.\n\nAdmin only. `422 unknown_domain` for a domain that does not exist, `404 gap_not_found` for an unknown gap,\n`409 gap_not_open` for a gap that was resolved, dismissed or merged; `404 not_found` while curator routing is\noff.",
+        "description": "Set the domain of an open source gap, or clear it with `null`, so the gap reaches that domain's curators.\n\nAdmin only. `422 unknown_domain` for a domain that does not exist, `404 gap_not_found` for an unknown gap,\n`409 gap_not_open` for a gap that was resolved, dismissed or merged; `404 not_found` while company memory (`corporate_memory_v2`) is off.",
         "operationId": "set_memory_source_gap_domain_api_memory_source_gaps__gap_id__domain_put",
         "parameters": [
           {
@@ -308651,7 +311073,7 @@
     },
     "/api/memory/use-report": {
       "get": {
-        "description": "Whether approved memory items are used when they apply, over the last `days` days of conversations session analysis has analysed: per active organisation item, the conversations it was loaded into, searched for and cited in, the context it cost, and candidate misses, conversations it could have reached where it was neither loaded nor cited and whose Topic or task summary matches it. Candidates are not confirmed. Searched and cited are told apart only in chat; analyst conversations report `retrieved_unsplit`. Counts and item titles only. Without transcript access the searched, cited and candidate counts are null. `404` while the `memory_use_report` switch is off. Admin only.",
+        "description": "Whether approved memory items are used when they apply, over the last `days` days of conversations session analysis has analysed: per active organisation item, the conversations it was loaded into, searched for and cited in, the context it cost, and candidate misses, conversations it could have reached where it was neither loaded nor cited and whose Topic or task summary matches it. Candidates are not confirmed. Searched and cited are told apart only in chat; analyst conversations report `retrieved_unsplit`. Counts and item titles only. Without transcript access the searched, cited and candidate counts are null. `404` while company memory (`corporate_memory_v2`) is off. Admin only.",
         "operationId": "memory_use_report_api_memory_use_report_get",
         "parameters": [
           {
@@ -322027,7 +324449,7 @@
     },
     "/api/v1/agent-settings-changes": {
       "get": {
-        "description": "Settings changes made from chat to the caller's own agents, newest first: what changed, and whether it was applied, waits for the owner (`pending`), was declined, undone, `expired` or `failed`. Narrow to one agent with `agent_id` and to one `status`; page with `cursor` from `next_cursor`. With `agent_surface_parity` on, also readable with the CLI login token and the person's Claude connector; never from an agent run. Behind `agent_surface_parity` (`404 agent_surface_parity_disabled`).",
+        "description": "Settings changes made from chat to the caller's own agents, newest first: what changed, and whether it was applied, waits for the owner (`pending`), was declined, undone, `expired` or `failed`. Narrow to one agent with `agent_id` and to one `status`; page with `cursor` from `next_cursor`. Also readable with the CLI login token and the person's Claude connector; never from an agent run.",
         "operationId": "list_settings_changes_api_v1_agent_settings_changes_get",
         "parameters": [
           {
@@ -322370,7 +324792,7 @@
     },
     "/api/v1/agent-settings-changes/{change_id}": {
       "get": {
-        "description": "One settings change made from chat to an agent the caller owns: what changed (before and after), whether it was applied, is waiting for the owner (`pending`), was declined, undone or `expired`. Anyone but the owner gets `404 change_not_found`. With `agent_surface_parity` on, also readable with the CLI login token and the person's Claude connector.",
+        "description": "One settings change made from chat to an agent the caller owns: what changed (before and after), whether it was applied, is waiting for the owner (`pending`), was declined, undone or `expired`. Anyone but the owner gets `404 change_not_found`. Also readable with the CLI login token and the person's Claude connector.",
         "operationId": "get_settings_change_api_v1_agent_settings_changes__change_id__get",
         "parameters": [
           {
@@ -322435,7 +324857,7 @@
     },
     "/api/v1/agent-settings-changes/{change_id}/confirm": {
       "post": {
-        "description": "Apply a proposed settings change, from the owner's own browser session, or with `agent_surface_parity` on from their own full-surface personal token (`agnes agent settings-change confirm`); never a CLI login token, a Claude connector or an agent run. A change of the agent's schedules is confirmed only from the browser (`403 schedule_needs_browser`). `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired, `400 approval_level_above_instance_limit` (with `limit`; the proposal stays pending) when it sets a `my_approval_level` above the instance limit. The agent's place is checked again as it is applied: a parent that would now make a cycle, a backup since deactivated or a unit since removed is refused with the code the proposal would have got (`400 agent_parent_invalid`, `agent_backup_invalid`, `agent_unit_unknown`, `agent_unit_outside_owner_unit` when the owner's own unit changed since, \u2026), nothing is applied and the proposal stays pending. `revealed` carries what the owner sees once: a new trigger's address and secret, the link to a copy.",
+        "description": "Apply a proposed settings change, from the owner's own browser session, or from their own full-surface personal token (`agnes agent settings-change confirm`); never a CLI login token, a Claude connector or an agent run. A change of the agent's schedules is confirmed only from the browser (`403 schedule_needs_browser`). `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired, `400 approval_level_above_instance_limit` (with `limit`; the proposal stays pending) when it sets a `my_approval_level` above the instance limit. The agent's place is checked again as it is applied: a parent that would now make a cycle, a backup since deactivated or a unit since removed is refused with the code the proposal would have got (`400 agent_parent_invalid`, `agent_backup_invalid`, `agent_unit_unknown`, `agent_unit_outside_owner_unit` when the owner's own unit changed since, \u2026), nothing is applied and the proposal stays pending. `revealed` carries what the owner sees once: a new trigger's address and secret, the link to a copy.",
         "operationId": "confirm_settings_change_api_v1_agent_settings_changes__change_id__confirm_post",
         "parameters": [
           {
@@ -322500,7 +324922,7 @@
     },
     "/api/v1/agent-settings-changes/{change_id}/decline": {
       "post": {
-        "description": "Decline a proposed settings change; nothing changes. Only the owner's own browser session, or with `agent_surface_parity` on also their CLI login token or Claude connector; never an agent run. `409 change_not_pending` once it was decided or expired.",
+        "description": "Decline a proposed settings change; nothing changes. Only the owner's own browser session, their CLI login token or Claude connector; never an agent run. `409 change_not_pending` once it was decided or expired.",
         "operationId": "decline_settings_change_api_v1_agent_settings_changes__change_id__decline_post",
         "parameters": [
           {
@@ -322565,7 +324987,7 @@
     },
     "/api/v1/agent-settings-changes/{change_id}/undo": {
       "post": {
-        "description": "Undo an applied settings change from the owner's browser, or with `agent_surface_parity` on from their own full-surface personal token (`agnes agent settings-change undo`): the changed fields return to their values before it. `409 changed_since` when one of them was changed again afterwards, `409 change_not_applied` for a change that is pending, declined or already undone, `409 change_not_undoable` for a copy, a template or a delete. A change of the agent's schedules is undone only from the browser (`403 schedule_needs_browser`).",
+        "description": "Undo an applied settings change from the owner's browser, or from their own full-surface personal token (`agnes agent settings-change undo`): the changed fields return to their values before it. `409 changed_since` when one of them was changed again afterwards, `409 change_not_applied` for a change that is pending, declined or already undone, `409 change_not_undoable` for a copy, a template or a delete. A change of the agent's schedules is undone only from the browser (`403 schedule_needs_browser`).",
         "operationId": "undo_settings_change_api_v1_agent_settings_changes__change_id__undo_post",
         "parameters": [
           {
@@ -333963,7 +336385,7 @@
     },
     "/api/v1/chat-connections": {
       "get": {
-        "description": "Every registered connection for the person of a chat, with its state for them and whether the chat's agent uses it.\n\n`state`: `connected` (usable now), `sign_in_needed` (the person may use it but has not signed in), `no_access`\n(registered, not shared with a group the person is in) or `requested` (an access request is waiting for an\nadmin). A chat acts without the person's admin rights, so the state is the same for an admin as for anyone\nelse, whoever asks.\n`attached` is true when the chat's agent already uses it. Called by the `connections_list` tool with the chat\nsession's credential, or from the browser with `?session=<conversation id>`. Behind the `agent_chat_setup`\nswitch (`404 agent_chat_setup_disabled`). With `agent_surface_parity` on, `?agent=<agent id>` lists them for one\nagent the person may use, with the person's own credential (CLI login token, personal token, Claude connector).",
+        "description": "Every registered connection for the person of a chat, with its state for them and whether the chat's agent uses it.\n\n`state`: `connected` (usable now), `sign_in_needed` (the person may use it but has not signed in), `no_access`\n(registered, not shared with a group the person is in) or `requested` (an access request is waiting for an\nadmin). A chat acts without the person's admin rights, so the state is the same for an admin as for anyone\nelse, whoever asks.\n`attached` is true when the chat's agent already uses it. Called by the `connections_list` tool with the chat\nsession's credential, or from the browser with `?session=<conversation id>`. Behind the `agent_chat_setup`\nswitch (`404 agent_chat_setup_disabled`). `?agent=<agent id>` lists them for one\nagent the person may use, with the person's own credential (CLI login token, personal token, Claude connector).",
         "operationId": "list_chat_connections_api_v1_chat_connections_get",
         "parameters": [
           {
@@ -334231,7 +336653,7 @@
         ]
       },
       "put": {
-        "description": "Let the chat's agent use a connection the person can use, at once. The person's click on the card in their\nown browser; only the agent's owner (`403 not_agent_owner`), only a connection they may use (`403 not_granted`).\nUndo with DELETE on the same path. With `agent_surface_parity` on, `?agent=<agent id>` instead of `?session=`\nattaches it to one agent, also with the person's CLI login token or personal token (`agnes agent connection\nattach`); never a Claude connector or an agent run.",
+        "description": "Let the chat's agent use a connection the person can use, at once. The person's click on the card in their\nown browser; only the agent's owner (`403 not_agent_owner`), only a connection they may use (`403 not_granted`).\nUndo with DELETE on the same path. `?agent=<agent id>` instead of `?session=`\nattaches it to one agent, also with the person's CLI login token or personal token (`agnes agent connection\nattach`); never a Claude connector or an agent run.",
         "operationId": "attach_chat_connection_api_v1_chat_connections__source_id__agent_put",
         "parameters": [
           {
@@ -338035,7 +340457,7 @@
     },
     "/api/v1/connection-access-requests": {
       "post": {
-        "description": "Ask the admins for access to a registered connection the person may not use yet. Every admin gets an Inbox\nitem to approve or decline; a repeat while one is pending returns it (`200`, `created: false`).\n`409 already_granted` when the person can already use it in a chat (admin rights do not count there). With `agent_surface_parity` on, also with the\nperson's CLI login token or personal token (`agnes agent connection request-access`).",
+        "description": "Ask the admins for access to a registered connection the person may not use yet. Every admin gets an Inbox\nitem to approve or decline; a repeat while one is pending returns it (`200`, `created: false`).\n`409 already_granted` when the person can already use it in a chat (admin rights do not count there). Also with the\nperson's CLI login token or personal token (`agnes agent connection request-access`).",
         "operationId": "create_connection_access_request_api_v1_connection_access_requests_post",
         "parameters": [
           {

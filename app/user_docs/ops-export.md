@@ -19,7 +19,7 @@ your work, see [Privacy and your data](/documentation/privacy-and-your-data).
 - **Totals per day** for the last days (a week on a normal run and on the first
   run, up to 90 days after a gap), for example calls, tokens, cost, sessions,
   tool calls and errors. An administrator sends older days on purpose with
-  `agnes admin ops-export run --days`. Among them, while Brain definitions are measured,
+  `agnes admin ops-export run --days`. Among them,
   how many analysed conversations got a Brain definition that applied and how
   many of those used it and were accepted, by kind of definition; never which
   definition or whose conversation.

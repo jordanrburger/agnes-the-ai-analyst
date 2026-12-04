@@ -1,4 +1,5 @@
 import type { components } from '../../api/schema'
+import { currentBrand } from '../../brand'
 import { unitListHref } from './peopleView'
 import { sinceWord } from '../../patterns/moment'
 import { pluralize } from '../../patterns/pluralize'
@@ -98,7 +99,9 @@ export const GROUP_ORIGIN_LABELS: Record<GroupOrigin, string> = {
   okta: 'Okta',
   microsoft: 'Microsoft Entra ID',
   keboola: 'Keboola',
-  agnes: 'Agnes',
+  get agnes() {
+    return currentBrand().full
+  },
   directory: 'Directory',
 }
 

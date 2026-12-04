@@ -8,6 +8,7 @@ import {
   type FacetSelection,
   type IndexOrdering,
 } from '../../patterns'
+import { ORDER_LABELS } from '../../patterns/indexDisplay'
 import type { AskIntent, AskVocabulary } from '../../patterns/askQuery'
 import type { ChatFacetOption, ChatRow, ChatsList, ChatView } from './types'
 
@@ -198,9 +199,16 @@ const pinnedFirst =
 const byUpdated = (a: ChatRow, b: ChatRow) => compare(a.updated_iso, b.updated_iso)
 
 export const ORDERINGS: IndexOrdering<ChatRow>[] = [
-  { id: 'recent', label: 'Recent activity', compare: pinnedFirst((a, b) => byUpdated(b, a)) },
-  { id: 'oldest', label: 'Oldest activity', compare: pinnedFirst(byUpdated) },
-  { id: 'name', label: 'Name', compare: pinnedFirst((a, b) => compare(a.title, b.title)) },
+  {
+    id: 'recent',
+    label: ORDER_LABELS.activity,
+    compare: pinnedFirst((a, b) => byUpdated(b, a)),
+  },
+  {
+    id: 'name',
+    label: ORDER_LABELS.name,
+    compare: pinnedFirst((a, b) => compare(a.title, b.title)),
+  },
   {
     id: 'agent',
     label: 'Agent',
@@ -210,7 +218,7 @@ export const ORDERINGS: IndexOrdering<ChatRow>[] = [
 
 export const PINNED_GROUP = 'pinned'
 
-const BY_DAY: ReadonlySet<string> = new Set(['recent', 'oldest'])
+const BY_DAY: ReadonlySet<string> = new Set(['recent'])
 
 export function chatGroups(
   rows: ChatRow[],

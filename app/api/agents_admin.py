@@ -17,9 +17,8 @@ agent) — token issuance requires all four scope modes to be `'selected'`.
 
 from __future__ import annotations
 
-import functools
-
 import contextlib
+import functools
 import hashlib
 import json
 import logging
@@ -49,9 +48,8 @@ from app.agents_model import (
     shared_via_by_agent,
     sharing_summaries,
 )
-from app.api.agent_templates import DESCRIPTION_MAX, AgentTemplateItem
 from app.api._plain_name import plain_name
-from app.middleware.nul_character import NUL_REFUSAL, NulCharacterRefused
+from app.api.agent_templates import DESCRIPTION_MAX, AgentTemplateItem
 from app.api.agents_builder_shared import AGENT_SLUG_MAX
 from app.api.people_models import AgentAccountability
 from app.auth.access import (
@@ -83,6 +81,8 @@ from app.chat.tool_runtime import (
     stored_runtime,
     tools_runtime_available,
 )
+from app.instance_config import get_instance_brand_short
+from app.middleware.nul_character import NUL_REFUSAL, NulCharacterRefused
 from app.phase_clock import PhaseClock
 from app.resource_types import ResourceType
 from app.services.agent_activity import RunStates
@@ -94,11 +94,11 @@ from src.agent_tool_preflight import run_start_toolset, tools_unavailable_to_cal
 from src.audit_helpers import log_safe
 from src.corporate_memory.explicit_capture import SuggestRefused, suggest_memory_note
 from src.corporate_memory.notebook import notebook_reader, notebook_scope
-from src.llm_pricing import answer_model, largest_answer_usd, model_label
 from src.corporate_memory.scope import MemoryReader
 from src.corporate_memory.scope_moves import ScopeMoveRefused, move
 from src.corporate_memory.scope_moves import promote as scope_promote
 from src.corporate_memory.scope_moves import withdraw as scope_withdraw
+from src.llm_pricing import answer_model, largest_answer_usd, model_label
 from src.memory_note_flags import note_flags
 from src.object_store import object_store
 from src.plain_text import CONTROL_CHAR_RE, has_invisible_format, has_visible_character, to_plain_text
@@ -1604,8 +1604,8 @@ def _agent_rows_in_request(user: dict, runnable: bool, index_only: bool = False)
     _lap("rows_scopes")
     # Same reason, one line down: ONE binding read for the whole listing
     # rather than one per row (2026-09-21 git-bound-agent-prompts design).
-    bindings_by_agent = _all_prompt_bindings() if rows else {}
-    artifact_bindings_by_agent = _all_artifact_bindings() if rows else {}
+    bindings_by_agent = _all_prompt_bindings() if rows and not index_only else {}
+    artifact_bindings_by_agent = _all_artifact_bindings() if rows and not index_only else {}
     voice_enabled_ids = _voice_enabled_agent_ids() if rows else set()
     _lap("rows_bindings_voice")
     # ONE schedule count for the whole page, same reason.
@@ -1737,6 +1737,7 @@ class AgentIndexRow(BaseModel):
         default=False,
         description="The agent is its owner's personal agent: the one agent bound to them, never shared.",
     )
+    created_at: str | None = Field(default=None, description="When the agent was first saved.")
     updated_at: str | None = None
     counts: AgentIndexCounts
     ownership: AgentIndexOwnership
@@ -1796,6 +1797,10 @@ def _ingredient_label(ref: str) -> str:
     return tail[:1].upper() + tail[1:] if tail else ref
 
 
+def _ingredient_refs(row: dict[str, Any]) -> list[str]:
+    return [str(ref) for field in ("knowledge", "plugins") for ref in row.get(field) or []]
+
+
 def _index_row(
     d: dict[str, Any],
     *,
@@ -1808,7 +1813,7 @@ def _index_row(
     ownership = card.get("ownership") or {}
     management = card.get("management") or {}
     sharing = card.get("sharing")
-    refs = [str(k) for k in d.get("knowledge") or []] + [str(p) for p in d.get("plugins") or []]
+    refs = _ingredient_refs(d)
     avatar = {"avatar": d["avatar"]} if "avatar" in d else {}
     place: dict[str, Any] = (
         {"accountability": AgentAccountability.model_validate(accountability[d["id"]])}
@@ -1829,6 +1834,7 @@ def _index_row(
         deletable=bool((management.get("delete") or {}).get("available")),
         voice_enabled=bool(d.get("voice_enabled")),
         personal_agent=bool(d.get("personal_agent")),
+        created_at=str(d["created_at"]) if d.get("created_at") else None,
         updated_at=str(d["updated_at"]) if d.get("updated_at") else None,
         counts=AgentIndexCounts(
             **{
@@ -1908,7 +1914,9 @@ def set_agent_avatar(
     row = _load_agent(agent_id, user, None, require_owner=True)
     repo = agent_avatars_repo()
     if row.get("is_default"):
-        raise _err(400, "default_agent_avatar", "the default agent always wears Agnes's own mark")
+        raise _err(
+            400, "default_agent_avatar", f"the default agent always wears {get_instance_brand_short()}'s own mark"
+        )
     if payload.colour is None and payload.accessory is None and payload.shape is None:
         raise _err(400, "empty_update", "send a colour, an accessory, a shape or any of them together")
     if payload.colour is not None and payload.colour not in GLASS_COLORS:
@@ -1952,7 +1960,9 @@ def reset_agent_avatar(
     row = _load_agent(agent_id, user, None, require_owner=True)
     repo = agent_avatars_repo()
     if row.get("is_default"):
-        raise _err(400, "default_agent_avatar", "the default agent always wears Agnes's own mark")
+        raise _err(
+            400, "default_agent_avatar", f"the default agent always wears {get_instance_brand_short()}'s own mark"
+        )
     repo.delete(agent_id)
     look = look_for_agent(row, writer=_avatar_writer(user))
     if look is None:
@@ -1984,7 +1994,7 @@ def agents_index(
         _lap("rows")
         if clock is not None:
             clock.span("rows_total", rows_started)
-        names = knowledge_source_names_for(user)
+        names = knowledge_source_names_for(user, refs={ref for row in rows for ref in _ingredient_refs(row)})
         _lap("names")
         runs = run_states_for_owner(user["id"])
         _lap("runs")

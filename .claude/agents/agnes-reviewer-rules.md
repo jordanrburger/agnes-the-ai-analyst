@@ -365,6 +365,11 @@ never a finding.
 - **Recommend:** more than a handful of new tests for one feature, or a test
   per line, field or variant; a second test beside an existing one for the
   same use case.
+- **Missing (blocking):** the diff changes behaviour a `tests/remote/` test
+  asserts (a route's status code, permission or payload, a CLI command or MCP
+  tool, a page, a switch default) and that test is not updated in the same PR,
+  or an intended change is parked in `tests/remote/known_issues.yaml` (confirmed
+  bugs only). Find them with `grep -rn '<route path, command or switch>' tests/remote`.
 - **Done:** no new tests, or each is basic coverage of a new or uncovered
   feature or fits a named exception.
 

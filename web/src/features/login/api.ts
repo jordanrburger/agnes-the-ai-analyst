@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
+import { currentBrand } from '../../brand'
 
 function loginOptionsQuery(api: ApiClient, next: string, error: string) {
   return {
@@ -15,7 +16,7 @@ export function useLoginOptions(api: ApiClient, next: string, error: string) {
 }
 
 export function signInName(options: { instance_name: string } | undefined) {
-  return options?.instance_name || 'Agnes'
+  return options?.instance_name || currentBrand().full
 }
 
 export function useSignInBrand(api: ApiClient) {

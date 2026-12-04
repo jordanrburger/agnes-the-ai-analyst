@@ -16,6 +16,7 @@ import {
   type OverflowMenuItem,
 } from '../../patterns'
 import { pluralWord } from '../../patterns/pluralize'
+import { useBrand } from '../../brand'
 import type { SaveStatus } from './autosave'
 import type { EditorMode } from './frontMatter'
 
@@ -107,6 +108,7 @@ export function TopBar({
   leading?: { open: boolean; onToggle: () => void; label: string }
   crumbs?: { label: string; href: string }[]
 }) {
+  const brand = useBrand()
   const narrow = useNarrow('(max-width: 767px)')
   const [renaming, setRenaming] = useState(() => !title.trim())
   useEffect(() => {
@@ -298,7 +300,7 @@ export function TopBar({
               : {
                   open: panel.open,
                   onToggle: panel.onToggle,
-                  text: 'Agnes',
+                  text: brand.full,
                   icon: <AgnesSparkle size={14} />,
                   ai: true,
                 },

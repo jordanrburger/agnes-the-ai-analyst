@@ -1,10 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useMemo } from 'react'
+import { useBrand } from '../../../brand'
 import { BrandPreview } from '../../../features/admin-server-config/BrandPreview'
 import { ThemePreview } from '../../../features/admin-server-config/ThemePreview'
 import {
-  AI_AREA_ABOUT,
+  aiAreaAbout,
   answers,
   consequence,
   groupNote,
@@ -44,6 +45,7 @@ export const Route = createFileRoute('/admin/server-config/$area')({
 })
 
 function ServerConfigAreaRoute() {
+  const brand = useBrand()
   const { area } = Route.useParams()
   const { api, bootstrap } = Route.useRouteContext()
   const { client, settings, overview, canEdit, save, importValues, restart } = useServerConfig(api)
@@ -68,7 +70,7 @@ function ServerConfigAreaRoute() {
       header={(data) => {
         const meta = data.areas.find((a) => a.id === area)
         const summary = overview.data?.areas[area]?.summary
-        const about = providerList ? AI_AREA_ABOUT : meta?.about
+        const about = providerList ? aiAreaAbout(brand.full) : meta?.about
         return {
           eyebrow: 'Instance settings',
           title: meta?.name ?? area,

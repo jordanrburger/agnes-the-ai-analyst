@@ -631,7 +631,7 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   Token column then shows who set it and counts down to the expiry, turns
   amber seven days before and red once it has passed, and a sync the host
   rejects says which token to check instead of a bare git error.
-  A repository that keeps a separate manifest for Agnes in a folder can be
+  A repository that keeps a separate manifest for {{ brand }} in a folder can be
   read from that folder with `agnes admin marketplace set-manifest-dir <slug>
   <folder>` once the `marketplace_manifest_dir` switch is on; plugin sources
   in it resolve from that folder, as Claude Code resolves them. Pin such a
@@ -679,7 +679,7 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   accounts are not included in Everyone. Pick groups before saving to share it
   with those groups instead, or change them later on its edit page. **Register and sign in**
   (or **Save and sign in** when editing) registers its OAuth client and takes
-  you to the service's sign-in page. When you come back, Agnes lists its
+  you to the service's sign-in page. When you come back, {{ brand }} lists its
   tools and gives them to those groups; tools that change data stay off until
   you allow them per tool on the source page. If the client cannot be
   registered automatically, you land on the source page to enter it by hand.
@@ -689,13 +689,13 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   client for an AI-powered agent**, so you enter one by hand, with the
   endpoints and the scopes the server publishes filled in. In Google Cloud,
   create a Web application client with that option on, separate from the
-  client people sign in to Agnes with, add the redirect URL shown in the form
+  client people sign in to {{ brand }} with, add the redirect URL shown in the form
   to it, and enable the service's MCP API in the same project. One such
   client can serve all of your Google MCP sources. A source that still uses
   the instance's Google sign-in app says so on its page; enter a separate
   client there with **Enter manually instead**, and people connect again.
   **Connect an MCP server** also opens a catalog of known servers. Pick one
-  and press **Connect**: Agnes adds the source (asking first for any value
+  and press **Connect**: {{ brand }} adds the source (asking first for any value
   its address needs, such as an account name, and for a token if it uses one),
   then **Enable** asks who gets it. The groups start as **Everyone** and
   **Allow write tools** starts off, so people get the tools that only read.
@@ -731,7 +731,9 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   paused Admin mode, don't see this. Changing a source to sign people in
   with OAuth removes any credential an agent had of its own for it: from
   then on each agent uses its owner's sign-in, so the owner connects once
-  under Settings › Connections.
+  under Settings › Connections. Changing a source's URL, or changing it
+  from OAuth back to a token, also removes agents' own credentials for it,
+  like every other stored credential: the agent's owner sets a new one.
 
   Each source shows its **Last check** on [MCP sources](/admin/mcp-sources),
   on its own page and in `agnes admin mcp source list` / `show`: whether the
@@ -747,24 +749,24 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   URL, the credential or the OAuth client starts the record afresh. The same
   page names who created the source: the admin who added it or enabled chat
   tools, or the agent that bought it and the person whose wallet paid. When a
-  call fails, the agent is told that the connection to that source in Agnes
+  call fails, the agent is told that the connection to that source in {{ brand }}
   failed, not the service behind it. The last check needs Postgres; on an
   instance still on the older storage it reads **Unavailable**.
-  An MCP server can send **instructions** when Agnes connects to it, for
+  An MCP server can send **instructions** when {{ brand }} connects to it, for
   example "ask which deal this chat is about before calling anything else".
   With **MCP Source instructions** turned on in
-  [Instance settings](/admin/server-config), Agnes keeps the latest text each
+  [Instance settings](/admin/server-config), {{ brand }} keeps the latest text each
   source sends and shows it in the **Instructions** section of the source's
   page (run **Test connection** to read it the first time). Nothing reaches the
   model until you **Approve** that exact text. From then on the model gets it,
   marked as coming from that source and applying only to its tools, wherever
   the person or agent can use the source's tools: Claude Desktop, Claude Code
-  or claude.ai connected to Agnes, web chat and agent runs. A Per-user MCP
+  or claude.ai connected to {{ brand }}, web chat and agent runs. A Per-user MCP
   Source's text is whatever its server sent to the last person who connected,
   so read it before approving. When the source starts sending different text,
   the page marks what changed and the earlier approved text stays in use until
   you approve the new one; **Stop delivering** withdraws it. Pointing the
-  source at another server drops its instructions, approval included. Agnes keeps the
+  source at another server drops its instructions, approval included. {{ brand }} keeps the
   first 4000 characters of each source's text. A client reads the instructions
   when it connects, so people see a change after they reconnect or start a new
   chat. From the command line: `agnes admin mcp source instructions
@@ -823,7 +825,7 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   A tool can also return an image, such as a dashboard view rendered as a
   picture. Switch on **Images from MCP tools** in
   [Instance settings](/admin/server-config) and the image reaches the agent
-  as an image. Agnes checks each one first: PNG, JPEG, GIF or WebP, not
+  as an image. {{ brand }} checks each one first: PNG, JPEG, GIF or WebP, not
   animated, and within the image limits in the same group (default 3.5 MB an
   image, 7 MB and 4 images a result, 8,000 pixels a side). An image that
   fails a check is withheld, never cut, and a one-line note in the tool
@@ -898,7 +900,7 @@ drafts are stopped. If a credential cannot be revoked, the transfer is refused,
 the owner stays the same and the app may already be stopped; transfer again to
 finish. An app that reads data as its owner needs your confirmation, because
 afterwards it reads what the new owner can reach. Both the previous and
-the new owner get a notice in their Agnes inbox. When an app has collected
+the new owner get a notice in their {{ brand }} inbox. When an app has collected
 tables, deleting it asks whether to delete them too; left unchecked, the tables
 stay in the catalog. **Remove unused apps** previews the apps nobody has used
 for a number of days (90 by default) and deletes them only after you confirm,
@@ -1290,6 +1292,15 @@ yourself:
   gaps and the memory items compared with them.
 - **Re-ranking model address:** search queries and the text found for them.
 
+Instead of typing an address, you can pick an **Embedding model provider** and a
+**Re-ranking model provider** from the **Other compatible service** providers on the **AI**
+page, so a model server is entered once. {{ brand }} then calls the provider's
+address with the provider's own key, never the search key, and sends no key when
+none is saved. The server receives the same as above. A typed address wins over
+the picked provider, and you still choose the model name. A provider that only
+search uses needs no models listed, and {{ brand }} refuses to remove or retype a
+provider while search uses it.
+
 **Keboola GPU** is greyed out until whoever runs your server switches it on and
 enters the service's details. The line under it says which of the two is missing,
 or that the service is still in use after it was switched off.
@@ -1321,6 +1332,32 @@ If the service's setup changes on the server, the page no longer shows
 **Keboola GPU** as selected, while {{ brand }} still calls what it filled in.
 Choose **Keboola GPU** again to take the new details, or choose a built-in model
 to stop.
+
+### Decision model
+
+A decision model is a small model your organization runs on its own GPU that
+answers yes or no questions about a text with a probability. {{ brand }} can use
+one for two jobs, each chosen on its own in Admin › Server config:
+
+- **What scores messages for the fast path**: the decision model instead of the
+  built-in embedding classifier decides which messages look like a correction,
+  so those conversations are analysed at once.
+- **What scores sessions** (session sensitivity, built-in rater): the decision
+  model instead of the AI model rates each piece of a session. It costs nothing
+  in AI spend. Its probabilities differ from the AI model's, so set each
+  category's threshold for it when you switch.
+
+Set **Decision model address** (a server with Kev's `/v1/systemone` API, for
+example Kev's own `kev.serve`) and **Decision model name**. A super admin stores
+the access key from the command line with `agnes admin decision-model-key set`
+and checks it with `agnes admin decision-model-key status --check`. The server's
+host must be on the deployment's model host allowlist. Messages and session
+pieces are sent to it.
+
+When the decision model cannot be reached, the fast path skips those messages
+and says why in [Loop health](/admin/improvement/health); the conversation is
+still analysed after it goes quiet. Sessions it could not rate stay unread by
+others and are tried again.
 
 ### Daily AI budget per person
 
@@ -1398,7 +1435,8 @@ Under the list, the area says which model does what:
   and checks. It does not change chat.
 - **Model for chat** depends on the chat engine of your instance. On the
   Copilot engine it is a picker whose first option is **Automatic**:
-  {{ brand }} picks the light, standard or heavy tier for each message. The
+  {{ brand }} picks the light, standard or heavy tier for each message. All
+  three tiers are Claude Opus 5.5 until you set them to other models. The
   other options are models of your other providers; picking one runs every
   conversation on that one model. An agent set to its own model keeps it. On the
   other engines it is one line that says which model chat runs on, if
@@ -1408,8 +1446,11 @@ On the Copilot engine the rest of chat's model settings are in the **Chat
 models** group under **Advanced settings**: the model for agent runs, the
 three models **Automatic** picks from (for simple messages, harder work and
 the hardest work), the reasoning efforts and **Models people can choose**.
-They moved there from **Server & operations**. Every picker offers only the models chat can run
-now. A model that needs a switch that is off shows greyed out with the switch
+Every picker offers the models chat can run now. To offer the same model
+from multiple gateways, first add it to **Models people can choose** and
+then add the second gateway. People can choose a provider for the model
+in each conversation. Use a unique model ID for a fixed default, agent
+model or server route. A model that needs a switch that is off shows greyed out with the switch
 to turn on, and a saved model that no provider serves any more stays shown as
 the current value until you pick another. The area's summary at the top names
 what {{ brand }}'s own work runs on and what chat runs on.
@@ -1491,9 +1532,9 @@ ignored:
   an agent on the Copilot chat engine can also run on a model from an OpenAI
   or OpenAI-compatible named provider, or on a model that is not Claude from a
   Google Cloud (Vertex) one, which needs no key: set that model as the agent's
-  model. The
-  provider's optional `reasoning_effort` setting (`low`, `medium` or `high`)
-  is sent with those calls; leave it out for a model that takes none. To run
+  model. Set the provider's **Reasoning effort** to **Off** to request that a
+  model that supports it disable reasoning, for example Qwen behind LiteLLM.
+  **Automatic** leaves the provider's reasoning effort unset. To run
   every conversation that has no model of its own on such a model, enter it as
   **Copilot conversation model** (chats with people) and **Copilot work
   model** (agent runs without a person) in the **Chat** group. Those
@@ -1577,7 +1618,13 @@ can be compared.
 
 The graph can be built from the documents of any Collection, not only from a
 SharePoint connection. Turn on **Extract facts from documents** and the knowledge
-graph in **Server configuration**, save an ontology, then run
+graph in **Server configuration** and save an ontology. From then on every 10
+minutes runs start for Collections shared with a group that have new or
+changed documents, including all documents already there when you turn it on.
+No further run is started while two Collection runs are waiting or running.
+Private Collections (such as a chat upload nobody shared), Collections that a
+SharePoint connection feeds and managed document Collections are left out. To
+start a run yourself, use
 `agnes admin graph collection extract <collection-id>`. Only documents that are
 new or changed since the last run are read, a plain upload counts as a document,
 and the daily spend cap still applies. A Collection that a SharePoint connection
@@ -2114,7 +2161,7 @@ These are estimates from one measured instance of about 370,000 files. Watch the
   folded into it (same Conversation Topic and overlapping wording), and counts
   the people and conversations behind all of them together. Open a row to read
   every wording in full, see who owns its domain, set the domain and see the
-  conversations it came from. On an open question, **Draft with Agnes** opens
+  conversations it came from. On an open question, **Draft with {{ brand }}** opens
   the chat with the question already typed in, quoted as data, asking for a
   draft answer with sources and whether it is really a decision; nothing is
   sent or saved until you send it and answer the question yourself. Answer,
@@ -2216,12 +2263,12 @@ These are estimates from one measured instance of about 370,000 files. Watch the
   an estimate of the analysis cost. The page header shows how many sessions are waiting
   to be analyzed. Beside the success rate, **model opinion only** says how many
   verdicts rest on the model's reading alone, with no feedback, outcome or
-  recorded error behind them. With the `brain_use_metric` switch on, the
+  recorded error behind them. The
   Overview tab also shows **Brain definitions**: of the conversations where a
   metric, glossary entry or organisation memory item from the Brain applied,
   the share where the answer used it without a problem, the task succeeded and
   the person did not react negatively (**Used and accepted**), split by kind.
-  Only conversations analysed while the switch is on count. A failed conversation in
+  Only conversations analysed with this check count. A failed conversation in
   which the assistant rightly withheld what was asked (someone's private
   information, a credential, or something your rules forbid) is a **Correct
   Refusal**: it leaves the success and failure rates, the Analyzed tile says how
@@ -2425,9 +2472,7 @@ conversations in a week never read as a swing. Since launch starts on the
 same range sets the trend column of the Conversation Taxonomy.
 
 To keep a record of how adoption grew, for example at launch, after two months
-and after three, turn on **Save session analysis snapshots** under Session
-analysis in [Instance settings](/admin/server-config). **Snapshots** then
-appears below Success over time:
+and after three, use **Snapshots** below Success over time:
 
 - **Take snapshot** saves, as of now or of a day you pick, how many
   conversations there were and how many people had them, and the success rate,

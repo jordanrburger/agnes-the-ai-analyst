@@ -20,6 +20,7 @@ import { PAGE_SIZE, adminUsersApi } from '../admin-users/api'
 import type { AdminUser } from '../admin-users/types'
 import { OVERVIEW_KEY, accessApi } from './api'
 import { GroupChips, PersonStatus, ReachList, personGroups, personName } from './PersonAccess'
+import { useBrand } from '../../brand'
 
 export interface AccessByPersonProps {
   api: ApiClient
@@ -39,6 +40,7 @@ function groupsLine(user: AdminUser): string {
 }
 
 export function useAccessByPerson({ api, selfId, open, term, onSearch }: AccessByPersonProps) {
+  const brand = useBrand()
   const users = useMemo(() => adminUsersApi(api), [api])
   const detail = useMemo(() => adminUserDetailApi(api), [api])
   const access = useMemo(() => accessApi(api), [api])
@@ -80,7 +82,7 @@ export function useAccessByPerson({ api, selfId, open, term, onSearch }: AccessB
       }
       window.location.assign(redirect)
     },
-    onError: (e: Error) => toast.error(`Could not open Agnes as them: ${humanError(e)}`),
+    onError: (e: Error) => toast.error(`Could not open ${brand.full} as them: ${humanError(e)}`),
   })
 
   const list = (
@@ -173,7 +175,7 @@ export function useAccessByPerson({ api, selfId, open, term, onSearch }: AccessB
           <PrimaryActionButton
             action={{
               label: viewAs.isPending ? 'Opening…' : 'View as them',
-              hint: 'Opens Agnes read-only as this person. You cannot change anything until you exit.',
+              hint: `Opens ${brand.full} read-only as this person. You cannot change anything until you exit.`,
               onClick: () => {
                 if (!viewAs.isPending) viewAs.mutate(user)
               },
@@ -193,7 +195,7 @@ export function useAccessByPerson({ api, selfId, open, term, onSearch }: AccessB
             </Note>
           )}
           {isSelf && (
-            <Note tone="neutral">This is you. Pick someone else to see Agnes as them.</Note>
+            <Note tone="neutral">This is you. Pick someone else to see {brand.full} as them.</Note>
           )}
           {reach.data?.is_admin && (
             <Note tone="neutral">

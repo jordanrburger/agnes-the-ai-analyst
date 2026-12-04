@@ -191,6 +191,7 @@ PHRASES: dict[str, str] = {
     "brain_score_compare": "Compare two Brain Score runs",
     "brain_score_run_show": "Show a Brain Score run",
     "brain_score_sets_list": "List Brain Score sets",
+    "brain_overview": "Show your Brain overview",
     "cant_answer_reports_list": "List your Can't-Answer Reports",
     "capabilities_list": "List your capabilities and your agents'",
     "capability_confirm": "Confirm that someone's work helped you",

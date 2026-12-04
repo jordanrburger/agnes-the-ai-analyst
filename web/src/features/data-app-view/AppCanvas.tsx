@@ -5,6 +5,7 @@ import { AppLink } from '../../patterns'
 import { StateView } from '../../patterns/StateView'
 import type { FrameTarget } from './model'
 import type { GrantState } from './usePreviewGrant'
+import { useBrand } from '../../brand'
 
 const SLEEP_NOTE = 'Opening the app…'
 
@@ -59,8 +60,8 @@ export interface AppCanvasProps {
   onLoadStart?: (startedAt: number | null) => void
 }
 
-const OWNER_ONLY_MESSAGE =
-  "Showing it here needs an app address of its own, which this app doesn't have yet. Only its owner can view it inside Agnes on the shared address. You can still open it in a new tab."
+const ownerOnlyMessage = (brand: string) =>
+  `Showing it here needs an app address of its own, which this app doesn't have yet. Only its owner can view it inside ${brand} on the shared address. You can still open it in a new tab.`
 
 export function AppCanvas({
   grant,
@@ -70,13 +71,14 @@ export function AppCanvas({
   onRetry,
   onLoadStart,
 }: AppCanvasProps) {
+  const brand = useBrand()
   if (target.mode === 'owner_only')
     return (
       <StateView
         size="page"
         state="blocked"
-        title="This app can't be shown inside Agnes here"
-        message={OWNER_ONLY_MESSAGE}
+        title={`This app can't be shown inside ${brand.full} here`}
+        message={ownerOnlyMessage(brand.full)}
         action={<OpenElsewhere href={openHref} />}
       />
     )
@@ -96,7 +98,7 @@ export function AppCanvas({
       <StateView
         size="page"
         state="blocked"
-        title="This app can't be shown inside Agnes"
+        title={`This app can't be shown inside ${brand.full}`}
         message="Showing it here needs the preview path or an app address of its own, which this instance doesn't offer for this app. You can still open it in a new tab."
         action={<OpenElsewhere href={openHref} />}
       />
@@ -107,7 +109,7 @@ export function AppCanvas({
         size="page"
         state="failed"
         title="Couldn't open the app"
-        message="Agnes couldn't get the app ready to show. Try again, or open it in a new tab."
+        message={`${brand.full} couldn't get the app ready to show. Try again, or open it in a new tab.`}
         action={
           <Button variant="secondary" onClick={onRetry}>
             Try again
@@ -143,12 +145,13 @@ export function SettingsBlocked({
 }
 
 export function LoadFailed({ onRetry }: { onRetry: () => void }) {
+  const brand = useBrand()
   return (
     <StateView
       size="page"
       state="failed"
       title="Couldn't load the app"
-      message="Agnes couldn't load this app's details."
+      message={`${brand.full} couldn't load this app's details.`}
       action={
         <Button variant="secondary" onClick={onRetry}>
           Try again

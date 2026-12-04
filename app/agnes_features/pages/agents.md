@@ -1,6 +1,6 @@
 # Agents that work for you
 
-**In Agnes:** Agents
+**In {{ brand }}:** Agents
 
 Set up a focused assistant once, then let it help on demand, run on a schedule, or start when something happens in another system.
 
@@ -61,7 +61,7 @@ in a bound channel go to the agent. Needs the Agnes app installed in Slack and
 the channel allowed by an admin.
 
 **Talk to it by voice** · Experimental [voice_calls] — Call an agent in the browser or by
-phone. See [Chat with Agnes](/features/ask-agnes).
+phone. See [Chat with {{ brand }}](/features/ask-agnes).
 
 ### Work on a schedule
 
@@ -165,7 +165,7 @@ grant takes effect on the next tool call. An agent never inherits its owner's
 admin rights. When someone else drives a shared agent, the principal also
 carries that caller's identity, and table access policies bind to the caller.
 
-**The sandbox holds no credentials.** Every model call and every Agnes or MCP
+**The sandbox holds no credentials.** Every model call and every {{ brand }} or MCP
 call leaves through the broker, which adds the real key server-side and checks
 the agent's pinned model (`model_not_allowed`) and monthly token budget
 (`token_budget_monthly`, `429 budget_exhausted`) first. The person's daily
@@ -284,7 +284,7 @@ agnes agent scope set pipeline-digest --slack-channel <channel-id>
 agnes agent trigger create pipeline-digest --name tickets --verifier agnes --prompt-file ./prompt.j2 --event ticket.created
 ```
 
-MCP (from Claude, Cursor or another client connected to Agnes): `agent_ask`,
+MCP (from Claude, Cursor or another client connected to {{ brand }}): `agent_ask`,
 then `agent_job_get` for long runs, `agent_runs`, `agent_run_transcript`,
 `agent_run_cancel`, and `agent_session_files` to fetch files a run produced.
 
@@ -318,7 +318,7 @@ Designed, **not available yet**:
 ## Learn more {#more}
 
 - User guide: `/documentation/agents`; voice: `/documentation/voice-calls`
-- [Chat with Agnes](/features/ask-agnes) — chat, Slack and voice
+- [Chat with {{ brand }}](/features/ask-agnes) — chat, Slack and voice
 - [Company data and access](/features/company-data) — what an agent can attach
 - [Skills and plugins](/features/skills-and-plugins) — capabilities
 - [Connect your own tools](/features/your-tools) — CLI and MCP

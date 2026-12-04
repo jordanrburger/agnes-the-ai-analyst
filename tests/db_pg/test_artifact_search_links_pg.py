@@ -527,11 +527,17 @@ def model_server():
             def do_POST(self):
                 raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
                 try:
-                    inputs = json.loads(raw).get("input")
+                    sent = json.loads(raw)
                 except ValueError:
-                    inputs = None
+                    sent = {}
+                self.documents = sent.get("documents")
                 seen.append(
-                    {"path": self.path, "accept_encoding": self.headers.get("Accept-Encoding"), "input": inputs}
+                    {
+                        "path": self.path,
+                        "accept_encoding": self.headers.get("Accept-Encoding"),
+                        "input": sent.get("input"),
+                        "documents": self.documents,
+                    }
                 )
                 respond(self)
 
@@ -1144,6 +1150,124 @@ def test_the_conversion_is_pending_only_for_an_array_column_that_can_become_a_ve
             yield Conn()
 
     assert ArtifactSearchSectionsPgRepository(Engine()).vector_pending() is pending
+
+
+def test_a_next_page_and_a_repeated_search_reuse_work_but_never_access(
+    state_backend, seeded_app_both, monkeypatch, model_server
+):
+    _skip_unless_pg(state_backend)
+    import json
+
+    from src.artifacts import semantic_search
+    from src.artifacts.search_models import EmbeddingsConfig, RerankerConfig
+
+    _switches_on(monkeypatch, "better_search", "artifact_knowledge_spaces")
+    _vector_sections(monkeypatch)
+    refusing: list[bool] = []
+    by_title = {"One": 0.1, "Two": 0.2, "Three": 0.3}
+
+    def answer(handler):
+        if handler.documents is None:
+            found = {"data": [{"index": 0, "embedding": [1.0, 0.0, 0.0, 0.0]}]}
+        else:
+            scores = [by_title.get(d.split("\n")[0], 0.0) for d in handler.documents]
+            found = {"results": [{"index": i, "relevance_score": score} for i, score in enumerate(scores)]}
+        body = json.dumps(found).encode()
+        handler.send_response(503 if refusing and handler.documents is not None else 200)
+        handler.send_header("Content-Type", "application/json")
+        handler.send_header("Content-Length", str(len(body)))
+        handler.end_headers()
+        handler.wfile.write(body)
+
+    url, seen = model_server(answer)
+    monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "127.0.0.1")
+    asked = EmbeddingsConfig(url=url, model="m", dimensions=4, timeout_ms=5000, batch=8)
+    reranker = RerankerConfig(
+        url=url.replace("embeddings", "rerank"), model="r", prompt_template="none", timeout_ms=5000, top_n=20
+    )
+    monkeypatch.setattr(semantic_search, "embeddings_config", lambda: asked)
+    monkeypatch.setattr(semantic_search, "reranker_config", lambda: reranker)
+    monkeypatch.setattr(semantic_search, "deadline_ms", lambda: 20000)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+
+    def embedded():
+        return sum(r["documents"] is None for r in seen)
+
+    def passages():
+        return [d for r in seen for d in r["documents"] or []]
+
+    def publish(title):
+        body = f"## Habitat\n\ncapybara habitat of {title}\n\n## Diet\n\ncapybara diet of {title}"
+        aid = _create(c, me, title, body)["id"]
+        assert run_index_job({"artifact_id": aid}) == {"status": "indexed"}
+        return aid
+
+    def search(offset, q="capybara", headers=me, **params):
+        params = {"q": q, "limit": 1, "offset": offset, **params}
+        body = c.get("/api/artifacts", params=params, headers=headers).json()
+        assert body["search_mode"] == "semantic", body
+        return body
+
+    def page(offset, **kwargs):
+        return [row["id"] for row in search(offset, **kwargs)["data"]]
+
+    one, two = publish("One"), publish("Two")
+    assert page(0) == [two]
+    sent = len(passages())
+    second = search(1)
+    assert [row["id"] for row in second["data"]] == [one] and "reread" not in second["search_stats"]
+    assert embedded() == 1 and len(passages()) > sent
+
+    sent = len(passages())
+    assert page(0) == [two]
+    assert (embedded(), len(passages())) == (2, sent)
+
+    page(1, view="mine")
+    page(1, headers=_auth(seeded_app_both["admin_token"]))
+    assert embedded() == 4
+
+    page(0, q="capybara diet")
+    semantic_search._SCORES.clear()
+    refusing.append(True)
+    page(0, q="capybara diet")
+    refusing.clear()
+    page(1, q="capybara diet")
+    assert embedded() == 7
+
+    page(0)
+    three = publish("Three")
+    sent = len(passages())
+    assert page(0) == [three]
+    titles = {d.split("\n")[0] for d in passages()[sent:]}
+    assert "Three" in titles and not titles & {"One", "Two"}
+
+    nest = "## Nest\n\ncapybara nest secret\n\n## Food\n\ncapybara food secret"
+    extra = c.post(f"/api/artifacts/{one}/pages", json={"title": "Extra", "markdown": nest}, headers=me)
+    assert extra.status_code == 201, extra.text
+    assert run_index_job({"artifact_id": one}) == {"status": "indexed"}
+    assert page(0, q="nest") == [three]
+    semantic_search._SCORES.clear()
+    assert c.delete(f"/api/artifacts/{one}/pages/{extra.json()['id']}", headers=me).status_code == 204
+    sent = len(passages())
+    assert page(2, q="nest") == [one]
+    assert passages()[sent:] and not any("secret" in d for d in passages()[sent:])
+
+    decisions = f"/api/artifacts/{one}/decisions"
+    made = c.post(decisions, json={"title": "Hub", "statement": "Use the zanzibar hub", "rationale": "r"}, headers=me)
+    assert made.status_code == 201 and run_index_job({"artifact_id": one}) == {"status": "indexed"}, made.text
+    assert page(0, q="zanzibar") == [three]
+    edited = c.patch(f"{decisions}/{made.json()['id']}", json={"statement": "Use the daily hub"}, headers=me)
+    assert edited.status_code == 200 and run_index_job({"artifact_id": one}) == {"status": "indexed"}, edited.text
+    semantic_search._SCORES.clear()
+    sent = len(passages())
+    ranked = [page(offset, q="zanzibar") for offset in (1, 2)]
+    assert [one] in ranked and not any("zanzibar hub" in d for d in passages()[sent:]), ranked
+
+    assert c.delete(f"/api/artifacts/{one}", headers=me).status_code == 204
+    semantic_search._SCORES.clear()
+    sent = len(passages())
+    assert page(2, q="nest") == []
+    assert len(passages()) == sent
 
 
 def test_a_reranked_search_reports_how_many_results_the_reranker_reread(monkeypatch):

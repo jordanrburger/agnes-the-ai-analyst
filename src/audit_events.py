@@ -500,6 +500,16 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "The session sensitivity HTTP provider's token was set or removed.",
     ),
+    "decision_model.token.update": AuditEvent(
+        "decision_model.token.update",
+        "mutation",
+        "The decision model's token was set or removed.",
+    ),
+    "decision_model.token.read": AuditEvent(
+        "decision_model.token.read",
+        "read",
+        "Whether the decision model's token is saved was read.",
+    ),
     "sensitivity.provider_key.read": AuditEvent(
         "sensitivity.provider_key.read",
         "read",
@@ -4114,6 +4124,13 @@ CATALOG: dict[str, AuditEvent] = {
         "as the person asking (Home's report card). Params carry the report, the month and the identity it ran "
         "as, never the answer.",
     ),
+    "data_app.trust_read": AuditEvent(
+        "data_app.trust_read",
+        "read",
+        "Whether a month's data can be trusted was read from a hosted data app's declared data check, as the "
+        "person asking (the app page's Old data bar and Not ready stop). Params carry the month, the page, the "
+        "verdict and the identity it ran as, never the reasons.",
+    ),
     "data_app.agent_action_call": AuditEvent(
         "data_app.agent_action_call",
         "mutation",
@@ -4946,6 +4963,16 @@ CATALOG: dict[str, AuditEvent] = {
     "artifact.cover.clear": AuditEvent(
         "artifact.cover.clear", "mutation", "An artifact's author cover image was removed."
     ),
+    "artifact.brain.add": AuditEvent(
+        "artifact.brain.add",
+        "mutation",
+        "A Final artifact was added to the Brain as a Brain Artifact (params: domain_id, described).",
+    ),
+    "artifact.brain.remove": AuditEvent(
+        "artifact.brain.remove",
+        "mutation",
+        "A Brain Artifact left the Brain: removed by its owner, an admin or a Domain Owner, reopened as Draft or trashed.",
+    ),
     "artifact.trash": AuditEvent("artifact.trash", "mutation", "An artifact was moved to trash."),
     "artifact.review.trash": AuditEvent(
         "artifact.review.trash",
@@ -4967,6 +4994,11 @@ CATALOG: dict[str, AuditEvent] = {
         "artifact.comment.reply", "mutation", "A reply was added to a comment thread."
     ),
     "artifact.comment.delete": AuditEvent("artifact.comment.delete", "mutation", "A comment thread was deleted."),
+    "artifact.comment.react": AuditEvent(
+        "artifact.comment.react",
+        "mutation",
+        "A person set, changed or took back their reaction on someone else's comment or reply.",
+    ),
     "artifact.comment.image_upload": AuditEvent(
         "artifact.comment.image_upload",
         "mutation",

@@ -52,6 +52,9 @@ def env(state_backend, monkeypatch, pg_engine):
     monkeypatch.setattr(w, "agent_runs_available", lambda: True)
     monkeypatch.setattr(w, "telegram_token", lambda: "")
     monkeypatch.setattr(w, "slack_token", lambda: "")
+    from app.chat import agent_jobs
+
+    monkeypatch.setattr(agent_jobs, "durable_runs_enabled", lambda *args, **kwargs: False)
     from src.artifacts.service import service
 
     return service()

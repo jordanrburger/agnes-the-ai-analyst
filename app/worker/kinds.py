@@ -2452,6 +2452,10 @@ def _run_sharepoint_facts_extraction(payload: dict) -> dict:
         raise RuntimeError("sharepoint-facts-extraction: sharepoint.enabled is false — refusing to run")
 
     from connectors.sharepoint.facts_extraction import run_standalone_facts_extraction
+    from src.graph_extraction_sweep import may_run
+
+    if payload.get("sweep") and not may_run(connection_id):
+        return {"skipped": "collection_not_eligible"}
 
     doc_ids = payload.get("doc_ids")
     timeout_s = payload.get("timeout_s")
@@ -2602,6 +2606,12 @@ def _run_collections_search_mirror(payload: dict) -> dict:
     from src.ingest.search_mirror_job import run_mirror_job
 
     return run_mirror_job(payload)
+
+
+def _run_graph_extraction_sweep(payload: dict) -> dict:
+    from src.graph_extraction_sweep import run
+
+    return run()
 
 
 def _run_graph_record_reconcile(payload: dict) -> dict:
@@ -4576,6 +4586,16 @@ def register_all_kinds() -> None:
         JobKind(
             name="ontology-auto-proposal",
             handler=_run_ontology_auto_proposal,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+
+    register_kind(
+        JobKind(
+            name="graph-extraction-sweep",
+            handler=_run_graph_extraction_sweep,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
             retry_in_seconds=None,

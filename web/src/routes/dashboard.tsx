@@ -67,16 +67,14 @@ function DashboardRoute() {
     ),
     bootstrap.switches?.artifact_space_reader,
   )
-  const guidedAdd = !!bootstrap.home?.guided_add
   const column = !!bootstrap.home?.focus
   const client = useMemo(
     () =>
       homeDashboardApi(api, {
         artifacts: features.artifacts,
         agents: features.agents,
-        guidedAdd,
       }),
-    [api, features.artifacts, features.agents, guidedAdd],
+    [api, features.artifacts, features.agents],
   )
   const home = useHomeSummary(api, client, !!bootstrap.user.is_admin)
   const prewarm = bootstrap.switches?.copilot_conversation_prewarm === true
@@ -164,7 +162,6 @@ function DashboardRoute() {
             day={daySignals(home, layout)}
             draft={draft}
             preparation={preparation}
-            column={column}
           />
         ) : undefined
       }

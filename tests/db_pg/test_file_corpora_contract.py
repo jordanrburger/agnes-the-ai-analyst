@@ -141,6 +141,19 @@ def test_slugs_for_ids_empty_input_returns_empty_dict_without_a_query(repo):
     assert repo.slugs_for_ids([]) == {}
 
 
+def test_names_for_ids_returns_only_requested_live_corpora(repo):
+    visible = repo.create(name="Collection title", slug="named", description=None, created_by="u")
+    blank = repo.create(name="", slug="untitled", description=None, created_by="u")
+    deleted = repo.create(name="Deleted", slug="deleted", description=None, created_by="u")
+    repo.create(name="Unrequested", slug="unrequested", description=None, created_by="u")
+    repo.soft_delete(deleted)
+
+    assert repo.names_for_ids([visible, blank, deleted, "missing"]) == {
+        visible: "Collection title",
+        blank: "untitled",
+    }
+
+
 def test_list_returns_all_live_corpora(repo):
     repo.create(name="A", slug="aa", description=None, created_by="u")
     repo.create(name="B", slug="bb", description=None, created_by="u")
@@ -369,4 +382,5 @@ def test_anchor_collections_stay_hidden_on_both_backends(repo):
     assert repo.get("anchor_artifact", include_deleted=True) is None
     assert repo.get_by_slug("hidden-renamed") is None
     assert repo.slugs_for_ids([visible, "anchor_artifact"]) == {visible: "visible"}
+    assert repo.names_for_ids([visible, "anchor_artifact"]) == {visible: "Visible"}
 

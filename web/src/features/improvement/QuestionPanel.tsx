@@ -23,6 +23,7 @@ import type {
   OpenQuestionWording,
 } from './types'
 import { pluralize } from '../../patterns/pluralize'
+import { useBrand } from '../../brand'
 
 const NO_DOMAIN = ''
 
@@ -227,18 +228,19 @@ function sourceLabel(source: string): string {
 }
 
 function DraftWithAgnes({ question, canChat }: { question: OpenQuestion; canChat: boolean }) {
+  const brand = useBrand()
   if (!canChat || question.status !== 'open') return null
   return (
     <SidePanelSection
       title="Draft an answer"
-      description="Agnes researches it with your own tools and drafts an answer with its sources. Nothing is sent or saved until you send the chat and answer the question yourself."
+      description={`${brand.full} researches it with your own tools and drafts an answer with its sources. Nothing is sent or saved until you send the chat and answer the question yourself.`}
       end={
         <AskAgentLink
           prompt={draftAnswerPrompt(
             question,
             questionLink(window.location.origin, question.question_id),
           )}
-          label="Draft with Agnes"
+          label={`Draft with ${brand.full}`}
           canChat={canChat}
           size="small"
         />

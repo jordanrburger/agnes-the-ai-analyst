@@ -337,7 +337,7 @@ apiSearchModelClient -> searchModels "Embedding and re-ranking requests from sep
 apiSearchModelClient -> appState "Reads the search model API key from the vault on every call" "SQL"
 apiArtifacts -> appState "Artifacts tables, and the editor assistant's per-day spend reservations" "SQL"
 apiArtifacts -> apiArtifactsBlobStore "Uploads design-system bundle versions; probes the store" "in-process"
-apiArtifacts -> apiArtifactsLiveData "Reads data manifests and snapshots; queues a shared refresh; summarises a version's freshness for the viewer, and per query with timing for agents" "in-process"
+apiArtifacts -> apiArtifactsLiveData "Reads data manifests and snapshots; queues a shared refresh; summarises a version's freshness for the viewer, and per query with timing for agents; computes an agent's read or filtered run of a per-reader report through the compute core" "in-process"
 apiArtifacts -> apiArtifactsReader "Lists who is reading an artifact page from the live-cursor rooms and applies a reader's Show/Hide choice to their open sockets" "in-process"
 apiArtifacts -> wkArtifactsJobs "Suggests a summary on request, sends the telemetry test batch, reads and resets review state" "in-process"
 apiArtifacts -> coordination "One-time reader embed and editor preview codes and per-user rate windows" "in-process or Redis"

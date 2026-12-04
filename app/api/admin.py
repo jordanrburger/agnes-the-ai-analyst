@@ -56,6 +56,7 @@ from app.chat.copilot_background_policy import BACKGROUND_RUN_BUDGET_USD
 from app.config_env_refs import SECRET_KEY_PATTERNS, refused_env_refs
 from app.coordination import CoordinationUnavailable
 from app.cursor import MAX_INT4, MAX_OFFSET
+from app.instance_config import get_instance_brand_short, with_brand
 from app.instance_overlay import load_raw_overlay as _load_raw_overlay
 from app.instance_overlay import overlay_write_lock as _overlay_write_lock
 from app.instance_overlay import replace_overlay_file as _replace_overlay_file
@@ -897,7 +898,7 @@ def _validate_provider_block(name: Any, block: Any, *, runtime_on: bool) -> None
     models = block.get("models")
     if (
         not isinstance(models, list)
-        or not models
+        or (not models and kind != "openai_compat")
         or any(not (isinstance(model, str) and model.strip()) for model in models)
     ):
         raise _ai_routing_refusal(
@@ -921,8 +922,7 @@ def _validate_provider_block(name: Any, block: Any, *, runtime_on: bool) -> None
             raise _ai_routing_refusal(
                 "ai_provider_invalid",
                 f"{path}.reasoning_effort",
-                f"reasoning_effort is one of {', '.join(sorted(PROVIDER_EFFORTS))}; leave it out for a model that "
-                "takes no reasoning effort",
+                f"reasoning_effort is one of {', '.join(sorted(PROVIDER_EFFORTS))}. Leave it unset for the model default.",
             )
     if kind != "vertex" and "vertex" in block:
         raise _ai_routing_refusal("ai_provider_invalid", f"{path}.vertex", "vertex applies to a vertex provider only")
@@ -986,13 +986,15 @@ def _validate_provider_block(name: Any, block: Any, *, runtime_on: bool) -> None
 
 
 def _refuse_unpinning_chat_models(before_ai: dict, after_ai: dict, prospective: dict) -> None:
+    from app.chat.config import _resolve_chat_harness
     from app.chat.copilot_providers import provider_models
     from src.repositories import agents_repo
 
     served_before, served_after = provider_models(before_ai), provider_models(after_ai)
     lost = served_before.keys() - served_after.keys()
     chat = prospective.get("chat")
-    if not lost or not isinstance(chat, dict) or chat.get("harness") != "copilot":
+    chat = chat if isinstance(chat, dict) else {}
+    if not lost or _resolve_chat_harness(chat) != "copilot":
         return
     settings = chat.get("copilot")
     settings = settings if isinstance(settings, dict) else {}
@@ -1091,6 +1093,8 @@ def _validate_directory_sources(before: dict, prospective: dict) -> None:
 
 
 def _validate_ai_providers(before: dict, prospective: dict) -> None:
+    from app.chat.copilot_choice import listed_models
+    from app.chat.copilot_providers import provider_choices
     from app.instance_config import coerce_flag_value
     from connectors.llm.providers import named_providers
     from connectors.llm.routing import CLAUDE_ONLY_WORKLOADS, fallback_targets, resolve_target, tier_of
@@ -1114,13 +1118,26 @@ def _validate_ai_providers(before: dict, prospective: dict) -> None:
         _validate_provider_block(name, current[name], runtime_on=runtime_on)
     _validate_chat_gateway_provider(prospective, only_when_in_use=True)
 
+    before_providers = named_providers(before_ai)
     providers = named_providers(after_ai)
     owners: dict[str, list[str]] = {}
     for provider in providers.values():
         for model in provider.models:
             owners.setdefault(model, []).append(provider.name)
+    existing_owners = {
+        (model, provider.name, provider.kind) for provider in before_providers.values() for model in provider.models
+    }
+    chat = prospective.get("chat")
+    chat = chat if isinstance(chat, dict) else {}
+    chat_settings = chat.get("copilot")
+    offered = set(listed_models(chat_settings if isinstance(chat_settings, dict) else {}))
+    choices = provider_choices(after_ai)
     for model, names in sorted(owners.items()):
         if len(names) < 2 or not changed.intersection(names):
+            continue
+        if all((model, name, providers[name].kind) in existing_owners for name in names):
+            continue
+        if model in offered and all((model, name) in choices for name in names):
             continue
         later = max(names)
         raise _ai_routing_refusal(
@@ -1130,6 +1147,14 @@ def _validate_ai_providers(before: dict, prospective: dict) -> None:
         )
 
     tier_config = {"tiers": after_ai.get("tiers") if isinstance(after_ai.get("tiers"), dict) else {}}
+    for tier, value in tier_config["tiers"].items():
+        model = value.strip() if isinstance(value, str) else ""
+        if len(owners.get(model, ())) > 1:
+            raise _ai_routing_refusal(
+                "ai_provider_model_duplicate",
+                f"ai.tiers.{tier}",
+                f"{model} is listed by multiple providers and needs a unique model id for server routing",
+            )
 
     def targets(kind: str, value: object) -> list[str]:
         if kind == "fallbacks":
@@ -1143,8 +1168,6 @@ def _validate_ai_providers(before: dict, prospective: dict) -> None:
         before_mapping = before_ai.get(kind) if isinstance(before_ai.get(kind), dict) else {}
         for key, value in mapping.items():
             workload = str(key).split("/")[0].strip()
-            if workload not in CLAUDE_ONLY_WORKLOADS:
-                continue
             for item in targets(kind, value):
                 model = resolve_target(item, tier_config)
                 names = owners.get(model, [])
@@ -1159,6 +1182,14 @@ def _validate_ai_providers(before: dict, prospective: dict) -> None:
                     field = f"ai.tiers.{tier}"
                 else:
                     continue
+                if workload not in CLAUDE_ONLY_WORKLOADS:
+                    if len(names) > 1:
+                        raise _ai_routing_refusal(
+                            "ai_provider_model_duplicate",
+                            field,
+                            f"{model} is listed by multiple providers and needs a unique model id for server routing",
+                        )
+                    continue
                 raise _ai_routing_refusal(
                     "ai_provider_claude_only_workload",
                     field,
@@ -1169,7 +1200,7 @@ def _validate_ai_providers(before: dict, prospective: dict) -> None:
     _refuse_unpinning_chat_models(before_ai, after_ai, prospective)
 
     released: dict[str, list[str]] = {}
-    for provider in named_providers(before_ai).values():
+    for provider in before_providers.values():
         for model in provider.models:
             if model not in owners:
                 released.setdefault(model, []).append(provider.name)
@@ -1228,6 +1259,39 @@ def _validate_chat_gateway_provider(prospective: dict, *, only_when_in_use: bool
             PROVIDER_FIELD,
             f"{PROVIDER_FIELD} names {name}, which must be an openai_compat provider in ai.providers with "
             f"{named_gateway_field(name)} set; to remove or rename it, first point chat's gateway elsewhere",
+        )
+
+
+def _validate_search_providers(before: dict, prospective: dict) -> None:
+    from connectors.llm.providers import compat_base_url
+    from src.artifacts.search_models import PROVIDER_ROUTES, picked_provider
+    from src.orchestrator_security import is_llm_base_url_host_allowed
+
+    def node(config: dict, part: str) -> dict:
+        search = config.get("search")
+        value = search.get(part) if isinstance(search, dict) else None
+        return value if isinstance(value, dict) else {}
+
+    for part in PROVIDER_ROUTES:
+        after = node(prospective, part)
+        name = str(after.get("provider") or "").strip()
+        if not name:
+            continue
+        earlier = node(before, part)
+        newly_picked = name != str(earlier.get("provider") or "").strip()
+        newly_used = picked_provider(after) != picked_provider(earlier)
+        block_changed = _provider_blocks(before).get(name) != _provider_blocks(prospective).get(name)
+        if not (newly_picked or (picked_provider(after) and (newly_used or block_changed))):
+            continue
+        base = compat_base_url(name, _ai_block(prospective))
+        if base and is_llm_base_url_host_allowed(base):
+            continue
+        raise _ai_routing_refusal(
+            "search_provider_invalid",
+            f"search.{part}.provider",
+            f"search.{part}.provider names {name}, which must be an openai_compat provider in ai.providers with a "
+            "base_url on an allowlisted host; to remove or change that provider, first pick another one for search "
+            "or clear the setting",
         )
 
 
@@ -1417,7 +1481,7 @@ def _validate_chat_llm_route(before: dict, prospective: dict) -> None:
 
 
 def _chat_claude_needs(config: dict) -> list:
-    from app.chat.config import _raw_str, _resolve_chat_provider
+    from app.chat.config import _resolve_chat_harness, _resolve_chat_provider
     from app.chat.copilot_providers import claude_needs
     from app.instance_config import coerce_flag_value
     from app.switches import get_switch, switch_value
@@ -1435,7 +1499,7 @@ def _chat_claude_needs(config: dict) -> list:
 
     return claude_needs(
         _resolve_chat_provider(chat),
-        _raw_str(chat, "harness", "claude-code"),
+        _resolve_chat_harness(chat),
         chat.get("copilot"),
         _ai_block(config),
         switch,
@@ -1872,7 +1936,7 @@ def _validate_secret_env_names_in_patch(sections: dict[str, dict[str, Any]]) -> 
         status_code=422,
         detail=(
             f"environment variable name not allowed — {listed}. A `*_env` field holds the NAME of a "
-            "server environment variable whose value Agnes sends to the host configured beside it, so "
+            f"server environment variable whose value {get_instance_brand_short()} sends to the host configured beside it, so "
             "only allowlisted names are read."
         ),
     )
@@ -2326,7 +2390,32 @@ def _apply_search_model_choice(sections: dict[str, dict[str, Any]], current: Any
             search[part] = None
         else:
             search[part] = {**sent, **values} if chosen else {**values, **sent}
+    if chosen:
+        search["embeddings"]["provider"] = search["reranker"]["provider"] = ""
     return sections
+
+
+def _validate_decision_model_section(sections: dict[str, dict[str, Any]]) -> None:
+    section = sections.get("decision_model")
+    if not isinstance(section, dict):
+        return
+    from src.orchestrator_security import is_llm_base_url_host_allowed
+
+    url = section.get("url")
+    if isinstance(url, str) and url.strip() and not is_llm_base_url_host_allowed(url):
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "llm_base_url_host_not_allowed",
+                "field": "decision_model.url",
+                "env_var": "AGNES_LLM_BASE_URL_HOST_ALLOWLIST",
+                "message": (
+                    "decision_model.url names a host that is not allowlisted. The decision model token is sent "
+                    "there as a bearer token, so the host must be listed in AGNES_LLM_BASE_URL_HOST_ALLOWLIST "
+                    "(comma-separated host[:port]) on the deployment."
+                ),
+            },
+        )
 
 
 def _validate_search_section(sections: dict[str, dict[str, Any]]) -> None:
@@ -2488,6 +2577,7 @@ def _bounded_number_rules() -> dict[tuple[str, ...], _BoundedNumberRule]:
         BRAIN_SCORE_TIMEOUT_BOUNDS,
         BRAIN_SCORE_WEIGHT_DEFAULTS,
         COMPANY_DECISIONS_BOUNDS,
+        DECISION_MODEL_TIMEOUT_BOUNDS,
         GUARDRAILS_REVIEW_MAX_BYTES_BOUNDS,
         MEMORY_CHECK_BUDGET_BOUNDS,
         MEMORY_CHECK_MARGIN_BOUNDS,
@@ -2593,6 +2683,7 @@ def _bounded_number_rules() -> dict[tuple[str, ...], _BoundedNumberRule]:
         ("fast_path_catch_target", MEMORY_FAST_PATH_CATCH_TARGET_BOUNDS),
     ):
         rules[("corporate_memory_v2", key)] = (float, flo, fhi)
+    rules[("decision_model", "timeout_s")] = (float, DECISION_MODEL_TIMEOUT_BOUNDS[1], DECISION_MODEL_TIMEOUT_BOUNDS[2])
     rules[("brain_score", "default_budget_usd")] = (float, BRAIN_SCORE_BUDGET_BOUNDS[1], BRAIN_SCORE_BUDGET_BOUNDS[2])
     rules[("brain_score", "parallel_attempts")] = (int, BRAIN_SCORE_PARALLEL_BOUNDS[1], BRAIN_SCORE_PARALLEL_BOUNDS[2])
     rules[("brain_score", "attempt_timeout_s")] = (int, BRAIN_SCORE_TIMEOUT_BOUNDS[1], BRAIN_SCORE_TIMEOUT_BOUNDS[2])
@@ -3067,6 +3158,20 @@ def _stored_config_issues(sections: dict[str, Any]) -> list[StoredConfigIssue]:
     return sorted(issues, key=lambda issue: issue.path)
 
 
+def _retired_leaves(path: tuple[str, ...], value: Any) -> list[tuple[str, ...]]:
+    if path in _RETIRED_CONFIG_KEYS:
+        return [path]
+    if not isinstance(value, dict) or not value:
+        return []
+    leaves: list[tuple[str, ...]] = []
+    for key, child in value.items():
+        found = _retired_leaves((*path, str(key)), child)
+        if not found:
+            return []
+        leaves.extend(found)
+    return leaves
+
+
 def _split_config_patch(sections: dict[str, dict[str, Any]]) -> tuple[dict[str, dict[str, Any]], list[tuple[str, ...]]]:
     removals: list[tuple[str, ...]] = []
     for section, patch in sections.items():
@@ -3078,6 +3183,8 @@ def _split_config_patch(sections: dict[str, dict[str, Any]]) -> tuple[dict[str, 
             parent = _config_path_parent(sections, path)
             if parent is not None and parent[path[-1]] is None:
                 removals.append(path)
+            elif parent is not None and (retired := _retired_leaves(path, parent[path[-1]])):
+                removals.extend(retired)
             elif section not in _CUSTOM_CONFIG_VALIDATORS:
                 names, _ = unknown.setdefault(path[:-1], ([], schema))
                 names.append(path[-1] if len(path) == 2 else ".".join(path))
@@ -5190,14 +5297,14 @@ def _validate_chat_section(sections: dict[str, dict[str, Any]]) -> None:
 
 
 def _validate_copilot_activation(before: dict, prospective: dict) -> None:
-    from app.chat.config import _resolve_chat_enabled, _resolve_chat_provider
+    from app.chat.config import _resolve_chat_enabled, _resolve_chat_harness, _resolve_chat_provider
     from app.chat.copilot_choice import listed_models
     from app.chat.copilot_policy import (
         SUPPORTED_MODELS,
         select_model_policy,
         select_routing_policy,
     )
-    from app.chat.copilot_providers import chat_model_block, provider_models
+    from app.chat.copilot_providers import chat_model_block, provider_choices, provider_models
     from app.instance_config import coerce_flag_value
     from app.switches import get_switch
     from connectors.llm.runtime import SWITCH as RUNTIME_SWITCH
@@ -5229,8 +5336,8 @@ def _validate_copilot_activation(before: dict, prospective: dict) -> None:
     chat = prospective.get("chat")
     chat = chat if isinstance(chat, dict) else {}
     old_controls, new_controls = controls(before), controls(prospective)
-    old_selection = (_resolve_chat_enabled(previous), _resolve_chat_provider(previous), previous.get("harness"))
-    selection = (_resolve_chat_enabled(chat), _resolve_chat_provider(chat), chat.get("harness"))
+    old_selection = (_resolve_chat_enabled(previous), _resolve_chat_provider(previous), _resolve_chat_harness(previous))
+    selection = (_resolve_chat_enabled(chat), _resolve_chat_provider(chat), _resolve_chat_harness(chat))
     policy_changed = previous.get("copilot") != chat.get("copilot")
     selected = selection[0] and selection[2] == "copilot"
     was_active = old_selection == (True, "docker", "copilot") and all(old_controls.values())
@@ -5280,7 +5387,12 @@ def _validate_copilot_activation(before: dict, prospective: dict) -> None:
         offered = choice.get("models", []) if isinstance(choice, dict) else None
         if not isinstance(offered, list) or any(not isinstance(model, str) for model in offered):
             raise TypeError("chat.copilot.choice.models must be a list of model ids")
-        unknown = [model for model in listed_models(settings) if model not in SUPPORTED_MODELS and model not in served]
+        offered_models = set(listed_models(settings))
+        named_options = {
+            key: option for key, option in provider_choices(_ai_block(prospective)).items() if key[0] in offered_models
+        }
+        known_models = SUPPORTED_MODELS | {model for model, _ in named_options}
+        unknown = [model for model in listed_models(settings) if model not in known_models]
         if unknown:
             raise ValueError(
                 "chat.copilot.choice.models lists "
@@ -5288,7 +5400,7 @@ def _validate_copilot_activation(before: dict, prospective: dict) -> None:
                 + ", which is neither an enabled Claude 5.5 model nor a model a named provider serves to chat"
             )
         checked = list(wires.items()) + [
-            ("chat.copilot.choice.models", served[model].wire) for model in listed_models(settings) if model in served
+            ("chat.copilot.choice.models", option.wire) for option in named_options.values()
         ]
         for field, wire in checked:
             blocked = chat_model_block(
@@ -5890,6 +6002,7 @@ def _apply_extraction_env_locks(fields: dict[str, Any]) -> None:
 # being merged into the YAML root.
 _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "document_sources",
+    "decision_model",
     "instance_mirror",
     "instance",
     "brain_score",
@@ -6315,6 +6428,7 @@ def _danger_fields_touched(current: dict, sections: dict[str, dict[str, Any]]) -
 # `get_value`/`load_instance_config()` fresh sees the new value immediately).
 _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "document_sources": "live",
+    "decision_model": "live",
     # --- live: every consumer found reads the section fresh per call/run;
     # no module-level or app.state object caches the pre-save value past
     # the `reset_cache()` every save triggers.
@@ -6906,11 +7020,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "string",
             "default": "claude-code",
             "hint": (
-                "Chat engine inside Docker sandboxes: claude-code or copilot. Copilot requires Postgres, "
-                "the copilot_conversations rollout switch and its durable-turn, agent-job "
-                "and cancellation prerequisites. Changing the engine needs a restart. On copilot a marketplace "
+                "Chat engine inside Docker sandboxes: claude-code or copilot. Unset, it is copilot on Postgres "
+                "and claude-code otherwise. Copilot requires Postgres, the copilot_conversations rollout switch "
+                "and its durable-turn, agent-job and cancellation prerequisites. Changing the engine needs a restart. On copilot a marketplace "
                 "plugin contributes its skills, its slash commands, its agents, its MCP servers and its PreToolUse, "
-                "PostToolUse, PostToolUseFailure, UserPromptSubmit and SessionStart hooks, which Agnes runs before "
+                "PostToolUse, PostToolUseFailure, UserPromptSubmit and SessionStart hooks, which {brand} runs before "
                 "its approval gate, so a hook can block a call but never approve one. Its hooks for other events "
                 "are not loaded, and the server log names each plugin that ships them."
             ),
@@ -6980,8 +7094,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                                 },
                             }
                             for tier, model, effort in (
-                                ("light", "claude-haiku-5-5", "low"),
-                                ("standard", "claude-sonnet-5-5", "medium"),
+                                ("light", "claude-opus-5-5", "high"),
+                                ("standard", "claude-opus-5-5", "high"),
                                 ("heavy", "claude-opus-5-5", "high"),
                             )
                         },
@@ -6997,7 +7111,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         },
                     }
                     for purpose, model, effort, hint in (
-                        ("conversation", "claude-sonnet-5-5", "low", "Interactive conversation model."),
+                        ("conversation", "claude-opus-5-5", "high", "Interactive conversation model."),
                         ("work", "claude-opus-5-5", "high", "Unattended and delegated work model."),
                     )
                 },
@@ -7163,7 +7277,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 1800,
             "hint": (
-                "Ask Agnes in artifacts: when a companion conversation is copied into "
+                "Ask {brand} in artifacts: when a companion conversation is copied into "
                 "a full chat and no session status was ever published for it, an "
                 "unanswered question younger than this many seconds counts as an "
                 "answer still being written (the copy is refused with companion_busy); "
@@ -7230,7 +7344,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "restricted content discovery are not enforced: confirm with the "
                 "tenant's IT that neither is used before you switch to document. "
                 "A custom permission level without Open Items may be reported as "
-                "read, and its holders may then read the content in Agnes."
+                "read, and its holders may then read the content in {brand}."
             ),
         },
         "access": {
@@ -7241,7 +7355,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "int",
                     "default": 1000,
                     "hint": (
-                        "Microsoft Graph resource units per minute Agnes may spend per app registration "
+                        "Microsoft Graph resource units per minute {brand} may spend per app registration "
                         "(60 to 100000). Halved for a minute after Microsoft answers 429, then recovers."
                     ),
                 },
@@ -7281,7 +7395,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "label_filter": {
             "kind": "object",
             "hint": (
-                "Keep files carrying a listed Microsoft Purview sensitivity label out of Agnes. The crawl reads the "
+                "Keep files carrying a listed Microsoft Purview sensitivity label out of {brand}. The crawl reads the "
                 "label of each new or changed file before it downloads it. Read on every file."
             ),
             "fields": {
@@ -7300,7 +7414,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "array",
                     "item_kind": "string",
                     "default": None,
-                    "hint": "Label ids (GUIDs) that keep a file out of Agnes. Empty excludes nothing.",
+                    "hint": "Label ids (GUIDs) that keep a file out of {brand}. Empty excludes nothing.",
                 },
                 "connection_ids": {
                     "kind": "array",
@@ -8031,7 +8145,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "default": 60,
                     "hint": (
                         "Minutes during which the same app error, or a failed wake of the app, alerts the "
-                        "owner once (1-10080). A failed deploy always reaches the Agnes bell."
+                        "owner once (1-10080). A failed deploy always reaches the {brand} bell."
                     ),
                 },
                 "tests_per_hour": {
@@ -8189,10 +8303,38 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             ),
         },
     },
+    "decision_model": {
+        "url": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "Base address of a decision model server that speaks Kev's /v1/systemone API, for example "
+                "https://kev.internal:8000/kev-agnes. A decision model answers yes or no questions about a text with "
+                "a probability; the Brain fast path and session sensitivity can use it instead of the embedding "
+                "classifier or an LLM (switches brain_fast_path_scorer and session_sensitivity_scorer). Sent to it: "
+                "the person's message and the answer before it, and pieces of rated sessions. Its host must be in the "
+                "deployment's AGNES_LLM_BASE_URL_HOST_ALLOWLIST. The bearer token is saved with `agnes admin "
+                "decision-model-key set`. Read on every call."
+            ),
+        },
+        "model": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "Model name the server serves, for example kev-latest. The fast path needs cutoffs shipped for this "
+                "name; without them it records every message as skipped (no_head). Read on every call."
+            ),
+        },
+        "timeout_s": {
+            "kind": "float",
+            "default": 30.0,
+            "hint": "Seconds one call may take, 1 to 300. A call that fails is tried again up to three times. Read on every call.",
+        },
+    },
     "search": {
         "embeddings": {
             "kind": "object",
-            "hint": "The embedding model that lets search rank by meaning: artifact search (while better_search is on) and Collections. With url and model empty, the model built into the image is used. Both set: those two call that endpoint, which receives their texts and search queries and, with a bge-m3 model, the Brain's open knowledge questions, source gaps and the memory items compared with them. Notes, session analysis and company memory search always use the built-in model.",
+            "hint": "The embedding model that lets search rank by meaning: artifact search (while better_search is on) and Collections. With url, provider and model empty, the model built into the image is used. An address (url, or a picked provider) and a model set: those two call that endpoint, which receives their texts and search queries and, with a bge-m3 model, the Brain's open knowledge questions, source gaps and the memory items compared with them. Notes, session analysis and company memory search always use the built-in model.",
             "fields": {
                 "builtin_model": {
                     "kind": "select",
@@ -8231,13 +8373,25 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "one does. Set it equal to the floor to turn this off. Read on every call."
                     ),
                 },
+                "provider": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": (
+                        "Name of an openai_compat provider in ai.providers with a base_url. The embeddings address "
+                        "is then its base_url plus /embeddings and the key is that provider's own, never "
+                        "search/api_key; with no key stored, none is sent. Sent to it: text of documents and "
+                        "artifacts, search queries and, with a bge-m3 model, the Brain's open knowledge questions, "
+                        "source gaps and the memory items compared with them. A url set below wins over it. A "
+                        "provider that is missing or unsuitable leaves search on words only. Read on every call."
+                    ),
+                },
                 "url": {
                     "kind": "string",
                     "default": "",
                     "hint": (
                         "Address of an OpenAI-compatible embeddings endpoint, for example "
                         "http://models.internal:8000/v1/embeddings. Its host must be in the deployment's "
-                        "AGNES_LLM_BASE_URL_HOST_ALLOWLIST. Empty, with the model also empty, uses the model built into the image. Removing it, or pointing it elsewhere, keeps the stored vectors while the model, its vector length and its revision stay the same. Read on every call."
+                        "AGNES_LLM_BASE_URL_HOST_ALLOWLIST. Empty, with provider and model also empty, uses the model built into the image. Removing it, or pointing it elsewhere, keeps the stored vectors while the model, its vector length and its revision stay the same. Read on every call."
                     ),
                 },
                 "model": {
@@ -8310,7 +8464,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "reranker": {
             "kind": "object",
-            "hint": "An optional re-ranking model that reorders the best search results. An address set here receives search queries and the text found for them. Used for artifacts only while better_search is on. With url and model empty, the model built into the image is used when builtin_model names one.",
+            "hint": "An optional re-ranking model that reorders the best search results. An address set here, or a picked provider, receives search queries and the text found for them. Used for artifacts only while better_search is on. With url, provider and model empty, the model built into the image is used when builtin_model names one.",
             "fields": {
                 "builtin_model": {
                     "kind": "select",
@@ -8323,13 +8477,24 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "(search.deadline_ms) leaves room for it. Read on every call."
                     ),
                 },
+                "provider": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": (
+                        "Name of an openai_compat provider in ai.providers with a base_url. The rerank address is "
+                        "then its base_url plus /rerank and the key is that provider's own, never search/api_key; "
+                        "with no key stored, none is sent. Sent to it: search queries and the text found for them. "
+                        "A url set below wins over it. A provider that is missing or unsuitable skips re-ranking. "
+                        "Read on every call."
+                    ),
+                },
                 "url": {
                     "kind": "string",
                     "default": "",
                     "hint": (
                         "Address of a rerank endpoint taking {model, query, documents} (the vLLM and Jina shape), "
                         "for example http://models.internal:8000/v1/rerank. Its host must be in the deployment's "
-                        "AGNES_LLM_BASE_URL_HOST_ALLOWLIST. Empty skips re-ranking. Read on every call."
+                        "AGNES_LLM_BASE_URL_HOST_ALLOWLIST. Empty, with no provider picked, skips re-ranking. Read on every call."
                     ),
                 },
                 "model": {
@@ -8436,7 +8601,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 3,
             "hint": (
-                "Confirmed pieces of evidence in one Conversation Topic before Agnes proposes a Capability to its "
+                "Confirmed pieces of evidence in one Conversation Topic before {brand} proposes a Capability to its "
                 "holder, from 1 to 50. Read on every call."
             ),
         },
@@ -8584,7 +8749,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "previews": {
             "kind": "object",
             "hint": (
-                "Artifact card pictures. The preview service: Agnes photographs an artifact version that has no "
+                "Artifact card pictures. The preview service: {brand} photographs an artifact version that has no "
                 "picture of its own and uses the screenshot on cards and link previews. It runs only with the "
                 "artifact_static_previews switch on and apps-runner on the instance."
             ),
@@ -8827,7 +8992,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("ops_export", "enabled", False),
             "hint": (
-                "Off by default. On: once a day Agnes writes the operating aggregates "
+                "Off by default. On: once a day {brand} writes the operating aggregates "
                 "to the Storage bucket below. Off, or a cleared token, stops the export and is never "
                 "turned back on by provisioning. Needs the Postgres app-state backend."
             ),
@@ -8931,7 +9096,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": None,
             "hint": (
                 "Extra Local-Only Paths a new repository starts with, on top of the machine plumbing that never "
-                "reaches Agnes (.scout-logs/, .scout-cache/, .scout-state/, .claude/, .venv/, .obsidian/, "
+                "reaches {brand} (.scout-logs/, .scout-cache/, .scout-state/, .claude/, .venv/, .obsidian/, "
                 ".pytest_cache/, .mcp.json, .env*). Folders end in /. Empty by default: notes, including private "
                 "ones, sync. Each person can add paths afterwards. Read when a repository is created."
             ),
@@ -9298,9 +9463,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 268_435_456,
             "hint": (
                 "Approximate size, in bytes, of the rows one /api/query or /api/query/hybrid answer may "
-                "carry. Agnes stops taking rows once the next one would pass it; the answer holds the rows "
+                "carry. {brand} stops taking rows once the next one would pass it; the answer holds the rows "
                 "that fit and says truncated: true, as when the row limit is reached. This bounds the copies "
-                "Agnes builds and the response, not the engine's own result, which the row limit and "
+                "{brand} builds and the response, not the engine's own result, which the row limit and "
                 "query.timeout_s bound. Default 268435456 (256 MiB); a non-positive or invalid value uses "
                 "the default. Read on every request; a save applies without a restart."
             ),
@@ -9790,7 +9955,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "options": ["redirect", "stream"],
             "hint": (
                 "How ?download=1 on a raw artifact is served. redirect sends the reader to a "
-                "short-lived link on the object store; stream serves the file through Agnes, "
+                "short-lived link on the object store; stream serves the file through {brand}, "
                 "for stores readers cannot reach. Applies to the next download, no restart."
             ),
         },
@@ -9808,7 +9973,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "chat": {
             "kind": "object",
             "hint": (
-                "Ask Agnes in artifacts: a companion chat a reader opens from the reader "
+                "Ask {brand} in artifacts: a companion chat a reader opens from the reader "
                 "menu, grounded in the artifact. The instance switch for the whole feature; "
                 "each artifact is then opted in by its Editors."
             ),
@@ -10185,7 +10350,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "Largest built HTML of one artifact or page version and of a stored Markdown source, in bytes "
                         "(1048576 to 104857600). A publish or import over it is refused; lowering it never changes "
                         "stored versions, which stay readable, downloadable and exportable. A reverse proxy in front "
-                        "of Agnes needs a request body limit above about 6 x this value + 1 MiB. Read per call."
+                        "of {brand} needs a request body limit above about 6 x this value + 1 MiB. Read per call."
                     ),
                 },
                 "max_versions_per_day": {
@@ -10427,7 +10592,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "hint": (
                         "Most memory one Sheet calculation may use, in MiB (128 to 8192). Up to "
                         "sheet_calc_concurrency calculations run at once in every server process, so their total must"
-                        " fit the container next to Agnes. Read per call."
+                        " fit the container next to {brand}. Read per call."
                     ),
                 },
                 "sheet_calc_concurrency": {
@@ -10562,8 +10727,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Conversation facet extraction — distills every conversation, chat "
                 "and uploaded analyst session alike, into PII-free facets (task "
                 "category, outcome, success verdict) aggregated at "
-                "/admin/session-analysis. OFF by default because it COSTS ONE LLM "
-                "CALL PER CONVERSATION: turning it on starts a pass over existing "
+                "/admin/session-analysis. On by default; it COSTS ONE LLM CALL PER "
+                "CONVERSATION, so turn it off on an instance with no model provider "
+                "or a tight budget. Turning it back on starts a pass over existing "
                 "history, so price it first at POST "
                 "/api/admin/session-analysis/backfill/estimate. Postgres-only. "
                 "The scheduler picks up a change within about a minute, "
@@ -10797,20 +10963,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "range and new snapshots start here. Empty: the first analysed conversation."
             ),
         },
-        "snapshots": {
-            "kind": "object",
-            "hint": (
-                "Saved, dated snapshots of adoption and success by Conversation Theme on "
-                "/admin/session-analysis, to list, compare and export as Markdown or CSV."
-            ),
-            "fields": {
-                "enabled": {
-                    "kind": "bool",
-                    "default": _flag_default_path(("session_analysis", "snapshots", "enabled"), False),
-                    "hint": "Off by default. Applies on the next page load, no restart.",
-                },
-            },
-        },
         "hierarchy": {
             "kind": "object",
             "hint": (
@@ -10837,23 +10989,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "string",
                     "default": "",
                     "hint": "The model for this check. Use the cheapest one this instance can call.",
-                },
-            },
-        },
-        "brain_use": {
-            "kind": "object",
-            "hint": (
-                "Brain definitions used and accepted: which Brain definitions each analysed conversation got and "
-                "whether its answer used them, judged in the same analysis call."
-            ),
-            "fields": {
-                "enabled": {
-                    "kind": "bool",
-                    "default": _flag_default_path(("session_analysis", "brain_use", "enabled"), False),
-                    "hint": (
-                        "Off by default. Adds input tokens only to conversations that got a definition; no extra "
-                        "call and no backfill."
-                    ),
                 },
             },
         },
@@ -11146,9 +11281,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "object",
                     "hint": (
                         "Agent findings: the same daily job also flags a named agent whose conversations succeed "
-                        "well below the rest of the instance on the same Topics. Needs "
-                        "`features.agent_instruction_proposals` on. The floors on people, Topics and one person's "
-                        "share can be made stricter, never looser."
+                        "well below the rest of the instance on the same Topics. The floors on people, Topics and "
+                        "one person's share can be made stricter, never looser."
                     ),
                     "fields": {
                         "gap_points": {
@@ -11305,7 +11439,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("corporate_memory_v2", "enabled", False),
             "hint": (
-                "The rebuilt corporate memory. When on, session analysis records what users "
+                "The rebuilt corporate memory, on by default. When on, session analysis records what users "
                 "teach, correct or find missing as memory signals, listed at "
                 "GET /api/memory/signals. Costs one LLM call per lesson found. Needs session "
                 "analysis on. Postgres-only. Takes effect on the next extraction, no restart. "
@@ -11455,21 +11589,12 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "approval_policy are not consulted. Everything else still waits for a person."
             ),
         },
-        "settle_unproven": {
-            "kind": "bool",
-            "default": False,
-            "hint": (
-                "Under approval_policy: auto, settle proposals whose checks show no gain: a new item the "
-                "assistant already answers right without closes as already known, and checks that fail with "
-                "and without it are drafted again once before the proposal waits for a person."
-            ),
-        },
         "question_domain_coverage": {
             "kind": "float",
             "default": 0.75,
             "hint": (
                 "How much of a domain's wording an open question must cover before a suggested domain reaches the "
-                "domain owners without an admin confirming it, while question routing is on. Clamped 0.5-1.0."
+                "domain owners without an admin confirming it. Clamped 0.5-1.0."
             ),
         },
         "question_domain_margin": {
@@ -11480,42 +11605,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Clamped 1.0-10.0."
             ),
         },
-        "question_routing": {
-            "kind": "bool",
-            "default": False,
-            "hint": (
-                "Ask the person most likely to know each open question in their inbox, with Answer, Not me and "
-                "Dismiss, three asks a week at most per person."
-            ),
-        },
-        "business_owner_routing": {
-            "kind": "bool",
-            "default": False,
-            "hint": (
-                "Route open questions and memory proposals to their domain owners and Decision Owners, let "
-                "domain owners ask the Decision Owners to decide, and send each owner a digest of what waits on them."
-            ),
-        },
         "owner_digest_days": {
             "kind": "int",
             "default": 7,
             "hint": "How often each owner gets the digest of what waits on them, in days. Clamped 1-30.",
-        },
-        "curator_routing": {
-            "kind": "bool",
-            "default": False,
-            "hint": (
-                "Suggest a domain for open questions and source gaps for admins to confirm, sort questions by "
-                "how many people asked, offer duplicates for merging, and let admins resolve or dismiss gaps."
-            ),
-        },
-        "gap_merge_complete_linkage": {
-            "kind": "bool",
-            "default": False,
-            "hint": (
-                "Suggest merging source gaps only when every gap in a group is worded like every other one, so a "
-                "chain of look-alike pairs does not join unrelated gaps. Needs routing to domain owners on."
-            ),
         },
         "decision_offers": {
             "kind": "bool",
@@ -11528,24 +11621,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "decision_offers_claude_code": {
             "kind": "bool",
             "default": False,
-            "hint": "Show the same decision cards in Claude Code in Agnes workspaces, as a note to the person.",
-        },
-        "question_offers": {
-            "kind": "bool",
-            "default": False,
-            "hint": (
-                "Offer an open knowledge question under a finished chat answer when the conversation is on its topic: "
-                "Answer or Not me, once per conversation and three times a week at most per person."
-            ),
-        },
-        "question_decide": {
-            "kind": "bool",
-            "default": False,
-            "hint": (
-                "Decide an open question in place: see who asked, draft an answer with Agnes, approve it as a memory "
-                "item, decision or metric note in one step, notify the people who asked, and export the Improvement "
-                "Summary as Markdown."
-            ),
+            "hint": "Show the same decision cards in Claude Code in {brand} workspaces, as a note to the person.",
         },
         "use_judge": {
             "kind": "bool",
@@ -11553,14 +11629,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Memory use judge: let a super admin run a capped, paid check of whether loaded or missed items "
                 "applied to a conversation and were used in its answer."
-            ),
-        },
-        "use_report": {
-            "kind": "bool",
-            "default": False,
-            "hint": (
-                "Memory use report: per approved item, the conversations it was loaded into, searched for and "
-                "cited in, its context cost, and conversations it may have missed."
             ),
         },
     },
@@ -11761,7 +11829,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 30,
             "hint": (
-                "An Inbox notification older than this many minutes when Agnes gets to it is not pushed, so a "
+                "An Inbox notification older than this many minutes when {brand} gets to it is not pushed, so a "
                 "backlog after downtime does not arrive on phones all at once. It stays in the Inbox."
             ),
         },
@@ -11778,7 +11846,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "enabled": {
             "kind": "bool",
             "default": False,
-            "hint": "Google Chat notifications: Agnes sends people direct messages as the Agnes Chat app. Needs the Chat app installed for the organization and the service account key stored in the vault.",
+            "hint": "Google Chat notifications: {brand} sends people direct messages as the Agnes Chat app. Needs the Chat app installed for the organization and the service account key stored in the vault.",
         },
     },
     "teams": {
@@ -12067,7 +12135,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("graph", "record_unknown_sources", False),
             "hint": (
                 "Graph neighbors and edges answers that hold a table or a metric also list the dependents the graph "
-                "does not record (data apps, and pipelines outside Agnes) as unknown, so agents don't read silence as "
+                "does not record (data apps, and pipelines outside {brand}) as unknown, so agents don't read silence as "
                 "none. OFF: no such list."
             ),
         },
@@ -12402,7 +12470,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "The LLM stage of the extraction pipeline — turn ingested documents into "
                 "knowledge-graph facts (connectors/sharepoint/facts_extraction.py). Runs "
-                "after a successful crawl, over the documents that crawl just indexed."
+                "after a SharePoint crawl, and every 10 minutes for shared Collections with new documents."
             ),
             "fields": {
                 "enabled": {
@@ -12709,7 +12777,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "mcp_source_instructions", False),
             "hint": (
-                "Keep the instructions each MCP Source's server sends when Agnes connects, show them on the "
+                "Keep the instructions each MCP Source's server sends when {brand} connects, show them on the "
                 "source's admin page, and deliver the ones an admin approved to the model wherever the caller "
                 "sees that source's tools (Agnes MCP server, web chat, agent runs). OFF keeps and delivers "
                 "nothing. Needs a Postgres-backed instance."
@@ -12747,7 +12815,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "inprocess_llm_runtime_enabled", False),
             "hint": (
                 "In-process LLM runtime: the server's own LLM calls under ai: and Artifact updates' "
-                "wakes run on one provider-neutral runtime inside Agnes. ON adds the google and openai AI "
+                "wakes run on one provider-neutral runtime inside {brand}. ON adds the google and openai AI "
                 "providers, Gemini models on vertex and models that are not Claude for the personal agent. OFF "
                 "keeps the existing Anthropic, Vertex and OpenAI-compatible clients and refuses google and "
                 "openai. Turn on only once every API process and worker runs a release that carries it."
@@ -12802,7 +12870,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "telemetry_off_notice", False),
             "hint": (
                 "Telemetry off notice: a person with no telemetry token sees on My activity that only sessions "
-                "uploaded from their Agnes workspace count, Adoption marks them Uploads only, and Claude Code shows "
+                "uploaded from their {brand} workspace count, Adoption marks them Uploads only, and Claude Code shows "
                 "a one-line notice at session start where telemetry is off and the server does not require it. "
                 "OFF shows none of it."
             ),
@@ -12896,7 +12964,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "quick_search", False),
             "hint": (
                 "Ctrl/Cmd K and the rail's search open one palette that finds agents, your conversations with them "
-                "and words from your earlier plain chats with Agnes. OFF keeps the classic search."
+                "and words from your earlier plain chats with {brand}. OFF keeps the classic search."
             ),
         },
         "open_counts": {
@@ -13006,7 +13074,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Glass-bot avatars for named agents: a body colour and shape that identify the agent, "
                 "picked so an owner's agents are easy to tell apart. "
-                "Owners can change the look or ask Agnes to choose again. OFF by default. "
+                "Owners can change the look or ask {brand} to choose again. OFF by default. "
                 "OFF: the avatar routes answer 404 and agents keep today's single-colour avatar. Choices "
                 "are stored only on a Postgres-backed instance. Read on every request."
             ),
@@ -13053,11 +13121,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "chat_merge_follow_ups_enabled": {
             "kind": "bool",
-            "default": _flag_default("features", "chat_merge_follow_ups_enabled", False),
+            "default": _flag_default("features", "chat_merge_follow_ups_enabled", True),
             "hint": (
                 "Answer follow-up messages together: a web chat message sent while the agent is answering, "
                 "agents' conversations included, shows as Waiting until the agent takes it at the next safe "
-                "point, and the agent answers the earlier and the new messages in one reply. OFF: every "
+                "point, and the agent answers the earlier and the new messages in one reply. ON by default. OFF: every "
                 "message gets its own answer, one after another."
             ),
         },
@@ -13134,7 +13202,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "agnes_features", False),
             "hint": (
-                "Agnes features: the pages that explain what Agnes can do and what is "
+                "{brand} features: the pages that explain what {brand} can do and what is "
                 "new, reached from the Help menu, plus their API (/api/agnes-features*). "
                 "OFF by default. Off: the pages and the API answer 404."
             ),
@@ -13199,7 +13267,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "desktop_app_download", False),
             "hint": (
-                "macOS app download: signed-in people can download the prebuilt Agnes "
+                "macOS app download: signed-in people can download the prebuilt {brand} "
                 "app for macOS that ships in this image, from How it works, "
                 "`agnes desktop download` and /api/desktop/macos/latest. OFF by default. "
                 "Off: the section is hidden and the API and the download answer 404. "
@@ -13211,7 +13279,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "marketplace_manifest_dir", False),
             "hint": (
                 "Marketplace manifest folder: a registered marketplace can name manifest_dir, "
-                "a folder of its repository whose .claude-plugin/marketplace.json Agnes reads "
+                "a folder of its repository whose .claude-plugin/marketplace.json {brand} reads "
                 "instead of the root one. OFF by default. Off: the API refuses to set it and "
                 "a marketplace with a stored value serves none of its plugins until it syncs "
                 "from the root manifest. Read at every sync and request."
@@ -13451,15 +13519,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "OFF: dialogs and side panels close at once."
             ),
         },
-        "learned_check_results": {
-            "kind": "bool",
-            "default": _flag_default("features", "learned_check_results", False),
-            "hint": (
-                "Brain -> Learned shows each waiting proposal's check result and offers Approve only on "
-                "verified ones; Review stops leading with Approve on proposals that failed or are not "
-                "checked yet. OFF: one-click Approve on every waiting proposal."
-            ),
-        },
         "admin_apps_status_marks": {
             "kind": "bool",
             "default": _flag_default("features", "admin_apps_status_marks", False),
@@ -13489,17 +13548,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "simple_agents_list", True),
             "hint": (
-                "Simple agents list: Agnes first with her own conversation, then your agents by recent activity, "
+                "Simple agents list: {brand} first with her own conversation, then your agents by recent activity, "
                 "rename and delete in a row menu. ON by default. Takes effect on the next page load."
-            ),
-        },
-        "agent_first_prompts": {
-            "kind": "bool",
-            "default": _flag_default("features", "agent_first_prompts", False),
-            "hint": (
-                "First prompts for a new agent chat: an agent with no conversation yet shows its greeting (or one "
-                "line on what it does) and suggested prompts instead of an empty page. OFF by default. Takes effect "
-                "on the next page load."
             ),
         },
         "chat_views": {
@@ -13510,28 +13560,12 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "views. OFF by default. Takes effect on the next chat session."
             ),
         },
-        "answer_card": {
-            "kind": "bool",
-            "default": _flag_default("features", "answer_card", False),
-            "hint": (
-                "Answer card: a chat answer with one headline number declares it, with its period, comparison and "
-                "filters, so the chat can show it as a card. OFF by default. Takes effect on the next chat session."
-            ),
-        },
         "agent_chat_setup": {
             "kind": "bool",
             "default": _flag_default("features", "agent_chat_setup", True),
             "hint": (
                 "A person asks an agent in a live chat to create a new agent for them, and it is created at once. "
                 "ON by default. Takes effect on the next request."
-            ),
-        },
-        "chat_artifact_sharing": {
-            "kind": "bool",
-            "default": _flag_default("features", "chat_artifact_sharing", False),
-            "hint": (
-                "Share artifacts from chat: in a person's own live chat, sharing with people and groups happens at "
-                "once, with an Undo. OFF by default. Takes effect on the next approval card."
             ),
         },
         "approval_levels": {
@@ -13549,22 +13583,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "The highest approval level people may choose: ask, except_critical or everything. "
                 "except_critical by default. Takes effect on the next approval card."
-            ),
-        },
-        "agent_surface_parity": {
-            "kind": "bool",
-            "default": _flag_default("features", "agent_surface_parity", False),
-            "hint": (
-                "Manage agents from the CLI and Claude too: approval level, settings changes and "
-                "connection access requests. OFF by default. Takes effect on the next request."
-            ),
-        },
-        "quick_choices": {
-            "kind": "bool",
-            "default": _flag_default("features", "quick_choices", False),
-            "hint": (
-                "Quick choices: chat question and approval cards take the keyboard while open (number keys choose, "
-                "Enter continues, Esc skips or denies). OFF by default. Takes effect on the next page load."
             ),
         },
         "semantic_drafter_access": {
@@ -13598,7 +13616,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "sharepoint_site_registration", False),
             "hint": (
                 "Lets a service account named on a SharePoint connection add, remove and list that connection's "
-                "sites by URL with a token Agnes mints for it. A removed site, or one whose grant Graph confirms is "
+                "sites by URL with a token {brand} mints for it. A removed site, or one whose grant Graph confirms is "
                 "revoked, is purged. OFF by default. Takes effect immediately."
             ),
         },
@@ -13633,21 +13651,12 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "duplicates. OFF by default. Takes effect on the next report."
             ),
         },
-        "memory_team_hint_scope": {
-            "kind": "bool",
-            "default": _flag_default("features", "memory_team_hint_scope", False),
-            "hint": (
-                "New knowledge hinted as one team's reaches only the author's group; an author in several groups "
-                "waits for a person. Review shows the hint and flags knowledge reaching everyone on one person's "
-                "word. OFF by default. Takes effect on the next run of the improvement agent."
-            ),
-        },
         "brain_fast_path": {
             "kind": "bool",
             "default": _flag_default("features", "brain_fast_path", False),
             "hint": (
                 "Score each new message on the server and analyse a conversation at once when a person corrects "
-                "Agnes or teaches a fact, so the fact can reach others in minutes. OFF by default. Takes effect on "
+                "{brand} or teaches a fact, so the fact can reach others in minutes. OFF by default. Takes effect on "
                 "the next turn."
             ),
         },
@@ -13655,7 +13664,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "brain_autopilot", False),
             "hint": (
-                "Company memory runs on its own: capture keeps every correction, Agnes approves or rejects each "
+                "Company memory runs on its own: capture keeps every correction, {brand} approves or rejects each "
                 "proposal with one model call (no checks, no domains), conflicts go to the people behind them as "
                 "decision cards, and conversations get company memory as Brain pages. OFF by default. Takes "
                 "effect on the next call."
@@ -13670,13 +13679,13 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "pages on. OFF by default. Takes effect on the next page load."
             ),
         },
-        "agent_instruction_proposals": {
+        "brain_home": {
             "kind": "bool",
-            "default": _flag_default("features", "agent_instruction_proposals", False),
+            "default": _flag_default("features", "brain_home", False),
             "hint": (
-                "Agent findings: the daily Topic Findings job also lists named agents whose conversations keep "
-                "failing across Topics, and whether each qualifies for an Instruction Proposal. Needs Topic "
-                "Findings on. OFF by default. Takes effect on the next daily run and page load."
+                "Brain home: Brain opens on Your Brain, an overview of what each person's Brain holds with the parts "
+                "map and what waits for them, plus the new Brain menu and Admin › Brain. Needs Brain (knowledge) "
+                "on. OFF by default. Takes effect on the next page load."
             ),
         },
         "mcp_skill_read": {
@@ -13720,30 +13729,13 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "ignored. Read on every page load."
             ),
         },
-        "home_numbers_guided_add": {
-            "kind": "bool",
-            "default": _flag_default("features", "home_numbers_guided_add", False),
-            "hint": (
-                "A guided way to add a number on Home: Your numbers stays visible with nothing "
-                "pinned, the Add numbers dialog speaks plainly when there is nothing to pick, and "
-                "asking Agnes to track a number happens inside the dialog. Needs Home on."
-            ),
-        },
-        "home_usage_numbers": {
-            "kind": "bool",
-            "default": _flag_default("features", "home_usage_numbers", False),
-            "hint": (
-                "Usage numbers on Home: the Add numbers dialog offers counted usage figures "
-                "(questions asked, agent runs finished, active people) that need no artifact. "
-                "Admins can also pin the instance-wide ones. Needs Home on."
-            ),
-        },
         "home_semantic_metric_numbers": {
             "kind": "bool",
-            "default": _flag_default("features", "home_semantic_metric_numbers", False),
+            "default": _flag_default("features", "home_semantic_metric_numbers", True),
             "hint": (
                 "Metrics on Home: the Add numbers dialog lists the semantic-layer metrics a person "
                 "may read, and a pinned one shows as a live number computed with their access. "
+                "ON by default; turn it off where pinned metrics run too many paid warehouse queries. "
                 "Needs Home and Artifacts on and a Postgres-backed instance."
             ),
         },
@@ -13751,7 +13743,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "library_knowledge_map", False),
             "hint": (
-                "A 'What Agnes knows' map of the Knowledge Graph at the top of the "
+                "A 'What {brand} knows' map of the Knowledge Graph at the top of the "
                 "Library, with a panel per entity and the documents behind it. Needs "
                 "the graph on. OFF by default. Hides UI only."
             ),
@@ -13834,7 +13826,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "artifact_web_editor", False),
             "hint": (
                 "Write and edit Markdown artifacts in the browser, with private working copies, a preview, "
-                "slides from front matter and page settings (fonts, width, Inter by default), plus the Agnes "
+                "slides from front matter and page settings (fonts, width, Inter by default), plus the {brand} "
                 "assistant, diagrams and the message box, which send text to the AI model. OFF by default. "
                 "Takes effect on the next request."
             ),
@@ -13863,66 +13855,21 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "artifact_agnes_panel", False),
             "hint": (
-                "Edit with Agnes: an Editor's edits made through Agnes go to a private working copy of an HTML "
+                "Edit with {brand}: an Editor's edits made through {brand} go to a private working copy of an HTML "
                 "artifact that only that Editor sees, until they publish it as a new version or discard it. Needs "
                 "the artifact viewer and the edit operations switches. OFF by default; off, working copies cannot "
                 "be read, changed or published. Takes effect on the next request."
-            ),
-        },
-        "session_projection_incremental": {
-            "kind": "bool",
-            "default": _flag_default("features", "session_projection_incremental", False),
-            "hint": (
-                "Project live Claude Code and Codex telemetry sessions incrementally: each projection job re-reads "
-                "only the last 15 minutes of events instead of the whole session, with the same usage rows, and "
-                "falls back to a full projection whenever it cannot prove them equal. Each job result names the "
-                "path it took. OFF by default. Takes effect on the next job. Needs a Postgres-backed instance."
-            ),
-        },
-        "session_projection_reattribution": {
-            "kind": "bool",
-            "default": _flag_default("features", "session_projection_reattribution", False),
-            "hint": (
-                "When a marketplace change (a curated plugin added, a store entity approved, hidden or archived) "
-                "changes how invocations are attributed, update the attribution of each live session's usage events "
-                "in place on its next projection instead of projecting the whole session again. Same usage rows. "
-                "Needs incremental projection. OFF by default. Takes effect on the next job."
-            ),
-        },
-        "session_projection_merged_incremental": {
-            "kind": "bool",
-            "default": _flag_default("features", "session_projection_merged_incremental", False),
-            "hint": (
-                "Project a live session incrementally after its uploaded transcript was merged into its telemetry, "
-                "instead of projecting the whole session on every batch. Same usage rows. Needs incremental "
-                "projection. OFF by default. Takes effect on the next job."
             ),
         },
         "usage_visible_to_everyone": {
             "kind": "bool",
             "default": _flag_default("features", "usage_visible_to_everyone", False),
             "hint": (
-                "Adds the agnes_sessions_everyone table: every signed-in person who holds the agnes-usage package "
-                "reads everyone's sessions there, except sessions their owner marked private. agnes_sessions, "
-                "telemetry events, turns, LLM calls, the audit log, issue reports and transcripts stay each "
-                "person's own. OFF by default. Takes effect on the next query."
-            ),
-        },
-        "memory_check_backfill": {
-            "kind": "bool",
-            "default": _flag_default("features", "memory_check_backfill", False),
-            "hint": (
-                "Draft memory checks for applied items that have none, one item per re-check tick within the "
-                "daily check budget, so the scheduled re-check covers them. Takes effect on the next re-check tick."
-            ),
-        },
-        "memory_check_measured_estimate": {
-            "kind": "bool",
-            "default": _flag_default("features", "memory_check_measured_estimate", False),
-            "hint": (
-                "Count each re-queued memory check at the mean cost of the checks that finished in the last 7 days "
-                "instead of the most it could cost, so more checks that waited for budget run each day. Needs "
-                "budget recovery on. Takes effect on the next check run."
+                "Adds the agnes_sessions_everyone and agnes_telemetry_everyone tables: every signed-in person who "
+                "holds the agnes-usage package reads everyone's sessions and tool, skill and sub-agent events there, "
+                "without working directories, except what comes from sessions their owner marked private. "
+                "agnes_sessions, agnes_telemetry, turns, LLM calls, the audit log, issue reports and transcripts "
+                "stay each person's own. OFF by default. Takes effect on the next query."
             ),
         },
         "agent_git_github_app": {
@@ -14178,15 +14125,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "With graph_write_time_resolution or graph_auto_reconcile on, a Knowledge Graph name of three or more "
                 "words also matches one that differs only in which word it starts from. Never for a type whose "
                 "ontology marks a person's name. OFF by default. Requires a Postgres-backed instance."
-            ),
-        },
-        "session_topic_name_fit_check": {
-            "kind": "bool",
-            "default": _flag_default("features", "session_topic_name_fit_check", False),
-            "hint": (
-                "After each refit, Conversation Topics whose name no longer matches their conversations are "
-                "asked whether the name still fits, and renamed when it does not. Pinned names never change. "
-                "Warm refits also start new clusters where they help most, so more new Topics survive. OFF by default."
             ),
         },
         "personal_memory_capture": {
@@ -14514,6 +14452,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "are shown as 'Not in the directory'). Read on every render."
             ),
         },
+        "activity_leaderboard_organizations": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Add a Claude organizations column to the leaderboard: how many different Claude "
+                "organizations each listed person's sessions ran under in the selected period. "
+                "Off by default: it shows a fact about each named colleague's Claude organizations."
+            ),
+        },
     },
     "data_source": {
         "type": {
@@ -14786,7 +14733,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "string",
                     "hint": (
                         "Warehouse that runs materialize statements and live remote "
-                        "queries. Sized and billed on the Snowflake side — Agnes does not "
+                        "queries. Sized and billed on the Snowflake side — {brand} does not "
                         "resume or suspend it."
                     ),
                 },
@@ -15997,6 +15944,18 @@ def _ensure_bq_optional_fields(sections: dict[str, Any]) -> None:
 _UNSET = object()
 
 
+def _brand_hints(node: Any) -> None:
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == "hint" and isinstance(value, str):
+                node[key] = with_brand(value)
+            else:
+                _brand_hints(value)
+    elif isinstance(node, list):
+        for item in node:
+            _brand_hints(item)
+
+
 def _known_fields_resolved() -> dict:
     """Per-request view of ``_KNOWN_FIELDS`` with preset-aware defaults.
 
@@ -16014,6 +15973,7 @@ def _known_fields_resolved() -> dict:
     import copy
 
     from app.api.query import _default_max_query_rows
+    from app.chat.config import _resolve_chat_harness
     from app.instance_config import MCP_OAUTH_REDIRECT_URI_DEFAULTS, preset_flag_default, preset_knob_default
 
     fields = copy.deepcopy(_KNOWN_FIELDS)
@@ -16021,6 +15981,7 @@ def _known_fields_resolved() -> dict:
     fields["mcp"]["oauth_redirect_uri_allowlist"]["default"] = list(MCP_OAUTH_REDIRECT_URI_DEFAULTS)
     fields["features"]["stack_auto_membership"]["default"] = preset_flag_default("stack_auto_membership")
     fields["instance"]["theme"]["default"] = preset_knob_default("theme")
+    fields["chat"]["harness"]["default"] = _resolve_chat_harness({})
     # Same one-tier-up failure for the Keboola multi-project mode: the
     # recommended deployment sets it ONLY via env
     # (AGNES_KEBOOLA_MULTI_PROJECT_MODE=auto), so the unset key rendered the
@@ -16085,6 +16046,7 @@ def _known_fields_resolved() -> dict:
     # And for the `support` leaves an AGNES_SUPPORT_* variable overrides.
     _apply_support_env_locks(fields)
     _apply_artifacts_env_locks(fields)
+    _brand_hints(fields)
     return fields
 
 
@@ -16202,7 +16164,7 @@ def _feature_flags_inventory() -> list[dict[str, Any]]:
                     "source": source,
                     "default": flag.default,
                     "env_var": flag.env_var,
-                    "description": flag.description,
+                    "description": with_brand(flag.description),
                     "effect": flag.effect,
                     "editable": flag.editable,
                     "lock_reason": flag.lock_reason,
@@ -16239,7 +16201,7 @@ def _feature_flags_inventory() -> list[dict[str, Any]]:
                 "source": source,
                 "default": flag.default,
                 "env_var": flag.env_var,
-                "description": flag.description,
+                "description": with_brand(flag.description),
                 "effect": flag.effect,
                 "editable": flag.editable,
                 "lock_reason": flag.lock_reason,
@@ -16541,6 +16503,32 @@ async def get_server_config_history(
 
 
 _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
+    ("features", "home_usage_numbers"): (
+        "it is ignored; usage numbers are offered on Home wherever Home is on. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "home_numbers_guided_add"): (
+        "it is ignored; Home always guides adding a number. Send null to remove a leftover value."
+    ),
+    ("features", "quick_choices"): (
+        "it is ignored; chat question and approval cards always take the keyboard and the agent always offers "
+        "short described choices. Send null to remove a leftover value."
+    ),
+    ("features", "answer_card"): (
+        "it is ignored; a chat answer with one headline number always declares it so the chat can show it as an "
+        "answer card. Send null to remove a leftover value."
+    ),
+    ("features", "chat_artifact_sharing"): (
+        "it is ignored; sharing an artifact from a person's own chat always happens at once, with an Undo. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "agent_surface_parity"): (
+        "it is ignored; agents are always managed from the CLI and Claude too. Send null to remove a leftover value."
+    ),
+    ("features", "agent_first_prompts"): (
+        "it is ignored; an agent you have not talked to yet opens with its greeting and suggested first prompts. "
+        "Send null to remove a leftover value."
+    ),
     ("features", "agent_opens_ready"): (
         "it is ignored; every new agent opens its conversation with its greeting and asks no setup questions. "
         "Send null to remove a leftover value."
@@ -16591,7 +16579,7 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
         "`on_change` refresh mode now. Send null to remove a leftover value."
     ),
     ("features", "artifact_editor_assistant"): (
-        "it is ignored; the Agnes assistant in the browser editor is covered by features.artifact_web_editor. "
+        "it is ignored; the {brand} assistant in the browser editor is covered by features.artifact_web_editor. "
         "Send null to remove a leftover value."
     ),
     ("features", "artifact_editor_diagrams"): (
@@ -16614,7 +16602,7 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
         "it is ignored; every instance uses client-side navigation. Send null to remove a leftover value."
     ),
     ("features", "workflow_data_reads"): (
-        "it is ignored; reading Agnes data in a workflow is part of agentic workflows and on wherever features.agent_workflows is on. "
+        "it is ignored; reading {brand} data in a workflow is part of agentic workflows and on wherever features.agent_workflows is on. "
         "Send null to remove a leftover value."
     ),
     ("features", "workflow_email_send"): (
@@ -16638,7 +16626,7 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
         "Send null to remove a leftover value."
     ),
     ("features", "data_app_in_agnes_view"): (
-        "it is ignored; opening an app inside Agnes is part of agent access to data apps and on wherever "
+        "it is ignored; opening an app inside {brand} is part of agent access to data apps and on wherever "
         "features.agent_data_app_access is on. Send null to remove a leftover value."
     ),
     ("features", "app_nav_pins"): (
@@ -16666,6 +16654,82 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
         "instance. Send null to remove a leftover value."
     ),
     ("features", "keboola_export_full_refresh"): ("it is ignored. Send null to remove a leftover value."),
+    ("features", "memory_team_hint_scope"): (
+        "it is ignored; team hints on memory proposals are on wherever corporate_memory_v2 is on. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "learned_check_results"): (
+        "it is ignored; Brain › Learned and Review show each proposal's check result on every instance. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "agent_instruction_proposals"): (
+        "it is ignored; Topic Findings flag named agents on wherever session_analysis is on. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "session_projection_incremental"): (
+        "it is ignored; telemetry sessions are projected incrementally on every instance. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "session_projection_reattribution"): (
+        "it is ignored; telemetry sessions are projected incrementally on every instance. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "session_projection_merged_incremental"): (
+        "it is ignored; telemetry sessions are projected incrementally on every instance. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "memory_check_backfill"): (
+        "it is ignored; memory items applied without a check get one on wherever corporate_memory_v2 is on. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "memory_check_measured_estimate"): (
+        "it is ignored; check budget recovery uses measured evaluation costs on wherever corporate_memory_v2 is on. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "session_topic_name_fit_check"): (
+        "it is ignored; Topic names are checked after each refit on wherever session_analysis is on. "
+        "Send null to remove a leftover value."
+    ),
+    ("corporate_memory_v2", "settle_unproven"): (
+        "it is ignored; under approval_policy: auto, proposals whose checks show no gain are always settled. "
+        "Send null to remove a leftover value."
+    ),
+    ("corporate_memory_v2", "question_routing"): (
+        "it is ignored; open questions are routed to the people likely to know on wherever corporate_memory_v2 is on. "
+        "Send null to remove a leftover value."
+    ),
+    ("corporate_memory_v2", "business_owner_routing"): (
+        "it is ignored; questions and proposals reach their domain's business owners on wherever corporate_memory_v2 is on. "
+        "Send null to remove a leftover value."
+    ),
+    ("corporate_memory_v2", "curator_routing"): (
+        "it is ignored; questions and source gaps reach their domain's curators on wherever corporate_memory_v2 is on. "
+        "Send null to remove a leftover value."
+    ),
+    ("corporate_memory_v2", "gap_merge_complete_linkage"): (
+        "it is ignored; source gaps merge only when every gap is alike on wherever corporate_memory_v2 is on. "
+        "Send null to remove a leftover value."
+    ),
+    ("corporate_memory_v2", "question_offers"): (
+        "it is ignored; open questions are offered in chat on wherever corporate_memory_v2 is on. "
+        "Send null to remove a leftover value."
+    ),
+    ("corporate_memory_v2", "question_decide"): (
+        "it is ignored; admins decide open questions in place on wherever corporate_memory_v2 is on. "
+        "Send null to remove a leftover value."
+    ),
+    ("corporate_memory_v2", "use_report"): (
+        "it is ignored; the memory use report is on wherever corporate_memory_v2 is on. "
+        "Send null to remove a leftover value."
+    ),
+    ("session_analysis", "snapshots", "enabled"): (
+        "it is ignored; session analysis snapshots are on wherever session_analysis is on. "
+        "Send null to remove a leftover value."
+    ),
+    ("session_analysis", "brain_use", "enabled"): (
+        "it is ignored; the Brain definitions used metric is on wherever session_analysis is on. "
+        "Send null to remove a leftover value."
+    ),
     ("library", "auto_share_admin_uploads"): (
         "it is ignored; admin Library uploads are never shared with Everyone automatically. "
         "Send null to remove a leftover value."
@@ -16804,6 +16868,12 @@ def _hide_retired_keys(sections: dict[str, Any]) -> list[str]:
         if isinstance(node, dict) and path[-1] in node:
             node.pop(path[-1])
             hidden.append(".".join(path))
+            for depth in range(len(path) - 1, 1, -1):
+                parent: Any = sections.get(path[0])
+                for key in path[1 : depth - 1]:
+                    parent = parent.get(key) if isinstance(parent, dict) else None
+                if isinstance(parent, dict) and parent.get(path[depth - 1]) == {}:
+                    parent.pop(path[depth - 1])
     return sorted(hidden)
 
 
@@ -16824,7 +16894,7 @@ def _validate_retired_keys_in_patch(sections: dict[str, dict[str, Any]]) -> None
                 "error": "retired_key",
                 "section": path[0],
                 "field": field,
-                "message": f"{field} cannot be set: {reason}",
+                "message": f"{field} cannot be set: {with_brand(reason)}",
             },
         )
 
@@ -17136,6 +17206,7 @@ def update_server_config(
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
     _validate_search_section(sections)
+    _validate_decision_model_section(sections)
     _validate_certified_queries_section(sections)
     query_rows = (sections.get("query") or {}).get("max_rows")
     if query_rows is not None and (type(query_rows) is not int or query_rows < 1):
@@ -17288,6 +17359,7 @@ def update_server_config(
             before, prospective, leased=leased, confirm_widen=request.confirm_widen
         )
         _validate_ai_providers(before, prospective)
+        _validate_search_providers(before, prospective)
         _validate_directory_sources(before, prospective)
         _validate_chat_gateway(before, prospective)
         _validate_chat_main(before, prospective)
@@ -18344,7 +18416,7 @@ def _requested_retirement(
             )
         return None, None, None
     if (existing.get("source_type") or "") == "internal":
-        raise HTTPException(status_code=422, detail="an internal Agnes table cannot be retired")
+        raise HTTPException(status_code=422, detail=f"an internal {get_instance_brand_short()} table cannot be retired")
     if not use_pg():
         raise RequiresPostgresBackend("Retiring a table")
     successor = (fields["replaced_by"] if "replaced_by" in fields else existing.get("replaced_by")) or None
@@ -21397,7 +21469,7 @@ def _describe_physical_match(
         engine = sig_mine[1] if unparsed_is_mine else sig_theirs[1]
         return (
             f"matched because {which} carries a materialized source_query that "
-            f"could not be parsed as {engine} SQL, so Agnes cannot prove it does "
+            f"could not be parsed as {engine} SQL, so {get_instance_brand_short()} cannot prove it does "
             "not read the other row's physical source (this check fails closed)"
         )
     return (
@@ -22712,8 +22784,8 @@ def _data_app_share_warning_fields(table_id: str, user_id: str | None) -> dict[s
         )
     if any(risk["kind"] == "linked" for risk in risks):
         hints.append(
-            "The linked apps listed run outside Agnes: what each viewer sees depends on the identity the app "
-            "itself queries Agnes with, so check how it authenticates."
+            f"The linked apps listed run outside {get_instance_brand_short()}: what each viewer sees depends on the identity the app "
+            f"itself queries {get_instance_brand_short()} with, so check how it authenticates."
         )
     return {"data_app_share_warnings": risks, "hint": " ".join(hints)}
 
@@ -23494,7 +23566,7 @@ def preview_table_policy(
     row = table_registry_repo().get(table_id)
     if not row:
         raise HTTPException(status_code=404, detail="Table not found")
-    refuse_unsupported_bigquery_path(user, hint=POLICY_PREVIEW_PASSTHROUGH_HINT, row=row)
+    refuse_unsupported_bigquery_path(user, hint=POLICY_PREVIEW_PASSTHROUGH_HINT, row=row, variant="policy_preview")
 
     if request.as_user and request.as_groups is not None:
         raise HTTPException(
@@ -23810,7 +23882,7 @@ def preview_table_policy_all_groups(
     row = table_registry_repo().get(table_id)
     if not row:
         raise HTTPException(status_code=404, detail="Table not found")
-    refuse_unsupported_bigquery_path(user, hint=POLICY_PREVIEW_PASSTHROUGH_HINT, row=row)
+    refuse_unsupported_bigquery_path(user, hint=POLICY_PREVIEW_PASSTHROUGH_HINT, row=row, variant="policy_preview")
 
     is_candidate = request.sql is not None
     policy_sql = request.sql if is_candidate else row.get("access_policy_sql")
@@ -24201,7 +24273,7 @@ def preview_table_policy_matrix(
     row = table_registry_repo().get(table_id)
     if not row:
         raise HTTPException(status_code=404, detail="Table not found")
-    refuse_unsupported_bigquery_path(user, hint=POLICY_PREVIEW_PASSTHROUGH_HINT, row=row)
+    refuse_unsupported_bigquery_path(user, hint=POLICY_PREVIEW_PASSTHROUGH_HINT, row=row, variant="policy_preview")
 
     if request.limit is not None and not (1 <= request.limit <= _POLICY_PREVIEW_MATRIX_MAX_GROUP_SETS):
         raise HTTPException(

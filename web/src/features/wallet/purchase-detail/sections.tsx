@@ -17,6 +17,7 @@ import {
   utcText,
 } from '../ui'
 import type { PurchaseDetail, TimelineEvent } from './api'
+import { currentBrand } from '../../../brand'
 
 const EVENT_TEXT: Record<TimelineEvent['event'], string> = {
   reserved: 'Reserved',
@@ -99,7 +100,7 @@ function purposeSection(p: PurchaseDetail): DetailSection {
   return {
     id: 'purpose',
     title: 'Purpose',
-    meta: 'Stated by the agent. Agnes does not verify it.',
+    meta: `Stated by the agent. ${currentBrand().full} does not verify it.`,
     body: (
       <FactList
         facts={[
@@ -118,7 +119,7 @@ function timelineSection(p: PurchaseDetail): DetailSection {
   return {
     id: 'timeline',
     title: 'Timeline',
-    meta: 'Only events Agnes recorded are listed, in UTC.',
+    meta: `Only events ${currentBrand().full} recorded are listed, in UTC.`,
     body: (
       <ol className="tw:m-0 tw:pl-5 tw:flex tw:flex-col tw:gap-2">
         {p.timeline.map((event, index) => (

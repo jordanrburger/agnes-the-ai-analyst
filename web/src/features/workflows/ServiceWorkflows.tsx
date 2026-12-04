@@ -11,6 +11,7 @@ import { AgnesIcon } from '../../patterns/icons/AgnesIcon'
 import { failureText, jobFailed, jobScheduleText } from './builtInJobs'
 import { clip } from './present'
 import type { BuiltInJob } from './types'
+import { currentBrand } from '../../brand'
 
 export const SERVICE_WORKFLOW = 'Service workflow'
 export const BUILT_IN_JOBS_DOC =
@@ -100,9 +101,10 @@ export const JOB_FACETS: Facet<BuiltInJob>[] = [
 ]
 
 export function serviceWorkflowsEmpty(canCreate: boolean, action = 'New service workflow'): string {
+  const brand = currentBrand().full
   return canCreate
-    ? `No service workflows yet. A service workflow starts one job of a service app, on a schedule, as Agnes. Create one with ${action}.`
-    : 'No service workflows yet. A service workflow starts one job of a service app, on a schedule, as Agnes. An admin creates one once service workflows are turned on.'
+    ? `No service workflows yet. A service workflow starts one job of a service app, on a schedule, as ${brand}. Create one with ${action}.`
+    : `No service workflows yet. A service workflow starts one job of a service app, on a schedule, as ${brand}. An admin creates one once service workflows are turned on.`
 }
 
 export function BuiltInJobsEmpty({ reported }: { reported: boolean }) {

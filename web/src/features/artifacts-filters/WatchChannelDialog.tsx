@@ -20,6 +20,7 @@ import { StateView } from '../../patterns/StateView'
 import { artifactDetailApi, KEYS as DETAIL_KEYS } from '../artifact-detail/api'
 import { ChannelFields } from './ChannelFields'
 import { useChannelDraft } from './useChannelDraft'
+import { useBrand } from '../../brand'
 import {
   channelItems,
   DEFAULT_INSTRUCTION,
@@ -498,6 +499,7 @@ export interface WebhookGuideDialogProps {
 }
 
 export function WebhookGuideDialog({ secret, title, onOpenChange }: WebhookGuideDialogProps) {
+  const brand = useBrand()
   const [language, setLanguage] = useState<Language>('python')
   const dialogFocus = useDialogOpenerFocus()
   return (
@@ -527,8 +529,8 @@ export function WebhookGuideDialog({ secret, title, onOpenChange }: WebhookGuide
 
               <p className={SECTION_TITLE}>What it's for</p>
               <p className="tw:m-0 tw:text-sm">
-                It lets your receiver check that a delivery really came from Agnes and was not
-                altered on the way.
+                It lets your receiver check that a delivery really came from {brand.full} and was
+                not altered on the way.
               </p>
 
               <p className={SECTION_TITLE}>How to verify</p>

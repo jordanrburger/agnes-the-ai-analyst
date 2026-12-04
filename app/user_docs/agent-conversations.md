@@ -1,7 +1,7 @@
 ---
 title: Talking to an agent in one conversation
 summary: With agent conversations on, you have one lasting conversation with each agent that keeps its full history, instead of a new chat every time.
-section: Building with Agnes
+section: Building with {{ brand }}
 order: 12
 requires: agent_conversations
 ---

@@ -336,15 +336,17 @@ docker compose ps
 Expect `app`, `scheduler`, `postgres` in `running` (healthy where a healthcheck
 is defined); `migrate` and `data-migrate` in `exited (0)`.
 
-**Schema head matches the latest revision:**
+**Schema heads match the release:**
 
 ```bash
 docker compose exec postgres psql -U agnes -d agnes \
   -c "SELECT version_num FROM alembic_version;"
 ```
 
-Compare against the latest revision in `migrations/versions/` shipped with the
-release (the highest `NNNN_` prefix).
+Compare the rows with the output of `alembic heads` in the running image. A
+release can have several heads, so expect one row per head; their ids and dates
+say nothing about the order. `/api/health` reports the same comparison as
+`db_schema`.
 
 **Row-count sanity for one migrated table** — compare PG to the DuckDB
 snapshot that lives on disk untouched by this cut-over:

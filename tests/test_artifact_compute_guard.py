@@ -15,6 +15,7 @@ CORE_PRIVATE = frozenset(
     {
         "_compute_admit",
         "_compute_hold",
+        "_compute_hold_read_only",
         "_compute_session_rule",
         "_compute_items",
         "_compute_charge",
@@ -22,6 +23,7 @@ CORE_PRIVATE = frozenset(
         "_compute_entry",
         "_compute_inputs_entry",
         "_compute_withheld",
+        "_compute_recheck",
         "_compute_line",
         "_compute_run_all",
     }
@@ -29,16 +31,32 @@ CORE_PRIVATE = frozenset(
 CORE_TYPES = frozenset(
     {"ComputeContext", "ComputeRun", "HttpOrigin", "SessionOrigin", "PersonOrigin", "ComputeAvailability"}
 )
-CORE_CALLS = frozenset({"compute", "compute_one", "for_reader", "in_process", "for_user"})
+CORE_CALLS = frozenset({"compute", "compute_one", "for_reader", "for_agent", "in_process", "for_user"})
 SERVICE = "live_data_service"
 
 ALLOWED = {
+    ("app/api/artifacts.py", "_data_query_answer", "HttpOrigin"): 2,
+    ("app/api/artifacts.py", "_filtered_run_answer", "HttpOrigin"): 2,
     ("app/api/artifacts_reader.py", "data_query", "ComputeContext"): 2,
     ("app/api/artifacts_reader.py", "data_query", "compute"): 1,
     ("app/api/artifacts_reader.py", "data_query", "for_reader"): 1,
     ("app/artifacts/direct_stream.py", "<module>", "ComputeRun"): 1,
     ("app/artifacts/direct_stream.py", "_lines", "ComputeRun"): 1,
     ("app/artifacts/direct_stream.py", "response", "ComputeRun"): 1,
+    ("app/chat/artifact_selection_rich.py", "_resolve_queries", "SessionOrigin"): 2,
+    ("src/artifacts/agent_access.py", "_context", "ComputeContext"): 3,
+    ("src/artifacts/agent_access.py", "_context", "HttpOrigin"): 2,
+    ("src/artifacts/agent_access.py", "_context", "for_agent"): 1,
+    ("src/artifacts/agent_access.py", "_context", "in_process"): 1,
+    ("src/artifacts/agent_access.py", "_fresh_read", "compute_one"): 1,
+    ("src/artifacts/agent_access.py", "_origin_request", "HttpOrigin"): 2,
+    ("src/artifacts/agent_access.py", "_origin_request", "SessionOrigin"): 2,
+    ("src/artifacts/agent_access.py", "_require_policy", "HttpOrigin"): 2,
+    ("src/artifacts/agent_access.py", "_require_policy", "PersonOrigin"): 2,
+    ("src/artifacts/agent_access.py", "_require_policy", "SessionOrigin"): 2,
+    ("src/artifacts/agent_access.py", "chat_query", "compute_one"): 1,
+    ("src/artifacts/agent_access.py", "run_variant", "HttpOrigin"): 2,
+    ("src/artifacts/agent_access.py", "run_variant", "compute_one"): 1,
     ("src/artifacts/certified_input_live.py", "_compute", "_run"): 1,
     ("src/artifacts/filtered_runs.py", "FilteredRuns._execute", "_run"): 2,
     ("src/artifacts/filtered_runs.py", "FilteredRuns._execute_params", "_run"): 1,
@@ -276,8 +294,9 @@ BYPASSES = {
         "import src.artifacts.compute as c\n"
         "def f(pub, user, core):\n"
         "    Context.in_process(pub, user, origin=PersonOrigin.for_user(user))\n"
+        "    Context.for_agent(pub, user, level='read', request=object())\n"
         "    core.compute_one(c.ComputeContext, 'q', purpose='agent')\n",
-        {"ComputeContext": 2, "PersonOrigin": 2, "in_process": 1, "for_user": 1, "compute_one": 1},
+        {"ComputeContext": 2, "PersonOrigin": 2, "in_process": 1, "for_user": 1, "for_agent": 1, "compute_one": 1},
         0,
         0,
     ),

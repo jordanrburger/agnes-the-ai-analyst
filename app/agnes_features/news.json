@@ -29,7 +29,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Connect your own account to a company tool with one button",
-      "summary_en": "For tool servers an admin set up with sign-in, My connections now shows Connect and Disconnect instead of asking you to paste a token. Agnes then uses your own account, so you see only what you may see there.",
+      "summary_en": "For tool servers an admin set up with sign-in, My connections now shows Connect and Disconnect instead of asking you to paste a token. {{ brand }} then uses your own account, so you see only what you may see there.",
       "requires_en": "An admin registers the tool server with sign-in.",
       "link": "/features/skills-and-plugins#can-do"
     },
@@ -95,8 +95,8 @@
       "kind": "new",
       "status": "Available",
       "importance": "normal",
-      "title_en": "Use Agnes skills and data in every repository, not just one workspace",
-      "summary_en": "agnes global enable installs your stack's plugins, the Agnes tool server and its data rules for Claude Code at user level, so they work in any repository, and keeps them up to date. agnes global disable removes them.",
+      "title_en": "Use {{ brand }} skills and data in every repository, not just one workspace",
+      "summary_en": "agnes global enable installs your stack's plugins, the {{ brand }} tool server and its data rules for Claude Code at user level, so they work in any repository, and keeps them up to date. agnes global disable removes them.",
       "link": "/features/your-tools#can-do"
     },
     {
@@ -139,7 +139,7 @@
       "status": "Admin turns on",
       "importance": "normal",
       "title_en": "Every chat answer lists its sources, checked against what it ran",
-      "summary_en": "Answers end with the tables, metrics, documents and terms they relied on, and Agnes marks any it never actually queried as unverified. Since September each source is a link that opens beside the chat.",
+      "summary_en": "Answers end with the tables, metrics, documents and terms they relied on, and {{ brand }} marks any it never actually queried as unverified. Since September each source is a link that opens beside the chat.",
       "requires_en": "Web chat, which an admin turns on.",
       "link": "/features/ask-agnes#can-do"
     },
@@ -233,7 +233,7 @@
       "kind": "new",
       "status": "Available",
       "importance": "major",
-      "title_en": "Bring Databricks data into Agnes, copied or queried live",
+      "title_en": "Bring Databricks data into {{ brand }}, copied or queried live",
       "summary_en": "An admin connects a Databricks SQL warehouse and registers tables or SQL, refreshed on a schedule or, since 17 August, queried live in the warehouse. Unity Catalog metric views arrive as business metrics.",
       "requires_en": "An admin connects a Databricks SQL warehouse.",
       "link": "/features/company-data#can-do"
@@ -260,7 +260,7 @@
       "kind": "changed",
       "status": "Available",
       "importance": "major",
-      "title_en": "Agnes has one new layout: a left rail with Chat, Library and Agents",
+      "title_en": "{{ brand }} has one new layout: a left rail with Chat, Library and Agents",
       "summary_en": "Every instance now uses the redesigned look. The left rail leads to New chat, Library and Agents; Chats lists, searches, pins and renames your conversations; the Library holds everything you can use. Old pages such as the dashboard and My Stack redirect, so bookmarks keep working.",
       "link": "/features/ask-agnes#looks"
     },
@@ -316,8 +316,8 @@
       "status": "Admin turns on",
       "importance": "normal",
       "title_en": "Sign in with a Microsoft work account, with Entra groups",
-      "summary_en": "People can sign in with a Microsoft Entra ID work account of one organization; personal Microsoft accounts are refused. Since 30 August their Entra groups can also become Agnes groups at each sign-in.",
-      "requires_en": "Your operator registers Agnes in your Microsoft tenant; group sync is turned on separately.",
+      "summary_en": "People can sign in with a Microsoft Entra ID work account of one organization; personal Microsoft accounts are refused. Since 30 August their Entra groups can also become {{ brand }} groups at each sign-in.",
+      "requires_en": "Your operator registers {{ brand }} in your Microsoft tenant; group sync is turned on separately.",
       "link": "/features/governance#controls"
     },
     {
@@ -438,7 +438,7 @@
       "status": "Admin turns on",
       "importance": "major",
       "title_en": "Let an agent answer in a Slack channel",
-      "summary_en": "A Slack channel can be bound to an agent; mentions of the Agnes bot there are answered by that agent, running under its owner's identity, instructions, access and budget. Channel members authorized to use Agnes can continue the thread.",
+      "summary_en": "A Slack channel can be bound to an agent; mentions of the Agnes bot there are answered by that agent, running under its owner's identity, instructions, access and budget. Channel members authorized to use {{ brand }} can continue the thread.",
       "requires_en": "The Agnes Slack app installed by an admin.",
       "link": "/features/agents#can-do"
     },
@@ -551,7 +551,7 @@
       "importance": "normal",
       "audience": "admin",
       "title_en": "Data apps run on their own web address by default",
-      "summary_en": "For safety, hosted data apps are no longer served on the main Agnes address unless an operator allows it; each app gets its own address, with automatic certificates and sign-in that returns to the app. From 30 August an app's own credential reaches only the data and catalog functions apps need.",
+      "summary_en": "For safety, hosted data apps are no longer served on the main {{ brand }} address unless an operator allows it; each app gets its own address, with automatic certificates and sign-in that returns to the app. From 30 August an app's own credential reaches only the data and catalog functions apps need.",
       "requires_en": "Hosted data apps, which an admin turns on.",
       "action_required": true,
       "action_en": "Operators serving apps on the main address must set an app domain (data_apps.subdomain_base) or explicitly allow same-origin serving for trusted authors. App code that called admin or other APIs with its own token must be changed.",
@@ -584,7 +584,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Damaged data files no longer reach your laptop",
-      "summary_en": "A truncated data file on the server used to be sent out and could overwrite your good local copy on the next pull. Agnes now refuses such a file, keeps your copy and shows the table as failing to admins.",
+      "summary_en": "A truncated data file on the server used to be sent out and could overwrite your good local copy on the next pull. {{ brand }} now refuses such a file, keeps your copy and shows the table as failing to admins.",
       "link": "/features/company-data#how"
     },
     {
@@ -669,7 +669,7 @@
       "status": "Admin turns on",
       "importance": "major",
       "title_en": "Bring SharePoint folders in as collections",
-      "summary_en": "An admin connects SharePoint in Add data source, browses sites and folders and picks them; they become collections. Since 30 Aug the admin can also search folders and browse deeper, and mark a folder for anonymization: Agnes records the processing job's declaration but cannot verify it.",
+      "summary_en": "An admin connects SharePoint in Add data source, browses sites and folders and picks them; they become collections. Since 30 Aug the admin can also search folders and browse deeper, and mark a folder for anonymization: {{ brand }} records the processing job's declaration but cannot verify it.",
       "requires_en": "An admin turns SharePoint on and registers an app in your Microsoft tenant. Until 2 Sep, documents were brought in by an external processing job.",
       "link": "/features/company-knowledge#can-do"
     },
@@ -779,7 +779,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Logout really signs you out",
-      "summary_en": "The Logout item used to only open the login page, so the next visit reopened Agnes signed in for up to 30 days. It now ends the session.",
+      "summary_en": "The Logout item used to only open the login page, so the next visit reopened {{ brand }} signed in for up to 30 days. It now ends the session.",
       "link": "/features/governance#controls"
     },
     {
@@ -817,8 +817,8 @@
       "kind": "new",
       "status": "Admin turns on",
       "importance": "normal",
-      "title_en": "SharePoint permissions can carry over into Agnes",
-      "summary_en": "Agnes mirrors who may read each SharePoint folder, so people find documents according to the synchronized permissions and the group mappings admins maintain. Since 1 Sep permission changes sync every 4 hours, and since 4 Sep site groups can be mapped to Agnes groups.",
+      "title_en": "SharePoint permissions can carry over into {{ brand }}",
+      "summary_en": "{{ brand }} mirrors who may read each SharePoint folder, so people find documents according to the synchronized permissions and the group mappings admins maintain. Since 1 Sep permission changes sync every 4 hours, and since 4 Sep site groups can be mapped to {{ brand }} groups.",
       "requires_en": "SharePoint connected; an admin turns permission mirroring on.",
       "link": "/features/company-knowledge#controls"
     },
@@ -943,7 +943,7 @@
       "kind": "new",
       "status": "Admin turns on",
       "importance": "major",
-      "title_en": "Agnes extracts facts from your documents automatically",
+      "title_en": "{{ brand }} extracts facts from your documents automatically",
       "summary_en": "Each newly added document is read once by an AI model and turned into facts with verbatim, checked quotes. Since 4 Sep extraction can also run while a SharePoint crawl is still going, on Google Vertex AI or as a cheaper batch.",
       "requires_en": "Both the document graph and automatic fact extraction, which an admin turns on separately; an AI provider key; Postgres app-state. It costs about one cent per typical document.",
       "link": "/features/company-knowledge#can-do"
@@ -957,8 +957,8 @@
       "kind": "changed",
       "status": "Available",
       "importance": "normal",
-      "title_en": "AI tools must send their Agnes token in a header",
-      "summary_en": "A token in the web address of the MCP connection is refused by default, because addresses end up in logs and history. Personal tokens now work on both MCP connection types, and every snippet Agnes gives you already uses the header.",
+      "title_en": "AI tools must send their {{ brand }} token in a header",
+      "summary_en": "A token in the web address of the MCP connection is refused by default, because addresses end up in logs and history. Personal tokens now work on both MCP connection types, and every snippet {{ brand }} gives you already uses the header.",
       "action_required": true,
       "action_en": "If a tool connects with ?token= in the address, switch it to an Authorization header, or ask an admin to re-enable the old way.",
       "link": "/features/your-tools#can-do"
@@ -986,8 +986,8 @@
       "kind": "changed",
       "status": "Admin turns on",
       "importance": "normal",
-      "title_en": "Agnes reads SharePoint documents itself",
-      "summary_en": "Crawling, converting, anonymizing and indexing SharePoint documents now run inside Agnes with no external job, and the standard image can do it. Changes arrive through SharePoint notifications, and an admin can watch or stop a run.",
+      "title_en": "{{ brand }} reads SharePoint documents itself",
+      "summary_en": "Crawling, converting, anonymizing and indexing SharePoint documents now run inside {{ brand }} with no external job, and the standard image can do it. Changes arrive through SharePoint notifications, and an admin can watch or stop a run.",
       "requires_en": "SharePoint, which an admin turns on.",
       "action_required": true,
       "action_en": "Instances that used an external extraction job must remove its settings; they are no longer read.",
@@ -1002,7 +1002,7 @@
       "kind": "new",
       "status": "Available",
       "importance": "normal",
-      "title_en": "See Agnes the way one of your people sees it",
+      "title_en": "See {{ brand }} the way one of your people sees it",
       "summary_en": "From the Access page an admin opens View a page as them: the person's Library, catalog and empty states, read-only, with a banner and one-click exit. Nothing can be changed in this mode.",
       "link": "/features/governance#can-do"
     },
@@ -1129,7 +1129,7 @@
       "status": "Available",
       "importance": "major",
       "title_en": "See AI spending by person, agent and task",
-      "summary_en": "Agnes records each AI call it makes, from chat to document processing, with its price where one is known. Admin dashboards show cost by task, agent, person and model. Since 18 Sep the owner of a conversation can see roughly what it cost.",
+      "summary_en": "{{ brand }} records each AI call it makes, from chat to document processing, with its price where one is known. Admin dashboards show cost by task, agent, person and model. Since 18 Sep the owner of a conversation can see roughly what it cost.",
       "requires_en": "Postgres app-state. Calls without a known price are not included in the totals.",
       "link": "/features/governance#can-do"
     },
@@ -1255,7 +1255,7 @@
       "status": "Admin turns on",
       "importance": "normal",
       "title_en": "List apps that run elsewhere in the Library",
-      "summary_en": "A BI report, dashboard or existing internal tool can be added as a linked app with a description, a link and the usual sharing. Agnes hosts nothing for it.",
+      "summary_en": "A BI report, dashboard or existing internal tool can be added as a linked app with a description, a link and the usual sharing. {{ brand }} hosts nothing for it.",
       "requires_en": "Hosted data apps, which an admin turns on.",
       "link": "/features/data-apps#can-do"
     },
@@ -1299,7 +1299,7 @@
       "status": "Admin turns on",
       "importance": "normal",
       "title_en": "Report a problem from any page and follow what happens to it",
-      "summary_en": "Report a problem from the menu: Agnes attaches the page, version, browser and recent errors, plus an optional screenshot. Follow replies and send files in My reports; reports can also flow to your own support desk and back.",
+      "summary_en": "Report a problem from the menu: {{ brand }} attaches the page, version, browser and recent errors, plus an optional screenshot. Follow replies and send files in My reports; reports can also flow to your own support desk and back.",
       "requires_en": "Issue reports, which an admin turns on (off by default since 1 October); Postgres app-state.",
       "link": "/features/governance#can-do"
     },
@@ -1325,7 +1325,7 @@
       "kind": "new",
       "status": "Admin turns on",
       "importance": "normal",
-      "title_en": "See what people ask Agnes for, and where it fails",
+      "title_en": "See what people ask {{ brand }} for, and where it fails",
       "summary_en": "Session analysis sorts conversations from web chat, Slack, Telegram, agents and analyst sessions by task, outcome and failure. The extracted summaries leave out personal data; the conversations behind them do not, and admins can open them. Since 23 Sep an option groups conversations into topics.",
       "requires_en": "Session analysis, which an admin turns on; one AI call per conversation; Postgres app-state. Topic grouping is a separate switch and needs the image with embedding models.",
       "link": "/features/governance#can-do"
@@ -1339,7 +1339,7 @@
       "kind": "new",
       "status": "Available",
       "importance": "normal",
-      "title_en": "Set up Agnes in any coding agent with one short prompt",
+      "title_en": "Set up {{ brand }} in any coding agent with one short prompt",
       "summary_en": "New users pick their agent (Claude Code, Codex, Cursor, Gemini CLI and others) and a folder, then paste a two-line prompt with a one-time setup code. The page notices when setup finishes. Chat-only apps get the connector instead.",
       "link": "/features/your-tools#can-do"
     },
@@ -1514,8 +1514,8 @@
       "kind": "new",
       "status": "Admin turns on",
       "importance": "normal",
-      "title_en": "Ask Agnes about an artifact you are reading",
-      "summary_en": "Ask Agnes opens the chat with the document docked beside it; you can point at a passage or a chart and ask about it. Any chat can also attach an artifact you can read, and every write asks for approval.",
+      "title_en": "Ask {{ brand }} about an artifact you are reading",
+      "summary_en": "Ask {{ brand }} opens the chat with the document docked beside it; you can point at a passage or a chart and ask about it. Any chat can also attach an artifact you can read, and every write asks for approval.",
       "requires_en": "Artifacts and web chat, which an admin turns on; the Editor allows it per artifact.",
       "link": "/features/artifacts#can-do"
     },
@@ -1591,7 +1591,7 @@
       "kind": "fixed",
       "status": "Available",
       "importance": "normal",
-      "title_en": "Google group changes reach Agnes without signing in again",
+      "title_en": "Google group changes reach {{ brand }} without signing in again",
       "summary_en": "Group membership used to refresh only at Google sign-in, so removed people could keep access for up to 30 days. Now a person's activity triggers a background refresh once their groups are older than 15 minutes; the next request uses it, and a failed refresh keeps the old groups.",
       "link": "/features/governance#controls",
       "requires_en": "Google sign-in and Postgres app-state."
@@ -1634,7 +1634,7 @@
       "kind": "new",
       "status": "Experimental",
       "importance": "normal",
-      "title_en": "Chat with Agnes in a native Mac app",
+      "title_en": "Chat with {{ brand }} in a native Mac app",
       "summary_en": "Agnes for macOS gains a real chat screen: your conversation list, an agent picker, streamed answers with tool activity, file upload, Stop and resuming a conversation. Its Library, Agents and Chats screens follow the web app and stay in sync with it.",
       "requires_en": "Built from source on a Mac with Xcode; no signed download yet. Uses an Agnes CLI already signed in on that Mac, and chat needs web chat, which an admin turns on.",
       "link": "/features/ask-agnes#can-do"
@@ -1707,7 +1707,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Set limits and pre-approved tools for an agent's unattended runs",
-      "summary_en": "An agent's owner can cap turns, tool time and spend per run, which Agnes enforces before the next model call, and pre-approve specific tools for runs nobody watches. Admins set the ceilings, and every use is audited.",
+      "summary_en": "An agent's owner can cap turns, tool time and spend per run, which {{ brand }} enforces before the next model call, and pre-approve specific tools for runs nobody watches. Admins set the ceilings, and every use is audited.",
       "link": "/features/agents#controls"
     },
     {
@@ -1719,7 +1719,7 @@
       "kind": "new",
       "status": "Available",
       "importance": "normal",
-      "title_en": "A built-in user guide and What's new page, and Agnes answers 'how do I…?'",
+      "title_en": "A built-in user guide and What's new page, and {{ brand }} answers 'how do I…?'",
       "summary_en": "Every instance ships a searchable user guide at Documentation that matches its version, and a What's new page listing the changes in the build you run. The chat agent answers how-to questions from the guide.",
       "link": "/features/ask-agnes#can-do"
     },
@@ -1830,7 +1830,7 @@
       "status": "Admin turns on",
       "importance": "normal",
       "title_en": "Chat can remember things about you, with your approval",
-      "summary_en": "The chat can propose a note to remember. By default proposed notes wait for your approval: you save, edit or dismiss them, and saved notes carry into later conversations. An admin can let notes save automatically instead. Since 8 Oct a page lists everything Agnes remembers about you.",
+      "summary_en": "The chat can propose a note to remember. By default proposed notes wait for your approval: you save, edit or dismiss them, and saved notes carry into later conversations. An admin can let notes save automatically instead. Since 8 Oct a page lists everything {{ brand }} remembers about you.",
       "requires_en": "Web chat on the built-in engine and chat memory, both of which an admin turns on; Postgres app-state.",
       "link": "/features/ask-agnes#can-do"
     },
@@ -1858,10 +1858,10 @@
       "kind": "new",
       "status": "Available",
       "importance": "major",
-      "title_en": "Use Agnes from Codex, alongside Claude Code",
-      "summary_en": "agnes onboard --client codex sets Codex up with your skills, Agnes data tools and workspace instructions, and agnes push uploads Codex sessions next to Claude Code's.",
+      "title_en": "Use {{ brand }} from Codex, alongside Claude Code",
+      "summary_en": "agnes onboard --client codex sets Codex up with your skills, {{ brand }} data tools and workspace instructions, and agnes push uploads Codex sessions next to Claude Code's.",
       "link": "/features/your-tools#can-do",
-      "requires_en": "After setup, restart Codex and review the Agnes hooks once with /hooks."
+      "requires_en": "After setup, restart Codex and review the {{ brand }} hooks once with /hooks."
     },
     {
       "id": "2026-10-06-deletion",
@@ -1945,7 +1945,7 @@
       "kind": "new",
       "status": "Admin turns on",
       "importance": "normal",
-      "title_en": "Sign in with Okta and bring Okta groups into Agnes",
+      "title_en": "Sign in with Okta and bring Okta groups into {{ brand }}",
       "summary_en": "An admin can connect Okta as a group source: each person's Okta groups are mirrored every 15 minutes as groups that can receive grants. Since 8 October Okta is also a ready-made sign-in option in Server configuration.",
       "requires_en": "An admin connects Okta.",
       "link": "/features/governance#controls"
@@ -1973,7 +1973,7 @@
       "kind": "changed",
       "status": "Available",
       "importance": "normal",
-      "title_en": "Agnes follows your computer's light or dark setting",
+      "title_en": "{{ brand }} follows your computer's light or dark setting",
       "summary_en": "The web app now uses your operating system's light or dark appearance until you pick a theme in the account menu. Before, it stayed light on a dark-mode computer unless you chose System yourself.",
       "requires_en": "An instance whose admin set a dark theme stays dark.",
       "link": "/features/ask-agnes#looks"
@@ -2063,7 +2063,7 @@
       "importance": "normal",
       "audience": "admin",
       "title_en": "Operators enter the chat sandbox key in Server configuration",
-      "summary_en": "On instances whose chat runs on the built-in engine with cloud sandboxes, the sandbox provider key now lives in Agnes's secrets vault and is set in Server configuration instead of the cloud provider's secret store.",
+      "summary_en": "On instances whose chat runs on the built-in engine with cloud sandboxes, the sandbox provider key now lives in {{ brand }}'s secrets vault and is set in Server configuration instead of the cloud provider's secret store.",
       "requires_en": "Web chat on the built-in engine with cloud sandboxes; Postgres app-state.",
       "action_required": true,
       "action_en": "Before an affected instance's next boot on this deployment version, enter the key in Server configuration, then apply it with the provided sync script, which restarts only the chat engine. Otherwise sandbox turns fail.",
@@ -2123,7 +2123,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Closed Jira tickets get their correct SLA result",
-      "summary_en": "Tickets closed shortly before Agnes fetched them kept a running resolution SLA forever. Agnes now revisits recently closed tickets until the completed SLA is stored, so SLA reports count them correctly.",
+      "summary_en": "Tickets closed shortly before {{ brand }} fetched them kept a running resolution SLA forever. {{ brand }} now revisits recently closed tickets until the completed SLA is stored, so SLA reports count them correctly.",
       "requires_en": "An admin connects Jira.",
       "link": "/features/company-data#can-do"
     },
@@ -2150,7 +2150,7 @@
       "kind": "fixed",
       "status": "Available",
       "importance": "normal",
-      "title_en": "Agnes works properly on a phone",
+      "title_en": "{{ brand }} works properly on a phone",
       "summary_en": "On phones the chat no longer hides the answer behind the header or keyboard, wide tables scroll, tapping a field no longer zooms the page, and data package tables show as cards.",
       "link": "/features/ask-agnes#looks"
     },
@@ -2232,7 +2232,7 @@
       "status": "Admin turns on",
       "importance": "normal",
       "title_en": "Slack messages sent right after a restart are answered",
-      "summary_en": "A Slack message that arrived just after Agnes restarted could be routed to a conversation nobody was reading and stay unanswered without any notice. Agnes now releases those conversations when it shuts down, so the next message is answered.",
+      "summary_en": "A Slack message that arrived just after {{ brand }} restarted could be routed to a conversation nobody was reading and stay unanswered without any notice. {{ brand }} now releases those conversations when it shuts down, so the next message is answered.",
       "requires_en": "The Agnes Slack app installed by an admin.",
       "link": "/features/agents#can-do"
     },

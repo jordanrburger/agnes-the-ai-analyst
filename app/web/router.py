@@ -215,6 +215,12 @@ def _app_usage_nav_enabled() -> bool:
     return bool(switch_value("open_counts")) and _data_apps_nav_enabled()
 
 
+def _brain_home_nav_enabled() -> bool:
+    from app.api.brain_overview import brain_home_enabled
+
+    return brain_home_enabled()
+
+
 def _cant_answer_reports_available() -> bool:
     from app.web.spa import _cant_answer_reports_available as available
 
@@ -790,6 +796,7 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # is off, so the row goes with it.
         "can_data_apps": _data_apps_nav_enabled(),
         "can_app_usage": _app_usage_nav_enabled(),
+        "can_brain_home": _brain_home_nav_enabled(),
         "can_artifact_data_approvals": _artifact_data_approvals_nav_enabled(),
         **rail_capabilities(user),
         "memory_review_nav": _memory_review_main_nav(user),

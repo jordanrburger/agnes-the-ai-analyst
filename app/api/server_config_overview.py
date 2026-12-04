@@ -25,6 +25,7 @@ from app.api.server_config_ai_providers import (
     read_signals,
 )
 from app.api.server_config_layout import AREAS, FIELDS, card_shown
+from app.instance_config import get_instance_brand_short, with_brand
 from app.switches import switch_value
 from src.audit_helpers import classify_result
 from src.sharepoint_access import read_model
@@ -207,7 +208,7 @@ def _area_for_path(path: str) -> str:
 
 def _label_for_path(path: str) -> str:
     _, meta = _field_for_path(path)
-    return str(meta["label"]) if meta else _humanize(path)
+    return with_brand(str(meta["label"])) if meta else _humanize(path)
 
 
 def _who(user_ids: set[str]) -> dict[str, str]:
@@ -380,14 +381,16 @@ def _restart_state() -> RestartState:
     rows = [row for row in rows if not _refused(row)]
     return RestartState(
         can_restart=can_restart,
-        reason=None if can_restart else "This server can't restart itself. Ask whoever runs it to restart Agnes.",
+        reason=None
+        if can_restart
+        else f"This server can't restart itself. Ask whoever runs it to restart {get_instance_brand_short()}.",
         last_started_at=started_at.isoformat(),
         pending=compute_pending_restart(rows, started_at, acks=use_pg()),
     )
 
 
 def _chat_enabled(merged: dict[str, Any]) -> tuple[bool, SimpleNamespace]:
-    from app.chat.config import _raw_str, _resolve_chat_enabled, _resolve_chat_provider
+    from app.chat.config import _resolve_chat_enabled, _resolve_chat_harness, _resolve_chat_provider
     from app.chat.llm_main import chat_llm_route
 
     section = merged.get("chat")
@@ -399,7 +402,7 @@ def _chat_enabled(merged: dict[str, Any]) -> tuple[bool, SimpleNamespace]:
     cfg = SimpleNamespace(
         enabled=enabled,
         provider=_resolve_chat_provider(raw),
-        harness=_raw_str(raw, "harness", "claude-code"),
+        harness=_resolve_chat_harness(raw),
         llm_auth=str(llm.get("auth") or "api_key").strip().lower(),
         llm_provider=route.provider,
         follows_main=route.follows_main,
@@ -618,14 +621,19 @@ def _money(value: Any) -> str:
 def _provider_attention(merged: dict, *, listed: bool = False) -> list[AttentionItem]:
     from connectors.llm.providers import base_url_host, named_providers, provider_status
     from connectors.llm.routing import routing_enabled
+    from src.artifacts.search_models import provider_parts
 
-    if not routing_enabled():
+    routing = routing_enabled()
+    searched = provider_parts(merged.get("search"))
+    if not routing and not searched:
         return []
     ai = merged.get("ai") if isinstance(merged.get("ai"), dict) else {}
     items: list[AttentionItem] = []
     for name, provider in sorted(named_providers(ai).items()):
+        if not routing and name not in searched:
+            continue
         status = provider_status(provider)
-        if status["key_set"] is False:
+        if status["key_set"] is False and routing and provider.models:
             items.append(
                 AttentionItem(
                     id=f"ai_provider_key_missing:{name}",
@@ -639,12 +647,13 @@ def _provider_attention(merged: dict, *, listed: bool = False) -> list[Attention
             )
         if status["host_allowed"] is False:
             host = base_url_host(provider.settings.get("base_url")) or "its address"
+            effect = "calls routed to it fail" if provider.models else "search can't use it"
             items.append(
                 AttentionItem(
                     id=f"ai_provider_host_not_allowed:{name}",
                     severity="bad",
-                    text=f"Named provider {name} points at {host}, which the server refuses, so calls routed to it "
-                    "fail. Whoever runs the server adds the host to AGNES_LLM_BASE_URL_HOST_ALLOWLIST.",
+                    text=f"Named provider {name} points at {host}, which the server refuses, so {effect}. "
+                    "Whoever runs the server adds the host to AGNES_LLM_BASE_URL_HOST_ALLOWLIST.",
                     action="Open the provider" if listed else "See named providers",
                     area="ai",
                     target=f"card:ai-provider-{name}" if listed else "ai.providers",
@@ -660,9 +669,11 @@ def _ai_summary(merged: dict, signals: ProviderSignals, chat: ChatModels, *, own
     model = str(ai.get("model") or "").strip()
     provider = KIND_LABELS.get(kind, kind)
     if not own_ready:
-        own = "Agnes's own work has no AI key"
+        own = f"{get_instance_brand_short()}'s own work has no AI key"
     else:
-        own = f"Agnes's own work runs on {provider}" + (f", {_model_name(model)}" if model else "")
+        own = f"{get_instance_brand_short()}'s own work runs on {provider}" + (
+            f", {_model_name(model)}" if model else ""
+        )
     return f"{own}. {_chat_summary(merged, signals, chat)}"
 
 
@@ -796,7 +807,7 @@ def build_overview_response() -> ServerConfigOverviewResponse:
             AttentionItem(
                 id="email_relay",
                 severity="warn",
-                text="Agnes can't send email, so invitations and reminders won't arrive. "
+                text=f"{get_instance_brand_short()} can't send email, so invitations and reminders won't arrive. "
                 "Whoever runs the server needs to set SMTP_HOST, plus SMTP_USER and SMTP_PASSWORD "
                 "if the mail server asks for a login.",
                 action="See what's needed",
@@ -829,7 +840,7 @@ def build_overview_response() -> ServerConfigOverviewResponse:
             AttentionItem(
                 id="data_not_connected",
                 severity="warn",
-                text=f"{chosen_label} is the main data source, but Agnes can't read it yet.",
+                text=f"{chosen_label} is the main data source, but {get_instance_brand_short()} can't read it yet.",
                 action=f"Connect {chosen_label}",
                 area="data",
                 target=f"card:source-{chosen_source}",
@@ -897,7 +908,7 @@ def build_overview_response() -> ServerConfigOverviewResponse:
             AttentionItem(
                 id="chat_start_restart",
                 severity="warn",
-                text="Chat can run without a Claude provider now, but it starts only when Agnes restarts.",
+                text=f"Chat can run without a Claude provider now, but it starts only when {get_instance_brand_short()} restarts.",
                 action="Open the chat area",
                 area="chat",
                 target=_CHAT_KEY_ITEM,
@@ -989,10 +1000,7 @@ def build_overview_response() -> ServerConfigOverviewResponse:
     else:
         areas["data"] = AreaStatus(status="off", summary="No data source connected")
 
-    analysis = get_value("session_analysis", "enabled", default=False)
-    analysis_on = (
-        analysis if isinstance(analysis, bool) else str(analysis).strip().lower() in ("1", "true", "yes", "on")
-    )
+    analysis_on = bool(switch_value("session_analysis"))
     areas["knowledge"] = AreaStatus(
         status="ok" if analysis_on else "off",
         summary="Session analysis on" if analysis_on else "Session analysis off",

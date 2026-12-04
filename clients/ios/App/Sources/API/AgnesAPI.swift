@@ -181,11 +181,11 @@ final class StayingGuard: NSObject, URLSessionTaskDelegate, Sendable {
   }
 }
 
-struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBackend, PushInboxBackend, CommentsBackend, OfflineBackend, ArtifactsBackend {
+struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBackend, PushInboxBackend, CommentsBackend, OfflineBackend, ArtifactsBackend, ApprovalDeciding {
   static let clientHeader = "X-Agnes-Client"
   static let clientName = "iphone"
   static let defaultTimeout: TimeInterval = 30
-  static let pushCapabilities = ["structured_v1"]
+  static let pushCapabilities = ["structured_v1", "approval_actions_v1"]
 
 
   let origin: URL
@@ -704,6 +704,18 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
     _ = try await send("POST", "/api/v1/me/push-deliveries/opened", body: .object(["delivery_id": .string(deliveryID)]))
   }
 
+  func decideApproval(sessionID: String, requestID: String, decision: ApprovalDecision) async throws -> DecideOutcome {
+    do {
+      let value = try await send(
+        "POST", "/api/v1/sessions/\(Self.segment(sessionID))/approvals/\(Self.segment(requestID))",
+        body: .object(["decision": .string(decision.rawValue)]),
+        headers: ["Idempotency-Key": "\(requestID):\(decision.rawValue)"])
+      return DecideOutcome.of(value)
+    } catch APIError.server(409, "idempotency_key_reused", _) {
+      return .decidedHere
+    }
+  }
+
   func deletePushDevice(id: String) async throws {
     _ = try await send("DELETE", "/api/v1/me/push-devices/\(Self.segment(id))")
   }
@@ -798,7 +810,8 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
   }
 
   private func send(
-    _ method: String, _ path: String, query: [URLQueryItem] = [], body: JSONValue? = nil, witness: SendWitness? = nil
+    _ method: String, _ path: String, query: [URLQueryItem] = [], body: JSONValue? = nil, witness: SendWitness? = nil,
+    headers: [String: String] = [:]
   ) async throws -> JSONValue {
     guard var components = URLComponents(url: origin, resolvingAgainstBaseURL: false) else {
       throw APIError.invalidResponse
@@ -813,6 +826,7 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
     request.timeoutInterval = timeout
     request.setValue("application/json", forHTTPHeaderField: "Accept")
     if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+    for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
     if let body {
       request.setValue("application/json", forHTTPHeaderField: "Content-Type")
       request.httpBody = try JSONEncoder().encode(body)
@@ -840,5 +854,47 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
       throw APIError.invalidResponse
     }
     return value
+  }
+}
+
+extension AgnesAPI: HomeBackend {
+  func monitoringBrief() async throws -> JSONValue {
+    try await send("GET", "/api/v1/monitoring/brief", query: [URLQueryItem(name: "client_id", value: HomeModel.clientID)])
+  }
+
+  func recordDeliveries(_ findings: [FindingLine]) async throws {
+    guard !findings.isEmpty else { return }
+    let entries = findings.map { finding in
+      JSONValue.object([
+        "finding_id": .string(finding.id), "attention_revision": .number(Double(finding.attentionRevision)),
+      ])
+    }
+    _ = try await send(
+      "POST", "/api/v1/monitoring/deliveries",
+      body: .object(["client_id": .string(HomeModel.clientID), "findings": .array(entries)]))
+  }
+
+  func homePins() async throws -> JSONValue {
+    try await send("GET", "/api/me/home/pins", query: [URLQueryItem(name: "with_values", value: "true")])
+  }
+
+  static let metricTimeout: TimeInterval = 75
+
+  func metricValue(_ metricID: String) async throws -> JSONValue {
+    var patient = AgnesAPI(origin: origin, token: token, session: session, timeout: Self.metricTimeout)
+    patient.onSignal = onSignal
+    return try await patient.send("GET", "/api/me/home/metrics/\(metricID.split(separator: "/").map { Self.segment(String($0)) }.joined(separator: "/"))")
+  }
+
+  func dayFeed(_ kind: DayKind, timeZone: String) async throws -> JSONValue {
+    try await send("GET", "/api/me/home/day/\(kind.rawValue)", query: [URLQueryItem(name: "tz", value: timeZone)])
+  }
+
+  func dayBrief(_ kind: DayKind, id: String, timeZone: String) async throws -> JSONValue {
+    try await send(
+      "POST", "/api/me/home/day/brief",
+      body: .object([
+        "kind": .string(kind.briefKind), "id": .string(id), "tz": .string(timeZone), "numbers": .array([]),
+      ]))
   }
 }

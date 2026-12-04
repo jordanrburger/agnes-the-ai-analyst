@@ -134,8 +134,15 @@ def _require(cond: bool, message: str) -> None:
         raise SetError(message)
 
 
+def _names(value: Any) -> bool:
+    return isinstance(value, list) and bool(value) and all(isinstance(v, str) and v for v in value)
+
+
 def _check_expect(check: Check) -> None:
     e, where = check.expect, f"check {check.id}"
+    for key in ("cites", "tools"):
+        value = e.get(key)
+        _require(value is None or _names(value), f"{where}: {key} must be a non-empty list of names")
     if check.kind == "number":
         _require("value" in e, f"{where}: number needs expect.value")
         to_decimal(e["value"], f"{where}.value")

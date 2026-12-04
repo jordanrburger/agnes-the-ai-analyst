@@ -39,7 +39,7 @@ from pydantic import BaseModel, Field, field_serializer
 
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import _get_db, get_current_user
-from app.instance_config import get_studio_enabled
+from app.instance_config import get_instance_brand_short, get_studio_enabled
 from app.resource_types import ResourceType
 from app.secrets_vault import VaultKeyNotConfiguredError
 from app.serialization import encode_datetime
@@ -392,7 +392,7 @@ def _assert_no_provenance_override(config: dict | None) -> None:
             detail={
                 "error": "provenance_not_settable",
                 "hint": (
-                    "config.provenance is managed by Agnes (it is how a source migrated off a retired "
+                    f"config.provenance is managed by {get_instance_brand_short()} (it is how a source migrated off a retired "
                     "connector refresh keeps owning the rows it already wrote) and cannot be set through "
                     "this API. Remove it and register the source normally."
                 ),
@@ -830,7 +830,9 @@ def grant_semantic_drafter_access(body: DrafterAccessRequest, user: dict = Depen
     try:
         result = grant_drafter_access(table_ids, assigned_by=user.get("email"))
     except DrafterGroupNotExclusive as exc:
-        raise HTTPException(status_code=409, detail={"code": "drafter_group_not_exclusive", "message": str(exc)}) from exc
+        raise HTTPException(
+            status_code=409, detail={"code": "drafter_group_not_exclusive", "message": str(exc)}
+        ) from exc
     log_safe(
         user_id=user.get("id"),
         action="semantic_drafter.access_grant",

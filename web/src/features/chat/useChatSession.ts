@@ -11,6 +11,7 @@ import { artifactLabel } from './artifactPick'
 import {
   composeText,
   EMPTY_TAKEN,
+  isEmptyTaken,
   needsCarry,
   matchUpload,
   settleUploads,
@@ -32,7 +33,6 @@ import {
   OFFLINE_APPROVAL_COPY,
   PLUGIN_CHECK_FAILED_COPY,
   HISTORY_RETRY_WAIT,
-  RECONNECT_FAILED_COPY,
   RESTARTING_NOTICE_ID,
   refusalCopy,
   RESTORE_COPY,
@@ -57,11 +57,20 @@ import {
   type NoticeTone,
   type TranscriptState,
 } from './model'
-import { readPending, settleAgainstRows, updatePending, writePending } from './pendingSubmits'
+import {
+  parsePending,
+  pendingKey,
+  readPending,
+  resumable,
+  settleAgainstRows,
+  updatePending,
+  writePending,
+} from './pendingSubmits'
 import { NO_EXTRAS, redirectToSignIn, stashDraftForSignIn, type SignInExtras } from './signIn'
 import {
   createChatStream,
   isRuntimeReadyFrame,
+  OUTBOX_DEADLINE_MS,
   type ChatStream,
   type OpenSocket,
   type PreparedConnection,
@@ -79,8 +88,8 @@ import {
 import { uploadsApi, type UploadsApi } from './uploadsApi'
 import {
   STOP_COPY,
+  STILL_WAITING_COPY,
   stopEntries,
-  TURN_COPY,
   TURN_OUTCOME_COPY,
   turnStateReconcileAction,
   type StopEntry,
@@ -92,7 +101,7 @@ import type { SteeringOutcome } from './steering'
 export interface StatusLine {
   text: string
   tone: NoticeTone
-  origin?: 'startup'
+  origin?: 'startup' | 'send'
   action?: { label: string; run: () => void }
 }
 
@@ -193,6 +202,7 @@ const ADMIN_CHANGE_REFUSED_COPY: Readonly<Record<number, string>> = {
 
 const HISTORY_RETRY_MS = 3000
 const BUSY_RETRY_MS = 2000
+const RESTORE_RETRY_MS = 10_000
 const PREWARM_GAP_MS = 20_000
 const PREPARATION_TTL_MS = 50_000
 const TURN_STATE_DEFER_MS = 2000
@@ -295,7 +305,8 @@ const hasSending = (state: TranscriptState) =>
 
 const reloadPage = () => window.location.reload()
 
-const RELOAD_ACTION = { label: 'Reload', run: reloadPage }
+const clearSendLine = (previous: StatusLine | null): StatusLine | null =>
+  previous?.origin === 'send' ? null : previous
 
 const lineFor = (status: StreamStatus): StatusLine | null | undefined => {
   if (status.phase === 'readOnly') return undefined
@@ -304,7 +315,6 @@ const lineFor = (status: StreamStatus): StatusLine | null | undefined => {
       text: status.message,
       tone: status.phase === 'failed' ? 'error' : 'info',
       ...(status.phase === 'starting' ? { origin: 'startup' as const } : {}),
-      ...(status.message === RECONNECT_FAILED_COPY ? { action: RELOAD_ACTION } : {}),
     }
   return status.phase === 'open' ? null : undefined
 }
@@ -439,6 +449,10 @@ export const useChatSession = ({
   const olderLoaded = useRef(false)
   const prewarmed = useRef(new Map<string, number>())
   const ownLine = useRef<string | null>(null)
+  const answerWait = useRef<{ timer: ReturnType<typeof setTimeout> | null } | null>(null)
+  const resendRef = useRef<(clientMsgId: string) => string>(() => '')
+  const resumeQueue = useRef(new Set<string>())
+  const restoreRef = useRef<(id: string) => Promise<void>>(async () => {})
   const mounted = useRef(true)
   const historyRequest = useRef(0)
   const opening = useRef<string | null>(null)
@@ -730,23 +744,27 @@ export const useChatSession = ({
         const rows = await live.current.client.after(id, first.afterMessageId)
         if (live.current.chatId !== id) return
         const rest = settleAgainstRows(stored, rows, live.current.viewerEmail)
+        const now = Date.now()
+        const resume = new Set(rest.filter((s) => resumable(s, now)).map((s) => s.id))
         writePending(
           id,
-          rest.map((s) => ({ ...s, unsent: true })),
+          rest.map((s) => (resume.has(s.id) ? s : { ...s, unsent: true })),
         )
         if (rest.length === 0) return
         dispatch({
           type: 'restoreUnsent',
           submits: rest.map((s) => ({ clientMsgId: s.id, text: s.text })),
         })
-        if (rest.some((s) => !s.unsent)) {
+        for (const clientMsgId of resume) resumeQueue.current.add(clientMsgId)
+        if (rest.some((s) => !s.unsent && !resume.has(s.id))) {
           notice({ tone: 'warn', text: undeliveredCopy(live.current.brand) })
         }
       } catch (error: unknown) {
         if (errorStatus(error) === 401) expire(stored.map((s) => s.text))
+        else defer(id, () => void restoreRef.current(id), RESTORE_RETRY_MS)
       }
     },
-    [expire, notice],
+    [expire, notice, defer],
   )
 
   const retryHistory = useCallback(
@@ -843,6 +861,38 @@ export const useChatSession = ({
     giveBack(clientMsgId)
   }
 
+  const settleAnswerWait = () => {
+    const wait = answerWait.current
+    if (!wait) return
+    if (wait.timer !== null) clearTimeout(wait.timer)
+    answerWait.current = null
+    if (ownLine.current === STILL_WAITING_COPY) ownLine.current = null
+    setLine((prev) => (prev?.text === STILL_WAITING_COPY ? null : prev))
+  }
+
+  const awaitAnswer = () => {
+    if (answerWait.current) {
+      if (answerWait.current.timer === null)
+        setLine((previous) => previous ?? { text: STILL_WAITING_COPY, tone: 'info' })
+      return
+    }
+    const wait: { timer: ReturnType<typeof setTimeout> | null } = { timer: null }
+    const arm = () => {
+      wait.timer = setTimeout(() => {
+        if (answerWait.current !== wait) return
+        if (!navigator.onLine || document.hidden) {
+          arm()
+          return
+        }
+        wait.timer = null
+        ownLine.current = STILL_WAITING_COPY
+        setLine({ text: STILL_WAITING_COPY, tone: 'info' })
+      }, OUTBOX_DEADLINE_MS)
+    }
+    answerWait.current = wait
+    arm()
+  }
+
   const [{ stream, watcher }] = useState(() => {
     const holder: { stream: ChatStream | null } = { stream: null }
     const noteStops = (entries: StopEntry[]) => holder.stream?.noteStops(entries)
@@ -855,20 +905,19 @@ export const useChatSession = ({
       renderedAssistantId: () => lastAnswerId(live.current.state),
       reconcile: (id) => handlers.current.reconcile(id),
       onState: (turnState) => {
+        if (turnState === 'possibly_running' || turnState === 'uncertain') {
+          awaitAnswer()
+          return
+        }
+        settleAnswerWait()
         if (turnState === 'running') {
           ownLine.current = null
           if (!live.current.state.turnInFlight) dispatch({ type: 'turn', inFlight: true })
           return
         }
-        const copy = TURN_COPY[turnState]
-        if (copy) {
-          ownLine.current = copy
-          setLine({ text: copy, tone: 'info' })
-        } else {
-          const own = ownLine.current
-          ownLine.current = null
-          setLine((prev) => (prev && prev.text === own ? null : prev))
-        }
+        const own = ownLine.current
+        ownLine.current = null
+        setLine((prev) => (prev && prev.text === own ? null : prev))
       },
       onRefused: (error) => handlers.current.handleAccess(error),
       onTurnOutcome: (turn) => {
@@ -931,7 +980,12 @@ export const useChatSession = ({
         )
       },
       onStatus: (status) => {
-        if (status.phase === 'closed' || status.phase === 'failed' || status.phase === 'readOnly') {
+        if (
+          status.phase === 'closed' ||
+          status.phase === 'failed' ||
+          status.phase === 'readOnly' ||
+          status.phase === 'idle'
+        ) {
           const pending = steering.current
           if (pending)
             receiveSteering(
@@ -944,12 +998,19 @@ export const useChatSession = ({
           preparationTimer.current = null
           setLine((previous) => (previous?.origin === 'startup' ? null : previous))
         }
+        if ((status.phase === 'reconnecting' || status.phase === 'quiescing') && !status.message)
+          setLine((previous) => (previous?.origin === 'startup' ? null : previous))
         if (status.phase === 'failed' && live.current.pageSurface)
           dispatch({ type: 'dropNotice', id: RESTARTING_NOTICE_ID })
         setPhase(status.phase)
         const next =
           preparationExpired.current && status.phase === 'starting' ? null : lineFor(status)
-        if (next !== undefined) setLine(next)
+        if (next !== undefined)
+          setLine((previous) =>
+            previous?.text === STILL_WAITING_COPY && (next === null || next.origin === 'startup')
+              ? previous
+              : next,
+          )
       },
       onAdmitting: (clientMsgId) => {
         const id = live.current.chatId
@@ -977,7 +1038,7 @@ export const useChatSession = ({
         for (const submit of submits) giveBack(submit.clientMsgId)
         live.current.journeys.cancel('chat_first_token')
       },
-      onSendFailure: (copy) => setLine({ text: copy, tone: 'error' }),
+      onSendFailure: (copy) => setLine({ text: copy, tone: 'error', origin: 'send' }),
       onStopCopy: (copy, tone) => {
         if (copy === STOP_COPY.confirmed)
           setLine((prev) => (prev?.text.startsWith('Stop') ? null : prev))
@@ -985,20 +1046,14 @@ export const useChatSession = ({
       },
       onTicket: (id, ticket) => {
         if (ticket.turnStatus) watcher.observe(id, ticket.turnStatus)
-      },
-      onOpenFailure: (error) => {
-        if (handlers.current.handleAccess(error)) return
-        const detail = errorMessage(error)
-        handlers.current.notice({
-          tone: 'warn',
-          text: withDetail(RESTORE_COPY.resumeNote, detail),
-        })
-        setLine({ text: `Could not resume chat: ${detail}`, tone: 'error' })
+        dispatch({ type: 'serverBack' })
       },
       onRefused: (error) => handlers.current.handleAccess(error),
       onTurn: (inFlight) => dispatch({ type: 'turn', inFlight }),
       onConnected: (inFlight) => dispatch({ type: 'connected', inFlight }),
       onReadOnly: (text) => dispatch({ type: 'readOnly', text }),
+      isHidden: () => document.visibilityState === 'hidden',
+      isOnline: () => navigator.onLine,
       waitForServer: () => serverIsBack(),
     })
     holder.stream = stream
@@ -1021,6 +1076,7 @@ export const useChatSession = ({
         if (preparationTimer.current !== null) clearTimeout(preparationTimer.current)
         preparationTimer.current = null
         watcher.stop()
+        settleAnswerWait()
         if (
           recheck.current &&
           id &&
@@ -1185,13 +1241,23 @@ export const useChatSession = ({
   }, [queryClient, reconcile])
 
   useEffect(() => {
-    const onVisibility = () => watcher.visibilityChanged()
+    const onVisibility = () => {
+      watcher.visibilityChanged()
+      if (document.visibilityState === 'visible') stream.wake()
+    }
+    const onWake = () => stream.wake()
     document.addEventListener('visibilitychange', onVisibility)
+    window.addEventListener('online', onWake)
+    window.addEventListener('pageshow', onWake)
+    window.addEventListener('focus', onWake)
     return () => {
       document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('online', onWake)
+      window.removeEventListener('pageshow', onWake)
+      window.removeEventListener('focus', onWake)
       watcher.stop()
     }
-  }, [watcher])
+  }, [watcher, stream])
 
   const historyFailure = useCallback(
     (id: string, error: unknown) => {
@@ -1257,6 +1323,8 @@ export const useChatSession = ({
     if (versionClaim.current) releaseNewVersion(versionClaim.current)
     stream.close()
     watcher.stop()
+    settleAnswerWait()
+    resumeQueue.current.clear()
     fingerprint.current = ''
     adminLoaded.current = null
     recheck.current = false
@@ -1507,6 +1575,8 @@ export const useChatSession = ({
           text,
           afterMessageId: lastPersistedId(live.current.state),
           unsent: false,
+          at: Date.now(),
+          plain: isEmptyTaken(extras) && isEmptyContext(context),
         },
       ])
       await stream.send(clientMsgId, text, extras.artifacts, {
@@ -1556,6 +1626,7 @@ export const useChatSession = ({
               : {}),
           ...(context.about ? { about: context.about.about } : {}),
         })
+        setLine(clearSendLine)
         deliver(clientMsgId, body, extras, context).catch(() => {})
       }
       if (taken.uploads.length === 0) {
@@ -1596,7 +1667,43 @@ export const useChatSession = ({
 
   useEffect(() => {
     sendRef.current = send
+    resendRef.current = resend
+    restoreRef.current = restorePending
   })
+
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      const id = live.current.chatId
+      if (!id || event.key !== pendingKey(id)) return
+      const stored = new Map(parsePending(event.newValue).map((s) => [s.id, s]))
+      const stopped: string[] = []
+      let settled = false
+      for (const item of live.current.state.items) {
+        const clientMsgId = item.kind === 'message' ? item.message.clientMsgId : undefined
+        if (!clientMsgId || !stream.isQueued(clientMsgId)) continue
+        const entry = stored.get(clientMsgId)
+        if (entry && !entry.unsent) continue
+        if (!stream.drop(clientMsgId)) continue
+        if (entry) stopped.push(clientMsgId)
+        else settled = true
+      }
+      if (stopped.length > 0) dispatch({ type: 'undelivered', clientMsgIds: stopped })
+      if (settled) void handlers.current.reconcile(id)
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
+  }, [stream])
+
+  useEffect(() => {
+    const queue = resumeQueue.current
+    if (queue.size === 0) return
+    for (const item of state.items) {
+      const id = item.kind === 'message' ? item.message.clientMsgId : undefined
+      if (!id || !queue.has(id)) continue
+      queue.delete(id)
+      resendRef.current(id)
+    }
+  }, [state])
 
   const sendFromCard = useCallback(
     (text: string) => send(text, EMPTY_TAKEN, EMPTY_CONTEXT, undefined, true),
@@ -1606,10 +1713,11 @@ export const useChatSession = ({
   const resend = useCallback(
     (clientMsgId: string) => {
       const text = messageText(live.current.state, clientMsgId)
-      if (!text) return ''
       const extras = submitExtras.current.get(clientMsgId) ?? EMPTY_TAKEN
+      if (!text && extras.artifacts.length === 0) return ''
       const context = submitContext.current.get(clientMsgId) ?? EMPTY_CONTEXT
       dispatch({ type: 'resend', clientMsgId })
+      setLine(clearSendLine)
       deliver(clientMsgId, text, extras, context).catch(() => {})
       live.current.onResubmitted(stripLines(text, extras.uploads), extras, context)
       return text

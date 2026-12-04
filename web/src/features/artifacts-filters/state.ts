@@ -1,4 +1,5 @@
 import type { FacetSelection } from '../../patterns/facets'
+import { ORDER_LABELS } from '../../patterns/indexDisplay'
 import { APP, LEGACY_KINDS, PAGE, SPACE } from './appRows'
 import type { ArtifactRowData, FacetQuery, ListQuery } from './types'
 import { searchFlag } from '../../searchParams'
@@ -97,9 +98,9 @@ export const SYSTEMS_SHORT_DESCRIPTION =
   'How artifacts look and read: design systems, document types and writing styles.'
 
 export const SORT_LABELS: Record<Sort, string> = {
-  updated: 'Last edited',
-  created: 'Created',
-  title: 'Title',
+  updated: ORDER_LABELS.edited,
+  created: ORDER_LABELS.created,
+  title: ORDER_LABELS.name,
   opens: 'Most opened',
   relevance: 'Best match',
 }

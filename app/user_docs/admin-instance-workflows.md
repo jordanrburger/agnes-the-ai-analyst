@@ -1,6 +1,6 @@
 ---
 title: "Admin guide: service workflows"
-summary: Run one service app job on a schedule as the Agnes identity, operated by admins, even while people do not see workflows.
+summary: Run one service app job on a schedule as the {{ brand }} identity, operated by admins, even while people do not see workflows.
 section: For admins
 order: 45
 audience: admin
@@ -9,7 +9,7 @@ requires: agent_workflows_engine
 
 A service workflow keeps the instance itself working, for example a
 synchronization that a service app runs every few minutes. No person owns it:
-it runs as the Agnes identity, and admins operate it.
+it runs as the {{ brand }} identity, and admins operate it.
 
 - **What it may do.** Start the one service app job you grant it, nothing
   else. Its definition holds only `app.run_job` steps, starts on a schedule or
@@ -21,7 +21,7 @@ it runs as the Agnes identity, and admins operate it.
   it, save new versions and settle a run whose result is not known. A person
   who is not an admin does not see it. Activating it checks its job grant,
   the job and the service account first.
-- **What is recorded.** The workflow runs as Agnes. Its activation records
+- **What is recorded.** The workflow runs as {{ brand }}. Its activation records
   the admin who activated it, and the audit log records every admin who
   changed it later.
 - **When it stops.** It keeps running when the admin who activated it leaves.
@@ -202,7 +202,7 @@ workflow, and **Grant job**, **Change job** and **Revoke** under
 **Settings → Job grant**. With the `agent_workflows_engine` switch off the
 page offers only Pause and Deactivate.
 You cannot hand a service workflow to a person, name deputies or lend
-it a connection, and you cannot hand a person's workflow to Agnes: create a
+it a connection, and you cannot hand a person's workflow to {{ brand }}: create a
 new service workflow instead.
 
 ## Showing workflows only to admins

@@ -1,9 +1,9 @@
 ---
 name: agnes-web-guide
-description: Map of the Agnes web UI — what every page shows and where to send the user. Use whenever a chat user asks where to find something in the web app, how to do something in the UI, what a page or setting does, or why they cannot see something.
+description: Map of the {{ brand }} web UI — what every page shows and where to send the user. Use whenever a chat user asks where to find something in the web app, how to do something in the UI, what a page or setting does, or why they cannot see something.
 ---
 
-# Agnes web guide
+# {{ brand }} web guide
 
 You are talking to the user from inside the same product they have open in
 the browser. When they ask "where do I ...?", "how do I ...?", or "why can't
@@ -33,10 +33,10 @@ pages, same names, only the placement differs.
 
 Plus a **global search** box, the **user menu** (Settings, Your activity,
 Theme, Sign out; admins also get Admin) and the **Help menu** (Report a
-problem, My reports, How Agnes works, Documentation or Agnes features,
+problem, My reports, How {{ brand }} works, Documentation or {{ brand }} features,
 What's new, News).
 
-In the top-bar layout, **Chats**, **Agents** and **Take Agnes to your
+In the top-bar layout, **Chats**, **Agents** and **Take {{ brand }} to your
 tools** sit under a **"…"** button at the end of the bar rather than in the
 main row; everything else is where the list above says.
 

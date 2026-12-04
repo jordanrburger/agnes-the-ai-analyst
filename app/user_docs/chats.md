@@ -150,8 +150,9 @@ first.
 ### Choosing the model yourself
 
 When your administrator allows a model choice, the message box shows the
-model next to the Send button. Open it to hold the conversation to a model
-from the list your administrator set, or pick **Automatic** to let
+model next to the Send button. Open it to choose a model and its provider
+from the list your administrator set. A model served by multiple providers
+appears once for each provider. Pick **Automatic** to let
 {{ brand }} pick the model again. You can choose before your first message
 and change between messages; a change applies to your next message, and you
 cannot change the model while an answer is being written. A conversation
@@ -170,8 +171,9 @@ When you change the model inside that time, {{ brand }} asks first and you
 can keep the current model.
 
 From a terminal, `agnes chat sessions model <chat_id>` lists the models you
-may choose, `agnes chat sessions model <chat_id> <model>` chooses one and
-`agnes chat sessions model <chat_id> --auto` clears the choice.
+may choose. Use `agnes chat sessions model <chat_id> <model> --provider <name>`
+to choose a model from a named provider. Use
+`agnes chat sessions model <chat_id> --auto` to clear the choice.
 
 Where preparation is available, a fresh conversation gets ready while you
 compose. You can still choose the agent and whether to use personal memory
@@ -217,6 +219,8 @@ answer arrives, and the steps are not listed afterwards. When the work ended
 on a step that failed, or a step came back with a warning about a definition,
 a line with the reason or warning stays. If a step needed a connection you
 don't have yet, a line says which one and links to where you can connect it.
+On the Copilot engine, a new conversation can take a few extra seconds to load
+your connected tools. It uses the connections you already approved.
 Sources, questions and requests for permission show as before.
 
 In Slack, Teams and other places where a reply arrives as one message,
@@ -343,7 +347,7 @@ waits in the conversation you wrote it for. Each conversation keeps its own
 unsent text: switching conversations shows the text you left in that one, and
 what you typed in a new chat you did not send is waiting in the message box the
 next time you start a new chat. Only the text is kept this way, not files you
-attached. Unsent text is also kept if you reload the page in the same browser tab,
+attached. Unsent text is also kept if you reload the page or reopen it in the same browser,
 until the message has actually gone out; opening a link that starts the chat
 with a question puts that question in the box instead.
 
@@ -368,14 +372,26 @@ answers but the answer you are waiting for has already finished, the page
 reconnects by itself and shows the answer as it stands; you do not need to
 reload. A long step that is still running is left alone.
 
-Temporary network outages and server restarts are retried automatically for a
-bounded period. A question the server has already accepted is not sent again
-during reconnect. A connection problem after an answer finishes does not mark
-that completed answer as failed; its saved content and answer actions remain
-available. If the connection cannot recover, reload the page to reconnect.
+Network outages, server restarts and an agent that is slow to come back are
+retried automatically. After a few quick tries the page keeps trying quietly in
+the background, and right away when you come back to the tab or your network
+returns, so you never need to reload. A message you send while the connection
+is down shows as Sending and goes out by itself once the connection is back, however
+long the outage, a server restart or your computer's sleep lasts; you can keep
+typing meanwhile, and Stop takes the message back. Only if the server answers but
+the agent cannot be started for two minutes is it marked as not sent with Retry. If you
+reload the page or close the tab while a message is waiting, it goes out by itself
+the next time you open the conversation in this browser, within a day and
+unless you log out first. If a question
+the server has accepted gets no answer for two minutes, one quiet line says the page
+is still waiting and that your message is saved; it goes away when the answer starts.
+A question the server has already accepted is not sent again during reconnect. A connection problem after
+an answer finishes does not mark that completed answer as failed; its saved
+content and answer actions remain available. Only a conversation that was
+removed or is no longer shared with you says so.
 
-If the chat engine recovers automatically between answers, the page shows a
-temporary reconnecting status until the engine is ready. Your completed answer
+If the chat engine recovers automatically between answers, the page waits
+quietly until the engine is ready, and starts it again if it does not come back. Your completed answer
 and its actions stay available.
 
 ### If a conversation's earlier messages don't load
@@ -469,7 +485,7 @@ kept, and you ask again.
 
 ### If {{ brand }} restarts while an answer is being written
 
-When {{ brand }} is updated or restarted, a notice says "{{ brand }} is restarting…" and that your conversation is saved. The page keeps trying to reconnect for as long as {{ brand }} is away, and a list or panel that could not load during the restart loads by itself once {{ brand }} answers again. When it is back, the notice changes to say so; when it came back as a new version, the same notice says so and offers Reload, so you don't get a second message about the update. The conversation keeps what had been written, marked "The server restarted at this point"; if the answer does not continue on its own, ask again. With durable answers on, the answer ends as interrupted instead, as described above. If {{ brand }} answers again but the conversation still cannot reconnect within two minutes, the notice is replaced by one that offers Reload. Anything you click while {{ brand }} is away says once that it didn't go through because {{ brand }} isn't answering, and that you can try again in a minute.
+When {{ brand }} is updated or restarted while an answer is being written or a message of yours is waiting to go out, a notice says "{{ brand }} is restarting…" and that your conversation is saved. A restart while nothing is running shows nothing: the conversation reconnects on its own. The page keeps trying to reconnect for as long as {{ brand }} is away, and a list or panel that could not load during the restart loads by itself once {{ brand }} answers again. When it is back, the notice goes away; when it came back as a new version, the notice instead says so and offers Reload, so you don't get a second message about the update. The conversation keeps what had been written, marked "The server restarted at this point"; if the answer does not continue on its own, ask again. With durable answers on, the answer ends as interrupted instead, as described above. Anything you click while {{ brand }} is away says once that it didn't go through because {{ brand }} isn't answering, and that you can try again in a minute.
 
 ### Stopping an answer
 
@@ -501,11 +517,9 @@ to see where the answer ended". When nothing is running on the server, it says
 
 ### Sending another message while {{ brand }} is answering
 
-While an answer is being written, the send button is **Stop**, and you send
-your next message once the answer is done. When your administrator has turned
-on answering follow-up messages together, you can send while {{ brand }} is
-answering: with text in the box, Enter sends it, and with the box empty the
-button still stops the answer. A message you send mid-answer shows as
+You can send your next message while {{ brand }} is answering: with text in
+the box, Enter sends it, and with the box empty the button still stops the
+answer. A message you send mid-answer shows as
 **Waiting** until {{ brand }} takes it at the next safe point, never in the
 middle of a step that is running. The unfinished answer then disappears, and
 {{ brand }} answers your earlier and your new message together in one reply.
@@ -514,6 +528,9 @@ are separate tasks, the reply answers each in its own part. This works in the
 web chat, in conversations with agents too. Stop still stops the answer. In a
 chat shared with other people, only your own messages join your answer; a
 message someone else sends waits for its own turn and is answered as them.
+Where your administrator has turned this off, the send button is **Stop**
+while an answer is being written, and you send your next message once it is
+done.
 
 ### If you send messages very quickly
 
@@ -561,7 +578,7 @@ backoff, not a fixed delay.
 
 ### An answer with one number
 
-Where your administrator has turned on the answer card, an answer whose result is one number shows it as a card: the answer in one sentence, the number as a tile with its period and how it changed against the comparison, the bullets that explain it, and **Based on**: the period, the comparison, each filter and when the data was last refreshed. A filter the agent chose on its own judgment, rather than one your question asked for, gets its own chip ("{{ brand }} chose: …"), so you can see what to correct. Where it came from stays in the **Sources** row, and a bullet that rests on one source ends in a link to it; select it to read that source beside the conversation. A table, a breakdown, a trend or an answer without a figure stays ordinary text. Microsoft Teams shows the same card, and so does Slack.
+Unless your administrator has turned off the answer card, an answer whose result is one number shows it as a card: the answer in one sentence, the number as a tile with its period and how it changed against the comparison, the bullets that explain it, and **Based on**: the period, the comparison, each filter and when the data was last refreshed. A filter the agent chose on its own judgment, rather than one your question asked for, gets its own chip ("{{ brand }} chose: …"), so you can see what to correct. Where it came from stays in the **Sources** row, and a bullet that rests on one source ends in a link to it; select it to read that source beside the conversation. A table, a breakdown, a trend or an answer without a figure stays ordinary text. Microsoft Teams shows the same card, and so does Slack.
 
 ### An answer you can work with
 
@@ -924,7 +941,7 @@ card instead of plain text, and it fills in while {{ brand }} writes it:
   still being written you see Slack's own chart in its place. Where the
   Slack app cannot upload images, the chart stays Slack's own chart. Open the
   conversation on the web for the interactive chart.
-- Where the answer card is turned on, an answer whose result is one number
+- Unless the answer card is turned off, an answer whose result is one number
   shows the number large, with its period and its change, and a **Based on**
   line at the end, as on the web. A bullet that names its source links to
   that source in {{ brand }} on the web.

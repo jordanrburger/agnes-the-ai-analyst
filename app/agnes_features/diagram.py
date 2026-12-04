@@ -28,8 +28,15 @@ def parse_fields(body: str) -> dict[str, str]:
     return fields
 
 
+PRODUCT_NODE_NAMES = frozenset({"agnes", "{{ brand }}"})
+
+
 def short_name(name: str) -> str:
     return re.sub(r"\s*\(.*\)\s*$", "", name).strip().lower()
+
+
+def is_product_node(name: str) -> bool:
+    return short_name(name) in PRODUCT_NODE_NAMES
 
 
 def parse_diagram(fields: dict[str, str]) -> tuple[Diagram, list[str]]:
@@ -122,7 +129,7 @@ def _mermaid_body(d: Diagram) -> str:
     for n in d.nodes:
         label = mm_text(n)
         label = _wrap_detail(label)
-        shape = ('(["', '"])') if short_name(n) == "agnes" else ('["', '"]')
+        shape = ('(["', '"])') if is_product_node(n) else ('["', '"]')
         out.append(f"    {ids[n]}{shape[0]}{label}{shape[1]}")
     for a, b, label in d.edges:
         if label:
@@ -130,7 +137,7 @@ def _mermaid_body(d: Diagram) -> str:
             out.append(f"    {ids[a]} -->|{quoted}| {ids[b]}")
         else:
             out.append(f"    {ids[a]} --> {ids[b]}")
-    agnes = [ids[n] for n in d.nodes if short_name(n) == "agnes"]
+    agnes = [ids[n] for n in d.nodes if is_product_node(n)]
     if agnes:
         out.append("    classDef agnes stroke-width:3px")
         out.append(f"    class {','.join(agnes)} agnes")

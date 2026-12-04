@@ -1,7 +1,7 @@
 ---
 title: Connect Grok Bot with your company sign-in
 summary: Add {{ brand }} to Grok Bot through your company's sign-in page, so the Bot works as you with the tools your admin allows and no token to paste.
-section: Using Agnes in your tools
+section: Using {{ brand }} in your tools
 order: 26
 requires: mcp_edge_identity
 ---

@@ -30,6 +30,8 @@ from typing import Any, Dict, List, Optional, Tuple
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.ontology_proposal import ACCEPTED_KEY
+
 
 def _decode_row(row: Dict[str, Any]) -> Dict[str, Any]:
     """JSONB columns already decode to Python objects via psycopg — this
@@ -316,7 +318,7 @@ class OntologyDraftsPgRepository:
                     absent = sorted({end for end in (spec.get("src"), spec.get("dst")) if end not in nodes})
                     if absent:
                         raise DraftTypeConflict(f"Add these entity types first: {', '.join(absent)}.")
-                target[found["name"]] = spec
+                target[found["name"]] = {**spec, ACCEPTED_KEY: True}
                 changed = ", dry_run_results = '{}'::jsonb, saved_model_slug = NULL, updated_at = now()"
             else:
                 auto["dismissed"] = [*(auto.get("dismissed") or []), found["name"]]

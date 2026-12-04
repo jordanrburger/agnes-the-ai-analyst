@@ -24,9 +24,8 @@ def _config(monkeypatch, cfg: dict | None):
     through ``app.instance_config.get_value``)."""
     import app.instance_config as ic
 
-    values: dict[tuple[str, ...], object] = {}
+    values: dict[tuple[str, ...], object] = {("session_analysis", "enabled"): cfg is not None}
     if cfg is not None:
-        values[("session_analysis", "enabled")] = True
         values.update({("session_analysis", k): v for k, v in cfg.items()})
     monkeypatch.setattr(ic, "get_value", lambda *keys, default=None: values.get(keys, default))
     # The feature is Postgres-only and the scheduler refuses to register a row

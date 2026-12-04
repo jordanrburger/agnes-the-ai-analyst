@@ -51,6 +51,7 @@ class SnapshotMeta:
     # back `None`, and withhold the snapshot forever. Same LAST-with-a-
     # default rule as the two fields above.
     policy_table_id: str | None = None
+    from_query: str | None = None
 
 
 def _meta_path(snap_dir: Path, name: str) -> Path:
@@ -171,6 +172,13 @@ def sweep_expired_snapshots(snap_dir: Path) -> list[str]:
             if delete_snapshot(snap_dir, name):
                 swept.append(name)
     return sorted(swept)
+
+
+def sweep_expired_in(workspace: Path) -> list[str]:
+    try:
+        return sweep_expired_snapshots(workspace / "user" / "snapshots")
+    except Exception:
+        return []
 
 
 @contextlib.contextmanager

@@ -65,6 +65,29 @@ swaps two figures still passes them; write a `claims` statement when the pairing
 Other fields: `known_wrong` (a known mistake, named in the result), `severity: critical`, `stability: volatile` (shown,
 not counted in the score), `tags`, `period`, `truth` (where the number comes from).
 
+## Behaviour: tools, citations, cost
+
+Two optional fields of `expect` measure how the answer was found, apart from whether it is right:
+
+| Field | Meaning |
+|---|---|
+| `tools` | tool names, without the MCP server prefix; the attempt used the right tool when it called any of them |
+| `cites` | document file names the answer should name in its `sources` block; only claims the instance verified count |
+
+`ask` records each attempt's tool calls, sources, seconds and tokens. The scorecard ends with a **Behaviour** table:
+right tool, expected documents cited, unverified sources, and the median tool calls, seconds and tokens, per first tag
+and overall, then how many attempts used each tool. With `--compare` it repeats the previous run's table. What the
+instance did not report shows as `–`, not as zero. Tool calls and citations come from the session transcript, which an
+agent token cannot read: run with a user's token to get them. After a handoff the tool calls cover the whole exchange,
+the seconds run from the question to the final answer by the server's message times and the tokens show as `–`.
+
+## The synthetic agent set
+
+`tests/fixtures/eval/agent_outfitters.yaml` asks 36 questions (find, list, count, exact phrase, Czech, no answer) about
+the synthetic documents in `tests/fixtures/eval/outfitters/documents`. To run it: upload those files into one
+Collection that a non-admin test user can read, then run `ask` with that user's token. A `list` check passes when every
+expected item is named, so an answer that names extra items still passes.
+
 ## Grading
 
 Numbers are found in the answer text by code: Czech and English grouping (spaces, no-break spaces, `.`/`,`), decimal
