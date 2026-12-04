@@ -222317,7 +222317,7 @@
         ]
       },
       "put": {
-        "description": "Partial update. Audit row carries before/after for the changed fields.\n\n**Changing ``url`` on an http/sse source discards every stored credential\nfor it** \u2014 the shared vault secret, all per-user secrets, and (when the\nsource is OAuth) its client registration, user tokens and in-flight flows.\nThis is irreversible and happens without a separate confirmation, because\na credential must never be forwarded to a host that did not issue it, and\na path-only edit can still be a different protected resource. Users\nre-connect afterwards. The audit row records ``credentials_purged`` so the\neffect is traceable after the fact.\n\nFlipping a ``stdio`` source to http/sse purges too: it makes an already\nstored ``url`` live for the first time. Editing ``url`` on a row that stays\n``stdio`` does not \u2014 there the secret goes into the subprocess environment\nand the url is never read.\n\nSwitching ``auth_method`` to ``oauth`` discards every agent's own\ncredential for the source. An OAuth source is always called with a\nperson's own sign-in, so an agent then uses its owner's. The audit row\nlists ``agent_credentials`` in ``purged_kinds`` when any were removed.",
+        "description": "Partial update. Audit row carries before/after for the changed fields.\n\n**Changing ``url`` on an http/sse source discards every stored credential\nfor it** \u2014 the shared vault secret, all per-user secrets, and (when the\nsource is OAuth) its client registration, user tokens and in-flight flows.\nThis is irreversible and happens without a separate confirmation, because\na credential must never be forwarded to a host that did not issue it, and\na path-only edit can still be a different protected resource. Users\nre-connect afterwards. The audit row records ``credentials_purged`` so the\neffect is traceable after the fact.\n\nFlipping a ``stdio`` source to http/sse purges too: it makes an already\nstored ``url`` live for the first time. Editing ``url`` on a row that stays\n``stdio`` does not \u2014 there the secret goes into the subprocess environment\nand the url is never read.\n\nEvery agent's own credential for the source is discarded when the ``url``\nan http/sse source is called at changes (a ``stdio`` source turned\nhttp/sse included) and when ``auth_method`` switches to or from\n``oauth``. An OAuth source is always called with a person's own sign-in,\nso an agent then uses its owner's. The audit row lists\n``agent_credentials`` in ``purged_kinds`` when any were removed.\n\nOn Postgres every discard above commits in the same transaction as the\nupdate, so an update that fails discards nothing.\n\nAnswers ``404 mcp_source_not_found`` when the source was deleted while\nthe request was in flight; the update never creates a source. Answers\n``409 mcp_source_changed`` when another request changed the source after\nthis one read it; nothing is written, so read the source and send the\nupdate again.",
         "operationId": "update_mcp_source_api_admin_mcp_sources__source_id__put",
         "parameters": [
           {
@@ -223347,7 +223347,7 @@
         ]
       },
       "put": {
-        "description": "Store (or rotate) the server-wide vault secret for ``source_id``.\n\nThe plaintext lives only in the request body \u2014 Fernet-encrypted at\nrest in ``mcp_secrets``. ``connectors/mcp/client._lookup_secret_for_source``\npulls it on every call, falling back to the legacy\n``auth_secret_env`` lookup if the vault has no row, so an operator\ncan roll out the vault without a flag-day rewrite of source rows.",
+        "description": "Store (or rotate) the server-wide vault secret for ``source_id``.\n\nThe plaintext lives only in the request body \u2014 Fernet-encrypted at\nrest in ``mcp_secrets``. ``connectors/mcp/client._lookup_secret_for_source``\npulls it on every call, falling back to the legacy\n``auth_secret_env`` lookup if the vault has no row, so an operator\ncan roll out the vault without a flag-day rewrite of source rows.\n\nAnswers ``409 mcp_source_changed`` when the source's address or sign-in\nmethod changed while the secret was being saved; nothing is stored.",
         "operationId": "set_mcp_source_secret_api_admin_mcp_sources__source_id__secret_put",
         "parameters": [
           {
@@ -298169,7 +298169,7 @@
         ]
       },
       "put": {
-        "description": "Store (or rotate) the caller's per-user secret for this source.\n\nThe value is Fernet-encrypted at rest in ``mcp_user_secrets`` using\nthe same vault key as the shared secrets table; if you wonder where\nyour token lives, it's in there. Cleartext is never returned.",
+        "description": "Store (or rotate) the caller's per-user secret for this source.\n\nThe value is Fernet-encrypted at rest in ``mcp_user_secrets`` using\nthe same vault key as the shared secrets table; if you wonder where\nyour token lives, it's in there. Cleartext is never returned.\n\nAnswers ``409 mcp_source_changed`` when the source's address or sign-in\nmethod changed while the secret was being saved; nothing is stored.",
         "operationId": "set_my_secret_api_mcp_sources__source_id__my_secret_put",
         "parameters": [
           {

@@ -68,10 +68,23 @@ changes data.
 
 An OAuth source is the exception. It is always called with a person's own
 sign-in, so an agent uses its owner's there and an agent credential is never
-sent. When an admin switches a source to OAuth or deletes it, every agent's
-credential for that source is removed. The `mcp_source.update` audit row lists
-`agent_credentials` in `purged_kinds` when any were removed. A URL change does
-not remove them.
+sent.
+
+An agent's credential belongs to the address and the sign-in method it was
+stored for. When an admin changes the URL an http or sse source is called at
+(a stdio source turned http or sse included), switches the source to or from
+OAuth, or deletes it, every agent's credential for that source is removed. On
+an update the removal commits in the same Postgres transaction as the source
+row, together with the removal of the source's shared secret, personal tokens
+and OAuth sign-ins, so no call sees the new address with an old credential.
+Saving a personal token or the shared secret is ordered against the change in
+the same way as saving an agent's credential. Storing a
+credential holds a shared lock on the source row while it checks the source
+and writes: a credential committed before such a change is removed by it, and
+a save that was in flight during the change is refused with
+`409 mcp_source_changed`, because the address or sign-in method is no longer
+the one the save was checked against. The `mcp_source.update` audit row lists
+`agent_credentials` in `purged_kinds` when any were removed.
 
 On any other source the agent's credential is sent even when its owner holds
 a credential of their own for it. When the upstream refuses it (HTTP 401 or

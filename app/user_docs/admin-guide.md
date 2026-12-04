@@ -731,7 +731,9 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   paused Admin mode, don't see this. Changing a source to sign people in
   with OAuth removes any credential an agent had of its own for it: from
   then on each agent uses its owner's sign-in, so the owner connects once
-  under Settings › Connections.
+  under Settings › Connections. Changing a source's URL, or changing it
+  from OAuth back to a token, also removes agents' own credentials for it,
+  like every other stored credential: the agent's owner sets a new one.
 
   Each source shows its **Last check** on [MCP sources](/admin/mcp-sources),
   on its own page and in `agnes admin mcp source list` / `show`: whether the

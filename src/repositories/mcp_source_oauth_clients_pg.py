@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
 import sqlalchemy as sa
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 
 from app.secrets_vault import decrypt_optional, encrypt_secret
 from src.repositories.mcp_source_oauth_clients import KEEP_STORED, _Keep  # noqa: F401  # KEEP_STORED re-exported for PG callers
@@ -108,9 +108,10 @@ class MCPSourceOAuthClientPgRepository:
         )
         return d
 
-    def delete(self, source_id: str) -> None:
-        with self._engine.begin() as conn:
-            conn.execute(
-                sa.text("DELETE FROM mcp_source_oauth_clients WHERE source_id = :source_id"),
-                {"source_id": source_id},
-            )
+    def delete(self, source_id: str, conn: Connection | None = None) -> None:
+        statement = sa.text("DELETE FROM mcp_source_oauth_clients WHERE source_id = :source_id")
+        if conn is not None:
+            conn.execute(statement, {"source_id": source_id})
+            return
+        with self._engine.begin() as own:
+            own.execute(statement, {"source_id": source_id})
