@@ -1,6 +1,6 @@
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { screen, waitFor, act, fireEvent, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import { RUN_LIVE, RUN_LIVE_DETAIL, WF_ID } from './testing/fixtures'
+import { WF_ID, RUN_LIVE, RUN_LIVE_DETAIL } from './testing/fixtures'
 import * as harness from './testing/harness'
 import { json, renderAt, stubFetch } from './testing/harness'
 
@@ -11,6 +11,7 @@ vi.mock('../../patterns/FlowDiagram', () => ({
 stubFetch()
 
 const PAGE = `/workflows/${WF_ID}`
+
 const SLOTS = /^(Run now|Stop run|Activate version)/
 
 function order(): string[] {
@@ -20,7 +21,56 @@ function order(): string[] {
     .filter((name): name is string => name !== undefined)
 }
 
-describe('round 19 header slots', () => {
+describe('the bare workflow link while a run waits', () => {
+  it('never draws Design before it opens Runs', async () => {
+    const designSelected: boolean[] = []
+    const watch = new MutationObserver(() => {
+      const design = screen.queryByRole('tab', { name: 'Design' })
+      designSelected.push(design?.getAttribute('aria-selected') === 'true')
+    })
+    watch.observe(document.body, { subtree: true, childList: true, attributes: true })
+    const view = renderAt(`/workflows/${WF_ID}`)
+    await waitFor(() => expect(view.router.state.location.search).toMatchObject({ tab: 'runs' }))
+    watch.disconnect()
+    expect(designSelected).not.toContain(true)
+  })
+})
+
+describe('header', () => {
+  it('keeps Activate primary and never swaps buttons while the shown run loads', async () => {
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    renderAt(`${PAGE}?tab=runs&run=run-live`, {
+      [`GET /api/workflow-runs/${RUN_LIVE.id}`]: async () => {
+        await gate
+        return json(RUN_LIVE_DETAIL)
+      },
+    })
+    const activate = await screen.findByRole('button', { name: /^Activate version/ })
+    const before = activate.textContent
+    expect(screen.getByRole('button', { name: 'Stop run' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+    await act(async () => {
+      release()
+      await gate
+    })
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Stop run' })).not.toHaveAttribute(
+        'aria-disabled',
+        'true',
+      ),
+    )
+    const after = screen.getByRole('button', { name: /^Activate version/ })
+    expect(after.textContent).toBe(before)
+    expect(screen.getByRole('button', { name: 'Run now' })).toBeInTheDocument()
+  })
+})
+
+describe('header slots', () => {
   it('keeps Run now, Stop run and the primary in fixed places from loading to stopped', async () => {
     let release: () => void = () => undefined
     const gate = new Promise<void>((resolve) => {
@@ -111,7 +161,7 @@ describe('round 19 header slots', () => {
   })
 })
 
-describe('round 19 Cancel', () => {
+describe('Cancel', () => {
   it('asks to discard only while something is still changed', async () => {
     const { cancelNeedsAsk } = await import('./editor/discardAsk')
     expect(cancelNeedsAsk(true, false)).toBe(true)

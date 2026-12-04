@@ -159,3 +159,19 @@ describe('usesFromGroups', () => {
     expect(usesFromGroups('No values here', groups)).toEqual([])
   })
 })
+
+describe('the Uses line', () => {
+  it('names the source step once, then its fields', () => {
+    const scope = {
+      steps: [{ name: 'read', fields: ['customer', 'car'] }],
+      loop: [],
+      bindings: [],
+      run: [],
+      rework: false,
+    } as unknown as EditScope
+    const groups = valueGroups(scope, new Map([['read', 'Support desk: read ticket']]))
+    expect(usesFromGroups('$read.output.customer and $read.output.car', groups)).toEqual([
+      'Support desk: read ticket: customer, car',
+    ])
+  })
+})

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { clockWords } from '../../patterns/cadence'
 import { SETTLED_TONES } from '../../patterns/statusWords'
-import type { WorkflowConsent } from './types'
+import type { Definition, WorkflowConsent } from './types'
 import {
   activationConsequences,
   activationHeadline,
@@ -572,5 +572,18 @@ describe('consentStatus', () => {
     expect(SETTLED_TONES.has(consentStatus(consent({})).tone)).toBe(true)
     expect(SETTLED_TONES.has(consentStatus(consent({ revoked_at: '2026-11-01' })).tone)).toBe(false)
     expect(SETTLED_TONES.has(consentStatus(consent({ live: false })).tone)).toBe(false)
+  })
+})
+
+describe('a step that runs an app job', () => {
+  it('is named by the job and the app, not by its id', () => {
+    const definition = {
+      workflow: 'w',
+      trigger: { manual: {} },
+      do: [{ run_job: { call: 'app.run_job', input: { app: 'demo', job: 'sync' } } }],
+    } as unknown as Definition
+    expect(stepTitles(definition, new Map([['demo', 'Workflow demo sync']])).get('run_job')).toBe(
+      'Runs sync of Workflow demo sync',
+    )
   })
 })
