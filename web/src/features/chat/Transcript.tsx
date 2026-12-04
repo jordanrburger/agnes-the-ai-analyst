@@ -110,27 +110,35 @@ const isAnswering = (state: TranscriptState) => {
   )
 }
 
-const queueStart = (state: TranscriptState) => {
-  const { items } = state
+const queuedMessages = (state: TranscriptState) => {
+  const queued = new Set<string>()
+  if (!state.turnInFlight) return queued
   const pending = new Set(state.queuedTurnIds ?? [])
+  let busy = false
+  for (const item of state.items) {
+    if (item.kind !== 'message' || item.message.role !== 'user' || item.message.steering) continue
+    const { message } = item
+    if (message.stopConfirmed || message.status === 'failed') continue
+    const turnId = message.turnId
+    if (message.waiting || (busy && turnId !== undefined && pending.has(turnId)))
+      queued.add(message.id)
+    if (turnId !== undefined && (turnId === state.activeTurnId || pending.has(turnId))) busy = true
+  }
+  return queued
+}
+
+const thinkingSlot = (items: readonly TranscriptItem[], queued: ReadonlySet<string>) => {
   let start = items.length
   while (start > 0) {
     const item = items[start - 1]
     if (item?.kind !== 'message' || item.message.role !== 'user' || item.message.steering) break
     start -= 1
   }
-  let busy = false
   for (let index = start; index < items.length; index += 1) {
     const item = items[index]
-    if (item?.kind !== 'message') continue
-    if (item.message.stopConfirmed || item.message.status === 'failed') continue
-    if (item.message.waiting) return index
-    const turnId = item.message.turnId
-    if (turnId === undefined) continue
-    if (busy && pending.has(turnId)) return index
-    if (turnId === state.activeTurnId || pending.has(turnId)) busy = true
+    if (item?.kind === 'message' && queued.has(item.message.id)) return index
   }
-  return -1
+  return items.length
 }
 
 const lastIndexOf = (items: readonly TranscriptItem[], role: 'user' | 'assistant') => {
@@ -294,8 +302,9 @@ export const Transcript = ({
   const thinking =
     state.turnInFlight && !isAnswering(state) && waitingOn(state) === null && !askNotSentYet(state)
   const waiting = state.activity?.kind === 'tool_input' ? null : waitingLabel
-  const queuedFrom = state.turnInFlight ? queueStart(state) : -1
-  const thinkingAt = queuedFrom >= from ? queuedFrom : state.items.length
+  const queued = queuedMessages(state)
+  const slot = thinkingSlot(state.items, queued)
+  const thinkingAt = slot >= from ? slot : state.items.length
   const before = state.items[thinkingAt - 1]
   const ownStatus =
     before?.kind === 'message' &&
@@ -412,8 +421,7 @@ export const Transcript = ({
           {!step?.hidden && !isAutomaticMessage(message, viewer) && (
             <UserMessage
               message={
-                queuedFrom !== -1 &&
-                index >= queuedFrom &&
+                queued.has(message.id) &&
                 !message.waiting &&
                 message.status !== 'sending' &&
                 !message.stopConfirmed
