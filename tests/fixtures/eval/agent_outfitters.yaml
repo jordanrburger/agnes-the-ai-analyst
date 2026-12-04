@@ -365,7 +365,7 @@ checks:
 - id: exact-line
   tags:
   - exact
-  question: Which product notes mention the "Canyon line"?
+  question: Which product notes mention the "Canyon line"? Give the product names.
   expect:
     kind: list
     items:
@@ -380,7 +380,7 @@ checks:
 - id: exact-season
   tags:
   - exact
-  question: Which product notes say "spring 2024"?
+  question: Which product notes say "spring 2024"? Give the product names.
   expect:
     kind: list
     items:
