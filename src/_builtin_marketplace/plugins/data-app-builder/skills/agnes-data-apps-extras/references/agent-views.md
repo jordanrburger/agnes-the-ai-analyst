@@ -86,6 +86,36 @@ description**, but you do both by tool call (below).
 - Unknown keys inside `ui` are refused; an unrecognised top-level key is
   ignored, so a misspelt `metrics` silently declares nothing.
 
+## Numbers for Home: recipes
+
+A metric that Home cannot read shows "Couldn't load". The usual cause is a
+metric that names a view with one row per entity, or a list of rows. Give each
+number a view of its own and keep the per-entity view for the app's pages.
+
+- **One number for the whole group.** Filter the group entity, not a sum over
+  entities that may use different currencies:
+  `SELECT TRY_CAST(revenue AS DOUBLE) AS value, currency AS unit FROM facts WHERE entity = 'GROUP'`.
+- **A trend.** Return one row per period, newest or oldest first, with `period`
+  and `value`, and declare `"shape": "series"` on the metric. Periods may be
+  ISO dates, `YYYY-MM`, `YYYYMM` or years. Home keeps the latest 12 and takes the
+  change from the period before, so a year-to-date figure per month is a trend
+  and needs no `previous` column.
+- **Added up over time.** A running total per day is a window over a per-day
+  group: `SELECT CAST(day AS VARCHAR) AS period, SUM(SUM(spend)) OVER (ORDER BY day) AS value FROM daily GROUP BY day`.
+  Put the limit in `target` on every row, and the unit in `unit`.
+- **A count.** `SELECT COUNT(*) AS value FROM checks WHERE failed` is one row
+  with a `value`; a metric on a list of failed rows is not.
+- **A series needs history.** If the table holds one period, the tile shows the
+  number without a chart. A running total or a daily figure needs one row per
+  day in the table.
+
+After a deploy, press Sync description in the app's agent access settings, or
+the new metric is not offered in Add numbers. Read the new view with
+`agnes app views read <slug> <view>` on the deployed app: a draft cannot be read
+that way, so a mistake in the SQL shows only after it is published. Add numbers
+shows a card's value only for a number already on Home; the others show a dash
+until they are added.
+
 ## Optional: actions and UI targets
 
 Add only when an agent must write through the app or drive its screen:
