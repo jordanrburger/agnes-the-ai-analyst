@@ -16,7 +16,6 @@ import {
   type PeopleTabId,
 } from './peopleScope'
 import {
-  DEFAULT_PEOPLE_WHO,
   NOT_IN_DIRECTORY,
   NOT_IN_DIRECTORY_PARAM,
   PEOPLE_HIGHLIGHTS,
@@ -105,14 +104,14 @@ export function displayChanged(
   if (search.agents === false) return true
   if (tab === 'team') return false
   return (
-    search.who !== DEFAULT_PEOPLE_WHO ||
+    search.who !== undefined ||
     effectiveHighlights(search, isAdmin).length > 0 ||
     (levelsOffered && (search.levels ?? DEFAULT_LEVELS) !== DEFAULT_LEVELS)
   )
 }
 
 export const DISPLAY_DEFAULTS: Partial<PeopleSearch> = {
-  who: DEFAULT_PEOPLE_WHO,
+  who: undefined,
   unit: undefined,
   agents: undefined,
   hl: undefined,

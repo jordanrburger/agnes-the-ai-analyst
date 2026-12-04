@@ -13,7 +13,7 @@ import {
 } from '../../patterns/OrgChart'
 import { linesKey, reportingLines, type LinesQuery } from './api'
 import { agentHref, linesName, type LinesNode } from './model'
-import { chartFromHref } from './peopleView'
+import { TOP_FOCUS, chartFromHref } from './peopleView'
 import { Mark, chartCounts, chartNote, chartSub } from './orgChartNodes'
 import { emptyAdminAction } from './PeopleIndex'
 import { teamLinesOf } from './teamLines'
@@ -73,10 +73,18 @@ export function TeamChart({
   onOpenAgent: (id: string) => void
 }) {
   const client = useQueryClient()
-  const query = teamQuery(focus, includeAgents)
+  const asked = focus === TOP_FOCUS ? undefined : focus
+  const own = focus === undefined ? viewer : undefined
+  const query = teamQuery(asked ?? own, includeAgents)
   const answer = useQuery({
-    queryKey: linesKey(query),
-    queryFn: () => reportingLines(query),
+    queryKey: own ? [...linesKey(query), 'or-top'] : linesKey(query),
+    queryFn: () =>
+      own
+        ? reportingLines(query).catch((error: unknown) => {
+            if (notFound(error)) return reportingLines(teamQuery(undefined, includeAgents))
+            throw error
+          })
+        : reportingLines(query),
     placeholderData: keepPreviousData,
   })
   const prefetch = (id: string) => {
@@ -91,12 +99,12 @@ export function TeamChart({
   const framed = (content: ReactNode) => <OrgChartReserve>{content}</OrgChartReserve>
   if (answer.isPending) return framed(<StateView state="loading" message="Loading the org chart" />)
   if (answer.isError && !answer.data) {
-    if (notFound(answer.error) && focus)
+    if (notFound(answer.error) && asked)
       return framed(
         <StateView
           state="nothing_found"
-          message={`${focus} is not in the reporting lines. Find them in People, or start from the top.`}
-          action={<Button onClick={() => onFocus(undefined)}>Back to the top</Button>}
+          message={`${asked} is not in the reporting lines. Find them in People, or start from the top.`}
+          action={<Button onClick={() => onFocus(TOP_FOCUS)}>Back to the top</Button>}
         />,
       )
     return framed(
@@ -125,7 +133,8 @@ export function TeamChart({
     )
   const viewerIn = Boolean(viewer && !data.viewer_outside_directory)
   const youAreFocus = Boolean(viewer && team.focus.email?.toLowerCase() === viewer.toLowerCase())
-  const toMine = viewerIn && !youAreFocus ? viewer : undefined
+  const toMine = viewerIn && !youAreFocus
+  const toTop = Boolean(data.focus_id)
   const focusName = linesName(team.focus)
   const reportsWord = pluralize(team.reports.length, 'direct report', 'direct reports')
   return framed(
@@ -162,15 +171,15 @@ export function TeamChart({
           : undefined
       }
       controls={
-        toMine || focus ? (
+        toMine || toTop ? (
           <>
             {toMine && (
-              <Button variant="invisible" size="small" onClick={() => onFocus(toMine)}>
+              <Button variant="invisible" size="small" onClick={() => onFocus(undefined)}>
                 Show my team
               </Button>
             )}
-            {focus && (
-              <Button variant="invisible" size="small" onClick={() => onFocus(undefined)}>
+            {toTop && (
+              <Button variant="invisible" size="small" onClick={() => onFocus(TOP_FOCUS)}>
                 Back to the top
               </Button>
             )}

@@ -33,7 +33,7 @@ const ME = {
 
 const requested: URL[] = []
 
-const lines: { match: boolean } = { match: false }
+const lines: { match: boolean; outside: boolean } = { match: false, outside: false }
 
 const MEMBER = (email: string, name: string) => ({
   email,
@@ -76,6 +76,7 @@ beforeEach(() => {
   localStorage.clear()
   requested.length = 0
   lines.match = false
+  lines.outside = false
   search.body = SEARCH
   me.body = ME
   me.fails = false
@@ -111,6 +112,15 @@ beforeEach(() => {
     if (url.pathname === '/api/directory/groups')
       return json({ data: [], has_more: false, next_cursor: null, total: 0 })
     if (url.pathname === '/api/directory/people') return json(search.body)
+    if (
+      url.pathname === '/api/directory/reporting-lines' &&
+      lines.outside &&
+      url.searchParams.has('focus')
+    )
+      return json(
+        { detail: { error: 'reporting_lines_node_not_found', message: 'Nobody matches.' } },
+        404,
+      )
     if (url.pathname === '/api/directory/reporting-lines')
       return json({
         nodes: [
@@ -211,13 +221,35 @@ describe('the People route', () => {
   })
 })
 
+describe('the Team tab', () => {
+  const teamCalls = () =>
+    requested
+      .filter((url) => url.pathname === '/api/directory/reporting-lines')
+      .map((url) => url.searchParams.get('focus'))
+
+  it('asks for the viewer’s own team, and for the top when the reporting lines do not hold the viewer', async () => {
+    mount('/people?view=chart')
+    await waitFor(() => expect(teamCalls()).toEqual(['ada@example.com']))
+    cleanup()
+    requested.length = 0
+    lines.outside = true
+    mount('/people?view=chart')
+    await waitFor(() => expect(teamCalls()).toEqual(['ada@example.com', null]))
+    await waitFor(() => expect(document.querySelector('.org-team')).not.toBeNull())
+    cleanup()
+    requested.length = 0
+    mount('/people?view=chart&focus=top')
+    await waitFor(() => expect(teamCalls()).toEqual([null]))
+  })
+})
+
 describe('the People toolbar', () => {
   it('shows one search and one Display that says what is applied', async () => {
-    mount('/people?view=chart&who=mine&shape=tree')
+    mount('/people?view=chart&shape=tree')
     expect(
       await screen.findByRole('combobox', { name: 'Find a person, unit or group' }),
     ).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Display · My unit' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Display · Whole company' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: /^(Who|Highlight)/ })).toBeNull()
     expect(screen.queryByRole('button', { name: 'My place' })).toBeNull()
   })
@@ -241,20 +273,24 @@ describe('the People toolbar', () => {
 
 describe('the People Display', () => {
   it('lights up several switches together, each turning off on its own, and has no Nothing', async () => {
-    mount('/people?view=chart&who=mine&hl=leads')
-    await userEvent.click(await screen.findByRole('button', { name: /^Display · My unit · Leads/ }))
+    mount('/people?view=chart&hl=leads')
+    await userEvent.click(
+      await screen.findByRole('button', { name: /^Display · Whole company · Leads/ }),
+    )
     const light = await screen.findByRole('group', { name: 'Light up' })
     expect(within(light).queryByText('Nothing')).toBeNull()
     expect(within(light).getByRole('switch', { name: /^Leads/ })).toBeChecked()
     await userEvent.click(within(light).getByRole('switch', { name: /^Away/ }))
     expect(
-      await screen.findByRole('button', { name: /^Display · My unit · Leads, Away/ }),
+      await screen.findByRole('button', { name: /^Display · Whole company · Leads, Away/ }),
     ).toBeTruthy()
     expect(within(light).getByRole('switch', { name: /^Leads/ })).toBeChecked()
     await userEvent.click(within(light).getByRole('switch', { name: /^Leads/ }))
-    expect(await screen.findByRole('button', { name: /^Display · My unit · Away/ })).toBeTruthy()
+    expect(
+      await screen.findByRole('button', { name: /^Display · Whole company · Away/ }),
+    ).toBeTruthy()
     await userEvent.click(within(light).getByRole('switch', { name: /^Away/ }))
-    expect(await screen.findByRole('button', { name: 'Display · My unit' })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'Display · Whole company' })).toBeTruthy()
     expect(within(light).queryAllByRole('switch', { checked: true })).toEqual([])
   })
 
@@ -286,8 +322,8 @@ describe('the People Display', () => {
   })
 
   it('picks a unit by typing its name under Who', async () => {
-    mount('/people?view=chart&who=mine&shape=tree')
-    await userEvent.click(await screen.findByRole('button', { name: 'Display · My unit' }))
+    mount('/people?view=chart&shape=tree')
+    await userEvent.click(await screen.findByRole('button', { name: 'Display · Whole company' }))
     await userEvent.click(await screen.findByRole('radio', { name: 'A unit…' }))
     await userEvent.type(screen.getByRole('combobox', { name: 'Unit' }), 'sal')
     await userEvent.click(await screen.findByRole('option', { name: 'Sales' }))
@@ -509,7 +545,7 @@ describe('the search on the List', () => {
     mount('/people?view=list&q=zzz&hl=leads')
     expect(await screen.findByText('Nobody matches.')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Clear search and filters' }))
-    expect(await screen.findByRole('button', { name: 'Display · My unit' })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'Display · Whole company' })).toBeTruthy()
     expect(screen.getByRole('combobox', { name: 'Find a person, unit or group' })).toHaveValue('')
   })
 })

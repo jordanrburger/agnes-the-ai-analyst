@@ -29,8 +29,8 @@ provider or an admin's correction), else their email.
 
 One page, three tabs under the title **People**: **Team**, **Whole tree** and
 **List**. Team and Whole tree are the two shapes of the Org chart; the List is
-the same people as a table. People opens first on **Team** with **My unit**,
-Agnes remembers whether you last used the Org chart or the List in this
+the same people as a table. People opens first on **Team**, on your own team,
+while **Whole tree** and **List** open on the whole company. Agnes remembers whether you last used the Org chart or the List in this
 browser (the Org chart opens as Team), and a phone always opens the List.
 Switching tabs keeps your choices, the unit and the person you were looking
 at, but not the words you typed in the search. **Team** shows one team at a
@@ -66,7 +66,7 @@ and **List** it holds, from the top:
 - **Levels shown**, on Whole tree while Who is **Whole company** and nothing is
   lit, sets how many levels open (2 to 5, 3 by default). A unit or a highlight
   opens the way to its people by itself, so the choice is not offered then.
-- **Reset to default** puts back what the tab offers: **My unit**, no
+- **Reset to default** puts back what the tab offers: **Whole company**, no
   highlight, agents included and 3 levels.
 
 On the List, Who narrows the rows and a Highlight keeps only the people it
@@ -89,13 +89,14 @@ the address, so a copied link opens the same chart or list.
 ### The Org chart
 
 The Org chart has two tabs, **Team** and **Whole tree**, and opens as
-**Team**: three rows, never wider than one team. At the
-top of the company it shows the person at the top and everyone who reports to
-them. Click a card and that person moves to the middle: their manager above
-them, them, and the people who report to them below, wrapped into rows. Click
-the manager's card, or a name in the line of names above the chart, to go back
-up; **Show my team** puts you in the middle and **Back to the top** returns to
-the top. The person in the middle carries their agents as small chips inside
+**Team**: three rows, never wider than one team. It opens on your own team:
+your manager above you, you in the middle and the people who report to you
+below, wrapped into rows. Click a card and that person moves to the middle
+with their manager and their reports. Click the manager's card, or a name in
+the line of names above the chart, to go back up. **Back to the top** shows the
+person at the top of the company and everyone who reports to them, and
+**Show my team** brings you back. If the reporting lines do not hold you, Team
+opens at the top. The person in the middle carries their agents as small chips inside
 their card and **Details** opens their panel; the cards below count their
 reports and agents; when a person has more agents than fit there, **+N more**
 opens their branch in the whole tree. People at the top of the company with no

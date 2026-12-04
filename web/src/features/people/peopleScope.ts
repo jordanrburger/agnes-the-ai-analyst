@@ -1,5 +1,6 @@
 import type { PeopleView } from './model'
 import {
+  TOP_FOCUS,
   agentsShown,
   litHighlights,
   peopleHref,
@@ -65,10 +66,11 @@ export function peopleTabHref(
   isAdmin: boolean,
   noUnitOfMine: boolean,
 ): string {
-  if (tab === 'list') return peopleHref({ ...search, shape: undefined }, 'list')
+  const focus = search.focus === TOP_FOCUS ? undefined : search.focus
+  if (tab === 'list') return peopleHref({ ...search, focus, shape: undefined }, 'list')
   if (tab === 'tree')
     return peopleHref(
-      { ...search, shape: 'tree', ...(noUnitOfMine && { who: undefined }) },
+      { ...search, focus, shape: 'tree', ...(noUnitOfMine && { who: undefined }) },
       'chart',
     )
   return peopleHref(

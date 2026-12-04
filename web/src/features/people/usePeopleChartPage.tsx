@@ -15,6 +15,7 @@ import { personId } from './useReportingLines'
 import type { GroupsLayer } from './useGroupsLayer'
 import { useMineUnit } from './useMineUnit'
 import {
+  TOP_FOCUS,
   agentPanelHref,
   agentsShown,
   peopleHref,
@@ -167,7 +168,7 @@ export function usePeopleChartPage({
         onClearWho={() => go({ who: undefined, unit: undefined, shape: 'tree' })}
         levels={search.levels ?? DEFAULT_LEVELS}
         from={search.from}
-        focus={search.focus}
+        focus={search.focus === TOP_FOCUS ? undefined : search.focus}
         viewer={email ?? undefined}
         isAdmin={isAdmin}
         onFrom={(from) => go({ from, shape: 'tree' })}

@@ -8,7 +8,7 @@ export type PeopleViewId = (typeof PEOPLE_VIEW_IDS)[number]
 
 export const DEFAULT_PEOPLE_VIEW: PeopleViewId = 'chart'
 
-export const DEFAULT_PEOPLE_WHO: PeopleWho = 'mine'
+export const TOP_FOCUS = 'top'
 
 export const PEOPLE_WHO = ['mine', 'unit'] as const
 export type PeopleWho = (typeof PEOPLE_WHO)[number]
@@ -307,11 +307,7 @@ export function peopleCanonicalHref(
   narrow: boolean,
 ): string {
   const search = parsePeopleSearch(raw)
-  const landing = Object.keys(raw).length === 0
-  return peopleHref(
-    landing ? { ...search, who: DEFAULT_PEOPLE_WHO } : search,
-    resolvePeopleView(search, stored, narrow),
-  )
+  return peopleHref(search, resolvePeopleView(search, stored, narrow))
 }
 
 export const unitListHref = (param: string): string =>
