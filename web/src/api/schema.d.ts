@@ -49758,6 +49758,7 @@ export interface components {
         ReachItem: {
             acts_as_owner?: boolean | null;
             acts_as_sentence?: string | null;
+            deleted?: boolean | null;
             display_name?: string | null;
             fix_href?: string | null;
             href?: string | null;

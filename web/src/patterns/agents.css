@@ -885,6 +885,23 @@
   align-items: center;
   gap: 4px 6px;
 }
+.agent-detail__chips:has(> .agent-panel-about__line--removable) {
+  align-self: stretch;
+}
+.agent-panel-about__line--removable {
+  flex: 1 0 100%;
+  flex-wrap: nowrap;
+}
+.agent-panel-about__line--removable > * {
+  flex-shrink: 0;
+}
+.agent-panel-about__line--removable > :is(.resource-chip, .agent-panel-about__trouble) {
+  flex-shrink: 1;
+  overflow-wrap: anywhere;
+}
+.agent-panel-about__line--removable > :last-child {
+  margin-inline-start: auto;
+}
 .agent-panel-about__stack > *,
 .agent-panel-about__line > *,
 .agent-detail__chips,
@@ -895,6 +912,9 @@
 .agent-panel-about__state,
 .agent-panel-about__trouble {
   color: var(--ds-text-muted);
+}
+.agent-panel-about__state--note {
+  font-size: var(--fs-13, 13px);
 }
 .agent-panel .activity-list[data-layout='compact'] .activity-row__main {
   flex-wrap: wrap;
@@ -2237,6 +2257,14 @@ body:has(#agent-panel-asks-before[aria-expanded='true'])
 
   .agent-panel-compact .list-row__main {
     min-height: 44px;
+  }
+
+  .agent-panel-about__line--removable {
+    column-gap: 8px;
+  }
+
+  .agent-detail__chips:has(> .agent-panel-about__line--removable) {
+    row-gap: 8px;
   }
 
   .agents-split__list .list-pane-header__actions,
