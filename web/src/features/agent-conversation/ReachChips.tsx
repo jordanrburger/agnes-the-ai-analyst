@@ -44,44 +44,47 @@ export function ReachChips({
                 const chip = reachChip(item, actsAs, connectionMarks)
                 const sourceId = item.type === 'connection' ? item.id : null
                 const fixHref = chip.fixHref
+                const removable = Boolean(onRemove && sourceId && !g.areaOpen)
                 return (
                   <li
                     key={`${item.type}:${item.id ?? item.name}`}
-                    className="agent-panel-about__line"
+                    className={
+                      removable
+                        ? 'agent-panel-about__line agent-panel-about__line--removable'
+                        : 'agent-panel-about__line'
+                    }
                   >
-                    <span className="agent-panel-about__item">
-                      <ResourceChip
-                        size="sm"
-                        neutral
-                        {...chip}
-                        onFix={
-                          onConnect && sourceId && fixHref
-                            ? () => onConnect(sourceId, fixHref)
-                            : undefined
-                        }
-                      />
-                      {onRemove && sourceId && !g.areaOpen ? (
-                        <OverflowMenu
-                          label={`More for ${chip.name}`}
-                          variant="invisible"
-                          size="icon-xs"
-                          items={[
-                            {
-                              label: 'Remove…',
-                              danger: true,
-                              onSelect: () =>
-                                onRemove({
-                                  id: sourceId,
-                                  name: chip.name,
-                                  deleted: Boolean(item.deleted),
-                                }),
-                            },
-                          ]}
-                        />
-                      ) : null}
-                    </span>
+                    <ResourceChip
+                      size="sm"
+                      neutral
+                      {...chip}
+                      onFix={
+                        onConnect && sourceId && fixHref
+                          ? () => onConnect(sourceId, fixHref)
+                          : undefined
+                      }
+                    />
                     {trouble ? (
                       <span className="agent-panel-about__trouble">· {trouble}</span>
+                    ) : null}
+                    {removable && onRemove && sourceId ? (
+                      <OverflowMenu
+                        label={`More for ${chip.name}`}
+                        variant="invisible"
+                        size="icon-xs"
+                        items={[
+                          {
+                            label: 'Remove…',
+                            danger: true,
+                            onSelect: () =>
+                              onRemove({
+                                id: sourceId,
+                                name: chip.name,
+                                deleted: Boolean(item.deleted),
+                              }),
+                          },
+                        ]}
+                      />
                     ) : null}
                   </li>
                 )

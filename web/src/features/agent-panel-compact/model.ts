@@ -58,7 +58,7 @@ export const rememberCard = (key: CardKey, open: boolean) => {
 }
 
 export const reconnectCount = (items: readonly ReachItem[], owner: string | null): number =>
-  items.filter((item) => !item.deleted && itemTrouble(item, owner) !== null).length
+  items.filter((item) => itemTrouble(item, owner) !== null).length
 
 export interface BudgetUsage {
   amount_usd: string
