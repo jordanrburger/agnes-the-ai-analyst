@@ -151,6 +151,15 @@ def agent_mcp_credential(agent_id: str | None, source_id: str | None) -> str | N
         raise AgentCredentialUnavailable(agent_id, source_id) from exc
 
 
+def drop_mcp_source_credentials(source_id: str) -> int:
+    from src.repositories import RequiresPostgresBackend, agent_credentials_repo
+
+    try:
+        return agent_credentials_repo().delete_for_binding(BINDING_MCP_SOURCE, source_id)
+    except RequiresPostgresBackend:
+        return 0
+
+
 def agent_git_hosts(agent_id: str | None) -> list[str]:
     """Git host aliases the agent holds a credential for, sorted.
 

@@ -69,7 +69,7 @@ FIT_FIELDS = ("Checked:", "Conflict:")
 STATE_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 STATE_LINE = re.compile(r"^\s*(?:-\s+)?([^:\s]+):\s+(.+?)\s*$")
 STEP_FLAGS = ("--click", "--press", "--fill")
-LOOK_VALUE_FLAGS = ("--click", "--press", "--fill", "--wait", "--as", "--widths", "--themes", "--browser")
+LOOK_VALUE_FLAGS = ("--click", "--press", "--fill", "--wait", "--frame", "--as", "--widths", "--themes", "--browser")
 INTERACTIVE = re.compile(
     r"\bon(?:Click|Press|Select|OpenChange|Submit|KeyDown)\b"
     r"|<(?:Popover|Dialog|Modal|Menu|DropdownMenu|Sheet|Drawer|Tooltip|Tabs|Collapsible|Disclosure|Select|Combobox)\b"
@@ -93,7 +93,6 @@ NOT_COMPLETE = "UI flow not complete:"
 MAX_HOLDS = 3
 MAX_REVIEW_ROUNDS = 3
 ROUNDS = "review-rounds"
-HOLD_SPACING_SECONDS = 120
 LISTED_PATHS = 8
 
 
@@ -967,7 +966,8 @@ def stop_reason(root: Path, last_hold: bool = False) -> str | None:
     )
     stale = [
         f"\n{path} changed after it was left out as non-visual, so it is back in the flow; when the change is "
-        f'still not visual, confirm that with `python3 {SCRIPT} skip {path} "<why>"` instead of the steps above.'
+        f"still not visual, confirm that with `python3 {SCRIPT} skip --again {path}` (it takes several paths) "
+        "instead of the steps above."
         for path in stale_skips(root, changed_paths(root))
     ]
     return (
@@ -1044,6 +1044,44 @@ def record(root: Path, key: str, value: str) -> None:
     _git_required(root, "config", "--add", f"branch.{branch}.{key}", value)
 
 
+def skip_paths(args: list[str]) -> list[str]:
+    if args[0] != "--from":
+        return args
+    if len(args) != 2:
+        raise GateError("skip --from takes one file that lists a path per line, then the reason")
+    try:
+        listed = Path(args[1]).read_text(encoding="utf-8").splitlines()
+    except OSError as error:
+        raise GateError(f"cannot read {args[1]}: {error}") from error
+    return [line.strip() for line in listed if line.strip()]
+
+
+def skip_requests(root: Path, args: list[str]) -> list[Skip]:
+    if args[0] == "--again":
+        known = skipped(root)
+        stale = stale_skips(root, changed_paths(root))
+        named = list(dict.fromkeys(args[1:]))
+        fresh = [path for path in named if path not in stale]
+        if not named or fresh:
+            raise GateError(
+                "skip --again takes the skipped files that changed and are still not visual; "
+                f"changed since their skip: {', '.join(stale) or 'none'}"
+            )
+        return [Skip(path, content_digest(root, path), known[path].reason) for path in named]
+    reason = args[-1].strip()
+    if len(args) < 2 or not reason or args[:-1] == ["--from"]:
+        raise GateError('skip takes the paths, then the reason: skip <path>... "<why it is not visual>"')
+    if len(reason.split()) == 1 and (is_ui_path(reason) or (root / reason).is_file()):
+        raise GateError(f"the last argument is the reason the change is not visual, and {reason} is a path")
+    paths = skip_paths(args[:-1])
+    outside = [path for path in paths if not is_ui_path(path)]
+    if not paths or outside:
+        raise GateError(
+            f"not UI files of this repository, so the flow does not cover them: {', '.join(outside) or 'none given'}"
+        )
+    return [Skip(path, content_digest(root, path), reason) for path in dict.fromkeys(paths)]
+
+
 def main(argv: list[str]) -> int:
     commands = ("status", "stamp", "review-path", "states")
     top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=False)
@@ -1052,12 +1090,13 @@ def main(argv: list[str]) -> int:
         return 2
     root = Path(top.stdout.strip())
     try:
-        if argv[1:2] == ["skip"] and len(argv) == 4 and argv[3].strip():
+        if argv[1:2] == ["skip"] and len(argv) > 2:
             if mode_of(root) == PROTOTYPE:
                 sys.stderr.write("ui_flow: FAILED a prototype is all visual; nothing in it is skipped\n")
                 return 1
-            record(root, SKIP_CONFIG_KEY, f"{argv[2]}\t{content_digest(root, argv[2])}\t{argv[3].strip()}")
-            print(f"ui flow: {argv[2]} is outside the flow on this branch ({argv[3].strip()}); say so in the PR body")
+            for skip in skip_requests(root, argv[2:]):
+                record(root, SKIP_CONFIG_KEY, f"{skip.path}\t{skip.digest}\t{skip.reason}")
+                print(f"ui flow: {skip.path} is outside the flow on this branch ({skip.reason}); say so in the PR body")
             return 0
         if argv[1:2] == ["tooling"] and len(argv) == 3 and argv[2].strip():
             if mode_of(root) == PROTOTYPE:
@@ -1069,7 +1108,9 @@ def main(argv: list[str]) -> int:
         if len(argv) != 2 or argv[1] not in commands:
             sys.stderr.write(
                 "usage: ui_flow.py status|stamp|review-path|states\n"
-                '       ui_flow.py skip <path> "<why it is not visual>"\n'
+                '       ui_flow.py skip <path>... "<why it is not visual>"\n'
+                '       ui_flow.py skip --from <file of paths> "<why it is not visual>"\n'
+                "       ui_flow.py skip --again <path>...\n"
                 '       ui_flow.py tooling "<the person\'s words>"\n'
             )
             return 2

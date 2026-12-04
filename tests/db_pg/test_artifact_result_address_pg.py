@@ -329,7 +329,7 @@ def test_the_reranker_picks_the_best_section_unless_the_deadline_leaves_no_time(
     config = RerankerConfig(url="http://127.0.0.1:9/rerank", model="r", prompt_template="", timeout_ms=5000, top_n=20)
     calls: list[list[str]] = []
 
-    def post(url, body, until, mode, allowance, endpoint, parse):
+    def post(url, body, until, mode, allowance, endpoint, parse, provider):
         calls.append(body["documents"])
         return parse(
             {
@@ -488,7 +488,7 @@ def test_the_section_rerank_sends_at_most_top_n_windows_from_the_first_results_i
     config = RerankerConfig(url="http://127.0.0.1:9/rerank", model="r", prompt_template="", timeout_ms=5000, top_n=3)
     calls: list[list[str]] = []
 
-    def post(url, body, until, mode, allowance, endpoint, parse):
+    def post(url, body, until, mode, allowance, endpoint, parse, provider):
         calls.append(body["documents"])
         return parse({"results": [{"index": i, "relevance_score": 0.5} for i in range(len(body["documents"]))]})
 

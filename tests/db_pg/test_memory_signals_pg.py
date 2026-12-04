@@ -13,6 +13,7 @@ T0 = datetime(2026, 10, 1, 10, 0, tzinfo=UTC)
 
 def _make_repo(pg_engine, monkeypatch):
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+    from src.models.instance_mirror import InstanceMirrorSample
     from src.models.memory_signals import MemorySignal, MemorySignalCapture, MemorySignalPlacement
 
     from src import db_pg
@@ -22,6 +23,7 @@ def _make_repo(pg_engine, monkeypatch):
     MemorySignal.__table__.create(engine, checkfirst=True)
     MemorySignalCapture.__table__.create(engine, checkfirst=True)
     MemorySignalPlacement.__table__.create(engine, checkfirst=True)
+    InstanceMirrorSample.__table__.create(engine, checkfirst=True)
     from src.repositories.memory_signals_pg import MemorySignalsPgRepository
 
     return MemorySignalsPgRepository(engine)

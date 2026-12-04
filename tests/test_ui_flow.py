@@ -325,8 +325,29 @@ def test_an_explicit_skip_holds_only_for_the_content_it_was_confirmed_on(sandbox
     sandbox.change_ui()
     assert flow.pre_edit_todo(sandbox.root, [UI_FILE]) is None
     assert flow.flow_paths(sandbox.root, [UI_FILE]) == [UI_FILE] and "states-missing" in sandbox.codes()
+    assert [skip.path for skip in flow.skip_requests(sandbox.root, ["--again", UI_FILE])] == [UI_FILE]
     sandbox.prototype()
     assert flow.pre_edit_todo(sandbox.root, [UI_FILE]) is not None
+
+
+def test_one_skip_names_many_ui_files_and_refuses_what_is_not_one(sandbox: Sandbox, tmp_path: Path) -> None:
+    other = "web/src/pages/Other.tsx"
+    listing = tmp_path / "paths.txt"
+    listing.write_text(f"{UI_FILE}\n\n{other}\n")
+    for args in ([UI_FILE, other, f"{UI_FILE} only reads the brand"], ["--from", str(listing), "brand name only"]):
+        assert [skip.path for skip in flow.skip_requests(sandbox.root, args)] == [UI_FILE, other]
+    sandbox.change_ui()
+    planned = "web/src/pages/Planned.tsx"
+    for refused in (
+        [UI_FILE],
+        [UI_FILE, "README.md", "why"],
+        ["why", UI_FILE],
+        [UI_FILE, planned],
+        ["--again"],
+        ["--again", other],
+    ):
+        with pytest.raises(flow.GateError):
+            flow.skip_requests(sandbox.root, refused)
 
 
 def test_screenshots_are_enough_waives_the_running_app_of_a_prototype(sandbox: Sandbox) -> None:
@@ -360,10 +381,7 @@ def test_the_hooks_hold_a_ui_session_loudly_and_fail_closed(
         hooks.handle("post-read", {**stop, "tool_input": {"file_path": str(sandbox.root / doc)}})
     assert hooks.handle("pre-edit", edit) is None
     hooks.handle("subagent-stop", {**stop, "agent_id": "r", "agent_type": hooks.REVIEWER})
-    clock = iter(range(10_000_000_000, 10_000_100_000, flow.HOLD_SPACING_SECONDS + 1))
-    with monkeypatch.context() as clocked:
-        clocked.setattr(hooks.time, "time", lambda: float(next(clock)))
-        held = [hooks.handle("stop", {**stop, "stop_hook_active": True}) for _ in range(flow.MAX_HOLDS + 1)]
+    held = [hooks.handle("stop", {**stop, "stop_hook_active": True}) for _ in range(flow.MAX_HOLDS + 1)]
     assert [h.get("decision") for h in held] == ["block"] * flow.MAX_HOLDS + [None]
     assert flow.NOT_COMPLETE in held[flow.MAX_HOLDS - 1]["reason"]
     assert flow.NOT_COMPLETE in held[flow.MAX_HOLDS]["systemMessage"]

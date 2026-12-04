@@ -95,14 +95,18 @@ _ADMIN_CHANGE_REFUSAL_STATES = {
 }
 
 
-def _is_held_body(response: httpx.Response) -> bool:
+def _held_body(response: httpx.Response) -> dict | None:
     if response.status_code != 202:
-        return False
+        return None
     try:
         body = response.json()
     except ValueError:
-        return False
-    return isinstance(body, dict) and body.get("status") == "admin_change_pending"
+        return None
+    return body if isinstance(body, dict) and body.get("status") == "admin_change_pending" else None
+
+
+def _is_held_body(response: httpx.Response) -> bool:
+    return _held_body(response) is not None
 
 
 def _waiting_on_card_id(response: httpx.Response) -> str | None:
@@ -118,19 +122,30 @@ def _waiting_on_card_id(response: httpx.Response) -> str | None:
     return request_id if isinstance(request_id, str) and request_id else None
 
 
-def _waiting_on_card_response(request: httpx.Request, change_id: str) -> httpx.Response:
-    from app.chat.admin_changes import HEADER
+def _waiting_on_card_response(request: httpx.Request, change_id: str, *, parks: bool = False) -> httpx.Response:
+    from app.chat.admin_changes import HEADER, PARKED_MESSAGE
 
     message = (
-        "This admin change waits for the person on a card in this conversation and has not run. "
-        "Do not send it again or look for another way to make it. "
-        f"Call admin_change_wait with request id {change_id} to learn the outcome: it waits up to "
-        f"{ADMIN_CHANGE_POLL_S} seconds, so call it again while it says pending. If you end your turn "
-        "first, a later message tells you what happened."
+        PARKED_MESSAGE
+        if parks
+        else (
+            "This admin change waits for the person on a card in this conversation and has not run. "
+            "Do not send it again or look for another way to make it. "
+            f"Call admin_change_wait with request id {change_id} to learn the outcome: it waits up to "
+            f"{ADMIN_CHANGE_POLL_S} seconds, so call it again while it says pending. If you end your turn "
+            "first, a later message tells you what happened."
+        )
     )
     return httpx.Response(
         409,
-        json={"detail": {"code": "admin_change_waiting_on_card", "message": message, "request_id": change_id}},
+        json={
+            "detail": {
+                "code": "admin_change_waiting_on_card",
+                "message": message,
+                "request_id": change_id,
+                "parks": parks,
+            }
+        },
         headers={HEADER: change_id},
         request=request,
     )
@@ -148,10 +163,11 @@ class _AdminChangeHeldTransport(httpx.AsyncBaseTransport):
         if response.status_code != 202 or not change_id:
             return response
         await response.aread()
-        if not _is_held_body(response):
+        held = _held_body(response)
+        if held is None:
             return response
         await response.aclose()
-        return _waiting_on_card_response(request, change_id)
+        return _waiting_on_card_response(request, change_id, parks=held.get("parks") is True)
 
     async def aclose(self) -> None:
         await self._inner.aclose()
@@ -1666,6 +1682,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     # sync-only — background mode/waiting-in-one-call has no MCP tool).
     "agent_list",
     "agent_ask",
+    "chat_continue_without_plugins",
     "agent_create",
     "agent_update",
     # The non-admin counterpart to `admin_job_get` — reads back the status/
@@ -3235,10 +3252,9 @@ def feature_hidden_tool_names() -> frozenset[str]:
     else:
         hidden.add("agent_secret_offer")
     try:
-        from app.auth.agent_surface_parity import enabled as surface_parity_enabled
         from app.chat.approval_level import enabled as approval_levels_enabled
 
-        person_levels_on = approval_levels_enabled() and surface_parity_enabled()
+        person_levels_on = approval_levels_enabled()
     except Exception:  # noqa: BLE001
         person_levels_on = False
     if not person_levels_on:
@@ -3361,9 +3377,8 @@ def _with_share_undo(
     with_everyone: bool = False,
 ) -> dict:
     from app.artifacts.share_undo import share_undo
-    from app.chat.share_request import enabled
 
-    if not enabled() or not isinstance(after, dict):
+    if not isinstance(after, dict):
         return after
     names = {str(g["id"]): str(g["name"]) for g in available if g.get("id") and g.get("name")}
     groups = [group_id] if group_id and group_id != "everyone" else []
@@ -4000,9 +4015,14 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def collections_search(
-        query: str, k: int = 10, collection_id: str = "", path_prefix: str = "", formats: list[str] | None = None
+        query: str,
+        k: int = 10,
+        collection_id: str = "",
+        path_prefix: str = "",
+        formats: list[str] | None = None,
+        count_mentions: list[str] | None = None,
     ) -> dict:
-        """Hybrid search across your accessible file Collections (RBAC-filtered). Open a relevant document hit with collection_file_read using all of its read.arguments. Use collections_document_counts for Collection-wide title counts and duplicate content. Verify folder membership for folder totals. Search with 2 to 4 distinctive keywords, not a whole sentence: a long sentence can run out of time and return few or no results. Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
+        """Hybrid search across your accessible file Collections (RBAC-filtered). Open a relevant document hit with collection_file_read using all of its read.arguments. For "how many" or "list every" questions about a word or phrase, pass count_mentions. Use collections_document_counts for Collection-wide title counts and duplicate content. Verify folder membership for folder totals. Search with 2 to 4 distinctive keywords, not a whole sentence: a long sentence can run out of time and return few or no results. Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
 
         Search with 2 to 4 distinctive keywords, not a whole sentence. Every extra
         word adds a pass over the corpus, and on a very large collection a long
@@ -4110,6 +4130,16 @@ def register_foundation_tools(
                 (e.g. ``"00_Customers/Acme/"``). Empty string means no filter.
             formats: Optional file formats (extensions without the dot, e.g.
                 ``["pdf", "docx"]``) to restrict the search to. Empty means no filter.
+            count_mentions: Words or phrases to count, for "how many" and "list
+                every" questions. The response gains ``mentions``: ``documents``
+                readable documents contain at least one of them, ``listed`` names
+                up to 50 with one passage each, ``counted`` shows what was matched.
+                Pass the term itself, never the question, and every form you want
+                counted (``["incident", "incidents"]``). Say that the number counts
+                documents that MENTION the term, not documents about it. When
+                ``status`` is ``incomplete`` say so (with ``unread_files`` the
+                number is a lower bound); ``unavailable`` means search cannot count here:
+                use collections_document_counts and state its limits.
         """
         params: dict = {"q": query, "k": k}
         if collection_id:
@@ -4118,6 +4148,8 @@ def register_foundation_tools(
             params["path_prefix"] = path_prefix
         if formats:
             params["format"] = list(formats)
+        if count_mentions:
+            params["count_mentions"] = list(count_mentions)
         async with _self_call_client() as c:
             r = await c.get(
                 f"{base_url}/api/collections/search",
@@ -14427,6 +14459,32 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
+    @tool(read_only=False, idempotent=True)
+    async def chat_continue_without_plugins(session_id: str) -> dict:
+        """Continue a conversation whose plugins can't be checked, without plugins.
+
+        The answer to a ``session_plugins_unverifiable`` refusal (its
+        ``cause`` says why the check fails and ``fixed_by`` who can fix it).
+        The conversation's next sandbox starts with no plugins until the
+        check works again; then its plugins come back on their own. Only the
+        conversation's own user may call it. Send the message again afterwards.
+
+        Args:
+            session_id: The conversation id the refusal named.
+
+        Returns ``{"without_plugins": true}``. Mirrors
+        ``POST /api/chat/sessions/{chat_id}/continue-without-plugins`` and
+        ``agnes chat sessions continue-without-plugins``.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/chat/sessions/{_path_segment(session_id)}/continue-without-plugins",
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
     @tool(read_only=True)
     async def agent_conversations_list(agent: str) -> dict:
         """List your conversations with an agent, newest first.
@@ -18428,6 +18486,7 @@ def register_foundation_tools(
         space: str | None = None,
         is_space: bool | None = None,
         origin: str | None = None,
+        in_brain: bool | None = None,
     ) -> dict:
         """Find or search artifacts (reports, dashboards, documents) by title or keywords: list those you can read, yours and those shared with you.
 
@@ -18504,6 +18563,11 @@ def register_foundation_tools(
                     from memory) are listed only with ``origin="brain"``,
                     and a search (``q``) without ``origin`` adds the ones
                     you may read that match as ``brain_pages``.
+            in_brain: ``True`` for only Brain Artifacts (Final artifacts the
+                    company added to the Brain as reference), ``False`` for
+                    only the others. With ``q`` they rank above equal
+                    matches; read one with ``artifact_knowledge``. Rows
+                    carry ``brain_state``.
 
         Returns ``{"data": [{"id", "title", "status", "visibility",
         "head_version", "url", "share_url", "share_markdown", "owner_name", "via_group_ids", "my_tags",
@@ -18561,6 +18625,8 @@ def register_foundation_tools(
             params["is_space"] = is_space
         if origin is not None:
             params["origin"] = origin
+        if in_brain is not None:
+            params["in_brain"] = in_brain
         async with _self_call_client() as c:
             r = await c.get(f"{base_url}/api/artifacts", params=params, headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
@@ -18942,7 +19008,7 @@ def register_foundation_tools(
         if isinstance(payload.get("data"), list):
             payload = {
                 **payload,
-                "data": [fence_comment_thread(t) for t in payload["data"]],
+                "data": await asyncio.to_thread(list, map(fence_comment_thread, payload["data"])),
                 "untrusted": True,
                 "notice": COMMENT_UNTRUSTED_NOTICE,
             }
@@ -18968,7 +19034,8 @@ def register_foundation_tools(
         )
         if not isinstance(thread, dict):
             return thread
-        return {**fence_comment_thread(thread), "untrusted": True, "notice": COMMENT_UNTRUSTED_NOTICE}
+        fenced = await asyncio.to_thread(fence_comment_thread, thread)
+        return {**fenced, "untrusted": True, "notice": COMMENT_UNTRUSTED_NOTICE}
 
     # "comment" is not in _TITLE_VERBS — "add" is.
     @tool(read_only=False, title="Add Artifact Comment")
@@ -19233,7 +19300,9 @@ def register_foundation_tools(
         "snapshots": {<name>: {"columns", "rows", "row_count",
         "refreshed_at", ...} | null}}``. ``snapshots`` is populated only in
         ``"shared"`` data mode — a ``"viewer"``-mode result belongs to one
-        signed-in reader's own refresh and has no single value here. With
+        signed-in reader's own refresh and has no single value here; with
+        ``computed_on_read`` true each read computes the caller's numbers, so
+        no refresh is offered and ``artifact_query`` reads them. With
         MCP tool fetches, ``fetches`` lists them and each query over fetches
         carries your own ``complete``, ``completeness``, ``stale``,
         ``run_date`` and ``refusal``. ``audience_exceeded`` with ``reason``
@@ -19274,10 +19343,12 @@ def register_foundation_tools(
         agent), ``held``, ``no_live_data``, ``no_kept_result`` (your own
         results: nothing ran yet or what ran has expired) or
         ``version_not_current`` (live data belongs to ``served_version``, not
-        the version asked for). A ``withheld`` query exists but is not shown
+        the version asked for) or ``computed_on_read`` (each read computes your
+        numbers and nothing is kept). A ``withheld`` query exists but is not shown
         to you, so its counts and timing are hidden.
         ``state`` is ``ready``,
-        ``withheld``, ``failed``, ``refused`` or ``not_run``.
+        ``withheld``, ``failed``, ``refused``, ``not_run`` or
+        ``computed_on_read``.
         ``result_duration_ms`` is how long the run behind the result shown
         took; ``last_attempt_duration_ms`` and ``last_attempt_status`` describe
         the latest attempt, failed ones included; ``null`` when not measured.
@@ -19408,8 +19479,8 @@ def register_foundation_tools(
         type per key, no nulls, no duplicates); ``time_range`` is
         ``{"from": "YYYY-MM-DD", "to": "YYYY-MM-DD"}`` (UTC, ``to`` exclusive)
         within the entry's own range. The call waits for the run and returns
-        the same shape plus ``run_key``, ``result_id`` and the effective
-        ``filters``; a viewer-mode result stays unverified. Mirrors
+        the same shape plus ``run_key`` and the effective ``filters`` (and
+        ``result_id`` where the result is kept). Mirrors
         ``POST /api/artifacts/{id}/data/{name}/runs``.
 
         Pass ``params`` to run a sql entry that declares parameters (its
@@ -19425,12 +19496,20 @@ def register_foundation_tools(
         leave out take their defaults. The result is the author's own SQL,
         so it stays unverified.
 
-        In ``"viewer"`` data mode, a caller's FIRST read of a query
-        computes it fresh under that caller's own access (cooldown-gated
-        against repeated re-runs); later reads answer from that kept result
-        and never refresh it. ``as_of`` says when its numbers were fetched
-        and ``due`` is true once it is older than one refresh period or from
-        an earlier UTC day; opening the report in the browser refreshes it.
+        In ``"viewer"`` data mode, where the instance computes on read
+        (``artifact_data`` shows ``computed_on_read``), every read and every
+        filtered run computes the numbers fresh under the caller's own access
+        and keeps nothing: a read costs one of the caller's daily opens of the
+        report, a call with ``filters``, ``time_range`` or ``params`` one of the
+        caller's daily filtered runs of it plus the caller's and the report's
+        hourly filtered runs, a repeat or a retry included, so read a query
+        once and reuse the answer. Otherwise a caller's FIRST read of a query computes it
+        fresh (cooldown-gated against repeated re-runs); later reads answer
+        from that kept result and never refresh it. ``as_of`` says when its
+        numbers were current and ``due`` (kept results only) is true once it
+        is older than one refresh period or from an earlier UTC day; opening
+        the report in the browser refreshes it. ``artifact_refresh`` refreshes
+        only ``"shared"``-mode data.
         Use ``artifact_data`` to list a document's query names.
         ``audience_exceeded`` with ``reason`` ``"reader"`` means only the
         people behind this call may not get the numbers; ``"artifact"``
@@ -19461,9 +19540,9 @@ def register_foundation_tools(
         no longer holds (``lapsed``); only quote a number as verified when it is.
         ``verification.missing_columns`` (``{input: [columns]}``) names input columns
         of a certified query that no row of the caller's answer had. Mirrors
-        ``GET /api/artifacts/{id}/data/{name}``. A first read in
-        ``"viewer"`` mode may take a while (up to minutes): it runs the
-        artifact's queries to compute the caller's own rows.
+        ``GET /api/artifacts/{id}/data/{name}``. A read in ``"viewer"`` mode
+        may take a while (up to minutes): it runs the artifact's queries to
+        compute the caller's own rows.
         """
         from src.artifacts.agent_access import UNTRUSTED_QUERY_NOTICE
 
@@ -22530,9 +22609,8 @@ def register_foundation_tools(
     # -----------------------------------------------------------------
     async def _share_person_email(ref: str) -> str:
         from app.artifacts.share_people import fits_name, folded, search_terms
-        from app.chat.share_request import enabled
 
-        if "@" in ref or not enabled():
+        if "@" in ref:
             return ref
         seen: dict[str, dict] = {}
         found: dict[str, dict] = {}
@@ -22601,6 +22679,8 @@ def register_foundation_tools(
         chat_suggested_questions: list[str] | None = None,
         everyone_ends_at: str | None = None,
         public_link_ends_at: str | None = None,
+        brain: bool | None = None,
+        brain_description: str | None = None,
     ) -> dict:
         """Change an artifact's settings: title, who can open it (the people it is shared with, everyone signed in, or a public link, which only the owner turns on), comments, expiry and Ask Agnes, or mark it final or reopen it as a draft; Editors.
 
@@ -22710,7 +22790,19 @@ def register_foundation_tools(
                                    still opens the artifact); the same approval
                                    applies.
 
-        Returns the updated artifact row (with ``chat_enabled``,
+            brain:                With ``status="final"``: add the artifact to the
+                                   Brain as a Brain Artifact. Defaults to true when
+                                   you set final; pass false to keep a plain Final.
+                                   Only the owner or an admin can add it, so an
+                                   Editor's final still works and the result says
+                                   so. Tell the person what ``brain.message`` says.
+            brain_description:    What search shows about the Brain Artifact; it
+                                   replaces the head version's summary (at most
+                                   2000 characters).
+
+        Returns the updated artifact row (with ``brain`` — ``state``, ``result``,
+        ``domain_label`` and a ``message`` to relay — when final or ``brain`` was
+        passed, and ``chat_enabled``,
         ``chat_available`` — the switch AND the opt-in — and, for managers,
         ``chat_agent_id`` / ``chat_agent_name``). Mirrors
         ``PATCH /api/artifacts/{id}`` (+ ``PUT .../visibility``) and
@@ -22793,6 +22885,13 @@ def register_foundation_tools(
             result = await _artifact_call(
                 "put", f"/api/artifacts/{_path_segment(artifact_id)}/visibility", json=visibility_body
             )
+        if brain is None and status == "final":
+            current = await _artifact_call("get", f"/api/artifacts/{_path_segment(artifact_id)}")
+            brain = True if current.get("brain_available") else None
+        if brain is not None:
+            fields["brain"] = brain
+        if brain_description is not None:
+            fields["brain_description"] = brain_description
         if fields:
             result = await _artifact_call("patch", f"/api/artifacts/{_path_segment(artifact_id)}", json=fields)
         if result is None:
@@ -22937,9 +23036,7 @@ def register_foundation_tools(
                 for u in (state.get("users") or [])
                 if u.get("email") and u["email"].lower() not in remove_set
             ]
-        from app.chat.share_request import enabled as share_undo_enabled
-
-        if resolved and resolved != "everyone" and not available and share_undo_enabled():
+        if resolved and resolved != "everyone" and not available:
             try:
                 available = await _fetch_share_groups()
             except Exception:
@@ -23203,7 +23300,7 @@ def register_foundation_tools(
                                    that incorporated it.
             note:                 Optional note (max 500 characters).
 
-        Returns the updated thread. Mirrors
+        Returns the updated thread, the text people wrote fenced as untrusted. Mirrors
         ``PATCH /api/artifacts/{id}/comments/{thread_id}`` and
         ``agnes artifact comment-status``.
         """
@@ -23213,9 +23310,15 @@ def register_foundation_tools(
             payload["addressed_in_version"] = addressed_in_version
         if note is not None:
             payload["note"] = note
-        return await _artifact_call(
+        from src.artifacts.agent_access import COMMENT_UNTRUSTED_NOTICE, fence_comment_thread
+
+        thread = await _artifact_call(
             "patch", f"/api/artifacts/{_path_segment(artifact_id)}/comments/{_path_segment(thread_id)}", json=payload
         )
+        if not isinstance(thread, dict):
+            return thread
+        fenced = await asyncio.to_thread(fence_comment_thread, thread)
+        return {**fenced, "untrusted": True, "notice": COMMENT_UNTRUSTED_NOTICE}
 
     @tool(read_only=False, destructive=True, idempotent=True, title="Delete Artifact Comment Thread")
     async def artifact_comment_delete(artifact_id: str, thread_id: str) -> dict:

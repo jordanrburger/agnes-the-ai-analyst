@@ -4,6 +4,7 @@ import type { DetailHeader, PageHeaderFact } from '../../patterns'
 import { modelHref } from './links'
 import type { SemanticObjectDetail } from './types'
 import { pluralize } from '../../patterns/pluralize'
+import { currentBrand } from '../../brand'
 
 function status(detail: SemanticObjectDetail): DetailHeader['status'] {
   if (!detail.is_imported || detail.sync_mode !== 'detached') return undefined
@@ -49,7 +50,10 @@ function specificFacts(detail: SemanticObjectDetail): PageHeaderFact[] {
 
 function facts(detail: SemanticObjectDetail): PageHeaderFact[] {
   const list: PageHeaderFact[] = [
-    { label: 'Source', value: detail.is_imported ? detail.source_label : 'Created in Agnes' },
+    {
+      label: 'Source',
+      value: detail.is_imported ? detail.source_label : `Created in ${currentBrand().full}`,
+    },
   ]
   if (detail.is_imported && detail.sync_mode !== 'detached') {
     list.push(

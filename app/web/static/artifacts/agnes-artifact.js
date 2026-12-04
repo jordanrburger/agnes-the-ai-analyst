@@ -788,6 +788,7 @@
       refreshed_at: line.refreshed_at || null,
       stale_seconds: 0,
       last_error: null,
+      verification: line.verification || null,
       generation: line.generation
     };
   }
@@ -1135,8 +1136,7 @@
     return {
       rows: Array.isArray(line.rows) ? line.rows : [],
       columns: Array.isArray(line.columns) ? line.columns : [],
-      verification: null,
-      checked: false,
+      verification: line.verification || null,
       result_id: null,
       filters_echo: line.filters || null,
       truncated: !!line.truncated,
@@ -1427,11 +1427,22 @@
       shown.last_error = null;
       shown.refusal = null;
       shown.run_date = null;
+      shown.missing_columns = (kept.body.verification && kept.body.verification.missing_columns) || null;
     } else {
       shown.refreshed_at = null;
       shown.last_error = kept.error.message || kept.error.code;
+      shown.missing_columns = null;
+      shown.refusal = kept.error.refusal || null;
     }
     return shown;
+  }
+
+  function withDirectNotices(q, shown) {
+    var listed = {};
+    for (var key in q) { if (Object.prototype.hasOwnProperty.call(q, key)) { listed[key] = q[key]; } }
+    listed.missing_columns = shown.missing_columns || null;
+    listed.refusal = shown.refusal || null;
+    return listed;
   }
 
   var HOLD_POLL_MS = 5000;
@@ -2362,8 +2373,11 @@
       var failedUpdates = [];
       var earlierDay = false;
       var today = Math.floor(Date.now() / 86400000);
+      var listed = [];
       for (var i = 0; i < queries.length; i++) {
-        var q = withDirect(withPrepared(queries[i]));
+        var base = withPrepared(queries[i]);
+        var q = withDirect(base);
+        listed.push(q === base ? queries[i] : withDirectNotices(queries[i], q));
         var shownAt = q.refreshed_at ? q.as_of || q.refreshed_at : null;
         if (perReader && shownAt && (oldestAsOf === null || Date.parse(shownAt) < Date.parse(oldestAsOf))) { oldestAsOf = shownAt; }
         if (perReader && !q.refreshed_at) { (q.last_error || q.refusal ? withheld : notComputed).push(q.name); }
@@ -2424,7 +2438,7 @@
            past its expiry): nothing more will load until a reload. */
         disconnected: disconnected,
         message: disconnected ? RELOAD_MESSAGE : null,
-        queries: queries,
+        queries: listed,
         prepared: (manifest && manifest.prepared) || null,
         prepared_at: preparedShown ? preparedShown.at : null,
         consent_url: (manifest && manifest.prepared && manifest.prepared.manage_url) ||

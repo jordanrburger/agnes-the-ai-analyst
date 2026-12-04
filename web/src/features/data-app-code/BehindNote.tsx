@@ -1,14 +1,16 @@
 import { Note, Timestamp, pluralize } from '../../patterns'
 import type { CodeSession } from './useCodeSession'
+import { useBrand } from '../../brand'
 
 export function BehindNote({ session }: { session: CodeSession }) {
+  const brand = useBrand()
   const { behind } = session
   if (!behind) return null
   const who = behind.deployed_by || 'Someone'
   const reason = session.dirty
     ? 'Save or discard your unsaved edits first'
     : session.locked
-      ? 'Wait until Agnes finishes'
+      ? `Wait until ${brand.full} finishes`
       : null
   const canUpdate = session.canEdit && !session.updating && reason === null
   return (

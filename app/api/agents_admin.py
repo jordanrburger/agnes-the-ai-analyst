@@ -1622,8 +1622,8 @@ def _agent_rows_in_request(user: dict, runnable: bool, index_only: bool = False)
     _lap("rows_scopes")
     # Same reason, one line down: ONE binding read for the whole listing
     # rather than one per row (2026-09-21 git-bound-agent-prompts design).
-    bindings_by_agent = _all_prompt_bindings() if rows else {}
-    artifact_bindings_by_agent = _all_artifact_bindings() if rows else {}
+    bindings_by_agent = _all_prompt_bindings() if rows and not index_only else {}
+    artifact_bindings_by_agent = _all_artifact_bindings() if rows and not index_only else {}
     voice_enabled_ids = _voice_enabled_agent_ids() if rows else set()
     _lap("rows_bindings_voice")
     # ONE schedule count for the whole page, same reason.
@@ -1755,6 +1755,7 @@ class AgentIndexRow(BaseModel):
         default=False,
         description="The agent is its owner's personal agent: the one agent bound to them, never shared.",
     )
+    created_at: str | None = Field(default=None, description="When the agent was first saved.")
     updated_at: str | None = None
     counts: AgentIndexCounts
     ownership: AgentIndexOwnership
@@ -1814,6 +1815,10 @@ def _ingredient_label(ref: str) -> str:
     return tail[:1].upper() + tail[1:] if tail else ref
 
 
+def _ingredient_refs(row: dict[str, Any]) -> list[str]:
+    return [str(ref) for field in ("knowledge", "plugins") for ref in row.get(field) or []]
+
+
 def _index_row(
     d: dict[str, Any],
     *,
@@ -1826,7 +1831,7 @@ def _index_row(
     ownership = card.get("ownership") or {}
     management = card.get("management") or {}
     sharing = card.get("sharing")
-    refs = [str(k) for k in d.get("knowledge") or []] + [str(p) for p in d.get("plugins") or []]
+    refs = _ingredient_refs(d)
     avatar = {"avatar": d["avatar"]} if "avatar" in d else {}
     place: dict[str, Any] = (
         {"accountability": AgentAccountability.model_validate(accountability[d["id"]])}
@@ -1847,6 +1852,7 @@ def _index_row(
         deletable=bool((management.get("delete") or {}).get("available")),
         voice_enabled=bool(d.get("voice_enabled")),
         personal_agent=bool(d.get("personal_agent")),
+        created_at=str(d["created_at"]) if d.get("created_at") else None,
         updated_at=str(d["updated_at"]) if d.get("updated_at") else None,
         counts=AgentIndexCounts(
             **{
@@ -2002,7 +2008,7 @@ def agents_index(
         _lap("rows")
         if clock is not None:
             clock.span("rows_total", rows_started)
-        names = knowledge_source_names_for(user)
+        names = knowledge_source_names_for(user, refs={ref for row in rows for ref in _ingredient_refs(row)})
         _lap("names")
         runs = run_states_for_owner(user["id"])
         _lap("runs")

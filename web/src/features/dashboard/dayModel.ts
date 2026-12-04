@@ -5,6 +5,7 @@ import { sourceSignIn } from '../my-connections/model'
 import type { AgentIndexRow } from '../agents-list/model'
 import type { AdminSignal, DayFeed, HomeSummary, InboxItem, Loaded } from './api'
 import { CALENDAR_SLUG, LINEAR_SLUG, agentDayRows, type DayAction } from './model'
+import { currentBrand } from '../../brand'
 
 export type DayKind = 'meeting' | 'task' | 'agent'
 export type NeedKind = 'agent' | 'inbox' | 'signal'
@@ -79,7 +80,12 @@ export interface DayGroup {
   backlog?: number
 }
 
-export const AGNES_SOURCE: DaySource = { id: 'agnes', name: 'Agnes' }
+export const AGNES_SOURCE: DaySource = {
+  id: 'agnes',
+  get name() {
+    return currentBrand().full
+  },
+}
 
 export function sourceOf(source: ConnectionSource, connectHref?: string): DaySource {
   return {

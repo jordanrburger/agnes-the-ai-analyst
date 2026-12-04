@@ -1127,6 +1127,18 @@ def _ontology_auto_proposal_schedule() -> "str | None":
     return "every 1h"
 
 
+def _graph_extraction_sweep_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no graph-extraction-sweep row")
+        return None
+    return "every 10m"
+
+
 def _graph_record_reconcile_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -1212,6 +1224,19 @@ def _ops_export_schedule() -> "str | None":
         logger.exception("scheduler: could not read the ops export state; no ops-export row")
         return None
     return "every 1h" if provisioned else None
+
+
+def _instance_mirror_schedule() -> "str | None":
+    try:
+        from src.instance_mirror import settings as mirror_settings
+
+        if not mirror_settings.configured():
+            return None
+        interval = int(mirror_settings.settings()["interval_minutes"])
+    except Exception:
+        logger.exception("scheduler: could not read the instance mirror settings; no instance-mirror-sync row")
+        return None
+    return f"every {interval}m"
 
 
 def _session_topics_schedule() -> "str | None":
@@ -1719,6 +1744,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
         "kind": "ontology-auto-proposal",
         "idempotency_key": "ontology-auto-proposal",
     },
+    "graph-extraction-sweep": {
+        "kind": "graph-extraction-sweep",
+        "idempotency_key": "graph-extraction-sweep",
+    },
     "graph-record-reconcile": {
         "kind": "graph-record-reconcile",
         "idempotency_key": "graph-record-reconcile",
@@ -1753,6 +1782,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "ops-export": {
         "kind": "ops-export",
         "idempotency_key": "ops-export",
+    },
+    "instance-mirror-sync": {
+        "kind": "instance-mirror-sync",
+        "idempotency_key": "instance-mirror-sync",
     },
 }
 
@@ -2866,6 +2899,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             )
         )
 
+    extraction_sweep_sched = _graph_extraction_sweep_schedule()
+    if extraction_sweep_sched is not None:
+        jobs.append(
+            (
+                "graph-extraction-sweep",
+                extraction_sweep_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["graph-extraction-sweep"],
+            )
+        )
+
     graph_record_sched = _graph_record_reconcile_schedule()
     if graph_record_sched is not None:
         jobs.append(
@@ -2925,6 +2971,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
     if ops_export_sched is not None:
         jobs.append(
             ("ops-export", ops_export_sched, "/api/jobs", "POST", _ENQUEUE_TIMEOUT_SEC, _ENQUEUE_BODIES["ops-export"])
+        )
+
+    mirror_sched = _instance_mirror_schedule()
+    if mirror_sched is not None:
+        jobs.append(
+            (
+                "instance-mirror-sync",
+                mirror_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["instance-mirror-sync"],
+            )
         )
 
     return jobs

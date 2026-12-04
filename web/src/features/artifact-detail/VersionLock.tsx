@@ -2,6 +2,7 @@ import { Badge, Button } from '@keboola/design'
 import { useMutation } from '@tanstack/react-query'
 import { useState } from 'react'
 import { humanError } from '../../api/errorMessages'
+import { useBrand } from '../../brand'
 import type { components } from '../../api/schema'
 import { CollapsibleList, ConfirmAction } from '../../patterns'
 import { toast } from '../../patterns/toast'
@@ -11,6 +12,7 @@ export type CertifiedLock = components['schemas']['ArtifactCertifiedLock']
 export type SaveVersionLock = (name: string, lock: boolean) => Promise<unknown>
 
 function UnlockVersion({ name, save }: { name: string; save: SaveVersionLock }) {
+  const brand = useBrand()
   const [asking, setAsking] = useState(false)
   const unlock = useMutation({
     mutationFn: () => save(name, false),
@@ -34,7 +36,7 @@ function UnlockVersion({ name, save }: { name: string; save: SaveVersionLock }) 
       <ConfirmAction
         open={asking}
         title={`Unlock the version of ${name}?`}
-        body="Numbers of an earlier version disappear until the newest certified version has run. They stay hidden while the query is not certified or metric governance is off. Agnes cannot lock back to an earlier version."
+        body={`Numbers of an earlier version disappear until the newest certified version has run. They stay hidden while the query is not certified or metric governance is off. ${brand.full} cannot lock back to an earlier version.`}
         confirmLabel="Unlock version"
         busyLabel="Unlocking…"
         busy={unlock.isPending}

@@ -1,7 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect } from 'react'
-import { dashboardApi, type DashboardOverview } from '../../features/admin-dashboard/api'
+import {
+  ADMIN_OVERVIEW_KEY,
+  dashboardApi,
+  type DashboardOverview,
+} from '../../features/admin-dashboard/api'
 import { overviewHeader } from '../../features/admin-dashboard/header'
 import { overviewSections } from '../../features/admin-dashboard/sections'
 import { DetailPage, LoadFailed, StateView } from '../../patterns'
@@ -13,7 +17,7 @@ export const Route = createFileRoute('/admin/')({
 function AdminOverviewRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const query = useQuery({
-    queryKey: ['admin-dashboard', 'overview'],
+    queryKey: ADMIN_OVERVIEW_KEY,
     queryFn: () => dashboardApi(api).overview(),
   })
 

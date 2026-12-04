@@ -6,6 +6,7 @@ import {
   type IndexGrouping,
   type IndexOrdering,
 } from '../../patterns'
+import { ORDER_LABELS } from '../../patterns/indexDisplay'
 import { AGENTS_ALWAYS, AGENTS_OFF, AGENTS_ON, LEGACY_AGENTS_VALUES } from './facets'
 import { accessLabel } from './sharing'
 import { IN_STACK, isFolder, type Entry, type LibrarySection, type ViewId } from './types'
@@ -255,14 +256,10 @@ const desc = (value: (e: Entry) => string) => (a: Entry, b: Entry) =>
   value(b).localeCompare(value(a)) || nameOf(a).localeCompare(nameOf(b))
 
 export const ORDERINGS: IndexOrdering<Entry>[] = [
-  { id: 'added_desc', label: 'Recently added', compare: pinFolders(desc(addedOf)) },
-  { id: 'added_asc', label: 'Oldest first', compare: pinFolders(asc(addedOf)) },
-  { id: 'name_asc', label: 'Name A–Z', compare: pinFolders(asc(nameOf)) },
-  { id: 'name_desc', label: 'Name Z–A', compare: pinFolders(desc(nameOf)) },
-  { id: 'owner_asc', label: 'Owner A–Z', compare: pinFolders(asc(ownerOf)) },
-  { id: 'owner_desc', label: 'Owner Z–A', compare: pinFolders(desc(ownerOf)) },
-  { id: 'sharing_asc', label: 'Sharing A–Z', compare: pinFolders(asc(sharingOf)) },
-  { id: 'sharing_desc', label: 'Sharing Z–A', compare: pinFolders(desc(sharingOf)) },
+  { id: 'added_desc', label: ORDER_LABELS.added, compare: pinFolders(desc(addedOf)) },
+  { id: 'name_asc', label: ORDER_LABELS.name, compare: pinFolders(asc(nameOf)) },
+  { id: 'owner_asc', label: 'Owner', compare: pinFolders(asc(ownerOf)) },
+  { id: 'sharing_asc', label: 'Sharing', compare: pinFolders(asc(sharingOf)) },
 ]
 
 export const DEFAULT_ORDER = ORDERINGS[0]!.id

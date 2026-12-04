@@ -1,5 +1,6 @@
 import { Sparkles } from '@keboola/design/icons'
 import type { KeyboardEvent, ReactNode } from 'react'
+import { useBrand } from '../brand'
 import { looksLikeAsk, parseAsk, understood, type AskIntent, type AskVocabulary } from './askQuery'
 import './AskSearch.css'
 
@@ -109,11 +110,12 @@ export function AskSearchHint({
   vocabulary: AskVocabulary
   onApply: () => void
 }) {
+  const brand = useBrand()
   const chips = askChips(intent, vocabulary)
   return (
     <div className="ask-search__hint">
       <Sparkles aria-hidden size={14} className="ask-search__spark" />
-      <span className="ask-search__lead">Agnes understood</span>
+      <span className="ask-search__lead">{brand.full} understood</span>
       {chips.map((chip) => (
         <span key={chip.key} className="ask-search__chip">
           {chip.label && <span className="ask-search__chip-label">{chip.label}</span>}

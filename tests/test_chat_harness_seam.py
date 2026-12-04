@@ -47,6 +47,11 @@ def test_config_parses_harness_key(tmp_path):
     assert cfg.harness == "claude-code"
     cfg_file.write_text("chat:\n  enabled: true\n")
     assert load_chat_config(cfg_file).harness == "claude-code"
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr("src.repositories.use_pg", lambda: True)
+        assert load_chat_config(cfg_file).harness == "copilot"
+        cfg_file.write_text("chat:\n  enabled: true\n  harness: claude-code\n")
+        assert load_chat_config(cfg_file).harness == "claude-code"
 
 
 def test_copilot_selection_uses_the_running_manager_until_restart(tmp_path, monkeypatch):
@@ -80,7 +85,7 @@ def test_copilot_selection_uses_the_running_manager_until_restart(tmp_path, monk
         assert selected_copilot()
         assert copilot_enabled()
         assert current_model_policy(purpose="work").model == "claude-opus-5-5"
-        assert current_routing_policy().tiers["light"].model == "claude-haiku-5-5"
+        assert current_routing_policy().tiers["light"].model == "claude-opus-5-5"
         settings["features"]["copilot_conversations"] = False
         assert selected_copilot()
         assert not copilot_enabled()

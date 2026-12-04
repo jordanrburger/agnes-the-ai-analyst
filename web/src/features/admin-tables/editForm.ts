@@ -1,4 +1,5 @@
 import { ApiError } from '../../api/errors'
+import { currentBrand } from '../../brand'
 import type { FormValues } from '../../patterns/FormPage'
 import type { EditPayload } from './editApi'
 import type { RegistryRow } from './types'
@@ -116,7 +117,7 @@ export const ENFORCEMENT_LABELS: Record<string, string> = {
 
 export function kbRefreshHint(mode: string, cycleMinutes = 15): string {
   if (mode === 'on_change')
-    return `Agnes checks Keboola Storage on every sync cycle (every ${cycleMinutes} min on this instance) and downloads only when the table changed.`
+    return `${currentBrand().full} checks Keboola Storage on every sync cycle (every ${cycleMinutes} min on this instance) and downloads only when the table changed.`
   if (mode === 'scheduled')
     return 'Downloaded whenever the schedule below says it is due, whether or not it changed.'
   return 'Never on the sweep — Sync now, the API, or a Keboola flow trigger.'

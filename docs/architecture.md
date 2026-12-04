@@ -1061,7 +1061,26 @@ answering cards and the first-answer rule work with the switch off.
    A phone with `structured_v1` also gets chat alerts in this layout (subtitle the
    fixed line, body the conversation title or a fixed sentence, and the card's
    fixed `deadline`, the Inbox row's `expires_at`, in epoch seconds); other phones
-   get the chat payload as before.
+   get the chat payload as before. A phone that also registered `approval_actions_v1`
+   gets, for an approval, the body `card_summary`, written by the server from known
+   fields only (`approval_summary`: a fixed phrase per allowlisted tool, else the
+   tool's name; never an argument, the card's reason, headline or other agent-written
+   text, which only the app shows) and,
+   when the ledger row has `decide` true, category `AGNES_APPROVAL` with
+   `actions: "decide"`. `decide` is computed in the chat process before the card fans
+   out, from the full arguments, with `approval_level.decidable_from_notification`: a
+   positive allowlist (`NOTIFICATION_DECIDABLE`) of first-party tools whose effect stays
+   inside Agnes and can be undone (a data app draft, a personal
+   note, following, snoozing, marking a notification read), each with an argument
+   check, and then `is_critical` and `opens_sharing` both false, independent of the
+   `approval_levels` switch. Any other tool, a third-party MCP tool, an unknown name, a
+   plan or a classifier error is not decidable. The result is stamped on the
+   `approval_request` frame as `decidable` before it fans out, whether push is on or
+   not; that field is the one record of it: the pending-card replay to a reconnecting
+   client, a parked card restored after a restart and a push re-armed when the person
+   leaves all read it from the frame, and `PushIntent` carries it into the ledger row.
+   It is not part of the agent API's `APPROVAL_REQUEST` event. Questions and every other card
+   keep `AGNES_NEEDS_YOU`.
 8. *Measurement.* Independently of push and of the Inbox, `ChatCardFacts`
    (`app/chat/card_facts.py`) keeps one `chat_card_facts` row per card a person
    could answer: chat, request, kind, when it was raised, its deadline, outcome,
@@ -1072,14 +1091,16 @@ answering cards and the first-answer rule work with the switch off.
    runner reports them, before the frame goes out to any client. Writes are best
    effort, in event order on one thread per gateway process, and are dropped
    once 256 wait. The first outcome stays, except that a person's answer
-   replaces `ended`; a conversation that ends after an answer was sent but
-   before its result came back records nothing. An outcome nobody saw (a
+   replaces `ended`; a conversation that ends after an answer was handed over
+   but before its result came back records nothing. An outcome nobody saw (a
    restart, a takeover, a lost write) stays unset and is reported as `unknown`
    once the deadline passed. The answering client comes from the `X-Agnes-Client`
    header (`iphone`, `macos`, `web`, `cli`, anything else `unknown`) on the REST
    answer or on the request that minted the WebSocket ticket; it travels with a
-   forwarded answer, is kept with the answer `CardAnswers` let through, and
-   decides nothing. Every alert carries its `delivery_id`; `POST /api/v1/me/push-deliveries/opened`
+   forwarded answer and is kept with the answer `CardAnswers` let through once
+   that answer is handed over (written to the runner, including the message that
+   resumes a parked approval, or published to the owning gateway), so a failed or
+   losing attempt never sets it. It decides nothing. Every alert carries its `delivery_id`; `POST /api/v1/me/push-deliveries/opened`
    sets `push_deliveries.first_opened_at` once. `GET /api/admin/cards/report`
    (`agnes admin cards report`, MCP `admin_cards_report`) reads both. For a
    question answered on an engine that reports it resolved only after its own
@@ -2642,7 +2663,7 @@ why: [`jobs-classification.md`](jobs-classification.md).
 
 ### Brain Score
 
-A confirmed Brain Score run enqueues the chat-bound job `brain-score-run` (`app/worker/kinds_brain_score.py`), which asks every planned question as every persona through `run_one_shot(..., scoring=...)` on the chat loop, one attempt at a time per persona and up to `brain_score.parallel_attempts` personas at once, reserving each attempt's estimated cost against the run budget and charging the attempt its answer, judge and diagnosis calls, revalidating the initiator's authority before every attempt, and grading, drift-checking and diagnosing in the job's own threads (`src/brain_score/runner.py`); a reclaimed job releases every ungraded attempt the lost worker held and runs it again. An answer has two copies, the attempt row (`brain_score_attempts`) and the runner's archived chat session, and both follow the instance's chat retention: purging a session also clears the answer, tools, drift and diagnosis of its attempts, keeping grades, points and cost; removing a set removes its expectations, their history and its attempts through the foreign keys.
+A confirmed Brain Score run enqueues the chat-bound job `brain-score-run` (`app/worker/kinds_brain_score.py`), which asks every planned question as every persona through `run_one_shot(..., scoring=...)` on the chat loop, up to `brain_score.parallel_attempts` attempts at once across questions and personas (each worker claims the next pending slot in plan order; the runner's chat concurrency cap is the setting's ceiling, 25, so admission reads no setting, and an attempt refused for sandbox or concurrency capacity goes back to the queue and is asked again after a pause, up to three times), reserving each attempt's estimated cost against the run budget and charging the attempt its answer, judge and diagnosis calls, revalidating the initiator's authority before every attempt, and grading, drift-checking and diagnosing in the job's own threads (`src/brain_score/runner.py`); a reclaimed job releases every ungraded attempt the lost worker held and runs it again. An answer has two copies, the attempt row (`brain_score_attempts`) and the runner's archived chat session, and both follow the instance's chat retention: purging a session also clears the answer, tools, drift and diagnosis of its attempts, keeping grades, points and cost; a failed attempt keeps the chat engine's error message, or only the exception's type, in `error_message` next to its code, and purging its session clears it; an attempt whose reservation is refused while other answers hold reservations goes back to the queue and is tried again once they settle; removing a set removes its expectations, their history and its attempts through the foreign keys.
 
 ## Coordination Backend
 

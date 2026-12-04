@@ -1,6 +1,7 @@
 import { Select } from '@keboola/design'
 import { useEffect, useMemo, useState } from 'react'
 import { DebouncedSearchInput, Note } from '../../patterns'
+import { useBrand } from '../../brand'
 import { DESIGN_BODY_VAR, DESIGN_HEADING_VAR, ensureFamilies } from './pageFonts'
 import { familyByKey } from './typography'
 import {
@@ -13,7 +14,7 @@ import {
 import { readDesignSystem } from './pageSettings'
 
 const NONE = 'none'
-const NONE_LABEL = 'None — Agnes default styling'
+const noneLabel = (brand: string) => `None — ${brand} default styling`
 const SEARCH_FROM = 6
 
 function Swatches({ colours }: { colours: string[] }) {
@@ -74,6 +75,7 @@ export function DesignSystemRow({
   artifactId: string | null
   onChange: (choice: string) => void
 }) {
+  const brand = useBrand()
   const choice = readDesignSystem(frontMatter)
   const pinned = choice.kind === 'ref' ? choice.ref : null
   const [query, setQuery] = useState('')
@@ -88,7 +90,7 @@ export function DesignSystemRow({
 
   const items = useMemo(() => {
     const base = [
-      { value: NONE, label: NONE_LABEL },
+      { value: NONE, label: noneLabel(brand.full) },
       ...rows.map((row) => ({
         value: headRef(row),
         label: `${row.name ?? row.slug ?? row.id} · v${row.head_version}`,
@@ -103,7 +105,7 @@ export function DesignSystemRow({
       })
     }
     return base
-  }, [rows, pinned, resolved.data, missing])
+  }, [rows, pinned, resolved.data, missing, brand.full])
 
   const current = rows.find((row) => headRef(row) === pinned)
   const head = resolved.data?.head_version

@@ -41,15 +41,15 @@ import {
 import { SectionCard } from '../../patterns/SectionCard'
 import { autopilotOn } from '../../features/improvement/autopilot'
 import { pluralize } from '../../patterns/pluralize'
-import { brandNames } from '../../brand'
+import { brandNames, useBrand } from '../../brand'
 
 const KEY = ['user-memory'] as const
 
-const NO_AGENT_TEXT =
-  'Agnes starts remembering from your next conversation. Come back here afterwards to add notes or turn this off.'
+const noAgentText = (brand: string) =>
+  `${brand} starts remembering from your next conversation. Come back here afterwards to add notes or turn this off.`
 
-const EMPTY_TEXT =
-  'Nothing remembered yet. Notes Agnes suggests in your conversations, and notes you add, appear here.'
+const emptyText = (brand: string) =>
+  `Nothing remembered yet. Notes ${brand} suggests in your conversations, and notes you add, appear here.`
 
 export const Route = createFileRoute('/settings/memory')({
   pendingComponent: SettingsPending,
@@ -59,6 +59,7 @@ export const Route = createFileRoute('/settings/memory')({
 type Act = { id: string; action: MemoryAction; content?: string }
 
 function UserMemoriesRoute() {
+  const brand = useBrand()
   const lookNext = useLookNext()
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => userMemoryApi(api), [api])
@@ -208,7 +209,7 @@ function UserMemoriesRoute() {
   ) : agent.isError ? (
     <LoadFailed what="your memory settings" query={agent} />
   ) : !agent.data ? (
-    <StateView state="empty" message={NO_AGENT_TEXT} action={<StartConversationLink />} />
+    <StateView state="empty" message={noAgentText(brand.full)} action={<StartConversationLink />} />
   ) : (
     <div className="section-stack">
       <SectionCard id="remember" title="Remember things about me">
@@ -245,11 +246,11 @@ function UserMemoriesRoute() {
             empty={
               <StateView
                 state="empty"
-                message={all.length === 0 ? EMPTY_TEXT : 'No active notes.'}
+                message={all.length === 0 ? emptyText(brand.full) : 'No active notes.'}
               />
             }
             body={{
-              ...body(all.length === 0 ? EMPTY_TEXT : 'No active notes.'),
+              ...body(all.length === 0 ? emptyText(brand.full) : 'No active notes.'),
               footer: active.length > 0 ? <BudgetLine text={budgetLine(active)} /> : undefined,
             }}
           />

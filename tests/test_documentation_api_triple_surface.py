@@ -796,6 +796,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/artifacts/{artifact_id}/password": ("artifact password", "artifact_password"),
     "/api/artifacts/{artifact_id}/rotate-link": ("artifact rotate-link", "artifact_rotate_link"),
     "/api/artifacts/{artifact_id}/cover": ("artifact cover set", "artifact_set_cover"),
+    "/api/artifacts/{artifact_id}/brain": ("artifact brain add", "artifact_settings"),
     "/api/artifacts/{artifact_id}/restore": ("artifact restore", "artifact_restore"),
     "/api/artifacts/{artifact_id}/purge": ("artifact purge", "artifact_purge"),
     "/api/artifacts/{artifact_id}/versions/{number}": ("artifact delete-version", "artifact_version_delete"),
@@ -905,6 +906,10 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/library/{kind}/{item_id}/membership": ("library add", "library_add"),
     "/api/chat/agents/{agent_ref}/conversation": ("chat conversation show", "agent_conversation_get"),
     "/api/chat/agents/{agent_ref}/conversations": ("chat conversations", "agent_conversations_list"),
+    "/api/chat/sessions/{chat_id}/continue-without-plugins": (
+        "chat sessions continue-without-plugins",
+        "chat_continue_without_plugins",
+    ),
     "/api/chat/agents/{agent_ref}/runs": ("chat conversation-runs", "agent_conversation_runs"),
     "/api/admin/session-analysis/status": ("admin session-analysis status", "admin_session_analysis_status"),
     "/api/me/sessions/ratings": ("sessions ratings", "session_ratings"),
@@ -1095,7 +1100,7 @@ _CHAT_CONNECTION_REASON = (
     "a card in a person's chat: the agent reads and shows it through the `connections_list` and "
     "`connection_offer` MCP tools, and the person's own click in the browser connects, attaches or asks an "
     "admin. From a terminal the person lists, attaches, detaches and asks with `agnes agent connection "
-    "list|attach|detach|request-access` (`?agent=`, `agent_surface_parity`); no MCP tool attaches or asks, so a "
+    "list|attach|detach|request-access` (`?agent=`); no MCP tool attaches or asks, so a "
     "model never widens an agent's connections"
 )
 _ADOPTION_REASON = (
@@ -1453,8 +1458,8 @@ _AGENT_SETTINGS_CHANGES_REASON = (
     "once, the owner's verified live turn, which a terminal never holds; the same call is the `agent_settings_update` "
     "and `agent_settings_undo` MCP tools (`agent_settings_withdraw` takes back a card the agent proposed by mistake "
     "in the same chat, `agnes agent settings-change withdraw` from inside that chat's turn), the owner's browser decides a proposal or undoes a change on the chat card, "
-    "the CLI lists, shows, confirms, declines and undoes them with `agnes agent settings-change` "
-    "(`agent_surface_parity`), and a person changes an agent from the CLI with `agnes agent update` "
+    "the CLI lists, shows, confirms, declines and undoes them with `agnes agent settings-change`, "
+    "and a person changes an agent from the CLI with `agnes agent update` "
     "(`PUT /api/v1/agents/{agent_id}`), which also sets an agent's place and the agent-led unit it leads "
     "(`--parent-agent`, `--unit`, `--backup`, `--leads-unit` and their `--clear-` forms). No MCP tool "
     "confirms a proposal: a model never approves its own widening. The history reads (the list and one change) "
@@ -1824,6 +1829,10 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/artifact-data-approvals/{approval_id}/revoke": (
         "a decision an admin makes in a browser session (require_session_token + deny_non_human refuse every other "
         "credential), like allowing the data; the CLI and MCP only list approvals"
+    ),
+    "/api/admin/brain-artifacts/backfill": (
+        "an admin's batch over every Final artifact nobody decided on, run in steps of up to 100 with a dry run; "
+        "an operator step, not an agent's tool call; the CLI reaches it through `agnes admin brain-artifacts backfill`"
     ),
     "/api/admin/artifact-guests/end-sessions": (
         "an admin's emergency action that signs out every artifact guest at once; deliberately not an MCP tool so "
@@ -3307,6 +3316,8 @@ _EXEMPT: dict[str, str] = {
     "/api/me/home/pins/app": "pins a number a hosted app declares as a metric to the caller's own Home from the Add numbers dialog - Home page only",
     "/api/me/home/apps/{slug}/numbers/{metric}": "one hosted-app number for a Home tile - the CLI and MCP already read the same data through the app's own views and read-only actions",
     "/api/me/home/pins/usage": "pins a counted usage number to the caller's own Home from the Add numbers dialog - Home page only",
+    "/api/me/home/candidates/{artifact_id}/{name}/value": "one number previewed in Add a number on Home - the CLI and MCP read the same query with agnes artifact query and artifact_query",
+    "/api/me/home/pins/{pin_id}/value": "one pinned artifact number for a Home tile - the CLI and MCP read the same query with agnes artifact query and artifact_query",
     "/api/me/home/usage/{key}": "one usage number for a Home tile - the same counts are on the admin Adoption page and /me/activity, which the CLI already reads",
     "/api/me/preferences/language": (
         "caller's own preferred language for the phone-number verification "
@@ -3756,6 +3767,45 @@ _EXEMPT: dict[str, str] = {
         "CLI-reachable via `agnes admin ops-export setup`, deliberately never "
         "MCP-exposed per the 'admin credential-provisioning writes' standing "
         "exemption in CONTRIBUTING.md: the request body carries the Storage token"
+    ),
+    "/api/instance-mirror/manifest": (
+        "instance mirror export, source side — read only by a target instance's "
+        "mirror job with a `read:instance-mirror` service account token; a person, "
+        "an admin included, is refused, so no CLI command or MCP tool can call it"
+    ),
+    "/api/instance-mirror/rows": (
+        "instance mirror export page of sessions and Brain rows — machine-to-machine "
+        "for a target's mirror job only (scoped service account token); a bulk "
+        "export of other people's conversations is never an agent tool"
+    ),
+    "/api/instance-mirror/children": (
+        "instance mirror export of child rows — machine-to-machine for a target's "
+        "mirror job only (scoped service account token), same reasoning as /rows"
+    ),
+    "/api/instance-mirror/eligible": (
+        "instance mirror reconcile ids — machine-to-machine for a target's mirror "
+        "job only (scoped service account token), same reasoning as /rows"
+    ),
+    "/api/admin/instance-mirror/status": (
+        "instance mirror health on the target — CLI-reachable via `agnes admin "
+        "mirror status`, deliberately never MCP-exposed per the 'operator "
+        "security-posture diagnostics' standing exemption in CONTRIBUTING.md"
+    ),
+    "/api/admin/instance-mirror/runs": (
+        "queues an instance mirror sync or reset — CLI-reachable via `agnes admin "
+        "mirror run|reset`, never MCP-exposed per the 'admin credential-provisioning "
+        "writes' standing exemption: an operator action on the pipeline the token "
+        "write provisions, copying or deleting another instance's data in bulk"
+    ),
+    "/api/admin/instance-mirror/sample": (
+        "releases copied sessions for a deliberate paid re-run — CLI-reachable via "
+        "`agnes admin mirror sample add|clear`, never MCP-exposed: it lifts a cost "
+        "gate, an operator decision about spend"
+    ),
+    "/api/admin/instance-mirror/token": (
+        "the instance mirror source token presence/set/clear — write-only vault "
+        "write; CLI-reachable via `agnes admin mirror token set|clear|status`, "
+        "never MCP-exposed (same reasoning as `/api/admin/ops-export/token`)"
     ),
     "/api/me/home-events": (
         "the Home page's own channel for reporting that a person opened Home or "
@@ -5941,6 +5991,12 @@ _EXEMPT: dict[str, str] = {
         "web comment composers only: a person pastes, drops or picks an image while writing a comment, and the "
         "browser streams the raw bytes. A CLI or MCP caller writes the comment text through artifact comment / "
         "artifact_comment; image upload from those surfaces is out of scope (TEAG-1935)"
+    ),
+    "/api/artifacts/{artifact_id}/comments/{thread_id}/reactions": (
+        "web comment panel only: a Reaction is a person's own one-click signal on someone else's comment, and an "
+        "agent or a script acting for that person must not cast it in their name, so the service refuses agent "
+        "principals. The counts and names are read through artifact comments --json / artifact_comments and "
+        "artifact_comment_get, which carry `reactions` on every thread and reply"
     ),
     "/api/artifacts/{artifact_id}/comments/{thread_id}/images/{sha256}": (
         "web comment views only: a browser image request for an image shown inside a comment, which an agent or "

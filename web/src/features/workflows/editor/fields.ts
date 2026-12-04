@@ -95,6 +95,7 @@ import {
   type EditScope,
   type ValueGroup,
 } from './ValuePicker'
+import { currentBrand } from '../../../brand'
 
 export interface Control {
   key: string
@@ -910,7 +911,7 @@ function toolsControl(field: EditorField, current: unknown, ctx: ControlContext)
           name: fieldName(`ro-${field.key}`),
           label: 'May use',
           value: chosen.length > 0 ? 'Only tools of a connection' : 'None',
-          help: 'This Agnes offers no read-only tools to choose from.',
+          help: `This ${currentBrand().full} offers no read-only tools to choose from.`,
         },
         ...systems.flatMap(headers),
         ...connectionTools(chosen, known),

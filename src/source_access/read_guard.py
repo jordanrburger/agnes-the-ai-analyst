@@ -281,8 +281,12 @@ class PassthroughProtection:
         ):
             from src.source_access.stored_results import STORED_RESULT_FINAL_HINT
 
-            return SourceAccessRefusal("passthrough_path_unsupported", hint=STORED_RESULT_FINAL_HINT)
-        return SourceAccessRefusal("passthrough_path_unsupported", hint=PASSTHROUGH_READ_HINT)
+            return SourceAccessRefusal(
+                "passthrough_path_unsupported", hint=STORED_RESULT_FINAL_HINT, variant="stored_result_final"
+            )
+        return SourceAccessRefusal(
+            "passthrough_path_unsupported", hint=PASSTHROUGH_READ_HINT, variant="passthrough_read"
+        )
 
     def _chain_hit(self, parts: list[str], *, by_name: bool) -> bool:
         if self.unresolved and parts and parts[0] in _BIGQUERY_CATALOGS and len(parts) > 1:

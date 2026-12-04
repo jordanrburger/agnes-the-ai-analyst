@@ -19,8 +19,10 @@ import {
 import { pluralize } from '../../patterns/pluralize'
 import { toast } from '../../patterns/toast'
 import { LeaveGuard } from '../../patterns/leaveGuard'
-import { DETAIL_QUERY_KEY } from './keys'
+import { ALERTS_QUERY_KEY, DETAIL_QUERY_KEY } from './keys'
+import { useAlertsQuery } from './queries'
 import type { DataAppDetail } from './types'
+import { useBrand } from '../../brand'
 import type { components } from '../../api/schema'
 
 type Alerts = components['schemas']['DataAppAlertsOut']
@@ -30,7 +32,6 @@ type Webhook = Alerts['webhooks'][number]
 type SlackChannel = Alerts['slack_channels'][number]
 type TestResult = components['schemas']['DataAppTestResultOut']
 
-const ALERTS_KEY = (slug: string) => ['data-app-alerts', slug]
 const DELIVERIES_KEY = (slug: string) => ['data-app-alert-deliveries', slug]
 
 const EVENTS: { id: AlertEvent; label: string }[] = [
@@ -42,12 +43,12 @@ const EVENT_LABEL = new Map<string, string>([
   ...EVENTS.map((e) => [e.id, e.label] as const),
   ['test', 'Test alert'],
 ])
-const CHANNEL_LABEL: Record<string, string> = {
-  bell: 'Agnes bell',
+const channelLabels = (brand: string): Record<string, string> => ({
+  bell: `${brand} bell`,
   telegram: 'Telegram',
   slack: 'Slack channel',
   webhook: 'Webhook',
-}
+})
 
 const VERIFY_SNIPPET = `import hmac, hashlib
 
@@ -68,13 +69,11 @@ function StatusCell({ status, error }: { status: string; error?: string | null }
 }
 
 export function AlertsSection({ api, app }: { api: ApiClient; app: DataAppDetail }) {
+  const brand = useBrand()
+  const channelLabel = channelLabels(brand.full)
   const queryClient = useQueryClient()
   const slug = app.slug
-  const alerts = useQuery({
-    queryKey: ALERTS_KEY(slug),
-    queryFn: () => unwrap(api.GET('/api/data-apps/{slug}/alerts', { params: { path: { slug } } })),
-    retry: false,
-  })
+  const alerts = useAlertsQuery(api, slug)
   const deliveries = useQuery({
     queryKey: DELIVERIES_KEY(slug),
     queryFn: () =>
@@ -90,7 +89,7 @@ export function AlertsSection({ api, app }: { api: ApiClient; app: DataAppDetail
 
   const refresh = () =>
     Promise.all([
-      queryClient.invalidateQueries({ queryKey: ALERTS_KEY(slug) }),
+      queryClient.invalidateQueries({ queryKey: ALERTS_QUERY_KEY(slug) }),
       queryClient.invalidateQueries({ queryKey: DELIVERIES_KEY(slug) }),
       queryClient.invalidateQueries({ queryKey: DETAIL_QUERY_KEY(slug) }),
     ])
@@ -249,7 +248,7 @@ export function AlertsSection({ api, app }: { api: ApiClient; app: DataAppDetail
       header: 'Send to',
       cell: (d) => (
         <>
-          {CHANNEL_LABEL[d.channel] ?? d.channel}
+          {channelLabel[d.channel] ?? d.channel}
           {d.target && d.channel === 'slack' ? (
             <>
               {' '}
@@ -299,7 +298,7 @@ export function AlertsSection({ api, app }: { api: ApiClient; app: DataAppDetail
             disabled={update.isPending}
             onCheckedChange={(checked) => update.mutate({ bell: checked === true })}
           />
-          <Label htmlFor="dda-alert-bell">Agnes bell</Label>
+          <Label htmlFor="dda-alert-bell">{brand.full} bell</Label>
         </div>
         {(settings.telegram_status === 'ready' || settings.telegram) && (
           <div className="tw:flex tw:items-center tw:gap-2">
@@ -448,12 +447,12 @@ export function AlertsSection({ api, app }: { api: ApiClient; app: DataAppDetail
         </div>
         {testResults && testResults.length === 0 && (
           <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-            Nothing to send to: turn on the Agnes bell or add a destination first.
+            Nothing to send to: turn on the {brand.full} bell or add a destination first.
           </p>
         )}
         {testResults?.map((r) => (
           <p key={`${r.channel}:${r.target ?? ''}`} className="tw:m-0 tw:text-sm">
-            {CHANNEL_LABEL[r.channel] ?? r.channel}
+            {channelLabel[r.channel] ?? r.channel}
             {r.target && r.channel === 'slack' ? ` ${r.target}` : ''}:{' '}
             <StatusCell status={r.status} error={r.error} />
           </p>

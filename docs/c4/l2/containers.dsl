@@ -86,7 +86,7 @@ computersRunner = container "computers-runner" "The only container that talks to
     tags "Infrastructure"
 }
 
-computersHost = container "Computers host setup" "scripts/ops/agnes-computers-host.sh, run by every auto-upgrade tick while features.computers_enabled is on: installs and prepares Incus, keeps the egress rules and the computers sidecar, and builds the agnes-computer image in a detached background process when none fits the running release and cloud-init.yaml (not when computers.image pins one), then deletes the older image of that flavour." "bash, Incus CLI" {
+computersHost = container "Computers host setup" "scripts/ops/agnes-computers-host.sh, run by every auto-upgrade tick (by a cron line of its own where upgrades are manual) while features.computers_enabled is on: installs and prepares Incus, creates a missing pool on the dedicated Computers disk or recovers a btrfs pool from there after a VM replacement (a pool on the boot disk is not protected), keeps the egress rules and the computers sidecar, and builds the agnes-computer image in a detached background process when none fits the running release and cloud-init.yaml (not when computers.image pins one), then deletes the older image of that flavour." "bash, Incus CLI" {
     tags "Infrastructure"
 }
 
@@ -139,6 +139,10 @@ extracts = container "Extracts tree" "/data/extracts/<source>/extract.duckdb plu
 }
 
 analytics = container "Analytics plane" "legacy: a file rebuilt and swapped in atomically; ducklake: catalog in Postgres (required for any role split; a single process may fall back to a DuckDB-file catalog), per-source copy-ingest, readers hold one attach and get MVCC snapshots." "DuckDB | DuckLake" {
+    tags "Datastore"
+}
+
+computersPool = container "Computers pool" "The Incus storage pool agnes: every computer's home volume, machine disk and snapshots, and the computer images. As a btrfs pool on the dedicated Computers disk it survives a VM replacement; as a file on the boot disk it is lost with the VM." "Incus storage pool, btrfs" {
     tags "Datastore"
 }
 

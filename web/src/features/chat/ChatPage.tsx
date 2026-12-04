@@ -280,10 +280,8 @@ export interface ChatPageProps {
   sendWhileAnswering?: boolean
   voice: Bootstrap['voice']
   agentPanel: boolean
-  agentFirstPrompts?: boolean
   agentChatSetup?: boolean
   agentTopics?: boolean
-  quickChoices?: boolean
   questionOffers?: boolean
   decisionOffers?: boolean
   onCreated: (chatId: string) => void
@@ -417,9 +415,7 @@ export const ChatPage = ({
   sendWhileAnswering = false,
   voice,
   agentPanel,
-  agentFirstPrompts = false,
   agentChatSetup = false,
-  quickChoices = false,
   questionOffers = false,
   decisionOffers = false,
   onCreated,
@@ -1146,7 +1142,7 @@ export const ChatPage = ({
     client,
     chatId,
     sessions: sessions.data,
-    ready: !session.loading && active && host?.revealed !== false,
+    ready: host === null && !session.loading && active,
     quiet: () => !draft.value.trim() && !session.state.turnInFlight,
   })
 
@@ -1356,9 +1352,7 @@ export const ChatPage = ({
   const mode = landingMode({ workflow, embeddedAgent, started: started || handingOff })
   const showLanding = mode !== 'none'
   const firstPromptsAgent =
-    agentFirstPrompts && embeddedAgent !== null && !started && !handingOff && !showLanding
-      ? embeddedProfile
-      : null
+    embeddedAgent !== null && !started && !handingOff && !showLanding ? embeddedProfile : null
 
   const lookingForMain = usePaneMainConversation({
     client,
@@ -1390,6 +1384,11 @@ export const ChatPage = ({
     streaming: session.state.turnInFlight,
     off: readOnly || paused || agentsPending || lookingForMain,
   })
+  const modelAsking = modelChoice.asking !== null
+  const cancelModelSwitch = modelChoice.cancel
+  useEffect(() => {
+    if (session.state.turnInFlight && modelAsking) cancelModelSwitch()
+  }, [session.state.turnInFlight, modelAsking, cancelModelSwitch])
   useEffect(() => {
     modelRef.current = modelChoice
   })
@@ -1937,7 +1936,6 @@ export const ChatPage = ({
     brand: agent.label,
     client,
     memory: userMemory?.on === true,
-    quickChoices,
     focusComposer: () => textareaRef.current?.focus(),
     onApproval: session.decide,
     onAdminChange: session.decideAdminChange,
@@ -2038,12 +2036,8 @@ export const ChatPage = ({
       }
       dialog={tool === 'artifact' && canArtifacts.data !== true ? null : tool}
       onDialogChange={setTool}
-      model={
-        <>
-          <ApprovalLevelPicker level={approvalLevel.level} failed={approvalLevel.failed} />
-          <ModelPicker choice={modelChoice} busy={busy || session.state.turnInFlight} />
-        </>
-      }
+      approvals={<ApprovalLevelPicker level={approvalLevel.level} failed={approvalLevel.failed} />}
+      model={<ModelPicker choice={modelChoice} busy={busy || session.state.turnInFlight} />}
       call={
         target ? (
           <CallButton
@@ -2588,6 +2582,7 @@ export const ChatPage = ({
                 }}
                 onDiscard={session.discard}
                 onContinue={readOnly ? null : () => session.sendFromCard('continue')}
+                pluginCheck={readOnly ? null : session.pluginCheck}
                 onFeedback={feedback}
                 onAskAgain={askAgain}
                 onAskAgainMessage={readOnly ? null : session.askAgain}
@@ -2604,7 +2599,7 @@ export const ChatPage = ({
                 runCardApi={api}
                 onRunDetails={openRunFacts}
                 pinToHome={pinToHome ? pinHome : undefined}
-                onBadAnswer={quickChoices ? badAnswer : undefined}
+                onBadAnswer={badAnswer}
                 canFixAnswer={!readOnly && !paused && !busy}
                 resultOnly={proposeEdits}
                 artifactCards={{ artifacts: artifactsClient, origin: readerOrigin }}

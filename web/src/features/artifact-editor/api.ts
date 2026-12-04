@@ -1,6 +1,7 @@
 import type { ApiClient } from '../../api/client'
 import { ApiError, unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
+import { currentBrand } from '../../brand'
 import type { EditorMode } from './frontMatter'
 
 export type WorkingCopy = components['schemas']['WorkingCopyOut']
@@ -98,13 +99,14 @@ export function isUpgrading(error: unknown): boolean {
   return error instanceof ApiError && errorBody(error).error === 'server_upgrading'
 }
 
-export const UPDATING_STATUS = 'Agnes is updating — your changes will be saved'
-export const UPDATING_RETRY = 'Agnes is updating, try again in a minute.'
-export const UNREACHABLE_STATUS =
-  'Agnes is not reachable right now — your changes will be saved when it is back'
-export const UNREACHABLE_RETRY = 'Agnes is not reachable right now, try again in a minute.'
-export const STILL_UNREACHABLE =
-  "Still can't reach Agnes. Your changes are kept in this browser; don't close the tab."
+export const updatingStatus = (brand: string) => `${brand} is updating — your changes will be saved`
+export const updatingRetry = (brand: string) => `${brand} is updating, try again in a minute.`
+export const unreachableStatus = (brand: string) =>
+  `${brand} is not reachable right now — your changes will be saved when it is back`
+export const unreachableRetry = (brand: string) =>
+  `${brand} is not reachable right now, try again in a minute.`
+export const stillUnreachable = (brand: string) =>
+  `Still can't reach ${brand}. Your changes are kept in this browser; don't close the tab.`
 
 export function errorCode(error: unknown): string {
   return errorBody(error).error ?? ''
@@ -115,8 +117,8 @@ export function isNetworkError(error: unknown): boolean {
 }
 
 export function readableError(error: unknown, fallback: string): string {
-  if (isUpgrading(error)) return UPDATING_RETRY
-  if (isTransient(error)) return UNREACHABLE_RETRY
+  if (isUpgrading(error)) return updatingRetry(currentBrand().full)
+  if (isTransient(error)) return unreachableRetry(currentBrand().full)
   const body = errorBody(error)
   if (body.message) return body.hint ? `${body.message} (${body.hint})` : body.message
   if (error instanceof ApiError) return `${fallback} (HTTP ${error.status})`

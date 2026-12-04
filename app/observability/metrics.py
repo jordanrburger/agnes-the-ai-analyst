@@ -1146,3 +1146,40 @@ def artifact_live_phase(phase: str) -> Iterator[None]:
         yield
     finally:
         record_artifact_live_phase(phase, time.perf_counter() - started)
+
+
+artifact_viewer_ledger_accesses_total = Counter(
+    "agnes_artifact_viewer_ledger_accesses_total",
+    "Reads and writes of the per-reader live-data keys (results, ledgers, inputs, fetches), by the consumer "
+    "that made them and the operation, counted per attempt including misses and failures.",
+    ["consumer", "op", "role"],
+    registry=REGISTRY,
+)
+
+ARTIFACT_LEDGER_CONSUMERS = (
+    "reader_snapshot",
+    "refresh_viewer",
+    "agent_access",
+    "agent_unsupported",
+    "home_pins",
+    "monitoring",
+    "prepared_numbers",
+    "numbers_page",
+    "chat_grounding",
+    "render_trace",
+    "action_inputs",
+    "certified_input",
+    "unattributed",
+)
+_ARTIFACT_LEDGER_OPS = ("read", "write")
+
+
+def record_artifact_viewer_ledger_access(consumer: str, op: str) -> None:
+    try:
+        artifact_viewer_ledger_accesses_total.labels(
+            consumer=consumer if consumer in ARTIFACT_LEDGER_CONSUMERS else "unattributed",
+            op=op if op in _ARTIFACT_LEDGER_OPS else "write",
+            role=role_label(),
+        ).inc()
+    except Exception:
+        logger.exception("metrics: failed to record an artifact ledger access")

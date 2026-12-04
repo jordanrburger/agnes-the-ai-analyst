@@ -419,6 +419,17 @@ def _seed_sessions_by_age():
         )
         conn.execute(
             sa.text(
+                "INSERT INTO usage_events (id, session_id, session_file, username, user_id, event_type, source, "
+                "occurred_at, processor_version) "
+                "VALUES ('e-' || :s, :s, :f, :u, :uid, 'tool_use', 'builtin', now() - make_interval(days => :age), 1)"
+            ),
+            [
+                {"f": f"{uid}/{sid}.jsonl", "s": sid, "u": name, "uid": uid, "age": age}
+                for sid, name, uid, age in sessions
+            ],
+        )
+        conn.execute(
+            sa.text(
                 "INSERT INTO private_client_sessions (client_session_id, user_id, marked_at) VALUES (:s, :u, now())"
             ),
             {"s": "s-b-private", "u": "ub"},
@@ -434,7 +445,7 @@ def _everyone_query(sql, **extra):
         is_admin=False,
         sql=sql,
         limit=100,
-        shared_tables=frozenset({"agnes_sessions_everyone"}),
+        shared_tables=frozenset({"agnes_sessions_everyone", "agnes_telemetry_everyone"}),
         **extra,
     )[1]
 
@@ -457,6 +468,10 @@ def test_filter_lets_a_query_over_the_row_cap_read_only_matching_rows_pg(_env, m
         for plan_only in (False, True):
             with pytest.raises(access.InternalAccessError, match="time range on started_at"):
                 _everyone_query(unfiltered, plan_only=plan_only)
+    events = "SELECT COUNT(*) FROM agnes_telemetry_everyone WHERE occurred_at >= now() - INTERVAL 7 DAY"
+    assert _everyone_query(events) == [(3,)]
+    with pytest.raises(access.InternalAccessError, match="occurred_at"):
+        _everyone_query("SELECT COUNT(*) FROM agnes_telemetry_everyone")
 
 
 @pytest.mark.pg_only

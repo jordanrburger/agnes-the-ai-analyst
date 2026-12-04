@@ -1,6 +1,7 @@
 import { formatBytes, formatNumber } from '../../patterns/numberFormat'
 import { pluralize } from '../../patterns/pluralize'
 import type { AgentAccessProblem } from './types'
+import { currentBrand } from '../../brand'
 
 const FIX = 'Fix agnes-config/views.json, deploy the app, then sync again.'
 const FILE_MAX_BYTES = 262144
@@ -48,7 +49,7 @@ const MESSAGES: Record<string, Message> = {
   manifest_missing: () =>
     "agnes-config/views.json is not in the app's deployed version. The description is read from the version that is running, not from a draft or an undeployed commit. Commit the file, deploy the app, then sync again.",
   manifest_external_repo: () =>
-    'This app is hosted from an external repository, and Agnes reads a description only from the repository it hosts itself. Agents cannot read this app.',
+    `This app is hosted from an external repository, and ${currentBrand().full} reads a description only from the repository it hosts itself. Agents cannot read this app.`,
   views_file_unreadable: () =>
     "agnes-config/views.json could not be read from the app's deployed version. Check that the file is saved as UTF-8 JSON, then deploy and sync again.",
   app_not_running: () =>
@@ -81,7 +82,7 @@ const MESSAGES: Record<string, Message> = {
   view_sql_not_a_select: (f) =>
     `${named('view', f)} must be one read-only SELECT statement. ${FIX}`,
   view_sql_placeholder_unsupported: (f) =>
-    `The SQL of ${named('view', f)} uses a placeholder Agnes cannot fill${f.sql_placeholder ? ` (${f.sql_placeholder})` : ''}. Use :name with 1–64 lowercase letters, digits or underscores, starting with a letter. ${FIX}`,
+    `The SQL of ${named('view', f)} uses a placeholder ${currentBrand().full} cannot fill${f.sql_placeholder ? ` (${f.sql_placeholder})` : ''}. Use :name with 1–64 lowercase letters, digits or underscores, starting with a letter. ${FIX}`,
   view_sql_undeclared_parameter: (f) =>
     `${named('view', f)} uses ${f.parameters ?? 'a parameter'} in its SQL but does not declare it under "parameters". ${FIX}`,
   view_parameter_unused: (f) =>
@@ -135,7 +136,7 @@ const MESSAGES: Record<string, Message> = {
   metric_invalid: () => `A metric needs a "name" and a "label". ${FIX}`,
   chart_invalid: () => `A chart needs a "name" and a "title". ${FIX}`,
   ui_invalid: (f) =>
-    `The "ui" section has keys Agnes does not know${f.keys ? `: ${f.keys}` : ''}. It may hold only "targets". ${FIX}`,
+    `The "ui" section has keys ${currentBrand().full} does not know${f.keys ? `: ${f.keys}` : ''}. It may hold only "targets". ${FIX}`,
   ui_target_invalid: (f) =>
     `${f.target ? `UI target "${f.target}"` : 'A UI target'} is not valid${about(f)}${f.keys ? `: unknown keys ${f.keys}` : ''}${f.expected ? `: ${f.expected}` : ''}. ${FIX}`,
   ui_target_name_invalid: () =>

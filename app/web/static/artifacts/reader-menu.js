@@ -596,7 +596,7 @@ html.agnes-presenting .pubmenu-notice { display: none; }
   }
   var linkUrl = copyUrl;
   var suppliedShareUrl = script.getAttribute("data-share-url") || "";
-  if (copyUrl === origin + base && /^https?:\/\/[^\/?#]+\/a\/[a-z]+(?:-[a-z]+){3}$/.test(suppliedShareUrl)) {
+  if ((copyUrl === origin + base || copyUrl === origin + base + "?latest=1") && /^https?:\/\/[^\/?#]+\/a\/[a-z]+(?:-[a-z]+){3}$/.test(suppliedShareUrl)) {
     linkUrl = suppliedShareUrl;
   }
 
@@ -1277,7 +1277,7 @@ html.agnes-presenting .pubmenu-notice { display: none; }
         "leave comments; " + origin + "/llms.txt is a plain-language orientation.";
       if (pageId) {
         text = (docTitle ? docTitle + "\n" : "") + url + "\n\nRead the Markdown companion at " +
-          origin + base + "/export/markdown" + (version ? "?version=" + encodeURIComponent(version) : "") + ".";
+          origin + base + "/export/markdown.";
       }
       function fallback() {
         /* Clipboard denied (or absent): reveal the text to copy by hand. */

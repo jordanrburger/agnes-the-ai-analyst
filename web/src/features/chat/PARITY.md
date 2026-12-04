@@ -67,7 +67,7 @@ the reason.
 - [x] Long message collapses with "Show more" / "Show less" — `maybeMakeCollapsible`
 - [x] Copy message button, toasts "Answer copied" / "Couldn't copy to clipboard" — `attachMessageActions` (React: design-system `AnswerActions` copies; "Message copied" from `onCopy` once the copy succeeded, "Couldn't copy to clipboard" from `onCopyError`, design 17.1.0, TEAG-1078)
 - [x] "Ask the same question again" on the latest answer — `attachMessageActions`, `_markLatestAssistant` (decided, TEAG-3236: removed; the person sends the question again)
-- [x] Feedback "Good answer" / "Bad answer"; bad opens "What was wrong? (optional)" sent on Enter — `buildFeedbackControls` (design-system `AnswerActions`). With `quick_choices` the React chat opens the "What was wrong?" card instead (`QuickFeedbackCard`: reasons, comment, report to the admins, Send and fix the answer); the classic look keeps the comment box
+- [x] Feedback "Good answer" / "Bad answer"; bad opens "What was wrong? (optional)" sent on Enter — `buildFeedbackControls` (design-system `AnswerActions`). The React chat opens the "What was wrong?" card instead (`QuickFeedbackCard`: reasons, comment, report to the admins, Send and fix the answer); the classic look keeps the comment box
 - [x] Feedback errors "Couldn't send feedback." / "Feedback needs the Postgres app-state backend." — `submitFeedback`
 - [x] Interrupted answer rows show the outcome ("This answer was interrupted — ask again if you still need it", "Not answered" with a Send again button that resends the unanswered message, "Stopped") — `_isInterruptedRow`, `_interruptedReason`, `TURN_OUTCOME_COPY` (React: history notes, plus the outcome copy from `turn_state` frames and the turn watcher)
 - [x] An answer stopped so a message sent meanwhile is answered with it (`turn_merged`, switch `chat_merge_follow_ups`) disappears before the merged answer streams — `_dropUnfinishedAnswer` (React: `turn_merged` in `transcriptReducer.ts`)
@@ -117,6 +117,7 @@ the reason.
 - [x] Close 1000: no reconnect — `wsCloseAction`
 - [x] `ready` / `runner_ready` clear the status and correct the guessed turn state — `handleFrame`
 - [x] `session_plugins_changed`: read-only conversation, composer paused, warning, no reconnect — `_markSessionReadOnly`, `_requireResumableSession`
+- [x] `session_plugins_unverifiable`: conversation paused, not read-only; a short notice (`PLUGINS_UNVERIFIABLE_NOTICE`) whose Details carry the server's reason and who can fix it (`pluginCheckDetail`), offering Continue without plugins (only when the frame's `actions` lists it; an agent paused for its deactivated owner offers only Retry) and Retry, both reconnect — `holdForPluginCheck`, `pluginCheck`; a deleted agent is refused with `agent_deleted` instead, read-only — `READ_ONLY_COPY`
 - [x] `agent_access` error: "You no longer have access to this agent, so it cannot answer here.", no reconnect — `handleFrame`, `_agentAccessRevoked`
 - [x] 401: "Your session expired — taking you to sign in…", then `/login?next=` — `handleExpiredSession`
 - [x] 403: view-as read-only copy, "This agent is paused.", "This agent is paused: its owner's account is deactivated.", no chat access — `handleExpiredSession`
@@ -466,7 +467,7 @@ Ticked only once React /chat renders it through her patterns on AIKit (agreed on
 - [x] @ mentions (React: AIKit `PromptInput` `mentions`; tables from `/api/catalog/tables`, artifacts from `/api/artifacts`, people for admins from `/api/users`; the pick inserts the `@Label [kind:id]` token the Jinja head writes, `mentions.ts`)
 - [x] Ask anywhere (⇧⌘O) with its context chip (React: her `AskPalette` island is already mounted by the rail on `/chat`; the sent question's "About" chip is parsed by `askContextBlock.ts` and drawn as a `ResourceChip` link)
 - [x] Failed answers that read calmly and survive a reload (React: a `turn_failed` history marker becomes a notice in `chatErrorCopy` words with Retry, and live error notices offer Retry too; `chatErrorRetryable` is the Jinja rule)
-- [x] Her `Composer` theming our `PromptInput`, and `AskPalette` (React: `AskPalette` is in; `PromptInput` wears her `Composer` box through `shellClassName={composerShellClass}` from `patterns/Composer`, inside her `AiBeam`, whose ready ring follows `onFocusChange`; @keboola/design 15.1)
+- [x] Her `Composer` theming our `PromptInput`, and `AskPalette` (React: `AskPalette` is in; `PromptInput` wears her `Composer` box through `shellClassName={composerShellClass}` from `patterns/Composer`, inside her `AiBeam`, which beams only while an answer runs; two rows via `composerShellStackedClass`; @keboola/design 15.1)
 - [x] #5341 status language (React: every chat use of `StatusMark`, `Note` and `StateView` was re-checked against #5341 and already uses its words and shapes: loading and failure states over `StateView`; the new trail marks a failed step with `StatusMark` tone `failed`)
 
 ## Flip gate — new-look layout (Evgeniia)
@@ -528,7 +529,7 @@ Ticked only once React /chat renders it through her patterns on AIKit (agreed on
 
 ## Not ported (decided)
 
-- [ ] "Allow for session" approval button (decided: removed in #4196; history still labels old `allow_session` decisions). Back behind `quick_choices` as "… and don't ask again in this chat" (TEAG-1523), offered only when the request frame allows it (`allow_session !== false`, never on a plan)
+- [ ] "Allow for session" approval button (decided: removed in #4196; history still labels old `allow_session` decisions). Back as "… and don't ask again in this chat" (TEAG-1523), offered only when the request frame allows it (`allow_session !== false`, never on a plan)
 - [ ] Approval expiry countdown (decided: deferred)
 - [ ] Separate Stop button (decided: replaced by the design system's single send/stop button)
 - [ ] IME Enter guard (decided: dropped)

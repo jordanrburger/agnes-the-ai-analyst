@@ -1,9 +1,10 @@
 import type { CatalogEntry } from './types'
+import { ORDER_LABELS } from '../../patterns/indexDisplay'
 
 export type CatalogSort = 'name' | 'category'
 
 export const SORT_LABELS: Record<CatalogSort, string> = {
-  name: 'Name A–Z',
+  name: ORDER_LABELS.name,
   category: 'Category',
 }
 

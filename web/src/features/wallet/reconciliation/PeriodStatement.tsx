@@ -4,6 +4,7 @@ import type { LedgerKind, PeriodBounds, ReconciliationPeriod } from '../api/reco
 import { AsOf, money } from '../ui'
 import { completenessText, periodText } from './period'
 import { countText } from './text'
+import { useBrand } from '../../../brand'
 
 interface StatementLine {
   key: string
@@ -114,6 +115,7 @@ export interface PeriodStatementProps {
 }
 
 export function PeriodStatement({ period, bounds }: PeriodStatementProps) {
+  const brand = useBrand()
   return (
     <section aria-label="Period statement" className="tw:flex tw:flex-col tw:gap-3">
       <p className="tw:m-0">
@@ -126,7 +128,7 @@ export function PeriodStatement({ period, bounds }: PeriodStatementProps) {
       <AsOf at={period.as_of} timezone={period.timezone} />
       {period.recorded_basis_entries > 0 && (
         <Note tone="warn">
-          {`${countText(period.recorded_basis_entries, 'entry in this period is', 'entries in this period are')} dated by when Agnes recorded them, not by the chain: they were written before chain dates were kept. A recording time can be later than the chain event, so such an entry may fall in a later period than the money moved.`}
+          {`${countText(period.recorded_basis_entries, 'entry in this period is', 'entries in this period are')} dated by when ${brand.full} recorded them, not by the chain: they were written before chain dates were kept. A recording time can be later than the chain event, so such an entry may fall in a later period than the money moved.`}
         </Note>
       )}
       <IndexBody<StatementLine>

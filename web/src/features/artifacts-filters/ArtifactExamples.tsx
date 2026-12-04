@@ -10,6 +10,7 @@ import { MakeScene, useTyped, type SceneKey } from './MakeScenes'
 import { useDialogOpenerFocus } from '../../patterns/DialogShell'
 import { useLookNext } from '../../patterns/look'
 import { copyText } from '../../patterns/useCopy'
+import { useBrand } from '../../brand'
 
 export type ExampleKey = SceneKey
 
@@ -46,7 +47,7 @@ export const LIBRARY_PATH = '/library'
 const DOCS = '/marketplace/curated/agnes-builtin/artifact-publisher/skill/'
 const APP_DOCS = '/marketplace/curated/agnes-builtin/data-app-builder/skill/agnes-data-apps-extras'
 
-export const MADE_HERE = 'Ask Agnes for a page to read or an app to use.'
+export const madeHere = (brand: string) => `Ask ${brand} for a page to read or an app to use.`
 const PAGES_ONLY =
   'One stable link, every version kept, shared with exactly the people who should read it.'
 
@@ -267,6 +268,7 @@ function Hero({
   origin?: string | null
   apps: boolean
 }) {
+  const brand = useBrand()
   return (
     <Card
       bordered
@@ -295,7 +297,7 @@ function Hero({
           style={{ color: T.textSecondary, margin: '0 0 18px', maxWidth: '60ch', lineHeight: 1.55 }}
         >
           {apps
-            ? MADE_HERE
+            ? madeHere(brand.full)
             : 'One stable link, every version kept, shared with exactly the people who should read it, and readable by their assistants too.'}
         </p>
         <div className="tw:mb-3 tw:flex tw:flex-wrap tw:gap-2">
@@ -523,6 +525,7 @@ function NextArtifactExamplesButton({
   guide,
   onGuideNeeded,
 }: ArtifactExamplesButtonProps) {
+  const brand = useBrand()
   const examples = examplesFor(apps)
   const title = apps ? 'What can you make here?' : 'What can artifacts do?'
   const [open, setOpen] = useState(false)
@@ -590,7 +593,7 @@ function NextArtifactExamplesButton({
               size="small"
               onClick={() => window.location.assign(chatHref(picked.prompt))}
             >
-              Ask Agnes
+              Ask {brand.full}
               <ArrowRight aria-hidden size={14} />
             </Button>
           </span>
@@ -619,7 +622,9 @@ function NextArtifactExamplesButton({
       </Tooltip>
       <Modal open={open} onOpenChange={setOpen}>
         <Modal.Content size="large" data-artifact-examples="modal">
-          <Modal.Header description={apps ? MADE_HERE : PAGES_ONLY}>{title}</Modal.Header>
+          <Modal.Header description={apps ? madeHere(brand.full) : PAGES_ONLY}>
+            {title}
+          </Modal.Header>
           <Modal.Body>
             <div className="make-guide">
               <div className="make-guide__side">
@@ -673,14 +678,14 @@ interface ClassicArtifactExamplesProps {
   origin?: string | null
 }
 
-const CLASSIC_EXAMPLES: readonly ClassicExample[] = [
+const classicExamples = (brand: string): readonly ClassicExample[] => [
   {
     key: 'research',
     title: 'Research your agent presents to you',
     story:
       'Your assistant turns a deep research into a readable, versioned report, with a summary and keywords you can search later.',
     prompt:
-      'Using the Agnes artifact-publisher skill, publish my research on <topic> as an artifact: a readable report with a one-to-two sentence summary and a few keywords. Share it with <group> and send me the link.',
+      'Using the artifact-publisher skill, publish my research on <topic> as an artifact: a readable report with a one-to-two sentence summary and a few keywords. Share it with <group> and send me the link.',
     docs: DOCS + 'artifact-publisher',
     docsLabel: 'Publishing artifacts (skill)',
     showsGuide: false,
@@ -691,7 +696,7 @@ const CLASSIC_EXAMPLES: readonly ClassicExample[] = [
     story:
       'Notes and numbers you present from, shared with the attendees before the meeting. The same link on the screen and in their inbox.',
     prompt:
-      'Using the Agnes artifact-publisher skill, turn my notes for <meeting> into an artifact I can present from: the key numbers up front and one idea per section. Share it with <attendees group> and give me the link.',
+      'Using the artifact-publisher skill, turn my notes for <meeting> into an artifact I can present from: the key numbers up front and one idea per section. Share it with <attendees group> and give me the link.',
     docs: DOCS + 'artifact-publisher',
     docsLabel: 'Publishing and sharing (skill)',
     showsGuide: false,
@@ -702,7 +707,7 @@ const CLASSIC_EXAMPLES: readonly ClassicExample[] = [
     story:
       'One living document collecting customer feedback. Every round is a new version, every version is kept, and the diff shows what changed.',
     prompt:
-      "Using the Agnes artifact-publisher skill, start a living product-research artifact for <product or feature> and publish today's customer feedback as version 1 with a summary. Each time I bring new feedback, publish a new version and tell me what changed since the last one.",
+      "Using the artifact-publisher skill, start a living product-research artifact for <product or feature> and publish today's customer feedback as version 1 with a summary. Each time I bring new feedback, publish a new version and tell me what changed since the last one.",
     docs: DOCS + 'artifact-publisher',
     docsLabel: 'Versions and review (skill)',
     showsGuide: false,
@@ -713,18 +718,18 @@ const CLASSIC_EXAMPLES: readonly ClassicExample[] = [
     story:
       "Colleagues' assistants read it and leave comments. You and your assistant fold them into the next version and mark each one addressed.",
     prompt:
-      'Using the Agnes artifact-collaboration skill, go through the open comments on my artifact <link>, draft the next version that incorporates them and show me the changes. Once I approve, publish it and mark each comment addressed in that version.',
+      'Using the artifact-collaboration skill, go through the open comments on my artifact <link>, draft the next version that incorporates them and show me the changes. Once I approve, publish it and mark each comment addressed in that version.',
     docs: DOCS + 'artifact-collaboration',
     docsLabel: 'Collaboration and comments (skill)',
     showsGuide: false,
   },
   {
     key: 'live',
-    title: 'A live app on Agnes data',
+    title: `A live app on ${brand} data`,
     story:
       'A dashboard that refreshes from the catalog: the same numbers for a whole team, or each reader their own.',
     prompt:
-      'Using the Agnes artifact-live-data skill, build an artifact dashboard of <metric> by <dimension> from the Agnes catalog. Use shared mode so the whole team sees the same numbers (or viewer mode so each reader sees only their own) and share it with <group>.',
+      'Using the artifact-live-data skill, build an artifact dashboard of <metric> by <dimension> from the catalog. Use shared mode so the whole team sees the same numbers (or viewer mode so each reader sees only their own) and share it with <group>.',
     docs: DOCS + 'artifact-live-data',
     docsLabel: 'Live data (skill)',
     showsGuide: true,
@@ -735,7 +740,7 @@ const CLASSIC_EXAMPLES: readonly ClassicExample[] = [
     story:
       'Subscribe your agent to changes, for example to the travel policy, and get told what changed for you.',
     prompt:
-      'Using the Agnes artifact-publisher skill, watch the artifact <link to the travel policy> for new versions. Whenever it changes, read the diff against the version I last saw and tell me in two or three sentences what changed for me.',
+      'Using the artifact-publisher skill, watch the artifact <link to the travel policy> for new versions. Whenever it changes, read the diff against the version I last saw and tell me in two or three sentences what changed for me.',
     docs: DOCS + 'artifact-collaboration',
     docsLabel: 'Watching and collaboration (skill)',
     showsGuide: true,
@@ -1033,6 +1038,7 @@ export function ClassicArtifactExamples({
   note,
   origin,
 }: ClassicArtifactExamplesProps) {
+  const examples = classicExamples(useBrand().full)
   const [trying, setTrying] = useState<ClassicExample | null>(null)
   const tryExample = (example: ClassicExample) => {
     setTrying(example)
@@ -1051,7 +1057,7 @@ export function ClassicArtifactExamples({
       )}
       <ClassicHero narrow={narrow} origin={origin} />
       <ul className="tw:grid tw:gap-3" style={gridStyle(narrow, 260)}>
-        {CLASSIC_EXAMPLES.map((example) => (
+        {examples.map((example) => (
           <ClassicFullCard key={example.key} example={example} onTry={tryExample} />
         ))}
       </ul>
@@ -1091,14 +1097,15 @@ export function ClassicArtifactExamplesButton({
   onGuideNeeded?: () => void
   origin?: string | null
 }) {
+  const examples = classicExamples(useBrand().full)
   const [open, setOpen] = useState(false)
-  const [pickedKey, setPickedKey] = useState<ClassicExampleKey>(CLASSIC_EXAMPLES[0]!.key)
+  const [pickedKey, setPickedKey] = useState<ClassicExampleKey>(examples[0]!.key)
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle')
-  const picked = CLASSIC_EXAMPLES.find((e) => e.key === pickedKey) ?? CLASSIC_EXAMPLES[0]!
+  const picked = examples.find((e) => e.key === pickedKey) ?? examples[0]!
   const pick = (key: ClassicExampleKey) => {
     setPickedKey(key)
     setCopyState('idle')
-    if (CLASSIC_EXAMPLES.find((example) => example.key === key)?.showsGuide) onGuideNeeded?.()
+    if (examples.find((example) => example.key === key)?.showsGuide) onGuideNeeded?.()
   }
   const copy = () => {
     void copyText(picked.prompt, { copied: null, failed: null }).then((copied) =>
@@ -1183,7 +1190,7 @@ export function ClassicArtifactExamplesButton({
           size="icon-xs"
           aria-label="What can artifacts do?"
           onClick={() => {
-            pick(CLASSIC_EXAMPLES[0]!.key)
+            pick(examples[0]!.key)
             setOpen(true)
           }}
         >
@@ -1206,7 +1213,7 @@ export function ClassicArtifactExamplesButton({
                 label="Situations"
                 value={picked.key}
                 onChange={pick}
-                items={CLASSIC_EXAMPLES.map((example) => ({
+                items={examples.map((example) => ({
                   value: example.key,
                   title: example.title,
                   description: example.story,

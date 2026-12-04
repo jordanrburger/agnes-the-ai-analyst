@@ -345,16 +345,6 @@ def test_with_values_never_serves_a_value_after_access_ends(ctx, monkeypatch):
     assert pin["last_value"] is None
 
 
-@pytest.fixture
-def usage_on(monkeypatch):
-    from app import switches
-
-    real = switches.switch_value
-    monkeypatch.setattr(
-        switches, "switch_value", lambda name: name in ("home_dashboard", "home_usage_numbers") or real(name)
-    )
-
-
 def _finished_run(run_id: str, owner: str, finished_days_ago: int) -> None:
     import sqlalchemy as sa
 
@@ -370,7 +360,7 @@ def _finished_run(run_id: str, owner: str, finished_days_ago: int) -> None:
         )
 
 
-def test_usage_numbers_are_offered_by_scope(state_backend, seeded_app_both, usage_on):
+def test_usage_numbers_are_offered_by_scope(state_backend, seeded_app_both, home_on):
     _skip_unless_pg(state_backend)
     c = seeded_app_both["client"]
     admin, analyst = _auth(seeded_app_both["admin_token"]), _auth(seeded_app_both["analyst_token"])
@@ -383,15 +373,7 @@ def test_usage_numbers_are_offered_by_scope(state_backend, seeded_app_both, usag
     assert c.get("/api/me/home/usage/instance_questions", headers=admin).status_code == 200
 
 
-def test_usage_numbers_are_hidden_while_their_switch_is_off(state_backend, seeded_app_both, home_on):
-    _skip_unless_pg(state_backend)
-    c, tok = seeded_app_both["client"], _auth(seeded_app_both["admin_token"])
-    assert c.get("/api/me/home/tile-candidates", headers=tok).json()["usage"] == []
-    assert c.post("/api/me/home/pins/usage", json={"key": "my_questions"}, headers=tok).status_code == 404
-    assert c.get("/api/me/home/usage/my_questions", headers=tok).status_code == 404
-
-
-def test_usage_pin_roundtrip_counts_the_window_against_the_one_before(state_backend, seeded_app_both, usage_on):
+def test_usage_pin_roundtrip_counts_the_window_against_the_one_before(state_backend, seeded_app_both, home_on):
     _skip_unless_pg(state_backend)
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     _finished_run("run-now", "analyst1", 1)

@@ -470,13 +470,18 @@ def brief(user: Any, limit: int = 25, cursor: str | None = None, client_id: str 
     selection = repo.selection(uid)
     chosen_sets = set(selection["set_ids"])
     chosen_indicators = set(selection["indicator_ids"])
-    receipts = {(row["finding_id"], row["attention_revision"]) for row in repo.delivery_receipts(uid, client_id)}
+    candidate_sets = repo.list_sets(selection=selection) if chosen_sets or chosen_indicators else []
+    receipts = (
+        {(row["finding_id"], row["attention_revision"]) for row in repo.delivery_receipts(uid, client_id)}
+        if candidate_sets
+        else set()
+    )
     sets = []
     findings = []
     evaluations: dict[str, dict] = {}
     terms = _fold_search(query).split()
     now = datetime.now(UTC)
-    for row in repo.list_sets():
+    for row in candidate_sets:
         if not may_read_set(row, user):
             continue
         indicators = repo.list_indicators(row["id"])

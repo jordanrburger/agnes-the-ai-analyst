@@ -87,6 +87,8 @@ export const RULES: readonly {
   hint: string
   on: string
   off: string
+  standard: boolean
+  changed: string
 }[] = [
   {
     key: 'comments_open',
@@ -94,6 +96,8 @@ export const RULES: readonly {
     hint: 'Off: only Commenters and Editors may comment.',
     on: 'Anyone who can open it may comment.',
     off: 'Only Commenters and Editors may comment.',
+    standard: true,
+    changed: 'Only Commenters and Editors comment',
   },
   {
     key: 'comments_visible',
@@ -101,6 +105,8 @@ export const RULES: readonly {
     hint: 'Off: each person sees only their own comments; Editors see all.',
     on: 'Comments are visible to everyone who can open it.',
     off: 'Each person sees only their own comments; Editors see all.',
+    standard: true,
+    changed: 'Comments private',
   },
   {
     key: 'form_responses',
@@ -108,6 +114,8 @@ export const RULES: readonly {
     hint: 'On: the document can offer a send button; the reader confirms every answer, which is stored as a comment.',
     on: 'The document may ask readers to send answers.',
     off: 'The document cannot ask readers to send answers.',
+    standard: false,
+    changed: 'Asks for answers',
   },
   {
     key: 'live_cursors',
@@ -115,8 +123,18 @@ export const RULES: readonly {
     hint: 'Readers see each other’s cursors. Needs the reader menu on.',
     on: 'Readers see each other’s cursors.',
     off: 'Readers do not see each other’s cursors.',
+    standard: true,
+    changed: 'No live cursors',
   },
 ]
+
+export const changedRules = (rules: RuleState): string[] =>
+  RULES.filter((rule) => rules[rule.key] !== undefined && rules[rule.key] !== rule.standard).map(
+    (rule) => rule.changed,
+  )
+
+export const rulesSummary = (rules: RuleState): string =>
+  changedRules(rules).join(' · ') || 'Default rules'
 
 export const MIN_LINK_PASSWORD_LENGTH = 8
 

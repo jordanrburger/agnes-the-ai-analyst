@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import type { components } from '../../api/schema'
+import { currentBrand } from '../../brand'
 
 export type SsoTestResult = components['schemas']['SsoTestResult']
 
@@ -79,14 +80,14 @@ function bindingRefusal(refusal: string): ReactNode {
   if (refusal === 'deactivated')
     return (
       <>
-        The claims are valid, but the Agnes account this login resolves to is{' '}
+        The claims are valid, but the {currentBrand().full} account this login resolves to is{' '}
         <strong>deactivated</strong> — a real sign-in would be refused.
       </>
     )
   if (refusal === 'sso_identity_conflict')
     return (
       <>
-        The claims are valid, but this mailbox’s Agnes account is already bound to a{' '}
+        The claims are valid, but this mailbox’s {currentBrand().full} account is already bound to a{' '}
         <strong>different</strong> external identity at the same provider — a real sign-in would be
         refused (<code>sso_identity_conflict</code>); unlink the stale identity or deactivate the
         account.

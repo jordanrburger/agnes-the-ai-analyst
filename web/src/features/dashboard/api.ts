@@ -35,6 +35,7 @@ export interface ArtifactAccess {
 }
 
 export const PINS_KEY = ['home-dashboard', 'pins'] as const
+export const CANDIDATES_KEY = ['home-dashboard', 'tile-candidates'] as const
 const RECENT_ARTIFACTS = 4
 export const UPDATES_FETCH = 50
 
@@ -59,7 +60,6 @@ export interface HomeSummary {
 export interface HomeFeatures {
   artifacts: boolean
   agents: boolean
-  guidedAdd?: boolean
 }
 
 export const ALL_FEATURES: HomeFeatures = { artifacts: true, agents: true }
@@ -204,10 +204,18 @@ export function homeDashboardApi(api: ApiClient, features: HomeFeatures = ALL_FE
           params: { path: { slug: app, metric }, query: { refresh } },
         }),
       ),
-    tileData: (artifactId: string, name: string): Promise<TileData> =>
+    candidateValue: (artifactId: string, name: string): Promise<TileData> =>
+      unwrap(
+        api.GET('/api/me/home/candidates/{artifact_id}/{name}/value', {
+          params: { path: { artifact_id: artifactId, name } },
+        }),
+      ),
+    pinValue: (pinId: string): Promise<TileData> =>
+      unwrap(api.GET('/api/me/home/pins/{pin_id}/value', { params: { path: { pin_id: pinId } } })),
+    tileData: (artifactId: string, name: string, compute = true): Promise<TileData> =>
       unwrap(
         api.GET('/api/artifacts/{artifact_id}/data/{name}', {
-          params: { path: { artifact_id: artifactId, name } },
+          params: { path: { artifact_id: artifactId, name }, query: { compute } },
         }),
       ),
     artifactAccess: async (artifactId: string): Promise<ArtifactAccess> => {

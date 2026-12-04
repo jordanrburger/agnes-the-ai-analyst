@@ -72,6 +72,9 @@ MigrationTask = GenericCopyTask
 # (the inspector would need a live connection), so we maintain an explicit
 # map for tables whose PK is NOT a single column named "id".
 _PK_COLUMNS: dict[str, list[str]] = {
+    "instance_mirror_cursors": ["entity"],
+    "instance_mirror_people": ["source_user_id"],
+    "instance_mirror_samples": ["source", "thread_id"],
     "agent_responsibilities": ["agent_id", "position"],
     "chat_outside_values": ["session_id", "value_hash"],
     "directory_admin_edits": ["person_id", "field"],
@@ -97,6 +100,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "brain_conflict_comments": ["proposal_id"],
     "brain_test_data": ["run_id"],
     "brain_score_stories": ["set_id"],
+    "brain_score_story_results": ["run_id", "position"],
     "workflow_job_links": ["root_run_id", "invocation_key"],
     "workflow_run_inputs": ["run_id"],
     "workflow_run_event_sequences": ["root_run_id"],
@@ -126,6 +130,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "chat_channel_read_marks": ["thread_id", "user_id"],
     "personal_agent_spend": ["attempt_id"],
     "artifact_editor_assist_spend": ["attempt_id"],
+    "artifact_comment_reactions": ["target_id", "user_id"],
     "admin_queue_backlog": ["queue_key", "item_id"],
     "notification_inbox_seen": ["user_id"],
     "chat_broker_tickets": ["token"],

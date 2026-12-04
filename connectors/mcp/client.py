@@ -451,13 +451,6 @@ def credential_origin(
     auth_method = (source.get("auth_method") or "").lower()
     transport = (source.get("transport") or "").lower()
     if auth_method == "oauth":
-        from src.agent_credentials import AgentCredentialUnavailable
-
-        try:
-            if _agent_credential_for_oauth_source(source, caller_agent_id):
-                return "agent"
-        except AgentCredentialUnavailable:
-            return "agent"
         source_id = source.get("id")
         if not source_id or not caller_user_id:
             return "none"
@@ -917,24 +910,6 @@ async def _resolve_oauth_access_token(
         )
 
 
-def _agent_credential_for_oauth_source(source: Dict[str, Any], caller_agent_id: Optional[str]) -> Optional[str]:
-    """The agent's own credential for an ``oauth`` source, or ``None`` when
-    it holds none.
-
-    The first rule of :func:`resolve_source_credential` holds on this branch
-    too: an agent with its own credential for the source rides THAT — as a
-    bearer token — never its owner's OAuth token, even when the source was
-    switched to ``auth_method='oauth'`` after the credential was stored. An
-    unreadable one raises ``AgentCredentialUnavailable`` (fail closed).
-    """
-    source_id = source.get("id")
-    if not source_id or not caller_agent_id:
-        return None
-    from src.agent_credentials import agent_mcp_credential
-
-    return agent_mcp_credential(caller_agent_id, source_id)
-
-
 async def _resolve_http_headers_async(
     source: Dict[str, Any],
     *,
@@ -946,9 +921,6 @@ async def _resolve_http_headers_async(
     every other auth method delegates unchanged to the sync helper."""
     auth_method = (source.get("auth_method") or "").lower()
     if auth_method == "oauth":
-        agent_token = _agent_credential_for_oauth_source(source, caller_agent_id)
-        if agent_token:
-            return {"Authorization": f"Bearer {agent_token}"}
         token = await _resolve_oauth_access_token(source, caller_user_id)
         return {"Authorization": f"Bearer {token}"} if token else {}
     return _build_http_headers(source, caller_user_id=caller_user_id, caller_agent_id=caller_agent_id)
@@ -1109,19 +1081,21 @@ class _Probe:
                 self.secrets.append(credential)
 
 
-def _personal_credential(source: Dict[str, Any], caller_user_id: Optional[str], caller_agent_id: Optional[str]) -> bool:
+def _credential_holder(
+    source: Dict[str, Any], caller_user_id: Optional[str], caller_agent_id: Optional[str]
+) -> Optional[str]:
     from src.agent_credentials import AgentCredentialUnavailable
 
     try:
         origin = credential_origin(source, caller_user_id=caller_user_id, caller_agent_id=caller_agent_id)
     except AgentCredentialUnavailable:
-        return True
+        return "agent"
     except Exception:  # noqa: BLE001
-        return False
+        return None
     if origin in ("user", "agent"):
-        return True
+        return origin
     per_user = (source.get("scope") or "shared").lower() == "per_user"
-    return origin == "none" and (per_user or (source.get("auth_method") or "").lower() == "oauth")
+    return "user" if origin == "none" and (per_user or (source.get("auth_method") or "").lower() == "oauth") else None
 
 
 _REJECT_AFTER_FRESH_TOKEN = timedelta(minutes=2)
@@ -1173,10 +1147,12 @@ async def _observe_failure(
     from src import mcp_source_health
 
     personal = False
+    agent_held = False
     fresh_refused = False
     if pinned is None and (probe.http_status in (401, 403) or mcp_source_health.is_auth_failure(exc)):
-        personal = await asyncio.to_thread(_personal_credential, source, caller_user_id, caller_agent_id)
-        if personal and (probe.http_status or mcp_source_health.http_status_of(exc)) == 401:
+        holder = await asyncio.to_thread(_credential_holder, source, caller_user_id, caller_agent_id)
+        personal, agent_held = holder is not None, holder == "agent"
+        if personal and not agent_held and (probe.http_status or mcp_source_health.http_status_of(exc)) == 401:
             fresh_refused = await asyncio.to_thread(
                 _reject_stored_oauth_sign_in,
                 source,
@@ -1189,6 +1165,7 @@ async def _observe_failure(
         probe.effective_phase(),
         probe.secrets,
         personal_credential=personal,
+        agent_credential=agent_held,
         fresh_credential_refused=fresh_refused,
         http_status=probe.http_status,
         credential_failure=probe.resolving_credential,

@@ -184,11 +184,11 @@ export function designSystemSel(row: DesignSystemRow): string {
 }
 
 function firstVersionPrompt(row: DesignSystemRow): string {
-  return `Build the first version of the Agnes design system ${row.slug} from our brand guidelines and our codebase. Follow the artifact-publisher skill and push the bundle with agnes design-system version ${row.slug} bundle.json.`
+  return `Build the first version of the design system ${row.slug} from our brand guidelines and our codebase. Follow the artifact-publisher skill and push the bundle with agnes design-system version ${row.slug} bundle.json.`
 }
 
 export function designSystemChatPrompt(row: DesignSystemRow): string {
-  return `Use the ${row.name || row.slug} design system (Agnes design system ${row.slug}) for how the artifact looks.`
+  return `Use the ${row.name || row.slug} design system (design system ${row.slug}) for how the artifact looks.`
 }
 
 function designSystemHref(row: DesignSystemRow): string {
@@ -395,7 +395,7 @@ export function DesignSystemDetails({
 const SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{1,39}$/
 
 export const DESIGN_SYSTEM_PROMPT =
-  'Build an Agnes design system from our brand guidelines and our codebase. Follow the artifact-publisher skill, create it with agnes design-system create, then push the bundle as a version with agnes design-system version <slug> bundle.json (POST /api/design-systems/{ref}/versions).'
+  'Build a design system from our brand guidelines and our codebase. Follow the artifact-publisher skill, create it with agnes design-system create, then push the bundle as a version with agnes design-system version <slug> bundle.json (POST /api/design-systems/{ref}/versions).'
 
 export function slugFrom(name: string): string {
   return name
