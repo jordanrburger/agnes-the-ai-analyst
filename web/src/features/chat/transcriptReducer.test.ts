@@ -1264,6 +1264,8 @@ describe('transcript reducer', () => {
       steps[2],
     ])
     expect(notices(sentAfterBack)).toHaveLength(0)
+    const retried = run([steps[0], steps[1], { type: 'resend', clientMsgId: 'q0' }])
+    expect(notices(retried).map((n) => n.id)).toEqual(['restarting'])
   })
 
   it('keeps the restart notice across a history reload', () => {

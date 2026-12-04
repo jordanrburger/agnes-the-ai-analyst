@@ -2253,12 +2253,12 @@ export const transcriptReducer = (
         ],
       }
     case 'resend':
-      return {
+      return showHeldRestart({
         ...state,
         turnInFlight: true,
         activeTurnId: undefined,
         items: setDelivery(state.items, action.clientMsgId, 'sending'),
-      }
+      })
     case 'discard':
       return {
         ...state,
