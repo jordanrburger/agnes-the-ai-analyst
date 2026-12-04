@@ -1,16 +1,12 @@
-/* client_diag.js — client-side diagnostics ring buffer.
+/* client_diag.js — client-side diagnostics and browser activity reporting.
  *
- * Loaded FIRST and non-deferred by _app_scripts.html (before every other
- * script in the file, including modal.js/app.js) so its window.onerror /
- * unhandledrejection listeners and fetch() wrapper are installed before
- * anything later on the page can throw or fetch. Keeps the last 20 entries
- * IN MEMORY, and each entry is also posted once to /api/telemetry/client-errors
- * (capped per page) so an admin sees it in the instance log without waiting for
- * a report. The "Report a problem" dialog (issue_report.js) still reads the
- * snapshot at submit time.
- *
- * Exposes window.AgnesDiag.snapshot() -> {recent_errors: [...]}.
- * See docs/issue-reporting.md.
+ * Loaded FIRST and non-deferred by _app_scripts.html so its error listeners and
+ * fetch() wrapper exist before anything later on the page can throw or fetch.
+ * Keeps the last 20 errors IN MEMORY for the "Report a problem" dialog
+ * (issue_report.js reads window.AgnesDiag.snapshot()), and reports pageviews,
+ * clicks, form submits, errors and timings to POST /api/telemetry/web-events.
+ * Never reads input values, query strings or page content. See
+ * docs/observability.md -> Browser activity.
  */
 (function () {
   "use strict";
@@ -19,52 +15,26 @@
   var LIMIT = 300;
   var buf = [];
 
-  var ENDPOINT = "/api/telemetry/client-errors";
-  var SEND_CAP = 20;
-  var sent = 0;
+  var ENDPOINT = "/api/telemetry/web-events";
+  var ERROR_CAP = 20;
+  var EVENT_CAP = 300;
+  var BATCH = 50;
+  var FLUSH_MS = 5000;
+  var CLICKABLE = "button,[role=button],[role=tab],[role=menuitem],a[href],input[type=submit]";
+
+  var rawFetch = window.fetch;
   var queue = [];
   var seen = {};
+  var errorsSent = 0;
+  var total = 0;
   var timer = null;
-  var rawFetch = window.fetch;
+  var errorsOnly = false;
+  var stopped = false;
 
-  function flush() {
-    timer = null;
-    if (!queue.length || !rawFetch) return;
-    var batch = queue.splice(0, 20);
-    try {
-      rawFetch.call(window, ENDPOINT, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ errors: batch }),
-        credentials: "same-origin",
-        keepalive: true,
-      }).catch(function () {});
-    } catch (e) {}
-  }
-
-  function report(entry) {
-    if (sent >= SEND_CAP) return;
-    var key = entry.kind + "|" + entry.message + "|" + (entry.source || "") + "|" + (entry.status || "");
-    if (seen[key]) return;
-    if (entry.message.indexOf(ENDPOINT) !== -1) return;
-    seen[key] = 1;
-    sent += 1;
-    var out = { kind: entry.kind, message: entry.message, path: location.pathname.slice(0, LIMIT) };
-    if (entry.source) out.source = entry.source;
-    if (typeof entry.status === "number") out.status = entry.status;
-    queue.push(out);
-    if (!timer) timer = setTimeout(flush, 2000);
-  }
-
-  function push(entry) {
-    buf.push(entry);
-    if (buf.length > MAX) buf.shift();
-    report(entry);
-  }
-
-  function trunc(s) {
+  function trunc(s, n) {
     s = String(s == null ? "" : s);
-    return s.length > LIMIT ? s.slice(0, LIMIT) : s;
+    n = n || LIMIT;
+    return s.length > n ? s.slice(0, n) : s;
   }
 
   function stripQuery(u) {
@@ -72,8 +42,99 @@
       var x = new URL(u, location.href);
       return x.origin + x.pathname;
     } catch (e) {
-      return trunc(u);
+      return trunc(String(u).split("?")[0].split("#")[0]);
     }
+  }
+
+  function makeVisit() {
+    var chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-";
+    var out = "";
+    var i;
+    try {
+      var a = new Uint8Array(16);
+      window.crypto.getRandomValues(a);
+      for (i = 0; i < 16; i++) out += chars.charAt(a[i] % 64);
+    } catch (e) {
+      out = "";
+      for (i = 0; i < 16; i++) out += chars.charAt(Math.floor(Math.random() * 64));
+    }
+    return out;
+  }
+
+  var visit = makeVisit();
+
+  function currentPath() {
+    return trunc(location.pathname || "/", LIMIT);
+  }
+
+  function flush() {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    if (stopped || !rawFetch) {
+      queue = [];
+      return;
+    }
+    while (queue.length) {
+      var batch = queue.splice(0, BATCH);
+      try {
+        rawFetch
+          .call(window, ENDPOINT, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ events: batch }),
+            credentials: "same-origin",
+            keepalive: true,
+          })
+          .then(function (res) {
+            if (!res || !res.ok) {
+              stopped = true;
+              queue = [];
+            } else if (res.headers && res.headers.get("X-Agnes-Web-Events") === "errors-only") {
+              errorsOnly = true;
+              queue = queue.filter(function (e) {
+                return e.kind === "error";
+              });
+            }
+          })
+          .catch(function () {});
+      } catch (e) {}
+    }
+  }
+
+  function schedule() {
+    if (!timer) timer = setTimeout(flush, FLUSH_MS);
+  }
+
+  function emit(ev) {
+    if (stopped || total >= EVENT_CAP) return;
+    if (errorsOnly && ev.kind !== "error") return;
+    ev.visit = visit;
+    if (!ev.path) ev.path = currentPath();
+    total += 1;
+    queue.push(ev);
+    schedule();
+  }
+
+  function report(entry) {
+    if (errorsSent >= ERROR_CAP) return;
+    var key = entry.kind + "|" + entry.message + "|" + (entry.source || "") + "|" + (entry.status || "");
+    if (seen[key]) return;
+    if (entry.message.indexOf(ENDPOINT) !== -1) return;
+    seen[key] = 1;
+    errorsSent += 1;
+    var ev = { kind: "error", name: entry.kind, detail: trunc(entry.message) };
+    if (typeof entry.status === "number") ev.status = entry.status;
+    emit(ev);
+  }
+
+  function push(entry) {
+    buf.push(entry);
+    if (buf.length > MAX) buf.shift();
+    try {
+      report(entry);
+    } catch (e) {}
   }
 
   window.addEventListener("error", function (e) {
@@ -122,6 +183,155 @@
       );
     };
   }
+
+  function now() {
+    return typeof performance !== "undefined" && performance.now ? performance.now() : Date.now();
+  }
+
+  var pathSince = now();
+  var lastPath = null;
+
+  function pageTime() {
+    if (lastPath === null) return;
+    var ms = Math.round(now() - pathSince);
+    if (ms >= 0 && ms <= 3600000) emit({ kind: "timing", name: "page_time", path: lastPath, duration_ms: ms });
+    pathSince = now();
+  }
+
+  function pathChanged() {
+    var p = currentPath();
+    if (p === lastPath) return;
+    pageTime();
+    lastPath = p;
+    pathSince = now();
+    emit({ kind: "pageview", path: p });
+  }
+
+  function wrapHistory(name) {
+    var h = window.history;
+    if (!h || typeof h[name] !== "function") return;
+    var original = h[name];
+    h[name] = function () {
+      var r = original.apply(this, arguments);
+      try {
+        pathChanged();
+      } catch (e) {}
+      return r;
+    };
+  }
+
+  function sendLoadTiming() {
+    try {
+      var nav = performance.getEntriesByType("navigation")[0];
+      if (!nav) return;
+      var t = nav.loadEventEnd > 0 ? nav.loadEventEnd : nav.domContentLoadedEventEnd;
+      if (t > 0 && t <= 3600000) emit({ kind: "timing", name: "page_load", duration_ms: Math.round(t) });
+    } catch (e) {}
+  }
+
+  function ignored(el) {
+    if (!el || !el.closest) return true;
+    if (el.closest("[data-no-track]") || el.closest("#issue-dialog")) return true;
+    return !!el.closest("[contenteditable=''],[contenteditable=true],textarea");
+  }
+
+  function hrefPath(a) {
+    try {
+      var u = new URL(a.getAttribute("href"), location.href);
+      return u.origin === location.origin ? u.pathname : "";
+    } catch (e) {
+      return "";
+    }
+  }
+
+  function describe(el) {
+    var d = el.getAttribute("data-testid") || el.getAttribute("aria-label") || el.getAttribute("name") || el.id || "";
+    if (!d && el.tagName === "A") {
+      var p = hrefPath(el);
+      if (p) d = "link " + p;
+    }
+    if (!d && el.tagName === "BUTTON") {
+      var t = (el.textContent || "").replace(/\s+/g, " ").trim();
+      if (t && t.length <= 40) d = t;
+    }
+    return trunc(d, LIMIT);
+  }
+
+  var burst = { el: null, times: [], reported: false };
+
+  function onClick(e) {
+    var start = e.target && e.target.nodeType === 1 ? e.target : e.target && e.target.parentElement;
+    if (!start || !start.closest || ignored(start)) return;
+    var el = start.closest(CLICKABLE);
+    if (!el) return;
+    var detail = describe(el);
+    var ev = { kind: "action", name: "click" };
+    if (detail) ev.detail = detail;
+    emit(ev);
+
+    var t = now();
+    if (burst.el !== el) burst = { el: el, times: [], reported: false };
+    burst.times.push(t);
+    while (burst.times.length && t - burst.times[0] > 1000) burst.times.shift();
+    if (burst.times.length >= 3 && !burst.reported) {
+      burst.reported = true;
+      var rage = { kind: "action", name: "rage_click" };
+      if (detail) rage.detail = detail;
+      emit(rage);
+    }
+    if (burst.times.length < 3) burst.reported = false;
+  }
+
+  function onSubmit(e) {
+    var f = e.target;
+    if (!f || !f.getAttribute || ignored(f)) return;
+    var d = f.getAttribute("aria-label") || f.getAttribute("name") || f.id || "";
+    if (!d) {
+      try {
+        d = new URL(f.getAttribute("action") || location.href, location.href).pathname;
+      } catch (err) {}
+    }
+    var ev = { kind: "action", name: "submit" };
+    if (d) ev.detail = trunc(d);
+    emit(ev);
+  }
+
+  function guard(fn) {
+    return function (e) {
+      try {
+        fn(e);
+      } catch (err) {}
+    };
+  }
+
+  try {
+    wrapHistory("pushState");
+    wrapHistory("replaceState");
+    window.addEventListener("popstate", guard(pathChanged));
+    document.addEventListener("click", guard(onClick), true);
+    document.addEventListener("submit", guard(onSubmit), true);
+    window.addEventListener(
+      "pagehide",
+      guard(function () {
+        pageTime();
+        flush();
+      })
+    );
+    document.addEventListener(
+      "visibilitychange",
+      guard(function () {
+        if (document.visibilityState === "hidden") flush();
+      })
+    );
+    pathChanged();
+    if (document.readyState === "complete") {
+      setTimeout(sendLoadTiming, 0);
+    } else {
+      window.addEventListener("load", function () {
+        setTimeout(sendLoadTiming, 0);
+      });
+    }
+  } catch (e) {}
 
   window.AgnesDiag = {
     snapshot: function () {
