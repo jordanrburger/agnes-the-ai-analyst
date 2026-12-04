@@ -194,7 +194,8 @@ as a fallback default.
   manifests in keboola/agnes-fleet: they name each image by source and digest,
   and the pull request that adds the manifest checks it and its merge copies it
   into `agnes-releases`. The pull request description names the mechanism for
-  each image.
+  each image. The source a copying mechanism reads from may be a public image;
+  what a component or CI job runs is the private copy.
 - **A manual copy** is the exception: only with the explicit approval of the
   person you work for, recorded in the pull request description, following
   the documented procedure and listed in its register.
