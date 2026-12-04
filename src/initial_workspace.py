@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import logging
 import os
 import re
@@ -1365,6 +1366,27 @@ def update_workspace_from_template(
     )
 
 
+BRAND_PLACEHOLDER = "{{ brand }}"
+HOOK_BRAND_LINE = re.compile(r'^BRAND = "[^"\n]*"$', re.MULTILINE)
+BRANDED_SUFFIXES = frozenset({".md", ".py"})
+
+
+def brand_template_text(text: str, brand: str) -> str:
+    branded = text.replace(BRAND_PLACEHOLDER, brand)
+    return HOOK_BRAND_LINE.sub(lambda _m: f"BRAND = {json.dumps(brand)}", branded)
+
+
+def copy_branded_file(src: str | Path, dst: str | Path) -> None:
+    from app.instance_config import get_instance_brand_short
+
+    if Path(src).suffix not in BRANDED_SUFFIXES:
+        shutil.copy2(src, dst)
+        return
+    text = Path(src).read_text(encoding="utf-8")
+    Path(dst).write_text(brand_template_text(text, get_instance_brand_short()), encoding="utf-8")
+    shutil.copystat(src, dst)
+
+
 def initialize_default_workspace(
     workspace: Path,
     *,
@@ -1387,7 +1409,7 @@ def initialize_default_workspace(
         dst = workspace / rel
         (overwritten if dst.exists() else created).append(str(rel))
         dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, dst)
+        copy_branded_file(src, dst)
 
     write_sentinel(
         workspace,

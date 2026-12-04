@@ -16,9 +16,12 @@ if TYPE_CHECKING:
     from app.chat.profiles import ChatProfile
 
 from app.chat.persistence import ChatRepository
+from app.instance_config import get_instance_brand_short
 from app.chat.types import validate_chat_session_id
 from src.initial_workspace import (
     TemplateStatus,
+    brand_template_text,
+    copy_branded_file,
     initialize_default_workspace,
     initialize_workspace_from_template,
     read_sentinel_server_url,
@@ -179,7 +182,7 @@ def _reconcile_feature_gated_skills(ws: Path, bundled_template_dir: Path, *, all
             continue
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copytree(src, target)
+            shutil.copytree(src, target, copy_function=copy_branded_file)
             logger.info("workdir: restored skill %s (its feature is on again)", skill_name)
         except OSError:
             logger.warning("workdir: could not restore skill %s", skill_name, exc_info=True)
@@ -591,7 +594,10 @@ class WorkdirManager:
             )
         if override is None and (not resolved or reader is not None):
             return with_workspace_rails(
-                (self._bundled_template_dir / "CLAUDE.md").read_text(encoding="utf-8"),
+                brand_template_text(
+                    (self._bundled_template_dir / "CLAUDE.md").read_text(encoding="utf-8"),
+                    get_instance_brand_short(),
+                ),
                 user_email=user_email,
                 agent_id=(agent_row or {}).get("id"),
                 session=session,
