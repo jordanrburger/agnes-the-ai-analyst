@@ -4,6 +4,7 @@ from collections import Counter
 from statistics import mean, median
 from typing import Any
 
+from app.chat.sources import _document_needles
 from scripts.eval.client_set.spec import Check, QuestionSet
 from scripts.eval.tool_chain import bare_name
 
@@ -24,17 +25,23 @@ def _used(attempt: dict[str, Any]) -> list[str] | None:
     return None if calls is None else [bare_name(str(c.get("name", ""))) for c in calls]
 
 
+def _names_document(ref: str, name: str) -> bool:
+    return not {name, name.rsplit(".", 1)[0]}.isdisjoint(_document_needles(ref))
+
+
 def measure(check: Check, attempt: dict[str, Any]) -> dict[str, Any]:
     used = _used(attempt)
     tools = check.expect.get("tools")
     cites = check.expect.get("cites")
     sources = attempt.get("sources")
     claims = (sources or {}).get("claims") or []
-    cited = {str(c.get("ref")).rsplit("/", 1)[-1] for c in claims if c.get("kind") == "document" and c.get("verified")}
+    refs = [str(c.get("ref")) for c in claims if c.get("kind") == "document" and c.get("verified")]
     usage = attempt.get("usage") or {}
     return {
         "right_tool": None if used is None or not tools else float(bool(set(used) & set(tools))),
-        "cited": None if sources is None or not cites else len(cited & set(cites)) / len(cites),
+        "cited": None
+        if sources is None or not cites
+        else mean(any(_names_document(ref, name) for ref in refs) for name in cites),
         "unverified": None if sources is None else sum(c.get("verified") is False for c in claims),
         "calls": None if used is None else len(used),
         "latency_s": attempt.get("latency_s"),

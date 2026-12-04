@@ -197,6 +197,7 @@ def await_handoff(
             if seen == len(messages):
                 row["first_answer"] = row.get("answer")
                 row["answer"] = _text(messages[-1].get("content"))
+                row["sources"] = messages[-1].get("sources")
                 row["handoff"] = {"replied": True, "waited_s": round(time.monotonic() - started, 1)}
                 return row
             seen = len(messages)

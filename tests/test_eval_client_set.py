@@ -169,7 +169,8 @@ def test_waits_for_the_answer_after_a_handoff(question_set, tmp_path: Path):
 
     plan = AskPlan(qs=question_set, checks=[], base_url="http://x", token="t", out_dir=tmp_path, handoff_wait_s=60)
     first = [{"role": "user", "content": "Q"}, {"role": "assistant", "content": "I asked the close agent."}]
-    later = first + [{"role": "user", "content": "Message from agent"}, {"role": "assistant", "content": "Final."}]
+    final = {"role": "assistant", "content": "Final.", "sources": {"declared": True, "claims": []}}
+    later = first + [{"role": "user", "content": "Message from agent"}, final]
     reads = iter([first, later, later])
     row = {"session_id": "s", "answer": "I asked the close agent.", "tool_calls": [{"name": "mcp__x__message_agent"}]}
 
@@ -178,6 +179,7 @@ def test_waits_for_the_answer_after_a_handoff(question_set, tmp_path: Path):
     assert out["answer"] == "Final."
     assert out["first_answer"] == "I asked the close agent."
     assert out["handoff"]["replied"] is True
+    assert out["sources"] == final["sources"]
     assert await_handoff({"session_id": "s", "answer": "a", "tool_calls": []}, plan)["answer"] == "a"
 
 
@@ -186,11 +188,13 @@ def test_behaviour_counts_tools_and_verified_citations(tmp_path: Path):
     path.write_text(
         'format: agnes.answer-checks/v1\nset: {id: s, version: "1"}\nchecks:\n'
         "  - {id: owner, tags: [find], question: 'Who?', "
-        "expect: {kind: list, items: [Lena], cites: [a.md, b.md], tools: [collections_search]}}\n"
+        "expect: {kind: list, items: [Lena], cites: [contract.md, profile.md, review.md], "
+        "tools: [collections_search]}}\n"
     )
     claims = [
-        {"kind": "document", "ref": "a.md", "verified": True},
-        {"kind": "document", "ref": "b.md", "verified": False},
+        {"kind": "document", "ref": "docs/contract.md (section 2)", "verified": True},
+        {"kind": "document", "ref": "profile", "verified": True},
+        {"kind": "document", "ref": "review.md", "verified": False},
     ]
     attempts = [
         {
@@ -210,7 +214,12 @@ def test_behaviour_counts_tools_and_verified_citations(tmp_path: Path):
     summary = write_report(tmp_path, qs, grade_attempts(qs, attempts, None), None)
 
     find = summary["behaviour"]["groups"]["find"]
-    assert (find["right_tool"], find["cited"], find["unverified"], find["latency_s"]) == (1.0, 0.5, 1, 30.0)
+    assert (find["right_tool"], find["cited"], find["unverified"], find["latency_s"]) == (
+        1.0,
+        pytest.approx(2 / 3),
+        1,
+        30.0,
+    )
     assert summary["behaviour"]["tools"] == {"collections_search": 1}
     assert "## Behaviour" in (tmp_path / "scorecard.md").read_text()
 
