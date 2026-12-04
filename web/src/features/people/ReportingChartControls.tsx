@@ -1,5 +1,4 @@
 import { Button } from '@keboola/design'
-import type { ReactNode } from 'react'
 import { OrgChartChip, OrgChartControls } from '../../patterns/OrgChart'
 
 export function StartChip({
@@ -27,9 +26,7 @@ export function ReportingChartControls({
   onTop,
   onExpandAll,
   onCollapseAll,
-  display,
 }: {
-  display?: ReactNode
   startLabel: string
   from: boolean
   up?: { name: string; onUp: () => void }
@@ -51,7 +48,6 @@ export function ReportingChartControls({
       }
       onExpandAll={onExpandAll}
       onCollapseAll={onCollapseAll}
-      display={display}
     />
   )
 }

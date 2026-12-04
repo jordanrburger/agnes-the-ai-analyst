@@ -25,17 +25,22 @@ Everywhere People names a person it uses one name: the name on their Agnes
 account, else the name the directory has for them (an import, the identity
 provider or an admin's correction), else their email.
 
-## Org chart and List
+## Team, Whole tree and List
 
-One page, two tabs under the title **People**: **Org chart** and **List**. The
-Org chart opens first on **My unit**, Agnes remembers the last tab you used in this
-browser, and a phone always opens the List. Switching tabs keeps your choices, the unit and the
-person you were looking at, but not the words you typed in the search.
+One page, three tabs under the title **People**: **Team**, **Whole tree** and
+**List**. Team and Whole tree are the two shapes of the Org chart; the List is
+the same people as a table. People opens first on **Team** with **My unit**,
+Agnes remembers whether you last used the Org chart or the List in this
+browser (the Org chart opens as Team), and a phone always opens the List.
+Switching tabs keeps your choices, the unit and the person you were looking
+at, but not the words you typed in the search. **Team** shows one team at a
+time, so picking it turns off a Highlight, a unit picked under Who and
+**Start chart here**.
 An old link such as `/people/units`, `/people?view=units&unit=…`, a focus-view
 link or one that names a view (`group=leads`) lands in the right tab with the
 same choice made.
 
-Both tabs share one toolbar under the tab switch, in the same place on both, so
+The tabs share one toolbar under the tab switch, in the same place on each, so
 the page does not move when you change tab. It has one search, **Find a person,
 unit or group**, and one **Display** button. The button says what is applied,
 such as **Display · My unit · Groups**, and a dot marks it when that is not the
@@ -55,7 +60,7 @@ default. Display holds, from the top:
   them, and **Display** names what is lit ("Leads, Agents, Away"). Each switch
   turns off on its own; with none on, nothing is highlighted. With **Groups**
   on, the groups to colour open right under its switch (see [Groups](#groups)).
-- **Levels shown**, on the Org chart only, sets how many levels open (2 to 5, 3
+- **Levels shown**, on Whole tree only, sets how many levels open (2 to 5, 3
   by default).
 - **Reset to default** goes back to **My unit**, no highlight, agents included
   and 3 levels.
@@ -79,7 +84,8 @@ the address, so a copied link opens the same chart or list.
 
 ### The Org chart
 
-The Org chart opens as **Team**: three rows, never wider than one team. At the
+The Org chart has two tabs, **Team** and **Whole tree**, and opens as
+**Team**: three rows, never wider than one team. At the
 top of the company it shows the person at the top and everyone who reports to
 them. Click a card and that person moves to the middle: their manager above
 them, them, and the people who report to them below, wrapped into rows. Click
@@ -93,7 +99,8 @@ manager in the directory are listed under **Also at the top**. Agents whose
 accountable person is not in the directory
 have no place in the chart, so they wait in **Agents with no owner** beside it.
 A Highlight, a unit picked under Who and **Start chart here** open the whole
-tree instead, and **Whole tree** above the chart switches to it by hand.
+tree instead, and the **Whole tree** tab becomes the selected one; the
+**Whole tree** tab also switches to it by hand, and the **Team** tab goes back.
 **Levels shown** in Display applies to the whole tree only.
 
 #### The whole tree

@@ -40,11 +40,6 @@ export const PEOPLE_GROUPS = [
 ] as const
 export type PeopleGroup = (typeof PEOPLE_GROUPS)[number]
 
-export const PEOPLE_VIEW_LABELS: Record<PeopleViewId, string> = {
-  chart: 'Org chart',
-  list: 'List',
-}
-
 export const NOT_IN_DIRECTORY_PARAM = '!outside'
 
 export const NOT_IN_DIRECTORY = 'Not in the directory'

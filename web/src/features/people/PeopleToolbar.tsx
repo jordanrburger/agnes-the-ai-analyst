@@ -19,10 +19,12 @@ export function PeopleToolbar({
   onFindPerson,
   onGroup,
   searchRef,
+  noUnitOfMine,
 }: {
   view: PeopleViewId
   search: PeopleSearch
   isAdmin: boolean
+  noUnitOfMine?: boolean
   layer: GroupsLayer
   searchRef: RefObject<HTMLInputElement | null>
   hovered?: string
@@ -40,7 +42,7 @@ export function PeopleToolbar({
     })
   return (
     <>
-      <PeopleTabs active={view} search={search} />
+      <PeopleTabs view={view} search={search} isAdmin={isAdmin} noUnitOfMine={noUnitOfMine} />
       <div className="index-toolbar">
         <PeopleFind
           q={search.q}

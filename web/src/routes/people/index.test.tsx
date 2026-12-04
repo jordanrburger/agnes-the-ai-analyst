@@ -170,12 +170,41 @@ function mount(url: string) {
 }
 
 describe('the People route', () => {
-  it('titles the page People, names the tabs Org chart and List and sends Units to the list', async () => {
+  it('titles the page People, names the tabs Team, Whole tree and List and sends Units to the list', async () => {
     mount('/people?view=units')
     expect(await screen.findByRole('heading', { level: 1, name: 'People' })).toBeInTheDocument()
-    expect(screen.getByText('Org chart')).toBeInTheDocument()
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
+      'Team',
+      'Whole tree',
+      'List',
+    ])
+    expect(screen.getByRole('tab', { name: 'List' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.queryByText('Reporting lines')).toBeNull()
     expect(screen.queryByRole('searchbox', { name: 'Find a unit' })).toBeNull()
+  })
+
+  it('selects the tab the address shows, and Team drops what only the whole tree and the List show', async () => {
+    mount('/people?view=chart&hl=leads')
+    expect(await screen.findByRole('tab', { name: 'Whole tree' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
+    expect(screen.getByRole('tab', { name: 'Team' })).toHaveAttribute('href', '/people?view=chart')
+    expect(screen.getByRole('tab', { name: 'List' })).toHaveAttribute(
+      'href',
+      '/people?view=list&hl=leads',
+    )
+    expect(screen.queryByRole('radiogroup', { name: 'Chart shape' })).toBeNull()
+    cleanup()
+    mount('/people?view=chart&who=mine')
+    expect(await screen.findByRole('tab', { name: 'Team' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
+    expect(screen.getByRole('tab', { name: 'Whole tree' })).toHaveAttribute(
+      'href',
+      '/people?view=chart&who=mine&shape=tree',
+    )
   })
 })
 

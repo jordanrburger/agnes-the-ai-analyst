@@ -2,9 +2,11 @@ import type { PeopleView } from './model'
 import {
   agentsShown,
   litHighlights,
+  peopleHref,
   type PeopleGroup,
   type PeopleHighlight,
   type PeopleSearch,
+  type PeopleViewId,
 } from './peopleView'
 
 export interface MineUnit {
@@ -32,6 +34,52 @@ export const teamShaped = (search: PeopleSearch, isAdmin: boolean): boolean =>
   !search.from &&
   search.who !== 'unit' &&
   effectiveHighlights(search, isAdmin).length === 0
+
+export const PEOPLE_TAB_IDS = ['team', 'tree', 'list'] as const
+export type PeopleTabId = (typeof PEOPLE_TAB_IDS)[number]
+
+export const PEOPLE_TAB_LABELS: Record<PeopleTabId, string> = {
+  team: 'Team',
+  tree: 'Whole tree',
+  list: 'List',
+}
+
+export const PEOPLE_TAB_VIEW: Record<PeopleTabId, PeopleViewId> = {
+  team: 'chart',
+  tree: 'chart',
+  list: 'list',
+}
+
+export const peopleTabOf = (
+  search: PeopleSearch,
+  view: PeopleViewId,
+  isAdmin: boolean,
+): PeopleTabId => (view === 'list' ? 'list' : teamShaped(search, isAdmin) ? 'team' : 'tree')
+
+export function peopleTabHref(
+  search: PeopleSearch,
+  tab: PeopleTabId,
+  noUnitOfMine: boolean,
+): string {
+  if (tab === 'list') return peopleHref({ ...search, shape: undefined }, 'list')
+  if (tab === 'tree')
+    return peopleHref(
+      { ...search, shape: 'tree', ...(noUnitOfMine && { who: undefined }) },
+      'chart',
+    )
+  return peopleHref(
+    {
+      ...search,
+      shape: undefined,
+      from: undefined,
+      hl: undefined,
+      groups: undefined,
+      who: search.who === 'unit' ? 'mine' : search.who,
+      unit: undefined,
+    },
+    'chart',
+  )
+}
 
 export const HIGHLIGHT_LABELS: Record<PeopleHighlight, string> = {
   leads: 'Leads',

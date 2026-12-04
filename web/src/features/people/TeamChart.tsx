@@ -3,7 +3,7 @@ import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-quer
 import type { ReactNode } from 'react'
 import { humanError } from '../../api/errorMessages'
 import { ApiError } from '../../api/errors'
-import { Segmented, StateView } from '../../patterns'
+import { StateView } from '../../patterns'
 import { pluralize } from '../../patterns/pluralize'
 import {
   OrgChartReserve,
@@ -17,31 +17,6 @@ import { chartFromHref } from './peopleView'
 import { Mark, chartCounts, chartNote, chartSub } from './orgChartNodes'
 import { emptyAdminAction } from './PeopleIndex'
 import { teamLinesOf } from './teamLines'
-
-export type ChartShape = 'team' | 'tree'
-
-export function ChartShapeSwitch({
-  shape,
-  onShape,
-}: {
-  shape: ChartShape
-  onShape: (shape: ChartShape) => void
-}) {
-  return (
-    <Segmented
-      type="single"
-      size="small"
-      aria-label="Chart shape"
-      value={shape}
-      onValueChange={(value) => {
-        if (value === 'team' || value === 'tree') onShape(value)
-      }}
-    >
-      <Segmented.Item value="team">Team</Segmented.Item>
-      <Segmented.Item value="tree">Whole tree</Segmented.Item>
-    </Segmented>
-  )
-}
 
 const emailOf = (id: string): string => id.replace(/^person:/, '')
 
@@ -83,8 +58,6 @@ export function TeamChart({
   includeAgents,
   viewer,
   selected,
-  shape,
-  onShape,
   onFocus,
   onOpenPerson,
   onOpenAgent,
@@ -95,8 +68,6 @@ export function TeamChart({
   includeAgents: boolean
   viewer: string | undefined
   selected?: string
-  shape: ChartShape
-  onShape: (shape: ChartShape) => void
   onFocus: (email: string | undefined) => void
   onOpenPerson: (email: string) => void
   onOpenAgent: (id: string) => void
@@ -154,6 +125,7 @@ export function TeamChart({
     )
   const viewerIn = Boolean(viewer && !data.viewer_outside_directory)
   const youAreFocus = Boolean(viewer && team.focus.email?.toLowerCase() === viewer.toLowerCase())
+  const toMine = viewerIn && !youAreFocus ? viewer : undefined
   const focusName = linesName(team.focus)
   const reportsWord = pluralize(team.reports.length, 'direct report', 'direct reports')
   return framed(
@@ -190,19 +162,20 @@ export function TeamChart({
           : undefined
       }
       controls={
-        <>
-          <ChartShapeSwitch shape={shape} onShape={onShape} />
-          {viewerIn && !youAreFocus && viewer && (
-            <Button variant="invisible" size="small" onClick={() => onFocus(viewer)}>
-              Show my team
-            </Button>
-          )}
-          {focus && (
-            <Button variant="invisible" size="small" onClick={() => onFocus(undefined)}>
-              Back to the top
-            </Button>
-          )}
-        </>
+        toMine || focus ? (
+          <>
+            {toMine && (
+              <Button variant="invisible" size="small" onClick={() => onFocus(toMine)}>
+                Show my team
+              </Button>
+            )}
+            {focus && (
+              <Button variant="invisible" size="small" onClick={() => onFocus(undefined)}>
+                Back to the top
+              </Button>
+            )}
+          </>
+        ) : undefined
       }
       onFocus={(id) => {
         if (id.startsWith('person:')) onFocus(emailOf(id))

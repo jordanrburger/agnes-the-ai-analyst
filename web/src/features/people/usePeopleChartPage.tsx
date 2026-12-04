@@ -10,7 +10,7 @@ import { PeopleToolbar } from './PeopleToolbar'
 import { usePeopleAside } from './PersonPanel'
 import { ReportingTree } from './ReportingTree'
 import { chartScope, includeAgents, isLit, teamShaped } from './peopleScope'
-import { ChartShapeSwitch, TeamChart, type ChartShape } from './TeamChart'
+import { TeamChart } from './TeamChart'
 import { personId } from './useReportingLines'
 import type { GroupsLayer } from './useGroupsLayer'
 import { useMineUnit } from './useMineUnit'
@@ -54,20 +54,6 @@ export function usePeopleChartPage({
   const teamShape = teamShaped(search, isAdmin)
   const noUnitOfMine = search.who === 'mine' && mine.none === true
   const waiting = !teamShape && (scope.waiting === true || (groups && layer.deciding))
-  const pickShape = (shape: ChartShape) =>
-    go(
-      shape === 'tree'
-        ? { shape: 'tree', ...(noUnitOfMine && { who: undefined }) }
-        : {
-            shape: undefined,
-            from: undefined,
-            hl: undefined,
-            groups: undefined,
-            who: search.who === 'unit' ? 'mine' : search.who,
-            unit: undefined,
-          },
-      true,
-    )
   const openPerson = (picked: string | undefined) =>
     void navigate({
       href: personPanelHref(search, 'chart', picked),
@@ -117,6 +103,7 @@ export function usePeopleChartPage({
         view="chart"
         search={search}
         isAdmin={isAdmin}
+        noUnitOfMine={noUnitOfMine}
         layer={layer}
         searchRef={searchRef}
         hovered={lit}
@@ -140,15 +127,12 @@ export function usePeopleChartPage({
         viewer={email ?? undefined}
         isAdmin={isAdmin}
         selected={selected}
-        shape="team"
-        onShape={pickShape}
         onFocus={(focus) => go({ focus }, true)}
         onOpenPerson={openPerson}
         onOpenAgent={openAgent}
       />
     ) : (
       <ReportingTree
-        display={<ChartShapeSwitch shape="tree" onShape={pickShape} />}
         show={includeAgents(search) ? 'agents' : 'people'}
         groups={scope.groups}
         accessGroups={scope.accessGroups}
