@@ -68,10 +68,15 @@ const inSentence = (label: string) =>
     ? label.charAt(0).toLowerCase() + label.slice(1)
     : label
 
-// Keyed by report and month only: a second agent flagging the same close joins the same card.
-function groupKey(flag: AgentFlag): string | null {
+function closeKey(flag: AgentFlag): string | null {
   if (!flag.report || !flag.period || flag.line || !(flag.entity ?? flag.entity_label)) return null
   return `${flag.report}|${flag.period}`
+}
+
+const flagApp = (flag: AgentFlag) => appOf(flag.action?.link ?? flag.link)
+
+export function companyCount(flags: AgentFlag[]): number {
+  return new Set(flags.map((flag) => flag.entity ?? flag.entity_label).filter(Boolean)).size
 }
 
 /**
@@ -86,6 +91,20 @@ export function groupWaiting(
     item.kind === 'inbox' && item.item.kind === 'agent_flag' && item.item.target_id
       ? flags?.get(item.item.target_id)
       : undefined
+  const appsByClose = new Map<string, Set<string>>()
+  for (const item of items) {
+    const flag = flagOf(item)
+    const close = flag ? closeKey(flag) : null
+    const app = flag ? flagApp(flag) : null
+    if (close && app) appsByClose.set(close, (appsByClose.get(close) ?? new Set()).add(app))
+  }
+  const groupKey = (flag: AgentFlag): string | null => {
+    const close = closeKey(flag)
+    if (!close) return null
+    const apps = appsByClose.get(close)
+    const app = flagApp(flag) ?? (apps?.size === 1 ? [...apps][0] : null)
+    return `${close}|${app ?? ''}`
+  }
   const members = new Map<string, InboxDay[]>()
   for (const item of items) {
     const flag = flagOf(item)
@@ -126,7 +145,7 @@ export function groupWaiting(
         agentName: flag.agent.name,
         items: group,
         flags: groupFlags,
-        blockers: groupFlags.filter((f) => f.blocks_close).length,
+        blockers: companyCount(groupFlags.filter((f) => f.blocks_close)),
         href: reportHref(groupFlags),
         hrefLabel: `Open the ${inSentence(report)}`,
         app: appOf(reportHref(groupFlags)),

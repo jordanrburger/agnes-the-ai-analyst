@@ -73,6 +73,29 @@ describe('groupWaiting', () => {
     expect(entries[0]?.kind === 'group' ? entries[0].group.items.length : 0).toBe(2)
   })
 
+  it('keeps the same report in two apps on separate cards and counts each blocked company once', () => {
+    const flags = new Map([
+      ['a', flag('a', { blocks_close: true, entity: 'CO-x' })],
+      [
+        'b',
+        flag('b', {
+          blocks_close: true,
+          entity: 'CO-x',
+          agent: { id: 'review', name: 'Close review' } as AgentFlag['agent'],
+        }),
+      ],
+      ['c', flag('c', { link: '/apps/view/fin-us?tab=closing&entity=CO-c' })],
+      ['d', flag('d', { link: null })],
+    ])
+    const entries = groupWaiting([row('a'), row('b'), row('c'), row('d')], flags)
+    const groups = entries.flatMap((e) => (e.kind === 'group' ? [e.group] : []))
+    expect(groups.map((g) => [g.app, g.items.length, g.blockers])).toEqual([
+      ['fin', 2, 1],
+      ['fin-us', 1, 0],
+      [null, 1, 0],
+    ])
+  })
+
   it('names the app the flags point into and the report and month for its progress', () => {
     const flags = new Map([
       ['a', flag('a')],

@@ -17,7 +17,7 @@ import {
   type AgentFlag,
 } from '../notifications/panels/agentFlagModel'
 import type { DayItem } from './dayModel'
-import type { AgentFlagsGroup, FlagGroup } from './flagGroups'
+import { companyCount, type AgentFlagsGroup, type FlagGroup } from './flagGroups'
 import { FlagsTip } from './FlagsTip'
 import { TellSomeone } from './TellSomeone'
 import {
@@ -168,7 +168,7 @@ export function CloseCard({
   // One source per card: the app's numbers when it reports them, otherwise the flags'.
   const toDecide = progress
     ? progress.counts.open
-    : group.flags.filter((flag) => flagSeverity(flag) === 'decide').length
+    : companyCount(group.flags.filter((flag) => flagSeverity(flag) === 'decide'))
   const shown = group.items.slice(0, GROUP_ROWS)
   const more = group.items.length - shown.length
   return (
