@@ -72,9 +72,6 @@ switches:
   mcp_fast_start_windows:
     path: features.mcp_fast_start_windows
     value: false
-  session_analysis:
-    path: session_analysis.enabled
-    value: true
   session_analysis_clustering:
     path: session_analysis.clustering.enabled
     value: true
