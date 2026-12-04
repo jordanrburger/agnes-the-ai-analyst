@@ -405,13 +405,7 @@ export function EditConnectorDialog({
       <ConfirmAction
         open={connector !== null && reviewing}
         title={`Save the changes to ${connector?.name ?? ''}?`}
-        body={
-          <>
-            {warnings.map((line) => (
-              <p key={line}>{line}</p>
-            ))}
-          </>
-        }
+        body={warnings.join(' ')}
         tone={changes?.enabled === false ? 'danger' : 'primary'}
         confirmLabel="Save anyway"
         busyLabel="Saving…"
