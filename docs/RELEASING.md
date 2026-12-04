@@ -1771,7 +1771,8 @@ A `known_issues.yaml` entry is keyed by the node id relative to `tests/remote`:
 `intermittent: true` (only with a `match`) marks a defect that fails only some
 of the time on any build: a pass on qa-baseline then does not make its failure a `regression`, and
 a pass on the candidate does not ask to remove the entry.
-The list only shrinks: the fix PR removes its entry.
+An entry is added only for a confirmed defect (a reproduced sad-path
+hypothesis, or a defect a PR exposes but does not fix), and the fix PR removes it.
 
 #### Keeping the suite in step with the product
 

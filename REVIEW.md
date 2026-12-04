@@ -9,7 +9,7 @@ check on every diff and what counts as a violation.
 Report every violation in sections 1-6 and 8-12 below as a **bug**, with the `file:line`
 of the added line (for missing scenario evidence in section 6, cite the PR's validation section, and for section 9 its ticket section).
 Each one blocks the merge. Section 7 is advice: post it as a
-suggestion, never as a bug. For code findings, judge only lines the pull
+suggestion, never as a bug, except its `tests/remote/` item, which is a bug. For code findings, judge only lines the pull
 request adds or changes — never flag code the diff does not touch.
 
 ## How to run a review: everything in the first pass
@@ -297,7 +297,7 @@ Full text: [`CONTRIBUTING.md` → "Tests are the exception, not the default"](CO
 - an unprotected test rewritten to pin a new incidental detail (copy, markup,
   a list, the shape of the implementation) — it should have been deleted;
 - a second test added beside an existing one for the same use case;
-- a change to behaviour a `tests/remote/` test asserts (status code,
+- (a bug, not advice: a sync-map row) a change to behaviour a `tests/remote/` test asserts (status code,
   permission, payload, CLI command, MCP tool, page, switch default) without
   that test updated in the same PR, or an intended change parked in
   `tests/remote/known_issues.yaml`, which holds confirmed bugs only; grep
