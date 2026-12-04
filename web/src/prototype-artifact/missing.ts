@@ -152,9 +152,14 @@ export const createMissing = (recording: Recording): Missing => {
     stopWatchingForPane()
     const app = document.getElementById('agnes-spa')
     if (!app || !listCoveredHere()) return
+    let queued = false
     paneWatch = new MutationObserver(() => {
-      const pane = detailPane()
-      if (!host.hidden && pane && pane !== sheltered) place()
+      if (queued) return
+      queued = true
+      requestAnimationFrame(() => {
+        queued = false
+        if (!host.hidden) place()
+      })
     })
     paneWatch.observe(app, { childList: true, subtree: true })
   }
