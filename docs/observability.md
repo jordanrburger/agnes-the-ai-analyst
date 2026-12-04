@@ -361,8 +361,9 @@ system identities keep their usual scope (principals get 403 on the tables).
 Whoever should see usage data still needs the `agnes-usage` grant, which a
 table joins on the first boot that registers it, so for "everyone sees
 everyone's usage" grant the package to Everyone as well. A query over either
-table copies the visible rows its `WHERE` keeps through a time range or an
-`=`/`IN` on a text column, up to the 1,000,000-row materialisation cap;
+table copies the visible rows its `WHERE` keeps through a time range, an
+`=`/`IN` on a text column, an `IS NOT NULL` on a text, time or boolean column
+or a true/false test of a boolean column, up to the 1,000,000-row materialisation cap;
 `usage_events` is large, so a query over `agnes_telemetry_everyone` needs a
 range on `occurred_at`. `agnes_extraction_runs` and `agnes_facts_ingest_runs` are
 **admin/operator data, not per-user data**: a crawl run belongs to a
