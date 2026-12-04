@@ -250,7 +250,6 @@ def test_raw_lines_are_masked(monkeypatch, tmp_path):
     assert json.loads(raw[0])["message"]["content"] == "token <secret>"
 
 
-# Fake keys built at run time; none is a real credential.
 SK = "sk-proj-" + "Ab1" * 13 + "x"
 GHP = "ghp_" + "Zq7" * 12
 XOX = "xoxb-" + "1" * 12 + "-" + "Qw2" * 8
@@ -308,7 +307,6 @@ def test_masking_a_long_text_of_footerless_headers_stays_fast():
     assert time.perf_counter() - start < 0.5
 
 
-# origin/main's mask and event hash recipe: stored coverage was hashed this way.
 _MAIN_SECRET = re.compile(
     r"sk-[A-Za-z0-9_\-]{12,}"
     r"|eyJ[A-Za-z0-9_\-]{5,}\.eyJ[A-Za-z0-9_\-]{5,}\.[A-Za-z0-9_\-]+"

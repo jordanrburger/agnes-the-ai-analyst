@@ -23,16 +23,12 @@ CHAT_SURFACE_ORIGINS = {
 }
 SUMMARY_PREFIX = "This session is being continued"
 SECRET_PLACEHOLDER = "<secret>"
-# Event hashes stay on this mask, main's before the secrets category: stored coverage was hashed with it.
 _HASH_MASK = re.compile(
     r"sk-[A-Za-z0-9_\-]{12,}"
     r"|eyJ[A-Za-z0-9_\-]{5,}\.eyJ[A-Za-z0-9_\-]{5,}\.[A-Za-z0-9_\-]+"
     r"|ghp_[A-Za-z0-9]{20,}"
     r"|xox[abprs]-[A-Za-z0-9\-]{10,}"
 )
-# The scanner's key shapes plus wider session ones; only these count as a secret.
-# key_start keeps a word such as task-management-service from counting; the
-# trailing key characters take the rest of a key glued to another.
 _SECRET = re.compile(
     "(?:"
     + "|".join(
@@ -51,9 +47,6 @@ _SECRET = re.compile(
 _PEM = next(regex.pattern for regex in SECRET_PATTERNS if regex.pattern.startswith("-----BEGIN "))
 
 
-# Tails main's mask leaves of a key it cut: key characters, a JWT's payload and
-# signature after a header taken by a glued key, a private key header's rest.
-# They follow only the marker main's mask wrote in this call, never one typed in the text.
 def _sent_mask(marker: str) -> re.Pattern[str]:
     return re.compile(
         _SECRET.pattern
@@ -73,7 +66,6 @@ def _sent_mask(marker: str) -> re.Pattern[str]:
     )
 
 
-# Single private-use code points: a constant-size marker, one is picked that the text does not hold.
 _MARKERS = tuple(chr(code) for code in range(0xE000, 0xE008))
 _SENT_MASKS = {marker: _sent_mask(marker) for marker in _MARKERS}
 
@@ -106,7 +98,6 @@ def _masked(text: str) -> tuple[str, str]:
     marker = next((marker for marker in _MARKERS if marker not in text), None)
     hashed = None
     if marker is None:
-        # The text holds every marker: the sent text gets a space for the first one, so every mask rule still runs.
         marker = _MARKERS[0]
         hashed = _HASH_MASK.sub(SECRET_PLACEHOLDER, text)
         text = text.replace(marker, " ")

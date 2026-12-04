@@ -298,7 +298,6 @@ class _Run:
         )
         stored = {name: category_entry(name, value) for name, value in categories.items()}
         if legacy:
-            # A provider's stored rule-category Yes stays the floor of every later rating until an admin override.
             stored |= {
                 name: entry
                 for name, entry in row["categories"].items()

@@ -117,12 +117,6 @@ def _strip_template_placeholders(line: str) -> str:
             pos = i + 1
     return "".join(out)
 
-# A key starts where no letter or digit sits before it, or right after a JSON
-# escape such as `\n` (whose `n` would defeat a plain `\b`), so an underscore
-# or an escape in front never hides one. The check sits after the prefix, so
-# each rule still starts with a literal and the regex engine skips ahead fast.
-# A key character never starts a `-----` run, so a key glued to a PEM header
-# leaves the header whole.
 def key_start(prefix_width: int) -> str:
     return rf"(?<!(?<!\\)[A-Za-z0-9][\s\S]{{{prefix_width}}})"
 
@@ -167,10 +161,6 @@ _RULES: List[tuple[str, str, re.Pattern[str], str]] = [
      re.compile(r"xox[baprs]-" + key_start(5) + KEY_CHAR + r"{10,}"),
      "Slack token literal"),
     ("medium", "secret_leak",
-     # The whole block, so a mask built from these rules hides the key body too:
-     # base64 lines (raw `\n` escapes too), `Name: value` header lines, and a
-     # body split over JSON values, then the footer if there is one. No lazy
-     # scan to a far footer: every part stops at the first other character.
      re.compile(
          r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----"
          r"(?:[A-Za-z0-9+/=\\\r\n]|[A-Za-z-]+: [^\\\r\n\"]*"

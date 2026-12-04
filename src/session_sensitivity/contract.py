@@ -6,7 +6,6 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 if TYPE_CHECKING:
-    # Annotation only: a runtime import closes a cycle through app.instance_config and src.store_guardrails.
     from src.session_sensitivity.events import SessionEvent
 
 CONTRACT_VERSION = 1
