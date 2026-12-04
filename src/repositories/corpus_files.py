@@ -123,6 +123,17 @@ class CorpusFilesRepository:
             return None
         return self._decode_row(dict(zip(self._COLS, row)))
 
+    def get_many(self, file_ids: list[str]) -> dict[str, dict[str, Any]]:
+        if not file_ids:
+            return {}
+        placeholders = ", ".join("?" for _ in file_ids)
+        rows = self.conn.execute(
+            f"SELECT {self._SELECT} FROM corpus_files WHERE id IN ({placeholders})",
+            file_ids,
+        ).fetchall()
+        files = [self._decode_row(dict(zip(self._COLS, row))) for row in rows]
+        return {file["id"]: file for file in files}
+
     def get_by_path(self, corpus_id: str, path: str) -> dict[str, Any] | None:
         """Fetch one file row by its ``(corpus_id, path)`` logical identity.
 
@@ -147,6 +158,7 @@ class CorpusFilesRepository:
     _ORDER_SQL = {
         "oldest": "created_at ASC, id ASC",
         "newest": "created_at DESC, id ASC",
+        "updated": "updated_at DESC, id ASC",
         "name": "LOWER(filename) ASC, id ASC",
         "size": "size_bytes DESC NULLS LAST, id ASC",
     }

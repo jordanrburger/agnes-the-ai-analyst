@@ -36,6 +36,13 @@ variable "prod_instance" {
     sets `lifecycle { ignore_changes = [metadata_startup_script] }` so
     the new script only runs on freshly-created VMs.
 
+    `search_models` seeds `search.embeddings` and, when `reranker_url` is set,
+    `search.reranker` into the FIRST-boot instance.yaml; an unset optional field
+    keeps the application default, and `timeout_ms` goes into both sections. No
+    API key is seeded: store it with `agnes admin search-key set --value-stdin`
+    before the first upload. The plan refuses a URL whose host is not on
+    `llm_base_url_host_allowlist`.
+
     `instance_slug` and `llm_vertex` seed the FIRST-boot instance.yaml, like the
     branding fields: `instance_slug` becomes `instance.slug`, and `llm_vertex`
     becomes `ai` and `chat.llm` on the `vertex` provider for the named project
@@ -70,9 +77,15 @@ variable "prod_instance" {
     `computers_disk_gb` (default 0, none) creates a separate pd-balanced disk
     for the Computers Incus pool `agnes` and attaches it as
     `/dev/disk/by-id/google-agnes-computers`, without a VM replacement. The
-    module only attaches it: moving the pool onto it is an operator step
-    (docs/computers.md → Move the pool to a dedicated disk). The disk is
-    `prevent_destroy`, so a smaller size or 0 fails the plan; grow it only.
+    host script creates the pool on it when computers are turned on and
+    recovers it from there after a VM replacement (a btrfs pool only, not one
+    made by hand with ZFS). A pool already on the boot disk stays there, and a
+    VM replacement loses it: check with `incus storage show agnes` first, and
+    take the disk snapshots before it (docs/computers.md → Move the pool to a
+    dedicated disk). Grow it only: a smaller size, or 0, makes
+    Terraform delete the disk with every computer's home on it, and it has no
+    snapshots. Read docs/computers.md → Retire the dedicated disk
+    first.
     Same field on `dev_instances`.
   EOT
   type = object({
@@ -344,6 +357,15 @@ variable "prod_instance" {
       background_model = optional(string, "")
       chat_enabled     = optional(bool, false)
     }))
+    search_models = optional(object({
+      embeddings_url           = string
+      embeddings_model         = string
+      dimensions               = optional(number)
+      reranker_url             = optional(string, "")
+      reranker_model           = optional(string, "")
+      reranker_prompt_template = optional(string)
+      timeout_ms               = optional(number)
+    }))
 
     # theme_colors -> the top-level `theme:` block in instance.yaml. Known color
     # keys recolor the design-system --ds-* tokens (primary -> --ds-primary,
@@ -427,6 +449,11 @@ variable "prod_instance" {
   validation {
     condition     = !try(var.prod_instance.llm_vertex.chat_enabled, false) || (var.prod_instance.chat_provider == "docker" && !var.prod_instance.dispatcher_enabled)
     error_message = "prod_instance.llm_vertex.chat_enabled = true needs chat_provider = \"docker\" and no dispatcher on the same VM. On the engine, turn chat on after the first boot instead."
+  }
+
+  validation {
+    condition     = var.prod_instance.search_models == null ? true : (can(regex("^https?://[^[:space:]]+$", var.prod_instance.search_models.embeddings_url)) && var.prod_instance.search_models.embeddings_model != "" && coalesce(var.prod_instance.search_models.dimensions, 1) > 0 && coalesce(var.prod_instance.search_models.timeout_ms, 1) > 0 && (var.prod_instance.search_models.reranker_url == "") == (var.prod_instance.search_models.reranker_model == "") && can(regex("^(https?://[^[:space:]]+)?$", var.prod_instance.search_models.reranker_url)) && contains(["none", "qwen3"], coalesce(var.prod_instance.search_models.reranker_prompt_template, "none")))
+    error_message = "prod_instance.search_models needs an http(s) embeddings_url, an embeddings_model, positive dimensions and timeout_ms where set, reranker_url and reranker_model set together or not at all, and reranker_prompt_template \"none\" or \"qwen3\"."
   }
 
   validation {
@@ -567,6 +594,15 @@ variable "dev_instances" {
       background_model = optional(string, "")
       chat_enabled     = optional(bool, false)
     }))
+    search_models = optional(object({
+      embeddings_url           = string
+      embeddings_model         = string
+      dimensions               = optional(number)
+      reranker_url             = optional(string, "")
+      reranker_model           = optional(string, "")
+      reranker_prompt_template = optional(string)
+      timeout_ms               = optional(number)
+    }))
     theme_colors = optional(object({
       primary        = optional(string)
       primary_dark   = optional(string)
@@ -604,6 +640,11 @@ variable "dev_instances" {
   validation {
     condition     = alltrue([for d in var.dev_instances : !try(d.llm_vertex.chat_enabled, false) || (d.chat_provider == "docker" && !d.dispatcher_enabled)])
     error_message = "dev_instances[*].llm_vertex.chat_enabled = true needs chat_provider = \"docker\" and no dispatcher on the same VM. On the engine, turn chat on after the first boot instead."
+  }
+
+  validation {
+    condition     = alltrue([for d in var.dev_instances : d.search_models == null ? true : (can(regex("^https?://[^[:space:]]+$", d.search_models.embeddings_url)) && d.search_models.embeddings_model != "" && coalesce(d.search_models.dimensions, 1) > 0 && coalesce(d.search_models.timeout_ms, 1) > 0 && (d.search_models.reranker_url == "") == (d.search_models.reranker_model == "") && can(regex("^(https?://[^[:space:]]+)?$", d.search_models.reranker_url)) && contains(["none", "qwen3"], coalesce(d.search_models.reranker_prompt_template, "none")))])
+    error_message = "Every dev_instances[*].search_models needs an http(s) embeddings_url, an embeddings_model, positive dimensions and timeout_ms where set, reranker_url and reranker_model set together or not at all, and reranker_prompt_template \"none\" or \"qwen3\"."
   }
 
   # Same failure as prod_instance: an alias equal to the domain gives Caddy two
@@ -1371,40 +1412,10 @@ variable "dispatcher_vertex_sa_secret" {
   default     = ""
 }
 
-variable "kai_agent_image" {
-  description = "Deprecated, ignored. The Kai engine was removed from the module; delete this input from the root module. It is removed in a later release."
-  type        = string
-  default     = ""
-}
-
 variable "kai_agent_jwt_secret" {
   description = "Deprecated. The Kai engine was removed from the module and this secret reaches no startup script. It only keeps the VM service account's read access to the secret, because a VM created by an earlier release still reads it at every boot. Delete this input in the same apply that replaces such a VM, or after. It is removed in a later release."
   type        = string
   default     = ""
-}
-
-variable "kai_sandbox_image" {
-  description = "Deprecated, ignored. The Kai engine was removed from the module; delete this input from the root module. It is removed in a later release."
-  type        = string
-  default     = ""
-}
-
-variable "kai_agent_model" {
-  description = "Deprecated, ignored. The Kai engine was removed from the module; delete this input from the root module. It is removed in a later release."
-  type        = string
-  default     = ""
-}
-
-variable "kai_agent_utility_model" {
-  description = "Deprecated, ignored. The Kai engine was removed from the module; delete this input from the root module. It is removed in a later release."
-  type        = string
-  default     = ""
-}
-
-variable "kai_agent_env" {
-  description = "Deprecated, ignored. The Kai engine was removed from the module; delete this input from the root module. It is removed in a later release."
-  type        = map(string)
-  default     = {}
 }
 
 variable "extraction_worker_image" {

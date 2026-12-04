@@ -213,6 +213,7 @@ class WorkflowListItem(BaseModel):
     latest_version: int | None = None
     active_version: int | None = None
     paused_reason: str | None = None
+    created_at: datetime | None = Field(default=None, description="When the workflow was first saved.")
     updated_at: datetime
     instance: bool = Field(default=False, description="True for a service workflow, owned by the Agnes identity.")
     last_run: WorkflowLastRun | None = Field(

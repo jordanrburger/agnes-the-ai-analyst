@@ -82,6 +82,7 @@ def test_artifact_tools_registered():
         "artifact_code_review",
         "admin_artifacts_code_review",
         "admin_artifacts_overview",
+        "admin_artifacts_inventory",
         "admin_artifacts_public_link_off",
         "admin_artifacts_previews_retry",
     ):
@@ -143,7 +144,24 @@ class TestArtifactShareTool:
             client.put = AsyncMock(return_value=_mock_resp(new_state))
             result = _run(mod.artifact_share("pub1", "Analysts", level="contribute"))
 
-        assert result == new_state
+        assert result == {
+            **new_state,
+            "undo": {
+                "artifact_id": "pub1",
+                "groups": [
+                    {
+                        "id": "grp_1",
+                        "name": "Analysts",
+                        "before": None,
+                        "after": "contribute",
+                        "ends_before": None,
+                        "ends_after": None,
+                    }
+                ],
+                "users": [],
+                "restorable": True,
+            },
+        }
         put_url = client.put.call_args[0][0]
         assert put_url.endswith("/api/sharing/artifact/pub1")
         assert client.put.call_args[1]["json"] == {"group_ids": ["grp_1"], "levels": {"grp_1": "contribute"}}
@@ -191,7 +209,6 @@ class TestArtifactShareTool:
         with (
             patch("app.api.mcp_http._current_token") as tv,
             patch("httpx.AsyncClient") as MC,
-            patch("app.chat.share_request.enabled", return_value=True),
         ):
             tv.get.return_value = "tok"
             client = MC.return_value.__aenter__.return_value
@@ -291,7 +308,6 @@ class TestArtifactShareTool:
         with (
             patch("app.api.mcp_http._current_token") as tv,
             patch("httpx.AsyncClient") as MC,
-            patch("app.chat.share_request.enabled", return_value=True),
         ):
             tv.get.return_value = "tok"
             client = MC.return_value.__aenter__.return_value
@@ -324,7 +340,6 @@ class TestArtifactShareTool:
         with (
             patch("app.api.mcp_http._current_token") as tv,
             patch("httpx.AsyncClient") as MC,
-            patch("app.chat.share_request.enabled", return_value=True),
         ):
             tv.get.return_value = "tok"
             client = MC.return_value.__aenter__.return_value
@@ -401,7 +416,24 @@ class TestArtifactShareTool:
             client.put = AsyncMock(return_value=_mock_resp(new_state))
             result = _run(mod.artifact_share("pub1", users=["a@x.com"], level="read"))
 
-        assert result == new_state
+        assert result == {
+            **new_state,
+            "undo": {
+                "artifact_id": "pub1",
+                "groups": [],
+                "users": [
+                    {
+                        "email": "a@x.com",
+                        "name": "A",
+                        "before": None,
+                        "after": "read",
+                        "ends_before": None,
+                        "ends_after": None,
+                    }
+                ],
+                "restorable": True,
+            },
+        }
         assert client.put.call_args[1]["json"] == {"users": [{"email": "a@x.com", "level": "read"}]}
 
     def test_mcp_share_user_re_level_different_case_does_not_duplicate(self):
@@ -444,7 +476,6 @@ class TestArtifactShareTool:
         with (
             patch("app.api.mcp_http._current_token") as tv,
             patch("httpx.AsyncClient") as MC,
-            patch("app.chat.share_request.enabled", return_value=True),
         ):
             tv.get.return_value = "tok"
             client = MC.return_value.__aenter__.return_value
@@ -721,6 +752,36 @@ def _call(fn_name: str, *args, responses: dict[str, Any] | None = None, **kwargs
     return result, client
 
 
+@pytest.mark.parametrize("status_on", [False, True])
+def test_artifact_settings_with_status_changes_nothing_while_status_is_off(status_on):
+    mod = _import_mod()
+    order: list[str] = []
+
+    def verb(name):
+        async def send(url, **kwargs):
+            order.append(name)
+            return _mock_resp({"id": "P1"})
+
+        return send
+
+    with (
+        patch("app.api.mcp_http._current_token") as tv,
+        patch("httpx.AsyncClient") as MC,
+        patch("src.artifacts.lifecycle.status_enabled", return_value=status_on),
+    ):
+        tv.get.return_value = "tok"
+        client = MC.return_value.__aenter__.return_value
+        client.patch, client.put, client.get = verb("patch"), verb("put"), verb("get")
+        if status_on:
+            _run(mod.artifact_settings(REF, status="final", visibility="public"))
+        else:
+            with pytest.raises(httpx.HTTPStatusError) as refused:
+                _run(mod.artifact_settings(REF, status="final", visibility="public"))
+            assert refused.value.response.status_code == 409
+            assert refused.value.response.json()["detail"]["error"] == "artifact_status_disabled"
+    assert order == (["put", "get", "patch"] if status_on else [])
+
+
 _ROUTE_CASES = [
     # (tool, args, kwargs, verb, url suffix, json body or None to skip)
     # The viewer-data security review: status, re-run, admin override.
@@ -987,7 +1048,8 @@ def test_unshare_removes_a_foreign_group_by_id():
     goes out as ``remove_group_ids`` so the server removes it rather than
     preserving it (PR #2969 decision 2)."""
     state = {"group_ids": ["g1", "g9"], "levels": {"g9": "manage"}}
-    _result, client = _call("artifact_unshare", REF, "g9", responses={"get": state})
+    groups = [{"id": "g1", "name": "Analysts"}]
+    _result, client = _call("artifact_unshare", REF, "g9", responses={"get": [state, groups]})
     assert client.put.call_args[1]["json"] == {"group_ids": ["g1"], "levels": {}, "remove_group_ids": ["g9"]}
 
 
@@ -1285,7 +1347,10 @@ def test_artifact_share_check_posts_the_prospective_sharing():
 def test_artifact_share_without_a_level_keeps_the_role_someone_holds():
     state = {"group_ids": [], "levels": {}, "users": [{"email": "ann@example.com", "level": "manage"}]}
     _result, client = _call(
-        "artifact_share", REF, users=["ann@example.com", "bob@example.com"], responses={"get": [state, {}], "put": state}
+        "artifact_share",
+        REF,
+        users=["ann@example.com", "bob@example.com"],
+        responses={"get": [state, {}], "put": state},
     )
     assert client.put.call_args[1]["json"]["users"] == [
         {"email": "ann@example.com", "level": "manage"},

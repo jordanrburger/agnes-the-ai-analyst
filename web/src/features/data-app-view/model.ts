@@ -41,11 +41,104 @@ export const FRAME_ASK_MIN_GAP_MS = 5000
 export const FRAME_READY_TYPE = 'agnes:ready'
 export const FRAME_THEME_TYPE = 'agnes:theme'
 
+export const FRAME_MENU_TYPE = 'agnes:menu'
+export const FRAME_LOCATION_TYPE = 'agnes:location'
+export const FRAME_NAVIGATE_TYPE = 'agnes:navigate'
+export const FRAME_NAVIGATE_WAIT_MS = 1500
+export const FRAME_ARRIVAL_WAIT_MS = 10000
+export const MAX_LOCATION_TEXT = 120
+
+export interface FrameLocation {
+  tab: string | null
+  title: string | null
+  period: string | null
+  company: string | null
+  params: Record<string, string> | null
+}
+
+export const AGNES_SEARCH_KEYS: ReadonlySet<string> = new Set([
+  'tab',
+  'chat',
+  'settings',
+  'ops',
+  'ask',
+  'flag',
+])
+const PASS_KEY = /^[a-z][a-z0-9_]{0,31}$/
+const PASS_VALUE = /^[A-Za-z0-9 ._:+-]{1,128}$/
+export const PASS_MAX = 5
+
+export function passParams(raw: Record<string, unknown>): Record<string, string> | undefined {
+  const entries = Object.entries(raw).filter(
+    ([key, value]) =>
+      !AGNES_SEARCH_KEYS.has(key) &&
+      PASS_KEY.test(key) &&
+      typeof value === 'string' &&
+      PASS_VALUE.test(value),
+  ) as [string, string][]
+  return entries.length ? Object.fromEntries(entries.slice(0, PASS_MAX)) : undefined
+}
+
+export function passKey(pass: Record<string, string> | undefined | null): string {
+  if (!pass) return ''
+  return new URLSearchParams(Object.entries(pass).sort(([a], [b]) => a.localeCompare(b))).toString()
+}
+
+export function agnesSearch<T extends Record<string, unknown>>(search: T): Partial<T> {
+  return Object.fromEntries(
+    Object.entries(search).filter(([key]) => AGNES_SEARCH_KEYS.has(key)),
+  ) as Partial<T>
+}
+
+export function withPass(path: string, pass: Record<string, string> | undefined): string {
+  if (!pass) return path
+  const hashAt = path.indexOf('#')
+  const hash = hashAt >= 0 ? path.slice(hashAt) : ''
+  const bare = hashAt >= 0 ? path.slice(0, hashAt) : path
+  const queryAt = bare.indexOf('?')
+  const existing = new URLSearchParams(queryAt >= 0 ? bare.slice(queryAt + 1) : '')
+  const extra = new URLSearchParams(Object.entries(pass).filter(([key]) => !existing.has(key)))
+  const text = extra.toString()
+  if (!text) return path
+  const separator = queryAt < 0 ? '?' : /[?&]$/.test(bare) ? '' : '&'
+  return `${bare}${separator}${text}${hash}`
+}
+
+function locationText(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const text = value.replace(/\s+/g, ' ').trim().slice(0, MAX_LOCATION_TEXT)
+  return text === '' ? null : text
+}
+
+export function locationFromFrame(data: unknown): FrameLocation | null {
+  if (typeof data !== 'object' || data === null) return null
+  const message = data as Record<string, unknown>
+  if (message.type !== FRAME_LOCATION_TYPE) return null
+  const tab = typeof message.tab === 'string' && message.tab.length <= 128 ? message.tab : null
+  return {
+    tab: tab === '' ? null : tab,
+    title: locationText(message.title),
+    period: locationText(message.period),
+    company: locationText(message.company),
+    params:
+      typeof message.params === 'object' &&
+      message.params !== null &&
+      !Array.isArray(message.params)
+        ? (passParams(message.params as Record<string, unknown>) ?? {})
+        : null,
+  }
+}
+
+export function locationLabel(fallback: string, location: FrameLocation | null): string {
+  const parts = [location?.title ?? fallback, location?.period, location?.company]
+  return parts.filter((part): part is string => Boolean(part)).join(' · ')
+}
+
 export type FrameScheme = 'light' | 'dark'
 
 export function currentScheme(root: HTMLElement, prefersDark: boolean): FrameScheme {
   const set = root.dataset.theme
-  if (set === 'dark' || set === 'light') return set
+  if (set) return set === 'dark' ? 'dark' : 'light'
   return prefersDark ? 'dark' : 'light'
 }
 
@@ -55,6 +148,14 @@ export function isReadyFromFrame(data: unknown): boolean {
     data !== null &&
     (data as { type?: unknown }).type === FRAME_READY_TYPE
   )
+}
+
+export function frameNavigates(data: unknown): boolean {
+  return isReadyFromFrame(data) && (data as { navigate?: unknown }).navigate === true
+}
+
+export function navigateMessage(tab: string, path: string) {
+  return { type: FRAME_NAVIGATE_TYPE, tab, path }
 }
 
 export function frameOrigin(url: string, pageOrigin: string): string {

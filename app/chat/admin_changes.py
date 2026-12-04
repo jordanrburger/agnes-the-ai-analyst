@@ -32,6 +32,7 @@ RESULT_CAP_BYTES = 1048576
 STALE_APPROVED = timedelta(minutes=5)
 RESULT_RETENTION = timedelta(hours=1)
 WAIT_MAX_S = 25
+SUPERSEDED = "superseded"
 HOUR = timedelta(hours=1)
 
 FIXED_REFUSAL = "This cannot be done from a chat. Make the change yourself in the web app."
@@ -42,6 +43,11 @@ POLICY_REFUSAL = (
 PENDING_MESSAGE = (
     "This admin change waits for the person to run or decline it on a card in the chat. "
     "Do not retry it or look for another way to make it."
+)
+PARKED_MESSAGE = (
+    "This admin change waits for the person to run or decline it on a card in this conversation and has not run. "
+    "End your turn now: do not send it again, do not wait for it and do not look for another way to make it. "
+    "The conversation continues once the person decides, and you are told the outcome then."
 )
 
 _REFUSALS: dict[str, tuple[int, str]] = {
@@ -131,9 +137,9 @@ def _outside() -> Any:
 
 
 def request_digest(held: HeldRequest) -> str:
-    from src.workflows.actions.common import digest_of
-
     import hashlib
+
+    from src.workflows.actions.common import digest_of
 
     return digest_of(
         {
@@ -417,14 +423,17 @@ def evaluate(*, session_id: str, user_id: str, category: str, route_template: st
     if body_unparsed(held):
         reason["body_unparsed"] = True
     try:
-        reason["taint"] = _taint_sources(session_id)
-        from app.chat.outside_observer import has_pending_call
+        from app.chat.outside_observer import outside_content_checks_on
 
-        if has_pending_call(session_id):
-            reason["taint"].append(
-                {"source_kind": "pending_call", "source_label": "pending_call", "first_seen_at": None}
-            )
-        reason["outside_values"] = _outside_value_hits(session_id, held)
+        if outside_content_checks_on():
+            reason["taint"] = _taint_sources(session_id)
+            from app.chat.outside_observer import has_pending_call
+
+            if has_pending_call(session_id):
+                reason["taint"].append(
+                    {"source_kind": "pending_call", "source_label": "pending_call", "first_seen_at": None}
+                )
+            reason["outside_values"] = _outside_value_hits(session_id, held)
         reason["own_reach"] = widens_own_reach(route_template, held, user_id)
     except Exception:
         logger.warning("chat admin change checks failed for session %s; asking", session_id, exc_info=True)
@@ -496,7 +505,8 @@ def pending_body(row: dict) -> dict[str, Any]:
         "request_id": row["id"],
         "expires_at": row["expires_at"].isoformat() if isinstance(row.get("expires_at"), datetime) else None,
         "wait": f"/api/chat/admin-changes/{row['id']}?wait={WAIT_MAX_S}",
-        "message": PENDING_MESSAGE,
+        "parks": row.get("expires_at") is None,
+        "message": PARKED_MESSAGE if row.get("expires_at") is None else PENDING_MESSAGE,
     }
 
 
@@ -504,6 +514,10 @@ def publish_change(row: dict) -> None:
     from app.coordination.base import CoordinationUnavailable
 
     state = effective_state(row, _now())
+    try:
+        _resolve_waiting(row, state)
+    except Exception:
+        logger.warning("admin change %s: inbox resolve failed", row["id"], exc_info=True)
     try:
         from app.coordination.factory import coordination
 
@@ -640,6 +654,91 @@ def _approval_timeout() -> int:
     return int(chat_config().approval_timeout_seconds)
 
 
+def parks_on_card(session_id: str) -> bool:
+    try:
+        from app.chat.tool_runtime import chat_config
+        from app.chat.types import Surface
+        from src.agent_action_policy import is_action_mode_session
+        from src.repositories import chat_session_repo
+
+        if getattr(chat_config(), "harness", "") != "copilot":
+            return False
+        session = chat_session_repo().get_session(session_id)
+        if session is None:
+            return False
+        surface = str(getattr(session.surface, "value", session.surface) or "")
+        return surface == Surface.WEB.value and not is_action_mode_session(session)
+    except Exception:
+        logger.warning("admin change: could not tell whether session %s parks on a card", session_id, exc_info=True)
+        return False
+
+
+def _record_waiting(row: dict, now: datetime) -> None:
+    from app import notifications
+    from app.chat.card_inbox import GRACE_S
+    from app.chat.conversation_link import conversation_url
+
+    notifications.record_in_inbox(
+        str(row["user_id"]),
+        {
+            "kind": "admin_change_request",
+            "title": "Your chat asks to make an admin change",
+            "event_key": inbox_event_key(row["id"]),
+            "url": conversation_url(row["chat_session_id"]),
+        },
+        visible_after=now + timedelta(seconds=GRACE_S),
+        expires_at=row.get("expires_at"),
+    )
+
+
+def supersede_parked(session_id: str, user_id: str) -> int:
+    repo = _changes()
+    now = _now()
+    superseded = 0
+    for row in repo.list_for_session(session_id, user_id):
+        if row.get("policy") != "ask" or row.get("expires_at") is not None or effective_state(row, now) != "pending":
+            continue
+        expired = repo.expire(row["id"], reason=SUPERSEDED, now=now)
+        if expired is None:
+            continue
+        _audit(
+            user_id,
+            "chat.admin_change.expire",
+            f"admin_change:{row['id']}",
+            {
+                "admin_change_id": row["id"],
+                "chat_session_id": session_id,
+                "reason": SUPERSEDED,
+                "category": row.get("category"),
+            },
+            "success",
+        )
+        publish_change(expired)
+        superseded += 1
+    return superseded
+
+
+def inbox_event_key(change_id: str) -> str:
+    return f"admin_change:{change_id}"
+
+
+_INBOX_RESOLUTIONS = {
+    "executed": "Ran",
+    "failed": "Did not complete",
+    "declined": "Declined",
+    "expired": "Expired",
+}
+
+
+def _resolve_waiting(row: dict, state: str) -> None:
+    resolution = _INBOX_RESOLUTIONS.get(state)
+    if resolution is None:
+        return
+    from app import notifications
+
+    notifications.resolve_notifications(inbox_event_key(row["id"]), resolution)
+
+
 def _announce_expired(rows: list[dict]) -> None:
     for changed in rows:
         try:
@@ -650,7 +749,7 @@ def _announce_expired(rows: list[dict]) -> None:
                 {
                     "admin_change_id": changed["id"],
                     "chat_session_id": changed["chat_session_id"],
-                    "reason": "timeout",
+                    "reason": changed.get("state_reason") or "timeout",
                     "category": changed.get("category"),
                 },
                 "success",
@@ -682,7 +781,7 @@ def hold(
         raise _refuse_hold(
             session_id, user_id, route_template, "declined_repeatedly", "admin_change_declined_repeatedly"
         )
-    expires_at = now + timedelta(seconds=_approval_timeout())
+    expires_at = None if parks_on_card(session_id) else now + timedelta(seconds=_approval_timeout())
     identical = repo.executed_identical_since(session_id, digest, now - IDENTICAL_RAN_WINDOW)
     preview = build_preview(
         held=held,
@@ -754,17 +853,7 @@ def hold(
     )
     publish_change(row)
     try:
-        from app import notifications
-
-        notifications.publish_notification(
-            user_id,
-            {
-                "kind": "admin_change_request",
-                "title": "Your chat asks to make an admin change",
-                "event_key": f"admin_change:{row['id']}",
-                "url": f"/chat?session={session_id}",
-            },
-        )
+        _record_waiting(row, now)
     except Exception:
         logger.warning("admin change %s: notification failed", row["id"], exc_info=True)
     return row
@@ -822,7 +911,7 @@ async def wait_for_change(change_id: str, deadline: float) -> None:
                 return
             try:
                 await asyncio.wait_for(wake.wait(), timeout=min(1.0, remaining))
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 pass
     finally:
         if unsubscribe is not None:

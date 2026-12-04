@@ -684,6 +684,11 @@ def test_candidates_include_every_active_item_and_open_proposal_without_a_cap(st
             subject=f"lesson {n}",
             payload={"title": f"lesson {n}", "statement": f"Lesson number {n}.", "domain_ids": ["md_finance"]},
         )
+    proposals.create(
+        action="create",
+        subject="held",
+        payload={"title": "held", "statement": "As one person.", "domain_ids": [], "suggested_scope": "user:u1"},
+    )
     limits = []
     list_items, list_proposals = MemoryItemsPgRepository.list_items, ImprovementProposalsPgRepository.list
     monkeypatch.setattr(
@@ -699,7 +704,7 @@ def test_candidates_include_every_active_item_and_open_proposal_without_a_cap(st
     assert sorted(c.id for c in candidates if c.kind == "item") == ["mem_0", "mem_1", "mem_2"]
     assert len([c for c in candidates if c.kind == "proposal"]) == 3
     assert len(items.list_items(limit=None, reader=MemoryReader.organisation())) == 3 and len(items.list_items(limit=2, reader=MemoryReader.organisation())) == 2
-    assert len(proposals.list(limit=None, reader=MemoryReader.organisation())) == 3 and len(proposals.list(limit=2, reader=MemoryReader.organisation())) == 2
+    assert len(proposals.list(limit=None, reader=MemoryReader.organisation())) == 4 and len(proposals.list(limit=2, reader=MemoryReader.organisation())) == 2
 
 
 def test_a_fix_gap_names_the_metric_its_entities_name_and_only_one(store):
@@ -938,7 +943,7 @@ def test_an_author_in_several_groups_holds_the_open_proposal_they_repeat(store, 
     _run(Scripted())
     lesson = _lessons(proposals)[statement]
     assert lesson["payload"]["scope_held"] is True
-    config = {"approval_policy": "auto", "min_distinct_users": 1, "settle_unproven": True}
+    config = {"approval_policy": "auto", "min_distinct_users": 1}
     assert policy_decision({**lesson, "status": "verified", "support_distinct_users": 5}, config) == "review"
     evaluation = {"status": "unverified", "reason": "no_lift", "baseline_rate": 1.0, "candidate_rate": 1.0}
     assert already_known({**lesson, "status": "unverified"}, config, evaluation) is False
@@ -986,7 +991,6 @@ def test_the_outside_group_warning_follows_who_joined_and_their_current_groups(s
 
 @pytest.fixture
 def team_groups(store, monkeypatch):
-    from app import switches
     from src.repositories import (
         memory_domains_repo,
         resource_grants_repo,
@@ -995,8 +999,6 @@ def team_groups(store, monkeypatch):
         users_repo,
     )
 
-    real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: name == "memory_team_hint_scope" or real(name))
     ids = {}
     for name, domain in (("Sales", "md_sales"), ("Support", "md_support"), ("All staff", "md_staff")):
         group = user_groups_repo().ensure(name)
@@ -1115,7 +1117,6 @@ def test_evidence_from_outside_the_team_holds_the_proposal_and_never_widens_it(s
 def test_team_support_does_not_count_toward_automatically_approving_an_org_wide_proposal(
     store, team_groups, monkeypatch
 ):
-    from app import switches
     from src.corporate_memory.policy import counted_support, policy_decision
 
     signals, proposals, _ = store
@@ -1140,17 +1141,11 @@ def test_team_support_does_not_count_toward_automatically_approving_an_org_wide_
     lesson = _lessons(proposals)[statement]
     assert counted_support(lesson) == 2
     assert policy_decision({**lesson, "status": "verified"}, config) == "auto"
-    on = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: name != "memory_team_hint_scope" and on(name))
-    assert counted_support({**lesson, "support_distinct_users": 3}) == 3
 
 
 def test_listed_knowledge_groups_decide_a_team_lesson(store, two_groups, monkeypatch):
-    from app import switches
     from src.repositories import user_group_members_repo, user_groups_repo
 
-    real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: name == "memory_team_hint_scope" or real(name))
     gamma = user_groups_repo().ensure("Gamma")
     user_group_members_repo().add_member("gamma_user", gamma["id"], source="admin")
     signals, proposals, _ = store
@@ -1166,18 +1161,12 @@ def test_listed_knowledge_groups_decide_a_team_lesson(store, two_groups, monkeyp
     assert "team_hint_group" not in lessons["Alpha closes on Mondays."]["payload"]
 
 
-@pytest.mark.parametrize("guard_on", [True, False], ids=["guard_on", "guard_off"])
-def test_a_lesson_naming_an_agreed_metric_waits_for_a_person_and_reaches_the_metric_owner(store, monkeypatch, guard_on):
-    from app import switches
+def test_a_lesson_naming_an_agreed_metric_waits_for_a_person_and_reaches_the_metric_owner(store):
     from src.corporate_memory.policy import policy_decision
     from src.grant_scopes import EVERYONE
     from src.repositories import memory_domains_repo, metric_repo, resource_grants_repo, user_groups_repo
 
     signals, proposals, _ = store
-    real = switches.switch_value
-    monkeypatch.setattr(
-        switches, "switch_value", lambda name: guard_on if name == "memory_defined_term_guard" else real(name)
-    )
     metric_repo().create(
         id="finance/revenue", name="revenue", display_name="Revenue", category="finance", sql="SELECT 1", grain="day"
     )
@@ -1194,22 +1183,10 @@ def test_a_lesson_naming_an_agreed_metric_waits_for_a_person_and_reaches_the_met
     gaps = [proposals.get(row["id"], reader=reader) for row in proposals.list(target_kind="source_gap", reader=reader)]
     config = {"approval_policy": "auto", "min_distinct_users": 1, "auto_audience_hints": ["org-wide"]}
     verified = {**lesson, "status": "verified", "support_distinct_users": 5}
-    if guard_on:
-        assert lesson["payload"]["defined_terms"] == ["Revenue"]
-        assert lesson["payload"]["domain_ids"] == ["md_finance"]
-        assert policy_decision(verified, config) == "review"
-        assert [gap["payload"]["metric_id"] for gap in gaps] == ["finance/revenue"]
-    else:
-        assert "defined_terms" not in lesson["payload"]
-        assert lesson["payload"]["domain_ids"] == ["md_all", "md_finance"]
-        assert gaps == []
-
-
-def _guard_on(monkeypatch):
-    from app import switches
-
-    real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: name == "memory_defined_term_guard" or real(name))
+    assert lesson["payload"]["defined_terms"] == ["Revenue"]
+    assert lesson["payload"]["domain_ids"] == ["md_finance"]
+    assert policy_decision(verified, config) == "review"
+    assert [gap["payload"]["metric_id"] for gap in gaps] == ["finance/revenue"]
 
 
 def _revenue_definition(monkeypatch) -> None:
@@ -1219,7 +1196,6 @@ def _revenue_definition(monkeypatch) -> None:
     memory_domains_repo().ensure_seed(domain_id="md_all", slug="all", name="All")
     everyone = user_groups_repo().ensure("Everyone")
     resource_grants_repo().ensure_grant(everyone["id"], "memory_domain", "md_all", scope=EVERYONE)
-    _guard_on(monkeypatch)
     metric_repo().create(
         id="finance/revenue", name="revenue", display_name="Revenue", category="finance", sql="SELECT 1", grain="day"
     )
@@ -1321,7 +1297,6 @@ def test_a_lesson_naming_a_definition_brings_its_hold_to_the_open_proposal_it_jo
     _run(Scripted({**_create(statement), "domain_ids": ["md_all", "md_finance"]}))
     assert "defined_terms" not in _lessons(proposals)[statement]["payload"]
 
-    _guard_on(monkeypatch)
     metric_repo().create(
         id="finance/revenue", name="revenue", display_name="Revenue", category="finance", sql="SELECT 1", grain="day"
     )
@@ -1333,7 +1308,7 @@ def test_a_lesson_naming_a_definition_brings_its_hold_to_the_open_proposal_it_jo
     reader = MemoryReader.organisation()
     gaps = [proposals.get(row["id"], reader=reader) for row in proposals.list(target_kind="source_gap", reader=reader)]
     assert [gap["payload"]["metric_id"] for gap in gaps] == ["finance/revenue"]
-    config = {"approval_policy": "auto", "min_distinct_users": 1, "settle_unproven": True}
+    config = {"approval_policy": "auto", "min_distinct_users": 1}
     verified = {**lesson, "status": "verified", "support_distinct_users": 5}
     assert policy_decision(verified, config) == "review"
     unproven = {**lesson, "status": "unverified"}
@@ -1347,7 +1322,6 @@ def test_every_lesson_waits_for_a_person_when_definitions_cannot_be_read(store, 
     from src.corporate_memory.source_gaps import DEFINITIONS_UNREADABLE
 
     signals, proposals, _ = store
-    _guard_on(monkeypatch)
 
     def unreadable():
         raise RuntimeError("definitions unavailable")
@@ -1370,3 +1344,43 @@ def test_one_improvement_run_at_a_time_holds_a_conversation(store):
                 assert (first, second, other) == (True, False, True)
     with signals.conversation_claim(source="chat", thread_id="t1") as again:
         assert again
+
+
+def test_a_contradiction_read_as_a_source_gap_becomes_one_memory_conflict_that_later_reports_join(store):
+    signals, proposals, items = store
+    items.create_item(
+        item_id="mem_1",
+        title="battery warranty",
+        statement="The battery warranty is 3 years.",
+        entities=[],
+        scope="all",
+        domain_ids=["md_finance"],
+        provenance="proposal",
+        proposal_id=None,
+        created_by=None,
+    )
+
+    def conflict(statement):
+        return {
+            "action": "resolve_conflict",
+            "target_id": "mem_1",
+            "conflict_item_ids": [],
+            "title": "battery warranty",
+            "statement": statement,
+            "domain_ids": [],
+            "reason": "contradicts the stored warranty",
+        }
+
+    _capture(signals, "c1", [_signal(0, kind="source_gap", statement="The battery warranty is 2 years.", user="u1")])
+    _run(Scripted(conflict("The battery warranty is 2 years.")))
+    _capture(signals, "c2", [_signal(0, kind="user_corrected", statement="Warranty: 18 months.", user="u2")])
+    stats = _run(Scripted(conflict("The battery warranty is 18 months.")))
+
+    reader = MemoryReader.organisation()
+    assert proposals.list(target_kind="source_gap", reader=reader) == []
+    [row] = proposals.list(reader=reader)
+    joined = proposals.get(row["id"], reader=reader)
+    assert (joined["target_kind"], joined["action"], joined["target_id"]) == ("memory", "resolve_conflict", "mem_1")
+    assert sorted(e["user_id"] for e in joined["evidence"]) == ["u1", "u2"]
+    assert [v["statement"] for v in joined["payload"]["other_versions"]] == ["The battery warranty is 18 months."]
+    assert (stats["joined_conflicts"], stats["conflict_versions"]) == (1, 1)

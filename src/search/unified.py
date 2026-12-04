@@ -129,9 +129,9 @@ def _plain(row: Dict[str, Any], field: str) -> str:
 
 
 def _content_terms(query: str) -> set:
-    from src.ingest.retrieval import _QUERY_STOP_TOKENS
+    from src.ingest.retrieval import _content_words
 
-    return set(_tokenize(query)) - _QUERY_STOP_TOKENS
+    return set(_content_words(set(_tokenize(query))))
 
 
 def _table_scores(query: str, tables: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -338,7 +338,8 @@ def unified_search(
     glossary_terms = _content_terms(query)
     glossary_scored: List[Any] = []
     for rank, g in enumerate(glossary_rows):
-        haystack = set(_tokenize(f"{g.get('term', '')} {_plain(g, 'definition')}"))
+        see_also = " ".join(str(name) for name in g.get("see_also") or [])
+        haystack = set(_tokenize(f"{g.get('term', '')} {_plain(g, 'definition')} {see_also}"))
         overlap = len(glossary_terms & haystack)
         if not overlap:
             continue

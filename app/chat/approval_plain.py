@@ -8,8 +8,6 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-SWITCH = "plain_approval_cards"
-
 VALUE_MAX_CHARS = 120
 MAX_MAIN_ARGUMENTS = 3
 DESCRIPTION_MAX_CHARS = 200
@@ -157,10 +155,20 @@ class _Sentence:
         return self
 
 
+_OPAQUE_ID = re.compile(
+    r"^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{24,})$",
+    re.IGNORECASE,
+)
+
+
+def _opaque(value: str) -> bool:
+    return bool(_OPAQUE_ID.match(value.strip()))
+
+
 def _arg(args: dict, *names: str) -> str | None:
     for name in names:
         value = _scalar(args.get(name))
-        if value and not _SECRET_NAME.search(name):
+        if value and not _SECRET_NAME.search(name) and not _opaque(value):
             return value
     return None
 
@@ -326,7 +334,49 @@ def _web(args: dict, _source: str | None) -> Described:
     return "Read a web page", s
 
 
+_DESTRUCTIVE_WORDS = frozenset({"delete", "remove", "purge", "drop", "trash", "unset", "revoke"})
+_DANGLING = re.compile(r" (?:for|to|from|of|with|in|on|about|as|by)$")
+_PLACEHOLDER = re.compile(r"( ?)\{(\w+)(?:\|([^}]*))?\}")
+
+
+def phrase_describer(template: str) -> Describer:
+    def describe(args: dict, _source: str | None) -> Described:
+        s = _Sentence()
+        headline = []
+        at = 0
+        for match in _PLACEHOLDER.finditer(template):
+            space, key, fallback = match.groups()
+            lead = template[at : match.start()]
+            value = _arg(args, key)
+            if value:
+                s.text(f"{lead}{space}").quoted(value)
+                headline.append(f"{lead}{space}“{_bounded(value, 60)}”")
+            else:
+                filler = f"{space}{fallback}" if fallback else ""
+                kept = lead if fallback else _DANGLING.sub("", lead)
+                s.text(f"{kept}{filler}")
+                headline.append(f"{kept}{filler}")
+            at = match.end()
+        s.text(template[at:])
+        headline.append(template[at:])
+        s.parts = [part for part in s.parts if part["text"]]
+        return "".join(headline), s
+
+    return describe
+
+
 BUILTIN_WORDINGS: dict[str, Describer] = {
+    "Read": phrase_describer("Read the file {file_path|in your workspace}"),
+    "Glob": phrase_describer("List the files matching {pattern}"),
+    "Grep": phrase_describer("Search the files for {pattern}"),
+    "LS": phrase_describer("List the files in {path|your workspace}"),
+    "WebSearch": phrase_describer("Search the web for {query}"),
+    "Task": phrase_describer("Hand part of this to a helper: {description}"),
+    "Agent": phrase_describer("Hand part of this to a helper: {description}"),
+    "TodoWrite": phrase_describer("Update the plan of steps"),
+    "Skill": phrase_describer("Use the skill {skill}"),
+    "EnterPlanMode": phrase_describer("Plan the approach first"),
+    "ExitPlanMode": phrase_describer("Show you the plan"),
     "Bash": _bash,
     "Write": _file("Write a file", "Create or overwrite the file"),
     "Edit": _file("Edit a file", "Change the file"),
@@ -339,7 +389,6 @@ AGNES_WORDINGS: dict[str, Describer] = {
     "create_agent_from_conversation": _create_agent,
     "agent_create": _create_agent,
     "agent_creation_undo": _delete("agent"),
-    "agent_builder_propose": _agent_change,
     "agent_settings_update": _agent_change,
     "agent_schedule_propose": _schedule,
     "agent_ask": _ask_agent,
@@ -351,7 +400,12 @@ AGNES_WORDINGS: dict[str, Describer] = {
 
 def _main_arguments(args: dict) -> tuple[list[tuple[str, str]], int]:
     usable = {
-        k: v for k, v in args.items() if isinstance(k, str) and not _SECRET_NAME.search(k) and _scalar(v) is not None
+        k: v
+        for k, v in args.items()
+        if isinstance(k, str)
+        and not _SECRET_NAME.search(k)
+        and (shown := _scalar(v)) is not None
+        and not _opaque(shown)
     }
     ranked = [k for k in _MAIN_ARGUMENT_ORDER if k in usable]
     rest = [k for k in usable if k not in ranked and not isinstance(usable[k], bool)]
@@ -388,6 +442,12 @@ _VERBS = {
     "publish": "Publish",
     "deploy": "Deploy",
     "stop": "Stop",
+    "cancel": "Cancel",
+    "start": "Start",
+    "pause": "Pause",
+    "resume": "Resume",
+    "duplicate": "Duplicate",
+    "download": "Download",
     "approve": "Approve",
 }
 _TARGET_KEYS = ("name", "title", "subject", "path", "file_path", "url", "slug", "query", "id")
@@ -395,20 +455,37 @@ _TARGET_KEYS = ("name", "title", "subject", "path", "file_path", "url", "slug", 
 
 def _generic(name: str, source: str | None, args: dict) -> Described:
     words = (_humanize(name) or "use a tool").split()
+    if words[0] not in _VERBS and len(words) > 1 and words[-1] in _VERBS:
+        words = [words[-1], *words[:-1]]
+    owner_key = next((k for k in _AGENT_REF_KEYS if _arg(args, k)), None) if name.startswith("agent_") else None
+    if owner_key and words[0] not in _VERBS:
+        words = ["get", *words]
     verb = _VERBS.get(words[0])
+    if verb and owner_key and len(words) > 1 and words[1] == "agent":
+        words = [words[0], *words[2:]]
+    if words[0] == "list" and len(words) > 1 and not words[-1].endswith("s"):
+        words = [*words[:-1], f"{words[-1]}s"]
     noun = " ".join(words[1:] if verb else words)
     headline = _sentence_case(f"{verb} {noun}".strip() if verb else " ".join(words))
     s = _Sentence().strong(verb or _sentence_case(words[0]))
     rest = noun if verb else " ".join(words[1:])
     if rest:
         s.text(f" the {rest}" if verb else f" {rest}")
-    target = next((v for k in _TARGET_KEYS if (v := _arg(args, k))), None)
+    owner = _arg(args, owner_key) if owner_key else None
+    if owner:
+        s.text(" of the agent " if rest else " the agent ").quoted(owner)
+    target = None if owner else next((v for k in _TARGET_KEYS if (v := _arg(args, k))), None)
     if target:
         s.text(" ").quoted(target)
     service = _source_label(source)
     if service:
         s.text(f" in {service}")
-    others = {k: v for k, v in args.items() if target is None or _scalar(v) != target}
+    shown = owner or target
+    others = {
+        k: v
+        for k, v in args.items()
+        if (shown is None or _scalar(v) != shown) and not (isinstance(v, str) and _opaque(v))
+    }
     main, omitted = _main_arguments(others)
     details = [f"{key} “{_bounded(value, 60)}”" for key, value in main]
     if details:
@@ -424,27 +501,117 @@ def _describer(origin: str, source: str | None, name: str) -> Describer | None:
     bare = _strip_source(name, source)
     if bare in _MESSAGE_TOOLS or (origin == "agnes" and name in {f"slack_{t}" for t in _MESSAGE_TOOLS}):
         return _send_message
-    return AGNES_WORDINGS.get(name) if origin == "agnes" else None
+    if origin != "agnes":
+        return None
+    own = AGNES_WORDINGS.get(name)
+    if own is not None:
+        return own
+    tool = _first_party_name(name)
+    from app.chat.approval_phrases import PHRASES
+
+    template = PHRASES.get(tool)
+    if not template:
+        return None
+
+    def describe(args: dict, source: str | None) -> Described:
+        variant = _variant(tool, args)
+        return phrase_describer(variant[0] if variant else template)(args, source)
+
+    return describe
 
 
-def build_plain_preview(tool: str | None, arguments: dict | None, *, engine: bool = False) -> dict:
+def _first_party_name(name: str) -> str:
+    from app.api.mcp.foundation_tools import RETIRED_TOOL_ALIASES
+
+    return RETIRED_TOOL_ALIASES.get(name, name)
+
+
+def _variant(tool: str, args: dict) -> tuple[str, bool] | None:
+    from app.chat.approval_phrases import VARIANTS
+
+    for flags, text, destructive in VARIANTS.get(tool, ()):
+        if all(args.get(key) is value for key, value in flags.items()):
+            return text, destructive
+    return None
+
+
+def _destructive(origin: str, name: str, args: dict) -> bool:
+    if origin == "builtin":
+        return False
+    tool = _first_party_name(name) if origin == "agnes" else name
+    variant = _variant(tool, args) if origin == "agnes" else None
+    if variant is not None:
+        return variant[1]
+    return any(word in _DESTRUCTIVE_WORDS for word in _humanize(tool).split())
+
+
+_AGENT_REF_KEYS = ("agent", "agent_id", "agent_slug", "slug")
+
+
+def _with_agent_names(name: str, args: dict, user_email: str | None) -> dict:
+    refs = _AGENT_REF_KEYS if name.startswith("agent") else ("agent", "agent_id")
+    keys = [k for k in refs if isinstance(args.get(k), str) and args[k].strip()]
+    if not user_email or not keys:
+        return args
+    try:
+        from src.repositories import agents_repo, users_repo
+
+        user = users_repo().get_by_email(user_email)
+        if user is None:
+            return args
+        named = dict(args)
+        for key in keys:
+            row = agents_repo().get_runnable_by_slug(user["id"], args[key].strip())
+            if row and isinstance(row.get("name"), str) and row["name"].strip():
+                named[key] = row["name"].strip()
+        return named
+    except Exception:
+        logger.debug("plain approval sentence: agent name lookup failed for %s", name, exc_info=True)
+        return args
+
+
+def build_plain_preview(
+    tool: str | None, arguments: dict | None, *, engine: bool = False, user_email: str | None = None
+) -> dict:
     origin, source, name = split_tool(tool, engine=engine)
     if source is None and origin != "builtin":
         prefix = name.partition("_")[0]
         source = prefix if prefix in _MESSAGING_SERVICES else None
     args = arguments if isinstance(arguments, dict) else {}
+    if origin == "agnes":
+        args = _with_agent_names(name, args, user_email)
     describe = _describer(origin, source, name)
     headline, sentence = describe(args, source) if describe else _generic(_strip_source(name, source), source, args)
-    sentence.text(".")
+    facts: list[dict[str, str]] = []
+    allow_label: str | None = None
+    app_label: str | None = None
+    if origin == "agnes" and _first_party_name(name) == "data_app_action_call":
+        from src.data_apps.views_service import action_approval_preview
+
+        wording = action_approval_preview(args.get("slug"), args.get("action"), args.get("parameters"), user_email)
+        if wording:
+            headline = wording["headline"]
+            sentence = _Sentence().strong(headline)
+            facts = list(wording["facts"])
+            allow_label = wording["allow_label"]
+            app_label = wording["app"]
+            for note in wording["notes"]:
+                sentence.notes.append(note)
+            sentence.notes.append(f"Runs in {wording['app']} as you.")
+    if not headline.endswith("?"):
+        sentence.text(".")
     return {
         "kind": "action",
         "tool": name or "tool",
         "headline": headline,
+        "destructive": _destructive(origin, name, args),
         "readable": False,
         "artifact_title": None,
         "artifact_url": None,
         "sentence": sentence.parts,
-        "facts": [],
+        "facts": facts,
+        "allow_label": allow_label,
+        "app_label": app_label,
         "warnings": [],
         "refusals": [],
         "notes": sentence.notes,
@@ -461,12 +628,6 @@ def build_plain_preview(tool: str | None, arguments: dict | None, *, engine: boo
     }
 
 
-def enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value(SWITCH))
-
-
 def arguments_for_sentence(frame: dict) -> dict | None:
     from app.chat.approval_preview import arguments_of
 
@@ -479,14 +640,16 @@ def arguments_for_sentence(frame: dict) -> dict | None:
     return None
 
 
-def attach_plain_preview(frame: dict, arguments: dict | None, *, engine: bool = False) -> None:
+def attach_plain_preview(
+    frame: dict, arguments: dict | None, *, engine: bool = False, user_email: str | None = None
+) -> None:
     if frame.get("plan") or isinstance(frame.get("preview"), dict):
         return
     if frame.get("command_cut") and isinstance(arguments, dict):
         origin, _, name = split_tool(frame.get("tool"), engine=engine)
         if origin == "builtin" and name == "Bash":
             arguments = {**arguments, "description": None}
-    frame["preview"] = build_plain_preview(frame.get("tool"), arguments, engine=engine)
+    frame["preview"] = build_plain_preview(frame.get("tool"), arguments, engine=engine, user_email=user_email)
 
 
 __all__ = [
@@ -495,11 +658,10 @@ __all__ = [
     "ENGINE_FIRST_PARTY_SERVERS",
     "FIRST_PARTY_SERVERS",
     "MAX_MAIN_ARGUMENTS",
-    "SWITCH",
     "VALUE_MAX_CHARS",
     "arguments_for_sentence",
     "attach_plain_preview",
     "build_plain_preview",
-    "enabled",
+    "phrase_describer",
     "split_tool",
 ]

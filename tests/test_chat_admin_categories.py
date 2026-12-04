@@ -152,11 +152,15 @@ def test_body_classifiers(shared_app, monkeypatch):
     assert classify_body(cfg, {"sections": {"chat_admin_policy": {"tables": "allow"}}}) == RouteClass(
         "fixed_deny", "/api/admin/server-config", None, "self_escalation", False
     )
-    assert classify_body(cfg, {"sections": {"features": {"chat_admin_writes": True}}}).kind == "fixed_deny"
+    assert classify_body(cfg, {"sections": {"chat": {"broker_admin_reads": True}}}).kind == "fixed_deny"
     assert classify_body(cfg, {"sections": {"features": {"other": True}}}).category == "instance_config"
     conf = classify(shared_app, "POST", "/api/admin/configure")
     assert classify_body(conf, {"allowed_domain": "x.example"}).reason == "self_escalation"
     assert classify_body(conf, {"data_source": "keboola"}).category == "instance_config"
+    question = classify(shared_app, "PATCH", "/api/admin/brain-score/questions/bsq_1")
+    removal = {"question": "Revenue?", "remove_persona_ids": ["bsp_1"]}
+    assert classify_body(question, removal, "PATCH").reason == "person_only"
+    assert classify_body(question, {"question": "Revenue?"}, "PATCH").category == "knowledge"
 
 
 @pytest.mark.parametrize("method,template", [("POST", "/api/admin/register-table"), ("POST", "/api/data-apps")])

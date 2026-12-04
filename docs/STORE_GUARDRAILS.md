@@ -79,6 +79,8 @@ guardrails:
   # Or pin a concrete model ID like "claude-haiku-5-5".
   review_model: "haiku"
 
+  review_max_bytes: 262144
+
   # v30: per-submitter daily cap on inline-blocked uploads. Rejects
   # the upload at the API boundary (HTTP 429) when a single submitter
   # accumulates ≥ N blocked_inline rows in the trailing 24h. Bounds
@@ -196,9 +198,8 @@ with file + line + reason so the uploader can fix and resubmit.
 ### 3. LLM security review (async, configurable tier — Haiku default)
 
 A single-shot agentic review over the baked plugin tree. Reads the
-manifest, primary doc, and every text file in the bundle (capped at
-256 KB total prompt payload and 64 KB per file, with the most
-signal-dense files prioritised). The model returns strict JSON:
+manifest, primary doc, and every text file in the bundle, the most
+signal-dense first, up to the budget under **Budget** below. The model returns strict JSON:
 
 ```json
 {
@@ -222,12 +223,13 @@ stricter floor pin Sonnet or Opus.
 
 The review is gated as follows.
 
-- **Budget.** The review reads up to 256 KB of a bundle (64 KB per file).
-  The verdict records what it read in `llm_findings.coverage`
-  (`total_bytes`, `reviewed_bytes`, `clipped_files`, `omitted_files`; a file
-  over 256 KB, and any archive or compiled file (`.zip`, `.tar`, `.gz`, `.7z`,
-  `.pyc`, `.pyo`, `.so`, `.dylib`, `.dll`), is never read and counts as
-  omitted).
+- **Budget.** The review reads whole files, manifests, docs and scripts
+  first, up to `guardrails.review_max_bytes` UTF-8 bytes
+  ([CONFIGURATION.md](CONFIGURATION.md)), lowered to what the first review
+  model and its second opinion can take. The verdict records what it read in `llm_findings.coverage`
+  (`total_bytes`, `reviewed_bytes`, `omitted_files`; a file over the budget,
+  and any archive or compiled file (`.zip`, `.tar`, `.gz`, `.7z`, `.pyc`,
+  `.pyo`, `.so`, `.dylib`, `.dll`), is never read and counts as omitted).
 - **Unseen content.** The prompt no longer tells the model to answer
   `medium` when files were omitted; it says content it was not shown never
   raises the risk, and each finding carries `unseen_content`.
@@ -261,7 +263,8 @@ The review is gated as follows.
   `bundle_sha256`, among its last 20 reviews, reviewed with the same
   configured model) reuses
   that verdict (`reused_earlier_review`) instead of asking the model again,
-  so the same files get the same answer. An admin's rescan or Retry LLM
+  so the same files get the same answer. A verdict that could not read the
+  whole bundle is not reused, so a raised budget applies. An admin's rescan or Retry LLM
   always asks the model again.
 - **Hints converge.** A content-quality issue whose description already
   follows a rewrite an earlier review of the same item suggested for that
@@ -278,7 +281,7 @@ characters per token, ~2k output tokens per call). A 200 KB bundle is about
 $0.13 on Sonnet 5.5, $0.26 on Opus 5.5. A second opinion
 runs only when the first review would block on security and adds one call
 on the next tier: about $0.13 for that 200 KB bundle on Sonnet after Haiku,
-about $0.03 for a 20 KB one. An unchanged resubmission costs nothing.
+about $0.03 for a 20 KB one. A reused verdict costs nothing.
 Re-uploads (PUT with a
 new bundle) re-run the review; description-only edits do not.
 
@@ -316,7 +319,7 @@ restore and admin bundle import:
   any other file is `content_system_extra_file`, another layout
   `content_system_layout`, and a non-skill type `content_system_wrong_type`;
 - the payload validates against the schema (`content_system_invalid`) and
-  the payload is at most 16 KB and `SKILL.md` at most 20 KB (`content_system_too_large`); the security review reads up to 20 KB of each file of a content-system bundle, so it never sees a clipped recipe, and keeps 8 KB per file for every other bundle;
+  the payload is at most 16 KB and `SKILL.md` at most 20 KB (`content_system_too_large`);
 - `SKILL.md` is byte for byte the text Agnes renders from the payload, with
   only the frontmatter `name:` line normalised for the `-by-<owner>` suffix
   (`content_system_skill_md_mismatch`).

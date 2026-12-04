@@ -6,12 +6,17 @@ from typing import Any
 import sqlalchemy as sa
 
 KIND = "collection_chunk"
+SWITCH = "collections_search_index"
 
-_HASH = "encode(sha256(convert_to(c.text, 'UTF8')), 'hex')"
-_HAS_TEXT = "c.text IS NOT NULL AND c.text <> ''"
+CONTENT_HASH = "encode(sha256(convert_to(COALESCE(c.text, ''), 'UTF8')), 'hex')"
+
+METADATA = (
+    "jsonb_build_object('file_id', c.file_id, 'ordinal', c.ordinal, 'section_path', c.section_path, "
+    "'page', c.page, 'bbox', c.bbox, 'chunk_metadata', c.metadata)"
+)
 
 
-def _fingerprints() -> list[tuple[str | None, str, int]]:
+def fingerprints() -> list[tuple[str | None, str, int]]:
     from src.artifacts.search_models import builtin_config_for, embeddings_config
     from src.ingest.embeddings import BUILTIN_MODELS
 
@@ -30,6 +35,32 @@ def _fingerprints() -> list[tuple[str | None, str, int]]:
     return found
 
 
+def reading_index() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value(SWITCH) and switch_value("search_index_mirror"))
+
+
+def serving_fingerprint() -> str | None:
+    from src.ingest.embeddings import builtin_model_key, is_endpoint_key, search_vector_key
+
+    key = search_vector_key() or builtin_model_key()
+    if not reading_index() or is_endpoint_key(key):
+        return None
+    return next((fingerprint for model_key, fingerprint, _ in fingerprints() if model_key == key), None)
+
+
+def word_rows(readable: str, fts_config: str) -> tuple[str, str]:
+    if not reading_index():
+        return readable, f"to_tsvector('{fts_config}', text)"
+    return (
+        "(SELECT rc.id, rc.file_id, rc.text, d.tsv FROM search_documents d "
+        f"JOIN {readable} ON rc.id = d.source_id AND d.content = COALESCE(rc.text, '') "
+        f"WHERE d.kind = '{KIND}') AS w",
+        "tsv",
+    )
+
+
 def sync_chunks(conn: Any, chunk_ids: Sequence[str]) -> None:
     if not chunk_ids:
         return
@@ -37,11 +68,9 @@ def sync_chunks(conn: Any, chunk_ids: Sequence[str]) -> None:
     conn.execute(
         sa.text(
             "INSERT INTO search_documents (kind, source_id, owner_ref, content, metadata, content_hash, tsv) "
-            "SELECT :kind, c.id, c.corpus_id, c.text, "
-            "jsonb_build_object('file_id', c.file_id, 'ordinal', c.ordinal, 'section_path', c.section_path, "
-            "'page', c.page), "
-            f"{_HASH}, COALESCE(c.tsv, to_tsvector('simple', c.text)) "
-            f"FROM corpus_chunks c WHERE c.id = ANY(:ids) AND {_HAS_TEXT} "
+            "SELECT :kind, c.id, c.corpus_id, COALESCE(c.text, ''), "
+            f"{METADATA}, {CONTENT_HASH}, COALESCE(c.tsv, to_tsvector('simple', COALESCE(c.text, ''))) "
+            "FROM corpus_chunks c WHERE c.id = ANY(:ids) "
             "ON CONFLICT (kind, source_id) DO UPDATE SET owner_ref = EXCLUDED.owner_ref, "
             "content = EXCLUDED.content, metadata = EXCLUDED.metadata, content_hash = EXCLUDED.content_hash, "
             "tsv = EXCLUDED.tsv, updated_at = CURRENT_TIMESTAMP "
@@ -58,7 +87,7 @@ def sync_chunk_vectors(conn: Any, chunk_ids: Sequence[str]) -> None:
     if not chunk_ids:
         return
     params: dict[str, Any] = {"ids": list(chunk_ids), "kind": KIND}
-    models = _fingerprints()
+    models = fingerprints()
     held = []
     for i, (key, fingerprint, dimensions) in enumerate(models):
         params.update({f"fp{i}": fingerprint, f"dim{i}": dimensions, f"key{i}": key})

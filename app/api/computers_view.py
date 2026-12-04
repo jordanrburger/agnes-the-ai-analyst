@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 import time
 from contextlib import contextmanager
+from functools import cache
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -22,6 +24,7 @@ from src.repositories import computers_repo
 
 router = APIRouter(tags=["computers"])
 
+SCREEN_PAGE = "agnes-screen.html"
 HTTP_TOUCH_INTERVAL_SECONDS = 60.0
 MIN_WS_TOUCH_SECONDS = 60.0
 _last_http_touch: dict[str, float] = {}
@@ -43,6 +46,18 @@ async def _keep_awake(row: dict) -> None:
     while True:
         await asyncio.sleep(_ws_touch_seconds())
         await asyncio.to_thread(service.touch, row)
+
+
+@cache
+def _screen_page() -> str:
+    return (Path(__file__).with_name("computer_screen.html")).read_text(encoding="utf-8")
+
+
+def _is_screen_page(raw: str) -> bool:
+    from src.computers.screens import view_port_index
+
+    _, rest = view_port_index(raw)
+    return rest == SCREEN_PAGE
 
 
 def _with_query(target: str, query: str) -> str:
@@ -111,6 +126,8 @@ async def view_http(request: Request, computer_id: str, path: str, user: dict = 
             return target, headers
 
     target, headers = await asyncio.to_thread(prepare)
+    if _is_screen_page(raw):
+        return HTMLResponse(_screen_page(), headers={"Cache-Control": "no-store"})
     try:
         return await relay.proxy_http(request, _with_query(target, request.url.query), headers)
     except httpx.HTTPError:

@@ -11,7 +11,8 @@ description. Plan one PR per requested task in this repository. Builders return
 commits for the coordinator to integrate. Keep implementation waves, review fixes
 and acceptance on that PR. Split only when a later step requires the earlier
 change to be deployed and verified first. Name the deployment and the observation
-that unblocks the next step in the plan.
+that unblocks the next step in the plan. The other reason to split is
+[a diff Devin cannot review](../../CONTRIBUTING.md#keep-a-pr-small-enough-for-devin).
 
 ## 1. Decompose
 
@@ -79,6 +80,6 @@ skill.
 
 - Cross-worktree integration is the hard part; if tasks share non-magnet files the
   integrator will stop rather than guess. Prefer coarser tasks over racy ones.
-- At most ONE migration task per run (the Alembic `down_revision` chain is serial).
+- Several migration tasks per run are fine: each revision is made with `scripts/dev/new_migration.py`, but schema changes to the same table stay in one task.
 - This orchestrates `agnes-builder`, which is itself disciplined (test policy, parity,
   CHANGELOG) — the build team does not relax those rules.

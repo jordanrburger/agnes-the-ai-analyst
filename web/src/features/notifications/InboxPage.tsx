@@ -28,13 +28,15 @@ import { failureText } from '../user-memory/format'
 import { notificationsApi, type NotificationItem, type NotificationPage } from './api'
 import { type CellState } from './state'
 import { InboxLeadRow, InboxList, type InboxLeadGroup } from './InboxList'
+import { flagSeverity } from './panels/agentFlagModel'
+import { useOpenAgentFlags } from './panels/useAgentFlag'
 import { RowMenu, RowSheet } from './RowMenu'
 import { itemLink, UNDO_MS, type RowActions, type RowMenuTarget } from './rowActions'
 import { InboxToolbar } from './InboxToolbar'
 import { groupRows, useInboxDisplay } from './display'
 import { activityAt, cappedCount } from './format'
 import { InboxPane } from './InboxPane'
-import { takeHandled } from '../../handledNote'
+import { takeHandledNote } from '../../handledNote'
 import { paneContent, type PaneRoute } from './paneContent'
 import { typesOf, withTypes, type InboxSearch, type InboxTab } from './inboxSearch'
 import { isBacklog, kindLabel } from './kinds'
@@ -461,8 +463,12 @@ export function InboxPage({
     if (!handled) return
     awaiting.current = null
     setPinned({ item: handled, index: waiting.index, at: waiting.at })
-    const note = takeHandled()
-    toast('Handled · moved to Updates', 'success', note ? { description: note } : {})
+    const note = takeHandledNote()
+    toast(
+      'Handled · moved to Updates',
+      'success',
+      note ? { description: note.text, ...(note.action ? { action: note.action } : {}) } : {},
+    )
   }, [needsRows, updateRows, openId, tab, pinned])
   const needsWithPinned = useMemo(() => {
     if (!pinned || needsRows.some((row) => row.id === pinned.item.id)) return needsRows
@@ -485,13 +491,22 @@ export function InboxPage({
   const [display, setDisplay] = useInboxDisplay(tab)
   const isNew = useCallback((item: NotificationItem) => !item.read_at, [])
   const sections = isAdmin && tab === 'needs_you'
+  const openFlags = useOpenAgentFlags(api, tab === 'needs_you')
+  const severity = useCallback(
+    (item: NotificationItem) =>
+      item.kind === 'agent_flag' && item.target_id
+        ? flagSeverity(openFlags.data?.get(item.target_id))
+        : undefined,
+    [openFlags.data],
+  )
   const groups = useMemo(
     () =>
       groupRows(shown, display, isNew, now, {
         sections,
         held: pinned ? { id: pinned.item.id, at: pinned.at } : undefined,
+        severity: tab === 'needs_you' ? severity : undefined,
       }),
-    [shown, display, isNew, now, sections, pinned],
+    [shown, display, isNew, now, sections, pinned, tab, severity],
   )
 
   const leadItems =
@@ -849,6 +864,12 @@ export function InboxPage({
             <NotificationResolve api={api} item={item} resolve={resolve} />
           ) : undefined
         }
+        severity={severity}
+        flagAgent={(item) =>
+          item.kind === 'agent_flag' && item.target_id
+            ? openFlags.data?.get(item.target_id)?.agent
+            : undefined
+        }
         rowBelow={(item) =>
           resolve.answering === item.id ? (
             <div style={{ padding: '0 18px' }}>
@@ -974,6 +995,7 @@ export function InboxPage({
       onMarkRead={markReadNow}
       onRemove={remove}
       onLeave={onLeave}
+      find={search.find}
       onChanged={refreshNotifications}
     />
   ) : null

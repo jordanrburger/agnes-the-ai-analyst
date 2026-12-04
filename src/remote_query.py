@@ -638,7 +638,7 @@ class RemoteQueryEngine:
         self._run_sql_gate(sql)
 
         try:
-            rows, truncated = cursor_rows(self._conn.execute(sql), self.max_result_rows, self.max_result_bytes)
+            rows, cutoff = cursor_rows(self._conn.execute(sql), self.max_result_rows, self.max_result_bytes)
             columns = [desc[0] for desc in self._conn.description] if self._conn.description else []
         except (RemoteQueryError, SourceAccessRefusal):
             raise
@@ -660,7 +660,7 @@ class RemoteQueryEngine:
             "columns": columns,
             "rows": serializable_rows,
             "row_count": len(serializable_rows),
-            "truncated": truncated,
+            "truncated": cutoff is not None,
             "bq_stats": {
                 "registered_aliases": list(self._registered.keys()),
                 "alias_count": len(self._registered),

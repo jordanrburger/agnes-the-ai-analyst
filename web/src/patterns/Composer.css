@@ -26,6 +26,19 @@
     box-shadow 0.2s ease;
 }
 
+.composer:not([data-footer]) .composer__box:not([data-disabled], [data-dragging]):hover {
+  border-color: var(--ds-border-strong);
+  box-shadow: var(--ds-shadow-lg);
+}
+
+:root:not([data-look='next'])
+  .composer:not([data-footer])
+  .composer__box:not([data-disabled]):focus-within,
+:root:not([data-look='next']) .composer[data-footer] > .ai-beam:focus-within {
+  outline: var(--ds-focus-outline);
+  outline-offset: var(--ds-focus-outline-offset);
+}
+
 .composer__box[data-dragging] {
   border-color: var(--ds-accent);
 }
@@ -172,6 +185,12 @@
     var(--ds-shadow-lg, var(--ds-shadow-md));
 }
 
+.composer[data-footer] > .ai-beam:not(:has([data-disabled])):hover {
+  box-shadow:
+    0 0 0 1px var(--ds-border-strong),
+    var(--ds-shadow-lg);
+}
+
 .composer[data-footer] .composer__box {
   border: 0;
   border-radius: 30px 30px 0 0;
@@ -305,6 +324,13 @@
     box-shadow 0.2s ease;
 }
 
+.composer-shell > form:hover {
+  box-shadow:
+    0 0 0 1px var(--ds-border-strong),
+    var(--ds-shadow-lg),
+    var(--tw-ring-shadow, 0 0 transparent);
+}
+
 .composer-shell > form textarea {
   font-size: var(--fs-15, 15px);
   line-height: var(--lh-15, 20px);
@@ -326,4 +352,155 @@
   font-size: var(--fs-12, 12px);
   line-height: var(--lhr-12);
   color: var(--ds-text-muted);
+}
+
+/* Two-row chat composer: text on its own row, one toolbar underneath. */
+.composer-shell--stacked > form {
+  padding: 8px 8px 8px 12px;
+  border-radius: 24px;
+}
+
+.composer-shell--stacked > form textarea {
+  padding-inline: 4px;
+  padding-block: 8px 4px;
+}
+
+.composer-toolbar {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.composer-toolbar__start,
+.composer-toolbar__end {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  min-height: 36px;
+}
+
+.composer-toolbar__end {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  margin-left: auto;
+}
+
+.composer-toolbar__end > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.composer-shell--stacked > form div:has(> button[type='submit']) {
+  align-items: flex-end;
+}
+
+/* Send / Stop keep to the right edge when the inline row folds on narrow screens. */
+.composer-shell > form div:has(> button[type='submit']) {
+  justify-content: flex-end;
+}
+
+/* Focus: a calm accent edge and soft ring. The beam is kept for "Agnes is working". */
+:root[data-look='next'] .composer-shell > form:not(:has(textarea:disabled)):focus-within,
+:root[data-look='next']
+  .composer:not([data-footer])
+  .composer__box:not([data-disabled]):focus-within,
+:root[data-look='next'] .composer[data-footer] > .ai-beam:focus-within {
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--ds-primary) 45%, transparent),
+    var(--ds-shadow-md),
+    0 0 0 4px color-mix(in srgb, var(--ds-primary) 12%, transparent);
+}
+
+:root[data-look='next']
+  .composer:not([data-footer])
+  .composer__box:not([data-disabled]):focus-within {
+  border-color: transparent;
+}
+
+/* Paused or read-only: sunken and flat, so it reads as unavailable. */
+.composer-shell > form:has(textarea:disabled),
+.composer-shell > form:has(textarea:disabled):hover {
+  background: var(--ds-surface-sunken);
+  box-shadow: 0 0 0 1px var(--ds-border);
+}
+
+/* A follow-up waiting for the current answer: a pending message where the conversation ends. */
+.composer-queued {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  width: fit-content;
+  max-width: min(80%, 520px);
+  margin: 0 0 12px auto;
+  padding: 8px 36px 8px 14px;
+  border: 1px dashed var(--ds-border-strong);
+  border-radius: 18px;
+  color: var(--ds-text-secondary);
+  font-size: var(--fs-14, 14px);
+  line-height: var(--lh-14, 20px);
+}
+
+.composer-queued__label {
+  font-size: var(--fs-12, 12px);
+  line-height: var(--lhr-12);
+  color: var(--ds-text-muted);
+}
+
+.composer-queued__text {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.composer-queued > button {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+}
+
+/* Stop matches Send: a solid circle with a small square. The DS ships Kai's gradient and a pause-in-a-ring glyph here. */
+:root[data-look='next'] .composer-shell > form button[aria-label='Stop'] {
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+}
+
+:root[data-look='next'] .composer-shell > form button[aria-label='Stop'][type='submit'] {
+  background: var(--ds-text-primary);
+  color: var(--ds-surface);
+  opacity: 1;
+}
+
+:root[data-look='next'] .composer-shell > form button[aria-label='Stop'][type='submit']:disabled {
+  background: var(--ds-surface-sunken);
+  color: var(--ds-text-muted);
+}
+
+:root[data-look='next'] .composer-shell > form button[aria-label='Stop'] > svg {
+  display: none;
+}
+
+:root[data-look='next'] .composer-shell > form button[aria-label='Stop']::before {
+  content: '';
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: currentColor;
+}
+
+@media (forced-colors: active) {
+  :root[data-look='next'] .composer-shell > form button[aria-label='Stop'] > svg {
+    display: block;
+  }
+
+  :root[data-look='next'] .composer-shell > form button[aria-label='Stop']::before {
+    content: none;
+  }
 }

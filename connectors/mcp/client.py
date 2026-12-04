@@ -43,7 +43,7 @@ from mcp.client.stdio import stdio_client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.exceptions import MCPError
 
-from connectors.mcp.bounded_session import BoundedClientSession
+from connectors.mcp.bounded_session import BoundedClientSession, tool_schema_namespace
 from connectors.mcp.run_sessions import RunSessions
 from src import mcp_call_timings
 
@@ -119,6 +119,7 @@ class ToolCallResult:
     too_large: bool = False
     images: tuple["RawImage", ...] = ()
     image_omissions: tuple["ImageOmission", ...] = ()
+    resource_text: str = ""
 
 
 IMAGE_MAX_ENCODED_BYTES = 10_000_000
@@ -238,16 +239,26 @@ def _to_call_result(
        invent rows.
     """
     text_parts: List[str] = []
+    resource_parts: List[str] = []
     block_types: List[str] = []
     for block in content_blocks:
         block_types.append(str(getattr(block, "type", None) or type(block).__name__))
         t = getattr(block, "text", None)
         if t is not None:
             text_parts.append(t)
+            continue
+        embedded = getattr(getattr(block, "resource", None), "text", None)
+        if isinstance(embedded, str):
+            resource_parts.append(embedded)
     text = "\n".join(text_parts)
+    resource_text = "\n".join(resource_parts)
     images, image_omissions, image_bytes = _collect_images(content_blocks)
 
-    size = response_size(text, structured, max_text_bytes) + image_bytes if max_text_bytes is not None else None
+    size = (
+        response_size(text, structured, max_text_bytes) + len(resource_text.encode("utf-8")) + image_bytes
+        if max_text_bytes is not None
+        else None
+    )
     if size is not None and max_text_bytes is not None and size > max_text_bytes:
         return ToolCallResult(
             text="",
@@ -278,6 +289,7 @@ def _to_call_result(
         response_bytes=size,
         images=images,
         image_omissions=image_omissions,
+        resource_text=resource_text,
     )
 
 
@@ -439,13 +451,6 @@ def credential_origin(
     auth_method = (source.get("auth_method") or "").lower()
     transport = (source.get("transport") or "").lower()
     if auth_method == "oauth":
-        from src.agent_credentials import AgentCredentialUnavailable
-
-        try:
-            if _agent_credential_for_oauth_source(source, caller_agent_id):
-                return "agent"
-        except AgentCredentialUnavailable:
-            return "agent"
         source_id = source.get("id")
         if not source_id or not caller_user_id:
             return "none"
@@ -905,24 +910,6 @@ async def _resolve_oauth_access_token(
         )
 
 
-def _agent_credential_for_oauth_source(source: Dict[str, Any], caller_agent_id: Optional[str]) -> Optional[str]:
-    """The agent's own credential for an ``oauth`` source, or ``None`` when
-    it holds none.
-
-    The first rule of :func:`resolve_source_credential` holds on this branch
-    too: an agent with its own credential for the source rides THAT — as a
-    bearer token — never its owner's OAuth token, even when the source was
-    switched to ``auth_method='oauth'`` after the credential was stored. An
-    unreadable one raises ``AgentCredentialUnavailable`` (fail closed).
-    """
-    source_id = source.get("id")
-    if not source_id or not caller_agent_id:
-        return None
-    from src.agent_credentials import agent_mcp_credential
-
-    return agent_mcp_credential(caller_agent_id, source_id)
-
-
 async def _resolve_http_headers_async(
     source: Dict[str, Any],
     *,
@@ -934,9 +921,6 @@ async def _resolve_http_headers_async(
     every other auth method delegates unchanged to the sync helper."""
     auth_method = (source.get("auth_method") or "").lower()
     if auth_method == "oauth":
-        agent_token = _agent_credential_for_oauth_source(source, caller_agent_id)
-        if agent_token:
-            return {"Authorization": f"Bearer {agent_token}"}
         token = await _resolve_oauth_access_token(source, caller_user_id)
         return {"Authorization": f"Bearer {token}"} if token else {}
     return _build_http_headers(source, caller_user_id=caller_user_id, caller_agent_id=caller_agent_id)
@@ -1097,19 +1081,21 @@ class _Probe:
                 self.secrets.append(credential)
 
 
-def _personal_credential(source: Dict[str, Any], caller_user_id: Optional[str], caller_agent_id: Optional[str]) -> bool:
+def _credential_holder(
+    source: Dict[str, Any], caller_user_id: Optional[str], caller_agent_id: Optional[str]
+) -> Optional[str]:
     from src.agent_credentials import AgentCredentialUnavailable
 
     try:
         origin = credential_origin(source, caller_user_id=caller_user_id, caller_agent_id=caller_agent_id)
     except AgentCredentialUnavailable:
-        return True
+        return "agent"
     except Exception:  # noqa: BLE001
-        return False
+        return None
     if origin in ("user", "agent"):
-        return True
+        return origin
     per_user = (source.get("scope") or "shared").lower() == "per_user"
-    return origin == "none" and (per_user or (source.get("auth_method") or "").lower() == "oauth")
+    return "user" if origin == "none" and (per_user or (source.get("auth_method") or "").lower() == "oauth") else None
 
 
 _REJECT_AFTER_FRESH_TOKEN = timedelta(minutes=2)
@@ -1161,10 +1147,12 @@ async def _observe_failure(
     from src import mcp_source_health
 
     personal = False
+    agent_held = False
     fresh_refused = False
     if pinned is None and (probe.http_status in (401, 403) or mcp_source_health.is_auth_failure(exc)):
-        personal = await asyncio.to_thread(_personal_credential, source, caller_user_id, caller_agent_id)
-        if personal and (probe.http_status or mcp_source_health.http_status_of(exc)) == 401:
+        holder = await asyncio.to_thread(_credential_holder, source, caller_user_id, caller_agent_id)
+        personal, agent_held = holder is not None, holder == "agent"
+        if personal and not agent_held and (probe.http_status or mcp_source_health.http_status_of(exc)) == 401:
             fresh_refused = await asyncio.to_thread(
                 _reject_stored_oauth_sign_in,
                 source,
@@ -1177,6 +1165,7 @@ async def _observe_failure(
         probe.effective_phase(),
         probe.secrets,
         personal_credential=personal,
+        agent_credential=agent_held,
         fresh_credential_refused=fresh_refused,
         http_status=probe.http_status,
         credential_failure=probe.resolving_credential,
@@ -1334,6 +1323,9 @@ async def _open_session(
         # for why the pool key includes the resolved secret.
         from connectors.mcp import session_pool
 
+        schemas = tool_schema_namespace(
+            ("stdio", source.get("id"), session_pool.spec_key(params), caller_user_id, caller_agent_id)
+        )
         if session_pool.pool_enabled():
             # A per_user source must never share a warm process between two
             # users: resolved credentials are not proof of identity (two
@@ -1355,14 +1347,16 @@ async def _open_session(
                 key_salt = f"user:{caller_user_id}"
             probe.phase = "connect"
             async with session_pool.get_pool().acquire(params, key_salt=key_salt) as session:
-                yield session
+                with schemas:
+                    yield session
             return
         probe.phase = "connect"
         async with stdio_client(params) as (read, write):
             async with BoundedClientSession(read, write) as session:
                 probe.phase = "handshake"
                 await session.initialize()
-                yield session
+                with schemas:
+                    yield session
         return
 
     if transport in ("http", "sse"):
@@ -1382,19 +1376,23 @@ async def _open_session(
         if reader_credential_only and not headers:
             raise ReaderCredentialRequired(str(source.get("id") or ""))
         probe.remember_headers(headers)
+        slot = _reuse_slot(source, url, caller_user_id, caller_agent_id)
+        generation = _credential_generation(headers)
 
         if sessions is not None:
             async with sessions.checkout(
-                _reuse_slot(source, url, caller_user_id, caller_agent_id),
-                _credential_generation(headers),
+                slot,
+                generation,
                 lambda relay: _open_remote(transport, url, headers, relay),
                 probe,
             ) as reused:
-                yield reused
+                with tool_schema_namespace((transport, slot, generation)):
+                    yield reused
             return
         mcp_call_timings.flag("session_new", 1)
         async with _open_remote(transport, url, headers, probe) as session:
-            yield session
+            with tool_schema_namespace((transport, slot, generation)):
+                yield session
         return
 
     raise NotImplementedError(f"transport {transport!r} not supported (expected stdio | http | sse)")

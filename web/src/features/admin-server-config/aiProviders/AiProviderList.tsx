@@ -1,6 +1,7 @@
 import { Button } from '@keboola/design'
 import { useQueryClient } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
+import { useBrand } from '../../../brand'
 import { AppLink } from '../../../patterns/AppLink'
 import { ConfirmAction } from '../../../patterns/ConfirmAction'
 import { ConnectionCard } from '../../../patterns/ConnectionCard'
@@ -16,7 +17,7 @@ import type { OverviewResponse, ServerConfigApi, SettingsResponse } from '../api
 import { AiKeyConnection } from '../connections/ai'
 import { NamedProviderCards, namedProviders } from '../connections/namedProviders'
 import { ConnectionTestsProvider, EditProvider } from '../connections/shared'
-import { OWN_WORK_MODEL } from '../copy'
+import { ownWorkModel } from '../copy'
 import { areaHref } from '../model'
 import { isChatSetting } from './chatModels'
 import { ProviderDialog, type DialogTarget } from './ProviderDialog'
@@ -67,12 +68,15 @@ function UsedBy({ uses }: { uses: ProviderUse[] }): ReactNode {
 }
 
 function areaOf(setting: string): string {
+  if (setting.startsWith('search.')) return 'integrations'
   if (setting.startsWith('chat.') && !isChatSetting(setting)) return 'chat'
   return 'ai'
 }
 
-function modelsText(row: ProviderRow): string {
-  return row.models.length ? row.models.join(', ') : `Set in “${OWN_WORK_MODEL.label}” below`
+function modelsText(row: ProviderRow, brandName: string): string {
+  return row.models.length
+    ? row.models.join(', ')
+    : `Set in “${ownWorkModel(brandName).label}” below`
 }
 
 function ChatProviderCard({ row, footer }: { row: ProviderRow; footer?: ReactNode }) {
@@ -111,6 +115,7 @@ export function AiProviderList({
   canEdit: boolean
   save: Save
 }) {
+  const brand = useBrand()
   const queryClient = useQueryClient()
   const [editing, setEditing] = useState<DialogTarget | null>(null)
   const [removing, setRemoving] = useState<ProviderRow | null>(null)
@@ -151,7 +156,8 @@ export function AiProviderList({
         return
       }
       setChatError(
-        refusalOf(err, 'Agnes couldn’t change where chat’s Claude calls go. Try again.').text,
+        refusalOf(err, `${brand.full} couldn’t change where chat’s Claude calls go. Try again.`)
+          .text,
       )
       return
     }
@@ -199,7 +205,8 @@ export function AiProviderList({
     } catch (err) {
       setChatBusy(false)
       setChatError(
-        refusalOf(err, 'Agnes couldn’t change where chat’s Claude calls go. Try again.').text,
+        refusalOf(err, `${brand.full} couldn’t change where chat’s Claude calls go. Try again.`)
+          .text,
       )
       return
     }
@@ -241,7 +248,7 @@ export function AiProviderList({
       await save(providersChange(items, withoutProvider(data, name)), [])
     } catch (err) {
       setRemoveBusy(false)
-      setRemoveError(refusalOf(err, `Agnes couldn’t remove ${name}. Try again.`).text)
+      setRemoveError(refusalOf(err, `${brand.full} couldn’t remove ${name}. Try again.`).text)
       return
     }
     let keyLeft = false
@@ -311,7 +318,7 @@ export function AiProviderList({
                   title: 'Main provider',
                   about: `${main.kind_label}. ${usesText(main.uses)}`,
                   facts: [
-                    { label: 'Models', value: modelsText(main) },
+                    { label: 'Models', value: modelsText(main, brand.full) },
                     { label: 'Used by', value: <UsedBy uses={main.uses} /> },
                   ],
                   actions: canEdit ? (
@@ -341,7 +348,7 @@ export function AiProviderList({
                   return {
                     about: `${row?.kind_label ?? p.kind}${formatsText(row?.formats ?? [])}. ${usesText(row?.uses ?? [])}`,
                     facts: [
-                      { label: 'Models', value: p.models.join(', ') },
+                      ...(p.models.length ? [{ label: 'Models', value: p.models.join(', ') }] : []),
                       { label: 'Used by', value: <UsedBy uses={row?.uses ?? []} /> },
                     ],
                     actions: canEdit ? (
@@ -405,7 +412,7 @@ export function AiProviderList({
     <SectionCard
       id="connections"
       title="AI providers"
-      meta="Every service Agnes sends AI calls to"
+      meta={`Every service ${brand.full} sends AI calls to`}
       actions={add}
     >
       {body}
@@ -423,7 +430,7 @@ export function AiProviderList({
       <ConfirmAction
         open={removing !== null}
         title={`Remove ${removing?.name ?? 'this provider'}?`}
-        body={`Agnes stops sending calls to ${removing?.name ?? 'it'}${removing?.key === 'stored' ? ' and deletes its saved key' : ''}. If an agent still runs on one of its models, Agnes keeps the provider and says so.`}
+        body={`${brand.full} stops sending calls to ${removing?.name ?? 'it'}${removing?.key === 'stored' ? ' and deletes its saved key' : ''}. If an agent still runs on one of its models, ${brand.full} keeps the provider and says so.`}
         confirmLabel="Remove provider"
         busyLabel="Removing…"
         busy={removeBusy}

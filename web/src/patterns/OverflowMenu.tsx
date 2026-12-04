@@ -26,6 +26,7 @@ export interface OverflowMenuItem {
   disabled?: boolean
   disabledReason?: string
   external?: boolean
+  current?: boolean
   separator?: boolean
   keepFocus?: boolean
   items?: OverflowMenuItem[]
@@ -37,9 +38,10 @@ export interface OverflowMenuProps {
   tooltip?: string
   items: OverflowMenuItem[]
   variant?: 'secondary' | 'invisible'
-  size?: 'icon' | 'icon-sm'
+  size?: 'icon' | 'icon-sm' | 'icon-xs'
   trigger?: ReactNode
   align?: 'start' | 'end'
+  side?: 'bottom' | 'right'
   open?: boolean
   onOpenChange?: (open: boolean) => void
   header?: ReactNode
@@ -47,7 +49,7 @@ export interface OverflowMenuProps {
 }
 
 function described(items: readonly OverflowMenuItem[], base?: string): string | undefined {
-  const width = items.some((item) => item.description) ? 'pattern-menu--described' : undefined
+  const width = items.some((item) => lineOf(item)) ? 'pattern-menu--described' : undefined
   return [base, width].filter(Boolean).join(' ') || undefined
 }
 
@@ -239,7 +241,12 @@ function Item({
   if (item.href && !item.disabled) {
     return (
       <DropdownMenu.Item asChild className={className}>
-        <AppLink href={item.href} external={item.external}>
+        <AppLink
+          href={item.href}
+          external={item.external}
+          aria-current={item.current ? 'page' : undefined}
+        >
+          {item.icon}
           {item.label}
         </AppLink>
       </DropdownMenu.Item>
@@ -376,6 +383,7 @@ export function OverflowMenu({
   size = 'icon',
   trigger,
   align = 'end',
+  side,
   open: openProp,
   onOpenChange,
   header,
@@ -403,6 +411,7 @@ export function OverflowMenu({
       </DropdownMenu.Trigger>
       <DropdownMenu.Content
         align={align}
+        side={side}
         className={described(safe)}
         collisionPadding={footer ? { top: PAGE_HEAD, left: EDGE, right: EDGE, bottom: EDGE } : EDGE}
         style={

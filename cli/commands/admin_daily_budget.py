@@ -7,6 +7,7 @@ import typer
 
 from cli.client import api_delete, api_get, api_put
 from cli.error_render import render_error
+from cli.lib.numbers import FiniteFloat
 
 admin_daily_budget_app = typer.Typer(
     help="Show one person's daily AI budget or give them extra for today.",
@@ -97,7 +98,9 @@ def show(
 @admin_daily_budget_app.command("set")
 def set_topup(
     user: str = typer.Argument(..., help="The person's email or user id"),
-    amount: float = typer.Argument(..., help="Extra US dollars for the rest of today (UTC)"),
+    amount: float = typer.Argument(
+        ..., parser=FiniteFloat(), help="Extra US dollars for the rest of today (UTC), more than 0 and at most 10,000"
+    ),
     reason: str | None = typer.Option(None, "--reason", help="Why they need it, shown to other admins"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):

@@ -26,7 +26,7 @@ export const chatLimitOf = (error: unknown): number | null => {
 
 const say = (brand: string) => ({
   restarting: `${brand} is restarting… Your conversation is saved. It will continue as soon as it is back.`,
-  restarted: `${brand} is back. Your conversation is saved.`,
+  updated: `${brand} has been updated. Reload to use the new version. Your conversation is saved.`,
   conversationCap:
     'You already have the maximum number of conversations running. ' +
     'Wait for one to finish, or delete it, then try again.',
@@ -65,11 +65,33 @@ const say = (brand: string) => ({
     'This message is too long to send. Shorten it, or attach long text as a file instead.',
 })
 
+export const PLUGINS_UNVERIFIABLE = 'session_plugins_unverifiable'
+
+export const CONTINUE_WITHOUT_PLUGINS = 'continue_without_plugins'
+
+export const PLUGINS_UNVERIFIABLE_NOTICE = "This conversation can't continue right now."
+
+export const PLUGINS_UNVERIFIABLE_COPY =
+  "This conversation's plugins can't be checked right now. You can continue without plugins, or try again later."
+
+const WITHOUT_PLUGINS_DETAIL =
+  'If you continue without plugins, the agent works without its skills and plugins until the check works again.'
+
+export const pluginCheckDetail = (rawMessage: string, withoutPlugins: boolean) =>
+  [rawMessage.trim() || PLUGINS_UNVERIFIABLE_COPY, withoutPlugins ? WITHOUT_PLUGINS_DETAIL : '']
+    .filter(Boolean)
+    .join(' ')
+
+export const PLUGIN_CHECK_FAILED_COPY =
+  "Couldn't change this conversation to continue without plugins. Try again in a moment."
+
 export const SESSION_READ_ONLY_COPY =
   "This conversation can't continue because its plugins could not be matched to your current plugin access. Its history and saved files remain readable; start a new conversation to keep working."
 
 const READ_ONLY_COPY: Readonly<Record<string, string>> = {
   session_plugins_changed: SESSION_READ_ONLY_COPY,
+  agent_deleted:
+    "This conversation's agent was deleted. Its history remains readable; start a new conversation to keep working.",
   session_awaiting_import:
     'This conversation was started before chat on this instance was upgraded, and its files have not been moved over yet. Its history stays readable; start a new conversation to keep working.',
   computers_disabled:
@@ -80,11 +102,11 @@ export const readOnlyCopy = (kind: string | null | undefined): string =>
   (kind && Object.hasOwn(READ_ONLY_COPY, kind) ? READ_ONLY_COPY[kind] : undefined) ??
   SESSION_READ_ONLY_COPY
 
-export const RECONNECT_FAILED_COPY =
-  'Could not get back to this conversation. Your saved messages are still available — reload the page to reconnect.'
+export const CONVERSATION_GONE_COPY =
+  'This conversation could not be opened. It may have been deleted, or it belongs to someone else. Start a new conversation to keep working.'
 
-export const START_FAILED_COPY =
-  'This conversation could not start right now. Nothing is wrong on your side — try again in a moment or reload the page.'
+export const STALE_PROBLEM_COPY =
+  'A problem was reported. Your saved messages are still available; try continuing here.'
 
 export const QUIESCE_COPY: Readonly<Record<string, string>> = {
   chat_turn_quiescing: 'Finishing the interrupted answer…',
@@ -106,6 +128,17 @@ const ACTIONABLE =
   /(^|\D)(40[0-9]|41[0-9]|42[0-9])(\D|$)|too large|too big|not allowed|unsupported|access_denied|forbidden|csrf|validation_failed|invalid|no header|\blimit\b|\bmaximum\b|\bup to\b|\baccepted\b|not_configured|no_provider|provider_unavailable|not configured|unknown command/i
 const FAULT = /(^|\D)5\d\d(\D|$)|subprocess_crashed|signal \d|crashed|internal/i
 
+const ENGINE_MISSING = /not_configured|no_provider|provider_unavailable|integration/i
+
+export const isEngineMissing = (raw: string, kind: string) => ENGINE_MISSING.test(`${kind} ${raw}`)
+
+export const ENGINE_SETUP_HREF = '/admin/server-config/ai'
+
+export const openEngineSetup = () => window.location.assign(ENGINE_SETUP_HREF)
+
+export const engineMissingCopy = (brand: string) =>
+  `Chat isn't set up on this instance yet, so ${brand} can't answer. Your question is saved.`
+
 export const isReadOnlyKind = (kind: string | null | undefined) =>
   !!kind && Object.hasOwn(READ_ONLY_COPY, kind)
 
@@ -113,6 +146,7 @@ export const canResumeError = (kind: string, resumable: boolean | null | undefin
   /human_input_timeout|turn_paused/i.test(kind) && resumable === true
 
 export const chatErrorTone = (raw: string, kind: string): NoticeTone => {
+  if (kind === PLUGINS_UNVERIFIABLE) return 'warn'
   if (/human_input_timeout|turn_paused|^server_restarting$/i.test(kind)) return 'info'
   const text = `${kind} ${raw}`
   if (TRANSIENT.test(text) || MODEL_SILENT.test(text)) return 'warn'
@@ -122,17 +156,21 @@ export const chatErrorTone = (raw: string, kind: string): NoticeTone => {
 }
 
 const NOT_RETRYABLE =
-  /human_input_timeout|turn_paused|delivery_failed|context_exhausted|message_too_long|message_empty|agent_access|companion_access|session_plugins_changed|session_awaiting_import|computers_disabled|session_tokens|daily_budget|budget|job_session_busy|^artifact|^selection_/i
+  /human_input_timeout|turn_paused|delivery_failed|context_exhausted|message_too_long|message_empty|agent_access|companion_access|session_plugins_changed|session_plugins_unverifiable|agent_deleted|session_awaiting_import|computers_disabled|session_tokens|daily_budget|budget|job_session_busy|^artifact|^selection_/i
 
 export const RESTARTING_NOTICE_ID = 'restarting'
 
-export const restartedCopy = (brand: string) => say(brand).restarted
+export const updatedCopy = (brand: string) => say(brand).updated
 
 export const chatErrorRetryable = (kind: string) =>
   kind.trim() !== 'server_restarting' && !NOT_RETRYABLE.test(kind.trim())
 
-export const chatErrorDetail = (raw: string, kind: string) =>
-  kind && raw ? `${kind}: ${raw}` : kind || raw
+const repeatsShownCopy = (raw: string, shown: string) => !!raw.trim() && raw.trim() === shown.trim()
+
+export const chatErrorDetail = (raw: string, kind: string, shown: string) => {
+  if (repeatsShownCopy(raw, shown)) return ''
+  return kind && raw ? `${kind}: ${raw}` : kind || raw
+}
 
 const rateLimitedCopy = (
   retryAfterSeconds: number | null | undefined,
@@ -157,6 +195,7 @@ export const chatErrorCopy = (
   const both = `${k} ${msg}`
   const words = say(brand)
   if (isReadOnlyKind(k)) return msg || readOnlyCopy(k)
+  if (k === PLUGINS_UNVERIFIABLE) return msg || PLUGINS_UNVERIFIABLE_COPY
   const unknownCmd = /unknown command:\s*(\/?[\w:.-]+)/i.exec(both)
   if (unknownCmd) {
     return (
@@ -187,9 +226,7 @@ export const chatErrorCopy = (
   if (/^rate_limited$/i.test(k))
     return rateLimitedCopy(opts.retryAfterSeconds, msg, words.rateLimited)
   if (/^run_budget_exhausted$/i.test(k)) return words.runBudget
-  if (/not_configured|no_provider|provider_unavailable|integration/i.test(both)) {
-    return `${brand} needs a chat engine to answer, and none is configured on this instance yet. An admin sets that up — your message was not lost.`
-  }
+  if (isEngineMissing(msg, k)) return engineMissingCopy(brand)
   if (/concurrency_cap/i.test(both))
     return opts.persisted ? words.conversationCapUndelivered : words.conversationCap
   if (/max_session_tokens/i.test(both)) {
@@ -293,8 +330,6 @@ export const RESTORE_COPY = {
     'That conversation could not be opened — it may have been deleted, or it belongs to someone else. Nothing was lost from it; this is a new chat.',
   failedStatus: 'Conversation could not be opened.',
   failedToast: 'That conversation could not be opened.',
-  resumeNote:
-    'Could not reconnect to this conversation just now. Nothing is lost — send a message or reload the page to try again.',
 } as const
 
 export const HISTORY_COPY = {
@@ -305,9 +340,12 @@ export const HISTORY_COPY = {
 } as const
 
 export const SEND_FAILURE_COPY = {
-  notReady: (detail: string) => `Runner did not become ready: ${detail}`,
-  droppedBeforeReady: 'WebSocket dropped before runner became ready.',
-  droppedBeforeSend: 'WebSocket dropped before the message could be sent.',
+  notReady:
+    'Couldn’t reach the agent for two minutes, so your message wasn’t sent. Use Retry to try again.',
+  droppedBeforeReady:
+    'Couldn’t reach the agent for two minutes, so your message wasn’t sent. Use Retry to try again.',
+  droppedBeforeSend:
+    'The connection dropped before your message went out. Use Retry to send it again.',
 } as const
 
 export const withDetail = (text: string, detail: string) => (detail ? `${text} (${detail})` : text)

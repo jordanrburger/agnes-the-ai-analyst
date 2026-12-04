@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import hashlib
+import re
+import time
 from collections.abc import Callable, Collection, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -10,6 +12,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 from src.artifacts import search_mirror
+from src.db_pg import exceeded_statement_bound
 from src.search.index_mirror import mirror_enabled, mirror_safely
 
 
@@ -93,6 +96,28 @@ _EMBEDDING_TYPE = (
 
 HNSW_MAX_DIMENSIONS = 2000
 _INDEX_BUILD_LOCK = "hashtext('artifact_search_sections:hnsw')"
+_INLINE_LOCK = "hashtext('artifact_search_sections:inline')"
+_EMBEDDING_COLUMN = (
+    "SELECT format_type(a.atttypid, a.atttypmod), a.attstorage, col_description(a.attrelid, a.attnum) "
+    "FROM pg_attribute a WHERE a.attrelid = to_regclass('artifact_search_sections') "
+    "AND a.attname = 'embedding' AND NOT a.attisdropped"
+)
+_INLINE_DONE = "inline vectors: done"
+_INLINE_AFTER = "inline vectors: after "
+_INLINE_NOTE = re.compile(r"inline vectors: (done|after [A-Za-z0-9_-]+)")
+_SET_INLINE = "ALTER TABLE artifact_search_sections ALTER COLUMN embedding SET STORAGE MAIN"
+_INLINE_REWRITE_MAX_ROWS = 100_000
+_INLINE_REWRITE_ARTIFACTS = 200
+_INLINE_BUDGET_S = 60.0
+_INLINE_MIN_BATCH_MS = 30_000
+_INLINE_REWRITE_ROWS = 3000
+_INLINE_BATCH = (
+    "SELECT artifact_id FROM ("
+    "SELECT artifact_id, count(*) AS n, sum(count(*)) OVER (ORDER BY artifact_id) AS running "
+    "FROM artifact_search_sections WHERE artifact_id > :after AND embedding IS NOT NULL "
+    "GROUP BY artifact_id ORDER BY artifact_id LIMIT :n) t "
+    "WHERE running - n < :rows ORDER BY artifact_id"
+)
 _TEMPLATE_LOCK = "hashtext('artifact_search_sections:templates')"
 
 
@@ -161,6 +186,18 @@ class ArtifactSearchSectionsPgRepository:
                 {"fp": fingerprint},
             ).all()
         return [r[0] for r in rows]
+
+    def template_signature(self, fingerprint: str) -> tuple[int, int]:
+        with self._engine.connect() as conn:
+            count, keys = conn.execute(
+                sa.text(
+                    "SELECT count(*), COALESCE(sum(hashtextextended("
+                    "artifact_id || '|' || page_id || '|' || ordinal || '|' || generation, 0)::numeric), 0) "
+                    "FROM artifact_search_sections WHERE model_fingerprint = :fp AND embedding IS NOT NULL"
+                ),
+                {"fp": fingerprint},
+            ).one()
+        return int(count), int(keys)
 
     @contextmanager
     def template_lock(self) -> Iterator[bool]:
@@ -385,7 +422,86 @@ class ArtifactSearchSectionsPgRepository:
             conn.execute(
                 sa.text("ALTER TABLE artifact_search_sections ALTER COLUMN embedding TYPE vector USING NULL::vector")
             )
+            conn.execute(sa.text(_SET_INLINE))
+            self._note_inline(conn, _INLINE_DONE)
         return True
+
+    @staticmethod
+    def _note_inline(conn: sa.Connection, note: str) -> None:
+        if not _INLINE_NOTE.fullmatch(note):
+            raise ValueError("unexpected characters in an artifact id")
+        conn.execute(sa.text(f"COMMENT ON COLUMN artifact_search_sections.embedding IS '{note}'"))
+
+    def ensure_inline_vectors(self, budget_s: float = _INLINE_BUDGET_S) -> bool:
+        deadline = time.monotonic() + budget_s
+        with self._engine.connect() as conn:
+            if not conn.execute(sa.text(f"SELECT pg_try_advisory_lock({_INLINE_LOCK})")).scalar():
+                return False
+            conn.commit()
+            try:
+                return self._rewrite_inline(conn, deadline)
+            finally:
+                conn.rollback()
+                conn.execute(sa.text(f"SELECT pg_advisory_unlock({_INLINE_LOCK})"))
+                conn.commit()
+
+    def _rewrite_inline(self, conn: sa.Connection, deadline: float) -> bool:
+        column = conn.execute(sa.text(_EMBEDDING_COLUMN)).first()
+        conn.commit()
+        if column is None or not _is_vector(column[0]):
+            return True
+        _kind, storage, note = column
+        if storage == "m" and note == _INLINE_DONE:
+            return True
+        with conn.begin():
+            conn.execute(sa.text("SET LOCAL lock_timeout = '5s'"))
+            conn.execute(sa.text(_SET_INLINE))
+            if note is None:
+                rows = conn.execute(
+                    sa.text("SELECT count(*) FROM (SELECT 1 FROM artifact_search_sections LIMIT :cap) s"),
+                    {"cap": _INLINE_REWRITE_MAX_ROWS + 1},
+                ).scalar()
+                if rows > _INLINE_REWRITE_MAX_ROWS:
+                    self._note_inline(conn, _INLINE_DONE)
+                    return True
+        after = note.removeprefix(_INLINE_AFTER) if note and note.startswith(_INLINE_AFTER) else ""
+        took = 0.0
+        while True:
+            remaining = deadline - time.monotonic()
+            if took and remaining < took * 1.5:
+                return False
+            started = time.monotonic()
+            try:
+                with conn.begin():
+                    conn.execute(sa.text("SET LOCAL lock_timeout = '5s'"))
+                    conn.execute(
+                        sa.text(f"SET LOCAL statement_timeout = {max(int(remaining * 1000), _INLINE_MIN_BATCH_MS)}")
+                    )
+                    ids = (
+                        conn.execute(
+                            sa.text(_INLINE_BATCH),
+                            {"after": after, "n": _INLINE_REWRITE_ARTIFACTS, "rows": _INLINE_REWRITE_ROWS},
+                        )
+                        .scalars()
+                        .all()
+                    )
+                    if not ids:
+                        self._note_inline(conn, _INLINE_DONE)
+                        return True
+                    conn.execute(
+                        sa.text(
+                            "UPDATE artifact_search_sections SET embedding = (embedding::real[])::vector "
+                            "WHERE artifact_id = ANY(:ids) AND embedding IS NOT NULL"
+                        ),
+                        {"ids": ids},
+                    )
+                    after = ids[-1]
+                    self._note_inline(conn, _INLINE_AFTER + after)
+            except sa.exc.DBAPIError as exc:
+                if exceeded_statement_bound(exc):
+                    return False
+                raise
+            took = time.monotonic() - started
 
     def ensure_vector_index(self, dimensions: int) -> bool:
         dims = int(dimensions)
@@ -473,6 +589,25 @@ class ArtifactSearchSectionsPgRepository:
                 {"id": artifact_id, "fp": fingerprint},
             ).all()
         return {text: [float(v) for v in literal[1:-1].split(",")] for text, literal in rows if len(literal) > 2}
+
+    def texts(self, keys: Sequence[tuple[str, str, int]], fingerprint: str) -> set[tuple[str, str, int, str]]:
+        if not keys:
+            return set()
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT artifact_id, page_id, ordinal, text FROM artifact_search_sections "
+                    "WHERE model_fingerprint = :fp AND (artifact_id, page_id, ordinal) IN (SELECT * FROM unnest("
+                    "CAST(:ids AS varchar[]), CAST(:pages AS varchar[]), CAST(:ordinals AS int[])))"
+                ),
+                {
+                    "fp": fingerprint,
+                    "ids": [k[0] for k in keys],
+                    "pages": [k[1] for k in keys],
+                    "ordinals": [int(k[2]) for k in keys],
+                },
+            ).all()
+        return {(r[0], r[1], int(r[2]), r[3]) for r in rows}
 
     def replace(
         self,

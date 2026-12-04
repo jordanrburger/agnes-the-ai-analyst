@@ -93,6 +93,7 @@ WEBHOOK_KINDS: tuple[str, ...] = ("read", "version", "comment")
 #: comments alike. An author withdrawing their own open comment lands on
 #: ``dismissed`` with a note; nothing is ever deleted by a status change.
 COMMENT_STATUSES: tuple[str, ...] = ("open", "addressed", "dismissed")
+COMMENT_REACTIONS: tuple[str, ...] = ("up", "down", "heart")
 
 
 class Artifact(Base):
@@ -205,6 +206,10 @@ class Artifact(Base):
     import_lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     import_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     import_progress: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    brain_state: Mapped[str | None] = mapped_column(String, nullable=True)
+    brain_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    brain_changed_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    brain_domain_id: Mapped[str | None] = mapped_column(String, nullable=True)
     home_page_id: Mapped[str] = mapped_column(Text, Computed("'ap_' || md5('home:' || id)", persisted=True))
     link_words: Mapped[str | None] = mapped_column(
         String, ForeignKey("artifact_link_words.words", name="fk_artifacts_link_words"), nullable=True
@@ -229,6 +234,8 @@ class Artifact(Base):
         ),
         CheckConstraint("origin ~ '^[a-z][a-z0-9_]{0,31}$'", name="ck_artifacts_origin"),
         Index("ix_artifacts_import_state", "import_state", postgresql_where=text("import_state IS NOT NULL")),
+        CheckConstraint("brain_state IN ('added', 'declined')", name="ck_artifacts_brain_state"),
+        Index("ix_artifacts_brain_added", "brain_state", postgresql_where=text("brain_state = 'added'")),
         CheckConstraint(
             "import_state IS NULL OR import_state IN ('importing', 'failed')", name="ck_artifacts_import_state"
         ),
@@ -512,6 +519,29 @@ class ArtifactCommentMention(Base):
     )
 
 
+class ArtifactCommentReaction(Base):
+    __tablename__ = "artifact_comment_reactions"
+
+    target_id: Mapped[str] = mapped_column(String, primary_key=True)
+    user_id: Mapped[str] = mapped_column(String, primary_key=True)
+    thread_id: Mapped[str] = mapped_column(
+        String, ForeignKey("artifact_comment_threads.id", ondelete="CASCADE"), nullable=False
+    )
+    reply_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("artifact_comment_replies.id", ondelete="CASCADE"), nullable=True
+    )
+    reaction: Mapped[str] = mapped_column(String, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+
+    __table_args__ = (
+        CheckConstraint("reaction IN ('up', 'down', 'heart')", name="ck_artifact_comment_reactions_reaction"),
+        Index("ix_artifact_comment_reactions_thread", "thread_id"),
+        Index("ix_artifact_comment_reactions_reply", "reply_id"),
+    )
+
+
 class ArtifactCounter(Base):
     """Quota counters (§16), one row per (scope, key, time bucket).
 
@@ -609,6 +639,9 @@ class ArtifactDataSnapshot(Base):
     result_id: Mapped[str | None] = mapped_column(String, nullable=True)
     evidence: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     source_tables: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+    result_duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    last_attempt_duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    last_attempt_status: Mapped[str | None] = mapped_column(String, nullable=True)
 
 
 class ArtifactMetricUsage(Base):

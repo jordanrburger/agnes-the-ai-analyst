@@ -11,11 +11,13 @@ import {
 import { ChannelList } from '../../features/artifact-watches/ChannelList'
 import { NewChannelForm } from '../../features/artifact-watches/NewChannelForm'
 import { WatchList } from '../../features/artifact-watches/WatchList'
+import { artifactStatusOn } from '../../features/artifact-detail/settings'
 import {
   WATCH_CHANNEL_KEYS,
   watchChannelApi,
   watchErrorText,
 } from '../../features/artifacts-filters/watchChannelApi'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 type WatchesSearch = { from?: string }
 
@@ -36,7 +38,7 @@ function backLink(lookNext: boolean, from: string | undefined) {
 function ArtifactWatchesRoute() {
   const lookNext = useLookNext()
   const { api: client, bootstrap } = Route.useRouteContext()
-  const { from } = Route.useSearch()
+  const { from } = useValidatedSearch(Route)
   const queryClient = useQueryClient()
   const channelApi = useMemo(() => watchChannelApi(client), [client])
   const api = useMemo(() => artifactWatchesApi(client), [client])
@@ -119,7 +121,12 @@ function ArtifactWatchesRoute() {
           id: 'watches',
           title: 'Watched artifacts',
           body: watches.data ? (
-            <WatchList api={api} watches={watches.data} onChanged={refresh} />
+            <WatchList
+              api={api}
+              watches={watches.data}
+              onChanged={refresh}
+              statusOn={artifactStatusOn(bootstrap.artifacts)}
+            />
           ) : (
             <StateView
               state={watches.isError ? 'failed' : 'loading'}

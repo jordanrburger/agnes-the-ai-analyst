@@ -36,6 +36,8 @@ import { unwrap } from '../../api/errors'
 import { guestDiscussionNote, originallyLabel } from '../artifact-detail/comments'
 import { AddImageButton, useCommentImages } from '../artifact-detail/CommentImageDrop'
 import { CommentText } from '../artifact-detail/CommentText'
+import { artifactDetailApi } from '../artifact-detail/api'
+import { useCommentReactions } from '../artifact-detail/commentReactions'
 
 type Thread = components['schemas']['ArtifactCommentThread']
 type Comments = components['schemas']['ArtifactCommentsResponse']
@@ -218,6 +220,7 @@ export interface CommentsContext {
   allPages?: boolean
   pagesPending?: boolean
   imagesEnabled?: boolean
+  trashed?: boolean
 }
 
 const UPLOAD_WAIT = 'Wait for the image to finish uploading.'
@@ -302,6 +305,16 @@ export function useComments(ctx: CommentsContext) {
     meta: { errorShownInline: true },
     onError: (e) => toast.error(humanError(e)),
   })
+  const reactionsOf = useCommentReactions({
+    artifactId: ctx.id,
+    send: (change) =>
+      artifactDetailApi(ctx.api).reactToComment(ctx.id, change.threadId, {
+        comment_id: change.commentId,
+        reaction: change.reaction,
+      }),
+    mayReact: query.data?.may_comment !== false,
+    trashed: ctx.trashed === true,
+  })
   const [pending, setPending] = useState<Pending>(null)
   const [active, setActive] = useState<string | null>(null)
   const [reveal, setReveal] = useState<string | null>(null)
@@ -310,23 +323,19 @@ export function useComments(ctx: CommentsContext) {
     setReveal(id)
   }, [])
   const [passage, setPassageNow] = useState<Passage | null>(null)
-  const [quiet, setQuiet] = useState(false)
   const [focusTick, setFocusTick] = useState(0)
   const setPassage = useCallback((next: Passage | null) => {
-    setQuiet(false)
     setFocusTick((n) => n + 1)
     setPassageNow(next)
   }, [])
   const select = (next: Passage) => {
     if (!draft.trim() && !title.trim()) {
-      setQuiet(true)
-      setPassageNow(next)
+      setPassage(next)
       setOffer(null)
     } else setOffer(samePassage(next, passage) ? null : next)
   }
   return {
     passage,
-    quiet,
     focusTick,
     setPassage,
     select,
@@ -352,6 +361,7 @@ export function useComments(ctx: CommentsContext) {
     counts,
     status,
     remove,
+    reactionsOf,
     pending,
     setPending,
     refresh,
@@ -729,11 +739,13 @@ function CommentRow({ t, ctx, state }: { t: Thread; ctx: CommentsContext; state:
             : undefined
       }
       body={<CommentText source={bodyOf(t)} artifactId={ctx.id} threadId={t.id} />}
+      reactions={state.reactionsOf(t, t.id)}
       replies={(t.replies ?? []).map((r) => ({
         id: r.id,
         author: { name: r.author_name || 'A reader' },
         when: r.created_at ? relativeAgo(String(r.created_at)) : undefined,
         body: <CommentText source={(r.body ?? '').trim()} artifactId={ctx.id} threadId={t.id} />,
+        reactions: state.reactionsOf(r, t.id),
       }))}
       status={
         [
@@ -962,7 +974,7 @@ export function CommentComposer({
         <Textarea
           id={bodyId}
           key={`${passage ? passage.exact : 'page'}:${state.focusTick}`}
-          autoFocus={passage !== null && !state.quiet}
+          autoFocus={passage !== null}
           minRows={expanded ? 3 : 2}
           value={body}
           placeholder={passage ? 'Comment on this passage…' : `${whole}…`}

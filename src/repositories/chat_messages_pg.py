@@ -21,6 +21,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 from app.chat.types import ChatMessage, ConversationHead, DuplicateClientMessage
+from src.brain_testing.context import stamp_value
 
 
 class TopicClosedOnAdmission(RuntimeError):
@@ -68,6 +69,7 @@ def insert_message_on(
     spend_usd: Optional[float] = None,
     sender_agent_id: Optional[str] = None,
     sender_session_id: Optional[str] = None,
+    copied_from_message_id: Optional[str] = None,
 ) -> None:
     conn.execute(
         sa.text(
@@ -75,12 +77,13 @@ def insert_message_on(
             "(id, session_id, role, content, tool_calls, parts, tokens_in, "
             "tokens_out, cache_read_tokens, cache_creation_tokens, "
             "llm_calls, llm_duration_ms, llm_ttfb_ms, spend_usd, "
-            "model, sender_email, turn_id, client_msg_id, sender_agent_id, sender_session_id, created_at) "
+            "model, sender_email, turn_id, client_msg_id, sender_agent_id, sender_session_id, copied_from_message_id, created_at, test_run_id) "
             "VALUES (:id, :session_id, :role, :content, "
             "CAST(:tool_calls AS JSONB), CAST(:parts AS JSONB), "
             ":tokens_in, :tokens_out, :cache_read_tokens, :cache_creation_tokens, "
             ":llm_calls, :llm_duration_ms, :llm_ttfb_ms, :spend_usd, "
-            ":model, :sender_email, :turn_id, :client_msg_id, :sender_agent_id, :sender_session_id, :created_at)"
+            ":model, :sender_email, :turn_id, :client_msg_id, :sender_agent_id, :sender_session_id, "
+            ":copied_from_message_id, :created_at, :test_run_id)"
         ),
         {
             "id": msg_id,
@@ -103,7 +106,9 @@ def insert_message_on(
             "client_msg_id": client_msg_id,
             "sender_agent_id": sender_agent_id,
             "sender_session_id": sender_session_id,
+            "copied_from_message_id": copied_from_message_id,
             "created_at": now,
+            "test_run_id": stamp_value(),
         },
     )
     conn.execute(
@@ -325,7 +330,8 @@ class ChatMessagePgRepository:
                 "SELECT id, session_id, role, content, tool_calls, parts, tokens_in, "
                 "tokens_out, cache_read_tokens, cache_creation_tokens, "
                 "llm_calls, llm_duration_ms, llm_ttfb_ms, "
-                "model, sender_email, turn_id, client_msg_id, sender_agent_id, sender_session_id, created_at FROM chat_messages "
+                "model, sender_email, turn_id, client_msg_id, sender_agent_id, sender_session_id, "
+                "copied_from_message_id, created_at FROM chat_messages "
                 "WHERE session_id = :session_id"
             )
             params: dict = {"session_id": session_id}
@@ -365,6 +371,7 @@ class ChatMessagePgRepository:
                 client_msg_id=r["client_msg_id"],
                 sender_agent_id=r["sender_agent_id"],
                 sender_session_id=r["sender_session_id"],
+                copied_from_message_id=r["copied_from_message_id"],
                 created_at=r["created_at"],
             )
             for r in rows
@@ -482,7 +489,7 @@ class ChatMessagePgRepository:
             row = conn.execute(
                 sa.text(
                     "SELECT content FROM chat_messages "
-                    "WHERE session_id = :id AND role = 'user' "
+                    "WHERE session_id = :id AND role = 'user' AND copied_from_message_id IS NULL "
                     "ORDER BY created_at ASC LIMIT 1"
                 ),
                 {"id": chat_id},
@@ -944,7 +951,8 @@ class ChatMessagePgRepository:
                     sa.text(
                         "SELECT id, session_id, role, content, tool_calls, parts, tokens_in, "
                         "tokens_out, cache_read_tokens, cache_creation_tokens, "
-                        "model, sender_email, turn_id, client_msg_id, sender_agent_id, sender_session_id, created_at FROM chat_messages "
+                        "model, sender_email, turn_id, client_msg_id, sender_agent_id, sender_session_id, "
+                        "copied_from_message_id, created_at FROM chat_messages "
                         "WHERE session_id = ANY(:session_ids) ORDER BY session_id ASC, created_at ASC"
                     ),
                     {"session_ids": list(session_ids)},
@@ -972,6 +980,7 @@ class ChatMessagePgRepository:
                     client_msg_id=r["client_msg_id"],
                     sender_agent_id=r["sender_agent_id"],
                     sender_session_id=r["sender_session_id"],
+                    copied_from_message_id=r["copied_from_message_id"],
                     created_at=r["created_at"],
                 )
             )

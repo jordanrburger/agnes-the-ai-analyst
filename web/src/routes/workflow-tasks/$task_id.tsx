@@ -4,7 +4,7 @@ import { useEffect, useMemo } from 'react'
 import { workflowsApi } from '../../features/workflows/api'
 import { workflowPage } from '../../features/workflows/paths'
 import { TASK_KEY } from '../../features/workflows/keys'
-import { OpenRunButton, TaskAnswerForm } from '../../features/workflows/TaskAnswerForm'
+import { OpenRunButton, TaskAnswerForm, TaskMessage } from '../../features/workflows/TaskAnswerForm'
 import { answerRows, personDecisionAnswer } from '../../features/workflows/taskAnswer'
 import { useAnswerTask } from '../../features/workflows/useAnswerTask'
 import type { WorkflowTask } from '../../features/workflows/types'
@@ -37,11 +37,13 @@ function WorkflowTaskRoute() {
     <DetailPage<WorkflowTask>
       query={query}
       header={(task) => {
+        const message = task.state === 'delivered'
+        const kind = message ? 'Workflow message' : 'Workflow question'
         const workflow = task.workflow_title?.trim() || null
         const step = task.step_title?.trim() || null
         return {
-          eyebrow: 'Workflow question',
-          title: `${step ?? workflow ?? 'Workflow question'}${task.test_run ? ' (test run)' : ''}`,
+          eyebrow: kind,
+          title: `${step ?? workflow ?? kind}${task.test_run ? ' (test run)' : ''}`,
           subtitle: (
             <>
               {'In the workflow '}
@@ -61,9 +63,11 @@ function WorkflowTaskRoute() {
       sections={(task) => [
         {
           id: 'question',
-          title: 'Your answer',
+          title: task.state === 'delivered' ? 'Message' : 'Your answer',
           body:
-            task.state === 'open' ? (
+            task.state === 'delivered' ? (
+              <TaskMessage task={task} />
+            ) : task.state === 'open' ? (
               <TaskAnswerForm
                 task={task}
                 busy={busyTaskId === task.id}

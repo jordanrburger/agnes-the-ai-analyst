@@ -243,7 +243,7 @@ const query = (id: string, extra: Partial<FlowNodeSpec>): FlowNodeSpec => ({
   shape: 'card',
   tone: 'action',
   glyph: 'database',
-  kindLabel: 'Agnes data',
+  kindLabel: 'Shared data',
   title: 'Compare cloud costs with last week',
   detail: 'Run a fixed query',
   lane: 'actions',
@@ -255,7 +255,7 @@ export const LONG_TEXT_NODES: FlowNodeSpec[] = [
   query('fits', {}),
   query('long-kind', {
     glyph: 'app',
-    kindLabel: 'Agnes data app job',
+    kindLabel: 'Shared data app job',
     title: 'Compare cloud costs with last week across every region and every team',
     detail: 'Run a fixed query against the finance warehouse every Monday morning',
   }),

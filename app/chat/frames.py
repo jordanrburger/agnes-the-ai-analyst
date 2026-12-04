@@ -81,6 +81,7 @@ class HistoryMessageFrame(_Stamped):
     sender_agent: FrameSenderAgent | None = None
     client_msg_id: str | None = None
     message_id: str | None = None
+    turn_id: str | None = None
 
 
 class UserMessageAckFrame(_Frame):
@@ -127,6 +128,9 @@ class ErrorFrame(_TurnStamped):
     card_state: str | None = None
     auto_respawn: bool | None = None
     max_chars: int | None = None
+    cause: str | None = None
+    fixed_by: str | None = None
+    actions: list[str] | None = None
 
 
 class TokenFrame(_TurnStamped):
@@ -231,11 +235,20 @@ class CantHelp(_Frame):
     reason: str
 
 
+class BrainSource(_Frame):
+    page_id: str
+    title: str
+    url: str | None = None
+    taught_by: str | None = None
+    changed_at: str | None = None
+
+
 class AnswerSources(_Frame):
     declared: bool
     claims: list[SourceClaim]
     card: AnswerCard | None = None
     cant_help: CantHelp | None = None
+    brain: list[BrainSource] | None = None
 
 
 class ConversationArtifact(_Frame):
@@ -326,6 +339,8 @@ class ApprovalRequestFrame(_TurnStamped):
     attended: bool | None = None
     allow_session: bool | None = None
     always_asks: bool | None = None
+    decidable: bool | None = None
+    owner_check: bool | None = None
     preview: dict[str, JsonValue] | None = None
 
 

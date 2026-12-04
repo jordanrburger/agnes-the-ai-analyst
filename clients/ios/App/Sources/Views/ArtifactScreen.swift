@@ -43,6 +43,7 @@ struct ArtifactScreen: View {
   @State private var patient = false
   @State private var pathLost = false
   @State private var waitingComment: WaitingComment?
+  @State private var askingAgnes = false
 
   init(route: ArtifactRoute, api: AgnesAPI) {
     self.route = route
@@ -165,7 +166,11 @@ struct ArtifactScreen: View {
         if let comments, comments.phase != .unavailable { commentsButton(comments) }
         if !shownPages.isEmpty { contentsMenu }
         if currentReaderLink != nil || offersSaving { moreMenu }
+        AskAgnesToolbarButton(about: agnesContext != nil) { askingAgnes = true }
       }
+    }
+    .sheet(isPresented: $askingAgnes) {
+      AgnesComposerSheet(context: agnesContext)
     }
     .task(id: loadKey) {
       let key = loadKey
@@ -813,9 +818,9 @@ struct ArtifactScreen: View {
   }
 
   private func reveal(_ id: String) {
-    guard let model = comments else { return }
+    guard let model = comments, let thread = model.thread(id), model.mayPlace(thread) else { return }
     Task { @MainActor in
-      let shown = await passages.reveal(id)
+      let shown = await passages.reveal(id, anchor: thread.anchor)
       guard comments === model, !shown else { return }
       switch passages.places[id] {
       case .ambiguous: passageNotice = CommentText.severalInText
@@ -897,6 +902,12 @@ struct ArtifactScreen: View {
   }
 
   private var openedLink: URL? { arrival?.openedLink(pageID: pageID, version: pinnedVersion) }
+
+  private var agnesContext: AgnesContext? {
+    let facts = savedCopy?.manifest.facts ?? savedContent?.manifest.facts
+    let link = currentReaderLink ?? facts.flatMap { AgnesContext.savedLink(readerURL: $0.readerURL, shareID: $0.shareID) }
+    return link.map { AgnesContext(title: info?.title ?? facts?.title ?? route.title, link: $0) }
+  }
 
   private var currentReaderLink: URL? {
     let raw = pageID.flatMap { id in pages.first { $0.id == id }?.readerURL } ?? info?.readerURL

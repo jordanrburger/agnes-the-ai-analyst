@@ -7,6 +7,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Engine
 
+from src.brain_testing.visibility import visible
 from src.corporate_memory.scope import MemoryReader
 from src.models.memory_items import MemoryItem, MemoryItemRevision, MemoryItemUsage
 from src.models.session_facets import SessionFacet
@@ -52,7 +53,9 @@ class MemoryItemUsagePgRepository:
             known = {
                 row[0]
                 for row in conn.execute(
-                    sa.select(self._items.c.id).where(self._items.c.id.in_([item_id for item_id, _ in wanted]))
+                    sa.select(self._items.c.id).where(
+                        self._items.c.id.in_([item_id for item_id, _ in wanted]), visible(self._items)
+                    )
                 )
             }
             rows = [
@@ -80,6 +83,7 @@ class MemoryItemUsagePgRepository:
             usage.c.source == source,
             usage.c.thread_id == thread_id,
             usage.c.user_id.is_distinct_from(user_id),
+            visible(usage),
         )
         return conn.execute(stmt.limit(1)).first() is not None
 
@@ -111,7 +115,11 @@ class MemoryItemUsagePgRepository:
                 chunk = wanted[start : start + _CHUNK]
                 stmt = (
                     sa.select(usage.c.source, usage.c.thread_id, usage.c.item_id)
-                    .where(sa.tuple_(usage.c.source, usage.c.thread_id).in_(chunk), self._visible_item(reader))
+                    .where(
+                        sa.tuple_(usage.c.source, usage.c.thread_id).in_(chunk),
+                        visible(usage),
+                        self._visible_item(reader),
+                    )
                     .distinct()
                 )
                 for source, thread_id, item_id in conn.execute(stmt):
@@ -129,7 +137,11 @@ class MemoryItemUsagePgRepository:
                 chunk = wanted[start : start + _CHUNK]
                 stmt = (
                     sa.select(usage.c.source, usage.c.thread_id, usage.c.item_id, usage.c.kind)
-                    .where(sa.tuple_(usage.c.source, usage.c.thread_id).in_(chunk), self._visible_item(reader))
+                    .where(
+                        sa.tuple_(usage.c.source, usage.c.thread_id).in_(chunk),
+                        visible(usage),
+                        self._visible_item(reader),
+                    )
                     .distinct()
                 )
                 for source, thread_id, item_id, kind in conn.execute(stmt):
@@ -158,9 +170,17 @@ class MemoryItemUsagePgRepository:
                     )
                     .join(
                         revisions,
-                        sa.and_(revisions.c.item_id == usage.c.item_id, revisions.c.revision == usage.c.revision),
+                        sa.and_(
+                            revisions.c.item_id == usage.c.item_id,
+                            revisions.c.revision == usage.c.revision,
+                            visible(revisions),
+                        ),
                     )
-                    .where(sa.tuple_(usage.c.source, usage.c.thread_id).in_(chunk), self._visible_item(reader))
+                    .where(
+                        sa.tuple_(usage.c.source, usage.c.thread_id).in_(chunk),
+                        visible(usage),
+                        self._visible_item(reader),
+                    )
                 )
                 for source, thread_id, item_id, revision, kind, title, statement, entities in conn.execute(stmt):
                     items = found.setdefault((source, thread_id), {})
@@ -231,6 +251,7 @@ class MemoryItemUsagePgRepository:
             sa.select(usage.c.item_id, conversations)
             .where(
                 usage.c.item_id.in_(wanted),
+                visible(usage),
                 usage.c.item_id.in_(sa.select(items.c.id).where(reader.item_clause(items))),
                 usage.c.first_seen_at >= since,
                 usage.c.kind.in_(list(kinds)),
@@ -247,7 +268,12 @@ class MemoryItemUsagePgRepository:
         usage = self._usage
         stmt = (
             sa.select(usage)
-            .where(usage.c.source == source, usage.c.thread_id == thread_id, self._visible_item(reader))
+            .where(
+                usage.c.source == source,
+                usage.c.thread_id == thread_id,
+                visible(usage),
+                self._visible_item(reader),
+            )
             .order_by(usage.c.kind, usage.c.item_id, usage.c.revision)
         )
         with self._engine.connect() as conn:
@@ -260,7 +286,12 @@ class MemoryItemUsagePgRepository:
     def _with_facets(self) -> sa.FromClause:
         usage, facets = self._usage, self._facets
         return usage.outerjoin(
-            facets, sa.and_(facets.c.source == usage.c.source, facets.c.thread_id == usage.c.thread_id)
+            facets,
+            sa.and_(
+                facets.c.source == usage.c.source,
+                facets.c.thread_id == usage.c.thread_id,
+                visible(facets),
+            ),
         )
 
     def usage_for_item(self, item_id: str, *, limit: int, reader: MemoryReader) -> list[dict]:
@@ -269,7 +300,7 @@ class MemoryItemUsagePgRepository:
         stmt = (
             sa.select(usage, facets.c.task_succeeded, facets.c.outcome_type)
             .select_from(self._with_facets())
-            .where(usage.c.item_id == item_id, self._visible_item(reader))
+            .where(usage.c.item_id == item_id, visible(usage), self._visible_item(reader))
             .order_by(usage.c.first_seen_at.desc(), usage.c.source, usage.c.thread_id, usage.c.kind)
             .limit(limit)
         )
@@ -294,7 +325,7 @@ class MemoryItemUsagePgRepository:
                 distinct(facets.c.thread_id.is_not(None)).label("with_facets"),
             )
             .select_from(self._with_facets())
-            .where(usage.c.item_id == item_id, self._visible_item(reader))
+            .where(usage.c.item_id == item_id, visible(usage), self._visible_item(reader))
         )
         with self._engine.connect() as conn:
             return {key: int(value or 0) for key, value in conn.execute(stmt).mappings().one().items()}

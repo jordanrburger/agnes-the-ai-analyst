@@ -4,6 +4,8 @@ from urllib.parse import quote
 
 from fastapi import HTTPException, Request
 
+from src.artifacts import lifecycle
+
 logger = logging.getLogger(__name__)
 
 ARTIFACT_CADENCE_CHOICES = [
@@ -348,7 +350,7 @@ def artifact_settings_context(user: dict, pub: dict, level: str, svc: Any) -> di
         }
     chat_switch = artifact_chat_enabled()
     options = chat_agent_options(user, decorated, level, chat_switch)
-    remind_ref = pub.get("expiry_reminder_agent_id") or None
+    remind_ref = (pub.get("expiry_reminder_agent_id") or None) if lifecycle.status_enabled() else None
     if remind_ref:
         try:
             agent = agents_repo().get_by_id(remind_ref) or {}
@@ -375,7 +377,7 @@ def artifact_settings_context(user: dict, pub: dict, level: str, svc: Any) -> di
     }
     from app.instance_config import get_instance_brand_short
 
-    brand = get_instance_brand_short() or "Agnes"
+    brand = get_instance_brand_short()
     return {
         "reach": reach,
         "public_links": public_links,

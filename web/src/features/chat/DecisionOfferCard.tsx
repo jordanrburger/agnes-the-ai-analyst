@@ -1,13 +1,17 @@
-import { Badge, Button, ButtonInline, Label, MessageBubble, Textarea } from '@keboola/design'
+import { Badge, Button, ButtonInline, Label, Textarea } from '@keboola/design'
+import { XIcon } from '@keboola/design/icons'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { ApiError } from '../../api/errors'
+import { ChatCard, ChatCardActions, ChatCardHead } from '../../patterns'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
+import { IconButton } from '../../patterns/IconButton'
 import { LeaveGuard } from '../../patterns/leaveGuard'
 import { PersonAvatar } from '../../patterns/PersonAvatar'
 import { PersonPicker, type PersonOption } from '../../patterns/PersonPicker'
 import { StateView } from '../../patterns/StateView'
 import { errorCode } from './api'
+import { currentBrand } from '../../brand'
 import type {
   DecisionOffer,
   DecisionOfferApi,
@@ -18,8 +22,16 @@ import type {
 
 const MAX_NOTE = 500
 
+const brandName = () => currentBrand().full
+
 export const DECISION_OFFER_COPY = {
-  label: 'Something Agnes needs settled',
+  get label() {
+    return `Something ${brandName()} needs settled`
+  },
+  answer: 'Answer',
+  hide: 'Hide in this chat',
+  hideBlocked: 'Send or clear your note first.',
+  hideWhileSending: 'Wait until your answer is sent.',
   twoAnswers: 'Two answers',
   notConfirmed: 'Not confirmed yet',
   isRight: (label: string) => `${label} is right`,
@@ -29,15 +41,18 @@ export const DECISION_OFFER_COPY = {
   stop: "Don't ask me about this",
   appliesToEveryone:
     'You decide questions like this, so your answer becomes the company answer for everyone.',
-  goesToDeciders:
-    'Your answer goes to the people who decide this. Agnes tells you what they decide.',
+  get goesToDeciders() {
+    return `Your answer goes to the people who decide this. ${brandName()} tells you what they decide.`
+  },
   countsTowardSettling:
     "Your answer counts toward settling this. It is settled when the people behind both answers pick the same one, or when an admin or the metric's owner decides.",
   curatorAnswer: 'You look after this knowledge, so your answer counts.',
-  approvesProposal:
-    'You look after this knowledge, so your answer approves or rejects what a colleague taught Agnes.',
+  get approvesProposal() {
+    return `You look after this knowledge, so your answer approves or rejects what a colleague taught ${brandName()}.`
+  },
   goesToCurators: 'Your answer goes to the people who look after this knowledge.',
   askedBy: (name: string) => `${name} asks you to decide.`,
+  askedByShort: (name: string) => `Asked by ${name}`,
   peopleLoading: 'Finding people who may know…',
   peopleFailed: "Couldn't find people who may know. Pick someone below.",
   nobodyFound: 'Nobody else stands out. Pick someone below.',
@@ -47,19 +62,27 @@ export const DECISION_OFFER_COPY = {
   ask: 'Ask',
   asking: 'Sending…',
   sent: (sentTo: DecisionSentTo) =>
-    `Agnes asks ${sentTo.name} ${CHANNEL_WORDS[sentTo.channel]}. You get a notice when they answer.`,
+    `${brandName()} asks ${sentTo.name} ${channelWords(sentTo.channel)}. You get a notice when they answer.`,
   sentSomewhere: 'Sent. You get a notice when they answer.',
   settled: 'Thanks. That is now the company answer.',
-  confirmed: 'Thanks. Agnes marks it confirmed.',
-  retired: "Thanks. Agnes won't use it any more.",
-  answered:
-    'Thanks. Your answer went to the people who decide this. Agnes tells you what they decide.',
+  get confirmed() {
+    return `Thanks. ${brandName()} marks it confirmed.`
+  },
+  get retired() {
+    return `Thanks. ${brandName()} won't use it any more.`
+  },
+  get answered() {
+    return `Thanks. Your answer went to the people who decide this. ${brandName()} tells you what they decide.`
+  },
   answeredFact: 'Thanks. Your answer went to the people who look after this knowledge.',
   answeredTowardSettling:
     'Thanks. It is settled once the people behind the other answer pick the same one.',
-  disagreed:
-    'Thanks. This was settled differently before, so Agnes asks the people who decide it to look again.',
-  notSureDone: 'Thanks. Agnes leaves this one for someone else.',
+  get disagreed() {
+    return `Thanks. This was settled differently before, so ${brandName()} asks the people who decide it to look again.`
+  },
+  get notSureDone() {
+    return `Thanks. ${brandName()} leaves this one for someone else.`
+  },
   notMeDone: "Got it. We won't ask you this one again.",
   stopped: "We won't ask you again.",
   gone: 'Someone settled this already. Thanks anyway.',
@@ -67,10 +90,10 @@ export const DECISION_OFFER_COPY = {
   failed: "Couldn't send that. Try again.",
 } as const
 
-const CHANNEL_WORDS: Record<DecisionSentTo['channel'], string> = {
-  chat: 'in their chat app and in their next Agnes conversation',
-  conversation: 'in their next Agnes conversation',
-}
+const channelWords = (channel: DecisionSentTo['channel']): string =>
+  channel === 'chat'
+    ? `in their chat app and in their next ${brandName()} conversation`
+    : `in their next ${brandName()} conversation`
 
 const KIND_BADGE: Record<DecisionOfferKind, string> = {
   two_answers: DECISION_OFFER_COPY.twoAnswers,
@@ -168,11 +191,15 @@ export const DecisionOfferBody = ({
   sentTo = null,
   client,
   onChange,
+  onHoldChange,
+  headless = false,
 }: {
   offer: DecisionOffer
   sentTo?: DecisionSentTo | null
   client: DecisionOfferClient
   onChange?: (next: DecisionOfferEnvelope) => void
+  onHoldChange?: (reason: string | null) => void
+  headless?: boolean
 }) => {
   const [settled, setSettled] = useState<Settled | null>(() => fromOutcome(offer))
   const [sent, setSent] = useState<DecisionSentTo | null>(sentTo)
@@ -181,6 +208,7 @@ export const DecisionOfferBody = ({
   const [note, setNote] = useState('')
   const [other, setOther] = useState<PersonOption | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const dirty = settled === null && asking && note.trim() !== ''
   const pickerId = useId()
   const noteId = useId()
   const fail = (failure: unknown) => {
@@ -247,6 +275,12 @@ export const DecisionOfferBody = ({
   })
   const busy =
     answer.isPending || notSure.isPending || notMe.isPending || stop.isPending || ask.isPending
+  const hold = busy
+    ? DECISION_OFFER_COPY.hideWhileSending
+    : dirty
+      ? DECISION_OFFER_COPY.hideBlocked
+      : null
+  useEffect(() => onHoldChange?.(hold), [hold, onHoldChange])
   const run = (action: () => void) => () => {
     setError(null)
     action()
@@ -267,16 +301,23 @@ export const DecisionOfferBody = ({
     </Button>
   )
   return (
-    <section aria-label={DECISION_OFFER_COPY.label} className="tw:flex tw:flex-col tw:gap-3">
-      <LeaveGuard dirty={settled === null && asking && note.trim() !== ''} />
-      <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
-        <Badge color={twoSided ? 'warning-subtle' : 'gray-inverse'}>{KIND_BADGE[offer.kind]}</Badge>
-      </div>
-      {offer.asked_by && (
+    <section
+      aria-label={headless ? undefined : DECISION_OFFER_COPY.label}
+      className="tw:flex tw:flex-col tw:gap-3"
+    >
+      <LeaveGuard dirty={dirty} />
+      {!headless && (
+        <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
+          <Badge color={twoSided ? 'warning-subtle' : 'gray-inverse'}>
+            {KIND_BADGE[offer.kind]}
+          </Badge>
+        </div>
+      )}
+      {!headless && offer.asked_by && (
         <p className="tw:m-0 tw:text-sm">{DECISION_OFFER_COPY.askedBy(offer.asked_by)}</p>
       )}
       {offer.note && <p className="tw:m-0 tw:text-sm tw:italic">“{offer.note}”</p>}
-      <p className="tw:m-0 tw:font-semibold">{offer.question}</p>
+      {!headless && <p className="tw:m-0 tw:font-semibold">{offer.question}</p>}
       {twoSided && (
         <ol className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-2 tw:p-0">
           {offer.readings.map((reading) => (
@@ -412,9 +453,44 @@ export const DecisionOfferBody = ({
 
 export const DecisionOfferCard = ({
   seed,
+  onHide,
   ...body
-}: Parameters<typeof DecisionOfferBody>[0] & { seed: string }) => (
-  <MessageBubble variant="assistant" avatar={<AgentAvatar seed={seed} size={24} kind="default" />}>
-    <DecisionOfferBody key={body.offer.offer_id} {...body} />
-  </MessageBubble>
-)
+}: Parameters<typeof DecisionOfferBody>[0] & { seed: string; onHide: () => void }) => {
+  const [open, setOpen] = useState(body.offer.outcome !== null)
+  const [hold, setHold] = useState<string | null>(null)
+  const { offer } = body
+  const kind = KIND_BADGE[offer.kind]
+  const sub = offer.asked_by
+    ? `${kind} · ${DECISION_OFFER_COPY.askedByShort(offer.asked_by)}`
+    : kind
+  return (
+    <ChatCard label={DECISION_OFFER_COPY.label}>
+      <ChatCardHead
+        mark={<AgentAvatar seed={seed} size={24} kind="default" />}
+        title={offer.question}
+        sub={sub}
+        status={
+          <IconButton
+            variant="invisible"
+            size="icon-sm"
+            label={DECISION_OFFER_COPY.hide}
+            disabled={hold !== null}
+            disabledReason={hold ?? undefined}
+            onClick={onHide}
+          >
+            <XIcon size={16} aria-hidden />
+          </IconButton>
+        }
+      />
+      {open ? (
+        <DecisionOfferBody key={offer.offer_id} {...body} onHoldChange={setHold} headless />
+      ) : (
+        <ChatCardActions>
+          <Button size="small" variant="secondary" onClick={() => setOpen(true)}>
+            {DECISION_OFFER_COPY.answer}
+          </Button>
+        </ChatCardActions>
+      )}
+    </ChatCard>
+  )
+}

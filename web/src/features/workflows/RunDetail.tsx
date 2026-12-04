@@ -106,6 +106,7 @@ import type {
   WorkflowShow,
 } from './types'
 import { formatBytes } from '../../patterns/numberFormat'
+import { useBrand } from '../../brand'
 
 const POLL_MS = 4000
 
@@ -125,6 +126,7 @@ export function SettleUnknown({
   owner: string
   onSettle: (outcome: WorkflowReconcileOutcome) => void
 }) {
+  const brand = useBrand()
   const allowed = invocation.can_reconcile === true
   return (
     <Note
@@ -139,8 +141,8 @@ export function SettleUnknown({
           : undefined
       }
     >
-      Check {invocation.contract_name} in the outside service, then tell Agnes what you found. The
-      run waits and never sends it again by itself.
+      Check {invocation.contract_name} in the outside service, then tell {brand.full} what you
+      found. The run waits and never sends it again by itself.
       {!allowed &&
         ` Only ${owner}, the workflow's deputy or the person whose connection sent it can settle this.`}
     </Note>

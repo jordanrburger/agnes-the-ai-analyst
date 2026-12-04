@@ -45,12 +45,14 @@ SWEEP_BATCH = 100
 SWEEP_BATCHES_PER_RUN = 10
 INDEX_EMBED_TIMEOUT_S = 60.0
 SECTION_SWEEP_BUDGET_S = 120.0
+INLINE_REWRITE_REST_S = 30.0
 SWEEP_CONTINUATION_KEY = "artifacts-index-sweep"
 MAX_PAGE_TEXT_CHARS = 400_000
 MAX_PAGE_SECTIONS = 200
 PAGE_READ_CHUNK_BYTES = 1 << 16
 OUTLINE_UNAVAILABLE = "outline_unavailable"
 _search_index_rests: dict[str, float] = {}
+_templates_seen: dict[str, tuple[float, ...]] = {}
 
 SNIPPET_START = ""
 SNIPPET_STOP = ""
@@ -536,6 +538,11 @@ def repair_vector_column() -> None:
 
         section_vectors.reset()
         log.info("artifacts: the section index now stores pgvector embeddings; artifacts are indexed again")
+    try:
+        if not _sections_repo().ensure_inline_vectors():
+            enqueue_index(continuation=True, rest_seconds=INLINE_REWRITE_REST_S)
+    except Exception:
+        log.exception("artifacts: moving the section vectors into their rows failed")
     target = target_builtin_config()
     for dimensions in dict.fromkeys([config.dimensions, *([target.dimensions] if target is not None else [])]):
         try:
@@ -814,7 +821,16 @@ def _detect_templates(config: EmbeddingsConfig) -> None:
     from src.artifacts import templates
 
     try:
-        templates.detect(config)
+        signature = (
+            *_sections_repo().template_signature(config.fingerprint),
+            templates.nearby_template_min_artifacts(),
+            templates.nearby_template_similarity(),
+        )
+        if _templates_seen.get(config.fingerprint) == signature:
+            return
+        outcome = templates.detect(config)
+        if outcome.get("status") == "done" and not outcome.get("errors"):
+            _templates_seen[config.fingerprint] = signature
     except Exception:
         log.exception("artifacts: template detection failed")
 

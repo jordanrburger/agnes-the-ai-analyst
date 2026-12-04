@@ -17,7 +17,6 @@ from src.corporate_memory.curator_routing import (
     domain_profiles,
     is_question,
     linked,
-    routing_on,
 )
 from src.corporate_memory.curator_routing import wording as routing_wording
 from src.corporate_memory.explicit_capture import prepare_statement
@@ -150,6 +149,7 @@ class OpenQuestion:
     domain_id: str | None = None
     threads: list[str] = field(default_factory=list)
     suggested: list[tuple[str, str]] = field(default_factory=list)
+    meaning_only: frozenset[str] = frozenset()
     suggested_domain_id: str | None = None
     suggested_domain_confident: bool = False
     is_question: bool = True
@@ -384,12 +384,10 @@ def _group(
 
 def _all_groups(
     *,
-    route: bool = False,
     suggestions: bool = False,
     gaps: list[GapRef] | None = None,
     profiles: list[DomainProfile] | None = None,
 ) -> list[OpenQuestion]:
-    routed = route or gaps is not None or routing_on()
     repo = memory_open_questions_repo()
     reader = MemoryReader.organisation()
     rows = repo.questions(prompt_version=SIGNALS_PROMPT_VERSION, reader=reader)
@@ -432,12 +430,9 @@ def _all_groups(
     flagged = _flagged_topics()
     for group in groups:
         group.topics = [{**topic, "finding_id": flagged.get(topic["topic_id"])} for topic in group.topics]
-    if routed:
-        _route(groups, gaps, profiles)
-    else:
-        groups.sort(key=lambda g: not any(topic["finding_id"] for topic in g.topics))
+    _route(groups, gaps, profiles)
     if suggestions:
-        _attach_suggestions(groups, clustered=routed)
+        _attach_suggestions(groups, clustered=True)
     return groups
 
 
@@ -488,18 +483,37 @@ def _flagged_topics() -> dict[str, str]:
     return session_topic_findings_repo().flagged_topics(RECURRING_MISSING_KNOWLEDGE)
 
 
+def _vector_neighbours(eligible: dict[str, OpenQuestion]) -> dict[str, list[str]]:
+    from src.corporate_memory.item_vectors import QUESTION_KIND, neighbours
+
+    near = neighbours(QUESTION_KIND, list(eligible))
+    return {
+        question_id: [o for o in others if _negated(eligible[o].subject) == _negated(eligible[question_id].subject)][
+            :SUGGESTIONS_SHOWN
+        ]
+        for question_id, others in near.items()
+    }
+
+
 def _attach_suggestions(groups: list[OpenQuestion], *, clustered: bool = False) -> None:
     eligible = {g.question_id: g for g in groups if g.status == QUESTION_OPEN and not any(v.split for v in g.wordings)}
+    near = _vector_neighbours(eligible)
     if clustered:
         rank = {g.question_id: index for index, g in enumerate(groups)}
         peers = cluster_peers({qid: [routing_wording(v.subject) for v in g.wordings] for qid, g in eligible.items()})
-        for question_id, others in peers.items():
-            ordered = sorted(others, key=lambda other: rank[other])
+        for question_id in set(peers) | set(near):
+            ordered = sorted(peers.get(question_id, []), key=lambda other: rank[other])
+            lexical = set(ordered)
+            ordered += [other for other in near.get(question_id, []) if other not in lexical]
             eligible[question_id].suggested = [(other, eligible[other].subject) for other in ordered]
+            eligible[question_id].meaning_only = frozenset(ordered) - lexical
         return
     suggested = suggest_merges({qid: [v.subject for v in g.wordings] for qid, g in eligible.items()})
-    for question_id, others in suggested.items():
+    for question_id in set(suggested) | set(near):
+        words = suggested.get(question_id, [])
+        others = (words + [other for other in near.get(question_id, []) if other not in words])[:SUGGESTIONS_SHOWN]
         eligible[question_id].suggested = [(other, eligible[other].subject) for other in others]
+        eligible[question_id].meaning_only = frozenset(others) - set(words)
 
 
 def open_question_page(*, include_decided: bool, limit: int) -> tuple[list[OpenQuestion], int]:
@@ -523,7 +537,7 @@ def list_domain_questions(domain_ids: set[str] | None, *, limit: int) -> list[Op
     from src.corporate_memory.question_routing import asks_on
 
     routing = asks_on()
-    candidates = [g for g in _all_groups(route=routing) if g.status == QUESTION_OPEN and g.is_question]
+    candidates = [g for g in _all_groups() if g.status == QUESTION_OPEN and g.is_question]
     if routing:
         from src.corporate_memory.question_inbox import dropped_suggestions
 
@@ -543,7 +557,11 @@ def closed_groups() -> list[OpenQuestion]:
 
 
 def count_open_questions() -> int:
-    return sum(1 for g in _all_groups() if g.status == QUESTION_OPEN and g.is_question)
+    from src.repositories import instance_mirror_repo
+
+    groups = [g for g in _all_groups() if g.status == QUESTION_OPEN and g.is_question]
+    own = instance_mirror_repo().own_threads([thread for g in groups for thread in g.threads])
+    return sum(1 for g in groups if own & set(g.threads))
 
 
 def _find(question_id: str, *, suggestions: bool = False) -> OpenQuestion:
@@ -554,7 +572,7 @@ def _find(question_id: str, *, suggestions: bool = False) -> OpenQuestion:
 
 
 def routed_open_groups() -> list[OpenQuestion]:
-    return [g for g in _all_groups(route=True, suggestions=True) if g.status == QUESTION_OPEN]
+    return [g for g in _all_groups(suggestions=True) if g.status == QUESTION_OPEN]
 
 
 def find_open_question(question_id: str) -> OpenQuestion:

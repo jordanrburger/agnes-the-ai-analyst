@@ -194,6 +194,10 @@ class ChatRepository:
         memory_off: bool = False,
         delegated_from: str | None = None,
         private: bool = False,
+        acting_user_id: str | None = None,
+        brain_score_run_id: str | None = None,
+        brain_score_attempt_id: str | None = None,
+        initiator_user_id: str | None = None,
     ) -> ChatSession:
         """``session_id`` lets a caller own the id instead of taking a
         generated ``chat_<hex>`` one. Omitted ⇒ generated.
@@ -218,6 +222,10 @@ class ChatRepository:
                 memory_off=memory_off,
                 delegated_from=delegated_from,
                 private=private,
+                acting_user_id=acting_user_id,
+                brain_score_run_id=brain_score_run_id,
+                brain_score_attempt_id=brain_score_attempt_id,
+                initiator_user_id=initiator_user_id,
             )
         if private:
             from src.repositories import RequiresPostgresBackend
@@ -227,6 +235,10 @@ class ChatRepository:
             from src.repositories import RequiresPostgresBackend
 
             raise RequiresPostgresBackend("a conversation without memory (chat_sessions.memory_off)")
+        if any(v is not None for v in (acting_user_id, brain_score_run_id, brain_score_attempt_id, initiator_user_id)):
+            from src.repositories import RequiresPostgresBackend
+
+            raise RequiresPostgresBackend("a Brain Score attempt (chat_sessions.acting_user_id)")
         if profile_context is not None:
             # A3: no `profile_context` column here and none coming. Unlike
             # the 0145 marker below, this one cannot be dropped: a companion
@@ -292,6 +304,7 @@ class ChatRepository:
         limit: int | None = None,
         include_profiled: bool = False,
         hide_agent_threads: tuple[str, ...] = (),
+        keep_main_of: str | None = None,
     ) -> list[ChatSession]:
         """The caller's conversations, pinned first then by last message.
 
@@ -324,6 +337,7 @@ class ChatRepository:
                 user_email,
                 include_profiled=include_profiled,
                 hide_agent_threads=hide_agent_threads,
+                keep_main_of=keep_main_of,
                 include_archived=include_archived,
                 archived_only=archived_only,
                 after=after,
@@ -579,9 +593,13 @@ class ChatRepository:
         if self._sessions_pg is not None:
             self._sessions_pg.record_shared_reads(chat_id, owner_user_id, paths)
 
-    def set_model(self, chat_id: str, model: str | None) -> None:
+    def set_model(self, chat_id: str, model: str | None, model_provider: str | None = None) -> None:
         if self._sessions_pg is not None:
-            self._sessions_pg.set_model(chat_id, model)
+            self._sessions_pg.set_model(chat_id, model, model_provider=model_provider)
+        elif model is not None and model_provider is not None:
+            from src.repositories import RequiresPostgresBackend
+
+            raise RequiresPostgresBackend("chat model providers")
 
     def shared_reads(self, chat_id: str) -> dict[str, list[str]]:
         return self._sessions_pg.shared_reads(chat_id) if self._sessions_pg is not None else {}
@@ -877,6 +895,15 @@ class ChatRepository:
         rows = self._conn.execute(
             _SESSION_SELECT + " WHERE s.sandbox_paused_at IS NOT NULL AND s.sandbox_paused_at < ?" + _SESSION_GROUP,
             [paused_before],
+        ).fetchall()
+        return [_row_to_session(r) for r in rows]
+
+    def list_agent_computer_sessions(self, agent_id: str) -> list[ChatSession]:
+        if self._sessions_pg is not None:
+            return self._sessions_pg.list_agent_computer_sessions(agent_id)
+        rows = self._conn.execute(
+            _SESSION_SELECT + " WHERE s.agent_id = ? AND s.sandbox_id LIKE 'computer:%'" + _SESSION_GROUP,
+            [agent_id],
         ).fetchall()
         return [_row_to_session(r) for r in rows]
 

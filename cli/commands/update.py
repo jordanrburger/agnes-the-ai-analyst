@@ -1064,7 +1064,9 @@ def _step_private_removal(workspace: Path, *, report: list[dict]) -> None:
 # --------------------------------------------------------------------------- #
 def _step_pull(workspace: Path, *, server_url: str, token: str, quiet: bool, report: list[dict]) -> None:
     from cli.lib.pull import run_pull
+    from cli.snapshot_meta import sweep_expired_in
 
+    sweep_expired_in(workspace)
     result = run_pull(server_url, token, workspace, dry_run=False, skip_materialize=False, show_progress=not quiet)
     if getattr(result, "errors", None):
         report.append({"stage": "pull", "status": "error", "detail": list(result.errors)})
@@ -1142,6 +1144,9 @@ def update(
     as_json: bool = typer.Option(False, "--json", help="Emit the run report as a single JSON object on stdout."),
 ) -> None:
     """Converge the workspace + CLI; safe to run repeatedly and from any cwd."""
+    from cli.chat_sandbox import SETUP_REASON, stop_in_chat_sandbox
+
+    stop_in_chat_sandbox("update", SETUP_REASON, json_report={"steps": []} if as_json else None)
     from cli.lib.push_lock import acquire_path_or_skip
     from cli.maintenance import blip_retries
 

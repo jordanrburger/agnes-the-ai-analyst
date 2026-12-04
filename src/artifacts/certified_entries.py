@@ -32,7 +32,7 @@ CHECK_MISMATCH = "check_mismatch"
 CHECK_ERROR = "check_error"
 CHECK_OVERDUE = "check_overdue"
 DATA_TOO_OLD = "data_too_old"
-TRUNCATED = "truncated"
+ROW_CAP_EXCEEDED = "row_cap_exceeded"
 INPUT_COLUMN_MISSING = query_inputs.INPUT_COLUMN_MISSING
 FEATURE_DISABLED = "feature_disabled"
 LOCKED_TO_EARLIER_DEFINITION = "locked_to_earlier_definition"
@@ -469,6 +469,18 @@ def dates_moved(evidence: Any, state: Current) -> bool:
     return echo(evidence.get("params_echo")) != echo(state.values)
 
 
+def only_dates_moved(evidence: Any, state: Current) -> bool:
+    if not _is_certified(evidence) or evidence.get("lapsed") or evidence.get("failed") or state.lapse is not None:
+        return False
+    if echo(evidence.get("params_stored")) != echo(state.stored):
+        return False
+    moving = {name for name, value in (state.stored or {}).items() if reader_params.is_relative(value)}
+    recorded, now = echo(evidence.get("params_echo")) or {}, echo(state.values) or {}
+    if not isinstance(recorded, dict) or set(recorded) != set(now):
+        return False
+    return all(recorded[name] == now[name] for name in now if name not in moving)
+
+
 def servable(evidence: Any, state: Current, conn: Any = None) -> bool:
     if not state.frozen:
         return matches(evidence, state)
@@ -525,11 +537,15 @@ def moved(query: Query, certification: dict[str, Any] | None) -> Hold | None:
     return None
 
 
-def hold(query: Query, evidence: Any, *, mode: str | None, stored: bool = False) -> Hold | None:
-    return hold_of(current(query), evidence, mode=mode, stored=stored)
+def hold(
+    query: Query, evidence: Any, *, mode: str | None, stored: bool = False, as_recorded: bool = False
+) -> Hold | None:
+    return hold_of(current(query), evidence, mode=mode, stored=stored, as_recorded=as_recorded)
 
 
-def hold_of(state: Current, evidence: Any, *, mode: str | None, stored: bool = False) -> Hold | None:
+def hold_of(
+    state: Current, evidence: Any, *, mode: str | None, stored: bool = False, as_recorded: bool = False
+) -> Hold | None:
     if state.lapse is not None and not (state.frozen and servable(evidence, state)):
         return Hold(state.lapse, str(state.message))
     if state.has_inputs and mode == "shared":
@@ -538,7 +554,7 @@ def hold_of(state: Current, evidence: Any, *, mode: str | None, stored: bool = F
         return Hold(FEATURE_DISABLED, INPUTS_OFF_TEXT)
     if (stored or _is_certified(evidence)) and not servable(evidence, state):
         return Hold(CERTIFICATION_SUPERSEDED, LAPSE_TEXT[CERTIFICATION_SUPERSEDED])
-    if dates_moved(evidence, state):
+    if dates_moved(evidence, state) and not (as_recorded and only_dates_moved(evidence, state)):
         return Hold(DATES_MOVED, DATES_MOVED_TEXT)
     return None
 
@@ -762,6 +778,7 @@ def evaluate(
     has_object: bool,
     now: datetime,
     mode: str | None = None,
+    transient: bool = False,
 ) -> dict[str, Any]:
     row = row or {}
     evidence = row.get("evidence")
@@ -785,6 +802,8 @@ def evaluate(
     if held is not None:
         unnamed = _without_missing_columns(evidence)
         return shown("unverified" if held.reason == FEATURE_DISABLED else "lapsed", held.reason, unnamed)
+    if row.get("truncated"):
+        return shown("unverified", ROW_CAP_EXCEEDED, None, None)
     if evidence is None or evidence.get("failed"):
         return shown("unverified", provenance.PROVENANCE_UNKNOWN, None, None)
     from app.instance_config import get_metric_governance_enabled
@@ -803,12 +822,10 @@ def evaluate(
             return shown("unverified", CHECK_MISSING, health=view)
         if health.state != HEALTHY:
             return shown("lapsed", _CHECK_LAPSES.get(health.reason or "", CHECK_ERROR), health=view)
-    if not has_object or not (result_id or evidence.get("inputs_fetched_at")):
+    if not has_object or not (result_id or transient or evidence.get("inputs_fetched_at")):
         return shown("unverified", provenance.PROVENANCE_UNKNOWN, health=view)
     if evidence.get("unverified"):
         return shown("unverified", str(evidence["unverified"]), health=view)
-    if row.get("truncated"):
-        return shown("unverified", TRUNCATED, health=view)
     expires = evidence.get("expires_at")
     if not expires:
         return shown("unverified", provenance.PROVENANCE_UNKNOWN, health=view)

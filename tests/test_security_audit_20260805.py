@@ -430,6 +430,10 @@ _QUOTED_IDENT_SHAPE_RE = r'(?<![fFrRbB])\\?"\{[^{}"]*\}\\?"'
 # if it matches one of these.
 _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
     (
+        r'app/instance_config\.py:\d+:BRAND_PLACEHOLDER = "\{brand\}"',
+        "brand copy placeholder: the token with_brand replaces with the instance's product name in user-facing text, not a SQL identifier",
+    ),
+    (
         r'app/auth/email_templates\.py:\d+:.*bgcolor="\{background\}"',
         "email avatar circle: a hex colour from the template's own palette in an HTML bgcolor attribute, not a SQL identifier",
     ),
@@ -547,6 +551,12 @@ _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
         "install-prompt click-time placeholder literal (compared/filtered as a string), not SQL",
     ),
     (r'<\w+[^>]*="\{', "HTML/XML attribute value"),
+    (
+        r"^src/ingest/workbook_evidence\.py:\d+:(?:"
+        r'_SPREADSHEET = "\{http://schemas\.openxmlformats\.org/spreadsheetml/2006/main\}"|'
+        r'_PACKAGE_REL = "\{http://schemas\.openxmlformats\.org/package/2006/relationships\}")$',
+        "workbook evidence uses fixed OOXML namespace prefixes in Clark notation for XML element names",
+    ),
     (r"launch_cmd", "shell/batch command quoting in the launcher shortcut"),
     (r'", "\.join\(f\'"\{n\}": \{n\}\'', "building a Python dict literal for generated code"),
     (r'agnes search "\{', "CLI help text showing a quoted search term"),

@@ -47,8 +47,14 @@ def _agent(agent_id: str, name: str, owner: str, status: str = "ready", **extra)
 
 
 def test_index_lists_the_callers_agents_as_cards(web_client):
+    from src.repositories import file_corpora_repo
+
     cookie = _login(web_client, "dana", "dana@test.com")
-    _agent("close-checker", "Close checker", "dana")
+    _login(web_client, "tomas", "tomas@test.com")
+    corpora = file_corpora_repo()
+    owned = corpora.create(name="Quarter close", slug="close", description=None, created_by="dana")
+    other = corpora.create(name="Private title", slug="other", description=None, created_by="tomas")
+    _agent("close-checker", "Close checker", "dana", knowledge=json.dumps([owned, other, "stale-source"]))
     _agent("scratch", "Scratch", "dana", status="draft")
 
     resp = web_client.get("/api/v1/agents/index", cookies=cookie)
@@ -61,6 +67,12 @@ def test_index_lists_the_callers_agents_as_cards(web_client):
     assert by_id["close-checker"]["mine"] is True
     assert by_id["close-checker"]["editable"] is True
     assert by_id["close-checker"]["ownership"]["kind"] == "mine"
+    assert by_id["close-checker"]["ingredients"] == [
+        "Quarter close",
+        other.replace("-", " ").replace("_", " ").capitalize(),
+        "Stale source",
+    ]
+    assert by_id["close-checker"]["created_at"], "the list carries the creation date so it can be ordered by it"
     assert {"attention_total", "chat_enabled", "can_chat", "is_admin"} <= body.keys()
 
 
@@ -239,15 +251,6 @@ def test_ingredient_labels_fall_back_to_a_readable_name():
 
 
 class TestBuilderAddress:
-    def test_the_builder_has_its_own_address(self, web_client):
-        cookie = _login(web_client, "dana", "dana@test.com")
-
-        resp = web_client.get("/agents/build?open=x", cookies=cookie)
-
-        assert resp.status_code == 200
-        assert 'id="agnes-spa"' in resp.text
-
-
     def test_the_list_address_serves_the_spa_shell(self, web_client):
         cookie = _login(web_client, "dana", "dana@test.com")
 
@@ -257,22 +260,22 @@ class TestBuilderAddress:
         assert 'id="agnes-spa"' in resp.text
         assert 'id="ag-viewer"' not in resp.text
 
-    def test_a_builder_link_on_the_list_address_lands_on_the_builder(self, web_client):
+    def test_a_builder_link_on_the_list_address_lands_on_the_list(self, web_client):
         cookie = _login(web_client, "dana", "dana@test.com")
 
         resp = web_client.get("/agents?new=1", cookies=cookie, follow_redirects=False)
 
         assert resp.status_code in (302, 307)
-        assert resp.headers["location"] == "/agents/build?new=1"
+        assert resp.headers["location"] == "/agents"
 
 
 class TestOldLinksReachTheBuilder:
     @pytest.mark.parametrize(
         ("query", "target"),
         [
-            ({"open": "a1", "section": "schedules"}, "/agents/build?open=a1&section=schedules"),
-            ({"new": "1"}, "/agents/build?new=1"),
-            ({"template": "t9"}, "/agents/build?template=t9"),
+            ({"open": "a1", "section": "schedules"}, "/agents?open=a1"),
+            ({"new": "1"}, "/agents"),
+            ({"template": "t9"}, "/agents"),
         ],
     )
     def test_builder_links_redirect(self, query, target):

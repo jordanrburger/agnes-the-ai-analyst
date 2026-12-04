@@ -116,6 +116,16 @@ class CorpusFilesPgRepository:
             )
         return self._decode_row(dict(row)) if row else None
 
+    def get_many(self, file_ids: list[str]) -> dict[str, dict[str, Any]]:
+        if not file_ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT * FROM corpus_files WHERE id = ANY(:ids)"),
+                {"ids": file_ids},
+            ).mappings()
+            return {row["id"]: self._decode_row(dict(row)) for row in rows}
+
     def get_by_path(self, corpus_id: str, path: str) -> dict[str, Any] | None:
         """Fetch one file row by its ``(corpus_id, path)`` logical identity.
 
@@ -145,6 +155,7 @@ class CorpusFilesPgRepository:
     _ORDER_SQL = {
         "oldest": "created_at ASC, id ASC",
         "newest": "created_at DESC, id ASC",
+        "updated": "updated_at DESC, id ASC",
         "name": "LOWER(filename) ASC, id ASC",
         "size": "size_bytes DESC NULLS LAST, id ASC",
     }
@@ -299,7 +310,7 @@ class CorpusFilesPgRepository:
         ]
 
     def count_under_folder(self, corpus_id: str, folder: str, *, cap: int, scope: RetrievalScope) -> int:
-        source_sql, source_params = ("corpus_files", {}) if not scope.sp_active else self._source(scope)
+        source_sql, source_params = self._source(scope if scope.sp_active or scope.managed_documents else None)
         with self._engine.connect() as conn:
             return int(
                 conn.execute(
@@ -342,7 +353,9 @@ class CorpusFilesPgRepository:
     def count_by_corpus(self, scope: RetrievalScope | None = None) -> dict[str, int]:
         """``corpus_id -> file count`` for every corpus that has readable
         files, in one query. See the DuckDB sibling for why this exists."""
-        source_sql, params = self._source(scope if scope is not None and scope.sp_active else None)
+        source_sql, params = self._source(
+            scope if scope is not None and (scope.sp_active or scope.managed_documents) else None
+        )
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(f"SELECT corpus_id, COUNT(*) AS n FROM {source_sql} GROUP BY corpus_id"), params
@@ -416,7 +429,7 @@ class CorpusFilesPgRepository:
             return []
         params: dict[str, Any] = {}
         where: list[str] = []
-        if scope.sp_active:
+        if scope.sp_active or scope.managed_documents:
             readable = scope.readable_files("cf")
             params.update(readable.params)
             source_sql = readable.text

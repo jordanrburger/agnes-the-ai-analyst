@@ -23,7 +23,9 @@ ACCESS_BOUND_KINDS = frozenset(
         "artifact_public_link_admin_off",
         "artifact_code_review",
         "report_action_outcome",
+        "artifact_row_cap",
         "workflow_task",
+        "workflow_message",
         "workflow_approval",
         "workflow_consent_request",
         "agent_shared_with_you",
@@ -77,8 +79,8 @@ def _task_title(user: dict[str, Any], task_id: str) -> str:
     if (
         task is None
         or task["assignee_user_id"] != user["id"]
-        or task["state"] != "open"
-        or task["expires_at"] <= datetime.now(UTC)
+        or task["state"] not in ("open", "delivered")
+        or (task["state"] == "open" and task["expires_at"] <= datetime.now(UTC))
     ):
         raise TargetRefused("workflow_task")
     return _workflow_title((repo.context_for(task_id) or {}).get("artifact_id"))

@@ -42,10 +42,6 @@
       "kind": "reversible",
       "reason": "Unticking a folder or forgetting a manually added site in the picker; ticking or adding it again restores the scope."
     },
-    "features/agent-builder/InstructionsArtifactSection.tsx": {
-      "kind": "reversible",
-      "reason": "Unbinds the instructions page from the agent; the page itself stays and can be bound again from the same section."
-    },
     "features/agents-list/AgentLookDialog.tsx": {
       "kind": "reversible",
       "reason": "Let Agnes pick replaces the agent's look inside the look dialog; the person can upload or pick another look at any time."
@@ -109,6 +105,10 @@
     "features/chat/UserNoteLine.tsx": {
       "kind": "undo",
       "reason": "Delete is deferred (scheduleDelete) and Undo cancels it before the request is sent."
+    },
+    "features/dashboard/AddTileGallery.tsx": {
+      "kind": "reversible",
+      "reason": "Unpins a number from Home. Pinning it again uses the same toggle."
     },
     "features/dashboard/Tiles.tsx": {
       "kind": "reversible",
@@ -260,25 +260,13 @@
       "kind": "not-a-page",
       "reason": "A search inside a picker, dialog, popover or side panel that ends when the choice is made; not a page list."
     },
-    "features/agent-builder/IngredientPicker.tsx": {
+    "features/agent-settings/IngredientPicker.tsx": {
       "kind": "not-a-page",
       "reason": "A search inside a picker, dialog, popover or side panel that ends when the choice is made; not a page list."
-    },
-    "features/agent-builder/InstructionsArtifactSection.tsx": {
-      "kind": "not-a-page",
-      "reason": "An inline picker that opens on Choose and closes when an artifact is picked or on Cancel; the pick, not the term, is what the builder keeps."
     },
     "features/agent-sharing/ReviewItems.tsx": {
       "kind": "not-a-page",
       "reason": "Filters a shared item's tables inside the hover popover of the share-request review (inline on touch); it ends when the popover closes, and several items can each show one at a time."
-    },
-    "features/agents-list/NewAgentGallery.tsx": {
-      "kind": "not-a-page",
-      "reason": "A search inside the new-agent gallery dialog; it ends when the dialog closes."
-    },
-    "features/agents-list/SharedAgentsDialog.tsx": {
-      "kind": "not-a-page",
-      "reason": "A search inside the Shared with you dialog; it ends when the dialog closes."
     },
     "features/artifact-detail/AddArtifactsDialog.tsx": {
       "kind": "not-a-page",
@@ -360,9 +348,9 @@
       "kind": "not-a-page",
       "reason": "A search inside a picker, dialog, popover or side panel that ends when the choice is made; not a page list."
     },
-    "features/dashboard/Tiles.tsx": {
+    "features/dashboard/AddTileGallery.tsx": {
       "kind": "not-a-page",
-      "reason": "Filters candidates inside the Add tile dialog on the dashboard; the term ends when the dialog closes."
+      "reason": "Filters candidates inside the Add numbers dialog on Home."
     },
     "features/agent-panel-compact/ScheduleCard.tsx": {
       "kind": "not-a-page",
@@ -430,5 +418,121 @@
     }
   },
   "truncated-text-can-be-read": {},
-  "field-errors-at-the-field": {}
+  "field-errors-at-the-field": {},
+  "settings-overview-outcomes": {
+    "features/admin-user-detail/sections.tsx": {
+      "count": 1,
+      "sections": {
+        "effective-access": {
+          "kind": "not-settings",
+          "reason": "Effective access is computed from the person's groups and grants; nothing is saved in this section."
+        }
+      }
+    },
+    "features/artifact-detail/useArtifactDetailPage.tsx": {
+      "count": 4,
+      "sections": {
+        "pd-pages": {
+          "kind": "not-settings",
+          "reason": "The artifact's pages: a list of related records, not a saved value."
+        },
+        "NEARBY_SECTION": {
+          "kind": "not-settings",
+          "reason": "Other artifacts on a similar topic: a list of related records, not a saved value."
+        },
+        "pd-links": {
+          "kind": "not-settings",
+          "reason": "The reader, review, presentation and raw addresses, derived from the artifact's link; nothing is saved here."
+        },
+        "pd-transfer": {
+          "kind": "not-settings",
+          "reason": "An admin action that hands the artifact to another owner; it holds no saved value."
+        }
+      }
+    },
+    "features/data-app-detail/sections.tsx": {
+      "count": 1,
+      "sections": {
+        "code": {
+          "kind": "not-settings",
+          "reason": "The app's files opened as an editor (D92); a code browser, not a setting."
+        }
+      }
+    },
+    "features/me-profile/sections.tsx": {
+      "count": 3,
+      "sections": {
+        "policy": {
+          "kind": "not-settings",
+          "reason": "A computed readout of the rows the person sees in each table; the person saves nothing here."
+        },
+        "troubleshooting": {
+          "kind": "not-settings",
+          "reason": "Diagnostics, or the account details to give an admin; the person saves nothing here."
+        }
+      }
+    },
+    "features/my-connections/toolCard.tsx": {
+      "count": 1,
+      "sections": {
+        "not-offered": {
+          "kind": "not-settings",
+          "reason": "A list of connections not offered to anyone yet: related records, not a saved value."
+        }
+      }
+    },
+    "features/setup/sections.tsx": {
+      "count": 3,
+      "sections": {
+        "setup-script": {
+          "kind": "not-settings",
+          "reason": "Install instructions for the setup script; nothing is saved here."
+        },
+        "run-manually": {
+          "kind": "not-settings",
+          "reason": "Instructions to run the setup by hand; nothing is saved here."
+        },
+        "manual-install": {
+          "kind": "not-settings",
+          "reason": "Manual install instructions; nothing is saved here."
+        }
+      }
+    },
+    "features/workflows/ApprovalDecision.tsx": {
+      "count": 1,
+      "sections": {
+        "approval-origins-*": {
+          "kind": "not-settings",
+          "reason": "Where each field of an approval comes from, inside a decision card; not a settings section."
+        }
+      }
+    },
+    "features/workflows/DiagramTab.tsx": {
+      "count": 1,
+      "sections": {
+        "workflow-steps": {
+          "kind": "not-settings",
+          "reason": "The diagram's steps as a list (D96), a second view of the diagram; not a settings section."
+        }
+      }
+    },
+    "features/admin-ontology/advanced.tsx": {
+      "count": 1,
+      "sections": {
+        "advanced": {
+          "kind": "not-settings",
+          "reason": "An import tool with read-only JSON and leftover previews of the draft; it holds no saved setting."
+        }
+      }
+    },
+    "features/workflows/RunDetail.tsx": {
+      "count": 1,
+      "sections": {
+        "RUN_STEPS_ANCHOR": {
+          "kind": "not-settings",
+          "reason": "The run's steps as a list under its diagram: a readout of the run, not a saved value."
+        }
+      }
+    }
+  }
 }

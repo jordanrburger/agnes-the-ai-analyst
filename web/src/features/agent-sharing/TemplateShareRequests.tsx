@@ -3,15 +3,20 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ApiError, unwrap } from '../../api/errors'
-import { AppLink, SidePanel } from '../../patterns'
+import { SidePanel } from '../../patterns'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { DialogShell } from '../../patterns/DialogShell'
 import { toast } from '../../patterns/toast'
 import { adminAgentsApi } from '../admin-agents/api'
-import { templatePageHref } from '../agents-list/templateModel'
 import { SHARE_QUERY_KEY, useAgentInventory } from './api'
 import { MemberNames } from './Members'
-import { TEMPLATE_GETS, askedText, sharedWithParts, type TemplateShareRequest } from './requests'
+import {
+  TEMPLATE_GETS,
+  askedText,
+  sharedWithParts,
+  templateRequesterName as asker,
+  type TemplateShareRequest,
+} from './requests'
 import { humanError } from '../../api/errorMessages'
 
 export type { TemplateShareRequest } from './requests'
@@ -48,7 +53,6 @@ export function useWaitingRequestCount(
   return agents == null ? agents : agents + (templates.data?.length ?? 0)
 }
 
-const asker = (r: TemplateShareRequest) => r.requested_by_name || r.requested_by_email
 const audience = (r: TemplateShareRequest) => r.requested_group_name || 'a group'
 
 export function templateDecidedText(r: TemplateShareRequest, decision: 'approve' | 'reject') {
@@ -83,10 +87,12 @@ function useTemplateDecision(
         }),
       ),
     onSuccess: (_, { request, decision }) => {
-      toast(
+      const result =
         decision === 'approve'
-          ? `${audience(request)} can now use the template ${request.resource_name}. ${asker(request)} gets a notification.`
-          : `Declined. ${asker(request)} gets a notification.`,
+          ? `${audience(request)} can now use the template ${request.resource_name}.`
+          : 'Declined.'
+      toast(
+        request.requested_by_deleted ? result : `${result} ${asker(request)} gets a notification.`,
         'success',
       )
       onDecided?.(request.id, decision)
@@ -127,7 +133,9 @@ function DeclineDialog({
     <DialogShell
       open={request !== null}
       title={request ? `Decline sharing ${request.resource_name}?` : ''}
-      body={request ? `${asker(request)} sees your reason.` : undefined}
+      body={
+        request && !request.requested_by_deleted ? `${asker(request)} sees your reason.` : undefined
+      }
       initialFocusId={reasonId}
       onDismiss={onCancel}
       actions={
@@ -224,10 +232,7 @@ export function TemplateRequestCard({
       {request.resource_description ? (
         <p className="agents-template-request__lead">{request.resource_description}</p>
       ) : null}
-      <p className="agents-template-request__meta">
-        {age ? `Asked ${age} · ` : ''}
-        <AppLink href={templatePageHref(request.resource_id)}>Open the template</AppLink>
-      </p>
+      {age ? <p className="agents-template-request__meta">{`Asked ${age}`}</p> : null}
       <TemplateRequestActions api={api} request={request} onDecided={onDecided} />
     </div>
   )
@@ -266,7 +271,9 @@ export function TemplateRequestReview({
       footer={
         request && (
           <div className="rv-footer">
-            <span className="rv-footer__note">{asker(request)} is notified either way.</span>
+            {!request.requested_by_deleted && (
+              <span className="rv-footer__note">{asker(request)} is notified either way.</span>
+            )}
             <div className="rv-footer__buttons">
               <Button
                 type="button"
@@ -309,9 +316,6 @@ export function TemplateRequestReview({
             <dt>What they get</dt>
             <dd>{TEMPLATE_GETS}</dd>
           </dl>
-          <p className="agents-template-request__meta">
-            <AppLink href={templatePageHref(request.resource_id)}>Open the template</AppLink>
-          </p>
         </div>
       )}
       <DeclineDialog

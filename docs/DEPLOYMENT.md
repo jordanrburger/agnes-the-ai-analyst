@@ -65,6 +65,28 @@ matches a bigger or smaller `machine_type`. Re-derived on EVERY boot
 | Postgres `shm_size` (Docker's `/dev/shm`) | `maintenance_work_mem + 2% of RAM`, floored at `256 MiB`: room for one parallel index build (HNSW included) on top of the earlier 2% allowance for parallel queries |
 | Postgres `max_connections` | `max(100, 15 + 15 + extraction_worker_replicas × 16 + 40)` — see *Sizing an extraction instance* below |
 
+**A bigger VM does not raise the CPU caps.** The table covers memory and
+Postgres only. The container CPU caps are fixed defaults and are not derived
+from `nproc`: `app_cpus` (`AGNES_APP_CPUS`) 2.0, `scheduler_cpus` 1.0 and
+`extraction_worker_cpus` 2.0. After a resize to more vCPU the app still runs on
+two cores, and the extra cores stay idle. Measured on a 16 vCPU instance that was
+about 87 % idle: the app container, capped at 2 cores, was throttled in 7.3 % of
+the periods and in 90 % of them during a burst of 240 requests; with the cap at 6
+the burst was not throttled and p50 and p95 fell by about a quarter. Raise
+`app_cpus` per VM and keep the sum of the CPU caps below the vCPU count, and
+check `nr_throttled` in the container's `cpu.stat` afterwards. A live change is
+`docker update --cpus <n> --memory <size> --memory-swap <size> agnes-app-1` plus
+the same value in `/opt/agnes/.env`.
+
+RAM matters more than vCPU for search. The vector index of the one search
+index (`search_vectors`, half precision) needs about 2.6 KB per vector at 1,024
+dimensions. The older artifact section index, which answers while
+`artifact_search_index` is off, is full precision and measured about 8 KB per
+vector (375 MB for 46,400 sections). The index must stay in the Postgres cache.
+A resize re-derives only the limits set to `"auto"`; an explicit value, such as
+`postgres_mem_limit` or an `app_mem_limit` set by hand, stays where it was. Raise
+those before you build the index.
+
 Set an explicit value (e.g. `app_mem_limit = "8g"`) to override `"auto"`
 outright — a hand-set value always wins, same precedence as every other
 per-VM field. **Live finding (TCRD-296):** a fixed 4 GiB `app_mem_limit` and
@@ -166,6 +188,69 @@ match (`ALTER SYSTEM SET max_connections = ...; SELECT pg_reload_conf();` —
 `max_connections` additionally needs a full Postgres restart, not just a
 reload) — the module's constant is a safe default for the common case, not a
 hard ceiling.
+
+### Sizing by document volume
+
+What a VM needs when Collections and the knowledge graph hold many documents.
+The container and Postgres limits follow from the VM (*Sizing from the VM*), so
+the choice left to the operator is the machine type and the data disk.
+
+| Documents | Database | Source files | Data disk | Machine type (vCPU / GiB) | Basis |
+|---|---|---|---|---|---|
+| 10k | 6 GB | 1 GB | 50 GB | `e2-standard-8` (8 / 32) | extrapolated |
+| 100k | 60 GB | 12 GB | 250 GB | `e2-highmem-8` (8 / 64) | extrapolated |
+| 500k | 290 GB | 60 GB | 1 TB | `n2d-highmem-16` (16 / 128) | extrapolated, near the measured volume |
+| 1M | 580 GB | 120 GB | 2 TB | `n2d-highmem-32` (32 / 256) | extrapolated |
+
+The database column assumes every document is searchable and has facts in the
+graph. The data disk leaves room for local backups, for the second copy of the
+database that the weekly full-restore check creates, and for a rebuild of the
+largest table; a longer backup retention needs more.
+
+**What was measured.** One instance on 2026-12-01: about 370,000 files, 19
+million chunks, 30,000 files with graph facts and 1.3 million claims, a 146 GB
+database on 32 vCPU / 251 GiB. Sizes are decimal GB.
+
+| Per 100,000 documents | Value |
+|---|---|
+| `corpus_chunks` with its indexes (about 51 chunks per file, 6.3 KB per chunk) | 32 GB |
+| `corpus_files` with its indexes | 0.4 GB |
+| Graph tables, per 100,000 files with facts (4.9 KB per claim, 42 claims per file) | 21 GB |
+| Everything else (run history, jobs, audit log) | about 5 GB |
+| Source files on the data disk | about 12 GB |
+| Extraction tokens, per 100,000 documents read | 1.14 billion in, 0.1 billion out |
+
+Most chunks on that instance had no embedding when last counted. A full set adds about 1.5 KB per
+chunk for a 384-dimension model and 4 KB for a 1,024-dimension one, plus a
+vector index where pgvector is used (computed, not measured). The search index
+mirror (`search_index_mirror`) is not in these sizes; its own disk guard
+estimates about 14 KiB per Collection chunk.
+
+**Load on the measured VM.** Over 14 days the CPU was busy 19 % at the 95th
+percentile and memory use peaked at 24 %, with `shared_buffers` at 12 GB.
+During nine days of fact extraction the `extraction-worker` containers
+together used 1.8 CPU cores at the 95th percentile and
+the largest worker 3 GiB of memory: extraction waits for the model, so adding
+CPU does not speed it up. Its knobs are in *Sizing an extraction instance*.
+
+**Graph reads** at 1.3 million claims, over 30 days, p50 / p95: `graph.edges`
+1.8 s / 14 s, `graph.search` 0.6 s / 3.5 s, `graph.neighbors` 0.2 s / 1.3 s,
+`graph.claims` 0.1 s / 0.4 s. Listing edges is the read that comes closest to
+its statement timeout as a graph grows.
+
+Not measured: WAL written by extraction, the batch transport against the
+synchronous one, `graph.aggregate` latency, and any second volume.
+
+**Check an instance against these numbers.** The script reads sizes, token
+counts and read latencies, changes nothing, and marks a value more than 1.5
+times the documented one as `OVER`. Below 10,000 files fixed overhead dominates
+and it does not compare. File and chunk counts are Postgres estimates, so after
+a bulk import run `ANALYZE corpus_files, corpus_chunks` first.
+
+```bash
+docker compose exec -T app cat /app/scripts/ops/graph_sizing_check.sql \
+  | docker compose exec -T postgres psql -U agnes -d agnes
+```
 
 ### Pinning the proxy and Postgres images
 
@@ -1051,10 +1136,10 @@ supported responses, pick one:
    are the only ones you support and you don't want to run a tunnel either,
    set `mcp.connector_ui_enabled: false` in `instance.yaml` (or
    `AGNES_MCP_CONNECTOR_UI_ENABLED=0`) — see [`CONFIGURATION.md`](CONFIGURATION.md).
-   This hides the user-facing install instructions (`/me/ai-connector`,
-   `/mcp-connect`, the MCP tab of `/home#connect`, and their nav
-   entries) so users on a private-network-only instance are never shown a
-   setup path that cannot work for them. **UI only** — the MCP endpoints
+   This hides the setup for clients that reach Agnes from their vendor's
+   cloud (the Claude connector for claude.ai and Claude desktop, and
+   ChatGPT); the in-network setups (Claude Code, Codex, Cursor, VS Code,
+   `/mcp-connect`, the CLI) stay. **UI only** — the MCP endpoints
    themselves keep serving in-network clients exactly as before; this does
    not disable the MCP protocol.
 
@@ -1172,9 +1257,11 @@ bge-m3 and about 0.5 GB for bge-small, in each of the worker (topic clustering,
 the backfill) and the API process (Collections search). On a CPU bge-m3 embeds about 0.6
 chunks per second and bge-small about 9 (900-character chunks, one machine); a
 model server set under `search.embeddings` replaces the built-in model for
-artifacts and collections, and their text goes to that server. Notes, session
-analysis and corporate memory always use the built-in model, so their text stays
-on the instance; the worker and the API process still load that model on demand.
+artifacts and collections, and their text and search queries go to that server.
+With a bge-m3 model so do the Brain's open knowledge questions, source gaps and
+the memory items compared with them. Notes, session analysis and company memory search
+always use the built-in model; the worker and the API process still load that
+model on demand.
 
 Chunks indexed before an instance had the extra have no vector. The
 `corpus-chunks-embed` job fills them in, with no re-ingest. The scheduler
@@ -1259,6 +1346,31 @@ binary format) is not on the upload allowlist at all — no parser for it ships
 on either image, so an upload containing one is refused in the response rather
 than accepted and rejected afterwards. Mail exported as `.eml` works
 everywhere.
+
+### Moving Collections to a model server
+
+On an instance with stored built-in vectors, setting `search.embeddings.url` and
+`.model` starts a fill: search keeps the built-in model until the new vectors are
+there ([Configuration](CONFIGURATION.md)). For more than a million chunks:
+
+1. Upgrade with the endpoint unset and wait until the Postgres row
+   `embedding_serving` with `key = 'search'` and `model = 'builtin'` exists (any
+   search or run of `corpus-chunks-embed` writes it). The instance then cannot be
+   taken for one that already uses an endpoint.
+2. Check that `idx_corpus_chunks_missing_embedding` exists and is valid; the
+   upgrade skips it on a large table and logs the `CREATE INDEX CONCURRENTLY`
+   statement. Without it the job keeps walking the whole table after the switch.
+3. Plan the disk: a vector goes beside the old one where a chunk already has one,
+   about 4 KB per chunk for 1024 dimensions. Old vectors are not removed after
+   the switch. Keep the `search_index_mirror` switch off while an instance moves
+   this way: the search index does not yet copy these vectors correctly. Nothing
+   reads Collections from that index.
+4. Set the endpoint. Progress is the table `embedding_fill` (`after_id` is the
+   position, `found` the chunks embedded in this pass); `done` means a full pass
+   found nothing left.
+
+Rolling the application back to an earlier version after the switch makes it
+embed again, in place, the chunks whose new vector is stored beside the old one.
 
 ## Which path should I pick?
 
@@ -1414,6 +1526,40 @@ writable fields on every deployment shape. The panel's read-only
 "set by deployment (Terraform)" rendering and the `409
 field_locked_by_deployment` refusal remain the general mechanism for any
 leaf a deployment pins via an env var; no `extraction` leaf is one today.
+
+### Public web asset delivery
+
+Caddy serves the main site's public, hashed SPA assets from the read-only
+`./static` bind mount. The application still serves HTML and answers requests
+for files outside that cache, including on installations that run without
+Caddy. The reader host and protected download routes keep their normal access
+checks. On VM startup the publisher uses the same image as the host configuration. The auto-upgrader publishes the next image's assets before
+replacing the application, keeps the previous assets for open tabs, and keeps
+any assets still in use during a rolling upgrade. A Caddy restart preserves
+these files on the host. If publication fails, the host detaches the cache
+and the application serves its own files. If detachment fails, the host
+keeps the previous release.
+
+On an existing host, seed the cache before the first upgrade that introduces
+this feature, because the currently installed auto-upgrade script has yet to
+learn the publication step. For a manually upgraded Compose installation, run
+the same publication step before each update. From the directory holding
+`docker-compose.yml`, with the candidate image already pulled:
+
+```bash
+candidate=$(docker create "$release_image")
+python3 scripts/ops/agnes_publish_spa_assets.py ./static/spa-static "$candidate" "$(docker compose ps -q app)"
+docker rm "$candidate"
+```
+
+Use the publisher from the candidate image's `/opt/agnes-host/scripts/ops/`
+if the host has only the Compose files. Omit the previous container argument
+for a fresh setup. For separate API replicas, pass the IDs of all running API
+replicas whose HTML a client may have received. Run this step before switching
+the Compose image and let the publisher finish successfully. After the upgrade,
+check a hashed asset from the preceding version and a new one against the
+main host. Both should still answer with `200` and an immutable cache header.
+Keep the `./static` directory across releases to preserve open tabs.
 
 ### Several single-process api replicas
 
@@ -2051,9 +2197,13 @@ The `customer-instance` Terraform module's host-side scripts (deployed to
   - **Daily quick check.** `pg_restore -f /dev/null` reads and decompresses the
     whole dump. A scratch database then receives the schema, indexes and every
     table's rows except those named in
-    `backup.quick_check_skip_table_data` (default `corpus_chunks`). A table that
-    references a skipped table through a foreign key must be listed too, or
-    restoring the constraint fails on a healthy dump. The outcome is
+    `backup.quick_check_skip_table_data` (default `corpus_chunks`) and of every
+    table that references one of them through a foreign key or is a partition
+    of one, directly or through other tables. These are read from the dump
+    itself: its schema is first restored without rows into the scratch database,
+    which is then dropped and receives the partial restore. The tables
+    skipped are named in `pg-verify.log`. Until a VM runs the backup script with this
+    behaviour, keep listing the referencing tables, such as `corpus_chunk_vectors`. The outcome is
     `PG_STATUS` in the dated directory.
   - **Full restore test.** `agnes-db-restore-full.service` restores the newest
     dump with `PG_STATUS=OK` completely into `agnes_backup_canary`, runs the
@@ -2417,10 +2567,19 @@ backend apart from spending each one-shot ticket. A role-split deployment
 therefore routes the reader host's `/p/*/presence/*` paths (ticket,
 visibility, choice page and socket) to the gateway, the same way the main site
 pins chat and notifications: both `Caddyfile` and
-`deploy/caddy/Caddyfile.mtier` carry an `@presence` matcher in their reader-host
-block. Readers only see each other when their sockets sit in the same process,
+`deploy/caddy/Caddyfile.mtier` carry an `@reader_gateway` matcher in their
+reader-host block. Readers only see each other when their sockets sit in the same process,
 so the gateway that serves them runs one uvicorn worker. A restart closes every
 cursor socket with `1012` and the readers' pages reconnect on their own.
+
+The same matcher pins `/p/*/data/refresh` and `/p/*/data/refresh/*` to the
+gateway: a per-reader refresh started with `?progressive=1` is tracked in the
+memory of the process that accepted it, and the page polls that process for
+each finished entry. A restart loses the run and the page starts a new one.
+It also pins `/p/*/data/query`, the one streaming request a per-reader report
+opens with while `artifact_live_direct` is on: its queries take the same
+per-reader query slots as a refresh, and those slots are counted in the memory
+of one process, so two tabs of one reader share them only on the gateway.
 
 ### Chat LLM credential failures (runbook)
 

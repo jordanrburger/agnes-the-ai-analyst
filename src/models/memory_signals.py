@@ -19,10 +19,12 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
+from src.models.brain_testing import TestRunTagged
 
 
-class MemorySignal(Base):
+class MemorySignal(TestRunTagged, Base):
     __tablename__ = "memory_signals"
+    mirrored_from: Mapped[str | None] = mapped_column(String, nullable=True)
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
     source: Mapped[str] = mapped_column(String, nullable=False)
@@ -147,7 +149,7 @@ class MemorySignal(Base):
     )
 
 
-class MemorySignalCapture(Base):
+class MemorySignalCapture(TestRunTagged, Base):
     __tablename__ = "memory_signal_captures"
 
     source: Mapped[str] = mapped_column(String, nullable=False)
@@ -168,8 +170,9 @@ class MemorySignalCapture(Base):
     )
 
 
-class MemoryOpenQuestion(Base):
+class MemoryOpenQuestion(TestRunTagged, Base):
     __tablename__ = "memory_open_questions"
+    mirrored_from: Mapped[str | None] = mapped_column(String, nullable=True)
 
     question_key: Mapped[str] = mapped_column(Text, primary_key=True)
     question_id: Mapped[str] = mapped_column(String, nullable=False, unique=True)
@@ -190,8 +193,9 @@ class MemoryOpenQuestion(Base):
     )
 
 
-class MemoryOpenQuestionGroup(Base):
+class MemoryOpenQuestionGroup(TestRunTagged, Base):
     __tablename__ = "memory_open_question_groups"
+    mirrored_from: Mapped[str | None] = mapped_column(String, nullable=True)
 
     question_key: Mapped[str] = mapped_column(Text, nullable=False)
     group_id: Mapped[str | None] = mapped_column(String, nullable=True)
@@ -211,7 +215,7 @@ class MemoryOpenQuestionGroup(Base):
     )
 
 
-class MemoryQuestionAsk(Base):
+class MemoryQuestionAsk(TestRunTagged, Base):
     __tablename__ = "memory_question_asks"
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
@@ -250,4 +254,35 @@ class MemoryQuestionAsk(Base):
             unique=True,
             postgresql_where=text("channel = 'chat'"),
         ),
+    )
+
+
+class MemorySignalPlacement(TestRunTagged, Base):
+    __tablename__ = "memory_signal_placements"
+
+    signal_id: Mapped[str] = mapped_column(
+        String, ForeignKey("memory_signals.id", ondelete="CASCADE", name="fk_memory_signal_placements_signal")
+    )
+    place: Mapped[str] = mapped_column(String, nullable=False)
+    subject_kind: Mapped[str | None] = mapped_column(String, nullable=True)
+    subject: Mapped[str | None] = mapped_column(String, nullable=True)
+    scope: Mapped[str | None] = mapped_column(String, nullable=True)
+    states_rule: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    reason: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    proposal_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    topic_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    settled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    placed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"), nullable=False)
+
+    __table_args__ = (
+        PrimaryKeyConstraint("signal_id", name="pk_memory_signal_placements"),
+        CheckConstraint(
+            "place IN ('definition', 'brief', 'question', 'drop', 'data_request')",
+            name="ck_memory_signal_placements_place",
+        ),
+        CheckConstraint(
+            "subject_kind IS NULL OR subject_kind IN ('existing_table', 'new_table', 'access', 'document')",
+            name="ck_memory_signal_placements_subject_kind",
+        ),
+        Index("ix_memory_signal_placements_place_settled", "place", "settled_at"),
     )

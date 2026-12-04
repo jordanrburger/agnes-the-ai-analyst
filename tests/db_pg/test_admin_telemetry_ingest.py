@@ -189,7 +189,10 @@ def test_required_overview_marks_members_without_sessions_stale(admin_client, st
     from app.auth.pat_resolver import TELEMETRY_SCOPE
 
     mint_pat(
-        "analyst1", "analyst@test.com", CreateTokenRequest(name="otel", scope=TELEMETRY_SCOPE, expires_in_days=None)
+        "analyst1",
+        "analyst@test.com",
+        CreateTokenRequest(name="otel", scope=TELEMETRY_SCOPE, expires_in_days=None),
+        allowed_scopes={TELEMETRY_SCOPE},
     )
     policy = {"sections": {"session_telemetry": {"required_for_groups": ["contractors", "Nobody"]}}}
     assert admin_client.post("/api/admin/server-config", json=policy).status_code == 200
@@ -208,28 +211,64 @@ def test_required_overview_marks_members_without_sessions_stale(admin_client, st
     assert body["stale_members"] == 1 and body["members"][0]["email"] == "late@test.com"
 
 
-def test_quiet_lists_an_active_person_whose_telemetry_stopped_until_it_arrives(env, monkeypatch):
+def _telemetry_token_minted_days_ago(days):
+    from src.repositories import access_token_repo
 
-    from src.repositories import access_token_repo, audit_repo
+    access_token_repo().create(
+        id="tel1", user_id="analyst1", name="telemetry laptop", token_hash="h1", prefix="p1", scopes="telemetry"
+    )
+    with client_sessions_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text("update personal_access_tokens set created_at = :at where id = 'tel1'"),
+            {"at": datetime.now(UTC) - timedelta(days=days)},
+        )
+
+
+def _uploaded(filename, *, uploaded_hours_ago, ran_hours_ago=None):
+    from src.repositories import audit_repo, usage_repo
+
+    now = datetime.now(UTC)
+    if ran_hours_ago is not None:
+        ended = now - timedelta(hours=ran_hours_ago)
+        usage_repo().upsert_summary(
+            {
+                "session_file": f"analyst1/{filename}",
+                "session_id": filename,
+                "user_id": "analyst1",
+                "started_at": ended - timedelta(hours=1),
+                "ended_at": ended,
+            },
+            processor_version=1,
+        )
+    audit_repo().log(user_id="analyst1", action="session.upload", params={"filename": filename})
+    with client_sessions_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text("update audit_log set timestamp = :at where params ->> 'filename' = :f"),
+            {"at": now - timedelta(hours=uploaded_hours_ago), "f": filename},
+        )
+
+
+def _quiet():
+    from src.session_telemetry.quiet import reception
+
+    return reception(["analyst1"]).rows[0]["quiet"]
+
+
+def test_quiet_lists_an_active_person_whose_telemetry_stopped_until_it_arrives(env):
+
+    from src.repositories import access_token_repo
 
     client, admin_token = env
     admin = {"Authorization": f"Bearer {admin_token}"}
     person = {"Authorization": f"Bearer {create_access_token('analyst1', 'analyst@test.com')}"}
+    _telemetry_token_minted_days_ago(2)
     tokens = access_token_repo()
-    tokens.create(
-        id="tel1", user_id="analyst1", name="telemetry laptop", token_hash="h1", prefix="p1", scopes="telemetry"
-    )
     tokens.create(id="cli1", user_id="analyst1", name="Agnes CLI", token_hash="h2", prefix="p2")
-    with client_sessions_repo().engine.begin() as conn:
-        conn.execute(
-            sa.text("update personal_access_tokens set created_at = :at where id = 'tel1'"),
-            {"at": datetime.now(UTC) - timedelta(hours=48)},
-        )
     tokens.mark_used("cli1")
     assert client.get("/api/me/telemetry", headers=person).json()["quiet"] is False
     body = client.get("/api/admin/telemetry/quiet", headers=admin).json()
     assert body["quiet_after_hours"] == 24 and body["token_holders"] == 1 and body["members"] == []
-    audit_repo().log(user_id="analyst1", action="session.upload", resource="session:s1", params={})
+    _uploaded("s1.jsonl", ran_hours_ago=1, uploaded_hours_ago=0)
     body = client.get("/api/admin/telemetry/quiet", headers=admin).json()
     assert [(m["email"], m["last_received_at"]) for m in body["members"]] == [("analyst@test.com", None)]
     mine = client.get("/api/me/telemetry", headers=person).json()
@@ -238,6 +277,23 @@ def test_quiet_lists_an_active_person_whose_telemetry_stopped_until_it_arrives(e
     assert client.get("/api/admin/telemetry/quiet", headers=admin).json()["members"] == []
     mine = client.get("/api/me/telemetry", headers=person).json()
     assert mine["quiet"] is False and mine["last_received_at"] is not None
+
+
+def test_quiet_judges_an_uploaded_session_by_when_it_ran(env):
+    _telemetry_token_minted_days_ago(3)
+    _ingest_all("codex_basic", PERSON)
+    with client_sessions_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "update client_sessions set legacy_key = 'analyst1/both.jsonl', has_file = true, "
+                "last_telemetry_at = now() - interval '30 hours', last_event_at = now() - interval '30 hours'"
+            )
+        )
+    _uploaded("both.jsonl", uploaded_hours_ago=1)
+    _uploaded("finished.jsonl", ran_hours_ago=30, uploaded_hours_ago=1)
+    assert _quiet() is False
+    _uploaded("late.jsonl", ran_hours_ago=20, uploaded_hours_ago=2)
+    assert _quiet() is True
 
 
 def test_sessions_assigned_from_a_shared_token_are_not_uploads_only(env, monkeypatch, stored_unassigned_session):

@@ -8,7 +8,6 @@ from src.corporate_memory.scope import ALL
 
 logger = logging.getLogger(__name__)
 
-TEAM_SWITCH = "memory_team_hint_scope"
 TEAM_HINT = "team"
 TEAM_HINT_GROUP_KEY = "team_hint_group"
 TEAM_HINT_CHOICES_KEY = "team_hint_choices"
@@ -35,12 +34,6 @@ class AuthorScope:
 
     def matching_scopes(self) -> tuple[str, ...]:
         return tuple(dict.fromkeys((ALL, self.scope, *(f"group:{group_id}" for group_id, _ in self.choices))))
-
-
-def team_hint_scope_on() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value(TEAM_SWITCH))
 
 
 def team_scope(groups: Mapping[str, str]) -> AuthorScope:

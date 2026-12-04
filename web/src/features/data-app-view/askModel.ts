@@ -1,6 +1,7 @@
 import type { AskContext } from '../../patterns/askContext'
 import type { DecisionCard } from '../chat/model'
 import { ROOT_TAB } from './model'
+import { currentBrand } from '../../brand'
 
 export interface AskTab {
   id: string
@@ -17,7 +18,11 @@ export interface AskAvailabilityInput {
   settingsHref: string
   brand?: string
   canManage?: boolean
+  readOnly?: boolean
 }
+
+export const ASK_READ_ONLY_REASON =
+  "This conversation can't continue. Start a new conversation to keep asking about this app."
 
 export const askPlaceholder = (brand: string, about?: string | null): string =>
   `Ask ${brand} about ${about || 'this app'}…`
@@ -43,11 +48,15 @@ export function askAvailability({
   accessStatus,
   accessFailed,
   settingsHref,
-  brand = 'Agnes',
+  brand = currentBrand().full,
   canManage = true,
+  readOnly = false,
 }: AskAvailabilityInput): AskAvailability {
   const settings = { href: settingsHref, label: 'App settings' }
-  if (accessStatus === 'ready') return { enabled: true }
+  if (accessStatus === 'ready')
+    return readOnly
+      ? { enabled: false, reason: ASK_READ_ONLY_REASON, link: null }
+      : { enabled: true }
   if (accessFailed) {
     return {
       enabled: false,
@@ -109,7 +118,7 @@ export function canTypeAnswer(cards: readonly DecisionCard[]): boolean {
 
 export const WAITING_PLACEHOLDER: Record<Exclude<Waiting, null>, string> = {
   question: 'Answer the question above, or type your own answer…',
-  approval: 'Agnes is waiting for your OK above…',
+  approval: 'Waiting for your OK above…',
 }
 
 export const QUESTIONS_PLACEHOLDER = 'Answer the questions above…'

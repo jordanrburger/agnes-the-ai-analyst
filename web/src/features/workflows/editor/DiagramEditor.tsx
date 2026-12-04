@@ -904,25 +904,28 @@ export function useDiagramEditor({
           onClose={() => setTarget(null)}
         />
       ) : null
-    body = stacked ? (
-      <div className="tw:flex tw:flex-col tw:gap-4">
-        <div className="tw:min-w-0">{backdrop ?? diagram}</div>
-        {panel ? (
-          <div ref={panelBox} className="tw:min-w-0">
-            {panel}
-          </div>
-        ) : null}
-      </div>
-    ) : (
-      <PaneHostContext.Provider value={host}>
+    body = (
+      <PaneHostContext.Provider value={stacked ? null : host}>
         <div
-          ref={setPaneHost}
+          ref={stacked ? undefined : setPaneHost}
           className={
-            overlaid ? 'tw:relative tw:min-w-0 tw:overflow-clip' : 'tw:relative tw:min-w-0'
+            stacked
+              ? 'tw:flex tw:flex-col tw:gap-4'
+              : overlaid
+                ? 'tw:relative tw:min-w-0 tw:overflow-clip'
+                : 'tw:relative tw:min-w-0'
           }
         >
-          {backdrop ?? diagram}
-          {paneHost ? panel : null}
+          <div className="tw:min-w-0">{backdrop ?? diagram}</div>
+          {stacked ? (
+            panel ? (
+              <div ref={panelBox} className="tw:min-w-0">
+                {panel}
+              </div>
+            ) : null
+          ) : paneHost ? (
+            panel
+          ) : null}
         </div>
       </PaneHostContext.Provider>
     )

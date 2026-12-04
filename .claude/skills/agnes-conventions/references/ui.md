@@ -14,6 +14,10 @@ for Codex, `.codex/hooks.json`) make this the default rather than a choice:
   document or a static file, `web-page.md`, in this session (the Read tool or `cat`/`sed` on
   the path both count). Vendored files, images, `web/src/api/`, tests and
   stories are not gated.
+- **A UI change made from the shell.** A command that rewrites a UI file
+  (`sed -i`, a script) cannot be refused beforehand, so it is caught right
+  after: the agent is told the steps it skipped and the session is checked as
+  UI work when it stops. Use the edit tool for UI files.
 - **Before finishing a turn.** When the turn edited UI files and the UI files
   edited on this branch since the last `agnes-reviewer-ui` review add up to 20
   changed lines or a new file, the turn is held once: the agent runs the
@@ -22,6 +26,11 @@ for Codex, `.codex/hooks.json`) make this the default rather than a choice:
   up, across sessions on the same branch, until it is reviewed with the next
   bigger change or by `/agnes-review`. Only files an agent edited count, so a
   pull, merge or branch switch never holds a turn.
+- **The UI-change flow** (`scripts/dev/ui_flow.py`, called from the same
+  hooks and before `gh pr ready`): on every branch, the first UI edit waits for
+  the running app, a before capture and a fit check, and the turn, then the
+  ready pull request, waits for the steps in
+  [`agnes-ui-flow`](../../agnes-ui-flow/SKILL.md).
 - **New shared patterns and status words.** Creating a component file in
   `web/src/patterns/` or changing `statusWords.ts` asks for the person's
   approval (in Codex the first attempt is refused with an instruction to ask).
@@ -85,11 +94,12 @@ for Codex, `.codex/hooks.json`) make this the default rather than a choice:
 12. **Words.** Plain words, one word per meaning across the app (check
     `GLOSSARY.md` and neighbouring screens), labels that say what a control
     does. Never invent a status word.
+    The product name comes from the instance brand (`brandNames(bootstrap.instance)`),
+    never a literal "Agnes"; `tests/test_brand_prose_sweep.py` ratchets it.
     A plain-text preview of Markdown follows security.md section 16.
-13. **Check it in the browser before calling it done.** Run the page and look
-    at it at desktop width, at tablet width (768 px) and in the dark theme, with realistic
-    data and the empty, loading and failed states. Passing tests do not show a
-    page that looks wrong. Say in the PR description what you checked.
+13. **Check it in the running app before calling it done**, through the
+    UI-change flow ([`agnes-ui-flow`](../../agnes-ui-flow/SKILL.md)). Passing
+    tests do not show a page that looks wrong.
 
 ## Before you finish
 

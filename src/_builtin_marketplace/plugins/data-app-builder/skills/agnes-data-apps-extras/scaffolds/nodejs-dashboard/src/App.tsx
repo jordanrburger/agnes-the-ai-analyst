@@ -42,6 +42,12 @@ export default function App() {
       .catch((err) => setError(String(err)));
   }, []);
 
+  useEffect(() => {
+    if (data) {
+      (window as Window & { __agnesReady?: boolean }).__agnesReady = true;
+    }
+  }, [data]);
+
   const chartData =
     data?.rows.map((row, i) => {
       const point: Record<string, unknown> = { index: i };

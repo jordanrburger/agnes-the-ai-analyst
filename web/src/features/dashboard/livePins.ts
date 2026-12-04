@@ -1,5 +1,6 @@
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { PINS_KEY, type HomePin, type TileCandidate, type homeDashboardApi } from './api'
+import { APP_RETRY_MS, appTileKey } from './appTiles'
 
 type Client = ReturnType<typeof homeDashboardApi>
 
@@ -8,8 +9,15 @@ export const candidateKey = (c: { artifact_id: string; query_name: string }) =>
 
 export const candidateTileQuery = (client: Client, candidate: TileCandidate, enabled = true) => ({
   queryKey: ['home-dashboard', 'tile', candidate.artifact_id, candidate.query_name],
-  queryFn: () => client.tileData(candidate.artifact_id, candidate.query_name),
+  queryFn: () => client.candidateValue(candidate.artifact_id, candidate.query_name),
   enabled,
+  staleTime: 60_000,
+  retry: false,
+})
+
+export const storedCandidateQuery = (client: Client, candidate: TileCandidate) => ({
+  queryKey: ['home-dashboard', 'tile-stored', candidate.artifact_id, candidate.query_name],
+  queryFn: () => client.tileData(candidate.artifact_id, candidate.query_name, false),
   staleTime: 60_000,
   retry: false,
 })
@@ -29,9 +37,18 @@ function pinQuery(client: Client, pin: HomePin) {
       queryKey: metricTileKey(pin.query_name),
       queryFn: () => client.metricData(pin.query_name),
     }
+  if (pin.kind === 'app')
+    return {
+      queryKey: appTileKey(pin.artifact_id, pin.query_name),
+      queryFn: () => client.appData(pin.artifact_id, pin.query_name),
+      refetchInterval: (query: { state: { data?: { refusal?: { kind?: unknown } | null } } }) => {
+        const kind = query.state.data?.refusal?.kind
+        return kind === 'app_starting' ? APP_RETRY_MS : false
+      },
+    }
   return {
     queryKey: ['home-dashboard', 'tile', pin.artifact_id, pin.query_name],
-    queryFn: () => client.tileData(pin.artifact_id, pin.query_name),
+    queryFn: () => client.pinValue(pin.id),
   }
 }
 

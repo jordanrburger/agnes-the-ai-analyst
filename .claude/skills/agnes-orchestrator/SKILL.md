@@ -68,11 +68,14 @@ but that ladder is **frozen** at `FROZEN_DUCKDB_SCHEMA_VERSION` (A3 —
 `tests/test_db_schema_version_frozen.py`). A new schema change is an Alembic
 revision only — see `agnes-conventions/references/migration.md`:
 
-1. `migrations/versions/00NN_<desc>.py` chained to the current head, its id
-   recorded as a marker file in `migrations/shipped/`.
+1. A revision made with `python3 scripts/dev/new_migration.py <slug>`, which
+   also adds its marker file in `migrations/shipped/`.
 2. `src/db_pg.py` `Base.metadata` updated to match.
 3. A CHANGELOG fragment (`changelog.d/<slug>.md`, `### Internal`).
 4. Do NOT bump `SCHEMA_VERSION` or add a `_vN_to_v(N+1)` step.
+
+Moving a revision between branches (cherry-pick, side-branch merge):
+`docs/migrations.md` → *A revision on more than one branch*.
 
 ## Files NOT to modify
 

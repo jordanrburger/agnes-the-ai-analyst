@@ -403,14 +403,17 @@ def test_a_revoked_approval_lapses_the_number_and_withholds_its_rows(svc, repos,
     assert snapshot["rows"] == []
 
 
-def test_a_truncated_result_is_unverified(svc, repos, metrics, live, runner):
+def test_a_result_over_its_row_cap_stays_a_failed_unverified_number(svc, repos, metrics, live, runner, limits):
     metrics["approve"]()
     pub = _published(svc, repos)
+    limits["max_rows_per_query"] = 1
     runner.default = FakeResult(truncated=True)
     live.refresh_shared(pub, actor_user_id="u1")
 
-    verification = live.snapshot(pub, "mrr_by_country")["verification"]
-    assert (verification["status"], verification["reason"]) == ("unverified", "truncated")
+    snapshot = live.snapshot(pub, "mrr_by_country")
+    verification = snapshot["verification"]
+    assert (verification["status"], verification["reason"]) == ("unverified", "row_cap_exceeded")
+    assert snapshot["rows"] == [] and snapshot["error_code"] == "row_cap_exceeded"
 
 
 def test_invalid_time_values_make_a_cast_metric_unverified(svc, repos, metrics, live, runner):
@@ -598,3 +601,106 @@ def test_the_inspection_page_wears_the_instance_brand_and_offers_certification_o
     lapsed["result_id"] = "res9"
     ((_, query),) = links(pages.numbers_page("sharE1", "Report", [lapsed], request=request))
     assert query["result"] == ["res9"] and query["query"] == ["withdrawn"]
+
+
+TIMING = ("result_duration_ms", "last_attempt_duration_ms", "last_attempt_status")
+
+
+def test_one_manifest_read_and_its_snapshots_read_each_metric_row_once(svc, repos, metrics, live, monkeypatch):
+    from src.request_memo import request_memo
+
+    metrics["approve"]()
+    entries = [{**ENTRY, "name": f"mrr_{n}"} for n in range(5)]
+    pub = _artifact(svc, repos, mode="shared", queries=entries)
+    live.refresh_shared(pub, actor_user_id="u1")
+    calls = {"approval": 0, "metric": 0}
+    approvals, metric_repo = metrics["approvals"], metrics["metric_repo"]
+    real_approval, real_metric = approvals.get, metric_repo.get
+
+    def approval(approval_id):
+        calls["approval"] += 1
+        return real_approval(approval_id)
+
+    def metric(metric_id):
+        calls["metric"] += 1
+        return real_metric(metric_id)
+
+    monkeypatch.setattr(approvals, "get", approval)
+    monkeypatch.setattr(metric_repo, "get", metric)
+    with request_memo():
+        manifest = live.manifest_for(pub)
+        snapshots = [live.snapshot(pub, entry["name"]) for entry in entries]
+
+    assert not any(q.get("withheld") for q in manifest["queries"])
+    assert all(snapshot["rows"] for snapshot in snapshots)
+    assert calls == {"approval": 1, "metric": 1}
+
+
+def test_a_revoked_shared_metric_is_withheld_in_the_status_lists_and_freshness(svc, repos, metrics, live):
+    from src.artifacts import reader_data_status
+
+    metrics["approve"]()
+    pub = _published(svc, repos)
+    live.refresh_shared(pub, actor_user_id="u1")
+    metrics["approvals"].revoke_active(METRIC_ID, "u1", "wrong")
+
+    manifest = live.manifest_for(pub)
+    entry = manifest["queries"][0]
+    assert entry["withheld"] is True and [entry[k] for k in TIMING] == [None, None, None]
+    summary = reader_data_status.summarise(manifest)
+    assert summary["withheld"] == ["mrr_by_country"]
+    assert (summary["failed_updates"], summary["not_computed"]) == ([], [])
+    assert (summary["refreshed_at"], summary["oldest_as_of"], summary["last_error"]) == (None, None, None)
+
+    blocked = {"queries": [{"name": "rev", "withheld": True, "refreshed_at": None, "last_error": None}]}
+    lists = reader_data_status.summarise(blocked)
+    assert (lists["withheld"], lists["not_computed"], lists["failed_updates"]) == (["rev"], [], [])
+
+
+def test_a_revoked_shared_metric_whose_object_is_gone_shows_no_timing(svc, repos, metrics, live, store):
+    metrics["approve"]()
+    pub = _published(svc, repos)
+    live.refresh_shared(pub, actor_user_id="u1")
+    metrics["approvals"].revoke_active(METRIC_ID, "u1", "wrong")
+    store.objects.pop(repos["data"].get(pub["id"], "mrr_by_country")["object_key"])
+
+    snapshot = live.snapshot(pub, "mrr_by_country")
+    assert snapshot["last_error"] == "snapshot_unavailable"
+    assert [snapshot[k] for k in TIMING] == [None, None, None]
+
+
+def test_a_revoked_viewer_metric_is_withheld_in_the_manifest_as_in_the_snapshot(svc, repos, metrics, live):
+    from src.artifacts.reader_data_status import query_states
+
+    metrics["approve"]()
+    pub = _viewer_published(svc, repos, live)
+    live.refresh_viewer(pub, viewer=VIEWER)
+    shown = live.manifest_for(pub, viewer=VIEWER)["queries"][0]
+    assert shown["row_count"] == 1 and shown["last_attempt_status"] == "succeeded" and "withheld" not in shown
+    metrics["approvals"].revoke_active(METRIC_ID, "u1", "wrong")
+
+    manifest = live.manifest_for(pub, viewer=VIEWER)
+    entry = manifest["queries"][0]
+    assert entry["withheld"] is True and entry["row_count"] is None
+    assert [entry[k] for k in TIMING] == [None, None, None]
+    assert query_states(manifest)[0]["state"] == "withheld"
+    snapshot = live.snapshot(pub, "mrr_by_country", viewer=VIEWER)
+    assert snapshot["rows"] == [] and [snapshot[k] for k in TIMING] == [None, None, None]
+
+
+def test_a_capped_metric_whose_approval_is_revoked_shows_no_timing_in_either_view(
+    svc, repos, metrics, live, runner, limits
+):
+    metrics["approve"]()
+    pub = _published(svc, repos)
+    limits["max_rows_per_query"] = 1
+    runner.default = FakeResult(truncated=True)
+    live.refresh_shared(pub, actor_user_id="u1")
+    assert live.snapshot(pub, "mrr_by_country")["last_attempt_status"] == "failed"
+    metrics["approvals"].revoke_active(METRIC_ID, "u1", "wrong")
+
+    snapshot = live.snapshot(pub, "mrr_by_country")
+    entry = live.manifest_for(pub)["queries"][0]
+    assert snapshot["error_code"] == "row_cap_exceeded" and snapshot["rows"] == []
+    assert [snapshot[k] for k in TIMING] == [entry[k] for k in TIMING] == [None, None, None]
+    assert entry["withheld"] is True

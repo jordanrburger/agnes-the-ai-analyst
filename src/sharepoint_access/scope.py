@@ -4,7 +4,9 @@ import dataclasses
 import functools
 import inspect
 import logging
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Any, ClassVar
@@ -12,6 +14,7 @@ from typing import Any, ClassVar
 import sqlalchemy as sa
 
 from app.auth.human_caller import HumanCaller, resolve_human_caller
+from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal
 from src.sharepoint_access import read_model
 from src.sharepoint_access.predicate import (
     NO_SETS,
@@ -77,6 +80,10 @@ class Sql:
 
 
 _TRUE = Sql("TRUE")
+
+
+def raise_search_work_mem(conn: Any) -> None:
+    conn.execute(_RAISE_WORK_MEM, {"rs_work_mem": SEARCH_WORK_MEM})
 
 
 def merge_params(*parts: Sql) -> dict[str, Any]:
@@ -316,6 +323,18 @@ def _and(*clauses: str) -> str:
 
 
 @dataclass(frozen=True)
+class ManagedReads:
+    readers: tuple[str, ...] = ()
+    authority_params: Mapping[str, Any] = field(default_factory=dict)
+    original_access: str = "FALSE"
+
+
+_PINNED_MANAGED_READS: ContextVar[tuple[Any, Any, ManagedReads] | None] = ContextVar(
+    "pinned_managed_reads", default=None
+)
+
+
+@dataclass(frozen=True)
 class AnyEvidenceSql:
     test: str
     cte: str = ""
@@ -342,7 +361,10 @@ class ReadScope:
     known_readable: Any = _UNKNOWN
     extra_corpora: frozenset[str] = frozenset()
     anchors: SourceAnchorGate | None = None
+    managed_documents: bool = False
+    _exclude_managed_files: bool = False
     managing: bool = False
+    direct_search_files: tuple[tuple[str, str], ...] = ()
 
     @property
     def sp_active(self) -> bool:
@@ -631,6 +653,14 @@ class ReadScope:
         return not self.sp_active
 
     @property
+    def results_cacheable(self) -> bool:
+        if not self.managed_documents:
+            return True
+        from src.ingest.document_source_access import reserved_collection_ids
+
+        return not reserved_collection_ids()
+
+    @property
     def cache_key(self) -> tuple[Any, ...]:
         readable = self.accessible_collection_ids
         key = (
@@ -640,6 +670,7 @@ class ReadScope:
             self.sp_enforced,
             bool(self.bypass),
             self.readable_sets.digest if self.sp_active else None,
+            self._exclude_managed_files,
         )
         reads = self._anchor_reads
         return (*key, reads.digest) if reads.exist else key
@@ -647,7 +678,13 @@ class ReadScope:
     def narrowed(self, corpus_ids) -> ReadScope:
         wanted = frozenset(corpus_ids)
         narrow = wanted if self.narrow_to is None else self.narrow_to & wanted
-        return dataclasses.replace(self, narrow_to=narrow, extra_corpora=self.extra_corpora & narrow)
+        direct_files = tuple(pair for pair in self.direct_search_files if pair[1] in wanted)
+        return dataclasses.replace(
+            self, narrow_to=narrow, extra_corpora=self.extra_corpora & narrow, direct_search_files=direct_files
+        )
+
+    def without_managed_files(self) -> ReadScope:
+        return dataclasses.replace(self, _exclude_managed_files=True) if self.managed_documents else self
 
     def widened_by_file_grant(self, corpus_id: str) -> ReadScope:
         if is_anchor_collection(corpus_id):
@@ -756,7 +793,7 @@ class ReadScope:
 
     def tune_search_connection(self, conn: Any) -> None:
         if self.sp_enforced:
-            conn.execute(_RAISE_WORK_MEM, {"rs_work_mem": SEARCH_WORK_MEM})
+            raise_search_work_mem(conn)
 
     def _readable_collection_filter(self, column: str) -> Sql:
         readable = self._unwidened_collection_ids
@@ -828,28 +865,197 @@ class ReadScope:
         ]
         return Sql(f"({' UNION ALL '.join(selects)}) AS {alias}", merge_params(*clauses, *branches))
 
+    def _managed_reader_ids(self) -> tuple[str, ...]:
+        from src.sharepoint_access.turn_marks import chat_bound
+        from src.source_access.principal import is_view_as, resolve_passthrough_human
+        from src.source_access.refusals import SourceAccessRefusal
+
+        if chat_bound() or isinstance(self.principal, AgentPrincipal) or is_view_as(self.principal):
+            return ()
+        if isinstance(self.principal, DataAppViewerPrincipal) and self.principal.chat_session_id:
+            return ()
+        try:
+            caller = resolve_passthrough_human(self.principal)
+        except SourceAccessRefusal:
+            return ()
+        readers = {caller.user_id}
+        if isinstance(self.principal, DataAppViewerPrincipal):
+            readers.add(self.principal.owner_user_id)
+        return tuple(sorted(readers))
+
+    def _managed_reads(self) -> ManagedReads:
+        pinned = _PINNED_MANAGED_READS.get()
+        if pinned is not None and pinned[0] is self.principal and pinned[1] is self.conn:
+            return pinned[2]
+        return self._resolve_managed_reads()
+
+    def _resolve_managed_reads(self) -> ManagedReads:
+        from src.ingest.document_source_access import reserved_collection_ids
+
+        readers = self._managed_reader_ids() if reserved_collection_ids() else ()
+        if not readers:
+            return ManagedReads()
+        from app.auth.access import accessible_collection_ids
+        from src.request_memo import without_request_memo
+        from src.sharepoint_access.managed_authority import managed_reader_authority_params
+
+        params: dict[str, Any] = managed_reader_authority_params()
+        original_access = "FALSE"
+        if params["managed_sp_policy"] is not None:
+            with without_request_memo():
+                readable = accessible_collection_ids(self.principal, self.conn, admin_sees_all=False)
+            if readable is not None:
+                params["rs_sp_original"] = sorted(without_anchor_collections(readable))
+                original_access = "sp_original.id = ANY(:rs_sp_original)"
+        return ManagedReads(readers, params, original_access)
+
+    @contextmanager
+    def pinned_managed_reads(self) -> Iterator[None]:
+        if not self.managed_documents or self._exclude_managed_files:
+            yield
+            return
+        token = _PINNED_MANAGED_READS.set((self.principal, self.conn, self._managed_reads()))
+        try:
+            yield
+        finally:
+            _PINNED_MANAGED_READS.reset(token)
+
+    @staticmethod
+    def _managed_authority_rule(managed: ManagedReads, reader: str, connection: str) -> Sql:
+        from src.sharepoint_access.managed_authority import managed_reader_authority_sql
+
+        return Sql(
+            managed_reader_authority_sql(reader, connection, managed.original_access), dict(managed.authority_params)
+        )
+
+    def managed_snapshot_complete(self, collection_id: str) -> bool:
+        if not self.managed_documents:
+            return False
+        managed = self._managed_reads()
+        readers = managed.readers
+        if not readers or not self.can_read_corpus(collection_id):
+            return False
+        authority = self._managed_authority_rule(managed, "dra", "dsc")
+        query = sa.text(
+            f"""
+            SELECT count(DISTINCT dra.user_id)
+            FROM document_reader_access dra
+            JOIN users dru ON dru.id = dra.user_id AND dru.active AND dru.deactivated_at IS NULL
+            JOIN source_connections dsc ON dsc.id = dra.connection_id AND dsc.config = dra.connection_config
+            JOIN file_corpora dfc ON dfc.id = dra.collection_id AND dfc.deleted_at IS NULL
+            WHERE dra.collection_id = :rs_managed_collection
+              AND dra.user_id = ANY(:rs_managed_readers)
+              AND dra.verified_until > statement_timestamp()
+              AND dra.evidence_verified_until = dra.verified_until
+              AND {authority.text}
+              AND (dra.credential_name IS NULL OR EXISTS (
+                  SELECT 1 FROM system_secrets ds WHERE ds.name = dra.credential_name
+                    AND ds.updated_at = dra.credential_updated_at
+              ))
+              AND dra.verified_count = (
+                  SELECT count(*) FROM document_reader_files drf
+                  JOIN corpus_files df ON df.id = drf.file_id AND df.sha256 = drf.file_sha256
+                  WHERE drf.connection_id = dra.connection_id AND drf.user_id = dra.user_id
+                    AND df.corpus_id = dra.collection_id AND df.processing_status = 'indexed'
+              )
+            """
+        )
+        rows = self._execute(
+            query, {**authority.params, "rs_managed_collection": collection_id, "rs_managed_readers": list(readers)}
+        )
+        return rows[0][0] == len(readers)
+
+    def _managed_file_rule(self, corpus_col: str, file_col: str) -> Sql:
+        if not self.managed_documents:
+            return _TRUE
+        ordinary = f"NOT EXISTS (SELECT 1 FROM document_source_collections dsc WHERE dsc.collection_id = {corpus_col})"
+        if self._exclude_managed_files:
+            return Sql(ordinary)
+        managed = self._managed_reads()
+        readers = managed.readers
+        if not readers:
+            return Sql(ordinary)
+        authority = self._managed_authority_rule(managed, "dra", "dconn")
+        return Sql(
+            f"({ordinary} OR ("
+            " SELECT count(DISTINCT dra.user_id)"
+            " FROM document_source_collections dsc"
+            " JOIN document_reader_access dra USING (collection_id, connection_id)"
+            " JOIN file_corpora dfc ON dfc.id = dra.collection_id AND dfc.deleted_at IS NULL"
+            " JOIN document_reader_files drf USING (connection_id, user_id)"
+            " JOIN users dru ON dru.id = dra.user_id AND dru.active AND dru.deactivated_at IS NULL"
+            " JOIN source_connections dconn ON dconn.id = dra.connection_id AND dconn.config = dra.connection_config"
+            " JOIN corpus_files df ON df.id = drf.file_id AND df.sha256 = drf.file_sha256"
+            f" WHERE dsc.collection_id = {corpus_col} AND drf.file_id = {file_col}"
+            " AND df.corpus_id = dsc.collection_id AND df.processing_status = 'indexed'"
+            " AND dra.verified_until > statement_timestamp()"
+            " AND (dra.credential_name IS NULL OR EXISTS ("
+            " SELECT 1 FROM system_secrets ds WHERE ds.name = dra.credential_name"
+            " AND ds.updated_at = dra.credential_updated_at))"
+            " AND dra.user_id = ANY(:rs_managed_readers)"
+            f" AND {authority.text}"
+            ") = :rs_managed_reader_count)",
+            {**authority.params, "rs_managed_readers": list(readers), "rs_managed_reader_count": len(readers)},
+        )
+
     def readable_files(self, alias: str) -> Sql:
         collection = self._collection_clause("rs_i.corpus_id")
+        managed = self._managed_file_rule("rs_i.corpus_id", "rs_i.id")
+        where = _and(collection.text, managed.text)
         if self.sp_active:
-            return self._sharepoint_rows("corpus_files", "id", alias, [collection])
-        if collection.text == "TRUE":
-            return Sql(f"(SELECT * FROM corpus_files) AS {alias}")
-        return Sql(f"(SELECT * FROM corpus_files rs_i WHERE {collection.text}) AS {alias}", dict(collection.params))
+            rows = self._sharepoint_rows("corpus_files", "id", alias, [collection, managed])
+        elif where == "TRUE":
+            rows = Sql(f"(SELECT * FROM corpus_files) AS {alias}")
+        else:
+            rows = Sql(f"(SELECT * FROM corpus_files rs_i WHERE {where}) AS {alias}", merge_params(collection, managed))
+        return self._include_direct_search_files(rows, "corpus_files", "id", alias, managed)
 
     def readable_chunks(self, alias: str) -> Sql:
-        collection = self._collection_clause("rs_i.corpus_id")
-        withheld = self._text_withheld_clause("rs_i.corpus_id")
         if self.sp_active:
-            return self._sharepoint_rows("corpus_chunks", "file_id", alias, [collection, withheld])
+            collection = self._collection_clause("rs_i.corpus_id")
+            withheld = self._text_withheld_clause("rs_i.corpus_id")
+            managed = self._managed_file_rule("rs_i.corpus_id", "rs_i.file_id")
+            rows = self._sharepoint_rows("corpus_chunks", "file_id", alias, [collection, withheld, managed])
+            return self._include_direct_search_files(rows, "corpus_chunks", "file_id", alias, managed)
         return self.chunks_in_readable_collections(alias)
+
+    def current_chunk_passages(self, chunk_ids: list[str]) -> dict[str, tuple[str, str, str | None]]:
+        if not chunk_ids:
+            return {}
+        chunks = self.readable_chunks("rc")
+        files = self.readable_files("rf")
+        query = sa.text(
+            f"SELECT rc.id, rc.text, rf.filename, rc.section_path FROM {chunks.text} "
+            f"JOIN {files.text} ON rf.id = rc.file_id AND rf.corpus_id = rc.corpus_id "
+            "WHERE rc.id = ANY(:rs_reviewed_chunks)"
+        )
+        params = {**merge_params(chunks, files), "rs_reviewed_chunks": chunk_ids}
+        return {row[0]: (row[1], row[2], row[3]) for row in self._execute(query, params)}
 
     def chunks_in_readable_collections(self, alias: str) -> Sql:
         collection = self._collection_clause("rs_i.corpus_id")
         withheld = self._text_withheld_clause("rs_i.corpus_id")
-        where = _and(collection.text, withheld.text)
+        managed = self._managed_file_rule("rs_i.corpus_id", "rs_i.file_id")
+        where = _and(collection.text, withheld.text, managed.text)
         if where == "TRUE":
-            return Sql(f"(SELECT * FROM corpus_chunks) AS {alias}")
-        return Sql(f"(SELECT * FROM corpus_chunks rs_i WHERE {where}) AS {alias}", merge_params(collection, withheld))
+            rows = Sql(f"(SELECT * FROM corpus_chunks) AS {alias}")
+        else:
+            rows = Sql(
+                f"(SELECT * FROM corpus_chunks rs_i WHERE {where}) AS {alias}",
+                merge_params(collection, withheld, managed),
+            )
+        return self._include_direct_search_files(rows, "corpus_chunks", "file_id", alias, managed)
+
+    def _include_direct_search_files(self, rows: Sql, table: str, file_column: str, alias: str, managed: Sql) -> Sql:
+        if not self.direct_search_files:
+            return rows
+        files, corpora = zip(*self.direct_search_files, strict=True)
+        return Sql(
+            f"(SELECT * FROM {rows.text} UNION ALL SELECT rs_i.* FROM {table} rs_i "
+            f"JOIN unnest(CAST(:rs_direct_files AS text[]), CAST(:rs_direct_corpora AS text[])) AS rs_g(file_id, corpus_id) "
+            f"ON rs_i.{file_column} = rs_g.file_id AND rs_i.corpus_id = rs_g.corpus_id WHERE {managed.text}) AS {alias}",
+            {**merge_params(rows, managed), "rs_direct_files": list(files), "rs_direct_corpora": list(corpora)},
+        )
 
     def _text_withheld_clause(self, column: str) -> Sql:
         withheld = self.text_withheld_collections
@@ -892,9 +1098,9 @@ class ReadScope:
 
     def revealed_claim_visible(self, alias: str) -> Sql:
         rule = self._row_file_rule(f"{alias}.corpus_file_id")
-        if not self._anchor_reads.disabled:
-            return rule
-        return Sql(_and(not_anchor_sql(f"{alias}.corpus_id"), rule.text), rule.params)
+        managed = self._managed_file_rule(f"{alias}.corpus_id", f"{alias}.corpus_file_id")
+        anchor_rule = not_anchor_sql(f"{alias}.corpus_id") if self._anchor_reads.disabled else "TRUE"
+        return Sql(_and(anchor_rule, rule.text, managed.text), merge_params(rule, managed))
 
     def best_variant(self, alias: str) -> Sql:
         if not any(">" in pair for pair in self.audience_pairs):
@@ -1565,30 +1771,42 @@ class ReadScope:
         return revealed_expr if sp_part.text == "TRUE" else f"({revealed_expr} AND {sp_part})"
 
     def file_visible(self, alias: str) -> Sql:
+        managed = self._managed_file_rule(f"{alias}.corpus_id", f"{alias}.id")
         if not self.sp_active:
-            return _TRUE
+            return managed
         bound = self._bound_file(f"{alias}.id")
-        if bound.text == "FALSE":
-            return Sql(f"{alias}.sp_origin <> 'sharepoint'")
-        return Sql(f"({alias}.sp_origin <> 'sharepoint' OR {bound.text})", bound.params)
+        ordinary = f"{alias}.sp_origin <> 'sharepoint'"
+        sp_rule = ordinary if bound.text == "FALSE" else f"({ordinary} OR {bound.text})"
+        return Sql(_and(sp_rule, managed.text), merge_params(bound, managed))
 
-    def sp_allows_file(self, file_id: str, conn: Any = None) -> bool:
-        if not self.sp_active:
-            return True
+    def sp_allows_file(self, file_id: str, conn: Any = None, *, revision: str | None = None) -> bool:
+        return file_id in self.sp_readable_file_ids([file_id], conn, revision=revision)
+
+    def sp_readable_file_ids(self, file_ids: list[str], conn: Any = None, *, revision: str | None = None) -> set[str]:
+        if not file_ids or (not self.sp_active and not self.managed_documents):
+            return set(file_ids)
         rule = self.file_visible("f")
-        query = sa.text(f"SELECT 1 FROM corpus_files f WHERE f.id = :rs_file_id AND {rule.text}")
-        params = {**rule.params, "rs_file_id": file_id}
-        if conn is not None:
-            return conn.execute(query, params).first() is not None
-        return bool(self._execute(query, params))
+        revision_guard = "AND f.sha256 = :rs_file_revision" if revision is not None else ""
+        query = sa.text(
+            f"SELECT f.id FROM corpus_files f WHERE f.id = ANY(:rs_requested_files) {revision_guard} AND {rule.text}"
+        )
+        params = {**rule.params, "rs_requested_files": file_ids, "rs_file_revision": revision}
+        rows = conn.execute(query, params).all() if conn is not None else self._execute(query, params)
+        return {row[0] for row in rows}
 
     def sharepoint_claim_files(self, node_ids: list[str], edge_ids: list[str]) -> list[tuple[str, str]]:
         if not node_ids and not edge_ids:
             return []
         claims = self.readable_claims("c")
+        protected = (
+            "(f.sp_origin = 'sharepoint' OR EXISTS ("
+            "SELECT 1 FROM document_source_collections dsc WHERE dsc.collection_id = f.corpus_id))"
+            if self.managed_documents
+            else "f.sp_origin = 'sharepoint'"
+        )
         query = sa.text(
             f"SELECT DISTINCT f.id, f.sha256 FROM {claims.text} JOIN corpus_files f ON f.id = c.corpus_file_id "
-            "WHERE f.sp_origin = 'sharepoint' AND f.sha256 IS NOT NULL "
+            f"WHERE {protected} AND f.sha256 IS NOT NULL "
             "AND (c.fact_id = ANY(:rs_node_ids) OR c.edge_id = ANY(:rs_edge_ids))"
         )
         params = {**claims.params, "rs_node_ids": sorted(set(node_ids)), "rs_edge_ids": sorted(set(edge_ids))}
@@ -1601,9 +1819,11 @@ def _with_prepared_anchors(read: Callable[..., Any]) -> Callable[..., Any]:
     @functools.wraps(read)
     def wrapper(*args: Any, **kwargs: Any) -> Any:
         scope = kwargs["scope"] if "scope" in kwargs else args[position] if len(args) > position else None
-        if isinstance(scope, ReadScope):
-            scope.prepare_source_anchors()
-        return read(*args, **kwargs)
+        if not isinstance(scope, ReadScope):
+            return read(*args, **kwargs)
+        scope.prepare_source_anchors()
+        with scope.pinned_managed_reads():
+            return read(*args, **kwargs)
 
     return wrapper
 
@@ -1634,6 +1854,7 @@ def _build(principal: Any, conn: Any, bypass: bool | LazyFlag) -> ReadScope:
         bypass=bypass,
         conn=conn,
         anchors=SourceAnchorGate(principal, conn) if use_pg() else None,
+        managed_documents=use_pg(),
     )
 
 
@@ -1655,9 +1876,9 @@ def read_scope_for_request(principal: Any, conn: Any = None) -> ReadScope:
 
 
 def file_count_scope(user: Any, conn: Any = None, readable: Any = _UNKNOWN) -> ReadScope | None:
-    if not sp_enforced_now():
-        return None
     scope = read_scope_for_user(user, conn)
+    if not scope.sp_enforced and not scope.managed_documents:
+        return None
     if readable is _UNKNOWN:
         return scope
     return dataclasses.replace(scope, known_readable=readable)

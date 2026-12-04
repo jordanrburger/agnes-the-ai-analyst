@@ -7,6 +7,8 @@ import { validateWorkflowsSearch, type WorkflowsSearch } from '../../features/wo
 import { NewWorkflowDialog } from '../../features/workflows/NewWorkflowDialog'
 import { serviceWorkflowsEmpty } from '../../features/workflows/ServiceWorkflows'
 import { SERVICE_WORKFLOWS, WorkflowsList } from '../../features/workflows/WorkflowsList'
+import { useValidatedSearch } from '../../useValidatedSearch'
+import { useBrand } from '../../brand'
 
 type ServiceWorkflowsSearch = WorkflowsSearch
 
@@ -22,8 +24,9 @@ export const Route = createFileRoute('/admin/service-workflows')({
 const OFF = <p>Workflows are off on this server.</p>
 
 function ServiceWorkflowsRoute() {
+  const brand = useBrand()
   const { api, bootstrap } = Route.useRouteContext()
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
   const client = useMemo(() => workflowsApi(api), [api])
   const viewer = useMemo(
@@ -60,8 +63,8 @@ function ServiceWorkflowsRoute() {
       title="Service workflows"
       subtitle={
         workflowsOn
-          ? 'Automation that runs for the whole instance: service workflows admins operate, and the jobs Agnes runs on its own.'
-          : 'The jobs Agnes runs on its own schedule. Workflows are off on this server.'
+          ? `Automation that runs for the whole instance: service workflows admins operate, and the jobs ${brand.full} runs on its own.`
+          : `The jobs ${brand.full} runs on its own schedule. Workflows are off on this server.`
       }
       primaryAction={
         canInstance && workflowsOn

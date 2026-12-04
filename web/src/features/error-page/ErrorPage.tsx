@@ -3,6 +3,7 @@ import { Clock } from '@keboola/design/icons'
 import { useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import type { PageError } from '../../bootstrap'
+import { useBrand } from '../../brand'
 import { RequestPackageAccess } from '../package-access/RequestPackageAccess'
 import { AppLink } from '../../patterns/AppLink'
 import { useCopy } from '../../patterns/useCopy'
@@ -138,9 +139,10 @@ export function ErrorPage({ error, api }: { error: PageError; api?: ApiClient })
 }
 
 function CopyRequest({ kind, name }: { kind: string; name: string }) {
+  const brand = useBrand()
   const { copy: copyRequest, copied } = useCopy(2200)
   const [revealed, setRevealed] = useState(false)
-  const text = `Hi! Could you share the "${name}" ${kind} with me in Agnes? I hit its page but it isn’t granted to any of my groups yet.`
+  const text = `Hi! Could you share the "${name}" ${kind} with me in ${brand.full}? I hit its page but it isn’t granted to any of my groups yet.`
   const copy = () => {
     void copyRequest(text, { failed: null }).then((done) => {
       if (!done) setRevealed(true)

@@ -1,6 +1,7 @@
 import type { ChatMessage, TranscriptItem } from '../chat/model'
 import { notConnectedTarget } from '../chat/toolText'
 import { connectionCardOf } from './connectionCardResult'
+import { PICKED_PREFIX } from './pickedCards'
 import { returnParams } from './returnParams'
 
 const STARTED_PREFIX = 'agnes.chat.signInStarted:'
@@ -55,11 +56,22 @@ export const signInMessage = (
   items: readonly TranscriptItem[],
   chatId: string,
   sourceId: string,
+  knownName?: string | null,
 ): string | null => {
-  const last = [...items].reverse().find((item) => item.kind === 'message')
+  const last = [...items]
+    .reverse()
+    .find(
+      (item) =>
+        item.kind === 'message' &&
+        (!item.message.id.startsWith(PICKED_PREFIX) || cardName(item.message, sourceId, chatId)),
+    )
   if (last?.kind !== 'message') return null
   const message = last.message
   if (message.role !== 'assistant' || message.streaming) return null
-  const name = cardName(message, sourceId, chatId)
-  return name ? `I signed in to ${name}. Please continue.` : null
+  const onCard = cardName(message, sourceId, chatId)
+  if (!onCard) return null
+  const name = knownName || onCard
+  return message.id.startsWith(PICKED_PREFIX)
+    ? `I connected ${name}. Briefly tell me what you can do for me with it.`
+    : `I signed in to ${name}. Please continue.`
 }

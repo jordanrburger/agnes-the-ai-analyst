@@ -12,6 +12,7 @@ import { attentionExplanation } from '../../features/metrics/state'
 import { metricPath } from '../../features/metrics/url'
 import { useUrlSearchTerm } from '../../patterns/listState'
 import { searchFlag } from '../../searchParams'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 const OWNERS = ['mine', 'unassigned'] as const
 const APPROVALS = ['attention', 'approved', 'lapsed', 'none'] as const
@@ -53,7 +54,7 @@ export const Route = createFileRoute('/metric-catalog/')({
 function MetricCatalogRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => metricsApi(api), [api])
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
   const { term, setTerm } = useUrlSearchTerm()
 

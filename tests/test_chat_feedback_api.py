@@ -169,10 +169,6 @@ def test_feedback_on_the_frozen_backend_never_vouches_for_a_turn(client: TestCli
 
 
 def test_feedback_upserts_and_audits(client: TestClient, fake_repo: _RecordingRepo, monkeypatch):
-    from app import switches
-
-    real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: name == "quick_choices" or real(name))
     audits: list[dict] = []
     monkeypatch.setattr("app.api.chat.write_audit", lambda **kw: audits.append(kw))
     chat_id = _create_session(client)
@@ -212,17 +208,6 @@ def test_feedback_upserts_and_audits(client: TestClient, fake_repo: _RecordingRe
         "reasons": ["wrong_number", "misread_question"],
     }
     assert "wrong number" not in json.dumps(row)
-
-
-def test_feedback_reasons_are_dropped_while_the_switch_is_off(client: TestClient, fake_repo: _RecordingRepo):
-    chat_id = _create_session(client)
-    r = client.post(
-        f"/api/chat/sessions/{chat_id}/feedback",
-        json={"turn_id": "t1", "verdict": "down", "reasons": ["wrong_number"]},
-    )
-    assert r.status_code == 200, r.text
-    assert r.json()["reasons"] == []
-    assert fake_repo.calls[0]["reasons"] == []
 
 
 def test_feedback_upsert_without_a_comment(client: TestClient, fake_repo: _RecordingRepo):
@@ -300,7 +285,13 @@ def test_feedback_rejects_a_restricted_principal(client: TestClient, fake_repo: 
     chat_id = _create_session(client)
 
     async def _restricted(_user: dict = Depends(get_current_user)):
-        return AgentPrincipal(session_id="co_1", agent_id="agent-restricted", owner_user_id=str(TEST_USER["id"]), owner_email=str(TEST_USER["email"]), intersection={})
+        return AgentPrincipal(
+            session_id="co_1",
+            agent_id="agent-restricted",
+            owner_user_id=str(TEST_USER["id"]),
+            owner_email=str(TEST_USER["email"]),
+            intersection={},
+        )
 
     client.app.dependency_overrides[require_chat_access] = _restricted
     r = client.post(f"/api/chat/sessions/{chat_id}/feedback", json={"turn_id": "t1", "verdict": "up"})

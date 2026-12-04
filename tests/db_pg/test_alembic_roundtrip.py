@@ -57,7 +57,7 @@ def test_full_chain_roundtrip(pg_engine):
 
     cfg = _alembic_config(str(pg_engine.url))
 
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "heads")
     snap_a = snapshot_schema(pg_engine)
 
     command.downgrade(cfg, "base")
@@ -70,30 +70,13 @@ def test_full_chain_roundtrip(pg_engine):
     ]
     assert leftover == [], f"downgrade base left tables: {leftover}"
 
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "heads")
     snap_b = snapshot_schema(pg_engine)
 
     assert snap_a == snap_b, (
         "schema after upgrade→downgrade→upgrade differs from clean upgrade; "
         "at least one revision's downgrade is not the true inverse of upgrade"
     )
-
-
-def _roundtrip_pairs() -> dict[str, str]:
-    from alembic.config import Config
-    from alembic.script import ScriptDirectory
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    script = ScriptDirectory.from_config(cfg)
-
-    pairs: dict[str, str] = {}
-    for revision_id in [r.revision for r in _list_revisions()]:
-        for r in script.walk_revisions():
-            if r.down_revision == revision_id:
-                pairs[revision_id] = r.revision
-                break
-    return pairs
 
 
 def _load_revisions_once(monkeypatch, cfg) -> None:
@@ -111,60 +94,65 @@ def _load_revisions_once(monkeypatch, cfg) -> None:
 @pytest.mark.timeout(600)
 def test_pairwise_roundtrip(pg_engine, monkeypatch):
     from alembic import command
+    from alembic.script import ScriptDirectory
 
-    pairs = _roundtrip_pairs()
-    assert pairs, "no revision pairs found; the walk would check nothing"
+    from scripts.ops.alembic_downgrade import _revert_one, local_graph
+
     cfg = _alembic_config(str(pg_engine.url))
     _load_revisions_once(monkeypatch, cfg)
+    script = ScriptDirectory.from_config(cfg)
+    revisions = _list_revisions()
+    graph = local_graph(script)
+    expected = [r.revision for r in revisions if graph[r.revision]]
+    assert expected, "no revision with a parent; the walk would check nothing"
 
-    covered: list[tuple[str, str]] = []
+    covered: list[str] = []
     failures: list[str] = []
     aborted_at: str | None = None
 
-    for revision_id in [r.revision for r in _list_revisions()]:
+    for rev in revisions:
+        parents = graph[rev.revision]
         try:
-            command.upgrade(cfg, revision_id)
+            if not parents:
+                command.upgrade(cfg, rev.revision)
+                continue
+            for parent in sorted(parents):
+                command.upgrade(cfg, parent)
         except Exception as exc:
-            failures.append(f"{revision_id}: upgrade failed: {exc!r}")
-            aborted_at = revision_id
+            failures.append(f"{rev.revision}: upgrade failed: {exc!r}")
+            aborted_at = rev.revision
             break
 
-        next_rev = pairs.get(revision_id)
-        if next_rev is None:
-            continue
-        covered.append((revision_id, next_rev))
-        pair = f"{next_rev} -> {revision_id}"
+        covered.append(rev.revision)
         try:
-            snap_at_n = snapshot_schema(pg_engine)
-            command.upgrade(cfg, next_rev)
-            command.downgrade(cfg, revision_id)
-            snap_after = snapshot_schema(pg_engine)
+            before = snapshot_schema(pg_engine)
+            command.upgrade(cfg, rev.revision)
+            _revert_one(cfg, script, rev.revision)
+            after = snapshot_schema(pg_engine)
         except Exception as exc:
-            failures.append(f"downgrade {pair}: raised {exc!r}")
+            failures.append(f"downgrade of {rev.revision}: raised {exc!r}")
             try:
-                command.upgrade(cfg, revision_id)
+                command.upgrade(cfg, rev.revision)
             except Exception:
-                aborted_at = revision_id
+                aborted_at = rev.revision
                 break
             continue
-        if snap_at_n != snap_after:
+        if before != after:
             failures.append(
-                f"downgrade {pair} did not restore the schema; diff between "
+                f"downgrade of {rev.revision} did not restore the schema; diff between "
                 f"snapshots indicates a botched downgrade body"
             )
 
     if aborted_at is not None:
-        failures.append(f"walk aborted at {aborted_at}; later pairs were not checked")
+        failures.append(f"walk aborted at {aborted_at}; later revisions were not checked")
     assert not failures, "pairwise round-trip failures:\n" + "\n".join(f"  - {f}" for f in failures)
-    assert sorted(covered) == sorted(pairs.items()), (
-        "the linear walk did not cover exactly the pairs the pairing rule defines"
-    )
+    assert covered == expected, "the walk did not check every revision that has a parent"
 
 
 def test_bulk_snapshot_equals_per_table_snapshot_at_head(pg_engine):
     from alembic import command
 
-    command.upgrade(_alembic_config(str(pg_engine.url)), "head")
+    command.upgrade(_alembic_config(str(pg_engine.url)), "heads")
 
     inspector = sa.inspect(pg_engine)
     tables = sorted(t for t in inspector.get_table_names(schema="public") if t != "alembic_version")
@@ -172,6 +160,83 @@ def test_bulk_snapshot_equals_per_table_snapshot_at_head(pg_engine):
     reference = {t: _table_snapshot(inspector, t) for t in tables}
 
     assert snapshot_schema(pg_engine) == reference
+
+
+def test_upload_description_backfill_is_selective_and_idempotent(pg_engine_at_head):
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from alembic.script import ScriptDirectory
+
+    cfg = _alembic_config(str(pg_engine_at_head.url))
+    revision = ScriptDirectory.from_config(cfg).get_revision("0699_upload_collection_labels")
+    collection_id = "col_1111111111111111"
+    orphan_id = "col_2222222222222222"
+    archive_id = "col_3333333333333333"
+    archive_name = f"Archive in collection {archive_id}"
+    legacy = f"Uploaded file sales in collection {collection_id}"
+    orphan = f"Uploaded file sales in collection {orphan_id}"
+    current = "Uploaded file sales in collection Q4 Sales"
+    oldest = f"Uploaded file in collection {collection_id}"
+    cases = [
+        ("legacy", "collection", collection_id, legacy, current),
+        (
+            "legacy_renamed",
+            "collection",
+            collection_id,
+            f"Uploaded file Sales-2024 in collection {collection_id}",
+            "Uploaded file Sales-2024 in collection Q4 Sales",
+        ),
+        (
+            "legacy_multiword",
+            "collection",
+            collection_id,
+            f"Uploaded file Sales 2024 in collection {collection_id}",
+            "Uploaded file Sales 2024 in collection Q4 Sales",
+        ),
+        (
+            "archive_legacy",
+            "collection",
+            archive_id,
+            f"Uploaded file sales in collection {archive_id}",
+            f"Uploaded file sales in collection {archive_name}",
+        ),
+        (
+            "archive_current",
+            "collection",
+            archive_id,
+            f"Uploaded file inventory in collection {archive_name}",
+            f"Uploaded file inventory in collection {archive_name}",
+        ),
+        ("oldest", "collection", collection_id, oldest, oldest),
+        ("current", "collection", collection_id, current, current),
+        ("custom", "collection", collection_id, f"{legacy} (audited)", f"{legacy} (audited)"),
+        ("other_source", "manual", collection_id, legacy, legacy),
+        ("other_collection", "collection", collection_id, orphan, orphan),
+        ("orphan", "collection", orphan_id, orphan, orphan),
+    ]
+    with pg_engine_at_head.begin() as conn:
+        conn.execute(
+            sa.text("INSERT INTO file_corpora (id, slug, name, created_by) VALUES (:id, :slug, :name, 'tester')"),
+            [
+                {"id": collection_id, "slug": "sales", "name": "Q4\t Sales"},
+                {"id": archive_id, "slug": "archive", "name": archive_name},
+            ],
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO table_registry (id, name, source_type, bucket, description) "
+                "VALUES (:id, :id, :source, :bucket, :description)"
+            ),
+            [
+                {"id": table_id, "source": source, "bucket": bucket, "description": description}
+                for table_id, source, bucket, description, _ in cases
+            ],
+        )
+        with Operations.context(MigrationContext.configure(conn)):
+            for _ in range(2):
+                revision.module.upgrade()
+                descriptions = dict(conn.execute(sa.text("SELECT id, description FROM table_registry")).all())
+                assert descriptions == {table_id: expected for table_id, _, _, _, expected in cases}
 
 
 def test_no_model_migration_drift(pg_engine):
@@ -193,7 +258,7 @@ def test_no_model_migration_drift(pg_engine):
     from alembic.migration import MigrationContext
 
     cfg = _alembic_config(str(pg_engine.url))
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "heads")
 
     try:
         from src.db_pg import Base, compare_column_type, include_schema_object
@@ -301,11 +366,14 @@ def test_section_embedding_without_pgvector_is_real_array_and_converts_once_it_a
     assert repo.vector_enabled() is False
 
     _skip_without_pgvector(pg_engine_at_head)
+    assert repo.ensure_inline_vectors() is True
     assert repo.enable_vector() is True
     assert str(_embedding_type(pg_engine_at_head)).startswith("vector")
     assert repo.vector_enabled() is True
     with pg_engine_at_head.connect() as conn:
         assert conn.execute(sa.text("SELECT CAST('[1,2,3]' AS vector)::text")).scalar() == "[1,2,3]"
+        stored = "SELECT attstorage FROM pg_attribute WHERE attrelid = 'artifact_search_sections'::regclass AND attname = 'embedding'"
+        assert conn.execute(sa.text(stored)).scalar() == "m"
 
 
 @pytest.mark.parametrize(

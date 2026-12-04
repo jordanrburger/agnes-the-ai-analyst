@@ -57,6 +57,14 @@ export interface WorkflowBridge {
   startOvers: number
 }
 
+// What the box holds after an ask fills it. What the person already typed is
+// never thrown away: a single letter typed on the folded dock carries on the
+// draft, a longer ask goes after it.
+export function withPrefill(draft: string, text: string): string {
+  if (!draft.trim()) return text
+  return text.length === 1 ? draft + text : `${draft}\n\n${text}`
+}
+
 export function useDesignerAsks({
   asks,
   ready,

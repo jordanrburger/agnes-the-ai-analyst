@@ -2,29 +2,37 @@ import { createContext, useContext, useEffect, useRef } from 'react'
 import type { AgentIndexRow } from '../agents-list/model'
 import type { ScheduleRow } from '../agent-schedules/types'
 import type { PanelConversation, PanelFileAction } from './model'
+import type { ScheduleHint } from '../agents-list/revealHints'
 
 export interface AgentMenuActions {
   share: () => void
   changeLook: () => void
-  saveTemplate: () => void
   duplicate: () => void
   remove: () => void
-  listing?: () => void
+}
+
+export interface ConnectionPickRequest {
+  n: number
+  sourceId?: string
+  fixHref?: string
 }
 
 export interface AgentConversationHost {
   active: boolean
+  revealed?: boolean
   agent: AgentIndexRow | null
   schedules: readonly ScheduleRow[]
+  scheduleHint?: ScheduleHint | null
+  schedulesReady?: boolean
   topicsVersion: number
   panelOpen: boolean
   showRun: { id: string; n: number } | null
   fileAction: { n: number; request: PanelFileAction } | null
-  connectionPick: { n: number } | null
+  connectionPick: ConnectionPickRequest | null
   actions: AgentMenuActions
   onPanel: (open: boolean | 'toggle') => void
   onRunDetails: (runId: string, inChat: boolean) => void
-  onSession: (sessionId: string | null, pinned: boolean) => void
+  onSession: (sessionId: string | null, pinned: boolean, picked?: boolean) => void
   onArtifacts: (conversation: PanelConversation) => void
   onHistoryPainted: () => void
   onConnectionAvailable: (agentId: string, available: boolean) => void

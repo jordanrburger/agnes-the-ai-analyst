@@ -4,6 +4,8 @@ from starlette.datastructures import Headers
 from starlette.middleware.gzip import GZipResponder, IdentityResponder
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from app.middleware.request_id import should_annotate_error
+
 _COMPRESSIBLE_MEDIA_TYPES = frozenset(
     {
         "application/json",
@@ -36,7 +38,10 @@ def is_compressible_content_type(content_type: str) -> bool:
 
 
 def _streams_events(headers: Headers) -> bool:
-    return _media_type(headers.get("content-type", "")) in _NEVER_COMPRESSED_MEDIA_TYPES
+    return (
+        _media_type(headers.get("content-type", "")) in _NEVER_COMPRESSED_MEDIA_TYPES
+        or headers.get("x-accel-buffering", "").strip().lower() == "no"
+    )
 
 
 async def _send_start_now(responder: IdentityResponder) -> None:
@@ -69,6 +74,10 @@ def _start_once_before_body(responder: IdentityResponder, send: Send) -> Send:
 
 
 class _ContentTypeGZipResponder(GZipResponder):
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        self.scope = scope
+        await super().__call__(scope, receive, send)
+
     async def send_with_compression(self, message: Message) -> None:
         if await _sent_after_early_start(self, message):
             return
@@ -79,7 +88,9 @@ class _ContentTypeGZipResponder(GZipResponder):
             self.content_type_is_excluded = (
                 self.content_type_is_excluded
                 or partial_content
+                or should_annotate_error(self.scope, message["status"], headers)
                 or not is_compressible_content_type(headers.get("content-type", ""))
+                or _streams_events(headers)
             )
             if _streams_events(headers):
                 await _send_start_now(self)

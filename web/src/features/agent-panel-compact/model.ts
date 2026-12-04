@@ -7,9 +7,11 @@ export type CardKey =
   | 'outputs'
   | 'schedule'
   | 'budget'
+  | 'admin'
   | 'about'
   | 'place'
   | 'responsibilities'
+  | 'reach'
 
 const CARDS_KEY = 'agnes:agent-panel-cards'
 
@@ -24,8 +26,10 @@ const CARD_KEYS: readonly CardKey[] = [
   'outputs',
   'schedule',
   'budget',
+  'admin',
   'place',
   'responsibilities',
+  'reach',
 ]
 
 const readCards = (): Partial<Record<CardKey, boolean>> => {

@@ -9,12 +9,12 @@ import {
   useScreenPick,
   type ScreenFollow,
 } from './ComputerScreen'
-import { HandRequestCard } from './HandRequestCard'
+import { useBrand } from '../../brand'
 import {
-  BROWSER_UNKNOWN_HEADING,
+  browserUnknownHeading,
   BROWSER_UNKNOWN_NOTE,
   NO_BROWSER_HEADING,
-  NO_BROWSER_NOTE,
+  noBrowserNote,
   computerOrigin,
   computerStatus,
   handControl,
@@ -47,10 +47,9 @@ function DockBody({
   follow?: ScreenFollow
   hand: ReturnType<typeof useHand>
 }) {
+  const brand = useBrand()
   const pick = useScreenPick(computer, follow, true)
   const noScreen = pick.followOnly && !pick.shown ? NO_AGENT_SCREEN_TO_TAKE : undefined
-  const askedBy = computer.hand_request?.session_id
-  const askedHere = !askedBy || askedBy === follow?.sessionId
   const status = computerStatus(computer, true)
   const control = handControl(computer)
   const sites = computer.allowed_sites ?? []
@@ -86,20 +85,13 @@ function DockBody({
           </ButtonInline>
         </span>
       </div>
-      {askedHere ? (
-        <HandRequestCard
-          computer={computer}
-          blockedReason={control.disabledReason ?? noScreen}
-          onTake={() => hand.take.mutate(computer)}
-        />
-      ) : null}
       {hasNoBrowser(computer) ? (
         <Note tone="warn" heading={NO_BROWSER_HEADING}>
-          {NO_BROWSER_NOTE}
+          {noBrowserNote(brand.full)}
         </Note>
       ) : null}
       {hasUnknownBrowser(computer) ? (
-        <Note tone="neutral" heading={BROWSER_UNKNOWN_HEADING}>
+        <Note tone="neutral" heading={browserUnknownHeading(brand.full)}>
           {BROWSER_UNKNOWN_NOTE}
         </Note>
       ) : null}

@@ -171,7 +171,7 @@ def query_table(
         raise HTTPException(
             status_code=403, detail=retired_refusal(table_id, user, conn) or f"no grant on table {table_id!r}"
         )
-    refuse_unsupported_bigquery_path(user, hint=QUERY_TABLE_PASSTHROUGH_HINT, row=table)
+    refuse_unsupported_bigquery_path(user, hint=QUERY_TABLE_PASSTHROUGH_HINT, row=table, variant="query_table")
     refuse_materialized_bigquery(user, table)
 
     # The orchestrator creates views in analytics.duckdb under the

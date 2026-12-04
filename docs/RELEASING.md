@@ -324,6 +324,44 @@ A patch that carries an Alembic revision whose parent is not the release's head
 first lifts it on `main`: see
 [`migrations.md`](migrations.md#a-migration-a-patch-release-carries).
 
+### A later version of a week
+
+Once `release/YYYY.W` exists, every later version of week `W` is a patch on
+that branch (`release_cut.py --patch`), never a cut from `main`.
+`daily-cut.yml` and `release-branch-cut.yml` both refuse a week-`W` version
+while the branch exists (`scripts/ci/release_branch_absent.sh`, which also
+stops when it cannot read the remote). A cut from `main` in that week would
+share the version numbers with the branch but not its code: in 2026.49, `.0`
+to `.5` lived on `release/2026.49` while `.7` and `.8` were cut from `main`,
+so the branch can still cut `.6`, but the patch after it, `.7`, is already
+tagged from `main`, and the next release had to be tested from both lines.
+
+To get changes onto one instance before the next week's release, pick one of:
+
+| Option | What | When |
+|---|---|---|
+| A. A pinned `main` build | A `rel-dev-trial-*` fleet manifest of one `main` build (`stable-YYYY.MM.N`), pinned on the instance with `release_channel = "none"` and no `follow_tag` (a set one overrides the pin); outside the fleet, the instance pins that build's image. No version, no tag. | Preferred when a patch would carry too many commits or migrations. |
+| B. `follow_tag` | The instance follows `daily`, `stable` or a `dev-*` tag (`release_channel = "none"`, `auto_upgrade = true`) and runs whatever that tag names. | Test and internal instances only: the instance pulls a build without waiting for its tests to pass. |
+| D. A patch | Cherry-picks on `release/YYYY.W`, cut with `release_cut.py --patch`; a migration with a parent the release lacks is lifted on `main` first ([`migrations.md`](migrations.md#a-migration-a-patch-release-carries)). | A few fixes. |
+
+With A or B the instance has every migration of that build, so it cannot go
+back to the release line. It rejoins only on a release that carries every
+revision it has applied (the release manifest's `alembic_revisions`), and only by hand, since no stage rollout moves an
+instance on `none`. The way back is `references/main-build.md` step 6, in
+full: the upgrade test from the pinned build, the check for a lifted head,
+then the `stable` stage's release and platform pair (Kofola and Cuesta: their
+own release steps), verification and `post_steps`. A
+test instance already on `none` pins a release by setting `release` and
+clearing `follow_tag` in one pull request, and follows a tag only with
+`auto_upgrade = true`. The fleet procedures are keboola/agnes-fleet's
+`agnes-release` skill: `references/main-build.md` for A and B,
+`references/hotfix.md` for D.
+
+A patch takes the branch's version plus one (`--patch` accepts nothing
+else). If a tag already holds that number, fetch the branch and look at what
+the tag points at before anything else: another patch may have landed, or a
+cut from `main` took it. Decide with the operator; never skip a number.
+
 ### Ticket before PR creation
 
 Before an agent opens any PR, including a draft or a manual release-cut,
@@ -350,13 +388,16 @@ most of `main` as `Train N: #…`; the hand-driven train is retired.
   PR left in draft gets none of it. So: `gh pr ready <N>`, turn on the CI
   monitor's autofix (Claude Code desktop's CI popover, or `ccd_pr set_monitor`
   with `auto_fix` + `address_comments`) so the session is woken on CI failures,
-  merge conflicts and review comments, and arm auto-merge. The only manual step
+  merge conflicts and review comments, and arm auto-merge once `pr-next-step`
+  says so, after Devin's verdict. The only manual step
   left is addressing what the review finds. The monitor does not see the merge
   queue: CI there runs on `gh-readonly-queue/main/pr-<N>-<sha>` branches, so an
   ejection (`failed_checks`, or a conflict with a PR queued ahead) leaves the
-  PR head green and turns auto-merge off without telling anyone. Use the
-  `merge-queue-babysit` skill (`python3 scripts/ci/mq_triage.py own`, then
-  `triage <N>`) to notice an ejection of your own PR and learn why. Exception: on a PR that already
+  PR head green and turns auto-merge off. `mq-ejection-comment.yml` then
+  comments the cause and the next step on the PR, from
+  `python3 scripts/ci/mq_triage.py triage <N>`; the `merge-queue-babysit` skill
+  (`mq_triage.py own`, then `triage <N>`) watches your own PRs in a loop and
+  acts on the class. Exception: on a PR that already
   carries an approval from an earlier head (back to draft and out again, or
   commits pushed after the bridge approved), arm auto-merge only once Devin's
   status is on the current head — a person's approval survives a push here
@@ -455,6 +496,22 @@ reviewed by and assigned to the owner, mentioning the culprit PR's author.
 Nothing is merged automatically, at most 4 revert PRs open per day, and a
 release-cut PR is never reverted by the bot.
 
+**A red nightly is triaged too.** The hourly run never runs `rich-extras`, so a
+nightly-only red would otherwise find no culprit. When the scheduled `ci.yml`
+run fails a `test`, `test-shard`, `test-pg` or `rich-extras` job, its
+`nightly-triage` job dispatches `postmerge.yml` with `run_id` set to that run
+(`dry_run` follows `POSTMERGE_LIVE`). The adopt step waits up to
+`POSTMERGE_ADOPT_WAIT_S` for the run's test jobs to finish, not for the slower
+Docker E2E. When `rich-extras` failed, triage takes only its failures and
+installs exactly what that job installs (`dev server docling embeddings`, no
+`extraction`), so a test cannot pass on a parser the nightly does not have; the
+shard failures of the same run are left to the hourly run. The last good commit
+is then one whose scheduled or dispatched run passed `rich-extras` as well as
+every shard, searched `POSTMERGE_NIGHTLY_LOOKBACK` commits back. A run
+started with `run_id` (the nightly or by hand) reports only the bisect result,
+never writes `postmerge-state` and never posts the green message, so the hourly
+state of `main` stays what the hourly runs saw.
+
 Slack, not an issue, carries the news, through the `POSTMERGE_SLACK_WEBHOOK`
 secret (an incoming webhook of the channel that should get these messages; when
 it is unset the nightly run's `CI_NIGHTLY_SLACK_WEBHOOK` is used), and only when
@@ -503,10 +560,6 @@ artifact; none available means the rule layer alone selects, and the step
 summary says so. The summary also names the selector, the selection size
 (files and test ids) and its share of the recorded runtime. Merge queue
 entries and pushes are not affected by this variable.
-
-A head the `migration-renumber` bot pushed runs the renumber lane instead,
-under either value, once the `MIGRATION_RENUMBER_BOT_USER_ID` variable is set
-(see `docs/migrations.md`, *Two pull requests on the same parent*).
 
 ### The merge queue's test set
 
@@ -676,14 +729,40 @@ same pure logic `daily-cut.yml` calls — run it directly when you need a cut
 from an environment that can push branches but can't dispatch a workflow:
 
 ```bash
-python3 scripts/release_cut.py --version 2026.42.0   # this week's next YYYY.W.P
-git checkout -b release-cut/v<version>
-git add CHANGELOG.md pyproject.toml server.json uv.lock
-git add -A changelog.d   # the cut deleted the shipped fragments — stage the deletions
-git commit -m "release: <version>"
-git push -u origin HEAD
-gh pr create --label release-cut --title "release: <version>" --body "..."
+(
+  set -euo pipefail
+  version=2026.42.0   # this week's next YYYY.W.P
+  repo=keboola/agnes-the-ai-analyst
+  urls="$(git remote get-url origin; git remote get-url --all --push origin)"
+  while read -r url; do
+    [ "$(gh repo view "$url" --json nameWithOwner --jq .nameWithOwner)" = "$repo" ]   # every fetch and push URL of origin is the canonical repository, not a fork or mirror
+  done <<< "$urls"
+  body=/path/to/body.md   # the PR template, its Ticket section filled in
+  git fetch origin '+refs/heads/main:refs/remotes/origin/main' '+refs/heads/release/*:refs/remotes/origin/release/*' --tags
+  if [ "$(git rev-parse --is-shallow-repository)" = true ]; then git fetch --unshallow origin; fi   # the back-merge check needs full history
+  main_sha="$(git rev-parse --verify 'refs/remotes/origin/main^{commit}')"
+  git worktree add --detach "../cut-$version" "$main_sha"
+  cd "../cut-$version"   # the checks below run from canonical main, not the starting checkout
+  trap 'cd - >/dev/null; git worktree remove --force "../cut-$version"' ERR
+  scripts/ci/release_branch_absent.sh "$version"   # stops while release/2026.42 exists
+  scripts/ci/unreconciled_release_cuts.sh "$main_sha" >/dev/null   # stops while a branch cut is not merged back
+  open="$(gh pr list --repo "$repo" --label release-cut --state open --json number --jq '.[].number')"
+  [ -z "$open" ]   # stops while a cut PR is open
+  python3 scripts/release_cut.py --version "$version" --dry-run --json | python3 -c 'import json,sys; sys.exit(json.load(sys.stdin).get("noop", False))'   # stops on a refused version or nothing to cut
+  git switch -c "release-cut/v$version"
+  trap - ERR
+  python3 scripts/release_cut.py --version "$version"
+  git add CHANGELOG.md pyproject.toml server.json uv.lock
+  git add -A changelog.d   # the cut deleted the shipped fragments — stage the deletions
+  git commit -m "release: $version"
+  git push origin "HEAD:refs/heads/release-cut/v$version"
+  gh pr create --repo "$repo" --base main --head "release-cut/v$version" \
+    --label release-cut --title "release: $version" --body-file "$body"
+)
 ```
+
+This path is for when Actions cannot run; while they can, a shell does not
+share the cut workflows' concurrency group, so use `daily-cut.yml` instead.
 
 `--dry-run --json` prints the computed plan (next version, the bullets it
 would ship) without writing anything — use it to sanity-check before
@@ -741,6 +820,9 @@ cut PR above.
 
 See § The version: `YYYY.W.P` above: this week's year and week, and `P` one
 above the highest `vYYYY.W.*` tag of the week (0 when there is none).
+That rule is for a cut from `main`. While `release/YYYY.W` exists, the week
+has no cut from `main` left and a patch takes the branch's version plus one:
+see § A later version of a week.
 `scripts/release_cut.py` reads the CURRENT version straight out of
 `pyproject.toml` and refuses one that is not above it — since only the cut PR
 itself ever writes that field, there is no drift to reconcile.
@@ -1404,21 +1486,96 @@ run reads it. Run it now with
 
 ### Release regression: `rc-regression.yml`
 
-The deterministic regression of a release candidate. It has no schedule: the
-`agnes-release` skill in keboola/agnes-fleet dispatches it once the fleet has
-deployed the candidate to rc-qa. One dispatch runs everything, including the
-comparison with qa-baseline (the instance that runs the release customers run
-now); there is no separate baseline run to start first. The only Slack output
-is one verdict message per candidate, posted at the end.
+The deterministic regression of a build. It runs on two kinds of build, chosen
+by the `target` input:
 
-- **Inputs.** `candidate_tag`, `candidate_digest`, `candidate_commit`.
-  One run at a time owns rc-qa and qa-baseline (concurrency group
-  `rc-instance-rc-qa-and-qa-baseline`, because a job-level group would
+- **A release candidate** (`target: rc-qa`, the default): the `agnes-release`
+  skill in keboola/agnes-fleet dispatches it once the fleet has deployed the
+  candidate to rc-qa.
+- **The daily build** (`target: daily`): `rc-regression-daily.yml` dispatches
+  it after each successful `Promote :daily` against the daily instance (qa-butter, repository variable
+  `RC_DAILY_URL`), which follows `:daily` and auto-upgrades every five minutes.
+
+One dispatch runs everything, including the comparison with qa-baseline (the
+instance that runs the release customers run now); there is no separate
+baseline run to start first. The only Slack output is one verdict message per
+run, posted at the end; its heading says "Release regression" for a release
+candidate and "Daily regression" for the daily build.
+
+- **Inputs.** `candidate_tag`, `candidate_digest`, `candidate_commit`, and
+  `target` (`rc-qa` or `daily`). The target picks the instance the candidate
+  runs on: rc-qa with `RC_QA_URL` / `RC_QA_ADMIN_PAT`, or the daily instance
+  with `RC_DAILY_URL` / `RC_DAILY_ADMIN_PAT`; a missing one stops the run in S0,
+  never falls back to the other instance. Both kinds share qa-baseline, so one
+  run at a time owns the target and qa-baseline (concurrency group
+  `rc-instance-rc-qa-and-qa-baseline` for both kinds, because a job-level group would
   serialise the shards of one run). A running run is never cancelled, but GitHub
   keeps one queued run per group: a second dispatch while one is running and
-  another is queued replaces the queued one.
+  another is queued replaces the queued one. The run name ends in
+  `on <target>`.
+- **Daily dispatch.** `rc-regression-daily.yml` runs when a `Promote :daily`
+  run (`promote-daily.yml` on the default branch of this repository, started by its schedule or a manual dispatch) completes with success (a failed or cancelled
+  promotion dispatches nothing), and on `workflow_dispatch`. The promotion
+  trigger runs on the default branch; a manual dispatch runs on the ref you
+  select. Either dispatches `rc-regression.yml` on its own ref. It first
+  reads the repository variable `RC_DAILY_HOLD`: empty or malformed fails the
+  run with an error naming it, `none` lets it proceed, and a UTC time
+  `YYYY-MM-DDTHH:MM:SSZ` holds the daily regression until then (skipped, exit
+  green, the end of the hold in the step summary; a time in the past lets it
+  proceed). A release holds it because the release regression, exploratory
+  QA and cleanup use qa-baseline, and QA and cleanup do so outside GitHub's
+  concurrency group. The hold is never cleared by hand; it only expires, so
+  an abandoned release, a hotfix or a trial never leaves the daily regression
+  off, and one release finishing cannot end another release's hold. A release
+  sets the hold to three days ahead (keeping a later time already set),
+  re-runs that step before the hold ends when QA or cleanup takes longer, and
+  never clears it. The full procedure (fail fast on an unreadable variable,
+  cancel the dispatcher runs that started before the hold, wait until no
+  dispatcher and no `rc-regression.yml` run is unfinished) is in
+  keboola/agnes-fleet `.claude/skills/agnes-release/references/fleet.md` §3.
+  Next it reads the build the promotion put on `:daily` from the
+  `daily-promotion-<attempt>` artifact of the promotion run's attempt (`daily-promotion.json`: build tag, digest,
+  commit): `promote-daily.yml` resolves the source tag to a digest once, writes
+  the record from that digest's image config (`AGNES_BUILD_TAG`,
+  `AGNES_COMMIT_SHA`) and uploads it before it moves `:daily` and `:standard`
+  to exactly that digest, and keeps it for `DAILY_PROMOTION_RETENTION_DAYS`. A
+  promotion that fails after the upload leaves a record, but its run is not
+  successful, so nothing reads it. An image that names no valid build tag and
+  commit (a rollback to an old build) is still promoted, with a warning and
+  no record, and the daily regression of that promotion fails closed. The promotion trigger reads the artifact of
+  the promotion run that triggered it; a manual dispatch reads the record of
+  the newest successful `promote-daily.yml` run on the default branch started
+  by its schedule or a manual dispatch, never an artifact of the same name from
+  another workflow or branch, and fails when that run or its record is missing.
+  The dispatcher validates the three values
+  again and never talks to the registry. It skips, saying so in its step
+  summary and exiting green, when that build tag equals the tag of the most
+  recent successful daily run (`rc-regression.yml` dispatched with
+  `target=daily`, run name ending in ` on daily`, among the last
+  `RC_RECENT_RUNS` successful dispatches) on the same ref and that run's
+  semaphore reached a GREEN, AMBER or RED verdict (a no-verdict run, such as
+  an S1 mismatch, does not count, and neither does a run whose semaphore
+  artifact expired or cannot be read: the build is tested again). It also skips when
+  a `rc-regression.yml` run is queued or running, because a queued daily run
+  would replace a queued release run; it checks that before the wait and
+  again right before the dispatch. The busy check is best effort: GitHub
+  keeps one pending run per concurrency group, so a release dispatched in the
+  seconds between the last check and the daily dispatch can still be
+  replaced; the hold removes that window during releases. Between the two
+  checks it waits up to `RC_DAILY_WAIT_ATTEMPTS` × `RC_DAILY_WAIT_DELAY_S`
+  (about an hour) for the daily instance's `/api/version` to name that build
+  tag, fails when it never does, and dispatches `rc-regression.yml` with
+  `target=daily`.
 - **Stages.** Progress of each stage is in the run's step summary, not in Slack.
-  - **S0 readiness.** Validates the inputs, requires rc-qa's `/api/version` to
+  - **S0 readiness.** For `target=daily`, refuses to start while
+    `RC_DAILY_HOLD` holds a time in the future, so a direct dispatch of a
+    daily run cannot touch qa-baseline during a release. Two gaps remain, so
+    never start a daily run by hand during a hold: a direct dispatch still
+    enters the shared concurrency group before S0 refuses it and can replace
+    a queued release run, and "Re-run failed jobs" reuses a passed S0. A manual promotion or
+    rollback of `:daily` while a daily run is testing qa-butter is not
+    detected: later shards test the new build under the old candidate's name,
+    so do not move `:daily` by hand while a daily run is in progress. Validates the inputs, requires the target instance's `/api/version` to
     name the candidate's build tag (the digest is recorded as handed over, not
     checked against the instance), reads qa-baseline's version to learn the
     previous release `<prev>` (refusing a qa-baseline that runs the candidate),
@@ -1456,7 +1613,7 @@ is one verdict message per candidate, posted at the end.
     [TEAG-1254](https://linear.app/keboola/issue/TEAG-1254). The semaphore is
     called with `--no-upgrade-check`, so a missing upgrade record is not "no
     verdict" and the summary says the upgrade check is not enabled.
-  - **S3 suite.** The candidate's `tests/remote` runs on rc-qa and on qa-baseline,
+  - **S3 suite.** The candidate's `tests/remote` runs on the target instance and on qa-baseline,
     split into the shards of `tests/remote/shards.yaml` (`api`, `content`,
     `chat`, `surfaces`, `ui`, `codex`) that run in parallel on each instance,
     then the exclusive shards (`instance`: anything that changes server
@@ -1476,7 +1633,7 @@ is one verdict message per candidate, posted at the end.
 - **Scope.** `remote and not sadpath and not disposable`, with `AGNES_RC_LLM=1`
   and `AGNES_RC_VOLUME=heavy` (the `heavy` tests), plus `codex and not llm`
   (a fake model). `sadpath` stays out: it is an unconfirmed hypothesis.
-  `disposable` tests run only on the ephemeral stack (S2), never on rc-qa or
+  `disposable` tests run only on the ephemeral stack (S2), never on the target instance or
   qa-baseline. Phone widths are out of scope until the mobile interface is
   supported. UI pages run in Chromium, Firefox and WebKit at 768 and 1440 px.
   Resolved issue reports cannot be deleted and stay.
@@ -1517,10 +1674,67 @@ is one verdict message per candidate, posted at the end.
   expression does not find is an ordinary failure. PR CI checks the format
   (`tests/test_rc_known_issues.py`).
 - **Where it goes.** Slack #agnes-release-semafor (secret
-  `RC_SEMAPHORE_SLACK_WEBHOOK`), the run's step summary, the
-  `rc-regression-semaphore` artifact, `rc-last-green` on GREEN, and test
-  telemetry (`service:agnes-rc-regression`, `suite:rc-regression`).
-  keboola/agnes-fleet draws the telemetry on a Datadog dashboard.
+  `RC_SEMAPHORE_SLACK_WEBHOOK`) for both kinds, the run's step summary, the
+  `rc-regression-semaphore` artifact, `rc-last-green` on GREEN (release
+  candidates only: a daily run never writes it), test telemetry
+  (`service:agnes-rc-regression`, `suite:rc-regression`, `env` the target),
+  and Linear. keboola/agnes-fleet draws the telemetry on a Datadog dashboard,
+  which shows release runs only (`env:rc-qa`); daily runs are tagged with
+  their own target and are not on it.
+- **Linear report.** After the verdict is posted, `scripts/rc/linear_report.py`
+  files the findings of `result.json` in Linear team TEAG, project
+  `RC_LINEAR_PROJECT_ID`, for both kinds; every text it writes names the kind
+  ("Daily regression run …" or "Release regression run …", from `run_kind` in
+  `result.json`). Each day has one parent issue in that project,
+  "Regression tests findings YYYY-MM-DD" (the Europe/Prague date the first
+  attempt of the GitHub run started, so a re-run files under the same day),
+  labelled QA and Bug; it is created only when the run files a
+  new issue, so a day with only repeat findings creates no parent and its
+  comments go to the existing issues. A finding of a filed class (`regression`, `pre_existing`,
+  `new_coverage`, `upgrade`) becomes a child issue labelled QA, Bug and the
+  `domain:*` label `scripts/rc/domains.py` maps its test to (an upgrade
+  check that is not a test takes `RC_LINEAR_UPGRADE_DOMAIN`). Findings of
+  filed classes with the same key (the same test failing in several
+  browsers, say) are one item: one issue or comment that lists every class,
+  node id, variant and message, titled after the most severe class (upgrade,
+  regression, pre-existing, new coverage). Each issue
+  carries an `rc-fingerprint` of the finding key, so a later run comments on
+  the open issue with the same fingerprint instead of filing it again, and
+  files a new related issue when the earlier one was closed (the fingerprint
+  lookup covers the whole team, so an issue moved to another project still
+  counts). Once the new issues of a run would exceed `RC_LINEAR_MAX_NEW`,
+  every new finding of that run goes instead into one summary issue per
+  `domain:*` label, which lists each finding with its fingerprint. Every
+  issue and comment it writes carries a line `rc-run: <run url> <fingerprint>`
+  for each finding it covers (the parent carries `rc-run: <run url>`); a
+  finding whose matched issue (open or closed) already has its exact line in
+  its description or a comment is counted as already reported, so re-running
+  the same GitHub run neither comments twice nor re-creates an issue it
+  created that was closed since, and a shared summary issue does not hide a
+  finding the earlier attempt did not report. Issue URLs in the plan and the
+  summary are `https://linear.app/<workspace>/issue/<identifier>`, without
+  the title slug. In `dry-run` the summary and the log say "would create" and
+  "would comment". Known limits: a re-run of a run that failed half-way
+  through filing an over-cap run may file the rest individually; an over-cap
+  summary issue carries no relation to a closed predecessor (the summary
+  names it in the text); a relation to a closed predecessor that failed to be
+  written is not repaired on a re-run; the lookup reads the first 50 matching
+  issues and their first 100 comments each; findings of one class and key
+  keep one message (the semaphore groups browsers before the reporter sees
+  them); a manual dispatch after an older promotion run was re-run reads the
+  newest successful run by creation, not the one that moved `:daily` last. A
+  culprit is linked only when it is a pull request URL of this repository.
+  The report runs after the semaphore artifact and telemetry are kept, with
+  its own 10-minute limit. The repository variable `RC_LINEAR_REPORT_MODE` picks the
+  mode: `off` (the summary says "Linear report off"), `dry-run` (reads Linear,
+  writes nothing, shows the plan) or `on`; an empty or other value fails the
+  step. The plan (actions, keys, fingerprints, titles, labels and issue identifiers and URLs, no Linear text) is kept as `linear-plan.json` in the `rc-regression-linear-plan` artifact, the
+  summary is appended to the step summary once the secret scanner passes it,
+  and a failed report fails the semaphore job.
+- **Configuration.** Variables `RC_QA_URL`, `RC_DAILY_URL`, `RC_DAILY_HOLD`, `RC_BASELINE_URL`,
+  `RC_LINEAR_REPORT_MODE`, `RC_LINEAR_PROJECT_ID`; secrets `RC_QA_ADMIN_PAT`,
+  `RC_DAILY_ADMIN_PAT`, `RC_BASELINE_ADMIN_PAT`, `RC_SEMAPHORE_SLACK_WEBHOOK`,
+  `RC_LINEAR_API_KEY` (read in `dry-run` too), and the test telemetry URLs.
 - **It never blocks a release.** The verdict is input for the person who
   starts the release: no required check, no gate, no waiver. The exploratory
   half of release testing is the `agnes-rc-regression` skill; it starts after
@@ -1531,6 +1745,14 @@ Dispatch by hand only when the release skill is not driving the release:
 ```bash
 gh workflow run rc-regression.yml --ref main -f candidate_tag=<tag> -f candidate_digest=<sha256:...> -f candidate_commit=<40 hex>
 ```
+
+Run the daily regression now (it applies the same hold and skip rules as the automatic trigger):
+
+```bash
+gh workflow run rc-regression-daily.yml --ref main
+```
+
+Hold it only with the hold block in keboola/agnes-fleet `.claude/skills/agnes-release/references/fleet.md` §3: it keeps a later time already set, never clears the hold, cancels in-flight dispatchers and waits until no regression runs. Do not set `RC_DAILY_HOLD` by hand.
 
 #### Adding a test to the suite
 
@@ -1549,7 +1771,21 @@ A `known_issues.yaml` entry is keyed by the node id relative to `tests/remote`:
 `intermittent: true` (only with a `match`) marks a defect that fails only some
 of the time on any build: a pass on qa-baseline then does not make its failure a `regression`, and
 a pass on the candidate does not ask to remove the entry.
-The list only shrinks: the fix PR removes its entry.
+An entry is added only for a confirmed defect (a reproduced sad-path
+hypothesis, or a defect a PR exposes but does not fix), and the fix PR removes it.
+
+#### Keeping the suite in step with the product
+
+A PR that changes behaviour a test here asserts (a route's status code,
+permission or payload, a CLI command or MCP tool, a page, a switch default, the
+meaning of a seeded fixture) updates that test in the same PR; find them with
+`grep -rn '<route path, command or switch>' tests/remote`. Otherwise the next
+daily run reports the intended change as a regression. An intended change never
+goes in `known_issues.yaml`; a defect the PR exposes but does not fix gets an
+entry naming its issue. `scripts/verify_syncmap.py` warns when the OpenAPI
+snapshot changes an operation whose path the suite mentions and no file under `tests/remote/`
+changed; a permission or default behind an unchanged contract is left to review
+(`CONTRIBUTING.md` sync-map).
 
 **Sad-path hypotheses.** A sad-path test asserts the intended behaviour for a defect the code
 predicts but no run has reproduced yet. Until a run confirms it, it carries

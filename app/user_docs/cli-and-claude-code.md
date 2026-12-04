@@ -114,6 +114,11 @@ when a name matches more than one token the command revokes nothing and lists
 them with their ids: run it again with the id of the one to revoke. If every
 token it matches is already revoked, it says so and exits with an error.
 
+`agnes auth token setup-bundle list` shows your Cowork setup bundles that can
+still be exchanged. Run `agnes auth token setup-bundle revoke <id>` with the
+full ID from the list to block future exchanges and revoke the access token
+included in that bundle. See [Keeping your access safe](/documentation/connect-your-tools#keeping-your-access-safe).
+
 `agnes onboard` never prompts in the terminal when it runs without one or with
 `--json`; `--yes` does the same in a terminal and takes the default answer to
 every question. When a sign-in is needed, the browser flow still opens and waits
@@ -281,11 +286,22 @@ mode*:
 is there and on the server when it isn't, and prints a note saying where it
 ran. `--local` or `--remote` forces one or the other.
 
+If `agnes query` rejects a SQL argument as not UTF-8 before sending it to the
+server, save the SQL as UTF-8 and try again. The error shows the first invalid
+byte.
+
 `agnes query` prints a table by default. `--format json` or `--format csv`
 prints the rows as JSON or CSV instead (`--json` is short for `--format
 json`), and `--limit` caps the rows returned (1,000 unless you set it). Any
 other format, or a limit below 1, stops the command with an error before the
 query runs.
+
+When a server answer is truncated, the CLI prints the limit and its value
+on stderr. Increase `--limit` if you reached the requested row count. If you
+reached the server row ceiling (`query.max_rows`) or answer size cap
+(`query.max_result_bytes`), narrow the query or ask an admin to raise the
+setting. If the server row ceiling increases, raise `--limit` too when it still caps the answer.
+The MCP `query` tool returns the reason and value, and repeats the guidance when it fits.
 
 **Use snapshots for big remote tables.** Rather than querying a huge remote
 table over and over, copy just the part you need to your computer:
@@ -314,6 +330,9 @@ agnes query "SELECT event_date, COUNT(*) FROM sessions_last_30d GROUP BY 1"
   access policy applied, and nothing is fetched.
 - Check `agnes snapshot list` before fetching again. You may already have
   what you need.
+- A snapshot of a table with an access policy expires after 4 hours, and one
+  of a table kept on the server only (`server_only`) after 24 hours, unless you
+  pass `--ttl` (`--ttl none` keeps it).
 - Clean up with `agnes snapshot drop <name>` when you're done. `agnes
   disk-info` shows how much space your local data uses.
 

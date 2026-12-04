@@ -78,12 +78,16 @@ def _collection_owner(resource_id: str) -> str | None:
 def _corpus_file_owner(resource_id: str) -> str | None:
     """A file's owner is its parent collection's creator — a file has no
     independent ``created_by``, and whoever owns the folder owns what's in it."""
+    from src.ingest.document_source_access import reserved_connection_id
     from src.repositories import corpus_files_repo, file_corpora_repo
 
     row = corpus_files_repo().get(resource_id)
     if not row:
         return None
-    parent = file_corpora_repo().get(row.get("corpus_id") or "")
+    corpus_id = row.get("corpus_id") or ""
+    if reserved_connection_id(corpus_id) is not None:
+        return None
+    parent = file_corpora_repo().get(corpus_id)
     return parent.get("created_by") if parent else None
 
 

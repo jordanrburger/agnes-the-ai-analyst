@@ -1,4 +1,5 @@
 import { ApiError } from '../../../api/errors'
+import { currentBrand } from '../../../brand'
 import type { SettingsChange, SettingItem, SettingValue } from '../../../patterns/settingsParts'
 import type { OverviewResponse, SettingsResponse } from '../api'
 import { AI_SETTINGS_REDESIGN } from '../model'
@@ -153,7 +154,8 @@ export function problemsOf(
   if (form.kind === 'openai_compat' && form.anthropicOn && !isHttpUrl(form.anthropicAddress.trim()))
     problems.anthropicAddress = 'Enter the full address, starting with https://.'
   if (form.kind === 'vertex' && !form.project) problems.project = 'Enter the Google Cloud project.'
-  if (!mode.main && form.models.length === 0) problems.models = 'Add at least one model.'
+  if (!mode.main && form.kind !== 'openai_compat' && form.models.length === 0)
+    problems.models = 'Add at least one model.'
   if (form.kind === 'anthropic' && form.key.trim() && !form.key.trim().startsWith('sk-ant-'))
     problems.key = 'That isn’t an Anthropic key. Anthropic keys start with sk-ant-.'
   return problems
@@ -270,6 +272,8 @@ const MODEL_REFUSALS: Record<string, string> = {
 const REFUSALS: Record<string, string> = {
   ai_provider_runtime_off: '“Run AI calls on any provider” is off, so this kind can’t be saved.',
   llm_model_routing_disabled: '“Route AI calls by task” is off, so providers can’t be changed.',
+  search_provider_invalid:
+    'Search still uses this provider. Pick another one for search or clear it under Integrations, then try again.',
   vault_key_not_configured:
     'This server can’t store keys yet. Ask whoever runs the server to set up its key storage (AGNES_VAULT_KEY).',
   vault_key_invalid:
@@ -338,10 +342,11 @@ export function chatSwitchText(
   rows: ProviderRow[] | null,
 ): string {
   const when = 'This applies from chat’s next message.'
+  const brand = currentBrand().full
   if (to === 'own')
     return chatMain?.own_key_stored
-      ? `Chat’s Claude calls will go to Anthropic with the chat key. Agnes’s own AI calls stay on the main provider. ${when}`
-      : `Chat’s Claude calls will go to Anthropic with the chat key, but no chat key is stored, so Agnes won’t save this until you add one on the Chat key card. ${when}`
+      ? `Chat’s Claude calls will go to Anthropic with the chat key. ${brand}’s own AI calls stay on the main provider. ${when}`
+      : `Chat’s Claude calls will go to Anthropic with the chat key, but no chat key is stored, so ${brand} won’t save this until you add one on the Chat key card. ${when}`
   const main = rows?.find((r) => r.role === 'main')
   const chat =
     rows?.find((r) => r.role === 'chat') ??
@@ -370,5 +375,5 @@ export function chatGatewayText(name: string, rows: ProviderRow[] | null): strin
   if (current?.kind === 'gateway')
     return `Chat’s Claude calls will go to ${name} in the Anthropic format, with ${name}’s own key. The gateway address and key you set for chat are no longer used. This applies from chat’s next message.`
   const left = current ? ` Chat stops using ${current.kind_label}.` : ''
-  return `Chat’s Claude calls will go to ${name} in the Anthropic format, with ${name}’s own key. Agnes’s own AI calls and the other providers stay as they are.${left} This applies from chat’s next message.`
+  return `Chat’s Claude calls will go to ${name} in the Anthropic format, with ${name}’s own key. ${currentBrand().full}’s own AI calls and the other providers stay as they are.${left} This applies from chat’s next message.`
 }

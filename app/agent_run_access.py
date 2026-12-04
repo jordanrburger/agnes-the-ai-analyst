@@ -103,6 +103,11 @@ def started_and_ran_as(
     return run_provenance(run, agent, cache).principal_id == caller_id
 
 
+def ran_as_owner(run: dict[str, Any], agent: dict[str, Any], cache: dict[str, str | None]) -> bool:
+    provenance = run_provenance(run, agent, cache)
+    return provenance.clear and provenance.principal_id == provenance.owner_id
+
+
 def transcript_scope(run: dict[str, Any]) -> str:
     return "turn" if run.get("turn_id") else "unavailable"
 

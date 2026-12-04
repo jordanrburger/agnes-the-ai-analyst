@@ -5,6 +5,7 @@ import { accessApi } from '../../features/wallet/api/access'
 import { useWalletShell } from '../../features/wallet/shell/useWalletShell'
 import { IndexPage } from '../../patterns'
 import { listSearch } from '../../patterns/listState'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 export const Route = createFileRoute('/wallet/access')({
   validateSearch: (raw: Record<string, unknown>): { q?: string } => {
@@ -18,7 +19,7 @@ function WalletAccessRoute() {
   const { api } = Route.useRouteContext()
   const client = useMemo(() => accessApi(api), [api])
   const shell = useWalletShell('access')
-  const { q } = Route.useSearch()
+  const { q } = useValidatedSearch(Route)
 
   return (
     <IndexPage

@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DayBrief, DayFeed, IssueDetail, homeDashboardApi } from './api'
-import { DayPanelProvider } from './DayPanel'
+import { DayPanelProvider } from './DayPanelProvider'
 import { TasksCard, TodayCard } from './YourDay'
 import { withFeed, type DayGroup } from './dayModel'
 
@@ -106,7 +106,7 @@ describe('the day panel', () => {
       .find((button) => button.getAttribute('aria-haspopup') === 'dialog')
     fireEvent.click(opener!)
     expect(await screen.findByRole('dialog')).toBeTruthy()
-    expect(screen.getByText('Petr, Ana')).toBeTruthy()
+    expect(await screen.findByText('Petr, Ana')).toBeTruthy()
     expect(client.brief).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Prepare a brief' }))
     expect(await screen.findByText('Petr owes the Q4 numbers from last week.')).toBeTruthy()

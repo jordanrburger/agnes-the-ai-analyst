@@ -184,6 +184,7 @@ export interface AgentRef {
 export interface AgentAccess {
   enabled: boolean
   allowed_agents?: AgentRef[] | null
+  append_agents?: AgentRef[]
   status: AgentAccessStatus
   problems: AgentAccessProblem[]
   synced_at: string | null
@@ -194,36 +195,14 @@ export interface AgentAccess {
   tabs: AgentAccessTab[]
   actions?: AgentAccessAction[]
   ui_targets?: unknown[]
+  trust?: AgentAccessTrust | null
+}
+
+export interface AgentAccessTrust {
+  tabs: string[]
+  month_parameter?: string
+  details_tab?: string
+  sources_tab?: string
 }
 
 export type AgentAccessSync = Partial<AgentAccess>
-
-export interface AppSignalKind {
-  kind: string
-  label: string
-  description?: string
-}
-
-export interface AppSignals {
-  app: string
-  declared: boolean
-  source?: string
-  app_state?: string
-  app_deployed?: boolean
-  can_start?: boolean
-  last_reported_at?: string | null
-  last_reported_via?: string | null
-  kinds: AppSignalKind[]
-  following: string[]
-  follows_all: boolean
-  signals: {
-    id: string
-    kind: string
-    severity: string
-    title: string
-    body?: string | null
-    tab?: string | null
-    href?: string
-    since?: string
-  }[]
-}

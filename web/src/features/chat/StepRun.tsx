@@ -1,12 +1,13 @@
 import { ChatProcess } from '../../patterns'
 import { computersAvailable } from '../computers/api'
-import { HandRequestStep, isHandRequestTool } from '../computers/HandRequestStep'
+import { HandRequestStep, isHandRequestTool, type HandAsker } from '../computers/HandRequestStep'
 import type { ToolPart } from './model'
 import { ProgressLine } from './ProgressLine'
-import { semanticWarnings } from './toolText'
+import { semanticWarnings, sentToCard } from './toolText'
 
-const notedParts = (parts: readonly ToolPart[]): readonly ToolPart[] =>
-  parts.filter((part) => !isHandRequestTool(part.tool)).at(-1)?.state === 'output-error'
+export const notedParts = (parts: readonly ToolPart[]): readonly ToolPart[] =>
+  parts.filter((part) => !isHandRequestTool(part.tool) && !sentToCard(part.result)).at(-1)
+    ?.state === 'output-error'
     ? parts
     : parts.filter((part) => semanticWarnings(part.result))
 
@@ -16,6 +17,9 @@ export const StepRun = (props: {
   recovered: boolean
   failed?: boolean
   quietDocumentErrors?: boolean
+  chatId?: string
+  asker?: HandAsker
+  latest?: boolean
 }) => {
   const handsOn = computersAvailable()
   const hands = handsOn ? props.parts.filter((part) => isHandRequestTool(part.tool)) : []
@@ -27,7 +31,14 @@ export const StepRun = (props: {
     <ChatProcess>
       {group}
       {hands.map((part) => (
-        <HandRequestStep key={part.tool_use_id} args={part.args} />
+        <HandRequestStep
+          key={part.tool_use_id}
+          args={part.args}
+          result={part.result}
+          follow={{ sessionId: props.chatId, agentId: props.asker?.seed }}
+          asker={props.asker}
+          latest={props.latest}
+        />
       ))}
     </ChatProcess>
   )

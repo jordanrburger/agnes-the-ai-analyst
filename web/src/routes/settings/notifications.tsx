@@ -8,6 +8,7 @@ import { notificationSections } from '../../features/me-profile/sections'
 import { settingsNav, SettingsPending } from '../../features/settings/nav'
 import { DetailPage, useLookNext } from '../../patterns'
 import { useFormSections } from '../../patterns/FormPage'
+import { brandNames } from '../../brand'
 
 export const Route = createFileRoute('/settings/notifications')({
   pendingComponent: SettingsPending,
@@ -18,7 +19,7 @@ function SettingsNotificationsRoute() {
   const lookNext = useLookNext()
   const { api: client, bootstrap } = Route.useRouteContext()
   const api = meProfileApi(client)
-  const brand = bootstrap.instance.brand_short || bootstrap.instance.brand
+  const brand = brandNames(bootstrap.instance).short
   const query = useQuery({ queryKey: profileKeys.profile, queryFn: api.profile })
   const phone = usePhoneQueries(api, query.data?.voice_enabled === true)
   const form = useFormSections()
@@ -50,7 +51,7 @@ function SettingsNotificationsRoute() {
           sources: {
             watches: bootstrap.settings?.watches === true,
             personalAgent: bootstrap.settings?.personal_agent === true,
-            personalAgentHref: bootstrap.settings?.personal_agent_href ?? '/me/personal-agent',
+            personalAgentHref: bootstrap.settings?.personal_agent_href ?? '/me/artifact-updates',
             inbox: bootstrap.settings?.inbox === true,
           },
         })

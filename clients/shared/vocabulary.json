@@ -1893,9 +1893,9 @@
       "rationale": "The web account menu no longer lists watches; they are reached from Settings \u203a Notifications. The desktop menu keeps its own entry."
     },
     "menu.your_artifact_agent": {
-      "text": "Your artifact agent",
+      "text": "Artifact updates",
       "vars": [],
-      "rationale": "The web account menu no longer lists the artifact agent; it is reached from Settings \u203a Notifications and the command palette. The desktop menu keeps its own entry."
+      "rationale": "The web account menu no longer lists Artifact updates; they are reached from Settings \u203a Notifications and the command palette. The desktop menu keeps its own entry."
     },
     "rail.admin_tag": {
       "text": "Admin",
@@ -4461,6 +4461,71 @@
       "text": "The linked comment could not be found here. These are the comments of this Page.",
       "vars": [],
       "rationale": "The comments inspector beside the native reader, mirroring the iPhone app's comments sheet; the web's comments live on the reader host, which has no catalogued string."
+    },
+    "comments.on_selection": {
+      "text": "Comment on selection",
+      "vars": [],
+      "rationale": "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."
+    },
+    "comments.selected_passage": {
+      "text": "Comment on the selected passage",
+      "vars": [],
+      "rationale": "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."
+    },
+    "comments.passage_placeholder": {
+      "text": "Comment on this passage\u2026",
+      "vars": [],
+      "rationale": "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."
+    },
+    "comments.whole_document_instead": {
+      "text": "Comment on the whole document instead",
+      "vars": [],
+      "rationale": "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."
+    },
+    "comments.from_version": {
+      "text": "From version {version}",
+      "vars": ["version"],
+      "rationale": "A passage comment drafted before a newer version opened is posted to the version the passage was selected in; the line under the quoted passage says which."
+    },
+    "comments.show_in_text": {
+      "text": "Show in text",
+      "vars": [],
+      "rationale": "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."
+    },
+    "comments.not_in_text": {
+      "text": "This passage is not in the text on screen.",
+      "vars": [],
+      "rationale": "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."
+    },
+    "comments.several_in_text": {
+      "text": "This passage appears more than once in the text on screen, so it is not marked there.",
+      "vars": [],
+      "rationale": "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."
+    },
+    "comments.not_visible": {
+      "text": "This passage is not visible on screen now. It may be in another language or in a closed section.",
+      "vars": [],
+      "rationale": "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."
+    },
+    "comments.stale_not_in_text": {
+      "text": "This passage has changed since the comment was written, so it is not in the text on screen.",
+      "vars": [],
+      "rationale": "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."
+    },
+    "comments.passage_refused": {
+      "text": "The quoted passage is not in this version's text. Your text is kept.",
+      "vars": [],
+      "rationale": "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."
+    },
+    "comments.text_unreadable": {
+      "text": "The text on screen could not be read. Comment on the whole document instead.",
+      "vars": [],
+      "rationale": "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."
+    },
+    "comments.too_long": {
+      "text": "This comment is too long.",
+      "vars": [],
+      "rationale": "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."
     }
   }
 }

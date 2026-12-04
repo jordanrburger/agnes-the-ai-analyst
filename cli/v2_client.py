@@ -87,10 +87,9 @@ def _raise_for_status(r: httpx.Response, request: httpx.Request | None = None) -
     if is_redirect(r.status_code):
         raise V2ClientError(status_code=r.status_code, body=redirect_body(r, get_server_url()))
     if r.status_code == 401:
-        from cli.auth_errors import classify_401, response_request
+        from cli.auth_errors import classify_401_response
 
-        sent = request if request is not None else response_request(r)
-        raise classify_401(_parse_error_body(r), request=sent)
+        raise classify_401_response(r, request=request)
     if r.status_code >= 400:
         raise V2ClientError(status_code=r.status_code, body=_parse_error_body(r))
 
@@ -298,7 +297,8 @@ def api_get_stream(path: str, dest: io.IOBase | str, /, *, overwrite: bool = Tru
                 for chunk in r.iter_bytes():
                     fh.write(chunk)
                     total += len(chunk)
-                os.fchmod(fh.fileno(), keep_mode)
+                if hasattr(os, "fchmod"):
+                    os.fchmod(fh.fileno(), keep_mode)
             if overwrite:
                 os.replace(tmp_path, dest)
             else:

@@ -345,9 +345,6 @@ class TestTheKeboolaMetastore:
 
         assert scope == "Keboola project of the legacy environment credentials"
 
-    def test_a_config_with_neither_scope_key_is_unknown(self, system_db):
-        assert scan_scope(_row("connection", adapter="keboola_metastore", config={})) is None
-
     def test_a_storage_token_in_the_config_is_never_echoed(self, system_db):
         """The login-triggered sync passes ``{url, token}`` inline. A stored
         row should never carry one, but if it does it must not be rendered."""

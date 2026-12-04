@@ -17,7 +17,7 @@ from app.chat.copilot_policy import (
 
 logger = logging.getLogger(__name__)
 
-PROVIDER_EFFORTS = frozenset({"low", "medium", "high"})
+PROVIDER_EFFORTS = frozenset({"none", "low", "medium", "high"})
 EFFORT_FIELD = "reasoning_effort"
 WIRE_BY_KIND = {
     "openai_compat": OPENAI_COMPLETIONS_WIRE,
@@ -49,6 +49,7 @@ class ChatProviderTarget:
     base_url: str
     api_key: str
     model: str
+    reasoning_effort: str | None
 
 
 def enabled() -> bool:
@@ -73,22 +74,45 @@ def provider_effort(value: object) -> str | None:
     return effort if effort in PROVIDER_EFFORTS else None
 
 
-def provider_models(ai_config: dict | None) -> dict[str, ChatProviderModel]:
+def provider_choices(ai_config: dict | None) -> dict[tuple[str, str], ChatProviderModel]:
     from connectors.llm.providers import named_providers
 
-    providers = list(named_providers(ai_config).values())
-    listed = Counter(model for provider in providers for model in provider.models)
-    models: dict[str, ChatProviderModel] = {}
-    for provider in providers:
+    choices: dict[tuple[str, str], ChatProviderModel] = {}
+    for provider in named_providers(ai_config).values():
         wire = WIRE_BY_KIND.get(provider.kind)
         if wire is None:
             continue
-        effort = provider_effort(provider.settings.get(EFFORT_FIELD))
+        served = ChatProviderModel(provider.name, wire, provider_effort(provider.settings.get(EFFORT_FIELD)))
         for model in provider.models:
             claude_on_vertex = provider.kind == "vertex" and model.lower().rsplit("/", 1)[-1].startswith("claude")
-            if listed[model] == 1 and model not in SUPPORTED_MODELS and not claude_on_vertex:
-                models[model] = ChatProviderModel(provider.name, wire, effort)
-    return models
+            if model not in SUPPORTED_MODELS and not claude_on_vertex:
+                choices[model, provider.name] = served
+    return choices
+
+
+def provider_models(ai_config: dict | None) -> dict[str, ChatProviderModel]:
+    from connectors.llm.providers import named_providers
+
+    listed = Counter(model for provider in named_providers(ai_config).values() for model in provider.models)
+    return {model: served for (model, _), served in provider_choices(ai_config).items() if listed[model] == 1}
+
+
+def configured_choices() -> dict[tuple[str, str], ChatProviderModel]:
+    return provider_choices(_ai_config())
+
+
+def chosen_provider(model: str, provider: str, *, ai_config: dict | None = None) -> ChatProviderModel:
+    from app.chat.copilot_choice import listed_models
+    from connectors.llm.runtime import runtime_enabled
+
+    served = provider_choices(_ai_config() if ai_config is None else ai_config).get((model, provider))
+    if (
+        served is None
+        or model not in listed_models()
+        or chat_model_block(served.wire, providers_on=enabled(), runtime_on=runtime_enabled())
+    ):
+        raise ChatProviderUnavailable("chat_provider_model_unknown", "The chosen provider no longer serves this model.")
+    return served
 
 
 def chat_model_block(wire: str, *, providers_on: bool, runtime_on: bool) -> ChatModelBlock | None:
@@ -329,7 +353,7 @@ def _credential(provider: Any) -> str:
     return key
 
 
-def resolve(model: str) -> ChatProviderTarget:
+def resolve(model: str, *, provider_name: str | None = None) -> ChatProviderTarget:
     from connectors.llm.providers import named_providers
 
     if not enabled():
@@ -338,7 +362,11 @@ def resolve(model: str) -> ChatProviderTarget:
             "model routing is off",
         )
     ai_config = _ai_config()
-    served = provider_models(ai_config).get(model)
+    served = (
+        chosen_provider(model, provider_name, ai_config=ai_config)
+        if provider_name is not None
+        else provider_models(ai_config).get(model)
+    )
     if served is None:
         raise ChatProviderUnavailable(
             "chat_provider_model_unknown",
@@ -348,5 +376,11 @@ def resolve(model: str) -> ChatProviderTarget:
     base_url = _endpoint(provider)
     upstream_model = f"{VERTEX_PUBLISHER}/{model}" if provider.kind == "vertex" and "/" not in model else model
     return ChatProviderTarget(
-        provider.name, provider.kind, served.wire, base_url, _credential(provider), upstream_model
+        provider.name,
+        provider.kind,
+        served.wire,
+        base_url,
+        _credential(provider),
+        upstream_model,
+        served.reasoning_effort,
     )

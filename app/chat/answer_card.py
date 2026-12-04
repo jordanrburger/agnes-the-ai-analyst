@@ -126,10 +126,6 @@ def data_as_of(table_refs: list[str], answered_at: datetime | str | None = None)
 
 
 def attach_card(sources: dict[str, Any], content: str, answered_at: datetime | str | None = None) -> None:
-    from app.switches import switch_value
-
-    if not switch_value("answer_card"):
-        return
     card = parse_card(content)
     if card is None:
         return

@@ -157,6 +157,10 @@ from cli.commands.agent_contact import contact_app, question_app  # noqa: E402
 agent_app.add_typer(contact_app, name="contact", rich_help_panel=_SECTION_ACCESS)
 agent_app.add_typer(question_app, name="question", rich_help_panel=_SECTION_RUNS)
 
+from cli.commands.agent_flag import flag_app  # noqa: E402
+
+agent_app.add_typer(flag_app, name="flag", rich_help_panel=_SECTION_RUNS)
+
 from cli.commands.agent_sharing_rules import exchange_app
 
 agent_app.add_typer(exchange_app, name="exchange", rich_help_panel=_SECTION_RUNS)
@@ -1062,8 +1066,8 @@ def delete_agent(
     """Delete an agent and revoke its access tokens.
 
     The default agent cannot be deleted — the server rejects that with
-    `default_agent_undeletable` — and neither can your personal agent
-    (`chief_of_staff_undeletable` or `personal_agent_undeletable`).
+    `default_agent_undeletable` — and neither can your artifact updates
+    agent while it is still separate (`personal_agent_undeletable`).
 
     Needs an interactive (web) sign-in; the server refuses personal access tokens.
     """
@@ -2020,7 +2024,7 @@ def ask(
     ctx: typer.Context,
     slug: str = typer.Argument(
         ...,
-        help="Agent slug, or the id of an agent shared with you; give only the prompt to ask your Chief of Staff",
+        help="Agent slug, or the id of an agent shared with you; give only the prompt to ask your Default agent",
         metavar="[SLUG]",
     ),
     prompt: str | None = typer.Argument(None, help="Prompt to send", show_default=False, metavar="PROMPT"),
@@ -2047,8 +2051,8 @@ def ask(
     """Ask an agent one question and print its answer.
 
     One-shot request/response over an agent (`POST /responses`). With only
-    a prompt (`agnes ask "<question>"`) it asks your Chief of Staff, the
-    personal agent bound to you, which answers with your own context,
+    a prompt (`agnes ask "<question>"`) it asks your Default agent, the
+    agent that works for you, which answers with your own context,
     connections and memory.
 
     A `200` is the answer, ready now. A `202` means the sync wait outran
@@ -2066,14 +2070,14 @@ def ask(
     if prompt is None and ctx.parent is not None and ctx.parent.info_name == "agent" and _LONE_SLUG.fullmatch(slug):
         typer.echo(
             f'Error: give a prompt: agnes agent ask {shlex.quote(slug)} "<prompt>". '
-            'To ask your Chief of Staff, use agnes ask "<question>".',
+            'To ask your Default agent, use agnes ask "<question>".',
             err=True,
         )
         raise typer.Exit(2)
     if prompt is None:
-        from cli.lib.chief_of_staff import chief_of_staff_slug
+        from cli.lib.chief_of_staff import my_agent_slug
 
-        prompt, slug, retry_cmd = slug, chief_of_staff_slug(), "agnes ask"
+        prompt, slug, retry_cmd = slug, my_agent_slug(), "agnes ask"
     else:
         retry_cmd = f"agnes agent ask {shlex.quote(slug)}"
     target = _resolve_runtime_ref(slug)

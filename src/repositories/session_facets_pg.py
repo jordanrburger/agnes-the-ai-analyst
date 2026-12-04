@@ -23,13 +23,15 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Engine
 
 from app.version import APP_VERSION
+from src.brain_testing.visibility import visible, visible_sql, with_run
+from src.instance_mirror.gate import own_clause
 from src.models.agents import Agent
 from src.models.rbac import User
 from src.models.session_facets import SessionFacet
 from src.models.session_taxonomy import SessionTaxonomyNode
 from src.models.session_topics import SessionTopic, SessionTopicAssignment
 from src.repositories.session_taxonomy_pg import (
-    CURRENT_SIGNAL_SQL,
+    current_signal_sql,
     not_private_only_sql,
     not_private_sql,
     started_by_sql,
@@ -78,26 +80,39 @@ def category_filter_sql(value: str, *, facet: str, param: str) -> tuple[str, dic
 
 MAX_SEARCH_TERMS = 8
 
-_ORPHANED_ANALYST_THREADS = sa.text(
-    "WITH analysed AS ("
-    "SELECT thread_id, extracted_at AS at FROM session_facets WHERE source = 'analyst' "
-    "UNION ALL SELECT thread_id, created_at FROM memory_signals "
-    "WHERE source = 'analyst' AND origin = 'session_analysis' "
-    "UNION ALL SELECT thread_id, updated_at FROM memory_signal_captures WHERE source = 'analyst' "
-    "UNION ALL SELECT thread_id, created_at FROM improvement_proposal_evidence "
-    "WHERE source = 'analyst' AND thread_id IS NOT NULL) "
-    'SELECT a.thread_id FROM analysed a WHERE a.thread_id COLLATE "C" > :after '
-    "GROUP BY a.thread_id HAVING max(a.at) < :before "
-    "AND NOT EXISTS (SELECT 1 FROM client_sessions s WHERE s.client = ANY(:clients) "
-    "AND s.client_session_id = a.thread_id) "
-    "AND NOT EXISTS (SELECT 1 FROM usage_session_summary u "
-    "WHERE u.session_id = a.thread_id OR u.session_file = a.thread_id) "
-    'ORDER BY a.thread_id COLLATE "C" LIMIT :limit'
-)
+
+def _orphaned_analyst_threads() -> sa.TextClause:
+    return sa.text(
+        "WITH analysed AS ("
+        "SELECT thread_id, extracted_at AS at FROM session_facets "
+        f"WHERE {visible_sql('session_facets')} AND source = 'analyst' "
+        "UNION ALL SELECT thread_id, created_at FROM memory_signals "
+        f"WHERE {visible_sql('memory_signals')} AND source = 'analyst' AND origin = 'session_analysis' "
+        "UNION ALL SELECT thread_id, updated_at FROM memory_signal_captures "
+        f"WHERE {visible_sql('memory_signal_captures')} AND source = 'analyst' "
+        "UNION ALL SELECT thread_id, created_at FROM improvement_proposal_evidence "
+        f"WHERE {visible_sql('improvement_proposal_evidence')} AND source = 'analyst' AND thread_id IS NOT NULL) "
+        'SELECT a.thread_id FROM analysed a WHERE a.thread_id COLLATE "C" > :after '
+        "GROUP BY a.thread_id HAVING max(a.at) < :before "
+        "AND NOT EXISTS (SELECT 1 FROM client_sessions s WHERE s.client = ANY(:clients) "
+        "AND s.client_session_id = a.thread_id) "
+        "AND NOT EXISTS (SELECT 1 FROM usage_session_summary u "
+        "WHERE u.session_id = a.thread_id OR u.session_file = a.thread_id) "
+        'ORDER BY a.thread_id COLLATE "C" LIMIT :limit'
+    )
 
 
 def _not_private() -> Any:
     return sa.text(not_private_sql(SessionFacet.__tablename__))
+
+
+def _readable() -> Any:
+    return sa.and_(_not_private(), visible(SessionFacet.__table__))
+
+
+def _own() -> Any:
+    table = SessionFacet.__table__
+    return own_clause(table, source=table.c.source, thread=table.c.thread_id)
 
 
 def _started_by() -> Any:
@@ -458,7 +473,9 @@ class SessionFacetsPgRepository:
         if not thread_ids:
             return {}
         table = SessionFacet.__table__
-        stmt = sa.select(table).where(sa.and_(table.c.source == source, table.c.thread_id.in_(list(thread_ids))))
+        stmt = sa.select(table).where(
+            sa.and_(table.c.source == source, table.c.thread_id.in_(list(thread_ids)), visible(table))
+        )
         with self._engine.connect() as conn:
             return {r.thread_id: dict(r._mapping) for r in conn.execute(stmt)}
 
@@ -489,7 +506,7 @@ class SessionFacetsPgRepository:
             return {}
         table = SessionFacet.__table__
         stmt = sa.select(table.c.thread_id, table.c.conversation_end, table.c.prompt_version).where(
-            table.c.source == source, table.c.thread_id.in_(thread_ids)
+            table.c.source == source, table.c.thread_id.in_(thread_ids), visible(table)
         )
         with self._engine.connect() as conn:
             return {r.thread_id: (r.conversation_end, r.prompt_version) for r in conn.execute(stmt)}
@@ -504,7 +521,7 @@ class SessionFacetsPgRepository:
         """
         table = SessionFacet.__table__
         stmt = sa.select(table.c.conversation_end, table.c.prompt_version).where(
-            sa.and_(table.c.source == source, table.c.thread_id == thread_id)
+            sa.and_(table.c.source == source, table.c.thread_id == thread_id, visible(table))
         )
         with self._engine.connect() as conn:
             row = conn.execute(stmt).first()
@@ -512,7 +529,7 @@ class SessionFacetsPgRepository:
 
     def count_rows(self, source: str | None) -> int:
         table = SessionFacet.__table__
-        stmt = sa.select(sa.func.count()).select_from(table).where(_not_private())
+        stmt = sa.select(sa.func.count()).select_from(table).where(_readable())
         if source:
             stmt = stmt.where(table.c.source == source)
         with self._engine.connect() as conn:
@@ -531,7 +548,7 @@ class SessionFacetsPgRepository:
         table = SessionFacet.__table__
 
         def _scoped(stmt):
-            stmt = stmt.where(_not_private())
+            stmt = stmt.where(_readable())
             if since is not None:
                 stmt = stmt.where(table.c.conversation_start >= since)
             if source:
@@ -675,7 +692,7 @@ class SessionFacetsPgRepository:
 
         table = SessionFacet.__table__
         stmt = sa.select(table.c.brain_definitions, table.c.task_succeeded, table.c.user_sentiment).where(
-            _not_private(),
+            _readable(),
             table.c.is_probe.is_(False),
             table.c.correct_refusal.isnot(True),
             sa.func.json_typeof(table.c.brain_definitions) == "array",
@@ -704,7 +721,7 @@ class SessionFacetsPgRepository:
         total = sa.func.count().label("total")
 
         def _scoped(stmt, terms: list[Any]):
-            stmt = stmt.where(_not_private(), table.c.is_probe.is_(False), table.c.correct_refusal.isnot(True), *terms)
+            stmt = stmt.where(_readable(), table.c.is_probe.is_(False), table.c.correct_refusal.isnot(True), *terms)
             if since is not None:
                 stmt = stmt.where(table.c.conversation_start >= since)
             if source:
@@ -758,7 +775,7 @@ class SessionFacetsPgRepository:
             table.c.conversation_start < until,
             table.c.is_probe.is_(False),
             table.c.correct_refusal.isnot(True),
-            _not_private(),
+            _readable(),
         ]
         if since is not None:
             terms.append(table.c.conversation_start >= since)
@@ -770,7 +787,7 @@ class SessionFacetsPgRepository:
             table.c.conversation_start.isnot(None),
             table.c.is_probe.is_(False),
             table.c.correct_refusal.isnot(True),
-            _not_private(),
+            _readable(),
         )
         with self._engine.connect() as conn:
             return conn.execute(stmt).scalar()
@@ -844,7 +861,7 @@ class SessionFacetsPgRepository:
             .where(table.c.conversation_start >= since)
             .where(table.c.is_probe.is_(False))
             .where(table.c.correct_refusal.isnot(True))
-            .where(_not_private())
+            .where(_readable())
             .where(*_audience_terms(started_by, user_id, agent_id))
         )
         if source:
@@ -934,7 +951,7 @@ class SessionFacetsPgRepository:
         table = SessionFacet.__table__
 
         def _filtered(stmt):
-            stmt = stmt.where(_not_private())
+            stmt = stmt.where(_readable())
             if since is not None:
                 stmt = stmt.where(table.c.conversation_start >= since)
             if source:
@@ -998,7 +1015,7 @@ class SessionFacetsPgRepository:
             pair.c.key.label("tool"),
             sa.func.sum(sa.cast(pair.c.value, sa.Integer)).label("calls"),
         ).select_from(table.join(pair, sa.true()))
-        stmt = stmt.where(_not_private())
+        stmt = stmt.where(_readable())
         if since is not None:
             stmt = stmt.where(table.c.conversation_start >= since)
         if source:
@@ -1046,7 +1063,7 @@ class SessionFacetsPgRepository:
             )
             .select_from(_with_paths(table))
             .where(sa.tuple_(table.c.source, table.c.thread_id).in_(wanted))
-            .where(_not_private())
+            .where(_readable())
         )
         with self._engine.connect() as conn:
             rows = conn.execute(stmt).mappings().all()
@@ -1095,7 +1112,9 @@ class SessionFacetsPgRepository:
         """
         table = SessionFacet.__table__
         terms: list[Any] = [
-            sa.text(not_private_only_sql(SessionFacet.__tablename__)) if include_held else _not_private()
+            sa.and_(sa.text(not_private_only_sql(SessionFacet.__tablename__)), visible(table))
+            if include_held
+            else _readable()
         ]
         if thread_id:
             terms.append(table.c.thread_id == thread_id)
@@ -1127,19 +1146,20 @@ class SessionFacetsPgRepository:
         if signal:
             terms.append(
                 sa.text(
-                    f"EXISTS (SELECT 1 FROM memory_signals ms WHERE ms.source = {table.name}.source "
-                    f"AND ms.thread_id = {table.name}.thread_id AND {CURRENT_SIGNAL_SQL} "
+                    f"EXISTS (SELECT 1 FROM memory_signals ms WHERE {visible_sql('ms')} "
+                    f"AND ms.source = {table.name}.source "
+                    f"AND ms.thread_id = {table.name}.thread_id AND {current_signal_sql()} "
                     "AND ms.signal_kind = :signal_kind)"
-                ).bindparams(signal_kind=signal)
+                ).bindparams(signal_kind=signal, **with_run())
             )
         if correct_refusal is not None:
             terms.append(table.c.correct_refusal.is_(True) if correct_refusal else table.c.correct_refusal.isnot(True))
         if memory_reached:
             terms.append(
                 sa.text(
-                    f"EXISTS (SELECT 1 FROM memory_item_usage u WHERE u.source = {table.name}.source "
-                    f"AND u.thread_id = {table.name}.thread_id)"
-                )
+                    f"EXISTS (SELECT 1 FROM memory_item_usage u WHERE {visible_sql('u')} "
+                    f"AND u.source = {table.name}.source AND u.thread_id = {table.name}.thread_id)"
+                ).bindparams(**with_run())
             )
         if since is not None:
             terms.append(table.c.conversation_start >= since)
@@ -1176,6 +1196,7 @@ class SessionFacetsPgRepository:
         memory_reached: bool = False,
         correct_refusal: bool | None = None,
         include_held: bool = False,
+        own_only: bool = False,
     ) -> list[dict[str, Any]]:
         """One page of rows, newest conversation first.
 
@@ -1215,6 +1236,8 @@ class SessionFacetsPgRepository:
             include_held=include_held,
         ):
             stmt = stmt.where(term)
+        if own_only:
+            stmt = stmt.where(_own())
         stmt = (
             stmt.order_by(sa.desc(table.c.conversation_start))
             .limit(max(1, min(limit, MAX_PAGE)))
@@ -1293,7 +1316,7 @@ class SessionFacetsPgRepository:
                 SessionFacet.task_summary,
                 SessionFacet.is_probe,
             )
-            .where(_not_private())
+            .where(_readable(), _own())
             .order_by(SessionFacet.source, SessionFacet.thread_id)
         )
         with self._engine.connect() as conn:
@@ -1319,7 +1342,8 @@ class SessionFacetsPgRepository:
                 table.c.is_probe.is_(False),
                 table.c.success_signal_source == "llm_verdict",
                 table.c.correct_refusal.is_(None),
-                _not_private(),
+                _readable(),
+                _own(),
                 *since,
             )
             .order_by(sa.desc(table.c.conversation_start), table.c.thread_id)
@@ -1373,7 +1397,7 @@ class SessionFacetsPgRepository:
             )
             .select_from(_with_paths(SessionFacet.__table__))
             .where(counted)
-            .where(_not_private())
+            .where(_readable(), _own())
             .where(SessionFacet.task_succeeded.is_(False))
             .where(SessionFacet.correct_refusal.isnot(True))
             .where(ended >= since)
@@ -1406,6 +1430,7 @@ class SessionFacetsPgRepository:
                 SessionFacet.failure_signatures,
                 sa.exists(sa.select(User.id).where(User.id == SessionFacet.user_id)).label("known_user"),
             )
+            .where(visible(SessionFacet.__table__), _own())
             .where(SessionFacet.failure_type == "capability_gap")
             .where(SessionFacet.task_succeeded.is_(False))
             .where(SessionFacet.correct_refusal.isnot(True))
@@ -1422,7 +1447,7 @@ class SessionFacetsPgRepository:
             sa.select(SessionFacet.thread_id, SessionFacet.extracted_at, SessionFacet.conversation_end)
             .where(SessionFacet.source == source)
             .where(SessionFacet.failure_signatures.is_(None))
-            .where(_not_private())
+            .where(_readable())
             .order_by(SessionFacet.extracted_at, SessionFacet.thread_id)
             .limit(limit)
         )
@@ -1454,7 +1479,7 @@ class SessionFacetsPgRepository:
         checked = sa.func.count(SessionFacet.failure_signatures)
         stmt = (
             sa.select(SessionFacet.source, sa.func.count().label("rows"), checked.label("checked"))
-            .where(_not_private())
+            .where(_readable())
             .group_by(SessionFacet.source)
         )
         with self._engine.connect() as conn:
@@ -1472,7 +1497,7 @@ class SessionFacetsPgRepository:
         stmt = (
             sa.select(SessionFacet)
             .where((SessionFacet.source == source) & (SessionFacet.thread_id == thread_id))
-            .where(_not_private())
+            .where(_readable())
         )
         with self._engine.connect() as conn:
             row = conn.execute(stmt).mappings().first()
@@ -1494,7 +1519,7 @@ class SessionFacetsPgRepository:
     def orphaned_analyst_threads(self, *, before: datetime, limit: int, after: str = "") -> list[str]:
         params = {"before": before, "limit": limit, "after": after, "clients": list(STORED_CLIENTS)}
         with self._engine.connect() as conn:
-            return list(conn.execute(_ORPHANED_ANALYST_THREADS, params).scalars())
+            return list(conn.execute(_orphaned_analyst_threads(), with_run(params)).scalars())
 
     def delete_threads(self, keys: Sequence[tuple[str, str]]) -> int:
         wanted = [(source, thread_id) for source, thread_id in dict.fromkeys(keys) if source and thread_id]

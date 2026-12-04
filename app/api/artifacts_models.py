@@ -89,6 +89,21 @@ class ArtifactReaderUrls(_Out):
     )
 
 
+class BrainOut(_Out):
+    state: Literal["added", "declined"] | None = None
+    result: Literal["added", "declined", "removed", "owner_only", "unchanged"]
+    domain_id: str | None = None
+    domain_label: str | None = None
+    listed_on_brain_page: bool = False
+    description: str | None = None
+    message: str
+
+
+class BrainUpdate(BaseModel):
+    added: bool
+    description: str | None = Field(default=None, max_length=2000)
+
+
 class ArtifactOut(ArtifactReaderUrls):
     """One artifact as the service hands it out (``_decorated``): the stored
     row without its password hash, plus ``password_active`` /
@@ -158,6 +173,21 @@ class ArtifactOut(ArtifactReaderUrls):
     remote_allowed: bool | None = None
     readership_enabled: bool | None = None
     live_cursors: bool | None = None
+    brain_state: Literal["added", "declined"] | None = Field(
+        default=None, description="Brain Artifact state: added, declined, or null when never decided."
+    )
+    brain_domain_id: str | None = None
+    brain_changed_at: Stamp | None = None
+    can_add_to_brain: bool | None = Field(
+        default=None, description="Whether the caller may add this artifact to the Brain (owner or admin)."
+    )
+    can_remove_from_brain: bool | None = Field(
+        default=None,
+        description="Whether the caller may take this artifact out of the Brain (owner, admin or a Domain Owner of its domain).",
+    )
+    brain: BrainOut | None = Field(
+        default=None, description="Only after a PATCH that carried brain or moved status: what happened to the Brain."
+    )
     share_generation: int | None = None
     data_generation: int | None = None
     public_snapshot_allowed: bool | None = None
@@ -284,6 +314,9 @@ class ArtifactViewerStatusBars(_Out):
     )
     expiry_warning_days: int = Field(
         description="How many days before an artifact expires readers are warned (artifacts.status_bars.expiry_warning_days)."
+    )
+    status_enabled: bool = Field(
+        description="Whether this instance uses Draft/Final status and valid-until dates (features.artifact_status)."
     )
 
 
@@ -435,6 +468,12 @@ class ArtifactDetail(ArtifactOut, ArtifactHeadSummary):
     cover_url: str | None = Field(
         default=None,
         description="Main-host path of the cover image (GET, read access); the h query parameter busts caches.",
+    )
+    brain_domain_label: str | None = Field(
+        default=None, description="Name of the Memory Domain a Brain Artifact was routed to; null means Company."
+    )
+    brain_available: bool | None = Field(
+        default=None, description="Whether this instance can add Final artifacts to the Brain."
     )
     offline_copies: bool | None = Field(
         default=None,
@@ -640,8 +679,8 @@ class ArtifactListResponse(_Out):
 
 
 class ArtifactFacetStatus(_Out):
-    draft: int
-    final: int
+    draft: int | None = Field(description="Null while the instance does not use Draft/Final.")
+    final: int | None = Field(description="Null while the instance does not use Draft/Final.")
     trashed: int
 
 
@@ -787,14 +826,32 @@ class ArtifactNotice(_Out):
     message: str
 
 
+class ArtifactPublishWarning(_Out):
+    code: Literal["row_check_unavailable"]
+    query: str | None = Field(
+        default=None, description="The query the row cap could not be checked for; null when none was checked."
+    )
+    reason_code: Literal[
+        "deadline", "engine_error", "no_account", "not_started", "not_checked_viewer_mode", "byte_limit"
+    ] = Field(description="Why the check did not run; never carries engine or query text.")
+    reason: str = Field(description="A fixed sentence for reason_code.")
+
+
 _COMPOSED_DESCRIPTION = (
     "Only when the version was published from parts: the hash of each part (design, behaviour, content, each "
     "dataset) and of the compiled page."
 )
 
 
+_WARNINGS_DESCRIPTION = (
+    "Live-data queries this publish could not check against their row cap: the publish went through and a "
+    "reader whose result is over the cap sees an error."
+)
+
+
 class ArtifactCreated(ArtifactOut):
     notices: list[ArtifactNotice] = Field(default_factory=list)
+    warnings: list[ArtifactPublishWarning] = Field(default_factory=list, description=_WARNINGS_DESCRIPTION)
     composed: dict[str, Any] | None = Field(default=None, description=_COMPOSED_DESCRIPTION)
 
 
@@ -808,6 +865,7 @@ class ArtifactVersionPublished(ArtifactVersion, ArtifactReaderUrls):
     head_version: int | None = None
     head_pinned: bool = False
     notices: list[ArtifactNotice] = Field(default_factory=list)
+    warnings: list[ArtifactPublishWarning] = Field(default_factory=list, description=_WARNINGS_DESCRIPTION)
     composed: dict[str, Any] | None = Field(default=None, description=_COMPOSED_DESCRIPTION)
 
 
@@ -858,7 +916,7 @@ class ArtifactDataContact(_Out):
 
 class ArtifactDataError(_Out):
     query: str | None = None
-    code: Literal["access_policy", "refresh_failed"]
+    code: Literal["access_policy", "refresh_failed", "row_cap_exceeded"]
     message: str = Field(description="An approved reader-facing sentence; never the error text of the query.")
 
 
@@ -899,15 +957,27 @@ class ArtifactFrameState(_Out):
     reason: Literal["session_ended", "sharing_changed", "queries_changed", "password_changed"] | None = None
 
 
-class ArtifactDataStatus(_Out):
-    """Live-data state of one version for the caller, as the reader host would answer that caller's frame."""
+class ArtifactQueryTiming(_Out):
+    result_duration_ms: int | None = Field(
+        default=None,
+        description="How long the run that produced the result shown took, in milliseconds; null when not measured.",
+    )
+    last_attempt_duration_ms: int | None = Field(
+        default=None,
+        description="How long the latest attempt took, failed ones included, in milliseconds; null when not measured.",
+    )
+    last_attempt_status: Literal["succeeded", "failed"] | None = Field(
+        default=None,
+        description="Whether the latest attempt produced the result shown; failed keeps an earlier result, if any.",
+    )
 
+
+class _ArtifactDataStatusFields(_Out):
     mode: Literal["none", "shared", "viewer"]
     version: int
     reader: Literal["self", "view_as", "non_interactive"] = Field(
         description="self: the person in their own browser session; anyone else gets no per-reader state."
     )
-    frame: ArtifactFrameState
     held: ArtifactDataHeld | None = None
     readers_note: str | None = Field(default=None, description="Managers only: which version readers see.")
     contact: ArtifactDataContact | None = None
@@ -925,8 +995,80 @@ class ArtifactDataStatus(_Out):
     last_error: ArtifactDataError | None = None
     refusals: list[ArtifactDataRefusal] = []
     missing_columns: list[ArtifactDataMissingColumn] = []
+    oldest_as_of: str | None = Field(
+        default=None, description="When the oldest numbers shown were fetched (their as_of, else their refresh)."
+    )
+    as_of_due: bool = Field(
+        default=False, description="The oldest numbers shown are older than one cadence or from an earlier UTC day."
+    )
+    failed_updates: list[str] = Field(
+        default_factory=list, description="Queries that still show numbers although their last update failed."
+    )
+    withheld: list[str] = Field(default_factory=list, description="Queries whose numbers are not shown.")
+    not_computed: list[str] = Field(default_factory=list, description="Queries with no numbers yet.")
     last_attempt: ArtifactDataAttempt | None = None
     refresh: ArtifactDataRefreshState | None = None
+
+
+class ArtifactDataStatus(_ArtifactDataStatusFields):
+    """Live-data state of one version for the caller, as the reader host would answer that caller's frame."""
+
+    frame: ArtifactFrameState
+
+
+class ArtifactLiveDataQueryStatus(ArtifactQueryTiming):
+    name: str
+    state: Literal["ready", "withheld", "failed", "refused", "not_run", "computed_on_read"] = Field(
+        description=(
+            "ready: a result is shown (last_attempt_status says whether the latest attempt failed); withheld: a "
+            "result exists but is not shown, and its counts and timing are hidden; failed: the latest attempt left "
+            "no result; refused: the caller's access refuses it; not_run: no attempt on record (for personal "
+            "results, none kept); computed_on_read: each read computes this query for you and nothing is kept."
+        )
+    )
+    row_count: int | None = None
+    refreshed_at: str | None = None
+    stale_seconds: int | None = Field(default=None, description="Age of the result shown, in seconds.")
+    last_attempt_at: str | None = None
+    error: ArtifactDataError | None = None
+    refusal_kind: str | None = None
+
+
+class ArtifactLiveDataStatus(_ArtifactDataStatusFields):
+    """Live-data state of one version for the calling person, token or agent, with each query's state and timing."""
+
+    scope: Literal["shared", "personal", "none"] = Field(
+        description=(
+            "shared: the artifact's one shared result; personal: the calling person's own results; none: nothing "
+            "this credential may observe."
+        )
+    )
+    reason: (
+        Literal[
+            "no_live_data",
+            "held",
+            "not_observable_to_this_credential",
+            "never_run",
+            "no_kept_result",
+            "version_not_current",
+            "computed_on_read",
+        ]
+        | None
+    ) = Field(
+        default=None,
+        description=(
+            "Why there is nothing to report: no_live_data (data mode none), held (the version's security check), "
+            "not_observable_to_this_credential (per-reader results belong to the person in their own browser "
+            "session), never_run (shared: no query ran under the current settings), no_kept_result (personal: "
+            "nothing is kept for you, because nothing ran yet or what ran has expired), version_not_current "
+            "(live data belongs to served_version, not the version asked for), computed_on_read (personal: each "
+            "read computes your numbers and nothing is kept, so there is no state to report)."
+        ),
+    )
+    served_version: int | None = Field(
+        default=None, description="The version whose live data readers get and this answer describes."
+    )
+    queries: list[ArtifactLiveDataQueryStatus] = []
 
 
 class ArtifactDataProgressFetch(_Out):
@@ -1133,16 +1275,25 @@ class ArtifactDataSettings(_Out):
     )
 
 
-class ArtifactDataQuery(_Out):
+class ArtifactDataQuery(ArtifactQueryTiming):
     name: str
     description: str | None = None
     max_rows: int | None = None
     refreshed_at: str | None = None
     stale_seconds: int | None = None
     row_count: int | None = None
-    truncated: bool | None = None
+    truncated: bool | None = Field(
+        default=None, description="Always false: a query over its row cap is an error, never part of its rows."
+    )
     last_error: str | None = None
+    error_code: str | None = Field(
+        default=None, description="row_cap_exceeded when the query returns more rows than its cap; no rows are shown."
+    )
     last_attempt_at: str | None = None
+    withheld: bool | None = Field(
+        default=None,
+        description="True when a result exists but is not shown to you; its counts and timing are hidden.",
+    )
     sql: str | None = Field(default=None, description="Editors only.")
     certified_query: str | None = Field(
         default=None, description="Editors only: the certified query this entry runs, by slug."
@@ -1173,6 +1324,14 @@ class ArtifactDataQuery(_Out):
     )
     stale: bool | None = Field(default=None, description="True when an earlier result is shown after a failed run.")
     run_date: str | None = Field(default=None, description="The UTC date the fetch arguments were resolved for.")
+    as_of: str | None = Field(
+        default=None,
+        description="Certified entries with MCP inputs: when the shown numbers' data was fetched (data_as_of).",
+    )
+    attempt: dict[str, Any] | None = Field(
+        default=None,
+        description="Set when the latest refresh failed and the earlier result is still shown: {at, state, reason}.",
+    )
     missing_columns: dict[str, list[str]] | None = Field(
         default=None,
         description="Columns of a certified query's MCP inputs that no row of your answer had, by input name.",
@@ -1236,15 +1395,23 @@ class ArtifactVerificationDetail(_Out):
     dependencies: list[dict[str, Any]] = Field(default_factory=list)
 
 
-class ArtifactDataSnapshot(_Out):
+class ArtifactDataSnapshot(ArtifactQueryTiming):
     columns: list[Any] | None = None
     rows: list[Any] | None = None
     row_count: int | None = None
-    truncated: bool | None = None
+    truncated: bool | None = Field(
+        default=None, description="Always false: a query over its row cap is an error, never part of its rows."
+    )
     refreshed_at: str | None = None
     stale_seconds: int | None = None
     generation: int | None = None
     last_error: str | None = None
+    error_code: str | None = Field(
+        default=None,
+        description="row_cap_exceeded when this query returns more rows than its cap: no rows, the reason in "
+        "last_error, sibling queries unaffected.",
+    )
+    hint: str | None = Field(default=None, description="What to change when error_code is set.")
     verification: ArtifactVerification | None = None
     verification_detail: ArtifactVerificationDetail | None = Field(
         default=None,
@@ -1261,6 +1428,13 @@ class ArtifactDataResponse(_Out):
     next_allowed_at: str | None = None
     fetches: list[ArtifactDataFetch] | None = Field(
         default=None, description="The MCP tool fetches the queries over fetches read (viewer data mode only)."
+    )
+    computed_on_read: bool | None = Field(
+        default=None,
+        description=(
+            "True when each read computes the caller's own numbers (viewer data mode): nothing is kept, no "
+            "refresh is offered, and the numbers come from GET .../data/{name}."
+        ),
     )
     snapshots: dict[str, ArtifactDataSnapshot | None]
 
@@ -1352,7 +1526,7 @@ class ArtifactErrorConnection(_Out):
     label: str = Field(description="The connection's display name.")
 
 
-class ArtifactQueryResult(_Out):
+class ArtifactQueryResult(ArtifactQueryTiming):
     artifact_id: str | None = None
     title: str | None = Field(default=None, description="The artifact's title — author-written, untrusted text.")
     share_id: str | None = None
@@ -1363,7 +1537,10 @@ class ArtifactQueryResult(_Out):
     rows: list[Any]
     row_count: int
     truncated: bool
-    refreshed_at: str | None = None
+    refreshed_at: str | None = Field(
+        default=None,
+        description="When the result shown was computed; null when the query failed and no result is shown.",
+    )
     description: str | None = None
     error: str | None = None
     error_connection: ArtifactErrorConnection | None = Field(
@@ -1373,7 +1550,9 @@ class ArtifactQueryResult(_Out):
             "(credential_missing or credential_expired)."
         ),
     )
-    stale_seconds: int | None = None
+    stale_seconds: int | None = Field(
+        default=None, description="Age of a kept result, in seconds; absent when the read computed it."
+    )
     complete: bool | None = Field(
         default=None, description="Queries over MCP tool fetches: false when the fetched data may be incomplete."
     )
@@ -1381,7 +1560,28 @@ class ArtifactQueryResult(_Out):
         default=None, description="Queries over fetches: {complete, reason, fetches: {name: {complete, pages, rows}}}."
     )
     stale: bool | None = Field(default=None, description="Queries over fetches: an earlier result after a failed run.")
-    run_date: str | None = Field(default=None, description="Queries over fetches: the UTC date the run resolved.")
+    run_date: str | None = Field(
+        default=None, description="Queries over fetches and per-reader catalog queries: the UTC date the run resolved."
+    )
+    as_of: str | None = Field(
+        default=None,
+        description=(
+            "Per-reader results: when the shown numbers' data was current (data_as_of of a certified entry or an "
+            "approved metric where known, else when the result was computed)."
+        ),
+    )
+    due: bool | None = Field(
+        default=None,
+        description=(
+            "Per-reader kept results: true when the kept result is older than one refresh period or from an "
+            "earlier UTC day; reads answer from the kept result and never refresh it. Absent when the read computed "
+            "the result."
+        ),
+    )
+    attempt: dict[str, Any] | None = Field(
+        default=None,
+        description="Set when the latest refresh failed and the earlier result is still shown: {at, state, reason}.",
+    )
     refusal: dict[str, Any] | None = Field(
         default=None, description="Queries over fetches: why no numbers are shown (kind, source)."
     )
@@ -1417,8 +1617,10 @@ class ArtifactFilteredRunRequest(BaseModel):
     )
 
 
-class ArtifactFilteredRun(_Out):
-    run_key: str
+class ArtifactFilteredRun(ArtifactQueryTiming):
+    run_key: str = Field(
+        description="The run; a fresh-... key names a run computed on read, which is not kept and cannot be polled."
+    )
     status: str = Field(description="running, ready or failed.")
     name: str | None = None
     result_url: str | None = None
@@ -1439,6 +1641,11 @@ class ArtifactFilteredRun(_Out):
         description="The effective filters and resolved time range, or the resolved parameters (`params`).",
     )
     error: str | None = None
+    error_code: str | None = Field(
+        default=None,
+        description="On a failed run: row_cap_exceeded when the result would exceed the query's row cap, "
+        "result_too_large when it reached the byte limit first; a run computed on read names every failure's code.",
+    )
     verification: ArtifactVerification | None = None
     verification_detail: ArtifactVerificationDetail | None = None
     title: str | None = Field(default=None, description="The artifact's title — author-written, untrusted text.")
@@ -1452,6 +1659,12 @@ class ArtifactFilteredRun(_Out):
 class ArtifactCommentMention(_Out):
     user_id: str
     name: str | None = None
+
+
+class ArtifactCommentReactions(_Out):
+    counts: dict[str, int] = Field(description="How many people gave each reaction: `up`, `down`, `heart`.")
+    names: dict[str, list[str]] = Field(description="The display names of the people behind each count.")
+    mine: Literal["up", "down", "heart"] | None = Field(default=None, description="The caller's own reaction.")
 
 
 class ArtifactMentionablePerson(_Out):
@@ -1472,6 +1685,8 @@ class ArtifactCommentReply(_Imported):
     author_name: str | None = None
     created_at: Stamp | None = None
     mentions: list[ArtifactCommentMention] | None = None
+    reactions: ArtifactCommentReactions | None = None
+    mine: bool | None = None
     artifact_title: str | None = None
     url: str | None = None
 
@@ -1498,6 +1713,7 @@ class ArtifactCommentThread(_Imported):
     origin: str | None = None
     replies: list[ArtifactCommentReply] | None = None
     mentions: list[ArtifactCommentMention] | None = None
+    reactions: ArtifactCommentReactions | None = None
     mine: bool | None = None
     anchor_stale: bool | None = Field(
         default=None,
@@ -1799,7 +2015,7 @@ class DesignSystemCreated(DesignSystemOut):
 class ArtifactLinkItem(_Out):
     id: str
     title: str
-    status: str
+    status: str | None
     kind: str = Field(description="reference (found in the document's own links) or related (added by hand).")
     source_version: int | None = Field(
         default=None, description="For a reference: the version of the linking artifact the link was found in."
@@ -2006,7 +2222,7 @@ class ArtifactReviewTrashResponse(_Out):
 class ArtifactRelatedCreated(_Out):
     id: str
     title: str
-    status: str
+    status: str | None
     created: bool
 
 

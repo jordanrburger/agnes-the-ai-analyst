@@ -93,6 +93,58 @@ for _route in list(router.routes):
 del _route
 
 
+class CollectionExtractJob(BaseModel):
+    job_id: str
+    status: str
+
+
+class CollectionExtractResult(CollectionExtractJob):
+    jobs: List[CollectionExtractJob]
+
+
+@router.post(
+    "/collections/{collection_id}/extract",
+    status_code=202,
+    response_model=CollectionExtractResult,
+    dependencies=[Depends(require_admin), Depends(refuse_agent_surface_credential)],
+)
+def graph_collection_extract(
+    collection_id: str, user: dict = Depends(require_admin_all_surface)
+) -> CollectionExtractResult:
+    from app.api.facts_run_options import facts_run_plan
+    from connectors.sharepoint.facts_extraction import enqueue_facts_extraction_passes
+    from src.facts.collection_scope import ledger_key, requires_reader_scope
+    from src.repositories import file_corpora_repo, use_pg
+    from src.sharepoint_access.connection_removal import collection_routed
+
+    if not use_pg():
+        raise HTTPException(status_code=501, detail="requires_postgres_backend")
+    if file_corpora_repo().get(collection_id) is None:
+        raise HTTPException(status_code=404, detail="collection_not_found")
+    if requires_reader_scope(collection_id):
+        raise HTTPException(status_code=409, detail="managed_document_graph_ingest_unavailable")
+    if collection_routed(collection_id):
+        raise HTTPException(status_code=409, detail={"error": "collection_fed_by_sharepoint"})
+    facts_run_plan(ledger_key(collection_id), None)
+    jobs = enqueue_facts_extraction_passes(ledger_key(collection_id))
+    if all(job["deduped"] for job in jobs):
+        raise HTTPException(
+            status_code=409, detail={"error": "facts_extraction_already_running", "job_id": jobs[0]["id"]}
+        )
+    user_id, _email = identity_for_audit(user)
+    log_safe(
+        user_id=user_id,
+        action="graph.collection.extract",
+        resource=f"collection:{collection_id}",
+        params={"jobs": len(jobs)},
+    )
+    return CollectionExtractResult(
+        job_id=jobs[0]["id"],
+        status=jobs[0]["status"],
+        jobs=[CollectionExtractJob(job_id=job["id"], status=job["status"]) for job in jobs],
+    )
+
+
 class AliasProvenanceRebuildRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

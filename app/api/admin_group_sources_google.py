@@ -12,6 +12,7 @@ from app.auth.access import require_admin
 from app.auth.group_sources import google, google_config
 from app.auth.rate_limit import limiter as _rate_limiter
 from app.auth.super_admin import require_super_admin
+from app.instance_config import get_instance_brand_short, with_brand
 from src.audit_helpers import log_safe
 
 
@@ -29,7 +30,7 @@ RESOURCE = "group_source:google"
 SCOPE = "admin.directory.group.readonly"
 
 _HINTS = {
-    "not_configured": "Enter the Workspace admin address, and store a service-account key or run Agnes on GCP with a service account.",
+    "not_configured": "Enter the Workspace admin address, and store a service-account key or run {brand} on GCP with a service account.",
     "bad_key": "The stored service-account key cannot be used. Store the JSON key file of the service account again.",
     "delegation_denied": f"Google refused to let the service account impersonate the admin. Add its client ID under Domain-wide delegation in the Workspace admin console with the scope {SCOPE}.",
     "token_rejected": "Google did not issue a token. Check the admin address, the service account and the server clock.",
@@ -137,7 +138,7 @@ def _it_request(key: dict | None, subject: str) -> str:
         "Google Workspace access for reading group memberships\n"
         "1. Google Cloud console > IAM > Service accounts: create a service account (or reuse one) in a project "
         "where the Admin SDK API is enabled.\n"
-        "2. Either create a JSON key for it and send the file back, or, when Agnes runs on GCP, attach the service "
+        f"2. Either create a JSON key for it and send the file back, or, when {get_instance_brand_short()} runs on GCP, attach the service "
         "account to the VM and grant it the Service Account Token Creator role on itself (no key needed).\n"
         "3. Workspace admin console > Security > API controls > Domain-wide delegation > Add new: the service "
         f"account's client ID{f' ({client_id})' if client_id else ''} with the scope "
@@ -186,7 +187,7 @@ def _probe_result(result: google.ProbeResult, *, enabled: bool) -> GoogleTestRes
         ok=result.ok,
         enabled=enabled,
         error_code=result.error_code,
-        hint=_HINTS.get(result.error_code) or result.error_detail,
+        hint=with_brand(hint) if (hint := _HINTS.get(result.error_code) or result.error_detail) else hint,
         login=result.login,
         groups=[GoogleTestGroup(email=g.email, matches_prefix=g.matches_prefix) for g in result.groups],
         admin_group=GoogleAdminGroupReport(
@@ -194,7 +195,7 @@ def _probe_result(result: google.ProbeResult, *, enabled: bool) -> GoogleTestRes
             in_groups=admin.in_groups,
             matches_prefix=admin.matches_prefix,
             error_code=admin.error_code,
-            hint=_HINTS.get(admin.error_code, ""),
+            hint=with_brand(_HINTS.get(admin.error_code, "")),
         )
         if admin
         else None,

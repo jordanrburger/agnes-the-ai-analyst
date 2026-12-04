@@ -64,6 +64,7 @@ from typing import Any, Literal
 from fastapi import HTTPException
 
 from app.auth.group_sources import group_labels
+from app.auth.session_principal import Principal
 from app.resource_types import ResourceType
 
 logger = logging.getLogger(__name__)
@@ -176,7 +177,7 @@ class StackResolver:
         self.conn = conn
         self._memoize_reads = memoize_reads
         self._group_ids_by_user: dict[str, list[str]] = {}
-        self._grant_rows: dict[tuple[tuple[str, ...], str], list[dict]] = {}
+        self._grant_rows: dict[tuple[tuple[str, ...], str, bool], list[dict]] = {}
         self._group_names: dict[str, str] | None = None
 
     # -- Repo accessors (honor the conn escape hatch) ----------------------
@@ -273,16 +274,27 @@ class StackResolver:
             self._group_ids_by_user[user_id] = list(self._members_repo().list_groups_for_user(user_id))
         return list(self._group_ids_by_user[user_id])
 
-    def _grants_for_groups(self, group_ids, resource_type: ResourceType) -> list[dict]:
+    def _reaches_everyone(self, user_id: str) -> bool:
+        from app.auth.access import _reaches_everyone_scope
+
+        return _reaches_everyone_scope(user_id, self.conn)
+
+    def _grants_for_groups(self, group_ids, resource_type: ResourceType, include_everyone: bool) -> list[dict]:
         if not self._memoize_reads:
             return self._request_read(
-                ("stack_grant_rows", tuple(group_ids), str(resource_type)),
+                ("stack_grant_rows", tuple(group_ids), str(resource_type), include_everyone),
                 self._grants_repo(),
-                lambda repo: list(repo.list_for_groups(list(group_ids), str(resource_type))),
+                lambda repo: list(
+                    repo.list_for_groups(list(group_ids), str(resource_type), include_everyone=include_everyone)
+                ),
             )
-        key = (tuple(sorted(group_ids)), str(resource_type))
+        key = (tuple(sorted(group_ids)), str(resource_type), include_everyone)
         if key not in self._grant_rows:
-            self._grant_rows[key] = list(self._grants_repo().list_for_groups(list(group_ids), str(resource_type)))
+            self._grant_rows[key] = list(
+                self._grants_repo().list_for_groups(
+                    list(group_ids), str(resource_type), include_everyone=include_everyone
+                )
+            )
         return self._grant_rows[key]
 
     def _group_name_map(self) -> dict[str, str]:
@@ -294,7 +306,7 @@ class StackResolver:
             }
         return self._group_names
 
-    def _grants(self, group_ids: list[str], resource_type: ResourceType) -> tuple[set, set]:
+    def _grants(self, user_id: str, group_ids: list[str], resource_type: ResourceType) -> tuple[set, set]:
         """Split (required, available) resource_id sets for the audience.
 
         NOT short-circuited on an empty group set. An everyone-scoped grant
@@ -304,7 +316,7 @@ class StackResolver:
         group nobody could be outside of; since 0098 it discards exactly the
         audience the scope exists to express, for `data_package` among others.
         """
-        rows = self._grants_for_groups(group_ids, resource_type)
+        rows = self._grants_for_groups(group_ids, resource_type, self._reaches_everyone(user_id))
         required_ids = {r["resource_id"] for r in rows if r.get("requirement") == "required"}
         available_ids = {r["resource_id"] for r in rows if r.get("requirement") == "available"}
         # Required-beats-available OR rule — if an id appears in both
@@ -333,7 +345,7 @@ class StackResolver:
             group_ids = self._user_group_ids(user_id)
             if not group_ids:
                 return {}
-            rows = self._grants_for_groups(group_ids, resource_type)
+            rows = self._grants_for_groups(group_ids, resource_type, self._reaches_everyone(user_id))
             if not rows:
                 return {}
             names = self._group_name_map()
@@ -393,7 +405,7 @@ class StackResolver:
             return entries
         user_id = user_id_or_principal
         groups = self._user_group_ids(user_id)
-        required_ids, available_ids = self._grants(groups, resource_type)
+        required_ids, available_ids = self._grants(user_id, groups, resource_type)
         raw_subscribed = self._subscribed_ids(user_id, resource_type)
         # Admin god-mode: zombie-subscription protection doesn't apply —
         # admin sees all their actual subscriptions even without a grant.
@@ -427,16 +439,26 @@ class StackResolver:
             e.materialized = e.id in required_ids or e.id in materialized_ids
         return entries
 
-    def browse(self, user_id: str, resource_type: ResourceType) -> list[ResourceEntry]:
+    def browse(
+        self, user_id: str, resource_type: ResourceType, *, principal: Principal | None = None
+    ) -> list[ResourceEntry]:
         """All resources the user could see — required + available. Every
         entry is ``in_stack=True`` (auto-membership); ``materialized`` tells
         the UI whether it's ALSO downloaded locally, driving the
         Download/Remove-local-copy affordance. Admin uses
         :meth:`browse_admin` for the full list; this method stays
-        grants-based so non-admin browse is correct."""
+        grants-based so non-admin browse is correct.
+
+        For a restricted principal, the intersection supplies the visible
+        ids. The person's grants and subscriptions supply the display tier
+        and local-copy state for those rows."""
         groups = self._user_group_ids(user_id)
-        required_ids, available_ids = self._grants(groups, resource_type)
-        all_ids = required_ids | available_ids
+        required_ids, available_ids = self._grants(user_id, groups, resource_type)
+        all_ids = (
+            set(principal.intersection.get(resource_type.value, ()))
+            if principal is not None
+            else required_ids | available_ids
+        )
         subscribed_ids = self._subscribed_ids(user_id, resource_type)
         entries = self._fetch_entries(resource_type, all_ids, required_ids)
         from app.instance_config import get_stack_auto_membership
@@ -483,7 +505,7 @@ class StackResolver:
         else:
             raise ValueError(f"browse_admin does not support resource_type={resource_type!r}")
         groups = self._user_group_ids(user_id)
-        required_ids, available_ids = self._grants(groups, resource_type)
+        required_ids, available_ids = self._grants(user_id, groups, resource_type)
         subscribed_ids = self._subscribed_ids(user_id, resource_type)
         # Admins author drafts, so their own Browse is the one surface that
         # must still show them (see HIDDEN_STATUSES).
@@ -511,7 +533,7 @@ class StackResolver:
         """True iff ANY of the user's groups has a ``required`` grant for
         this resource (required-beats-available OR rule)."""
         groups = self._user_group_ids(user_id)
-        required_ids, _ = self._grants(groups, resource_type)
+        required_ids, _ = self._grants(user_id, groups, resource_type)
         return resource_id in required_ids
 
     def add_to_stack(

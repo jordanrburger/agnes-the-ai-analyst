@@ -14,6 +14,7 @@ from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
 from src.sql_ident import quote_ident
+from src.data_apps.approval_wording import ApprovalWording, ApprovalWordingError, parse_approval
 
 VIEWS_FILE = "agnes-config/views.json"
 VIEWS_FILE_MAX_BYTES = 262144
@@ -31,19 +32,24 @@ MAX_STRING_VALUE_CHARS = 1000
 DEFAULT_ROW_LIMIT = 1000
 HARD_MAX_ROW_LIMIT = 5000
 PARAMETER_TYPES = ("string", "number", "date")
-MAX_ACTIONS = 20
-MAX_SIGNAL_KINDS = 20
 MAX_ONE_OF = 100
 MAX_UI_TARGETS = 30
 UI_TARGET_KINDS = ("navigate", "open", "fill", "click")
 UI_KEYS = frozenset({"targets"})
 UI_TARGET_KEYS = frozenset({"name", "description", "kind", "parameters", "destructive", "tab"})
 MAX_IDENTITY_HEADERS = 10
+MAX_PROGRESS = 10
+MAX_TRUST_TABS = 50
+MAX_TRUST_LABELS = 200
+TRUST_LABEL_MAX = 80
+PERIOD_FORMATS = ("YYYYMM", "YYYY-MM")
 ACTION_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 IDENTITY_FIELDS = ("email", "name", "id", "agent", "acting_as")
 
 _NAME = re.compile(r"[a-z][a-z0-9_-]{0,63}")
 _PARAM_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
+_LOCATION_KEY = re.compile(r"[a-z][a-z0-9_]{0,31}")
+VIEWER_KEYS = frozenset({"tab", "chat", "settings", "ops", "ask", "flag"})
 _TAB_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 _NUMERIC = re.compile(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?")
 _ENCODED_PATH_CHAR = re.compile(r"%(?:2e|2f|5c)", re.IGNORECASE)
@@ -123,6 +129,7 @@ class MetricDeclaration:
     description: str
     unit: str = ""
     view: str = ""
+    action: str = ""
     warning: int | float | None = None
     critical: int | float | None = None
     direction: str = ""
@@ -134,6 +141,8 @@ class MetricDeclaration:
             out["unit"] = self.unit
         if self.view:
             out["view"] = self.view
+        if self.action:
+            out["action"] = self.action
         thresholds = {k: v for k, v in (("warning", self.warning), ("critical", self.critical)) if v is not None}
         if thresholds:
             out["thresholds"] = thresholds
@@ -173,6 +182,7 @@ class ActionDeclaration:
     parameters: tuple[ViewParameter, ...]
     tab: str = ""
     read_only: bool = False
+    approval: ApprovalWording | None = None
 
     def public(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -184,6 +194,63 @@ class ActionDeclaration:
         }
         if self.tab:
             out["tab"] = self.tab
+        if self.approval is not None:
+            out["approval"] = self.approval.public()
+        return out
+
+
+@dataclass(frozen=True)
+class ProgressDeclaration:
+    """How far along a report is for a month, from one of the app's read actions.
+
+    ``report`` matches the ``report`` agents put on their flags (``close``), so the server can show the
+    app's own progress next to the flags for that report and month.
+    """
+
+    report: str
+    action: str
+    period_parameter: str
+    period_format: str = "YYYY-MM"
+
+    def public(self) -> dict[str, Any]:
+        return {
+            "report": self.report,
+            "action": self.action,
+            "period_parameter": self.period_parameter,
+            "period_format": self.period_format,
+        }
+
+
+@dataclass(frozen=True)
+class TrustDeclaration:
+    """Whether the data behind a month's numbers can be trusted, from one of the app's read actions.
+
+    The action answers ``ok``, ``stale`` (imported too long ago) or ``blocked`` (a company's data for
+    the month is missing or a data check failed). The server asks it for the pages in ``tabs`` and shows
+    an Old data bar or a Not ready stop above them. ``month_parameter`` names the plain parameter
+    the app reports for the month on screen; ``details_tab`` and ``sources_tab`` are where the
+    person goes to see what failed and where the data comes from. ``labels`` turns the app's
+    company codes into names, ``currency`` formats amounts in the reasons.
+    """
+
+    action: str
+    period_parameter: str
+    period_format: str = "YYYY-MM"
+    tabs: tuple[str, ...] = ()
+    month_parameter: str = ""
+    details_tab: str = ""
+    sources_tab: str = ""
+    labels: tuple[tuple[str, str], ...] = ()
+    currency: str = ""
+
+    def label(self, code: str) -> str:
+        return next((name for key, name in self.labels if key == code), code)
+
+    def public(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"tabs": list(self.tabs)}
+        for key in ("month_parameter", "details_tab", "sources_tab"):
+            if getattr(self, key):
+                out[key] = getattr(self, key)
         return out
 
 
@@ -210,19 +277,6 @@ class UiTargetDeclaration:
 
 
 @dataclass(frozen=True)
-class SignalKindDeclaration:
-    kind: str
-    label: str
-    description: str = ""
-
-    def public(self) -> dict[str, str]:
-        out = {"kind": self.kind, "label": self.label}
-        if self.description:
-            out["description"] = self.description
-        return out
-
-
-@dataclass(frozen=True)
 class ViewsDeclaration:
     views: tuple[ViewDeclaration, ...]
     tabs: tuple[TabDeclaration, ...]
@@ -231,13 +285,12 @@ class ViewsDeclaration:
     charts: tuple[ChartDeclaration, ...] = ()
     actions: tuple[ActionDeclaration, ...] = ()
     identity_headers: tuple[tuple[str, str], ...] = ()
-    signals: tuple[SignalKindDeclaration, ...] = ()
-    signals_source: str = ""
-
-    def get_signal_kind(self, kind: str) -> SignalKindDeclaration | None:
-        return next((s for s in self.signals if s.kind == kind), None)
-
     ui_targets: tuple[UiTargetDeclaration, ...] = ()
+    progress: tuple[ProgressDeclaration, ...] = ()
+    trust: TrustDeclaration | None = None
+
+    def get_progress(self, report: str) -> ProgressDeclaration | None:
+        return next((p for p in self.progress if p.report == report), None)
 
     def get_ui_target(self, name: str) -> UiTargetDeclaration | None:
         return next((t for t in self.ui_targets if t.name == name), None)
@@ -416,13 +469,26 @@ def _tab_ref(raw: dict[str, Any], code: str, **detail: Any) -> str:
     return value
 
 
+def _safe_tab_query(query: str) -> bool:
+    if any(c in query for c in ("\\", "#", "?")) or any(ord(c) < 33 for c in query):
+        return False
+    try:
+        decoded = unquote(query, errors="strict")
+    except UnicodeDecodeError:
+        return False
+    return not any(c in decoded for c in ("\\", "#")) and not any(ord(c) < 32 for c in decoded)
+
+
 def _safe_tab_path(path: Any) -> bool:
+    if not isinstance(path, str) or len(path) > 500:
+        return False
+    path, mark, query = path.partition("?")
+    if mark and not _safe_tab_query(query):
+        return False
     if (
-        not isinstance(path, str)
-        or not path.startswith("/")
+        not path.startswith("/")
         or path.startswith("//")
-        or len(path) > 500
-        or any(c in path for c in ("\\", "?", "#"))
+        or any(c in path for c in ("\\", "#"))
         or any(ord(c) < 32 for c in path)
         or _ENCODED_PATH_CHAR.search(path)
     ):
@@ -471,6 +537,11 @@ def _parse_metric(raw: Any) -> MetricDeclaration:
     view = raw.get("view", "")
     if not isinstance(view, str):
         raise _invalid("metric_invalid", metric=name, field="view")
+    action = raw.get("action", "")
+    if not isinstance(action, str):
+        raise _invalid("metric_invalid", metric=name, field="action")
+    if view and action:
+        raise _invalid("metric_source_ambiguous", metric=name)
     direction = raw.get("direction", "")
     if direction != "" and direction not in DIRECTIONS:
         raise _invalid("metric_invalid", metric=name, field="direction", allowed=list(DIRECTIONS))
@@ -488,6 +559,7 @@ def _parse_metric(raw: Any) -> MetricDeclaration:
         description=description,
         unit=unit,
         view=view,
+        action=action,
         warning=values["warning"],
         critical=values["critical"],
         direction=direction,
@@ -601,6 +673,10 @@ def _parse_action(raw: Any) -> ActionDeclaration:
         raise _invalid("action_invalid", action=name, field="read_only")
     if method.upper() == "GET" and not read_only:
         raise _invalid("action_get_requires_read_only", action=name)
+    try:
+        approval = parse_approval(raw.get("approval"), name, [p.name for p in parameters])
+    except ApprovalWordingError as exc:
+        raise _invalid(exc.code, **exc.detail) from exc
     return ActionDeclaration(
         name=name,
         description=description,
@@ -609,50 +685,8 @@ def _parse_action(raw: Any) -> ActionDeclaration:
         parameters=parameters,
         tab=tab,
         read_only=read_only,
+        approval=approval,
     )
-
-
-def _parse_signal_kind(raw: Any) -> SignalKindDeclaration:
-    if not isinstance(raw, dict):
-        raise _invalid("signal_kind_invalid", expected="each signal kind is an object")
-    kind = raw.get("kind")
-    if not isinstance(kind, str) or not _NAME.fullmatch(kind):
-        raise _invalid("signal_kind_invalid", field="kind")
-    label = _text(raw, "label", "signal_kind_invalid", MAX_LABEL_CHARS, kind=kind)
-    if not label:
-        raise _invalid("signal_kind_invalid", kind=kind, field="label")
-    description = _text(raw, "description", "signal_kind_invalid", MAX_DESCRIPTION_CHARS, kind=kind)
-    return SignalKindDeclaration(kind=kind, label=label, description=description)
-
-
-def _parse_signals(raw: Any, actions: tuple[ActionDeclaration, ...]) -> tuple[tuple[SignalKindDeclaration, ...], str]:
-    if raw is None:
-        return (), ""
-    source = ""
-    if isinstance(raw, dict):
-        unknown = sorted(str(k) for k in set(raw) - {"kinds", "source"})
-        if unknown:
-            raise _invalid("signals_invalid", keys=unknown, allowed=["kinds", "source"])
-        source = raw.get("source", "")
-        if not isinstance(source, str):
-            raise _invalid("signals_source_invalid", field="source")
-        raw = raw.get("kinds", [])
-    if source:
-        action = next((a for a in actions if a.name == source), None)
-        if action is None or not action.read_only:
-            raise _invalid("signals_source_invalid", source=source, expected="a declared action with read_only true")
-    return _parse_signal_kinds(raw), source
-
-
-def _parse_signal_kinds(raw: Any) -> tuple[SignalKindDeclaration, ...]:
-    if not isinstance(raw, list):
-        raise _invalid("views_file_invalid_shape", expected='"signals" is a list of kinds or {"kinds", "source"}')
-    if len(raw) > MAX_SIGNAL_KINDS:
-        raise _invalid("views_file_too_many_signal_kinds", max=MAX_SIGNAL_KINDS)
-    kinds = tuple(_parse_signal_kind(k) for k in raw)
-    if len({k.kind for k in kinds}) != len(kinds):
-        raise _invalid("signal_kind_duplicate")
-    return kinds
 
 
 def _parse_ui_target(raw: Any) -> UiTargetDeclaration:
@@ -736,6 +770,119 @@ def _parse_identity_headers(raw: Any) -> tuple[tuple[str, str], ...]:
     return tuple(out)
 
 
+def _parse_progress(raw: Any, actions: tuple[ActionDeclaration, ...]) -> tuple[ProgressDeclaration, ...]:
+    if raw is None:
+        return ()
+    if not isinstance(raw, list) or len(raw) > MAX_PROGRESS:
+        raise _invalid("views_file_invalid_shape", expected='"progress" is a list', max=MAX_PROGRESS)
+    out: list[ProgressDeclaration] = []
+    for item in raw:
+        if not isinstance(item, dict) or set(item) - {"report", "action", "period_parameter", "period_format"}:
+            raise _invalid("progress_invalid")
+        report, action, period = item.get("report"), item.get("action"), item.get("period_parameter")
+        if not isinstance(report, str) or not _NAME.fullmatch(report):
+            raise _invalid("progress_invalid", field="report")
+        if not isinstance(period, str) or not _PARAM_NAME.fullmatch(period):
+            raise _invalid("progress_invalid", report=report, field="period_parameter")
+        period_format = item.get("period_format", "YYYY-MM")
+        if period_format not in PERIOD_FORMATS:
+            raise _invalid("progress_invalid", report=report, field="period_format", allowed=list(PERIOD_FORMATS))
+        source = next((a for a in actions if a.name == action), None)
+        if source is None:
+            raise _invalid("progress_action_unknown", report=report, action=action)
+        if not source.read_only:
+            raise _invalid("progress_action_not_read_only", report=report, action=action)
+        names = {p.name for p in source.parameters}
+        needs = sorted(p.name for p in source.parameters if p.required and p.default is None and p.name != period)
+        if period not in names or needs:
+            raise _invalid("progress_parameter_mismatch", report=report, action=action, parameters=needs)
+        out.append(ProgressDeclaration(report=report, action=str(action), period_parameter=period, period_format=period_format))
+    if len({p.report for p in out}) != len(out):
+        raise _invalid("progress_report_duplicate")
+    return tuple(out)
+
+
+_TRUST_KEYS = {
+    "action",
+    "period_parameter",
+    "period_format",
+    "tabs",
+    "month_parameter",
+    "details_tab",
+    "sources_tab",
+    "labels",
+    "currency",
+}
+
+
+def _parse_trust(
+    raw: Any, actions: tuple[ActionDeclaration, ...], tab_ids: set[str]
+) -> TrustDeclaration | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict) or set(raw) - _TRUST_KEYS:
+        raise _invalid("trust_invalid", allowed=sorted(_TRUST_KEYS))
+    action, period = raw.get("action"), raw.get("period_parameter")
+    if not isinstance(period, str) or not _PARAM_NAME.fullmatch(period):
+        raise _invalid("trust_invalid", field="period_parameter")
+    period_format = raw.get("period_format", "YYYY-MM")
+    if period_format not in PERIOD_FORMATS:
+        raise _invalid("trust_invalid", field="period_format", allowed=list(PERIOD_FORMATS))
+    source = next((a for a in actions if a.name == action), None)
+    if source is None:
+        raise _invalid("trust_action_unknown", action=action)
+    if not source.read_only:
+        raise _invalid("trust_action_not_read_only", action=action)
+    names = {p.name for p in source.parameters}
+    needs = sorted(p.name for p in source.parameters if p.required and p.default is None and p.name != period)
+    if period not in names or needs:
+        raise _invalid("trust_parameter_mismatch", action=action, parameters=needs)
+    period_type = next(p.type for p in source.parameters if p.name == period)
+    if period_type == "date" or (period_type == "number" and period_format != "YYYYMM"):
+        raise _invalid(
+            "trust_parameter_mismatch", action=action, parameter=period, type=period_type, period_format=period_format
+        )
+    tabs = raw.get("tabs", [])
+    if not isinstance(tabs, list) or len(tabs) > MAX_TRUST_TABS or not all(isinstance(t, str) for t in tabs):
+        raise _invalid("trust_invalid", field="tabs", max=MAX_TRUST_TABS)
+    for key in ("details_tab", "sources_tab"):
+        value = raw.get(key, "")
+        if not isinstance(value, str):
+            raise _invalid("trust_invalid", field=key)
+    links = [raw.get("details_tab", ""), raw.get("sources_tab", "")]
+    for tab in [*tabs, *links]:
+        if tab and tab not in tab_ids:
+            raise _invalid("trust_tab_unknown", tab=tab)
+    for tab in links:
+        if tab and tab in tabs:
+            raise _invalid("trust_invalid", field="tabs", tab=tab, reason="details_tab and sources_tab stay uncovered")
+    month = raw.get("month_parameter", "")
+    if not isinstance(month, str) or (month and (not _LOCATION_KEY.fullmatch(month) or month in VIEWER_KEYS)):
+        raise _invalid("trust_invalid", field="month_parameter", reserved=sorted(VIEWER_KEYS), max_length=32)
+    raw_labels = raw.get("labels", {})
+    if not isinstance(raw_labels, dict) or len(raw_labels) > MAX_TRUST_LABELS:
+        raise _invalid("trust_invalid", field="labels", max=MAX_TRUST_LABELS)
+    labels: list[tuple[str, str]] = []
+    for code, name in raw_labels.items():
+        if not isinstance(name, str) or not name.strip() or len(name) > TRUST_LABEL_MAX or len(code) > 128:
+            raise _invalid("trust_invalid", field="labels", entity=code[:128])
+        labels.append((code, " ".join(name.split())))
+    currency = raw.get("currency", "")
+    if not isinstance(currency, str) or (currency and not re.fullmatch(r"[A-Z]{3}", currency)):
+        raise _invalid("trust_invalid", field="currency", expected="ISO 4217 code such as EUR")
+    return TrustDeclaration(
+        action=str(action),
+        period_parameter=period,
+        period_format=period_format,
+        tabs=tuple(dict.fromkeys(tabs)),
+        month_parameter=month,
+        details_tab=links[0],
+        sources_tab=links[1],
+        labels=tuple(labels),
+        currency=currency,
+    )
+
+
 def parse_views_file(raw: str, *, max_bytes: int = VIEWS_FILE_MAX_BYTES) -> ViewsDeclaration:
     if not isinstance(raw, str):
         raise _invalid("views_file_invalid_json")
@@ -765,17 +912,27 @@ def parse_views_file(raw: str, *, max_bytes: int = VIEWS_FILE_MAX_BYTES) -> View
     raw_actions = data.get("actions", [])
     if not isinstance(raw_actions, list):
         raise _invalid("views_file_invalid_shape", expected='"actions" is a list')
-    if len(raw_actions) > MAX_ACTIONS:
-        raise _invalid("views_file_too_many_actions", max=MAX_ACTIONS)
     actions = tuple(_parse_action(a) for a in raw_actions)
     if len({a.name for a in actions}) != len(actions):
         raise _invalid("action_name_duplicate")
     identity_headers = _parse_identity_headers(data.get("identity_headers"))
     if actions and not identity_headers:
         raise _invalid("identity_headers_missing")
-    signals, signals_source = _parse_signals(data.get("signals"), actions)
+    for metric in metrics:
+        if not metric.action:
+            continue
+        source = next((a for a in actions if a.name == metric.action), None)
+        if source is None:
+            raise _invalid("metric_action_unknown", metric=metric.name, action=metric.action)
+        if not source.read_only:
+            raise _invalid("metric_action_not_read_only", metric=metric.name, action=metric.action)
+        needs = sorted(p.name for p in source.parameters if p.required and p.default is None)
+        if needs:
+            raise _invalid("metric_parameter_required", metric=metric.name, action=metric.action, parameters=needs)
     ui_targets = _parse_ui(data.get("ui"))
+    progress = _parse_progress(data.get("progress"), actions)
     tab_ids = {t.id for t in tabs}
+    trust = _parse_trust(data.get("trust"), actions, tab_ids)
     for kind, items in (
         ("view", views),
         ("metric", metrics),
@@ -794,9 +951,9 @@ def parse_views_file(raw: str, *, max_bytes: int = VIEWS_FILE_MAX_BYTES) -> View
         charts=charts,
         actions=actions,
         identity_headers=identity_headers,
-        signals=signals,
-        signals_source=signals_source,
         ui_targets=ui_targets,
+        progress=progress,
+        trust=trust,
     )
 
 
@@ -823,6 +980,18 @@ def bind_ui_target(target: UiTargetDeclaration, supplied: Mapping[str, Any] | No
 
 
 def bind_action(action: ActionDeclaration, supplied: Mapping[str, Any] | None) -> tuple[str, dict[str, Any]]:
+    values = bind_action_values(action, supplied)
+    path = action.path
+    in_path = set(_BRACED.findall(path))
+    for placeholder in in_path:
+        text = str(values[placeholder])
+        if not text or set(text) <= {"."}:
+            raise _invalid("invalid_parameter", action=action.name, parameter=placeholder, expected="a name")
+        path = path.replace("{" + placeholder + "}", quote(text, safe=""))
+    return path, {k: v for k, v in values.items() if k not in in_path}
+
+
+def bind_action_values(action: ActionDeclaration, supplied: Mapping[str, Any] | None) -> dict[str, str | int | float]:
     supplied = dict(supplied or {})
     declared = {p.name: p for p in action.parameters}
     unknown = sorted(set(supplied) - set(declared))
@@ -841,14 +1010,7 @@ def bind_action(action: ActionDeclaration, supplied: Mapping[str, Any] | None) -
             values[parameter.name] = parameter.default
         elif parameter.required:
             raise _invalid("missing_parameter", action=action.name, parameter=parameter.name)
-    path = action.path
-    in_path = set(_BRACED.findall(path))
-    for placeholder in in_path:
-        text = str(values[placeholder])
-        if not text or set(text) <= {"."}:
-            raise _invalid("invalid_parameter", action=action.name, parameter=placeholder, expected="a name")
-        path = path.replace("{" + placeholder + "}", quote(text, safe=""))
-    return path, {k: v for k, v in values.items() if k not in in_path}
+    return values
 
 
 def _literal(parameter_type: str, value: str | int | float) -> exp.Expression:

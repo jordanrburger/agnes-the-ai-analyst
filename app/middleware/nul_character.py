@@ -6,7 +6,7 @@ import re
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.middleware.csrf_origin import _DATA_APP_PROXY_PATH_RE
-from app.middleware.view_as_readonly import _routed_path
+from app.middleware.view_as_readonly import routed_path
 
 NUL_REFUSAL = {"detail": "Text cannot contain the NUL character (U+0000).", "error": "nul_character"}
 
@@ -117,7 +117,7 @@ class NulCharacterMiddleware:
         if url_has_nul(scope):
             await _refuse(send)
             return
-        if scope["method"] == "POST" and _routed_path(scope) in BODY_SCANNED_PATHS:
+        if scope["method"] == "POST" and routed_path(scope) in BODY_SCANNED_PATHS:
             messages, body, oversized = await _buffer_body(receive)
             if oversized:
                 await _refuse(send, 413, BODY_TOO_LARGE)

@@ -24,7 +24,6 @@ import logging
 from typing import Any
 
 from app.chat.profiles import (
-    AGENT_BUILDER_SLUG,
     ARTIFACT_COMPANION_SLUG,
     ARTIFACT_DISCUSS_SLUG,
     DATA_APP_ASK_SLUG,
@@ -46,7 +45,6 @@ SUBJECT_TITLE_MAX = 120
 
 def profile_takes_context(profile: str) -> bool:
     return profile in (
-        AGENT_BUILDER_SLUG,
         ARTIFACT_DISCUSS_SLUG,
         ARTIFACT_COMPANION_SLUG,
         DATA_APP_DISCUSS_SLUG,
@@ -89,8 +87,7 @@ def profile_requires_context(profile: str) -> bool:
     bare persona. ``artifact-discuss``'s persona talks about "this
     conversation['s] artifact" and instructs the agent to read it with
     ``artifact_read``; without the context naming that artifact the persona
-    text is actively misleading, unlike a context-less profile (the agent
-    builder), whose persona stands on its own and is meant to survive a
+    text is actively misleading, unlike a context-less profile, whose persona stands on its own and is meant to survive a
     rebuild failure. Every profile answering True here also answers True on
     :func:`profile_context_revalidates_access` today, but the two questions
     are independent: this one is about whether the PERSONA reads sensibly
@@ -111,26 +108,11 @@ def profile_requires_context(profile: str) -> bool:
     )
 
 
-def profile_subject_is_exclusive(profile: str) -> bool:
-    """Whether ``profile_subject_id`` names a subject only ONE conversation
-    may ever be current about — the agent builder's draft, which has one
-    owner and one live editing session by construction. ``release_profile_
-    subject`` (``ChatManager.create_session``) archives every session
-    carrying the subject with no user/profile filter, so it must run only
-    for a profile answering True here: an artifact is read by many users at
-    once, and archiving user A's ``artifact-discuss`` conversation about it
-    because user B opened one of their own would silently destroy someone
-    else's transcript."""
-    return profile == AGENT_BUILDER_SLUG
-
-
 def profile_context_from_subject(profile: str, subject: str) -> dict[str, Any]:
     """The ``profile_context`` shape a respawn rebuilds from — the inverse of
     :func:`profile_subject_id`, since a respawn has only the row's
     ``profile_subject_id`` column to start from, not the original context
     dict the session was created with."""
-    if profile == AGENT_BUILDER_SLUG:
-        return {"agent_id": subject}
     if profile == ARTIFACT_DISCUSS_SLUG:
         return {"artifact_id": subject}
     if profile in (DATA_APP_DISCUSS_SLUG, DATA_APP_ASK_SLUG):
@@ -155,9 +137,6 @@ def profile_subject_id(profile: str, context: dict[str, Any] | None) -> str | No
     """
     if not context:
         return None
-    if profile == AGENT_BUILDER_SLUG:
-        agent_id = context.get("agent_id")
-        return str(agent_id) if agent_id else None
     if profile in (ARTIFACT_DISCUSS_SLUG, ARTIFACT_COMPANION_SLUG, WORKFLOW_DESIGNER_SLUG):
         artifact_id = context.get("artifact_id")
         return str(artifact_id) if artifact_id else None
@@ -171,10 +150,6 @@ def render_profile_context(profile: str, context: dict[str, Any], user: dict[str
     """Raises pydantic's ``ValidationError`` (a ``ValueError``) on a malformed
     context, ``ValueError`` for a profile that takes none, and the
     ``HTTPException`` of the profile's own access check."""
-    if profile == AGENT_BUILDER_SLUG:
-        from app.api.agent_builder import engine_context
-
-        return engine_context(context, user)
     if profile == ARTIFACT_DISCUSS_SLUG:
         return _artifact_discuss_context(context, user)
     if profile == ARTIFACT_COMPANION_SLUG:
@@ -226,10 +201,6 @@ def _artifact_discuss_context(context: dict[str, Any], user: dict[str, Any]) -> 
     from app.artifacts.access import at_least, resolve_agent_artifact, sandbox_read_level
     from app.chat.session_principal_guard import deny_principal
 
-    # Same refusal the session route already gives a restricted principal
-    # before it ever renders a context — repeated here so the renderer is
-    # safe for any other caller too (see the agent builder's own
-    # `engine_context`, which does the same).
     deny_principal(user)
 
     ctx = _ArtifactDiscussContext(**context)
@@ -289,9 +260,16 @@ def _data_app_discuss_context(context: dict[str, Any], user: dict[str, Any]) -> 
     row = _get_row_or_404(ctx.data_app_slug)
     _require_app_editor(user, row)
     _reject_linked(row)
+    from app.instance_config import get_agent_data_app_access_enabled
+
+    access = (
+        "Agent access to data apps is on for this instance, so the app's data can be read."
+        if get_agent_data_app_access_enabled()
+        else "Agent access to data apps is off for this instance, so the app's data cannot be read here."
+    )
     return (
         f"This conversation is about the data app with slug {ctx.data_app_slug} "
-        f"(state: {row.get('state')}). Start by reading it with data_app_get."
+        f"(state: {row.get('state')}). Start by reading it with data_app_get. {access}"
     )
 
 

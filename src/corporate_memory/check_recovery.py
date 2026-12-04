@@ -10,7 +10,6 @@ from src.corporate_memory.scope import MemoryReader
 
 logger = logging.getLogger(__name__)
 
-MEASURED_ESTIMATE_SWITCH = "memory_check_measured_estimate"
 MAX_BUDGET_DAYS = 7
 NEEDS_BUDGET = "budget_too_small"
 NEEDS_CHECKS = "checks_never_ran"
@@ -53,12 +52,6 @@ def plan_budget_requeue(
     return BudgetPlan(requeue=tuple(candidates[:room]), give_up=give_up, out_of_tries=out_of_tries)
 
 
-def measured_estimate_on() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value(MEASURED_ESTIMATE_SWITCH))
-
-
 def measured_evaluation_cost(now: datetime) -> float | None:
     from src.corporate_memory.check_budget import ESTIMATE_WINDOW
     from src.corporate_memory.checks import BUDGET_REASON
@@ -75,7 +68,7 @@ def evaluation_estimate(config: Mapping, now: datetime) -> float:
     from src.corporate_memory.check_drafting import MAX_CHECKS_PER_PROPOSAL
     from src.corporate_memory.check_runner import MAX_REGRESSION_CHECKS
 
-    estimate = measured_evaluation_cost(now) if measured_estimate_on() else None
+    estimate = measured_evaluation_cost(now)
     if estimate is None:
         attempts = (
             (MAX_CHECKS_PER_PROPOSAL + MAX_REGRESSION_CHECKS) * int(config.get("check_runs_per_arm") or 1) * _ARMS

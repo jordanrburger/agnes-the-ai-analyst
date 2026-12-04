@@ -35,7 +35,7 @@ def test_a_person_step_notice_is_titled_by_the_step(monkeypatch):
     monkeypatch.setattr("src.workflows.notify.deliver", lambda user, payload: sent.append(payload) or True)
     monkeypatch.setattr("src.workflows.notify.workflow_title", lambda _id: "Weekly status")
     ctx = SimpleNamespace(mode="test", artifact_id="a1", body={"title": "Check the page"})
-    H.notify_assignee(ctx, {"id": "t1", "assignee_user_id": "u1", "step_name": "review"})
+    H.notify_assignee(ctx, {"id": "t1", "assignee_user_id": "u1", "step_name": "review", "state": "open"})
     assert (sent[0]["title"], sent[0]["body"]) == ("Check the page (test run)", "Weekly status · waits for your answer")
 
 

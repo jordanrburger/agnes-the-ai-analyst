@@ -2,7 +2,7 @@
 
 The rebuilt Corporate Memory: an item store with full revision history and a
 review queue that admins and domain curators decide proposals through.
-Off by default (`corporate_memory_v2.enabled`), Postgres-only. This
+On by default (`corporate_memory_v2.enabled`, a kill switch), Postgres-only. This
 page covers what M2a, M2b, M3, M4, M5a and M5b ship. It is the only corporate memory: the
 legacy store (`knowledge_items` with its votes, Required flag, dismissals,
 contradictions, relations, verification evidence, item↔domain junction and
@@ -134,10 +134,9 @@ corporate_memory_v2:
   `resolving_author` on the owner path). The tick's stats report
   `auto_applied`.
 
-  **Settling proposals the checks show no gain for** (the
-  `memory_settle_unproven` switch, `corporate_memory_v2.settle_unproven`,
-  default `false`; only under `auto`). A proposal whose checks end `no_lift`
-  normally waits for a person. With the switch on:
+  **Settling proposals the checks show no gain for** (only under `auto`).
+  Under `review` a proposal whose checks end `no_lift` waits for a person.
+  Under `auto`:
   - *Already known.* A `create` whose checks pass every answer without the
     item (baseline rate 1.0) and do no better with it is rejected by policy:
     `decided_by` is empty, `policy_decision` is `auto`, the decision note says
@@ -145,7 +144,7 @@ corporate_memory_v2:
     `memory.proposal_decide` carries `reason: already_known` with the
     evaluation, both rates and `stopped_early`. The evaluation, its runs and
     the proposal's evidence stay. A check that stopped early
-    (`check_early_stop`) closes it the same way once every attempt without the
+    closes it the same way once every attempt without the
     item ran and answered right, even when the runs with it did not finish; the
     candidate rate is then empty and the decision note says the check stopped
     before those runs finished. An `update`, `resolve_conflict` or `retire`, a conflict,
@@ -158,8 +157,8 @@ corporate_memory_v2:
     arms again, or the proposal has a check a person wrote, it closes as
     `unproven` and waits for a person, shown as "checks could not show this
     helps". A statement edit starts the history over.
-  Any action can be redrafted; only a `create` is ever closed. With the
-  switch off or under `review`, both cases end `no_lift` as before.
+  Any action can be redrafted; only a `create` is ever closed. Under
+  `review`, both cases end `no_lift`.
 - **`min_distinct_users`** — consulted under `auto` only; bounded 1-50,
   default 2.
 - **`auto_audience_hints`** — consulted under `auto` only; a list from
@@ -394,14 +393,14 @@ no one receives is dropped like an unknown id.
 Every proposal carries the signal's `audience_hint` in its payload
 (`org-wide`, `team` or `personal`; signals captured before 2026-10 may also
 carry `engagement`, which is treated like `team` except that it is never
-auto-applied). Without the `memory_team_hint_scope` switch and without
-`knowledge_groups`, every proposal the agent writes has `scope: all`. A lesson
+auto-applied). Without `knowledge_groups`, a proposal the agent writes has
+`scope: all` unless its team hint narrows it (below). A lesson
 whose hint is not `org-wide` waits for a reviewer, unless the admin has added
 `team` to `auto_audience_hints` and the hint is `team`; a `personal` hint
 always waits. The reviewer narrows its scope to the right `group:<id>` when
 approving it, or rejects it.
 
-**Team hints (`memory_team_hint_scope`).** With the switch on and no
+**Team hints.** With no
 `knowledge_groups` listed, a `team`-hinted memory proposal is scoped to its
 author's groups, leaving out system groups and any group every active person
 belongs to (`knowledge_scope.team_scope`). One group: `scope: group:<id>` and
@@ -442,7 +441,7 @@ goes to the model like any other. When the model itself chooses `attach` and
 the proposal it named has since been decided, the attach is refused and the
 lesson becomes its own reviewable proposal instead.
 
-With the `memory_proposal_merge` switch on, a lesson the model decides to
+A lesson the model decides to
 `create` is first offered to the nearest open `create` proposals with exactly
 the same domains and scope (at most three of the candidates the model already
 saw; one with running checks, a conflict, a reopened rejection or upstream
@@ -1072,8 +1071,8 @@ delivery is exactly as above.
 - **Always pushed.** Binding decisions (`km_decisions.md`), personal and agent
   notes as before; in `km_approved.md` the disputed items and, ranked within the
   budget, every company item that no page listed in the index holds at its current revision
-  (a new fact before the next page sync, a revised one, or one whose subject has
-  fewer than 3 facts); and the Brain
+  (a new fact before the next page sync, a revised one, or one on the General page,
+  whose facts the index never counts as held); and the Brain
   page index `km_brain_pages.md` (`src/brain_pages/delivery.py`): title, page
   id, link and the "In short" lines of every open topic page the caller may
   read (`readable_brain_ids`). It fits the organisation share of the memory
@@ -1287,8 +1286,7 @@ Four keys under `corporate_memory_v2`, read on every call:
 - `check_parallel_attempts` (default `4`, `1` to `16`) — how many attempts of one
   proposal's evaluation run at the same time, each in its own chat session. `1`
   runs them one after another.
-- `check_early_stop` (default `true`, the `memory_check_early_stop` switch) — end an
-  evaluation as soon as the proposal can no longer be verified. After every
+- Early stop — an evaluation ends as soon as the proposal can no longer be verified. After every
   attempt the runner takes the best lift the unfinished runs could still produce
   (every open run of the candidate arm passes, every open run of the baseline arm
   fails) and stops when even that is below `check_margin`. That covers a proposal
@@ -1305,10 +1303,10 @@ Four keys under `corporate_memory_v2`, read on every call:
   when the attempts that did not run could not undo it: for some check, the
   runs with the change, even if every remaining one passed, stay below the runs
   without it, even if every remaining one failed. Otherwise it reads `no_lift`.
-  With both rates present `memory_settle_unproven` treats it like any finished
+  With both rates present, settling under `auto` treats it like any finished
   evaluation: 0 and 0 is redrafted once, then `unproven` (a redrafted
   evaluation that stops early again takes the same path). In every case
-  `memory_settle_unproven` acts only on what the finished attempts prove, never
+  settling acts only on what the finished attempts prove, never
   on a guess about the runs that did not happen:
   - every attempt without the change ran and was right, and no run with it has
     failed: the create is already known whatever the rest would have shown, so
@@ -1320,14 +1318,13 @@ Four keys under `corporate_memory_v2`, read on every call:
   - the runs without the change were right so far but some did not run: a
     remaining one could fail, so nothing is proven, both rates are left empty
     and the proposal waits for a person;
-  - anything else waits for a person exactly as with the switch off. In
+  - anything else waits for a person. In
     particular 0 and 0 is never assumed while a run of either arm is short of
     its required attempts, since an open attempt could still pass.
   Every run of an evaluation that stopped early carries `stopped_early` in its
   `detail`; the review API's `verification.stopped_early` reports it and the
   proposal page shows **Stopped early** with which arms finished. Nothing extra
   runs to settle a proposal. Attempts already running finish and are counted.
-  Off: every attempt of every check runs.
 - Fair scoring — three changes that keep a
   check's verdict meaningful.
   - **Checks that may give their answer away are flagged.** The drafting prompt adds a rule: never word a
@@ -1575,7 +1572,7 @@ strip (nav label "Improvement", under Library in the admin sidebar):
 | Tab | Path | Who | What |
 |---|---|---|---|
 | Review | `/admin/improvement` | admins and memory curators | Proposals by view (Waiting, Applied, Rejected) with action, support, check result, a narrower suggested audience and directive findings. Admins also see semantic-layer proposals. |
-| Proposal | `/admin/improvement/proposals/{id}` | the same | Statement (beside the current item's for an update or conflict), evidence, checks and their runs, and for a semantic proposal its edit. Approve opens an edit-then-approve dialog; Edit statement rewrites a waiting memory proposal and runs its checks again; Reject, Re-run checks and (admins, semantic proposals) Move to memory are in the menu. |
+| Proposal | `/admin/improvement/proposals/{id}` | the same | Statement first (beside the current item's for an update), evidence, checks and their runs, and for a semantic proposal its edit; Why, Created and who decides sit in Details. A contradiction with an open `memory_conflict` decision request (`conflict_request` on the detail) leads with the decide page's choice of the two versions and settles through `POST /api/decision-requests/{id}/decision`; a settled one says who settled it. Approve asks only for an optional note (Change who it reaches opens the scope and domains); Edit statement rewrites a waiting memory proposal and runs its checks again; Reject, Re-run checks and (admins, semantic proposals) Move to memory are in the menu. |
 | Corporate memory (items) | `/admin/improvement/items` and `/items/{id}` | the same | Active and retired items; an item shows its revisions, the evidence of the proposals behind them, its checks and the chat conversations that were delivered or retrieved it, with session analysis's outcome for each. Retire is in the menu. |
 | Conflicts | `/admin/improvement/conflicts` | the same | `resolve_conflict` proposals, open and settled, naming the items involved. |
 | Source gaps | `/admin/improvement/source-gaps` | admins | Open semantic-layer proposals and the annotations already written. |
@@ -1669,10 +1666,9 @@ dismiss <id> [--note …] | reopen <id>`. Audit actions:
 `memory.open_question_reopened`; the list and the single question are
 audited as `memory.signals_browse`.
 
-#### Decided in place (`memory_question_decide`)
+#### Decided in place
 
-Behind the rollout switch `memory_question_decide` (off by default, needs
-`corporate_memory_v2`; Postgres-only), an admin decides an open question from
+With `corporate_memory_v2` on (Postgres-only), an admin decides an open question from
 its panel and the people who asked are told. Code:
 `src/corporate_memory/question_decide.py` and
 `src/corporate_memory/improvements.py`.
@@ -1738,10 +1734,9 @@ questions draft|decide`, `agnes admin memory improvements`. Audit actions:
 `memory.open_question_draft`, `memory.open_question_resolved`,
 `memory.improvements_read`.
 
-#### Offered in chat (`memory_question_offers`)
+#### Offered in chat
 
-Behind the rollout switch `memory_question_offers` (off by default, needs
-`corporate_memory_v2` and `chat_user_memory`, since the person's off switch
+With `corporate_memory_v2` and agent profiles on (the person's off switch
 lives on Settings → Memory; Postgres-only, no LLM calls), an open question is
 offered to a person who may know the answer, in their own web chat, as a line
 under a finished answer: "Colleagues have asked: *question* Do you know?" with
@@ -1775,8 +1770,10 @@ written from another person's conversation.
   author is in none, nobody when in several); otherwise a `team` signal reaches
   the members of its author's groups and any other signal everyone. It matches when the
   conversation's Conversation Topic is one of the question's, or the person's
-  message is close to the question's wording (bge-small cosine of at least
-  0.62; lexical overlap of at least 0.3 without embeddings).
+  message is close to the question's wording (cosine of at least 0.70 with
+  bge-small or 0.57 with bge-m3, `SAME_TOPIC_COSINE` in
+  `src/ingest/embeddings.py`; lexical overlap of at least 0.3 without
+  embeddings).
 - **Limits.** One offer per conversation (a unique index on
   `memory_question_asks.chat_id`), three asks per person in seven days counted
   across chat and the inbox, never a question the person asked in the last
@@ -1801,7 +1798,7 @@ written from another person's conversation.
   `teacher`, `curator`, `admin`). `expire_before(cutoff, channel=…)` closes
   unanswered asks as `expired` and returns them. Loop health (`GET /api/memory/pipeline`, `agnes admin memory
   pipeline`) reports `question_offers`: asked, answered, not me and
-  unanswered in the window, null while the switch is off.
+  unanswered in the window, null while `corporate_memory_v2` or agent profiles are off.
 
 Audit actions: `memory.question_offer_requested` (params say whether one was
 offered), `memory.question_offer_answered`, `memory.question_offer_declined`,
@@ -1852,7 +1849,14 @@ open_items.py` (finding and matching), `offers.py` (cards, answers, forwarding),
 - **When and how often.** After a finished turn in the person's own plain web
   conversation (same rules as question offers). The item matches when one of
   its terms appears as a whole word in the person's message, else on wording
-  (bge-small ≥ 0.62, lexical ≥ 0.3). One card per conversation, counting a
+  (the same cosine bar as question offers, lexical ≥ 0.3). Its terms are what
+  the card is about: the definition's names for a rule against a definition,
+  and, for two answers and for a fact nobody confirmed, the glossary or metric
+  names in the card's subject plus the names one of its statements defines
+  ("churn is counted from …"). A name that only appears in a statement, such as
+  "customer" in a warranty rule, does not make every conversation that says it
+  about the card; it still brings the owner of a metric it names into the
+  card. One card per conversation, counting a
   question offer; three a week per person, counting question offers and inbox
   asks; never the same item twice in a week, never again after the person
   answered or chose Not me; off for a person who chose "Don't ask me about
@@ -1860,7 +1864,13 @@ open_items.py` (finding and matching), `offers.py` (cards, answers, forwarding),
   keeps an open card visible after later turns and on reload, and never asks
   for one after a failed or stopped turn); when the same item comes up in a
   newer conversation, the open card moves there instead of a new one counting
-  against the week.
+  against the week. In web chat the card is a `ChatCard` that starts closed:
+  the head (question, kind, **×**) and an actions row with **Answer**, which
+  opens the readings and actions. **×** waits while an answer is being sent or
+  an Ask someone note is typed. **×** hides it in that conversation only, remembered in the browser
+  (`agnes.decision-offer.hidden`, keyed by conversation and offer); the offer
+  stays open on the server, so it still counts for the conversation and can
+  move to a newer conversation about the item.
 - **Answering: an answer is binding only with the right to decide.** The
   card says which (`binding`). For an item in several domains that means
   every one of them. Answers to one item are serialised (a Postgres advisory
@@ -2027,9 +2037,9 @@ evaluation per revision (`audience_not_checkable` for a group item,
 names none) and is never proposed for
 update on that basis.
 
-**Items applied without a check** (`memory_check_backfill`, off by default).
+**Items applied without a check.**
 An item applied without memory checks is never due, because only items with
-an active check are. With the switch on, a tick that has fewer than three
+an active check are. A tick that has fewer than three
 items due, did not stop on the budget, and still has room in today's check
 budget drafts checks for one such item: active, shared with everyone or a
 group, no active check, changed longest ago. That includes an item whose
@@ -2079,6 +2089,23 @@ switch on:
    Measured on the same labelled messages, at the 0.9 catch target bge-m3 analyses 42% of conversations early
    and bge-small 45%; per message bge-small is weaker (catches 47% of corrections when 10% of messages are
    flagged, bge-m3 63%), English and Czech alike.
+
+   **Decision model scorer.** With the `brain_fast_path_scorer` switch set to `decision_model`, a decision
+   model scores the message instead: one call per message (up to four at once) to the server in
+   `decision_model.url` with Kev's `/v1/systemone` API ([Decision model](#decision-model) below). The state is
+   the trained layout: `previous_assistant_answer` (the last 1,200 characters of the answer, or
+   `(none: this is the first message)`) and `person_message` (the first 2,500 characters with Claude Code's
+   system blocks removed). It asks the three questions the model was trained with and takes the probability
+   of `any` as the score. The questions and the cutoffs ship in `fast_path_heads/<decision_model.model>.json`
+   (`kev-latest.json`: Keboola's Kev-4B fine-tuned on Agnes corrections, temperature 4); a model name with no
+   file there records every message as skipped (`no_head`). A failed call is recorded on its message as
+   `decision_model_<reason>` (`unavailable`, `refused`, `too_long`, `no_token`, `host_not_allowed`,
+   `not_configured`, `address_refused`, `out_of_time`, `bad_answer`) and that message is not flagged; the sweep
+   still analyses the conversation later. One job scores at most the newest 16 messages; older unscored ones
+   (the history of a conversation the fast path first sees) are recorded as `decision_model_backlog`. Each call lands in the LLM call ledger at $0 under workload `corporate_memory`, purpose
+   `fast_path`, provider `decision_model`. Measured through the served model on 2,607 held-out messages of
+   308 conversations: the 0.9 catch target catches 90% of the conversations with a correction while flagging
+   7.5% of the other messages, against 59% caught at 7% for the bge-m3 classifier on the same people.
 2. **Flag.** The head stores a score cutoff per catch target, measured on labelled conversations.
    `corporate_memory_v2.fast_path_catch_target` (default 0.9) picks the cutoff: the share of conversations
    with a correction or a taught fact that should be caught. Each conversation's messages are scored on their
@@ -2118,6 +2145,24 @@ section of loop health (`GET /api/memory/pipeline`, `agnes admin memory pipeline
 - **What if**: for each catch target the head knows, the share of conversations it would have analysed early
   and the share of corrections it would have caught.
 
+### Decision model
+
+A decision model answers yes/no questions about a text with a probability. Agnes calls one over Kev's
+`/v1/systemone` API: `POST <decision_model.url>/v1/systemone` with `{"model", "state", "questions": {name:
+{"type": "noul", "instructions"}}}` and reads `answers.<name>.noul`. The client is `src/decision_model.py`,
+shared by the fast path and session sensitivity: one reused HTTPS connection pool per address, at most eight
+calls at once per process (a call waiting for its turn never starts after its run's deadline), three retries on
+429, 5xx and network errors, `decision_model.timeout_s` per call.
+Settings: `decision_model.url` and `decision_model.model` (both read on every call); the bearer token is the
+vault row `decision_model/token`, set with `agnes admin decision-model-key set` and tested with
+`agnes admin decision-model-key status --check`. The host must be on `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`.
+Any server that speaks the API works: an on-premise customer runs Kev's own `kev.serve` with the released
+weights on their GPU and points `decision_model.url` at it. The fast path's cutoffs belong to one trained
+model: for another model, measure cutoffs on labelled conversations the way
+`scripts/train_fast_path_head.py` does (best score per conversation, quantiles over the conversations with a
+correction) and ship them as `fast_path_heads/<model>.json` with `"scorer": "decision_model"`, the questions
+and the `question` whose probability is the score.
+
 Retrain a head with `scripts/train_fast_path_head.py <examples.jsonl> --model <model>`: one JSON line per message with
 `conversation`, `user`, `prev` and `label` (1 for a correction or a taught fact). It embeds with the
 built-in model (or reads `--embeddings`), measures the cutoffs with five folds grouped by conversation, fits
@@ -2146,6 +2191,11 @@ storing. Off, every step below behaves as described in the rest of this document
    are not read, so no `scope_held`, no team choices and no team pick: the scope is `all`, or the target item's
    scope for an update or a conflict. A Kai note keeps its connection's domains, and an update keeps its
    target item's domains. Domains already stored on items are kept, so turning the switch off restores them.
+   With `corporate_memory_v2.autopilot_reach: everyone` (`src/corporate_memory/reach.py`) an update or a
+   conflict whose target item is kept for a group is proposed for `all` too, unless the proposal is in a domain
+   listed under `corporate_memory_v2.sensitive_domains` (matched by id, slug or name) or its title or statement
+   holds a secret (`secret_findings` in `src/store_guardrails/static_scan.py`). The default `groups` keeps the
+   target's scope.
 3. **No checks.** `checked_target_kinds()` leaves out memory proposals, so `request_memory_checks` queues
    none and the `corporate-memory-check` job checks only skill proposals (skipping when there is nothing else to
    check); re-check requests and the `corporate-memory-recheck` job are skipped; the auto-apply sweep of verified
@@ -2173,11 +2223,69 @@ storing. Off, every step below behaves as described in the rest of this document
    the policy rules that otherwise make retire wait and want one domain do not apply. A model error leaves the
    proposal open for the next sweep: the hourly run judges up to 20 open proposals, oldest first.
 5. **Still with people.** `held_for_people` keeps these out of the judge: a conflict (`resolve_conflict` or
-   `conflict_item_ids`), which also gets its decision request (`file_for_proposal`); a proposal naming an agreed
-   metric or glossary term (`defined_terms`); one that widens an item's scope; an admin-only proposal; a
+   `conflict_item_ids`), which also gets its decision request (`file_for_proposal`) once it passes the
+   contradiction screen (below); a proposal naming an agreed
+   metric or glossary term (`defined_terms`); one that widens an item's scope, except a widening from a group to
+   everyone under `autopilot_reach: everyone` that is in no sensitive domain, holds no secret and does not touch
+   an item from a private conversation (`reach.widening_allowed`); an admin-only proposal; a
    promotion of a personal note; one passed to its owners; one whose source files are unknown to the
    restricted-source manifest. `review._policy_allows` applies the same rule when the actor is
    `agnes-autopilot`.
+   **Settled by agreement** (`src/corporate_memory/agreement.py`). Every time a conflict is touched (a new
+   report joins it, or the sweep reaches it), `settle_by_agreement` collects what each person said against the
+   stored item: the statement on each of their live evidence rows of the open conflict proposals, plus each
+   `other_versions` entry a later report added while that person's evidence on the proposal is still live (a
+   withdrawn or held report stops counting). People who taught the stored item count for it, unless they now say
+   something else; for a revision applied by agreement only the recorded `backers` (person and proposal) whose
+   evidence is still live count. Only when at least 2 people stand against the stored item, and more than stand
+   behind it, is one model call (`memory_agreement_versions`) made to group their statements into versions (the
+   same answer in other words is one version); identical wordings, compared exactly apart from whitespace, need
+   no call. A person the grouping puts in two versions counts for none. The inputs, including the ids of the
+   live evidence rows, are fingerprinted (payload key `agreement_checked` on the oldest conflict), so an
+   unchanged tie or a refused draft is not checked again until someone reports anew. The grouping reply is kept
+   under the same fingerprint (`agreement_grouped`), and a sweep makes at most `limit` agreement model calls
+   (grouping and screening); a check that runs out is deferred, not refused, and the next sweep resumes it from
+   the kept grouping. The version with the most people wins when it has at least 2
+   (`MIN_PEOPLE`), more than the stored item and more than every other version: a proposal that states it is
+   approved as `agnes-autopilot` with `policy_decision` `auto`, as its own drafted statement, which must have
+   been screened in exactly this wording (payload key `agreement_screened_statement`; an edited draft is
+   screened again first), and the payload key `settled_by_agreement` (`{people, stored, note, backers}`, every
+   live person and proposal pair behind the winning version), which lifts the conflict hold for that one
+   decision. The approval runs in one transaction that takes the locks in the order a person's approval does
+   (decision request, proposal, items) and gives up when the item's revision changed or a person settled it
+   since the versions were counted. Any other open
+   conflict proposal on the item is rejected with a note naming the winner, and each decision request closes
+   with "Settled by agreement: …". One person against the stored item, a tie, or fewer people than the stored
+   side changes nothing. Once a person decided a conflict about the item in review (an applied or rejected
+   conflict proposal that targets it or lists it in `conflict_item_ids`, with `policy_decision` `review`, not
+   decided by Agnes, with or without a decision request; one indexed existence check),
+   Agnes never settles that item by agreement again; new versions go to people.
+   **Answered questions** (`src/corporate_memory/answered_questions.py`). After Agnes stores a fact, and in each
+   sweep for facts of the last 14 days checked before the latest ask of some open question (the proposal's payload
+   key `questions_checked_at`, the time the questions were loaded; at most 100 facts examined a sweep, least
+   recently examined first by their own key `questions_examined_at`, among current active revisions only, and
+   at most 20 of them judged; while an open question has no stored vector yet, the checkpoint stays just before its last ask, so the next sweep checks it again with its vector), the open knowledge questions worded like the fact (at least two shared content words and
+   40% of the question's, at most 3), plus the 3 open questions closest in meaning (stored embedding, cosine
+   0.50 or more), each get one model call (`memory_question_answered`, workload
+   `corporate_memory`) with the question, the fact and its 2 nearest stored items. A yes for this fact closes the
+   question group as `answered` by `agnes-autopilot`, with the model's sentence as the note. The embedding only
+   picks candidates; the model call decides, because statements that disagree sit close together.
+   The sweep answer counts `questions_answered`.
+
+   **Stored vectors of open questions and gaps** (`src/corporate_memory/item_vectors.py`). The hourly improvement
+   run (not the direct tick) writes each open question group's subject and each open source gap's
+   `"{title}. {statement}"` into the search index as kinds `memory_open_question` and `memory_source_gap`
+   (`search_documents`, unchanged text skipped by `content_hash`, closed items removed) and embeds the missing
+   ones with the search embedding model (`embeddings_config()`: the `search.embeddings` endpoint, else the
+   serving built-in model) for up to 120 seconds a run (`search_vectors`, keyed by the model fingerprint); a
+   backlog fills over a few runs and a model change refills by itself. Only a `bge-m3` model is used, built in
+   or behind the endpoint, because the thresholds were measured on it (cosine 0.50 for closing, 0.75 for merge
+   suggestions, brain-next 1 Dec 2026); with another model or no embedding source every shortlist stays
+   words-only. An item without a vector yet is simply not shortlisted by meaning.
+   The same vectors add close-in-meaning groups and gaps to `suggested_merges` on the admin lists. A
+   gap close in meaning is offered only when it matches every gap
+   already offered, by words or by meaning. The question inbox keeps to word look-alikes: a match by meaning
+   alone never counts as covered by another person's pending ask.
 6. **No card for a company note.** In web chat the agent's `remember` call with `scope=organization` is allowed
    without an approval card (`approval_policy.autopilot_remember`, grant `brain_autopilot_remember`): the note is
    queued as a suggestion the judge decides, and the turn ends at once instead of waiting up to 5 minutes for a
@@ -2186,6 +2294,57 @@ storing. Off, every step below behaves as described in the rest of this document
    `agnes admin memory autopilot run` judge the open memory proposals now; the CLI repeats the call until none
    is left. With `{"rejected": true}` (`--rejected`) the run reopens up to `limit` proposals Agnes rejected and
    judges them again, for example after a change to the judge.
+   Under `autopilot_reach: everyone`, `settle()` rejects a create or update whose title or statement holds a
+   secret before any model call ("It holds a secret…").
+   **Widening what is already kept for a group.** `POST /api/memory/autopilot/widenings` (admin, `{"dry_run"}`)
+   and `agnes admin memory autopilot widen [--dry-run]` give every active item kept for a group a new revision
+   for `all` (`created_by` `agnes-autopilot`, no proposal) and set `scope` to `all` on every open memory
+   proposal kept for a group, so applying it does not narrow the item again. Items and proposals in a sensitive
+   domain, holding a secret or what reads as a credential (`may_hold_credential`: a password, key or token
+   followed by a value, a URL with a password), from a private conversation (`private_source_at`) or linked to a
+   deleted domain are listed under `kept` with the reason. The new revision keeps the current revision's
+   `proposal_id` (so evidence withdrawal still judges its wording) and its SharePoint source files; each item is
+   locked and re-read first, so a revision written meanwhile is never overwritten (the item waits for the next
+   run). Each change is audited as `memory.reach_widened`, the call as `memory.reach_widening_run`.
+   It answers `404` while `brain_autopilot` is off and `409` `autopilot_reach_is_groups` while the setting is
+   `groups`. Re-running it changes nothing that already reaches everyone. The next `brain-pages-sync` puts
+   the widened items on the company Brain's pages.
+
+8. **One contradiction per disputed fact.** Both the fast path and the session-analysis path reach the same
+   code: when the improvement agent decides `resolve_conflict` on a stored item, the proposal is a memory
+   proposal whatever kind the signal had (`_as_contradiction` in `improvement_agent.py`), so a statement read
+   as a `source_gap` no longer lands in the Source gaps queue. Before writing a new one, `_joined_conflict`
+   looks for an open contradiction about any of the same items (`open_conflicts_about`, keyed on `target_id`
+   and `conflict_item_ids`, which also place it on its Brain page). Under the switch it joins only one that
+   is already held for people (screened, or with an open decision request: `conflict_reports.is_held`), so a
+   report never rides on a contradiction the screen may still drop. It joins only when every item it disputes
+   is already on the open one (`covers`), so the open one's items, card key and settling stay as they were;
+   a report that names more items stays a contradiction of its own. The report attaches as evidence, so its
+   person becomes a party and gets the card. A statement that differs from the open one's, from a person not
+   already on it, is kept in `payload.other_versions` (`note_version`, under the proposal's lock, at most 5)
+   and shown on the decide page under the new side as "Also said", but only when that conversation used no
+   files the restricted-source manifest guards (`shareable`), because voters see it. An `attach` the model
+   picks from a source-gap signal to an open contradiction is honoured the same way; the screen reads the
+   first eight evidence quotes that are not withdrawn. Settling closes the one proposal and its one decision request.
+9. **The contradiction screen.** The first time `settle()` meets a contradiction that is not yet held, one
+   call (`memory_autopilot_conflict_screen`, `ai_judge.screen_conflict`) applies the judge's rules
+   (`JUDGE_RULES`) plus two of its own: a guess ("I think", "maybe") and a statement that does not actually
+   disagree with the stored item are dropped. It never decides which side is right. A no rejects the proposal
+   as `agnes-autopilot` with the reason (`review._autopilot_allows` lets Agnes reject a held conflict only while
+   it is unscreened); a yes sets `payload.conflict_screened` and files the decision request. Under the switch
+   `file_for_proposal` files only a screened contradiction, and `open_items` offers cards and the Brain page
+   comment only for one, so neither a card answer nor a page link can skip the screen; a contradiction already held through an open request is marked
+   screened on its next settle. A
+   contradiction whose stored item is no longer active is rejected without a call. A model error leaves it
+   for the next sweep.
+10. **Repairing misrouted contradictions.** Each autopilot sweep (hourly, and `agnes admin memory autopilot run`)
+   first runs `conflict_reports.repair_misrouted`, oldest first. An open source gap with `action`
+   `resolve_conflict` is merged into a held contradiction about the same item (destination locked and
+   rechecked, its items covered, evidence moved, status `merged`, its statement noted as another version), or, when there is
+   none, turned into a memory proposal in place (`move_to_memory`, gap-only payload keys dropped) and screened
+   at once, before the next gap is looked at. Each of those screens counts against the run's `limit` and
+   deadline, and the gaps left count in `remaining`, so the CLI keeps going until none is left. It is idempotent; the run's `repaired` field lists what it
+   changed.
 
 Delivery without domains and conflict cards are separate parts of the same rollout.
 
@@ -2307,8 +2466,7 @@ Both responses carry `honest_numbers: true` and the page reads them:
 ### Memory use report
 
 Impact says whether a conversation an item reached went well; it cannot say whether the item was
-used, or whether an item that applied never arrived. With the `memory_use_report` switch on
-(`corporate_memory_v2.use_report`, off by default), `GET /api/memory/use-report?days=30`
+used, or whether an item that applied never arrived. `GET /api/memory/use-report?days=30`
 (`agnes admin memory use-report [--days N] [--json]`, admin only) counts that per active
 organisation item, over the window's conversations that session analysis analysed and that sit
 on a taxonomy path, the same set impact counts:
@@ -2406,9 +2564,27 @@ beside a sentence that opens a card with the memory behind it.
   Brain; a topic with fewer items keeps its own page when one item is a procedure (at least
   3 numbered or bulleted steps, or at least 600 characters). The assignment aims for
   subjects of about 5 to 20 items, titled in plain business words a colleague would search
-  for (never table or schema names), and splits a broader one. A subject with fewer folds
-  into the nearest broader one, and a group with fewer than 3 items in all folds into
-  `general`. A domain Brain's page title ends with ` · <domain name>`; Company pages have
+  for (never table or schema names), and splits a broader one. A topic covers exactly one
+  subject: the assignment never files a fact under a topic about another subject to fill
+  it, never builds a catch-all ("Other", "General guidelines"), starts a new topic for a
+  fact no listed topic covers, sees each listed topic's item titles and splits a topic
+  whose items cover unrelated subjects. Nothing is folded. A subject below 3 items shows
+  on the Brain's **General**
+  page (topic slug `~general` in area `general`), which is published with any number of
+  items; its assignment row keeps the subject (`section_key` = `area/topic`), so the
+  subject gets its own page as soon as it has 3 and the General page is trashed when
+  it has none. The writer gets each fact's subject title and gives every subject its
+  own section; the subjects are part of the page fingerprint, so renaming a small
+  subject rewrites the General page. A sync asks the model to regroup the whole
+  structure when the stored placement format (`brain_page_state` key `placement:format`)
+  is older than `PLACEMENT_FORMAT` in `src/brain_pages/sync.py`, and on a full sync
+  (`agnes admin jobs enqueue brain-pages-sync` with `{"full": true}`). A regroup first
+  asks, per topic of at least 3 facts, which facts are about another subject than its
+  title (`off_subject`); those facts are filed again in the same run (`refiled` in the
+  sync result), and the regroup call may then split, rename or merge topics. The format is
+  stored only when every model call of the run worked, so a failed regroup is retried.
+  Topics placed before one-subject placement (the lone-fact rule and folding) are cleaned
+  this way once after the upgrade. A domain Brain's page title ends with ` · <domain name>`; Company pages have
   no suffix. There are no links between pages of different Brains.
 - A page never shows more than a session would receive: items gated per person (SharePoint
   readability) stay off shared pages and are counted as `off_pages` in the `brain-pages-sync`
@@ -2449,16 +2625,9 @@ With `brain_autopilot` on, read on every call:
   get no new items, so their pages are trashed on the next sync. Domains stay
   stored and are only a hint for the grouping; turning the switch off brings
   the domain Brains back.
-- **One subject per page.** The assignment (`assign_system(one_subject=True)`)
-  never files a fact under a topic about another subject to fill it, never
-  builds a catch-all ("Other", "General guidelines"), and starts a new topic for
-  a fact no listed topic covers. It sees each listed topic's item titles and
-  splits a topic whose items cover unrelated subjects into one topic per
-  subject; a full sync (`agnes admin jobs enqueue brain-pages-sync` with
-  `{"full": true}`) asks it even when no fact is new, so existing mixed pages
-  are regrouped. Small topics are not folded into others (`fold_small` is skipped): a
-  topic with fewer than 3 facts waits off the pages, and its facts are pushed on
-  their own (see *Delivery from Brain pages*).
+- **Areas by business function.** One subject per page holds on every instance;
+  under autopilot the assignment (`assign_system(by_function=True)`) treats
+  memory domains only as a hint and groups topics by business function.
 - **A conflict on a page.** A disputed item's own view is attributed to the
   people who taught it (`load.with_own_views`), so the sentence reads "Petr says
   …; Jana says …". The page record keeps the disputed item ids (`disputed`).
@@ -2670,9 +2839,7 @@ Enabling an instance is an admin action on that instance: settings in `/admin/se
 | `corporate_memory_v2.recheck_interval_days` | — | `14` | M6 default. |
 | `corporate_memory_v2.stale_after_days` | — | `90` | M6 default; a two-week pilot never reaches it. |
 | `corporate_memory_v2.trust_upstream_approval` | `memory_trust_upstream_approval` | `false` | Kai's approval does not count as review by default (spec row 9). |
-| `corporate_memory_v2.settle_unproven` | `memory_settle_unproven` | `false` | Rollout: settles no-gain proposals under `auto` only. |
 | `semantic_layer.annotations_enabled` | `semantic_annotations` | `true` | Source-gap proposals can be applied as semantic annotations (spec §5.10). |
-| `features.chat_user_memory` | `chat_user_memory` | `true` | **Suggest for everyone** on the chat line needs a personal notebook (spec row 19). |
 
 ### Operator steps after the settings
 

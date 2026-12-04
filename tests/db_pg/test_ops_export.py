@@ -556,7 +556,7 @@ def test_instance_chat_is_one_snapshot_row_of_engine_and_cap_settings(env):
 
     assert len(exported) == 1
     row = exported[0]
-    assert row["harness"] == "claude-code" and row["copilot_enabled"] is False
+    assert row["harness"] == "copilot" and row["copilot_enabled"] is True
     assert isinstance(row["daily_spend_cap_usd"], float) and isinstance(row["rate_messages_per_hour"], int)
 
 

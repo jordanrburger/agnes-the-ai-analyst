@@ -22,7 +22,6 @@ from src.corporate_memory.open_questions import (
 from src.corporate_memory.retrieval import Embedder, lexical_score
 from src.repositories import memory_question_asks_repo, user_group_members_repo, user_preferences_repo
 
-SWITCH = "memory_question_offers"
 CHAT = "chat"
 INBOX = "inbox"
 WEEKLY_ASKS = 3
@@ -32,7 +31,6 @@ PERSONAL = "personal"
 MATCH_TOPIC = "topic"
 MATCH_EMBEDDING = "embedding"
 MATCH_LEXICAL = "lexical"
-SAME_TOPIC_EMBEDDING = 0.62
 SAME_TOPIC_LEXICAL = 0.3
 CANDIDATE_LIMIT = 200
 ANSWER_MAX = 2000
@@ -57,7 +55,7 @@ def offers_on() -> bool:
 
     from app.chat.user_memory import chat_user_memory_available
 
-    return bool(switch_value("corporate_memory_v2")) and bool(switch_value(SWITCH)) and chat_user_memory_available()
+    return bool(switch_value("corporate_memory_v2")) and chat_user_memory_available()
 
 
 def wants_offers(user: Mapping[str, Any]) -> bool:
@@ -176,21 +174,24 @@ def eligible_for(
     ]
 
 
-_VECTORS: dict[str, list[float]] = {}
+_VECTORS: dict[tuple[str, str], list[float]] = {}
 _VECTORS_LOCK = threading.Lock()
 
 
 def _vectors(texts: list[str], embed: Embedder) -> list[list[float]] | None:
+    from src.ingest.embeddings import builtin_model_key
+
+    model = builtin_model_key()
     with _VECTORS_LOCK:
-        missing = [text for text in dict.fromkeys(texts) if text not in _VECTORS]
+        missing = [text for text in dict.fromkeys(texts) if (model, text) not in _VECTORS]
     if missing:
         found = embed(missing)
         if found is None or len(found) != len(missing):
             return None
         with _VECTORS_LOCK:
-            _VECTORS.update({text: list(vector) for text, vector in zip(missing, found, strict=True)})
+            _VECTORS.update({(model, text): list(vector) for text, vector in zip(missing, found, strict=True)})
     with _VECTORS_LOCK:
-        return [_VECTORS[text] for text in texts]
+        return [_VECTORS[(model, text)] for text in texts]
 
 
 def _dot(a: Sequence[float], b: Sequence[float]) -> float:
@@ -216,7 +217,9 @@ def match(
         if query and subjects is not None:
             scored = [(_dot(query[0], vector), question) for vector, question in zip(subjects, candidates, strict=True)]
             best = max(scored, key=lambda pair: pair[0])
-            return (best[1], MATCH_EMBEDDING) if best[0] >= SAME_TOPIC_EMBEDDING else None
+            from src.ingest.embeddings import builtin_same_topic_cosine
+
+            return (best[1], MATCH_EMBEDDING) if best[0] >= builtin_same_topic_cosine() else None
     lexical = max(((lexical_score(text, q.subject), q) for q in candidates), key=lambda pair: pair[0])
     return (lexical[1], MATCH_LEXICAL) if lexical[0] >= SAME_TOPIC_LEXICAL else None
 

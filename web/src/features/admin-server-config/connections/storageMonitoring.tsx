@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../../api/client'
 import { ApiError, unwrap } from '../../../api/errors'
+import { useBrand } from '../../../brand'
 import type { ConnectionKey, ConnectionTone } from '../../../patterns/ConnectionCard'
 import { AppLink, settingAnchor } from '../../../patterns/settingsParts'
 import { Timestamp, parseTimestamp } from '../../../patterns'
@@ -13,7 +14,8 @@ const STORE_HEALTH_KEY = ['server-config', 'storage', 'store-health'] as const
 const OTLP_KEY = ['server-config', 'monitoring', 'otlp-status'] as const
 const USAGE_KEY = ['server-config', 'monitoring', 'usage-telemetry'] as const
 
-const POSTGRES_ONLY = 'Needs the full server setup (a Postgres database). Ask whoever runs Agnes.'
+const postgresOnly = (brandName: string): string =>
+  `Needs the full server setup (a Postgres database). Ask whoever runs ${brandName}.`
 
 const settingLink = (area: string, key: string, text: string) => (
   <AppLink href={`/admin/server-config/${area}#${settingAnchor(key)}`}>{text}</AppLink>
@@ -51,17 +53,17 @@ function validHeaderList(value: string): string | undefined {
     : 'That is not a header list. Write name=value pairs separated by commas.'
 }
 
-const STORE_ERRORS: Record<string, string> = {
+const storeErrors = (brandName: string): Record<string, string> => ({
   auth: 'The store refused the keys. Check that they are right and allowed to write to the bucket.',
   not_found: "The bucket or folder doesn't exist. Check the bucket name.",
   timeout: "The store didn't answer in time. Check that its address is right and the store is up.",
-  unreachable: "Agnes can't reach the store. Check the store address.",
+  unreachable: `${brandName} can't reach the store. Check the store address.`,
   misconfigured: "The store's settings are incomplete or invalid. Check the address and bucket.",
   unknown: 'The store check failed.',
-}
+})
 
-const storeError = (error: string | null | undefined) =>
-  STORE_ERRORS[error ?? 'unknown'] ?? 'The store check failed.'
+const storeError = (error: string | null | undefined, brandName: string) =>
+  storeErrors(brandName)[error ?? 'unknown'] ?? 'The store check failed.'
 
 function storeSignIn(source: string): string {
   if (source === 'none') return 'Not needed (files stay on the server disk)'
@@ -80,6 +82,7 @@ function storeSignIn(source: string): string {
 }
 
 function StoreConnection({ api }: { api: ApiClient }) {
+  const brand = useBrand()
   const queryClient = useQueryClient()
   const half = useRef<{ access_key?: string; secret_key?: string }>({})
   const [waitingFor, setWaitingFor] = useState<string | null>(null)
@@ -99,7 +102,7 @@ function StoreConnection({ api }: { api: ApiClient }) {
   })
   const id = 'card-artifacts-store-credentials-section'
   const title = 'File storage'
-  const about = 'Where Agnes keeps the files people publish as artifacts.'
+  const about = `Where ${brand.full} keeps the files people publish as artifacts.`
   if (health.isError && needsPostgres(health.error))
     return (
       <TrackedConnectionCard
@@ -109,7 +112,7 @@ function StoreConnection({ api }: { api: ApiClient }) {
         about={about}
         status={{ tone: 'off', text: 'Not available on this server' }}
         defaultOpen
-        note={<p>{POSTGRES_ONLY}</p>}
+        note={<p>{postgresOnly(brand.full)}</p>}
       />
     )
   const c = creds.data
@@ -142,7 +145,7 @@ function StoreConnection({ api }: { api: ApiClient }) {
       label,
       stored,
       statusText: half.current[field] ? 'Waiting for the other key' : undefined,
-      hint: `${half.current[field] ? 'Waiting for the other key, not saved yet. ' : ''}Agnes saves the ${label.toLowerCase()} and the ${other.toLowerCase()} together, so add both. Once both are in, they apply right away, no restart.`,
+      hint: `${half.current[field] ? 'Waiting for the other key, not saved yet. ' : ''}${brand.full} saves the ${label.toLowerCase()} and the ${other.toLowerCase()} together, so add both. Once both are in, they apply right away, no restart.`,
       onSave: async (value) => {
         half.current[field] = value
         const { access_key, secret_key } = half.current
@@ -218,7 +221,7 @@ function StoreConnection({ api }: { api: ApiClient }) {
         keyless && 'This kind of store needs no access keys.',
         source === 'legacy_env' &&
           "The keys currently come from the server's environment. Keys saved here take over as soon as you add them.",
-        store && !store.ok && storeError(store.error),
+        store && !store.ok && storeError(store.error, brand.full),
       ])}
       facts={facts}
       keyFields={keyless ? undefined : storeKeyRows()}
@@ -236,7 +239,7 @@ function StoreConnection({ api }: { api: ApiClient }) {
             const result = await unwrap(api.POST('/api/admin/artifacts/store-probe'))
             return result.ok
               ? { ok: true, text: 'The store accepted a test write, a read and a delete.' }
-              : { ok: false, text: storeError(result.error) }
+              : { ok: false, text: storeError(result.error, brand.full) }
           } finally {
             refresh()
           }
@@ -253,6 +256,7 @@ const CONTENT_MODES: Record<string, string> = {
 }
 
 function OtlpConnection({ api }: { api: ApiClient }) {
+  const brand = useBrand()
   const queryClient = useQueryClient()
   const q = useQuery({
     queryKey: OTLP_KEY,
@@ -294,7 +298,7 @@ function OtlpConnection({ api }: { api: ApiClient }) {
       id="card-otlp-export-section"
       ready={hasCollector && s.headers_valid}
       title="Monitoring (trace export)"
-      about="Agnes can send traces of AI calls and agent turns to a monitoring collector. What they may contain is a recorded decision that only whoever runs the server can change."
+      about={`${brand.full} can send traces of AI calls and agent turns to a monitoring collector. What they may contain is a recorded decision that only whoever runs the server can change.`}
       status={status}
       note={lines([
         !hasCollector && !s.endpoint_refused && (
@@ -304,7 +308,7 @@ function OtlpConnection({ api }: { api: ApiClient }) {
           </>
         ),
         s.endpoint_refused &&
-          "The collector address is turned down: Agnes won't send to private or invalid addresses unless whoever runs the server allows it.",
+          `The collector address is turned down: ${brand.full} won't send to private or invalid addresses unless whoever runs the server allows it.`,
         unreadable && "The saved headers can't be read or aren't safe to send. Paste them again.",
         s.endpoint_pinned &&
           'The collector address is fixed by whoever runs the server, so it can’t be changed here.',
@@ -364,6 +368,7 @@ function OtlpConnection({ api }: { api: ApiClient }) {
 }
 
 function UsageConnection({ api }: { api: ApiClient }) {
+  const brand = useBrand()
   const queryClient = useQueryClient()
   const q = useQuery({
     queryKey: USAGE_KEY,
@@ -377,7 +382,7 @@ function UsageConnection({ api }: { api: ApiClient }) {
   })
   const id = 'card-artifacts-usage-telemetry-section'
   const title = 'Usage reporting'
-  const about = 'Agnes can send records of how artifacts are used to a collector you run.'
+  const about = `${brand.full} can send records of how artifacts are used to a collector you run.`
   if (q.isError && needsPostgres(q.error))
     return (
       <TrackedConnectionCard
@@ -387,7 +392,7 @@ function UsageConnection({ api }: { api: ApiClient }) {
         about={about}
         status={{ tone: 'off', text: 'Not available on this server' }}
         defaultOpen
-        note={<p>{POSTGRES_ONLY}</p>}
+        note={<p>{postgresOnly(brand.full)}</p>}
       />
     )
   if (!q.data)

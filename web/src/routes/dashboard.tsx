@@ -15,6 +15,7 @@ import { DEFAULT_LAYOUT, useHomeLayout, type HomeLayout } from '../features/dash
 import { usePinOrderSnapshot } from '../features/dashboard/Tiles'
 import { firstName, greeting } from '../features/dashboard/model'
 import { MonitoringHome } from '../features/dashboard/MonitoringHome'
+import { useHomeEvents } from '../features/dashboard/homeEvents'
 import { readRememberedPlace, returnPlace } from '../features/artifacts-filters/rememberedPlace'
 import { usePrepareArtifacts } from '../features/dashboard/prepareArtifacts'
 import { routeEntryFor } from '../bootstrap'
@@ -23,6 +24,8 @@ import { leavesShell } from '../routePattern'
 import { LandingPage } from '../patterns/LandingPage'
 import { formatTimestamp } from '../patterns/timeFormat'
 import { toast } from '../patterns/toast'
+import { brandNames } from '../brand'
+import { useValidatedSearch } from '../useValidatedSearch'
 
 export const Route = createFileRoute('/dashboard')({
   validateSearch: (search: Record<string, unknown>) => ({
@@ -40,7 +43,7 @@ export const Route = createFileRoute('/dashboard')({
 })
 
 function DashboardRoute() {
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
   const { api, bootstrap, embedded } = Route.useRouteContext()
   const features = bootstrap.home ?? ALL_FEATURES
@@ -64,16 +67,14 @@ function DashboardRoute() {
     ),
     bootstrap.switches?.artifact_space_reader,
   )
-  const guidedAdd = !!bootstrap.home?.guided_add
   const column = !!bootstrap.home?.focus
   const client = useMemo(
     () =>
       homeDashboardApi(api, {
         artifacts: features.artifacts,
         agents: features.agents,
-        guidedAdd,
       }),
-    [api, features.artifacts, features.agents, guidedAdd],
+    [api, features.artifacts, features.agents],
   )
   const home = useHomeSummary(api, client, !!bootstrap.user.is_admin)
   const prewarm = bootstrap.switches?.copilot_conversation_prewarm === true
@@ -84,6 +85,11 @@ function DashboardRoute() {
   )
   const { layout, update } = useHomeLayout(bootstrap.user.id ?? '', remote)
   const [arranging, setArranging] = useState(false)
+  useHomeEvents(api, {
+    layout: column ? 'focus' : 'classic',
+    enabled: Boolean(bootstrap.user.id) && !embedded && !bootstrap.framed,
+    paused: arranging,
+  })
   const [before, setBefore] = useState<HomeLayout | null>(null)
   const pinOrder = usePinOrderSnapshot(client)
   const [pinsBefore, setPinsBefore] = useState<string[] | undefined>(undefined)
@@ -105,7 +111,7 @@ function DashboardRoute() {
     },
     [layout, update],
   )
-  const brand = bootstrap.instance.brand_short || bootstrap.instance.brand || 'Agnes'
+  const brand = brandNames(bootstrap.instance).short
   const now = new Date()
   const first = firstName(bootstrap.user.name)
   const onTrack =
@@ -156,7 +162,6 @@ function DashboardRoute() {
             day={daySignals(home, layout)}
             draft={draft}
             preparation={preparation}
-            column={column}
           />
         ) : undefined
       }

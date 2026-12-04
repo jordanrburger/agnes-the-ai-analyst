@@ -107,12 +107,16 @@ and the earlier
 The package has two library-style layers and one executable:
 
 - `Sources/AgnesCore` (library product `AgnesCore`, macOS 14 and iOS 17): the
-  transport-independent chat code, Foundation only and without resources. It
+  transport-independent chat code, Foundation only and without resources
+  (except `Passages/`, which also uses WebKit and Observation). It
   holds the AG-UI event decoding (`AGUIEvent`), the transcript model
   (`TranscriptItem`) and the reducer that applies events to it
   (`TranscriptReducer`), the markdown parser, interactive cards, tool-step
   grouping, the agent conversation rows, `JSONValue`, the generated
-  `Vocabulary`, and the platform-neutral colour tokens (`AgnesPalette`). An
+  `Vocabulary`, the platform-neutral colour tokens (`AgnesPalette`) and the
+  passage engine both apps' readers share (`Passages/`: `PassageText`,
+  `PassageScript`, `PassageReader`; see the iPhone README, *Passages in the
+  reader*). An
   iPhone app links this and supplies its own transport and views. CI builds it
   for the iOS Simulator so it cannot grow a macOS-only dependency.
 - `Sources/AgnesDesktop` (the app): everything that spawns or talks to the
@@ -629,8 +633,33 @@ composer, so a comment can never land on the previous artifact. Hiding the
 inspector keeps what you typed for the same document and Page; another
 document, Page or account starts empty. A pending comment link is revealed
 after whichever comments load succeeds first, a Try again included.
-Highlighting passages in the page, commenting on a selection and @mentions
-are not in this version.
+@mentions are not in this version.
+
+**Passages.** `ReaderWebView` installs the shared `PassageScript` (content
+world `agnes-passages`, one boolean selection message) and attaches the
+reader's `PassageReader`; every navigation commit, web content process crash
+and removal of the web view starts a new `PassageReader.generation`, so
+nothing read from one document acts on the next, and the actions wait for
+the load of the current attempt to finish. With text selected, **Comment on selection** appears in the
+reader toolbar and at the top of the web view's context menu. The anchor
+(`{exact, prefix, suffix}`, 2,000 and 32 characters, as on the web) is
+captured when the action is chosen and bound to the artifact, Page and
+version on screen; it is dropped if the reader moved to another document,
+Page, version or load meanwhile. The inspector opens with the quote above
+the comment box, read-only, and **Comment on the whole document instead**;
+Post sends the selector with that version (`POST /comments {body, version,
+page_id?, selector}`, a passage comment at most 10,000 characters) and
+deselects the text; `422 anchor_not_found` keeps the text and says the
+quote is not in this version. A selection the script cannot place (over its
+text limits) is quoted into the document comment instead. While the
+inspector shows the comments of the document on screen, their passages are
+highlighted (CSS Custom Highlights in the isolated world); a single click on
+one, not on a link or control, opens its thread in the inspector after 350
+ms. The click point (view points divided by `pageZoom`, plus the scroll
+read in the isolated world) is in the script's page coordinates.
+**Show in text** on a passage thread scrolls to the passage and emphasises
+it; when it is not in the text on screen, appears more than once, has
+changed or is hidden, the thread says so.
 
 Switching server, or another account signing in on the same profile (the
 workspace change), closes the reader, clears the home and the comments and
@@ -816,7 +845,7 @@ test suite).
 - Agents, when the server does not report `can_agent_profiles` (an older
   server) — the same rail row, pointed at `/agents`.
 - Profile, Change password (only with password auth), My connections, What
-  Agnes remembers, My watches, Your artifact agent, My reports, Activity
+  Agnes remembers, My watches, Artifact updates, My reports, Activity
   center, Documentation, What's new, News and Take {brand} to your tools
   (`Vocabulary.Path.howItWorksConnect`) — the account menu
   (`Views/UserMenuView.swift`, items from `RailLayout.accountMenu`).

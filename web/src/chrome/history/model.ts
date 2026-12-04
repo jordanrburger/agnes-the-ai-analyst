@@ -1,4 +1,5 @@
 import type { components } from '../../api/schema'
+import { currentBrand } from '../../brand'
 
 export type SessionRow = components['schemas']['ChatSessionRow']
 export type SessionStatus = components['schemas']['SessionStatusSnapshot']
@@ -24,7 +25,10 @@ export function railSessions(sessions: SessionRow[], agentsOn: boolean): RailSes
     (s) =>
       s.message_count !== 0 &&
       s.agent_is_default !== false &&
-      !(agentsOn && (s.agent_thread === 'main' || s.agent_thread === 'topic')),
+      !(
+        agentsOn &&
+        ((s.agent_thread === 'main' && !s.agent_is_default) || s.agent_thread === 'topic')
+      ),
   )
   return {
     pinned: shown.filter((s) => s.pinned),
@@ -90,7 +94,7 @@ export function shouldNotify({
 
 export function notificationCopy(status: SessionStatus, title: string, brand: string) {
   const name = title.trim() || 'Untitled chat'
-  const brandName = brand.trim() || 'Agnes'
+  const brandName = brand.trim() || currentBrand().full
   if (status.state === 'awaiting_approval')
     return { title: `${brandName} needs your input`, body: `${name}: approve a tool call` }
   if (status.state === 'awaiting_answer')
@@ -152,7 +156,7 @@ export function channelLabel(channel: Channel, agentName: string): string {
 }
 
 export function topicTitle(topic: { title?: string | null }): string {
-  return topic.title || 'Untitled topic'
+  return topic.title || 'New topic'
 }
 
 export function limitMessage(limit: unknown): string {
@@ -198,7 +202,7 @@ export function describeSession(s: SessionRow, conversation: string, brand: stri
   const kind = agentMarkKind(s)
   const who =
     kind === 'default'
-      ? brand || 'Agnes'
+      ? brand || currentBrand().full
       : kind === 'gone'
         ? `${s.agent_name ?? ''} · removed`
         : kind === 'named'

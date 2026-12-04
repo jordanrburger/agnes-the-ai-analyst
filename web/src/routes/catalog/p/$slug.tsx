@@ -21,13 +21,16 @@ import type { DataPackageDetail } from '../../../features/catalog-package-detail
 import { tableLabel } from '../../../features/catalog-package-detail/format'
 import { humanError } from '../../../api/errorMessages'
 import { termParams, useUrlSearchTerm } from '../../../patterns/listState'
+import { brandNames } from '../../../brand'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 type PackageDetailSearch = { from?: string; source?: string; q?: string }
 
 function validateSearch(raw: Record<string, unknown>): PackageDetailSearch {
   const search: PackageDetailSearch = {}
-  if (typeof raw.from === 'string' && raw.from !== '') search.from = raw.from
-  if (typeof raw.source === 'string' && raw.source !== '') search.source = raw.source
+  if (raw.from === 'admin') search.from = raw.from
+  if (raw.source === 'browse' || raw.source === 'my-stack' || raw.source === 'library')
+    search.source = raw.source
   return { ...search, ...termParams(raw, ['q']) }
 }
 
@@ -40,14 +43,15 @@ export const Route = createFileRoute('/catalog/p/$slug')({
 
 function CatalogPackageDetailRoute() {
   const { slug } = Route.useParams()
-  const { from, source } = Route.useSearch()
+  const search = useValidatedSearch(Route)
+  const { from, source } = search
   const { api, bootstrap } = Route.useRouteContext()
   const canChat = bootstrap.user.can_chat === true
-  const brand = bootstrap.instance.brand_short || bootstrap.instance.brand || 'Agnes'
+  const brand = brandNames(bootstrap.instance).short
   const client = useMemo(() => packageDetailApi(api), [api])
   const queryClient = useQueryClient()
   const accessClient = useMemo(() => packageAccessApi(api), [api])
-  const { term: tableSearch, setTerm: setTableSearch } = useUrlSearchTerm()
+  const { term: tableSearch, setTerm: setTableSearch } = useUrlSearchTerm('q', { search })
   const [requesting, setRequesting] = useState<string[] | null>(null)
 
   const queryKey = ['catalog-package-detail', slug, source ?? null]

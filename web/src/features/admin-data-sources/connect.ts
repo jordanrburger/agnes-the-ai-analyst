@@ -1,4 +1,5 @@
 import { ApiError } from '../../api/errors'
+import { currentBrand } from '../../brand'
 import type { AdminDataSourcesClient } from './api'
 
 export interface KeboolaForm {
@@ -35,14 +36,14 @@ export class ConnectError extends Error {
   }
 }
 
-const PLAIN_CAUSES: [RegExp, string][] = [
+const plainCauses = (brand: string): [RegExp, string][] => [
   [
     /tokenInvalid|Invalid access token|401|unauthor/i,
     'That token was rejected. Check you copied a Storage API token for the right project — not an expired one, and not a token for a different stack.',
   ],
   [
     /403|forbidden|permission/i,
-    'That token was accepted but is not allowed to read this project. It likely lacks the permissions Agnes needs, or belongs to another project.',
+    `That token was accepted but is not allowed to read this project. It likely lacks the permissions ${brand} needs, or belongs to another project.`,
   ],
   [
     /ENOTFOUND|getaddrinfo|Name or service not known|could not resolve/i,
@@ -60,7 +61,8 @@ const PLAIN_CAUSES: [RegExp, string][] = [
 
 export function plainCause(detail: string): string {
   return (
-    PLAIN_CAUSES.find(([re]) => re.test(detail))?.[1] ?? 'The connection could not be verified.'
+    plainCauses(currentBrand().full).find(([re]) => re.test(detail))?.[1] ??
+    'The connection could not be verified.'
   )
 }
 

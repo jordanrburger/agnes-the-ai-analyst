@@ -116,7 +116,7 @@ export function useAppsList(config: AppsListConfig): {
   const lookNext = useLookNext()
   const narrow = useNarrow()
   const page = useQuery({ queryKey: source.queryKey, queryFn: source.load })
-  const { term, setTerm } = useUrlSearchTerm()
+  const { term, setTerm } = useUrlSearchTerm('q', { search })
   const searchRef = useRef<HTMLInputElement | null>(null)
   const layout: IndexView = search.layout === 'list' ? 'table' : 'cards'
   const setLayout = (next: IndexView) =>
@@ -152,6 +152,7 @@ export function useAppsList(config: AppsListConfig): {
 
   const ctx: RowContext = {
     me: userId || null,
+    cardDate: sort === 'created' ? 'created' : 'edited',
     checked: new Set(),
     onCheck: () => undefined,
     detailsHref: (row, hash) =>

@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from typing import Any, cast
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.dialects.postgresql import ARRAY, insert
 from sqlalchemy.engine import Connection, Engine
 
 from src.models.monitoring import (
@@ -165,10 +165,17 @@ class MonitoringPgRepository:
         with self._engine.connect() as conn:
             return _one(conn, sa.select(SETS).where(SETS.c.id == set_id))
 
-    def list_sets(self, owner_user_id: str | None = None) -> list[dict[str, Any]]:
+    def list_sets(
+        self, owner_user_id: str | None = None, *, selection: dict[str, list[str]] | None = None
+    ) -> list[dict[str, Any]]:
         query = sa.select(SETS).order_by(SETS.c.created_at, SETS.c.id)
         if owner_user_id is not None:
             query = query.where(SETS.c.owner_user_id == owner_user_id)
+        if selection is not None:
+            set_ids = sa.bindparam("selected_sets", selection["set_ids"], type_=ARRAY(sa.Text))
+            indicator_ids = sa.bindparam("selected_indicators", selection["indicator_ids"], type_=ARRAY(sa.Text))
+            indicator_sets = sa.select(INDICATORS.c.set_id).where(INDICATORS.c.id == sa.any_(indicator_ids))
+            query = query.where(sa.or_(SETS.c.id == sa.any_(set_ids), SETS.c.id.in_(indicator_sets)))
         with self._engine.connect() as conn:
             return _all(conn, query)
 
@@ -257,6 +264,13 @@ class MonitoringPgRepository:
                 }
             elif pin["kind"] == "usage":
                 source = {"kind": "usage", "key": pin["query_name"], "_home_pin_id": pin["id"]}
+            elif pin["kind"] == "app":
+                source = {
+                    "kind": "app",
+                    "app": pin["artifact_id"],
+                    "metric": pin["query_name"],
+                    "_home_pin_id": pin["id"],
+                }
             else:
                 raise ValueError("unsupported_home_pin_kind")
             identifier = "ind_home_" + hashlib.sha256(f"{user_id}:{pin['id']}".encode()).hexdigest()[:32]

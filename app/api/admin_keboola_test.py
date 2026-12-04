@@ -25,6 +25,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
+from app.instance_config import get_instance_brand_short
 
 logger = logging.getLogger(__name__)
 
@@ -119,7 +120,7 @@ def test_connection(_user: dict = Depends(require_admin)):
         if token_env and not instance_token_env_allowed(token_env):
             hint = (
                 f"Token env var {token_env!r} is not on the allowlist of environment variables "
-                "Agnes may read as a data-source credential, so its value is never sent. Use "
+                f"{get_instance_brand_short()} may read as a data-source credential, so its value is never sent. Use "
                 "KEBOOLA_STORAGE_TOKEN, add this name to AGNES_CONFIG_SECRET_ENVS on the server, "
                 "or store the token in the datasource-credentials vault."
             )

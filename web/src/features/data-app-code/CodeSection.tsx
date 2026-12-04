@@ -7,6 +7,7 @@ import { readBootstrap } from '../../bootstrap'
 import { AppLink, IconButton, Note, Segmented, StateView, pluralize } from '../../patterns'
 import { LeaveGuard } from '../../patterns/leaveGuard'
 import { useAppDetailPlace } from '../data-app-detail/paths'
+import { stringifySearch } from '../../searchParams'
 import type { DataAppDetail } from '../data-app-detail/types'
 import { CodeWorkspace } from './CodeWorkspace'
 import { FullScreenLink, viewParam } from './FullScreenLink'
@@ -101,11 +102,15 @@ function InternalCode({
   api,
   app,
   active,
+  initialPath,
+  initialView,
   pushAccess,
 }: {
   api: ApiClient
   app: DataAppDetail
   active: boolean
+  initialPath: string
+  initialView?: string
   pushAccess?: ReactNode
 }) {
   const navigate = useNavigate()
@@ -120,9 +125,6 @@ function InternalCode({
     },
     [navigate, place.route],
   )
-  const query = new URLSearchParams(window.location.search)
-  const initialPath = query.get('file') ?? ''
-  const initialView = query.get('view') ?? undefined
   const session = useCodeSession({
     api,
     app,
@@ -182,7 +184,7 @@ function InternalCode({
                 tone="neutral"
                 action={{
                   label: 'Open your draft',
-                  href: `${place.page(myDraft.slug)}?file=${encodeURIComponent(session.openPath)}`,
+                  href: `${place.page(myDraft.slug)}${stringifySearch({ file: session.openPath })}`,
                 }}
               >
                 You have a draft of this app: {myDraft.slug}
@@ -227,11 +229,15 @@ export function CodeSection({
   app,
   below,
   active = true,
+  initialPath = '',
+  initialView,
 }: {
   api: ApiClient
   app: DataAppDetail
   below?: ReactNode
   active?: boolean
+  initialPath?: string
+  initialView?: string
 }) {
   return (
     <div className="tw:flex tw:min-w-0 tw:flex-col tw:gap-6">
@@ -241,7 +247,15 @@ export function CodeSection({
           {below}
         </>
       ) : (
-        <InternalCode key={app.slug} api={api} app={app} active={active} pushAccess={below} />
+        <InternalCode
+          key={app.slug}
+          api={api}
+          app={app}
+          active={active}
+          initialPath={initialPath}
+          initialView={initialView}
+          pushAccess={below}
+        />
       )}
     </div>
   )

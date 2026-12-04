@@ -130,7 +130,6 @@ export const PAGE_LOADERS: Record<string, PageLoader> = {
       'voice',
       'chat_stream_block_sealing',
       'chat_merge_follow_ups',
-      'chat_quick_choices',
       'chat_question_offers',
       'chat_decision_offers',
       'chat_message_max_chars',
@@ -150,7 +149,6 @@ export const PAGE_LOADERS: Record<string, PageLoader> = {
         voice: chat.voice,
         chat_stream_block_sealing: chat.stream_block_sealing,
         chat_merge_follow_ups: chat.merge_follow_ups,
-        chat_quick_choices: chat.quick_choices,
         chat_question_offers: chat.question_offers,
         chat_decision_offers: 'decision_offers' in chat && chat.decision_offers === true,
         chat_message_max_chars: chat.message_max_chars,
@@ -159,8 +157,8 @@ export const PAGE_LOADERS: Record<string, PageLoader> = {
   },
   personal_agent: {
     fields: ['agent_conversations', 'standing_instructions'],
-    applies: (_b, pathname) => pathname === '/me/personal-agent',
-    load: async (api) => (await data(api.GET('/api/page-data/personal-agent'))) ?? {},
+    applies: (_b, pathname) => pathname === '/me/artifact-updates',
+    load: async (api) => (await data(api.GET('/api/page-data/artifact-updates'))) ?? {},
   },
   home: {
     fields: ['home'],

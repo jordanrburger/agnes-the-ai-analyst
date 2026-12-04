@@ -74,6 +74,8 @@ from typing import Any, Dict, List, Optional, Sequence
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.brain_testing.holdback import hold, holding
+
 PRUNE_STATEMENT_TIMEOUT_MS = 60_000
 WOKEN_WHILE_RUNNING = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
@@ -241,6 +243,9 @@ class JobsPgRepository:
         it) or blocked from starting until this transaction releases the
         lock.
         """
+        if holding():
+            hold("job", name=kind)
+            return None
         now = datetime.now(timezone.utc)
         guard_where = f"WHERE ({require_sql})" if require_sql else ""
 
@@ -441,6 +446,17 @@ class JobsPgRepository:
             if kind in out and status in out[kind]:
                 out[kind][status] = int(n)
         return out
+
+    def oldest_due_queued_by_kind(self, kinds: List[str]) -> Dict[str, Any]:
+        if not kinds:
+            return {}
+        stmt = sa.text(
+            "SELECT kind, MIN(COALESCE(run_after, created_at)) AS due FROM jobs "
+            "WHERE kind IN :kinds AND status = 'queued' GROUP BY kind"
+        ).bindparams(sa.bindparam("kinds", expanding=True))
+        with self._engine.connect() as conn:
+            rows = conn.execute(stmt, {"kinds": list(kinds)}).all()
+        return {kind: due for kind, due in rows if due is not None}
 
     def latest_finished_by_kind(self, kinds: List[str]) -> Dict[str, Dict[str, Optional[Dict[str, Any]]]]:
         out: Dict[str, Dict[str, Optional[Dict[str, Any]]]] = {kind: {"last": None, "failed": None} for kind in kinds}

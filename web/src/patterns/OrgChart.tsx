@@ -23,6 +23,7 @@ import { ListRow } from './ListRow'
 import { formatNumber } from './numberFormat'
 import { OrgChartMark } from './orgChartMark'
 import { pluralize } from './pluralize'
+import { ResourceChip } from './ResourceChip'
 import { StateView } from './StateView'
 import {
   TOO_LARGE_FOR_PNG,
@@ -85,6 +86,7 @@ import {
   type ChartView,
 } from './orgChartView'
 import { useChartGestures } from './useChartGestures'
+import { useTeamGlide } from './orgChartGlide'
 import './OrgChart.css'
 
 export type {
@@ -1467,12 +1469,10 @@ export function OrgChartControls({
   chip,
   onExpandAll,
   onCollapseAll,
-  display,
 }: {
   chip?: ReactNode
   onExpandAll: () => void
   onCollapseAll: () => void
-  display?: ReactNode
 }) {
   return (
     <div className="org-chart__controls">
@@ -1483,11 +1483,328 @@ export function OrgChartControls({
       <Button variant="secondary" size="small" onClick={onCollapseAll}>
         Collapse all
       </Button>
-      {display}
     </div>
   )
 }
 
 export function OrgChartReserve({ children }: { children: ReactNode }) {
   return <div className="org-chart__reserve">{children}</div>
+}
+
+export interface OrgChartTeamAgent {
+  id: string
+  name: string
+  avatarSeed: string
+  href: string
+}
+
+export interface OrgChartTeamPerson {
+  id: string
+  name: string
+  subtitle?: string
+  avatar: ReactNode
+  counts?: string
+  note?: string
+  you?: boolean
+  agents?: readonly OrgChartTeamAgent[]
+  agentsMore?: { count: number; href: string }
+}
+
+export interface OrgChartTeamCrumb {
+  id: string
+  label: string
+}
+
+export interface OrgChartTeamOthers {
+  label: string
+  note?: string
+  people: readonly OrgChartTeamPerson[]
+}
+
+export interface OrgChartTeamStrays {
+  title: string
+  note: string
+  agents: readonly OrgChartTeamAgent[]
+}
+
+const TEAM_AGENT_CHIPS = 6
+
+function TeamAgents({
+  agents,
+  more,
+  onOpenAgent,
+}: {
+  agents: readonly OrgChartTeamAgent[]
+  more?: { count: number; href: string }
+  onOpenAgent?: (id: string) => void
+}) {
+  const [all, setAll] = useState(false)
+  const shown = all ? agents : agents.slice(0, TEAM_AGENT_CHIPS)
+  const rest = agents.length - TEAM_AGENT_CHIPS
+  return (
+    <ul className="org-team__agents" aria-label="Agents">
+      {shown.map((agent) => (
+        <li key={agent.id} data-team-id={`agent:${agent.id}`}>
+          <ResourceChip
+            kind="agent"
+            size="sm"
+            name={agent.name}
+            avatarSeed={agent.avatarSeed}
+            href={agent.href}
+            onClick={
+              onOpenAgent
+                ? (event) => {
+                    if (event.metaKey || event.ctrlKey || event.shiftKey) return
+                    event.preventDefault()
+                    onOpenAgent(agent.id)
+                  }
+                : undefined
+            }
+          />
+        </li>
+      ))}
+      {rest > 0 && (
+        <li>
+          <ResourceChip.More
+            size="sm"
+            count={rest}
+            expanded={all}
+            onClick={() => setAll((open) => !open)}
+          />
+        </li>
+      )}
+      {more && more.count > 0 && (
+        <li>
+          <ResourceChip.More size="sm" count={more.count} href={more.href} />
+        </li>
+      )}
+    </ul>
+  )
+}
+
+function TeamCard({
+  person,
+  tier,
+  selected,
+  onActivate,
+  actionLabel,
+  action,
+  extra,
+}: {
+  person: OrgChartTeamPerson
+  tier: 'up' | 'focus' | 'report'
+  selected?: boolean
+  onActivate?: () => void
+  actionLabel?: string
+  action?: ReactNode
+  extra?: ReactNode
+}) {
+  const body = (
+    <>
+      <span className="org-team__avatar">{person.avatar}</span>
+      <span className="org-team__text">
+        <span className="org-team__name" title={person.name}>
+          {person.name}
+        </span>
+        {person.subtitle && (
+          <span className="org-team__sub" title={person.subtitle}>
+            {person.subtitle}
+          </span>
+        )}
+        {person.counts && <span className="org-team__counts">{person.counts}</span>}
+        {person.note && <span className="org-team__note">{person.note}</span>}
+      </span>
+      {person.you && <span className="org-team__you">You</span>}
+    </>
+  )
+  const className = [
+    'org-team__card',
+    `org-team__card--${tier}`,
+    person.you ? 'org-team__card--you' : '',
+    selected ? 'org-team__card--selected' : '',
+  ]
+    .filter(Boolean)
+    .join(' ')
+  if (tier === 'focus')
+    return (
+      <div className={className} data-team-id={person.id}>
+        {body}
+        {action && <span className="org-team__action">{action}</span>}
+        {extra && <div className="org-team__extra">{extra}</div>}
+      </div>
+    )
+  return (
+    <button
+      type="button"
+      className={className}
+      data-team-id={person.id}
+      aria-label={actionLabel}
+      onClick={onActivate}
+    >
+      {body}
+    </button>
+  )
+}
+
+export function OrgChartTeam({
+  label,
+  trail,
+  manager,
+  focus,
+  reports,
+  reportsLabel,
+  emptyLabel,
+  selected,
+  busy,
+  controls,
+  summary,
+  strays,
+  others,
+  openLabel,
+  onFocus,
+  onOpen,
+  onOpenAgent,
+  onPrefetch,
+}: {
+  label: string
+  trail: readonly OrgChartTeamCrumb[]
+  manager?: OrgChartTeamPerson
+  focus: OrgChartTeamPerson
+  reports: readonly OrgChartTeamPerson[]
+  reportsLabel: string
+  emptyLabel: string
+  selected?: string
+  busy?: boolean
+  controls?: ReactNode
+  summary?: ReactNode
+  strays?: OrgChartTeamStrays
+  others?: OrgChartTeamOthers
+  openLabel?: string
+  onFocus: (id: string) => void
+  onOpen?: (id: string) => void
+  onOpenAgent?: (id: string) => void
+  onPrefetch?: (id: string) => void
+}) {
+  const stageRef = useRef<HTMLDivElement | null>(null)
+  useTeamGlide(stageRef, focus.id)
+  const above = trail.slice(0, -1)
+  return (
+    <section className="org-team" aria-label={label} aria-busy={busy || undefined}>
+      {(controls || summary) && (
+        <div className="org-chart__bar">
+          <div className="org-chart__bar-group">{controls}</div>
+          {summary && <div className="org-team__summary">{summary}</div>}
+        </div>
+      )}
+      {above.length > 0 && (
+        <nav className="org-chart__crumbs org-team__trail" aria-label="Reporting line">
+          <ol>
+            {above.map((crumb) => (
+              <li key={crumb.id}>
+                <Button
+                  variant="inline"
+                  onClick={() => onFocus(crumb.id)}
+                  onPointerEnter={() => onPrefetch?.(crumb.id)}
+                >
+                  {crumb.label}
+                </Button>
+              </li>
+            ))}
+            <li aria-current="page">{trail[trail.length - 1]?.label}</li>
+          </ol>
+        </nav>
+      )}
+      <div className="org-team__body">
+        <div className="org-team__stage" ref={stageRef}>
+          {manager && (
+            <div className="org-team__tier" onPointerEnter={() => onPrefetch?.(manager.id)}>
+              <TeamCard
+                person={manager}
+                tier="up"
+                selected={selected === manager.id}
+                onActivate={() => onFocus(manager.id)}
+                actionLabel={`${manager.name}, manager. Show their team`}
+              />
+              <span className="org-team__stem org-team__stem--up" aria-hidden="true" />
+            </div>
+          )}
+          <div className="org-team__tier">
+            <TeamCard
+              person={focus}
+              tier="focus"
+              selected={selected === focus.id}
+              action={
+                onOpen ? (
+                  <Button variant="secondary" size="small" onClick={() => onOpen(focus.id)}>
+                    {openLabel ?? 'Details'}
+                  </Button>
+                ) : undefined
+              }
+              extra={
+                (focus.agents && focus.agents.length > 0) || focus.agentsMore ? (
+                  <TeamAgents
+                    agents={focus.agents ?? []}
+                    more={focus.agentsMore}
+                    onOpenAgent={onOpenAgent}
+                  />
+                ) : undefined
+              }
+            />
+          </div>
+          {reports.length > 0 ? (
+            <div className="org-team__tier org-team__tier--reports">
+              <span className="org-team__stem" aria-hidden="true" />
+              <div className="org-team__team">
+                <div className="org-team__team-head">{reportsLabel}</div>
+                <ul className="org-team__grid">
+                  {reports.map((person) => (
+                    <li key={person.id} onPointerEnter={() => onPrefetch?.(person.id)}>
+                      <TeamCard
+                        person={person}
+                        tier="report"
+                        selected={selected === person.id}
+                        onActivate={() => onFocus(person.id)}
+                        actionLabel={`${person.name}${person.subtitle ? `, ${person.subtitle}` : ''}. Show their team`}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          ) : (
+            <p className="org-team__empty">{emptyLabel}</p>
+          )}
+          {others && others.people.length > 0 && (
+            <div className="org-team__team org-team__team--others">
+              <div className="org-team__team-head">{others.label}</div>
+              {others.note && <p className="org-team__strays-note">{others.note}</p>}
+              <ul className="org-team__grid">
+                {others.people.map((person) => (
+                  <li key={person.id} onPointerEnter={() => onPrefetch?.(person.id)}>
+                    <TeamCard
+                      person={person}
+                      tier="report"
+                      selected={selected === person.id}
+                      onActivate={() => onFocus(person.id)}
+                      actionLabel={`${person.name}${person.subtitle ? `, ${person.subtitle}` : ''}. Show their team`}
+                    />
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+        {strays && strays.agents.length > 0 && (
+          <aside className="org-team__strays" aria-label={strays.title}>
+            <div className="org-team__strays-head">
+              <span>{strays.title}</span>
+              <span className="org-team__strays-count">{formatNumber(strays.agents.length)}</span>
+            </div>
+            <p className="org-team__strays-note">{strays.note}</p>
+            <TeamAgents agents={strays.agents} onOpenAgent={onOpenAgent} />
+          </aside>
+        )}
+      </div>
+    </section>
+  )
 }

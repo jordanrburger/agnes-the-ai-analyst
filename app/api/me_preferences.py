@@ -4,9 +4,10 @@ from typing import Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app import switches
+from app.auth.access import require_admin
 from app.auth.agent_surface_parity import (
     require_human_credential_to_raise,
     require_person_credential_to_read_own,
@@ -131,7 +132,7 @@ class QuestionOffers(BaseModel):
 
 
 def _require_question_offers() -> None:
-    if not (switches.switch_value("corporate_memory_v2") and switches.switch_value("memory_question_offers")):
+    if not switches.switch_value("corporate_memory_v2"):
         raise HTTPException(status_code=404, detail={"error": "question_offers_disabled"})
 
 
@@ -246,7 +247,7 @@ def _agent_level(user_id: str, agent_id: str) -> AgentApprovalLevel:
 
 @router.get("/approval-level", response_model=ApprovalLevelOut)
 def get_approval_level(user: dict = Depends(require_person_credential_to_read_own)) -> ApprovalLevelOut:
-    """Your default approval level for every agent you use. `ask` until you choose otherwise. `limit` is the highest level the instance admin allows (`features.approval_level_limit`) and `effective` your level held to it. With `agent_surface_parity` on, also readable with the CLI login token and your Claude connector; never from an agent run."""
+    """Your default approval level for every agent you use. `ask` until you choose otherwise. `limit` is the highest level the instance admin allows (`features.approval_level_limit`) and `effective` your level held to it. Also readable with the CLI login token and your Claude connector; never from an agent run."""
     _require_approval_levels()
     return _default_level(str(user["id"]))
 
@@ -255,7 +256,7 @@ def get_approval_level(user: dict = Depends(require_person_credential_to_read_ow
 def set_approval_level(
     body: ApprovalLevel, request: Request, user: dict = Depends(require_human_credential_to_raise)
 ) -> ApprovalLevelOut:
-    """Choose your default approval level. Only you, signed in, can change it: never an agent or a token. A level above the instance limit is refused (`400 approval_level_above_instance_limit`). With `agent_surface_parity` on, also with your own full-surface personal token (`agnes agent approval-level set`); never with the CLI login token, a Claude connector or an agent run."""
+    """Choose your default approval level. Only you can change it, signed in or with your own full-surface personal token (`agnes agent approval-level set`); never with the CLI login token, a Claude connector or an agent run. A level above the instance limit is refused (`400 approval_level_above_instance_limit`)."""
     _require_approval_levels()
     deny_non_human(user, request, what="Your approval level")
     _require_within_limit(body.level)
@@ -276,7 +277,7 @@ def get_agent_approval_level(
     user: dict = Depends(require_person_credential_to_read_own),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> AgentApprovalLevel:
-    """Your approval level for one agent you own or that is shared with you. With `agent_surface_parity` on, also readable with the CLI login token and your Claude connector."""
+    """Your approval level for one agent you own or that is shared with you. Also readable with the CLI login token and your Claude connector."""
     _require_approval_levels()
     _usable_agent(agent_id, user, conn)
     return _agent_level(str(user["id"]), agent_id)
@@ -290,7 +291,7 @@ def set_agent_approval_level(
     user: dict = Depends(require_human_credential_to_raise),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> AgentApprovalLevel:
-    """Set your approval level for one agent, or null to use your default. It applies to you only, also on an agent shared with you. A level above the instance limit is refused (`400 approval_level_above_instance_limit`). With `agent_surface_parity` on, also with your own full-surface personal token; never with the CLI login token, a Claude connector or an agent run."""
+    """Set your approval level for one agent, or null to use your default. It applies to you only, also on an agent shared with you. A level above the instance limit is refused (`400 approval_level_above_instance_limit`). Also with your own full-surface personal token; never with the CLI login token, a Claude connector or an agent run."""
     _require_approval_levels()
     deny_non_human(user, request, what="Your approval level")
     _usable_agent(agent_id, user, conn)
@@ -306,3 +307,88 @@ def set_agent_approval_level(
         params={"agent_id": agent_id, "level": level},
     )
     return _agent_level(str(user["id"]), agent_id)
+
+
+class AgentAdminTools(BaseModel):
+    """Whether admin tools are on in the calling admin's own conversations with one of their agents."""
+
+    agent_id: str
+    enabled: bool = Field(description="Admin tools are on in your conversations with this agent.")
+    available: bool = Field(description="The agent can have admin tools: you own it and it is not narrowed.")
+    reason: str | None = Field(default=None, description="Why the agent cannot have admin tools, when it cannot.")
+
+
+class AgentAdminToolsUpdate(BaseModel):
+    enabled: bool
+
+
+def _own_agent_for_admin_tools(agent_id: str, user: dict, conn: duckdb.DuckDBPyConnection) -> dict:
+    from src import agent_admin_tools
+
+    agent = _usable_agent(agent_id, user, conn)
+    if agent_admin_tools.availability(agent, str(user["id"])) == "not_owner":
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "error": "admin_tools_not_your_agent",
+                "message": agent_admin_tools.UNAVAILABLE_REASON["not_owner"],
+            },
+        )
+    return agent
+
+
+def _admin_tools_out(agent: dict, user_id: str) -> AgentAdminTools:
+    from src import agent_admin_tools
+
+    availability = agent_admin_tools.availability(agent, user_id)
+    if availability != "available":
+        return AgentAdminTools(
+            agent_id=agent["id"],
+            enabled=False,
+            available=False,
+            reason=agent_admin_tools.UNAVAILABLE_REASON[availability],
+        )
+    return AgentAdminTools(agent_id=agent["id"], enabled=agent_admin_tools.chosen(user_id, agent), available=True)
+
+
+@router.get("/admin-tools/agents/{agent_id}", response_model=AgentAdminTools)
+def get_agent_admin_tools(
+    agent_id: str,
+    user: dict = Depends(require_admin),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+) -> AgentAdminTools:
+    """Admins only: whether admin tools are on in your own conversations with one of your agents. A narrowed agent (selected data, connections, memory or plugins) can never have them (`available: false` with the reason). Your default agent starts with them on, every other agent off. `404 admin_tools_not_your_agent` for an agent you do not own, `501` on a DuckDB-backed instance."""
+    user_preferences_repo()
+    return _admin_tools_out(_own_agent_for_admin_tools(agent_id, user, conn), str(user["id"]))
+
+
+@router.put(
+    "/admin-tools/agents/{agent_id}",
+    response_model=AgentAdminTools,
+    dependencies=[Depends(require_session_token)],
+)
+def set_agent_admin_tools(
+    agent_id: str,
+    body: AgentAdminToolsUpdate,
+    user: dict = Depends(require_admin),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+) -> AgentAdminTools:
+    """Admins only: turn admin tools on or off in your own conversations with one of your agents. Nobody else who talks to the agent is affected. Browser session only: a chat, agent or personal token is refused, so an agent can never give itself admin tools. `400 admin_tools_unavailable` for a narrowed agent, `404 admin_tools_not_your_agent` for an agent you do not own, `501` on a DuckDB-backed instance. An open conversation gets the change with its next message."""
+    from src import agent_admin_tools
+
+    repo = user_preferences_repo()
+    agent = _own_agent_for_admin_tools(agent_id, user, conn)
+    availability = agent_admin_tools.availability(agent, str(user["id"]))
+    if availability != "available":
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "admin_tools_unavailable", "message": agent_admin_tools.UNAVAILABLE_REASON[availability]},
+        )
+    enabled = repo.set_agent_admin_tools(str(user["id"]), agent["id"], body.enabled)
+    log_safe(
+        user_id=user["id"],
+        action="agent.admin_tools.update",
+        resource=f"agent:{agent['id']}",
+        params={"agent_id": agent["id"], "enabled": enabled},
+    )
+    return _admin_tools_out(agent, str(user["id"]))

@@ -4,8 +4,11 @@ import { AgnesSparkle } from '../../patterns'
 import { DialogShell } from '../../patterns/DialogShell'
 import { pluralize } from '../../patterns/pluralize'
 import type { OpenQuestion, QuestionDraft, QuestionResolutionBody, QuestionTarget } from './types'
+import { useBrand } from '../../brand'
 
-const TARGETS: ReadonlyArray<{ target: QuestionTarget; label: string; description: string }> = [
+const targets = (
+  brand: string,
+): ReadonlyArray<{ target: QuestionTarget; label: string; description: string }> => [
   {
     target: 'decision',
     label: 'Company decision',
@@ -15,8 +18,7 @@ const TARGETS: ReadonlyArray<{ target: QuestionTarget; label: string; descriptio
   {
     target: 'memory',
     label: 'Company memory',
-    description:
-      'A fact Agnes should know. It goes to Review as a proposal and is used once it passes its checks.',
+    description: `A fact ${brand} should know. It goes to Review as a proposal and is used once it passes its checks.`,
   },
   {
     target: 'metric',
@@ -32,11 +34,11 @@ const ACTION: Record<QuestionTarget, { idle: string; busy: string }> = {
   metric: { idle: 'Propose on metric', busy: 'Proposing…' },
 }
 
-const DRAFT_FAILED: Record<NonNullable<QuestionDraft['failure']>, string> = {
-  no_model: 'No model is set up for Agnes on this instance. Write the answer yourself.',
-  model_failed: 'Agnes could not draft an answer this time. Try again, or write it yourself.',
-  nothing_drafted: 'Agnes had nothing to draft for this question. Write the answer yourself.',
-}
+const draftFailed = (brand: string): Record<NonNullable<QuestionDraft['failure']>, string> => ({
+  no_model: `No model is set up for ${brand} on this instance. Write the answer yourself.`,
+  model_failed: `${brand} could not draft an answer this time. Try again, or write it yourself.`,
+  nothing_drafted: `${brand} had nothing to draft for this question. Write the answer yourself.`,
+})
 
 export function DecideDialog({
   question,
@@ -57,6 +59,8 @@ export function DecideDialog({
   onCancel: () => void
   onDecide: (body: QuestionResolutionBody) => void
 }) {
+  const brand = useBrand()
+  const failedText = draftFailed(brand.full)
   const [text, setText] = useState('')
   const firstTarget: QuestionTarget = decisions ? 'decision' : 'memory'
   const [target, setTarget] = useState<QuestionTarget>(firstTarget)
@@ -81,7 +85,7 @@ export function DecideDialog({
 
   const offered = (t: QuestionTarget) =>
     (metricNotes || t !== 'metric') && (decisions || t !== 'decision')
-  const choices = TARGETS.filter((t) => offered(t.target))
+  const choices = targets(brand.full).filter((t) => offered(t.target))
   const suggested = draft?.destination ?? null
 
   const askAgnes = () => {
@@ -93,13 +97,12 @@ export function DecideDialog({
         (result) => {
           setDraft(result)
           if (result.answer) setText(result.answer)
-          else
-            setDraftError(result.failure ? DRAFT_FAILED[result.failure] : DRAFT_FAILED.model_failed)
+          else setDraftError(result.failure ? failedText[result.failure] : failedText.model_failed)
           if (result.destination && offered(result.destination)) {
             setTarget(result.destination)
           }
         },
-        () => setDraftError(DRAFT_FAILED.model_failed),
+        () => setDraftError(failedText.model_failed),
       )
       .finally(() => setAskingAgnes(false))
   }
@@ -167,7 +170,11 @@ export function DecideDialog({
           disabled={busy || askingAgnes}
         >
           <AgnesSparkle size={14} />
-          {askingAgnes ? 'Drafting…' : text.trim() === '' ? 'Draft with Agnes' : 'Draft again'}
+          {askingAgnes
+            ? 'Drafting…'
+            : text.trim() === ''
+              ? `Draft with ${brand.full}`
+              : 'Draft again'}
         </Button>
         {draftError ? <FormGroup.Help>{draftError}</FormGroup.Help> : null}
       </FormGroup>
@@ -186,7 +193,7 @@ export function DecideDialog({
               value={choice.target}
               description={
                 suggested === choice.target && draft?.reason
-                  ? `${choice.description} Agnes suggests this: ${draft.reason}`
+                  ? `${choice.description} ${brand.full} suggests this: ${draft.reason}`
                   : choice.description
               }
             >

@@ -7,7 +7,8 @@ import { homeDashboardApi, type AgentResult } from './api'
 import { createApiClient } from '../../api/client'
 import { MonitoringHome } from './MonitoringHome'
 import { NEEDS_CHAT } from './NoNumbersYet'
-import { Tiles, packed } from './Tiles'
+import { Tiles } from './Tiles'
+import { packed } from './AddTileGallery'
 
 type Client = ReturnType<typeof homeDashboardApi>
 
@@ -53,6 +54,18 @@ function client(pins: object[] = []): Client {
         refreshed_at: new Date().toISOString(),
       }),
     ),
+    candidateValue: vi.fn().mockImplementation((_id: string, name: string) =>
+      Promise.resolve({
+        columns: ['value', 'unit'],
+        rows: [[name === 'revenue_mtd' ? 1200 : 87, name === 'revenue_mtd' ? 'EUR' : null]],
+        refreshed_at: new Date().toISOString(),
+      }),
+    ),
+    pinValue: vi.fn().mockResolvedValue({
+      columns: ['value'],
+      rows: [[5]],
+      refreshed_at: new Date().toISOString(),
+    }),
   } as unknown as Client
 }
 
@@ -66,12 +79,28 @@ function renderTiles(onTrack = vi.fn(), api: Client = client()) {
   return onTrack
 }
 
+describe('Add a number previews', () => {
+  it('reads each preview through Home, not the artifact data route', async () => {
+    const api = client()
+    renderTiles(vi.fn(), api)
+    await userEvent.click(await screen.findByRole('button', { name: /^Add a number/ }))
+    await waitFor(() => expect(api.candidateValue).toHaveBeenCalledTimes(2))
+    const asked = (api.candidateValue as ReturnType<typeof vi.fn>).mock.calls.map((call) => call[1])
+    expect(asked.sort()).toEqual(['open_receivables', 'revenue_mtd'])
+    const computed = (api.tileData as ReturnType<typeof vi.fn>).mock.calls.filter(
+      (call) => call[2] !== false,
+    )
+    expect(computed).toEqual([])
+  })
+})
+
 describe('Add a number', () => {
   it('shows each number’s current value and which ones are already on Home', async () => {
     renderTiles()
-    await userEvent.click(await screen.findByRole('button', { name: 'Add a number' }))
-    expect(await screen.findByText('€1,200')).toBeInTheDocument()
-    expect(await screen.findByText('87')).toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('button', { name: /^Add a number/ }))
+    const dialog = within(await screen.findByRole('dialog'))
+    expect(await dialog.findByText('€1,200')).toBeInTheDocument()
+    expect(await dialog.findByText('87')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /^Revenue MTD/, pressed: true })).toBeInTheDocument()
     expect(
       screen.getByRole('button', { name: /^Open receivables/, pressed: false }),
@@ -80,13 +109,15 @@ describe('Add a number', () => {
   })
 
   it('asks Agnes to track what was searched for', async () => {
-    const onTrack = renderTiles()
-    await userEvent.click(await screen.findByRole('button', { name: 'Add a number' }))
+    renderTiles()
+    await userEvent.click(await screen.findByRole('button', { name: /^Add a number/ }))
     await userEvent.type(screen.getByRole('searchbox'), 'churn rate')
     await userEvent.click(
       await screen.findByRole('button', { name: /Ask Agnes to track “churn rate”/ }),
     )
-    expect(onTrack).toHaveBeenCalledWith('Build a live number for my Home that tracks churn rate')
+    expect(await screen.findByLabelText('What number do you want to follow?')).toHaveValue(
+      'churn rate',
+    )
   })
 
   it('unpins a number that is already on Home from the same list', async () => {
@@ -121,11 +152,13 @@ describe('Add a number', () => {
         available: true,
       },
     ]
-    const onTrack = renderTiles(vi.fn(), client(pinned))
+    renderTiles(vi.fn(), client(pinned))
     await userEvent.click(await screen.findByRole('button', { name: /^Add a number/ }))
     expect(await screen.findByRole('dialog')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: /^Ask Agnes to track a number/ }))
-    expect(onTrack).toHaveBeenCalledWith('Build a live number for my Home that tracks ')
+    expect(await screen.findByLabelText('What number do you want to follow?')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Done' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Add numbers' }))
     expect(await screen.findByRole('dialog')).toBeInTheDocument()
   })
@@ -133,7 +166,7 @@ describe('Add a number', () => {
   it('pins a number from its card and keeps the dialog open to pick more', async () => {
     const api = client()
     renderTiles(vi.fn(), api)
-    await userEvent.click(await screen.findByRole('button', { name: 'Add a number' }))
+    await userEvent.click(await screen.findByRole('button', { name: /^Add a number/ }))
     await userEvent.click(
       await screen.findByRole('button', { name: /^Open receivables/, pressed: false }),
     )
@@ -161,6 +194,7 @@ describe('a number that fails in Add a number', () => {
         usage: [],
       }),
       tileData,
+      candidateValue: tileData,
       artifactAccess: vi.fn().mockResolvedValue({ canEdit, ownerName: 'Dana Novak' }),
     }) as unknown as Client
 
@@ -193,6 +227,7 @@ describe('a number that fails in Add a number', () => {
     const tileData = vi
       .fn()
       .mockRejectedValueOnce(new ApiError('Gateway Timeout', 504))
+      .mockRejectedValueOnce(new ApiError('Gateway Timeout', 504))
       .mockResolvedValue({ columns: ['value'], rows: [[3]], refreshed_at: null })
     renderTiles(vi.fn(), failing(tileData))
     await userEvent.click(await screen.findByRole('button', { name: 'Add a number' }))
@@ -219,6 +254,34 @@ describe('Your numbers at the pin limit', () => {
   })
 })
 
+describe('a pinned artifact number', () => {
+  it('reads its value through its own pin, not the artifact data route', async () => {
+    const pins = ['pin-1', 'pin-2', 'pin-3', 'pin-4'].map((id, i) => ({
+      id,
+      kind: 'artifact',
+      artifact_id: 'a1',
+      query_name: `q${i}`,
+      query_description: `Number ${i}`,
+      artifact_title: 'Finance pulse',
+      position: i,
+      available: true,
+    }))
+    const api = client(pins)
+    renderTiles(vi.fn(), api)
+    await waitFor(() => expect(api.pinValue).toHaveBeenCalledTimes(4))
+    expect((api.pinValue as ReturnType<typeof vi.fn>).mock.calls.map((call) => call[0])).toEqual([
+      'pin-1',
+      'pin-2',
+      'pin-3',
+      'pin-4',
+    ])
+    const pinned = new Set(['q0', 'q1', 'q2', 'q3'])
+    expect(
+      (api.tileData as ReturnType<typeof vi.fn>).mock.calls.filter((call) => pinned.has(call[1])),
+    ).toEqual([])
+  })
+})
+
 describe('a pinned number that fails', () => {
   const pin = {
     id: 'pin-1',
@@ -233,7 +296,7 @@ describe('a pinned number that fails', () => {
 
   const failingWith = (value: object) => {
     const api = client([pin])
-    api.tileData = vi.fn().mockResolvedValue({ columns: [], rows: [], ...value })
+    api.pinValue = vi.fn().mockResolvedValue({ columns: [], rows: [], ...value })
     return api
   }
 
@@ -289,7 +352,7 @@ describe('guided number suggestions', () => {
   const guided = (canChat: boolean, list = offers) => {
     const api = {
       ...client(),
-      features: { artifacts: true, agents: true, guidedAdd: true },
+      features: { artifacts: true, agents: true },
       candidates: vi.fn().mockResolvedValue({ candidates: list, usage: [] }),
       tileData: vi.fn().mockImplementation((_id: string, name: string) =>
         Promise.resolve({
@@ -347,7 +410,7 @@ describe('guided suggestions past the first batch', () => {
     ]
     const api = {
       ...client(),
-      features: { artifacts: true, agents: true, guidedAdd: true },
+      features: { artifacts: true, agents: true },
       candidates: vi.fn().mockResolvedValue({ candidates, usage: [] }),
       tileData: vi.fn().mockImplementation((_id: string, name: string) =>
         Promise.resolve({
@@ -457,7 +520,7 @@ describe('Monitored numbers on Home', () => {
             : [],
           limit: 8,
         })
-      if (path === '/api/artifacts/a1/data/revenue_mtd')
+      if (path === '/api/me/home/pins/p1/value')
         return json({
           columns: ['value', 'unit'],
           rows: [[1200, 'EUR']],
@@ -554,7 +617,7 @@ describe('Monitoring line on a pinned number', () => {
       const path = url.pathname
       if (path === '/api/v1/monitoring/brief') return json(briefBody)
       if (path === '/api/me/home/pins') return json(pins)
-      if (path === '/api/artifacts/a1/data/churn')
+      if (path === '/api/me/home/pins/p1/value')
         return json({ columns: ['value'], rows: [[4]], refreshed_at: new Date().toISOString() })
       if (path === '/api/me/home/tile-candidates')
         return json({ candidates: [], usage: [], metrics: [] })

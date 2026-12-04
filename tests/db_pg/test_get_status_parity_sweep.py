@@ -59,6 +59,59 @@ _SKIP_SUBSTR = ("throw", "stream", "sse", "/events", "/openapi.json")
 # from `graph_repo()` (see src/repositories/graph_ingest_runs_pg.py) so it
 # needs its own exemption entry even though the reason reads similarly.
 _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
+    "GET /api/admin/session-analysis/snapshots": (
+        "session_analysis_snapshots_repo() is Postgres-only (0586_session_analysis_snapshots, A3 ratchet); the route is refused with the typed 501 on DuckDB"
+    ),
+    "GET /api/me/preferences/question-offers": (
+        "corporate memory v2 is Postgres-only (memory_items, improvement_proposals); the route is refused with the typed 501 on DuckDB"
+    ),
+    "GET /api/memory/improvements": (
+        "corporate memory v2 is Postgres-only (memory_items, improvement_proposals); the route is refused with the typed 501 on DuckDB"
+    ),
+    "GET /api/memory/owner-digest": (
+        "corporate memory v2 is Postgres-only (memory_items, improvement_proposals); the route is refused with the typed 501 on DuckDB"
+    ),
+    "GET /api/memory/question-asks": (
+        "corporate memory v2 is Postgres-only (memory_items, improvement_proposals); the route is refused with the typed 501 on DuckDB"
+    ),
+    "GET /api/memory/source-gaps": (
+        "corporate memory v2 is Postgres-only (memory_items, improvement_proposals); the route is refused with the typed 501 on DuckDB"
+    ),
+    "GET /api/memory/use-report": (
+        "corporate memory v2 is Postgres-only (memory_items, improvement_proposals); the route is refused with the typed 501 on DuckDB"
+    ),
+    "GET /api/me/agent": (
+        "the default agent's own setup (personal_agents, standing instructions, own schedules and settings) is Postgres-only; the chief_of_staff gate answers the typed 501 on DuckDB"
+    ),
+    "GET /api/me/agent/instructions": (
+        "the default agent's own setup (personal_agents, standing instructions, own schedules and settings) is Postgres-only; the chief_of_staff gate answers the typed 501 on DuckDB"
+    ),
+    "GET /api/v1/own-schedules": (
+        "the default agent's own setup (personal_agents, standing instructions, own schedules and settings) is Postgres-only; the chief_of_staff gate answers the typed 501 on DuckDB"
+    ),
+    "GET /api/v1/own-settings": (
+        "the default agent's own setup (personal_agents, standing instructions, own schedules and settings) is Postgres-only; the chief_of_staff gate answers the typed 501 on DuckDB"
+    ),
+    "GET /api/admin/brain-score/summary": (
+        "brain_score_repo() is Postgres-only (0726_brain_score, A3 ratchet); the route is refused with the "
+        "typed 501 on DuckDB, before the body is validated"
+    ),
+    "GET /api/admin/brain-score/sets": (
+        "brain_score_repo() is Postgres-only (0726_brain_score, A3 ratchet); the route is refused with the "
+        "typed 501 on DuckDB, before the body is validated"
+    ),
+    "GET /api/admin/brain-score/people": (
+        "brain_score_repo() is Postgres-only (0726_brain_score, A3 ratchet); the route is refused with the "
+        "typed 501 on DuckDB, before the body is validated"
+    ),
+    "GET /api/admin/brain-score/definitions": (
+        "brain_score_repo() is Postgres-only (0726_brain_score, A3 ratchet); the route is refused with the "
+        "typed 501 on DuckDB, before the body is validated"
+    ),
+    "GET /api/admin/brain-score/compare": (
+        "brain_score_repo() is Postgres-only (0726_brain_score, A3 ratchet); the route is refused with the "
+        "typed 501 on DuckDB, before the required `run` query parameter is validated"
+    ),
     "GET /api/v1/me/agent-exchange-policy": (
         "sharing_rules_repo() is Postgres-only (0463_agent_exchanges, A3 ratchet); the route is refused with the typed 501 on DuckDB"
     ),
@@ -482,12 +535,22 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "artifacts_overview_repo() is PG-only (A3 ratchet) and resolves as a route dependency, so DuckDB answers "
         "the typed 501; see src/repositories/artifacts_overview_pg.py"
     ),
+    "GET /api/admin/artifacts/inventory": (
+        "artifacts_overview_repo() is PG-only (A3 ratchet) and resolves as a route dependency, so DuckDB answers "
+        "the typed 501; see src/repositories/artifacts_overview_pg.py"
+    ),
     # Usage-telemetry delivery health reads `artifact_usage_events` and
     # `artifact_usage_telemetry_state` (0168/0169, PG-only). The sibling
     # `/headers` routes are the `system_secrets` vault row, a frozen pre-A3
     # pair, and answer the same on both backends -- no entry.
     "GET /api/admin/artifacts/usage-telemetry/status": (
         "artifacts_repo() is PG-only (0169_usage_telemetry_state, A3 ratchet); see src/repositories/artifacts_pg.py"
+    ),
+    "GET /api/admin/instance-mirror/status": (
+        "instance_mirror_repo() is PG-only (261203_instance_mirror, A3 ratchet); see src/repositories/instance_mirror_pg.py"
+    ),
+    "GET /api/admin/instance-mirror/token": (
+        "instance_mirror_repo() is PG-only (261203_instance_mirror, A3 ratchet); see src/repositories/instance_mirror_pg.py"
     ),
     "GET /api/admin/ops-export/status": (
         "ops_export_repo() is PG-only (0388_ops_export_state, A3 ratchet); see src/repositories/ops_export_pg.py"
@@ -643,6 +706,7 @@ def test_get_status_is_identical_across_backends(tmp_path, monkeypatch, pg_engin
     # the duration of this sweep, mirroring test_mutation_status_parity_sweep.py.
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
     monkeypatch.setattr("app.api.admin_session_taxonomy_health.hierarchy_enabled", lambda: True)
+    monkeypatch.setattr("app.chat.user_memory.chat_user_memory_available", lambda: False)
 
     from app.instance_config import reset_cache
 
@@ -650,7 +714,7 @@ def test_get_status_is_identical_across_backends(tmp_path, monkeypatch, pg_engin
         state = tmp_path / backend / "state"
         state.mkdir(parents=True, exist_ok=True)
         (state / "instance.yaml").write_text(
-            "features:\n  monitored_indicators: true\n  chat_user_memory: false\n"
+            "features:\n  monitored_indicators: true\n  agent_chat_setup: false\n  agent_conversations_enabled: false\n  simple_agents_list: false\n"
             "  telemetry_health: false\n  quiet_telemetry: false\n"
         )
     reset_cache()

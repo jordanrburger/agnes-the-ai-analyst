@@ -185,7 +185,7 @@ class BrainUseKindRow(BrainUseCounts):
 
 
 class BrainUseSummary(BrainUseCounts):
-    analysed: int = Field(description="Conversations analysed while the brain_use_metric switch was on.")
+    analysed: int = Field(description="Conversations judged for Brain use.")
     by_kind: list[BrainUseKindRow]
 
 
@@ -215,8 +215,7 @@ class SessionAnalysisSummary(BaseModel):
     by_agent: list[AgentRow] = []
     brain_use: BrainUseSummary | None = Field(
         default=None,
-        description="Brain definitions used and accepted. Null while the brain_use_metric switch is off and no "
-        "conversation was judged.",
+        description="Brain definitions used and accepted. Null while no conversation was judged.",
     )
 
 
@@ -394,8 +393,7 @@ class PromptDisclosure(BaseModel):
     sentiments: list[str]
     brain_use_section: str | None = Field(
         default=None,
-        description="Added to the extraction prompt, for conversations that received a Brain definition, while "
-        "the brain_use_metric switch is on.",
+        description="Added to the extraction prompt for conversations that received a Brain definition.",
     )
 
 
@@ -754,7 +752,7 @@ def summary(
         "taxonomy": _taxonomy(repo),
         **data,
         **breakdowns,
-        "brain_use": brain_use if brain_use["analysed"] or brain_use_on() else None,
+        "brain_use": brain_use,
     }
 
 
@@ -1232,7 +1230,7 @@ def prompt_disclosure(_user: dict = Depends(require_transcript_access)) -> dict:
         "outcome_types": list(OUTCOME_TYPES),
         "failure_types": list(FAILURE_TYPES),
         "sentiments": list(SENTIMENTS),
-        "brain_use_section": BRAIN_USE_SECTION if brain_use_on() else None,
+        "brain_use_section": BRAIN_USE_SECTION,
     }
 
 
@@ -1420,7 +1418,7 @@ def _locate_chat_record(thread_id: str, reader: dict | None = None) -> Conversat
     anonymizer = make_export_scrubber() if mode == "pseudonymized" else None
     view = chat_message_view(reader, "session_analysis") if reader is not None else None
     bundle = ConversationExportRepoBundle(content_mode=mode, anonymizer=anonymizer, message_view=view, **_repo_bundle())
-    records = records_for_session_ids(bundle, [thread_id])
+    records = records_for_session_ids(bundle, [thread_id], typed_only=True)
     if not records or records[0].get("content_hidden"):
         return None
     record = with_public_host(with_run_ends(with_unattended([record_from_conversation(records[0])])))[0]
@@ -1545,9 +1543,15 @@ def _extracted_since(row: dict, watermark: str) -> bool:
 
 
 def _rendered_as_today(row: dict, record: ConversationRecord, *, personal_signals: bool) -> bool:
-    from app.worker.kinds_session_facets import DELIVERED_RESULT_WATERMARK, ENDING_KEPT_WATERMARK
+    from app.worker.kinds_session_facets import (
+        DELIVERED_RESULT_WATERMARK,
+        ENDING_KEPT_WATERMARK,
+        PROMPT_AUTHOR_WATERMARK,
+    )
 
     if record.delivered_result and not _extracted_since(row, DELIVERED_RESULT_WATERMARK):
+        return False
+    if record.reattributed_prompts and not _extracted_since(row, PROMPT_AUTHOR_WATERMARK):
         return False
     if personal_signals and ending_is_shortened(messages_for_model(record)):
         return _extracted_since(row, ENDING_KEPT_WATERMARK)
@@ -1596,8 +1600,14 @@ def reextract(
     extractor, model = _build_extractor(cfg)
     knowledge_signals = get_memory_config() is not None
     personal_signals = _personal_signals(source, knowledge_signals)
-    from app.worker.kinds_session_facets import note_delivered_result_rendering, note_ending_kept_rendering
+    from app.worker.kinds_session_facets import (
+        note_delivered_result_rendering,
+        note_ending_kept_rendering,
+        note_prompt_author_rendering,
+    )
 
+    if record.reattributed_prompts:
+        note_prompt_author_rendering()
     if record.delivered_result:
         note_delivered_result_rendering()
     if personal_signals:
@@ -1639,12 +1649,6 @@ def _brain_definitions_for(record: Any) -> tuple | None:
     from src.corporate_memory.brain_links import definitions_for_record
 
     return definitions_for_record(record)
-
-
-def brain_use_on() -> bool:
-    from src.corporate_memory.brain_links import brain_use_on as switched_on
-
-    return switched_on()
 
 
 CAPTURE_SECONDS = 240.0

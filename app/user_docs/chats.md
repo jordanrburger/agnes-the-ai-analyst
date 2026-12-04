@@ -70,8 +70,8 @@ A few things on the new-chat page are worth knowing:
 - **Choosing an agent.** If your instance has agents turned on and you can
   use more than one, the name at the top of a new chat is a picker. Choose
   the agent *before* you send your first message: the conversation runs as
-  that agent for its whole life. To switch agents, start a new chat. With
-  agent conversations on there is no picker: a new chat is always with
+  that agent for its whole life. To switch agents, start a new chat. Where
+  agent conversations are on there is no picker: a new chat is always with
   {{ brand }}, and you talk to another agent in its conversation on
   [Agents](/agents). See [Agents](/documentation/agents).
 - **Skills and commands.** Type `/` at the start of the message box to see
@@ -150,8 +150,9 @@ first.
 ### Choosing the model yourself
 
 When your administrator allows a model choice, the message box shows the
-model next to the Send button. Open it to hold the conversation to a model
-from the list your administrator set, or pick **Automatic** to let
+model next to the Send button. Open it to choose a model and its provider
+from the list your administrator set. A model served by multiple providers
+appears once for each provider. Pick **Automatic** to let
 {{ brand }} pick the model again. You can choose before your first message
 and change between messages; a change applies to your next message, and you
 cannot change the model while an answer is being written. A conversation
@@ -170,8 +171,9 @@ When you change the model inside that time, {{ brand }} asks first and you
 can keep the current model.
 
 From a terminal, `agnes chat sessions model <chat_id>` lists the models you
-may choose, `agnes chat sessions model <chat_id> <model>` chooses one and
-`agnes chat sessions model <chat_id> --auto` clears the choice.
+may choose. Use `agnes chat sessions model <chat_id> <model> --provider <name>`
+to choose a model from a named provider. Use
+`agnes chat sessions model <chat_id> --auto` to clear the choice.
 
 Where preparation is available, a fresh conversation gets ready while you
 compose. You can still choose the agent and whether to use personal memory
@@ -200,10 +202,13 @@ does not mean the remaining work finished.
 
 ### Following what {{ brand }} is doing
 
-{{ brand }} talks the way a colleague texts. It writes short messages, each in
-its own bubble: a line before it starts working, a line when it finds
+{{ brand }} talks the way a colleague texts. It writes short messages: a line
+before it starts working, a line when it finds
 something worth telling you, such as the table it picked, and a short answer
-last, with a card, chart or view under it when a number says it best. Each
+last, with a card, chart or view under it when a number says it best. In a
+conversation with an agent on the Agents page each of these messages sits in a
+grey bubble and your own messages in a tinted one, like a messaging app; on the
+chat page and in Ask under an app the answer reads as plain text. Each
 message arrives whole, not word by word. It continues working without waiting
 for another message; any required approvals still appear for you to confirm,
 and a line it writes after you approve something shows below that approval.
@@ -214,6 +219,8 @@ answer arrives, and the steps are not listed afterwards. When the work ended
 on a step that failed, or a step came back with a warning about a definition,
 a line with the reason or warning stays. If a step needed a connection you
 don't have yet, a line says which one and links to where you can connect it.
+On the Copilot engine, a new conversation can take a few extra seconds to load
+your connected tools. It uses the connections you already approved.
 Sources, questions and requests for permission show as before.
 
 In Slack, Teams and other places where a reply arrives as one message,
@@ -340,7 +347,7 @@ waits in the conversation you wrote it for. Each conversation keeps its own
 unsent text: switching conversations shows the text you left in that one, and
 what you typed in a new chat you did not send is waiting in the message box the
 next time you start a new chat. Only the text is kept this way, not files you
-attached. Unsent text is also kept if you reload the page in the same browser tab,
+attached. Unsent text is also kept if you reload the page or reopen it in the same browser,
 until the message has actually gone out; opening a link that starts the chat
 with a question puts that question in the box instead.
 
@@ -365,14 +372,26 @@ answers but the answer you are waiting for has already finished, the page
 reconnects by itself and shows the answer as it stands; you do not need to
 reload. A long step that is still running is left alone.
 
-Temporary network outages and server restarts are retried automatically for a
-bounded period. A question the server has already accepted is not sent again
-during reconnect. A connection problem after an answer finishes does not mark
-that completed answer as failed; its saved content and answer actions remain
-available. If the connection cannot recover, reload the page to reconnect.
+Network outages, server restarts and an agent that is slow to come back are
+retried automatically. After a few quick tries the page keeps trying quietly in
+the background, and right away when you come back to the tab or your network
+returns, so you never need to reload. A message you send while the connection
+is down shows as Sending and goes out by itself once the connection is back, however
+long the outage, a server restart or your computer's sleep lasts; you can keep
+typing meanwhile, and Stop takes the message back. Only if the server answers but
+the agent cannot be started for two minutes is it marked as not sent with Retry. If you
+reload the page or close the tab while a message is waiting, it goes out by itself
+the next time you open the conversation in this browser, within a day and
+unless you log out first. If a question
+the server has accepted gets no answer for two minutes, one quiet line says the page
+is still waiting and that your message is saved; it goes away when the answer starts.
+A question the server has already accepted is not sent again during reconnect. A connection problem after
+an answer finishes does not mark that completed answer as failed; its saved
+content and answer actions remain available. Only a conversation that was
+removed or is no longer shared with you says so.
 
-If the chat engine recovers automatically between answers, the page shows a
-temporary reconnecting status until the engine is ready. Your completed answer
+If the chat engine recovers automatically between answers, the page waits
+quietly until the engine is ready, and starts it again if it does not come back. Your completed answer
 and its actions stay available.
 
 ### If a conversation's earlier messages don't load
@@ -413,13 +432,43 @@ A conversation you come back to after a while keeps working when the plugins
 you have were updated or changed in the meantime: {{ brand }} starts it on a
 fresh sandbox with your current plugins, and it continues where you left off.
 Files the conversation wrote are kept; software it installed may have to be
-installed again. A conversation whose agent works on a computer continues on that
-computer: {{ brand }} removes the plugins it installed in the computer's home folder
-and starts the conversation there again with your current plugins, keeping the
-computer's files. If that cleanup cannot be confirmed, your message is not answered
-and the chat says so; send it again in a minute. A conversation stops and asks you to start a new one when its
-plugins cannot be matched to your current plugin access, for example when they
-change while it is still active.
+installed again. The same happens when an agent moved to a new owner: the
+conversation continues with the plugins of the agent's new owner. A
+conversation whose agent works on a computer continues on that computer:
+{{ brand }} removes the plugins it installed in the computer's home folder and
+starts the conversation there again with your current plugins, keeping the
+computer's files. If that cleanup cannot be confirmed, your message is not
+answered and the chat says so; send it again in a minute.
+
+Sometimes {{ brand }} can't check which plugins a conversation may use, for
+example because the account it runs as was deactivated. The conversation then pauses with a
+short notice; its **Details** say why and who can fix it (usually an admin). It
+offers two choices:
+
+- **Continue without plugins** starts the conversation again with no plugins.
+  It stays that way until the check works again; then the plugins come back
+  on their own.
+- **Retry** runs the check again, for example after an admin fixed the cause.
+
+When the agent's owner's account is deactivated, the agent itself is paused,
+so the conversation offers only **Retry**: an admin can reactivate the owner's
+account or move the agent to a new owner, and then you try again. Continuing
+without plugins would not help, because a paused agent answers no messages.
+
+When the conversation's agent was deleted, the conversation says so and stays
+readable; start a new conversation to keep working.
+
+Outside the web chat the refusal is `session_plugins_unverifiable`. From the
+command line, `agnes chat sessions continue-without-plugins <conversation>`
+makes the same choice, and an MCP client calls `chat_continue_without_plugins`.
+In Slack and Teams the reply says the same and how to choose: open the
+conversation in the web app, or run the command above. A conversation whose
+agent was deleted can't continue, with or without plugins: the chat and
+`continue-without-plugins` answer `agent_deleted`.
+
+A conversation still stops and asks you to start a new one when its plugins
+changed while it was active, or when it runs on a computer and its plugins
+can't be checked.
 
 ### If the sandbox stops while an answer is being written
 
@@ -436,7 +485,7 @@ kept, and you ask again.
 
 ### If {{ brand }} restarts while an answer is being written
 
-When {{ brand }} is updated or restarted, a notice says "{{ brand }} is restarting…" and that your conversation is saved. The page keeps trying to reconnect for up to two minutes, and a list or panel that could not load during the restart loads by itself once {{ brand }} answers again. When it is back, the notice changes to say so. The conversation keeps what had been written, marked "The server restarted at this point"; if the answer does not continue on its own, ask again. With durable answers on, the answer ends as interrupted instead, as described above. If the page cannot reconnect in that time, reload it.
+When {{ brand }} is updated or restarted while an answer is being written or a message of yours is waiting to go out, a notice says "{{ brand }} is restarting…" and that your conversation is saved. A restart while nothing is running shows nothing: the conversation reconnects on its own. The page keeps trying to reconnect for as long as {{ brand }} is away, and a list or panel that could not load during the restart loads by itself once {{ brand }} answers again. When it is back, the notice goes away; when it came back as a new version, the notice instead says so and offers Reload, so you don't get a second message about the update. The conversation keeps what had been written, marked "The server restarted at this point"; if the answer does not continue on its own, ask again. With durable answers on, the answer ends as interrupted instead, as described above. Anything you click while {{ brand }} is away says once that it didn't go through because {{ brand }} isn't answering, and that you can try again in a minute.
 
 ### Stopping an answer
 
@@ -468,11 +517,9 @@ to see where the answer ended". When nothing is running on the server, it says
 
 ### Sending another message while {{ brand }} is answering
 
-While an answer is being written, the send button is **Stop**, and you send
-your next message once the answer is done. When your administrator has turned
-on answering follow-up messages together, you can send while {{ brand }} is
-answering: with text in the box, Enter sends it, and with the box empty the
-button still stops the answer. A message you send mid-answer shows as
+You can send your next message while {{ brand }} is answering: with text in
+the box, Enter sends it, and with the box empty the button still stops the
+answer. A message you send mid-answer shows as
 **Waiting** until {{ brand }} takes it at the next safe point, never in the
 middle of a step that is running. The unfinished answer then disappears, and
 {{ brand }} answers your earlier and your new message together in one reply.
@@ -481,6 +528,9 @@ are separate tasks, the reply answers each in its own part. This works in the
 web chat, in conversations with agents too. Stop still stops the answer. In a
 chat shared with other people, only your own messages join your answer; a
 message someone else sends waits for its own turn and is answered as them.
+Where your administrator has turned this off, the send button is **Stop**
+while an answer is being written, and you send your next message once it is
+done.
 
 ### If you send messages very quickly
 
@@ -528,7 +578,7 @@ backoff, not a fixed delay.
 
 ### An answer with one number
 
-Where your administrator has turned on the answer card, an answer whose result is one number shows it as a card: the answer in one sentence, the number as a tile with its period and how it changed against the comparison, the bullets that explain it, and **Based on**: the period, the comparison, each filter and when the data was last refreshed. A filter the agent chose on its own judgment, rather than one your question asked for, gets its own chip ("{{ brand }} chose: …"), so you can see what to correct. Where it came from stays in the **Sources** row, and a bullet that rests on one source ends in a link to it; select it to read that source beside the conversation. A table, a breakdown, a trend or an answer without a figure stays ordinary text. Microsoft Teams shows the same card, and so does Slack.
+Unless your administrator has turned off the answer card, an answer whose result is one number shows it as a card: the answer in one sentence, the number as a tile with its period and how it changed against the comparison, the bullets that explain it, and **Based on**: the period, the comparison, each filter and when the data was last refreshed. A filter the agent chose on its own judgment, rather than one your question asked for, gets its own chip ("{{ brand }} chose: …"), so you can see what to correct. Where it came from stays in the **Sources** row, and a bullet that rests on one source ends in a link to it; select it to read that source beside the conversation. A table, a breakdown, a trend or an answer without a figure stays ordinary text. Microsoft Teams shows the same card, and so does Slack.
 
 ### An answer you can work with
 
@@ -550,21 +600,24 @@ With the new look, what opens beside the conversation takes the room it needs: a
 
 **How I got this** opens the steps behind the answer: each query with its SQL (which you can copy), the filters it applied and how many rows it returned, the definitions it read and the documents it matched.
 
-With the new look this is one quiet line, such as "6 sources · 1 not checked · 5 assumptions · 1 on own judgment". Select it to see the sources grouped by whether they were used, what the answer is based on (the period and what it is compared with), and every assumption, with the ones {{ brand }} chose on its own marked. A key number's own basis lives in the same list rather than under the number.
+With the new look this is one quiet line, such as "6 sources · 1 not checked". Select it to see the sources grouped by whether they were used, what the answer is based on (the period and what it is compared with), and every assumption, with the ones {{ brand }} chose on its own marked. A key number's own basis lives in the same list rather than under the number.
 
 An answer that cites nothing shows no row, unless it shows a table, a chart or a diagram. Then the row says **none declared**, so a figure with nothing behind it does not pass for a sourced one.
 
 ### What you can do with an answer
 
-Every answer keeps a quiet row of actions in view:
+A finished answer has no row of buttons under it. What you can do with it sits where you would look for it in a messaging app:
 
-- **Copy** copies the answer.
-- **Ask again** stays on the latest answer.
-- **Save as artifact** opens the new artifact form with the answer, titled with your question.
-- **Make it an agent** opens the agent builder with your question as the brief in its message box. Nothing is created until you send it.
-- **Pin to Home** appears when the answer is a single number from a query; see [Home](/documentation/home).
+- **Copy** is in the **⋯** menu of each message bubble (see the next section).
+- **Pin to Home** is in the same menu when the answer is a single number from a query; see [Home](/documentation/home). A single number shown as a key number appears as soon as it is looked up, shows its currency when the data names one (large values are shortened, with the exact value on hover), and has its own Pin to Home in its header.
+- **Run details** is in the same menu when the answer came from a scheduled run.
+- To keep an answer as an artifact, or to have an agent do the same job again on a schedule, ask for it in your next message. {{ brand }} offers it as a next step where it fits.
 
-With the new look, Copy, Ask again and the answer's time stay in the row, and **Save as artifact**, **Make it an agent**, **Pin to Home** and **Run details** move into the **⋯** menu at its end. A single number shown as a key number appears as soon as it is looked up, shows its currency when the data names one (large values are shortened, with the exact value on hover), and has its own Pin to Home in its header.
+To ask the same thing again, send the question again.
+
+The time is shown above a stretch of messages, not on each one: a new time appears when an hour or more has passed since the message before. Hover it to see the exact time.
+
+In a conversation where reactions are not available, such as **Ask** under an app, an answer keeps a quiet row with **Copy** and the thumbs.
 
 ### Reacting to a message and replying to it
 
@@ -574,9 +627,13 @@ Every message bubble of {{ brand }} or an agent can take a reaction or a reply, 
 - **Reply** puts a **Replying to** chip above your message box. Your message then shows the bubble you answered as a quote above your words, and the agent reads your message as an answer to that bubble, not to its latest one. Remove the chip to send an ordinary message.
 - **Copy** copies the text of that one bubble.
 
+Your own messages take a reply too. Hover one and **Reply** and **⋯** appear to its left (no reactions there). Replying to your own message shows **Replying to yourself** and tells the agent that your new words follow up on that earlier message, which helps when you work on several things at once in one conversation.
+
+In a conversation you can only read, the **⋯** menu stays and offers **Copy**.
+
 ### Pointing at a table, artifact or person
 
-Type **@** in the message box to pick a table or an artifact you can see (and, for admins, a person). The pick goes into your message as plain text with its id, so {{ brand }} knows exactly which one you mean.
+Type **@** in the message box to pick one of your agents (or an agent shared with you), a table or an artifact you can see (and, for admins, a person). The pick goes into your message as plain text with its id, so {{ brand }} knows exactly which one you mean. Asking a mentioned agent for something sends it a message; its answer arrives later in the same conversation. The agent you are talking to is not offered, and a conversation about an artifact offers no agents (one about a data app does). A conversation that read data as you can message only your own agents; the agent tells you when a mentioned agent cannot be reached from it.
 
 ## The chats list
 
@@ -617,6 +674,10 @@ to something you will recognize later. A title is plain text of up to 200
 characters: line breaks, control characters and invisible formatting
 characters (such as right-to-left overrides or zero-width spaces) are refused.
 
+Where your administrator has turned on [one agent per person](/documentation/your-agent),
+your home conversation with {{ brand }} is pinned at the top of the list: your morning brief, schedule
+results, artifact updates, the daily digest and questions handed over to you arrive there.
+
 Your pinned and most recent conversations are also listed in the navigation
 on every page. Each one is a link: Cmd-click (Ctrl-click on Windows and Linux)
 or middle-click opens it in a new tab, and right-clicking shows your browser's
@@ -634,7 +695,7 @@ message; the bottom group sets something up:
 | Upload files | Data exports (CSV, Parquet, Excel), screenshots, PDFs, Word, PowerPoint, text and Markdown files. Pick several at once; each lands in the conversation the same way as dropping it on the message box. Rename a CSV saved as `.txt` to `.csv` first; save old `.xls` files as `.xlsx` or CSV. | 20 MB each |
 | From another chat | Reuse a file you already uploaded in another conversation. | — |
 | Artifact | A published document you can read — a report, a dashboard, a write-up — for {{ brand }} to read with your next message. Only where your instance has Artifacts turned on; see [Artifacts](/documentation/artifacts). | 5 per message |
-| Spreadsheet to query | A CSV, Parquet or `.xlsx` file {{ brand }} should query like a table. **Query it like a table** is ticked; untick it to just attach the file, and optionally name the table. Whole numbers in a CSV too large for a 64-bit integer keep their exact value. | 20 MB |
+| Spreadsheet to query | A CSV, Parquet or `.xlsx` file {{ brand }} should query like a table. **Query it like a table** is ticked; untick it to just attach the file, and optionally name the table. Whole numbers in a CSV too large for a 64-bit integer keep their exact value. The upload confirmation names any Excel columns loaded as text because they contain mixed types. | 20 MB |
 | Skill, agent or plugin | A packaged skill, agent or plugin (ZIP or `.skill`). It goes to [Plugins](/plugins), private to you unless you choose to share it. | 50 MB |
 | Connections | See which services {{ brand }} can use for you, and connect more. In an agent's conversation it reads **Connect a service** and connects one to that agent. Only where connections are turned on. | — |
 
@@ -666,6 +727,12 @@ Good to know:
   Agents page, the agent panel's **Outputs** card). To use
   it in another conversation, pick it from **From another chat** instead of
   uploading it again.
+- A PNG, JPEG, WebP or GIF image in the conversation's own files shows a
+  small preview in the **Files** panel, in **Outputs** and in **From
+  another chat**, so a screenshot can be told apart without reading its
+  name. In **From another chat**, click a preview to see the image at full
+  size before you pick it. An animated image, and an image the preview
+  cannot be made for, shows the file icon instead.
 - With the Copilot engine enabled, the assistant looks at an attached image,
   and at the chart images of an artifact region you select, the same way it
   does on the default engine. A model your administrator added from another
@@ -874,7 +941,7 @@ card instead of plain text, and it fills in while {{ brand }} writes it:
   still being written you see Slack's own chart in its place. Where the
   Slack app cannot upload images, the chart stays Slack's own chart. Open the
   conversation on the web for the interactive chart.
-- Where the answer card is turned on, an answer whose result is one number
+- Unless the answer card is turned off, an answer whose result is one number
   shows the number large, with its period and its change, and a **Based on**
   line at the end, as on the web. A bullet that names its source links to
   that source in {{ brand }} on the web.

@@ -95,7 +95,12 @@ connection cards for other services, and everything else folded into "Advanced
 settings" by group. Edits stay in a draft for that area only and are reviewed in
 a dialog before one save; a change marked `needsConfirmation` needs an
 acknowledgement and shows its consequence, and saved changes that wait for a
-restart show in a banner on both pages. Shared parts live in
+restart show in a banner on both pages. Area notices go in one `Note` list.
+Keep known attention items visible while independent server checks load or fail.
+Use a `readonly` item marked `removeOnly`
+when a stored setting can only be removed. Its removal uses the same draft and
+review as other edits. A setting that shows a valid fallback for an invalid
+saved value can offer an explicit repair through `repairLabel`. Shared parts live in
 `patterns/settingsParts.tsx` (not an archetype). `ConnectionCard` (from
 `patterns/ConnectionCard`) is a connection to another service inside an area:
 a status in words, the address and key it needs (keys are write-only and never
@@ -196,8 +201,9 @@ The full reasoning is D30 and D31 in `frontend-decisions.md`; the short form:
 - **Status by urgency.** Needs you, then failed, then running, then ready; a run in progress shows beside a more urgent status, never instead of it.
 - **A feed of runs or events** is `ActivityList` `layout="feed"` (D36): sticky period headers, one `ListRow` per event, consecutive identical items folded into one danger row, a listbox with one Tab stop and ↑/↓. Never a page's own grouping, fold or period code.
 - **A time or a date** is formatted by `web/src/patterns/moment.ts` (D35): `momentText`, `relativeAgo`, `periodLabel`, `groupByPeriod`; never `toLocaleTimeString`, `toLocaleDateString` or `Intl.DateTimeFormat` outside the patterns (`ux-dates.test.ts` enforces it).
+- **A time in a chat thread** is `ChatTimeMark`, above a stretch of messages, the way a messaging app shows it: the thread places one before a message that comes an hour or more after the one before (`timeMarks.ts`). An answer or a message never carries a time row of its own, and `ChatAnswerActions` has no time slot.
 - **A panel beside the content** is `SidePanel` `docked` (D37): one header row (section `tabs` on the left, a `bar` of actions, Close), a fixed header over a scrolling body; on a phone the same props open the overlay sheet. The workflow designer's dock is the one exception (D93).
-- **A step's details in a workflow run diagram** are the `FlowDiagram` `selectedCard`, never a `SidePanel` (D101).
+- **A step's details in a workflow run diagram** are the `FlowDiagram` `selectedCard`, never a `SidePanel` (D106).
 - **A clickable row** (a run, an event, a schedule, a search result) is `ListRow` (D34): grows with its content, hover, selected and focus cover the whole row; never a `Button` with row content (one line, 36px at most) or a native `<button>`. An action such as Run now is its `action`, beside the row, never inside it. `list-row-guard.test.ts` rejects a `<Button` whose class names a row in features and routes; its baseline may only shrink.
 - **Status as a dot and a word** is `StatusMark`, with its words from `statusWords.ts` (D32): never a hand-drawn dot, a page's own colour map, a status glyph imported outside `web/src/patterns` or a new word for a state that already has one; map a run with `runStatus(status, report_kind)`.
 - **Empty sections** fold into one line ("No schedules · Add schedule", "Works with nothing yet · Attach data or skills"); the add action is there only for someone who can change it, and the section is left out when there is nothing to say and nothing to add.
@@ -220,6 +226,9 @@ chips row yet, so a list that needs one grows `IndexPage` as a pattern change
 instead of placing the chips itself. A feature does not build its own filter bar, and a
 design-system `Select` is not a list filter. The filter bars already in
 `web/src/features/` predate this rule; do not copy them.
+A named facet can set `valueInTitle` to keep repeated labels readable by
+putting raw values in the hover title and accessible description. With two
+or more options, the search field can match the value as well as its label.
 
 ## Design-system components, not page CSS
 

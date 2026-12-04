@@ -258,6 +258,10 @@ def test_any_term_top_up_drops_stop_words_and_is_skipped_when_only_stop_words_re
         "check",
     ]
 
+    engine = _FakeEngine()
+    CorpusChunksPgRepository(engine).search_candidates(collection_scope(["col_1"]), "how many", limit=20)
+    assert [c[1]["t0"] for c in engine.calls if "t0" in c[1]] == ["many"]
+
 
 _SIX = "alpha contract bravo agreement delta settlement"
 _NINE = "quarterly finance budget vendor audit invoice ledger report indemnification"

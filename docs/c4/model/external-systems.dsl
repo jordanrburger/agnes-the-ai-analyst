@@ -30,6 +30,10 @@ claudeAnalytics = softwareSystem "Claude Enterprise Analytics API" "Anthropic RE
     tags "Vendor" "DataSource"
 }
 
+googleDrive = softwareSystem "Google Drive" "Drive v3 REST API for syncing a shared folder under a service account or verifying the file inventory and revisions of an enrolled reader." {
+    tags "Vendor" "DataSource"
+}
+
 jira = softwareSystem "Atlassian Jira" "HMAC-signed webhooks plus REST fetches, SLA polls and consistency checks." {
     tags "Vendor" "DataSource"
 }
@@ -70,7 +74,11 @@ openaiCompat = softwareSystem "OpenAI-compatible endpoint" "LiteLLM, OpenRouter,
     tags "Vendor" "AI"
 }
 
-searchModels = softwareSystem "Search model server" "Embedding and re-ranking models, typically vLLM on the instance's own network, that artifact search reaches by the URLs in the search settings." {
+searchModels = softwareSystem "Search model server" "Embedding and re-ranking models, typically vLLM on the instance's own network, that artifact search reaches by the URLs, or the named providers, in the search settings." {
+    tags "Vendor" "AI"
+}
+
+decisionModel = softwareSystem "Decision model" "A self-hosted model server with Kev's /v1/systemone API, configured per instance (decision_model.url), that answers yes/no questions about a text with a probability: the Brain fast path and session sensitivity can score with it." {
     tags "Vendor" "AI"
 }
 
@@ -178,6 +186,10 @@ webhookReceivers = softwareSystem "Webhook receivers" "Owner-registered agent an
     tags "Vendor"
 }
 
+peerAgnes = softwareSystem "Peer Agnes instance" "Another Agnes instance in an instance mirror: the source a staging instance copies finished sessions and Brain knowledge from, or the target that copies them from this one." {
+    tags "Vendor"
+}
+
 supportTracker = softwareSystem "Support tracker" "External issue tracker that receives mirrored problem reports and pushes status changes back." {
     tags "Vendor"
 }
@@ -214,10 +226,22 @@ iphoneApp = softwareSystem "iPhone app" "The native Agnes app for an iPhone: sig
     tags "Vendor"
 }
 
+appleSpeech = softwareSystem "Apple speech services" "Apple's speech services reached from a person's iPhone, never from the Agnes server, when they dictate a message in the iPhone app: on iOS 26 or later the on-device speech model for the chosen language downloads on first use, and only after the person agrees once for that language, when the phone cannot recognise it on the device, the dictated audio goes to Apple's server speech recognition. The app keeps no audio." {
+    tags "Vendor"
+}
+
 edgeIdentityProxy = softwareSystem "Identity-aware edge proxy" "A proxy such as Cloudflare Access in front of Agnes's MCP endpoint: signs a person in with the company identity provider, forwards each MCP call with a signed identity assertion, and publishes the public keys that verify it." {
     tags "Vendor"
 }
 
 mcpClients = softwareSystem "MCP client" "An MCP-capable tool such as Claude Desktop or Cursor connected to Agnes's MCP server with OAuth 2.1 or a PAT." {
     tags "Vendor"
+}
+
+confluenceCloud = softwareSystem "Confluence Cloud" "Pages and attachments in configured workspaces." {
+    tags "Vendor" "DataSource"
+}
+
+domino = softwareSystem "HCL Domino" "Authorized Notes views, document fields and attachments exposed through Domino REST API." {
+    tags "Vendor" "DataSource"
 }

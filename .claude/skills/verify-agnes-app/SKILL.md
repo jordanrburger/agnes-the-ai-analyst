@@ -16,60 +16,137 @@ root (the worktree you are verifying).
 
 ## Launch
 
-Preferred, from the desktop app's Browser pane: `preview_start` with
-`{name: "agnes-verify"}` (an entry in `.claude/launch.json`). It runs
-`scripts/launch.sh`, which, from nothing:
+One command, from a fresh clone or a fresh worktree, with nothing set up:
 
-1. refuses to start if port `9100` is already listening — that instance is
-   not yours to drive, and if another launch already holds the run dir:
-   the launcher keeps an exclusive lock on `launch.lock` for as long as it runs,
-   so two sessions on the default port never share one Postgres directory. The
-   second one waits or sets `AGNES_VERIFY_PORT=auto`, and does not run cleanup;
-2. installs and builds the React bundle (`pnpm install --frozen-lockfile &&
-   pnpm build` in `web/`, through `corepack` when it is on `PATH` so the
-   repository's pinned pnpm runs rather than a global one; about 10 s; skip with
-   `AGNES_VERIFY_SKIP_WEB_BUILD=1` only when `web/` is untouched and a bundle
-   exists) — without it every React page renders "The web application bundle
-   is not built"; a `web/node_modules` that is a link to
-   another checkout is unlinked first, so the install never purges that
-   checkout's modules;
-3. creates a private Postgres cluster under the run dir (`initdb`, TCP only on
-   `127.0.0.1:55100`, trust auth) and the `agnes` database; a `state/pg` whose
-   `initdb` did not finish (no `pg.ready` mark and never started) is emptied and
-   initialised again;
-4. writes `instance.yaml` to a private `CONFIG_DIR`: `server.public_url`, and
-   Artifacts on with the local-disk object store and reader host
-   `artifacts.localhost`;
-5. migrates Postgres to head (`python -m app.db_migrate`);
-6. `exec`s uvicorn on `127.0.0.1:9100` with `LOCAL_DEV_MODE=1 TESTING=1
-   DEBUG=0 AGNES_CHAT_ENABLED=true`, `DATA_DIR` and `DATABASE_URL` pointing at
-   the run dir. The PID goes to `<run dir>/uvicorn.pid`. With
-   `AGNES_VERIFY_AUTH=real` it starts without `LOCAL_DEV_MODE` and bootstraps
-   the first admin instead; see [Real authentication](#real-authentication).
+```bash
+.claude/skills/verify-agnes-app/scripts/launch.sh
+```
 
-Without the desktop app, run the same script in the background:
-`.claude/skills/verify-agnes-app/scripts/launch.sh` (it stays in the
-foreground as uvicorn).
+`launch.sh` stays in the foreground as the app's supervisor. Outside the
+Browser pane, start it with `scripts/start.sh` instead: it runs `launch.sh`
+detached, returns once the line below is printed, and leaves the instance
+running after your command, your turn or a headless session ends (a shell
+tool stops a background command after its time limit, and a headless agent
+does not exit while one is running). `start.sh` does nothing when this
+checkout's instance already passes Doctor. `launch.sh` prints exactly one of:
+
+- `launch: READY http://127.0.0.1:<port> (started in <n> s)`, only after
+  `/api/health` answers and Doctor, isolation checks included, passed; the
+  Doctor line comes just before it;
+- `launch: FAILED <cause>`, and exits non-zero. The cause names the step and
+  the log that holds the rest.
+
+After READY, a later `launch: STOPPED ...` means the app process died; the
+launcher exits non-zero then too. Its output also mirrors the app log
+(`<run dir>/app.log`).
+
+From the desktop app's Browser pane: `preview_start` with
+`{name: "agnes-verify"}` (an entry in `.claude/launch.json`). The pane waits
+on a fixed port, so that entry pins `AGNES_VERIFY_PORT=9100` and refuses
+when `9100` is taken instead of moving. The pane can report "Server started"
+for a process that died seconds later, so **after every start, from the pane
+or not, run `scripts/doctor.sh` once and go on only on `doctor: OK`.**
+
+What the launcher does, in order:
+
+1. **Port.** Without `AGNES_VERIFY_PORT` it takes this checkout's last port
+   (recorded in `$TMPDIR/agnes-verify-checkouts/`), else `9100`, else the port
+   derived from the checkout path (`9110`-`9900`, step 10), else the next free
+   one, and prints it when it is not `9100`. A port counts as free when nothing
+   listens on it or on its Postgres port and no other checkout owns its run
+   dir. Every helper (`doctor.sh`, `cli.sh`, `cleanup.sh`, `port.sh`, ...)
+   then finds the same port for this checkout without being told.
+   Each launch also records its run dir next to that port (`<key>.run`).
+   Only the UI flow gate reads the pair: it takes the instance the record
+   names when that instance belongs to this checkout and is running, so a
+   hook whose environment says `AGNES_VERIFY_PORT=auto` still finds an
+   instance launched on another port, and it prints its capture commands
+   with that `AGNES_VERIFY_PORT` and `AGNES_VERIFY_RUN_DIR`. It only reads;
+   the helpers resolve the port as described here.
+   `AGNES_VERIFY_PORT=<n>` or `auto` (the derived port) pins it and refuses a
+   taken port instead; pass the same value to every helper. A uvicorn left on
+   the port by an earlier launch of the same checkout is stopped and replaced.
+   Another launch holding the run dir (`launch.lock`) is refused; never run
+   cleanup for a run that is not yours.
+2. **Python environment.** A linked worktree gets its own `.venv`
+   (`scripts/dev/worktree-link-shared.sh` creates it and retries an
+   interrupted sync). When that gives no `.venv/bin/uvicorn` (a fresh clone,
+   or a main checkout without one), it runs `uv sync --frozen --extra dev
+   --extra server --extra extraction --extra session-analysis` in this
+   checkout (log: `<run dir>/uv-sync.log`); a leftover link to another
+   checkout's `.venv` is removed first, never its target. It stops with one
+   line only when `uv` itself is missing.
+3. **Web bundle.** `pnpm install --frozen-lockfile && pnpm build` in `web/`
+   (through `corepack` when it is on `PATH`; log: `<run dir>/web-build.log`).
+   A `web/node_modules` that links to another checkout is unlinked first. Skip
+   with `AGNES_VERIFY_SKIP_WEB_BUILD=1` only when `web/` is untouched and a
+   bundle exists.
+4. **Postgres.** A private cluster under the run dir (`initdb`, TCP only on
+   `127.0.0.1:<port + 46000>`, trust auth) and the `agnes` database.
+5. **Config.** `instance.yaml` in a private `CONFIG_DIR`: `server.public_url`,
+   and Artifacts on with the local-disk store and reader host
+   `artifacts.localhost`.
+6. **Migrations** to head (`python -m app.db_migrate`, log
+   `state/migrate.log`).
+7. **Rebuild on edit.** `vite build --watch` keeps running
+   (`<run dir>/web-watch.log`), so an edit under `web/` reaches the app on
+   reload. On by default; `AGNES_VERIFY_WEB_WATCH=0` turns it off.
+8. **App.** uvicorn on `127.0.0.1:<port>` (asyncio loop) with
+   `LOCAL_DEV_MODE=1 TESTING=1 DEBUG=0 AGNES_CHAT_ENABLED=true`, its PID in
+   `<run dir>/uvicorn.pid`, isolated as described in
+   [Isolation](#isolation). With `AGNES_VERIFY_AUTH=real` it starts without
+   `LOCAL_DEV_MODE` and bootstraps the first admin before READY; see
+   [Real authentication](#real-authentication).
+9. **Demo world.** On a `proto/*` branch or with `AGNES_VERIFY_SEED=1`, after Doctor passes it runs `scripts/seed-demo.sh`
+   (log: `<run dir>/seed.log`) and prints what it made as `launch: demo
+   world: …` lines before READY; a failed seed fails the launch. Elsewhere the
+   instance starts empty, and `AGNES_VERIFY_SEED=0` always does. It also
+   clears any scenario left from an earlier run. See
+   [Demo world and scenarios](#demo-world-and-scenarios).
+
+The same launch serves verifying a change and building UI; rebuild on edit
+costs nothing when nothing is edited. There is no scripted chat engine any
+more: the Kai engine stub went with the Kai provider (PR #8454), so a chat
+turn still needs the docker provider and a key, and `web-chat.md` says how.
 
 Run dir: `$TMPDIR/agnes-verify-<port>/` — `state/` (Postgres, `DATA_DIR`,
 config, artifact blobs, CLI home and token) is disposable, `evidence/` is
-kept. A second, parallel instance: `AGNES_VERIFY_PORT=9102` (Postgres moves to
-`55102`, run dir to `agnes-verify-9102`) on every helper call; the Browser pane
-entry is fixed to `9100`. One launch per port at a time: two launches racing on
-the same port share one run dir. `AGNES_VERIFY_PORT=auto` derives the port
-from the checkout path (`9110`-`9900`, step 10, printed by `scripts/port.sh`),
-so parallel worktrees outside the Browser pane need no bookkeeping; set it the
-same way on every helper call, and if the launcher refuses the port as taken,
-pick one by hand.
+kept. The launcher always sets `AGNES_MCP_INTERNAL_URL` to its own port, so MCP
+tools call back into the instance they run on.
 
-One more switch on `launch.sh`, stopped by Cleanup:
+### Isolation
 
-- `AGNES_VERIFY_WEB_WATCH=1` keeps `vite build --watch` running after the
-  first build (`<run dir>/web-watch.log`), so edits under `web/` reach the app
-  on reload. The launcher always sets
-`AGNES_MCP_INTERNAL_URL` to its own port, overriding any value in your shell, so
-MCP tools call back into the instance they run on; a uvicorn you start by hand
-on another port needs its own `AGNES_MCP_INTERNAL_URL=http://127.0.0.1:<port>`.
+The instance talks to nothing outside the machine, and Doctor checks it on
+every start:
+
+- **Localhost only.** The app and its Postgres listen on `127.0.0.1` only.
+- **Private database.** The app's `DATABASE_URL` is the run's own cluster, and
+  that cluster serves `state/pg` of this run dir.
+- **Clean environment.** The app starts from an empty environment plus what
+  the launcher sets (paths, `HOME`, locale, the app variables above) and any
+  `AGNES_*_ENABLED` switch you exported. Doctor fails on any other variable,
+  so `SMTP_*` (email), `OTEL_*`/`DD_*`/`SENTRY_*` (telemetry), connector
+  credentials or `SCHEDULER_API_TOKEN` from your shell cannot leak in. Pass
+  one on purpose with `AGNES_VERIFY_PASS_ENV="NAME ..."`; Doctor lists what was
+  passed, and still fails on email, telemetry and scheduler variables.
+- **No outbound network.** `scripts/offline/sitecustomize.py` is loaded into
+  every Python process of the app: a name lookup, connection or UDP send to anything but
+  loopback or `*.localhost` raises, and is logged to `<run dir>/offline.log`
+  (Doctor reports the count and the last one). That blocks email, webhook
+  deliveries, telemetry export, connectors and LLM calls at the socket, whatever
+  the feature's own settings say. Child processes get a dead proxy
+  (`HTTPS_PROXY=http://127.0.0.1:9`, loopback in `NO_PROXY`).
+- **No scheduled jobs.** The scheduler sidecar is never started; Doctor fails
+  when a running `services.scheduler` targets this instance's port. Jobs the
+  app enqueues itself still run in the in-process worker, offline.
+
+Not covered: native code that opens its own sockets (gRPC's C core, libpq to
+another host); the clean environment and the dead proxy are the guard there.
+
+A journey that needs the network (a real chat turn with a key, a deploy):
+`AGNES_VERIFY_ONLINE=1` starts the app with your shell's environment and no
+guard. The launcher and Doctor then say `ISOLATION OFF`; never use it for a
+prototype.
 
 What `LOCAL_DEV_MODE=1` gives you: every request without credentials is
 `dev@localhost`, a member of the seeded `Admin` and `Everyone` groups, and
@@ -95,12 +172,11 @@ The launcher then:
   the LLM, chat and sandbox startup checks and forces the scripted builder stub
   (`app/api/builder_core.py`); its fallback JWT key is never used because the
   key is set;
-- once `/api/health` answers, runs `scripts/bootstrap-admin.sh` in the
-  background: the normal first-run `POST /auth/bootstrap` makes
+- once `/api/health` answers, runs `scripts/bootstrap-admin.sh` before it
+  reports READY: the normal first-run `POST /auth/bootstrap` makes
   `admin@verify.localhost` the first admin with a password generated into
   `state/admin.password`, and its session mints the admin PAT into
-  `state/cli.token`. Progress and errors go to `state/bootstrap.log`; Cleanup
-  stops it if it is still waiting.
+  `state/cli.token`. Progress and errors go to `state/bootstrap.log`.
 
 A run dir keeps the auth mode it was created in (`state/auth.mode`; a run dir
 from before this marker counts as dev); launching it in the other mode refuses
@@ -131,31 +207,142 @@ admin@verify.localhost stack '{"surface":"stack"}'`. New users get the
 In the browser, sign in on `/login` with the persona's email and the password
 from its file. `persona.sh` refuses to run in dev mode.
 
-Ready means usable, not just listening: poll `GET /api/health` until it
-answers (about 6-10 s on a warm venv), then run Doctor. A schema that is not
-at head means migrations failed; read `state/migrate.log`.
+Prerequisites: `postgresql@18` (Homebrew) and `lsof`/`curl` on `PATH`,
+`uv`, `corepack` or `pnpm`, and Chromium or Google Chrome for `look.sh`.
+Docker is not used. `scripts/prereqs.sh` says which of them this machine
+lacks; when a launch fails on a missing tool, tell the person what is missing
+and what will be installed, and on their yes run `scripts/prereqs.sh
+--install` (Homebrew; the browser through Playwright once `.venv` exists).
+Never install without that yes, and never work around a tool that could not
+be installed: report the line `prereqs: FAILED` and stop.
 
-Prerequisites: the shared `.venv` (in a fresh worktree `launch.sh` links it
-with `scripts/dev/worktree-link-shared.sh`), `postgresql@18` from
-Homebrew on `PATH`, `pnpm` (corepack). Docker is not used: Docker Desktop is
-quit externally on some laptops and the compose stack is slower to iterate on.
+## Demo world and scenarios
+
+On a `proto/*` branch a launched instance is not empty. `scripts/seed-demo.sh` fills it with one
+invented company, Lindenbrook Outdoor, so every main page has believable
+content: seven people (one deactivated) in six groups, three data packages with six registered
+tables, ten artifacts (Markdown, HTML and a Space; one to three versions;
+open, addressed and dismissed comment threads with replies; tags; one
+owner-only page; unpublished drafts and changes), five agents with schedules and runs (succeeded with report
+cards, failed, needs you, running too long, each with a transcript), three
+stored chats (one with a Markdown table, one with a `flint` chart), inbox
+items in Needs you and Updates, three Company memory items in two domains and
+three glossary terms. Everything is defined in [`demo/world.json`](demo/world.json)
+with stable keys and slugs; times are relative to now. Which page reads what,
+and where the seed puts it: [`demo/routes.md`](demo/routes.md).
+
+- **Seed.** The launcher runs it on a `proto/*` branch or with
+  `AGNES_VERIFY_SEED=1`; `AGNES_VERIFY_SEED=0` always skips it. When a seed
+  was asked for and fails, the launch fails with the cause, because a
+  prototype needs the data. Run it again any time: it is
+  idempotent (a second run creates nothing; `seed-demo.sh --fingerprint`
+  prints the row count of every app-state table, and two fingerprints around a
+  second seed are identical). Records are created through the REST API as the
+  admin wherever an endpoint exists; agent runs, stored chat messages, inbox
+  items, memory items, glossary terms and comments by the invented people go
+  through the Postgres repositories or `ArtifactsService`, because no endpoint
+  creates them or can act as another person in dev mode.
+- **Switches.** The seed turns on, through the admin overlay, what the world
+  needs: `features.knowledge_enabled`, `features.people`, `features.directory`,
+  `features.home_dashboard_enabled`, `features.artifact_knowledge_spaces`,
+  `corporate_memory_v2.enabled`, and `features.new_look=preview`. Today's look
+  stays the default; `?look=next` switches one browser to the new look, which
+  is where a chat answer's `flint` block is drawn as a chart.
+- **Many items.** `seed-demo.sh --many artifacts` adds 60 artifacts;
+  `--many agents` adds 24 agents and one agent with 80 runs on one schedule.
+  `--remove-many artifacts|agents` takes them off every page; bookkeeping rows
+  (soft-deleted agents, reserved share codes) stay until a reset.
+- **Reset.** `scripts/reset-demo.sh`, run in the background like `launch.sh`:
+  it stops this checkout's launch, runs `cleanup.sh`, clears the scenario and
+  launches again with the seed, so the instance equals a fresh seed (the
+  fingerprints of a fresh launch and of a reset match) and nothing outside
+  this run dir is touched. Pass `AGNES_VERIFY_AUTH=real` to reset into
+  real-auth mode.
+- **Scenarios.** `scripts/scenario.sh list` names the hard states of the two
+  journeys (artifacts list → detail → comments, agent → schedule → run): an
+  empty answer, a server error and an 8 s load for each step. `scenario.sh use
+  <name>` turns one on for every request, `scenario.sh reset` turns it off;
+  `cleanup.sh` and every launch remove it too.
+  The table of each route × state, real or simulated:
+  [`demo/journeys.md`](demo/journeys.md).
+- **The Simulated mark.** While a scenario with rules or a note is active,
+  every page carries a yellow "Simulated: …" pill at the top that takes no
+  layout space and lets clicks through; JSON answers the scenario made carry
+  `x-agnes-sandbox: simulated`. `scenario.sh simulated "<text>"` adds a note
+  for something a prototype mocks itself.
+- **Personas.** The invented people are real users with different groups
+  (Leo Varga has none, Jonah Pike is in Finance, Mara Quell in Sales and
+  Leadership). In dev mode only `dev@localhost` acts; look through someone
+  with Admin → People → the person → ⋯ → **View a page as them** (read-only).
+  To act as one, launch with `AGNES_VERIFY_AUTH=real`: the seed sets each
+  person's password in `state/personas/<email>/password`, and
+  `scripts/persona.sh <email>` mints their PAT. No permission is always real
+  data, never a faked 403; the steps are in `demo/journeys.md`.
+- **Chat.** A live chat turn still needs the Docker provider and an LLM key:
+  the scripted engine was removed in PR #8454. The stored chats are what the
+  demo world offers; they show the chat screens with no LLM.
+- **An empty instance.** The recipes in `features/` were written against an
+  empty instance, which is what a launch on a normal branch gives. In
+  prototype mode, `library.md` (counts), `server-config.md` (an empty
+  overlay), `access-admin.md` (the seeded group list) and the onboarding part
+  of `web-chat.md` need `AGNES_VERIFY_SEED=0` to read as written.
+
+## When the start fails
+
+Act on the `launch: FAILED` line without asking the user, then launch again:
+
+- **Port taken** (`port N is taken by pid ...`): only with a pinned
+  `AGNES_VERIFY_PORT`. Unset it, or, for the Browser pane, launch from the
+  shell instead; the launcher then picks a free port by itself.
+- **Run dir in use by another launch**: another session owns it. Unset
+  `AGNES_VERIFY_PORT` so this checkout gets its own port. A run dir held by a
+  launch that died is not a problem: the lock dies with it, and a uvicorn the
+  dead launch left behind is stopped by the next launch.
+- **Postgres**: a cluster that does not start, even after a stale
+  `postmaster.pid` is removed, is moved to `state/pg.broken.<time>` and a fresh
+  one is created (`launch: REPAIR ...`); the data in it is gone, so seed again.
+  `Postgres port N is taken`: another cluster holds it; unset
+  `AGNES_VERIFY_PORT`.
+- **Web build failed**: read `<run dir>/web-build.log`. A missing or foreign
+  `web/node_modules` is reinstalled by the launch itself; a TypeScript error is
+  your change.
+- **Python environment**: `uv is not installed` needs `uv`
+  (`brew install uv`); `uv sync failed` names its last line, the rest is in
+  `<run dir>/uv-sync.log`.
+- **Migration failed**, **the app process exited during start**: the line
+  quotes the error and names the log (`state/migrate.log`, `<run dir>/app.log`).
+  That is a defect in the checkout, not in the launcher.
+- **isolation: ...** (from Doctor): the line names what leaked. Unset it in
+  your shell, or drop it from `AGNES_VERIFY_PASS_ENV`.
+
+When nothing above fits, run `scripts/cleanup.sh` (it refuses a run that is
+not yours) and launch again; that starts from an empty `state/`.
 
 ## Doctor
 
-`.claude/skills/verify-agnes-app/scripts/doctor.sh` — read-only. It passes
-only when the launched PID is alive and is the process listening on the port,
-`/api/health` is `ok` with the Postgres schema at head, and `/api/me/profile`
-answers as `dev@localhost`. In real-auth mode it instead requires a 401
-without a token and `admin@verify.localhost` with `state/cli.token`, and fails
-until the admin bootstrap has finished. Example: `doctor: OK schema
-0330_pa_notices, user dev@localhost, auth dev, version dev`. Run it before the first drive, after anything
-surprising, and after any failed drive. A FAIL line names the broken piece.
+`.claude/skills/verify-agnes-app/scripts/doctor.sh` — read-only, one call.
+It passes only when the launched PID is alive and is the process listening on
+the port, `/api/health` is `ok` with the Postgres schema at head,
+`/api/me/profile` answers as `dev@localhost`, and every
+[isolation](#isolation) check holds. In real-auth mode it instead requires a
+401 without a token and `admin@verify.localhost` with `state/cli.token`.
+Example: `doctor: OK schema 0695_absences_view_one_account, user
+dev@localhost, auth dev, version dev; isolated: localhost only, private
+database, no outbound network, email, webhooks, telemetry or scheduler`,
+followed by `doctor: WARN` lines for refused outbound attempts or passed
+variables. Run it after every start, before the first drive, after anything
+surprising, and after any failed drive. A FAIL line names the broken piece;
+`launched app process N is gone` means the app died: launch again.
 
 ## Drive
 
-Three surfaces, all against `http://127.0.0.1:9100`:
+Three surfaces, all against `http://127.0.0.1:<port>` (`9100` from the Browser
+pane; `scripts/port.sh` prints this checkout's port, and the examples below
+use `9100`):
 
-- **Browser** — the desktop app's Browser pane (`mcp__Claude_Browser__*`):
+- **Browser** — inside the desktop app, preferably its Browser pane
+  (`mcp__Claude_Browser__*`); without it, `scripts/look.sh`, see
+  [Without the desktop app](#without-the-desktop-app). The pane:
   `navigate` with the `tabId` from `preview_start`, `find` and `read_page` to
   locate elements by role and accessible name (`link "Verify probe"`,
   `button "Actions for Verify probe"`), `computer` `left_click` with the
@@ -175,6 +362,88 @@ Three surfaces, all against `http://127.0.0.1:9100`:
 
 Grants and seed data are per feature: each feature file lists its
 preconditions and how to create them through the product's own API.
+
+## Without the desktop app
+
+An agent with no Browser pane (a terminal session, `claude -p`, Codex) looks
+at the app with one command, never with a Playwright script of its own:
+
+```bash
+.claude/skills/verify-agnes-app/scripts/look.sh [--label <name>] [steps] <path> [<path> ...]
+```
+
+It runs Doctor first and refuses with one `look: FAILED ...` line when the
+instance is not ready. For each app path it then opens the page in headless
+Chromium at 1440, 768 and 375 px, light and dark, and saves a viewport and a
+full-page screenshot of each (12 files) to
+`<run dir>/evidence/look/<label>/<page>-<width>-<light|dark>-<viewport|full>.png`.
+It prints, and keeps next to the screenshots as `<page>.report.txt`, where the
+page landed (a redirect to `/login` is a `WARN`), the page's visible text at
+1440 px light (whole text in `<page>.text.txt`), console errors and failed
+requests (network failures and answers of 400 or more). Exit code 0 when every
+path was captured, 1 when one failed. Read the text first, then open the
+screenshots that matter (the Read tool shows a PNG).
+
+Options: `--label` names the set (default `look`), `--widths 375` and
+`--themes dark` narrow it for a quick look, `--as <email>` signs in as a
+persona in [real-auth mode](#real-authentication) (default: the bootstrapped
+admin; the persona must exist through `persona.sh`; it signs in once per call,
+so the login rate limit is never reached), `--browser chromium|chrome` forces
+one browser. Two paths that would save to the same file names are refused.
+
+Paths and steps may come in any order; steps run in the order given, on
+every capture, after the page settles:
+`--click <name>` (a button, link, tab or menu item by its accessible name,
+else a label or the visible text), `--press <keys>` (`Escape`, `Control+K`),
+`--fill '<field label>=<text>'`, `--wait <text>` (until that text is visible).
+A step that finds nothing fails the path with a line naming it.
+`--frame <text>` runs every step inside the frame whose address contains that
+text instead of the page itself, for content the app shows in a frame such as
+an artifact in the reader (`--frame artifacts.localhost`); `--press` first
+gives that frame the focus, unless a control in it already has it. When no
+frame matches, the path fails with a line listing the frames the page has.
+
+The browser is Playwright's bundled Chromium from `.venv`; when it is not
+installed, the system Google Chrome. With neither, it stops with
+`look: FAILED no browser: ...` and the install command.
+
+A list page:
+
+```bash
+.claude/skills/verify-agnes-app/scripts/look.sh --label before /agents /inbox /artifacts
+```
+
+A page that needs a click first (the drawer, dialog or tab you changed), here
+a template's detail on an instance with no agents yet:
+
+```bash
+.claude/skills/verify-agnes-app/scripts/look.sh --label templates \
+  --click "Browse all templates (12)" --click "Anomaly watcher" /agents
+```
+
+An artifact's expanded view, whose button is inside the reader's frame:
+
+```bash
+.claude/skills/verify-agnes-app/scripts/look.sh --label expanded \
+  --frame artifacts.localhost --click "Expand" /artifacts/<id>
+```
+
+The report then says where the steps ended (`then at
+/agents?view=templates&tpl=...`). A step must hold at every width: on a phone
+the template list has no "Use template" button, so `--wait "Use template"`
+fails at 375 px; the failure line names the step and saves the page at that
+moment as `<page>-<width>-<theme>-failed.png`. Narrow `--widths` instead of
+weakening the step.
+
+**Before and after is the normal use**, and for a UI change the
+[`agnes-ui-flow`](../agnes-ui-flow/SKILL.md) skill makes it a gate, with one
+`--label after-<id>` capture per state of its inventory. Capture the screens with
+`--label before` before you edit, make the change (rebuild on edit picks it
+up), run the same command with `--label after`, and compare
+`evidence/look/before/` with `evidence/look/after/` file by file: the
+screenshots of the same name, and `diff <run dir>/evidence/look/before/agents.text.txt
+<run dir>/evidence/look/after/agents.text.txt` for the text. The evidence
+directory survives cleanup.
 
 ## Measure page quality
 
@@ -220,7 +489,7 @@ Playwright session file for an instance without `LOCAL_DEV_MODE`.
 
 Without Homebrew, `launch.sh` needs `initdb` and `node` on `PATH`: the
 `pixeltable_pgserver/pginstall/bin` directory and `playwright/driver/node`
-inside the shared `.venv` provide both.
+inside the worktree's `.venv` provide both.
 
 ## Evidence
 
@@ -246,13 +515,14 @@ make it pass, and never report a path you skipped as verified through another.
 
 ## Cleanup
 
-1. Stop the server you started: `preview_stop` with its `serverId`, or kill
-   the background launch.
+1. Stop the server you started: `preview_stop` with its `serverId`, or let
+   step 2 stop it (the launcher exits once its app is gone).
 2. `.claude/skills/verify-agnes-app/scripts/cleanup.sh` — kills the PID in
    `uvicorn.pid` only if it is still this uvicorn listening on the run's port, stops the run's Postgres
    cluster, deletes `state/`, and lists the evidence it kept.
-3. Confirm: `lsof -nP -iTCP:9100 -iTCP:55100 -sTCP:LISTEN` prints nothing and
-   the evidence is still listed.
+3. Confirm: with `PORT=$(scripts/port.sh)`, `lsof -nP -iTCP:$PORT
+   -iTCP:$((PORT + 46000)) -sTCP:LISTEN` prints nothing and the evidence is
+   still listed.
 
 Never kill by process name; other worktrees run uvicorn too. Run cleanup after
 every failed attempt of your own as well, so a broken run does not strand

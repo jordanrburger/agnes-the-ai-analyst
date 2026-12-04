@@ -32,6 +32,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
+from app.instance_config import with_brand
+
 if TYPE_CHECKING:
     from src.sharepoint_access.scope import ReadScope
 
@@ -125,7 +127,7 @@ RESOURCE_FAMILIES: dict[ResourceFamily, ResourceFamilySpec] = {
     ResourceFamily.SURFACE: ResourceFamilySpec(
         key=ResourceFamily.SURFACE,
         display_name="Surfaces",
-        blurb="Where the group meets Agnes — not things it holds.",
+        blurb="Where the group meets {brand} — not things it holds.",
     ),
 }
 
@@ -913,25 +915,19 @@ def _corpus_file_blocks(scope: ReadScope | None = None) -> list[Block]:
         logger.exception("corpus-file count projection failed; listing collections without counts")
         counts = {}
 
-    # Files that already carry a grant, grouped by their parent collection —
-    # see the "always included" note above. One bulk grants read plus one
-    # `get()` per granted file (bounded by how many per-file grants exist on
-    # the instance, not by how many files it has).
     granted_by_corpus: dict[str, list[dict]] = {}
     try:
         granted_ids = {
             g["resource_id"] for g in resource_grants_repo().list_all(resource_type=ResourceType.CORPUS_FILE.value)
         }
+        granted_files = cf_repo.get_many(list(granted_ids))
     except Exception:
         logger.exception("corpus-file grant lookup failed; previewing without the always-included set")
-        granted_ids = set()
-    for fid in granted_ids:
-        try:
-            f = cf_repo.get(fid)
-        except Exception:
-            f = None
-        if f and (scope is None or scope.sp_allows_file(f["id"])):
-            granted_by_corpus.setdefault(f["corpus_id"], []).append(f)
+    else:
+        for fid in granted_ids:
+            f = granted_files.get(fid)
+            if f and (scope is None or scope.sp_allows_file(f["id"])):
+                granted_by_corpus.setdefault(f["corpus_id"], []).append(f)
 
     blocks: list[Block] = []
     for col in cols:
@@ -1582,7 +1578,7 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         display_name="Slack channels",
         description=(
             "A Slack channel where @agnes mentions are answered. Grant "
-            "(Everyone, slack_channel, <channel_id>) to enable Agnes there; "
+            "(Everyone, slack_channel, <channel_id>) to enable {brand} there; "
             "with no grant the channel is silent (default-deny)."
         ),
         id_format="<channel_id>",
@@ -1651,7 +1647,7 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         family=ResourceFamily.CAPABILITY,
         display_name="Agents",
         description=(
-            "An assistant composed in the Agent builder. Grant a group access "
+            "An assistant a person set up. Grant a group access "
             "so its members can use the agent with their own access, limited to "
             "the agent's. Owners "
             "share their own agents from the Agents page; each new group waits "
@@ -1746,7 +1742,7 @@ def list_resource_types() -> list[dict[str, str]]:
         {
             "key": spec.key.value,
             "display_name": spec.display_name,
-            "description": spec.description,
+            "description": with_brand(spec.description),
             "id_format": spec.id_format,
         }
         for spec in enabled_resource_types()
@@ -1759,7 +1755,6 @@ def list_blocks_for(spec: ResourceTypeSpec, scope: ReadScope | None) -> list[Blo
         import dataclasses
 
         scope = dataclasses.replace(scope, managing=False)
-    managed_collections = spec.key == ResourceType.COLLECTION and scope is not None and scope.managing
-    if scoped is None or scope is None or (scope.reads_all_collections and not managed_collections):
+    if scoped is None or scope is None:
         return spec.list_blocks()
-    return scoped(scope)
+    return scoped(scope.without_managed_files())

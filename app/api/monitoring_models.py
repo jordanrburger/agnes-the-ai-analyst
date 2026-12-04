@@ -9,7 +9,9 @@ from src.monitoring.schemas import IndicatorAssessment
 
 
 class MonitoringSourceOut(BaseModel):
-    kind: Literal["metric", "artifact", "usage"]
+    kind: Literal["metric", "artifact", "usage", "app"]
+    app: str | None = None
+    metric: str | None = None
     metric_id: str | None = None
     artifact_id: str | None = None
     query_name: str | None = None

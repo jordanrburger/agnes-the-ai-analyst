@@ -31,7 +31,6 @@ import {
   REVIEW_GUIDE_MENU,
   topicFindingsOn,
   reviewRoles,
-  teamHintOn,
 } from '../../../features/improvement/paths'
 import {
   decidedColumns,
@@ -52,6 +51,8 @@ import type { DecisionBody, ProposalSummary } from '../../../features/improvemen
 import { UnclampedSubtitle } from '../../../features/improvement/UnclampedSubtitle'
 import { curatorEmptyText } from '../../../features/improvement/curatorEmpty'
 import { ImprovementTabs } from '../../../features/improvement/ImprovementTabs'
+import { useValidatedSearch } from '../../../useValidatedSearch'
+import { useBrand } from '../../../brand'
 
 type Dialog =
   | { kind: 'approve-one'; proposal: ProposalSummary }
@@ -72,13 +73,11 @@ const SKILL_BULK_REASON =
 const SEMANTIC_BULK_REASON =
   'Semantic-layer edits need a written note each. Approve them one at a time.'
 
-const AUTOPILOT_SUBTITLE =
-  'Agnes decides memory proposals on its own. This is the log: each decision says who decided and why. Proposals held for people, such as conflicts, wait under ' +
-  HELD_FOR_PEOPLE +
-  '.'
+const autopilotSubtitle = (brand: string) =>
+  `${brand} decides memory proposals on its own. This is the log: each decision says who decided and why. Proposals held for people, such as conflicts, wait under ${HELD_FOR_PEOPLE}.`
 
-const SUBTITLE =
-  'What Agnes learned from conversations and proposes to change in company memory or the semantic layer. Each row says what is proposed, why, who receives it, what the checks found and what to do next.'
+const subtitle = (brand: string) =>
+  `What ${brand} learned from conversations and proposes to change in company memory or the semantic layer. Each row says what is proposed, why, who receives it, what the checks found and what to do next.`
 
 function validateSearch(raw: Record<string, unknown>): ReviewSearch {
   return { ...listSearch(raw), ...viewSearch(raw) }
@@ -90,10 +89,11 @@ export const Route = createFileRoute('/admin/improvement/')({
 })
 
 function ReviewRoute() {
+  const brand = useBrand()
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => improvementApi(api), [api])
   const navigate = Route.useNavigate()
-  const routed = Route.useSearch()
+  const routed = useValidatedSearch(Route)
   const search = useMemo(() => validateSearch(routed), [routed])
   const view = search.view ?? 'waiting'
   const update = useCallback(
@@ -109,7 +109,7 @@ function ReviewRoute() {
   const isAdmin = bootstrap.user.is_admin
   const roles = reviewRoles(bootstrap)
   const autopilot = autopilotOn(bootstrap)
-  const checksLead = !autopilot && bootstrap.switches?.learned_check_results === true
+  const checksLead = !autopilot
 
   const status = VIEW_STATUS[view]
   const domains = useQuery({ queryKey: ['improvement', 'domains'], queryFn: client.domains })
@@ -147,13 +147,7 @@ function ReviewRoute() {
   const open = (row: ProposalSummary) => void navigate({ href: linkFor(row) })
   const knownDomains = domains.data ?? []
   const columns = waiting
-    ? waitingColumns(
-        isAdmin,
-        knownDomains,
-        linkFor,
-        topicFindingsOn(bootstrap),
-        teamHintOn(bootstrap),
-      )
+    ? waitingColumns(isAdmin, knownDomains, linkFor, topicFindingsOn(bootstrap))
     : decidedColumns(isAdmin, knownDomains, linkFor)
   const conflictView = isConflictFilter(search.f)
   const chosen = useMemo(() => rows?.filter((row) => selected.has(row.id)) ?? [], [rows, selected])
@@ -179,7 +173,11 @@ function ReviewRoute() {
     <IndexPage
       header={{
         title: 'Improvement',
-        subtitle: <UnclampedSubtitle text={autopilot ? AUTOPILOT_SUBTITLE : SUBTITLE} />,
+        subtitle: (
+          <UnclampedSubtitle
+            text={autopilot ? autopilotSubtitle(brand.full) : subtitle(brand.full)}
+          />
+        ),
         menu: REVIEW_GUIDE_MENU,
       }}
       tabs={<ImprovementTabs api={api} bootstrap={bootstrap} path={IMPROVEMENT_PATH} />}

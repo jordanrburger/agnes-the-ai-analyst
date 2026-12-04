@@ -20,6 +20,7 @@ from app.api.mcp_policy import (
     ReaderSignInRequired,
     SignInUnavailable,
     SourceUrlRefused,
+    agent_credential_refused,
     caller_authority,
     credential_read_refusal,
     enforce_agent_tool_arguments,
@@ -29,6 +30,7 @@ from app.api.mcp_policy import (
     enforce_source_url_runtime_policy,
     forward_agent_id,
     note_denial,
+    passthrough_text,
     redact_pii,
     redact_response,
     source_unavailable_text,
@@ -157,7 +159,7 @@ def reader_context(
     if isinstance(principal, CallerAuthority):
         authority = principal
     else:
-        authority = caller_authority({"id": str(user_id)}) if user_id else CallerAuthority(user_id=None)
+        authority = caller_authority(principal) if user_id else CallerAuthority(user_id=None)
     return PassthroughContext(
         authority=authority,
         reader_credential_only=True,
@@ -356,14 +358,17 @@ def _response_bytes(result: ToolCallResult, limit: int | None) -> int:
     if isinstance(measured, int):
         return measured
     structured = result.data if getattr(result, "structured_present", False) else None
-    return response_size(result.text or "", structured, limit)
+    embedded = getattr(result, "resource_text", "") or ""
+    return response_size(result.text or "", structured, limit) + len(embedded.encode("utf-8"))
 
 
 def _failure(exc: BaseException) -> tuple[str, str, float | None]:
     from src import mcp_source_health
 
     diag = getattr(exc, "mcp_diagnosis", None) or mcp_source_health.diagnose(exc)
-    if diag is not None and getattr(diag, "fresh_credential_refused", False):
+    if diag is not None and (
+        getattr(diag, "fresh_credential_refused", False) or getattr(diag, "agent_credential", False)
+    ):
         return UNAVAILABLE, "upstream_auth_rejected", None
     if diag is not None and getattr(diag, "personal_credential", False):
         return NEEDS_CONNECTION, "upstream_auth_rejected", None
@@ -489,7 +494,9 @@ async def _call_passthrough(
         return PassthroughOutcome(
             kind,
             reason,
-            upstream_failure_text(exc, source, is_admin=authority.is_admin),
+            upstream_failure_text(
+                exc, source, is_admin=authority.is_admin, owner_view=not authority.driven_by_non_owner
+            ),
             retry_after=retry_after,
             source_id=source_id,
             tool=tool,
@@ -511,11 +518,15 @@ async def _call_passthrough(
             tool=tool,
         )
 
+    owner_view = not authority.driven_by_non_owner
+    agent_refused = await agent_credential_refused(source, plan.forwarded_agent_id, bool(result.is_error))
     with mcp_call_timings.step("normalize_ms"):
-        if ctx.reader_only:
-            shaped = await _off_loop(ctx, _shape, result, pii_fields, source, tool, authority.is_admin)
+        if ctx.reader_only or getattr(result, "resource_text", ""):
+            shaped = await _off_loop(
+                ctx, _shape, result, pii_fields, source, tool, authority.is_admin, agent_refused, owner_view
+            )
         else:
-            shaped = _shape(result, pii_fields, source, tool, authority.is_admin)
+            shaped = _shape(result, pii_fields, source, tool, authority.is_admin, agent_refused, owner_view)
     _audit_call(ctx, tool_id, tool, source, plan, result, images)
     text, data, error_detail = shaped
     if ctx.reader_only and pii_fields and result.data is None and not result.is_error:
@@ -567,15 +578,26 @@ def _shape(
     source: dict[str, Any],
     tool: dict[str, Any],
     is_admin: bool,
+    agent_credential: bool = False,
+    owner_view: bool = True,
 ) -> tuple[str, Any, str | None]:
-    text, data = redact_response(text=result.text, data=result.data, pii_fields=pii_fields)
     if not result.is_error:
+        text, data = passthrough_text(result, pii_fields)
         return text, data, None
+    text, data = redact_response(text=result.text, data=result.data, pii_fields=pii_fields)
     scrubbed = getattr(result, "error_text", None)
     if pii_fields:
         text = _pii_safe_error_text(result, pii_fields)
         scrubbed = text
-    detail = tool_error_text(source, tool["original_name"], text, is_admin=is_admin, scrubbed=scrubbed)
+    detail = tool_error_text(
+        source,
+        tool["original_name"],
+        text,
+        is_admin=is_admin,
+        scrubbed=scrubbed,
+        agent_credential=agent_credential,
+        owner_view=owner_view,
+    )
     return (detail if is_slack_source(source) else text), data, detail
 
 

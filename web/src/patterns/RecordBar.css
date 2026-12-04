@@ -96,6 +96,7 @@
 }
 
 .record-bar__title-text {
+  min-width: 0;
   overflow: hidden;
   font-size: var(--ds-fs-body, 14px);
   font-weight: var(--fw-600, 600);
@@ -124,18 +125,13 @@
 
 .record-bar__actions {
   display: flex;
-  flex: 0 1 auto;
+  flex: none;
   align-items: center;
   gap: var(--space-1);
-  min-width: 0;
 }
 
 .record-bar__actions > * {
   flex: none;
-}
-
-.record-bar__actions > .record-bar__tools {
-  flex: 0 1 auto;
 }
 
 .record-bar__tools {

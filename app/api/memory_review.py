@@ -25,6 +25,7 @@ from src.corporate_memory.autopilot import MAX_SWEEP_LIMIT as AUTOPILOT_MAX_SWEE
 from src.corporate_memory.autopilot import SWEEP_LIMIT as AUTOPILOT_SWEEP_LIMIT
 from src.corporate_memory.autopilot import rejudge_rejected as autopilot_rejudge
 from src.corporate_memory.autopilot import sweep as autopilot_sweep
+from src.corporate_memory.reach import reaches_everyone, widen_to_everyone
 from src.audit_helpers import log_safe
 from src.corporate_memory.check_drafting import gives_answer_away
 from src.corporate_memory.check_scoring import ROLE_PROPOSAL, ROLE_RECHECK, ROLE_REGRESSION
@@ -67,22 +68,26 @@ from src.corporate_memory.owner_handoff import (
 from src.repositories.improvement_proposals_pg import PASSED_TO_OWNERS_KEY
 from src.corporate_memory.delivery import delivery_enabled, mark_disputed
 from src.corporate_memory.evidence_links import ChatAccess, chat_thread_ids, chats_by_id, conversation_url
-from src.corporate_memory.knowledge_scope import TEAM_HINT_CHOICES_KEY, TEAM_HINT_GROUP_KEY, team_hint_scope_on
+from src.corporate_memory.knowledge_scope import TEAM_HINT_CHOICES_KEY, TEAM_HINT_GROUP_KEY
 from src.corporate_memory.neighbour_checks import fairly_scored, neighbour_hold, skipped_neighbours
 from src.corporate_memory.policy import SCOPE_HELD_KEY, SCOPE_KEEPING_ACTIONS
-from src.corporate_memory.proposal_combine import merge_enabled
 from src.corporate_memory.retarget import retarget_to_memory
 from src.corporate_memory.review import (
+    CONTENT_HIDDEN,
+    CONTENT_HIDDEN_MESSAGE,
     MERGEABLE_ACTIONS,
     ReviewError,
     close_retire_proposals,
     decide,
     edit_statement,
+    hidden_among,
+    hidden_proposal_ids,
     merge_proposals,
+    persona_hidden,
     retire_item,
     settled_by_retiring,
 )
-from src.corporate_memory.scope import MemoryReader
+from src.corporate_memory.scope import KIND_USER, SUGGESTED_SCOPE_KEY, MemoryReader, Scope
 from src.corporate_memory.sharing import SHARED_WITH_EVERYONE, SHARED_WITH_GROUPS, DomainSharing
 from src.corporate_memory.source_gap_promotion import (
     TO_MEMORY,
@@ -95,6 +100,7 @@ from src.corporate_memory.who_decides import curators_domain_sets, needs_curator
 from src.repositories import (
     RequiresPostgresBackend,
     chat_session_repo,
+    decision_requests_repo,
     improvement_proposals_repo,
     memory_checks_repo,
     memory_item_usage_repo,
@@ -364,6 +370,14 @@ class ConflictItemOut(BaseModel):
     title: str | None
 
 
+class ProposalConflictRequestOut(BaseModel):
+    id: str
+    status: str = Field(
+        description="The decision request's status: `open` while the people behind each version can settle it, then "
+        "`decided`, or `withdrawn` once the proposal was decided in memory review."
+    )
+
+
 class TeamHintGroupOut(BaseModel):
     id: str
     name: str
@@ -375,6 +389,11 @@ class TeamHintKeptGroupOut(TeamHintGroupOut):
         description="Why Agnes picked this group itself when the author is in several groups, such as the only one "
         "of them granted the proposal's memory domain. Null when the author is in only this group.",
     )
+
+
+class SuggestedScopeOut(BaseModel):
+    scope: str = Field(description="The suggested Memory Scope, `user:<id>` for one person.")
+    name: str | None = Field(None, description="The person's name, or null when the account no longer exists.")
 
 
 class MemoryPassedToOwnersOut(BaseModel):
@@ -410,19 +429,22 @@ class MemoryProposalSummaryOut(BaseModel):
     team_hint_group: TeamHintKeptGroupOut | None = Field(
         None,
         description="The group a proposal hinted as one team's knowledge was kept to: the author's only group, or, "
-        "when the author is in several, the one of them granted the proposal's memory domain (see `reason`). Null "
-        "while the `memory_team_hint_scope` switch is off.",
+        "when the author is in several, the one of them granted the proposal's memory domain (see `reason`).",
     )
     team_hint_choices: list[TeamHintGroupOut] = Field(
         default_factory=list,
         description="For an open proposal hinted as one team's knowledge whose author is in several groups: those "
-        "groups, each a scope the reviewer may choose instead of everyone. Empty while `memory_team_hint_scope` is "
-        "off.",
+        "groups, each a scope the reviewer may choose instead of everyone.",
     )
     single_person_org_wide: bool = Field(
         False,
-        description="An open memory proposal that would reach everyone on evidence from one person. Always false "
-        "while `memory_team_hint_scope` is off.",
+        description="An open memory proposal that would reach everyone on evidence from one person.",
+    )
+    suggested_scope: SuggestedScopeOut | None = Field(
+        None,
+        description="The narrowest scope the filer suggests for a memory `create`, such as the one person a Brain "
+        "Score answer was graded as. The approve dialog starts from it instead of `scope`, and approving with it as "
+        "`scope` applies the item to that person only; a reviewer may widen it. Null when none was suggested.",
     )
     domain_ids: list[str]
     conflict_item_ids: list[str]
@@ -520,12 +542,12 @@ class MemoryProposalSummaryOut(BaseModel):
         None,
         description="Set once a curator asked the Decision Owners of the proposal's domains to decide it, with their "
         "reason. A Decision Owner of every one of its domains may then approve or reject it, and it is never "
-        "approved automatically. Only while business-owner routing (`memory_business_owner_routing`) is on.",
+        "approved automatically.",
     )
     can_merge: bool = Field(
         False,
         description="Whether the signed-in reviewer may merge this proposal with another open one of the same "
-        "domains and scope: a waiting memory `create` or `update` they may decide, while proposal merging is on.",
+        "domains and scope: a waiting memory `create` or `update` they may decide.",
     )
     merged_into: str | None = Field(
         None, description="For a proposal closed as `merged`: the id of the proposal that now holds its knowledge."
@@ -536,6 +558,14 @@ class MemoryProposalSummaryOut(BaseModel):
     effects: MemoryDecisionEffectsOut | None = Field(
         None,
         description="What deciding it does and what it did, while memory decision effects are on; null otherwise.",
+    )
+    content_hidden: bool = Field(
+        False,
+        description="True when Brain Score found this proposal answering as a person (`suggested_scope` is "
+        "`user:<id>`) the caller may not view as: `subject`, `title` and `statement` carry placeholder text, the "
+        "evidence, checks and decision note are left out, a `q` search does not match its wording, and "
+        "approving, rejecting, editing it or re-running its checks answers `403 content_hidden`. Only an admin "
+        "who may view as that person reads and decides it.",
     )
 
 
@@ -615,6 +645,47 @@ class MemoryEvidenceSummaryOut(BaseModel):
     signal_kinds: dict[str, int]
 
 
+class MemoryAgreedTermOut(BaseModel):
+    kind: Literal["metric", "glossary term"] = Field(
+        description="Whether the agreed definition is a metric or a glossary term."
+    )
+    name: str = Field(description="The metric's or glossary term's own name.")
+
+
+class MemoryHeldTermOut(BaseModel):
+    named: str = Field(description="The name in the proposal that matched an agreed definition.")
+    terms: list[MemoryAgreedTermOut] | None = Field(
+        description="The agreed definitions that name matches today, for an admin on a full-surface credential; "
+        "empty when it no longer matches any. Null for anyone else, who may not be allowed to read those "
+        "definitions (a reviewer who is not an admin, or a stack-scoped token), and when the definitions could not "
+        "be read."
+    )
+
+
+class MemoryHeldForPeopleOut(BaseModel):
+    reason: Literal[
+        "conflict",
+        "defined_terms",
+        "widens_item",
+        "admin_only",
+        "promotion",
+        "passed_to_owners",
+        "restricted_source",
+    ] = Field(
+        description="Why Brain autopilot leaves it to a person: conflict (it contradicts a stored item and is not "
+        "settled by agreement), defined_terms (it names an agreed definition), widens_item (it would reach more "
+        "people than the item does now), admin_only (an admin moved it from a source gap or the semantic layer), "
+        "promotion (a Memory Note suggested for everyone), passed_to_owners (a curator asked the Decision Owners), "
+        "restricted_source (the readers of its evidence files are unknown)."
+    )
+    explanation: str = Field(description="The reason in plain words, for a reviewer.")
+    defined_terms: list[MemoryHeldTermOut] = Field(
+        default_factory=list,
+        description="For defined_terms: each name in the proposal that matched, with the agreed definitions it "
+        "matches when the reviewer is an admin. Empty for any other reason.",
+    )
+
+
 class MemoryProposalOut(MemoryProposalSummaryOut):
     evidence: list[MemoryEvidenceOut]
     evidence_withheld: bool = Field(
@@ -629,6 +700,20 @@ class MemoryProposalOut(MemoryProposalSummaryOut):
         description="Open repeated-teaching Topic Findings on the Topics or Categories the evidence conversations "
         "sit in: people there keep teaching or correcting the assistant. Context for the reviewer, with no counts of "
         "people; empty when Topic Findings are off.",
+    )
+    held_for_people: MemoryHeldForPeopleOut | None = Field(
+        None,
+        description="While Brain autopilot is on: why it leaves this open memory proposal to a person instead of "
+        "deciding it. It is the reason the proposal waits; `evaluation` and `verification` keep the last check run, "
+        "which autopilot does not use. Null when autopilot is off, the proposal is decided, or autopilot would "
+        "decide it on its next sweep.",
+    )
+    conflict_request: ProposalConflictRequestOut | None = Field(
+        None,
+        description="For a contradiction, the decision request filed for it (origin `memory_conflict`): the open one, "
+        "else the latest. Settle it with `POST /api/decision-requests/{request_id}/decision` and "
+        "`memory_conflict_choice`. Null for any other proposal, when none was filed, or when the caller may not "
+        "see the request.",
     )
 
 
@@ -954,6 +1039,12 @@ class MemoryRetireIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     note: str | None = Field(None, max_length=2000, description="Why the item is retired; kept on the item.")
+    expected_revision: int | None = Field(
+        None,
+        ge=1,
+        description="Retire only while the item is still at this revision; otherwise `409 item_changed`, so a "
+        "retire confirmed on an older wording never removes a newer one.",
+    )
 
 
 class MemoryReachPreviewOut(BaseModel):
@@ -978,6 +1069,37 @@ class MemoryAutopilotRunIn(BaseModel):
     rejected: bool = False
 
 
+class MemoryReachWideningIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    dry_run: bool = False
+
+
+class MemoryReachWidenedOut(BaseModel):
+    id: str
+    title: str | None = None
+    from_scope: str | None = None
+    revision: int | None = None
+
+
+class MemoryReachKeptOut(BaseModel):
+    id: str
+    kind: Literal["item", "proposal"]
+    title: str | None = None
+    from_scope: str | None = None
+    reason: Literal["sensitive_domain", "secret", "private_source", "deleted_domain"]
+
+
+class MemoryReachWideningOut(BaseModel):
+    dry_run: bool
+    widened_items: int
+    widened_proposals: int
+    kept_narrow: int
+    items: list[MemoryReachWidenedOut]
+    proposals: list[MemoryReachWidenedOut]
+    kept: list[MemoryReachKeptOut]
+
+
 class MemoryAutopilotResultOut(BaseModel):
     proposal_id: str
     outcome: Literal["approved", "rejected", "held", "skipped", "error"]
@@ -985,6 +1107,16 @@ class MemoryAutopilotResultOut(BaseModel):
     item_id: str | None
     seconds: float
     trimmed: bool = False
+
+
+class MemoryAutopilotMergeOut(BaseModel):
+    source_gap_id: str
+    into: str
+
+
+class MemoryAutopilotRepairOut(BaseModel):
+    converted: list[str] = Field(default_factory=list)
+    merged: list[MemoryAutopilotMergeOut] = Field(default_factory=list)
 
 
 class MemoryAutopilotRunOut(BaseModel):
@@ -996,6 +1128,14 @@ class MemoryAutopilotRunOut(BaseModel):
     skipped: int
     error: int
     results: list[MemoryAutopilotResultOut]
+    repaired: MemoryAutopilotRepairOut = Field(default_factory=lambda: MemoryAutopilotRepairOut())
+    questions_answered: int = Field(
+        0, description="Open knowledge questions this run closed because a stored fact answers them."
+    )
+    budget_used: int | None = Field(
+        None,
+        description="How much of `limit` the run used: proposals decided, failed, or held after a model call.",
+    )
 
 
 class MemorySourceGapPromotionIn(BaseModel):
@@ -1213,8 +1353,6 @@ def _reaches_everyone(shared_with: Mapping[str, Any]) -> bool:
 
 
 def _team_hint_fields(row: Mapping[str, Any], scope: str, people: int, everyone: bool) -> dict[str, Any]:
-    if not team_hint_scope_on():
-        return {"team_hint_group": None, "team_hint_choices": [], "single_person_org_wide": False}
     payload = row.get("payload") or {}
     open_memory = row["status"] in OPEN_STATUSES and row["target_kind"] == TARGET_KIND_MEMORY
     group = _kept_group(payload.get(TEAM_HINT_GROUP_KEY))
@@ -1225,6 +1363,26 @@ def _team_hint_fields(row: Mapping[str, Any], scope: str, people: int, everyone:
         "team_hint_choices": choices,
         "single_person_org_wide": open_memory and everyone and people == 1,
     }
+
+
+def _suggested_user(row: Mapping[str, Any]) -> str | None:
+    raw = (row.get("payload") or {}).get(SUGGESTED_SCOPE_KEY)
+    if row.get("target_kind") != TARGET_KIND_MEMORY or not isinstance(raw, str):
+        return None
+    try:
+        scope = Scope.parse(raw)
+    except ValueError:
+        return None
+    return scope.user_id if scope.kind == KIND_USER else None
+
+
+def _suggested_user_ids(rows: Sequence[Mapping[str, Any]]) -> list[str]:
+    return [user_id for row in rows if (user_id := _suggested_user(row))]
+
+
+def _suggested_scope(row: Mapping[str, Any], names: Mapping[str, str | None]) -> dict[str, Any] | None:
+    user_id = _suggested_user(row)
+    return None if user_id is None else {"scope": f"user:{user_id}", "name": names.get(user_id)}
 
 
 def _checks_shown(row: Mapping[str, Any]) -> bool:
@@ -1255,7 +1413,9 @@ def _summary(
     shared_with = sharing.describe(scope, domain_ids).as_dict()
     return {
         "gap_kind": gap_kind(payload) if gap else None,
-        "routed_to": _gap_route(payload, owners or {}, names or {}, owner_reach or {}) if gap and row["status"] in OPEN_STATUSES else None,
+        "routed_to": _gap_route(payload, owners or {}, names or {}, owner_reach or {})
+        if gap and row["status"] in OPEN_STATUSES
+        else None,
         "id": row["id"],
         "target_kind": row["target_kind"],
         "action": row["action"],
@@ -1268,6 +1428,7 @@ def _summary(
         "audience": scope,
         "audience_hint": payload.get("audience_hint"),
         **_team_hint_fields(row, scope, int((evidence or {}).get("people") or 0), _reaches_everyone(shared_with)),
+        "suggested_scope": _suggested_scope(row, names or {}),
         "domain_ids": domain_ids,
         "conflict_item_ids": list(payload.get("conflict_item_ids") or []),
         "conflict_items": []
@@ -1436,7 +1597,6 @@ def _mergeable(row: dict[str, Any]) -> bool:
         and row["action"] in MERGEABLE_ACTIONS
         and row["status"] in OPEN_STATUSES
         and row["status"] != STATUS_EVALUATING
-        and merge_enabled()
     )
 
 
@@ -1606,6 +1766,7 @@ def _original_statement(row: dict[str, Any], reviewer: _Reviewer) -> dict[str, A
 def _proposal(
     row: dict[str, Any], reviewer: _Reviewer, *, withhold_evidence: bool = False, can_decide: bool = False
 ) -> MemoryProposalOut:
+    hidden = bool(_hidden_ids([row], reviewer))
     latest = memory_checks_repo().latest_evaluation(row["id"], reader=MemoryReader.organisation())
     wait = _check_waits([row["id"]]).get(row["id"])
     evidence = _with_withdrawal(
@@ -1632,7 +1793,7 @@ def _proposal(
             latest,
             DomainSharing.load(),
             evidence,
-            _user_names([row.get("decided_by"), *owners.values(), *_cosigner_ids([row])]),
+            _user_names([row.get("decided_by"), *owners.values(), *_cosigner_ids([row]), *_suggested_user_ids([row])]),
             owners,
             wait,
             owner_reach=owner_reach,
@@ -1644,43 +1805,91 @@ def _proposal(
         if summary["semantic"] is not None:
             summary["semantic"]["probe_reason"] = None
         return MemoryProposalOut.model_validate(
-            {
-                **summary,
-                "effects": effects,
-                "evidence": [],
-                "evidence_withheld": True,
-                "evidence_summary": _evidence_summary(rows, evidence),
-                "verification": _verification(latest, reviewer),
-            }
+            _concealed(
+                {
+                    **summary,
+                    "effects": effects,
+                    "evidence": [],
+                    "evidence_withheld": True,
+                    "evidence_summary": _evidence_summary(rows, evidence),
+                    "verification": _verification(latest, reviewer),
+                    "held_for_people": _held_for_people(row, reviewer),
+                    "conflict_request": _conflict_request(row, reviewer),
+                },
+                hidden,
+            )
         )
     names = _user_names(
-        [*(e.get("user_id") for e in rows), row.get("decided_by"), *owners.values(), *_cosigner_ids([row])]
+        [
+            *(e.get("user_id") for e in rows),
+            row.get("decided_by"),
+            *owners.values(),
+            *_cosigner_ids([row]),
+            *_suggested_user_ids([row]),
+        ]
     )
     topic = _proposal_topics([row["id"]]).get(row["id"])
     return MemoryProposalOut.model_validate(
-        {
-            **_summary(
-                row,
-                latest,
-                DomainSharing.load(),
-                evidence,
-                names,
-                owners,
-                wait,
-                owner_reach=owner_reach,
-                can_decide=can_decide,
-                target_scope=target_scope,
-                curator_sets=curator_sets,
-                topic=topic,
-                item_titles=item_titles,
-            ),
-            **_original_statement(row, reviewer),
-            "effects": effects,
-            "evidence": _evidence_list(rows, names, reviewer),
-            "verification": _verification(latest, reviewer),
-            "topic_findings": _teaching_findings(rows),
-        }
+        _concealed(
+            {
+                **_summary(
+                    row,
+                    latest,
+                    DomainSharing.load(),
+                    evidence,
+                    names,
+                    owners,
+                    wait,
+                    owner_reach=owner_reach,
+                    can_decide=can_decide,
+                    target_scope=target_scope,
+                    curator_sets=curator_sets,
+                    topic=topic,
+                    item_titles=item_titles,
+                ),
+                **_original_statement(row, reviewer),
+                "effects": effects,
+                "evidence": _evidence_list(rows, names, reviewer),
+                "verification": _verification(latest, reviewer),
+                "topic_findings": _teaching_findings(rows),
+                "held_for_people": _held_for_people(row, reviewer),
+                "conflict_request": _conflict_request(row, reviewer),
+            },
+            hidden,
+        )
     )
+
+
+def _sees_definitions(reviewer: _Reviewer) -> bool:
+    from src.rbac import _credential_surface
+
+    return reviewer.curated is None and _credential_surface(reviewer.user) == "all"
+
+
+def _held_for_people(row: dict[str, Any], reviewer: _Reviewer) -> dict[str, Any] | None:
+    from src.corporate_memory.autopilot import autopilot_on, held_explained
+
+    if row["target_kind"] != TARGET_KIND_MEMORY or row["status"] not in OPEN_STATUSES or not autopilot_on():
+        return None
+    try:
+        return held_explained(row, show_definitions=_sees_definitions(reviewer))
+    except Exception:
+        logger.warning("memory review: could not say why %s waits for a person", row["id"], exc_info=True)
+        return None
+
+
+def _conflict_request(row: dict[str, Any], reviewer: _Reviewer) -> ProposalConflictRequestOut | None:
+    from src.company_decisions.requests import can_see, caller_for
+
+    if not is_conflict(row):
+        return None
+    try:
+        found = decision_requests_repo().memory_conflict_for(row["id"])
+    except RequiresPostgresBackend:
+        return None
+    if found is None or not can_see(caller_for(reviewer.user, person_credential=True, via="web"), found):
+        return None
+    return ProposalConflictRequestOut(id=found["id"], status=found["status"])
 
 
 def _evidence_summary(rows: Sequence[dict[str, Any]], counts: Mapping[str, Any]) -> MemoryEvidenceSummaryOut:
@@ -1770,6 +1979,13 @@ def _sees_check(reviewer: _Reviewer, row: dict[str, Any]) -> bool:
     return True
 
 
+def _hidden_check_proposals(rows: Sequence[dict[str, Any]], reviewer: _Reviewer) -> set[str]:
+    proposals = improvement_proposals_repo()
+    ids = sorted({str(r["proposal_id"]) for r in rows if r.get("proposal_id")})
+    found = [p for i in ids if (p := proposals.get(i, reader=MemoryReader.organisation())) is not None]
+    return _hidden_ids(found, reviewer)
+
+
 def _item(row: dict[str, Any], hidden: Collection[str], sharing: DomainSharing) -> MemoryItemOut:
     scope = str(row.get("scope") or "all")
     shared = sharing.describe(scope, row.get("domain_ids") or []).as_dict()
@@ -1833,9 +2049,10 @@ def _open_proposals(item_id: str, reviewer: _Reviewer) -> list[MemoryItemOpenPro
 
 
 def _hidden_proposals(reviewer: _Reviewer, proposal_ids: Sequence[str | None]) -> set[str]:
+    held = hidden_proposal_ids(proposal_ids, reviewer.id)
     if reviewer.curated is None:
-        return set()
-    return improvement_proposals_repo().admin_only_ids(
+        return held
+    return held | improvement_proposals_repo().admin_only_ids(
         [pid for pid in proposal_ids if pid], reader=MemoryReader.organisation()
     )
 
@@ -1883,7 +2100,49 @@ def _target_scopes(rows: Sequence[dict[str, Any]], reviewer: _Reviewer) -> dict[
 
 
 def _review_error(exc: ReviewError) -> HTTPException:
-    return HTTPException(status_code=exc.status, detail={"error": exc.code})
+    detail = {"error": exc.code, "message": exc.message} if exc.message else {"error": exc.code}
+    return HTTPException(status_code=exc.status, detail=detail)
+
+
+HIDDEN_TITLE = "Hidden: found answering as a person you may not view as"
+HIDDEN_STATEMENT = "You may not view as the person Brain Score found this for, so its wording is hidden."
+_CONCEALED: dict[str, Any] = {
+    "subject": HIDDEN_TITLE,
+    "title": HIDDEN_TITLE,
+    "statement": HIDDEN_STATEMENT,
+    "original_statement": None,
+    "directive_findings": [],
+    "decision_note": None,
+    "topic": None,
+    "cosigns": [],
+    "can_decide": False,
+    "can_merge": False,
+    "effects": None,
+    "evidence": [],
+    "evidence_summary": None,
+    "verification": None,
+    "held_for_people": None,
+    "topic_findings": [],
+    "conflict_request": None,
+    "content_hidden": True,
+}
+
+
+def _concealed(out: dict[str, Any], hidden: bool) -> dict[str, Any]:
+    return {**out, **_CONCEALED} if hidden else out
+
+
+def _hidden_ids(rows: Sequence[dict[str, Any]], reviewer: _Reviewer) -> set[str]:
+    return hidden_among(rows, reviewer.id)
+
+
+def _blind_scopes(reviewer: _Reviewer) -> list[str]:
+    scopes = improvement_proposals_repo().suggested_scopes(reader=MemoryReader.organisation())
+    return [s for s in scopes if persona_hidden({"payload": {SUGGESTED_SCOPE_KEY: s}}, reviewer.id)]
+
+
+def _content_hidden() -> HTTPException:
+    return HTTPException(status_code=403, detail={"error": CONTENT_HIDDEN, "message": CONTENT_HIDDEN_MESSAGE})
 
 
 def _proposal_or_404(proposal_id: str) -> dict[str, Any]:
@@ -2051,6 +2310,7 @@ def list_memory_proposals(
         "query": q.strip() if q and q.strip() else None,
         "facets": _requested_facets(action, domain_id, check),
         "passed_within": sorted(reviewer.decided) if passed_list else None,
+        "query_blind": _blind_scopes(reviewer) if q and q.strip() else [],
     }
     if passed_list:
         scope["domain_ids"] = None
@@ -2066,13 +2326,22 @@ def list_memory_proposals(
         {r["id"]: _visible_evidence(evidence.get(r["id"]), withheld=reviewer.owns_only(r)) for r in rows}, ids
     )
     reviewers = [user_id for counts in evidence.values() for user_id in counts.get("reviewer_ids") or []]
-    names = _user_names([*(r.get("decided_by") for r in rows), *owners.values(), *reviewers, *_cosigner_ids(rows)])
+    names = _user_names(
+        [
+            *(r.get("decided_by") for r in rows),
+            *owners.values(),
+            *reviewers,
+            *_cosigner_ids(rows),
+            *_suggested_user_ids(rows),
+        ]
+    )
     waits = _check_waits(ids) if target_kind == "memory" else {}
     topics = {} if owner_list else _proposal_topics(ids)
     target_scopes = _target_scopes(rows, reviewer)
     curator_sets = _curator_sets(rows)
     effects = _effects(rows, reviewer)
     item_titles = _conflict_titles(rows, reviewer)
+    hidden = _hidden_ids(rows, reviewer)
     return MemoryProposalListResponse(
         status_counts=status_counts,
         total=listed.total,
@@ -2082,24 +2351,27 @@ def list_memory_proposals(
         next_cursor=next_cursor,
         proposals=[
             MemoryProposalSummaryOut.model_validate(
-                {
-                    **_summary(
-                        r,
-                        evaluations.get(r["id"]),
-                        sharing,
-                        evidence.get(r["id"]),
-                        names,
-                        owners,
-                        waits.get(r["id"]),
-                        owner_reach=owner_reach,
-                        can_decide=reviewer.may_decide(r),
-                        topic=topics.get(r["id"]),
-                        target_scope=target_scopes.get(r.get("target_id") or ""),
-                        curator_sets=curator_sets,
-                        item_titles=item_titles,
-                    ),
-                    "effects": effects.get(r["id"]),
-                }
+                _concealed(
+                    {
+                        **_summary(
+                            r,
+                            evaluations.get(r["id"]),
+                            sharing,
+                            evidence.get(r["id"]),
+                            names,
+                            owners,
+                            waits.get(r["id"]),
+                            owner_reach=owner_reach,
+                            can_decide=reviewer.may_decide(r),
+                            topic=topics.get(r["id"]),
+                            target_scope=target_scopes.get(r.get("target_id") or ""),
+                            curator_sets=curator_sets,
+                            item_titles=item_titles,
+                        ),
+                        "effects": effects.get(r["id"]),
+                    },
+                    r["id"] in hidden,
+                )
             )
             for r in rows
         ],
@@ -2142,7 +2414,8 @@ def decide_memory_proposal(
 
     `expected_statement` and `expected_title`, when sent with an approval of a memory proposal, are the wording the
     approver was looking at; if someone edited the statement meanwhile the answer is `409 statement_changed` and
-    nothing is applied. An update or conflict resolution whose current item was retired answers
+    nothing is applied. A proposal with a `suggested_scope` approved without `scope` applies at that suggested
+    scope. An update or conflict resolution whose current item was retired answers
     `409 target_not_active` unless `as_new_item` is sent, which adds its statement as a new item instead; a retire
     proposal whose item is already retired closes as applied without changing it.
 
@@ -2159,8 +2432,8 @@ def decide_memory_proposal(
     skill_groups_required` for a new skill without `groups`. Every decision on a skill proposal answers `404
     proposal_not_found` while the `session_analysis_skill_proposals` switch is off.
 
-    A source gap (`target_kind=source_gap`) is decided by an admin: `reject` dismisses it, and while curator
-    routing (`memory_curator_routing`) is on, `approve` resolves a gap that needs a fix at the source
+    A source gap (`target_kind=source_gap`) is decided by an admin: `reject` dismisses it, and `approve`
+    resolves a gap that needs a fix at the source
     (`gap_kind=fix`); any other approval of a gap answers `409 source_gap_needs_promotion`.
     """
     row = _proposal_or_404(proposal_id)
@@ -2169,7 +2442,9 @@ def decide_memory_proposal(
     if body.groups:
         raise HTTPException(status_code=422, detail={"error": "groups_not_applicable"})
     guard = {"expected_statement", "expected_title", "as_new_item", "groups"}
-    edits = body.model_dump(exclude={"decision", "note", *guard}, exclude_none=True) if body.decision == "approve" else {}
+    edits = (
+        body.model_dump(exclude={"decision", "note", *guard}, exclude_none=True) if body.decision == "approve" else {}
+    )
     as_decision_owner = reviewer.decides_as_owner(row)
     try:
         result = decide(
@@ -2370,6 +2645,7 @@ def edit_memory_proposal_statement(
             expected_title=body.expected_title,
             discard_original=body.discard_original,
             curated=reviewer.curated,
+            actor_id=reviewer.id,
         )
     except ReviewError as exc:
         raise _review_error(exc) from exc
@@ -2415,10 +2691,7 @@ def merge_memory_proposal(
     statement retired, and its checks are requested as after an edit (`checks`). The other proposal closes as
     `merged` with `merged_into` naming this one, so it is never approved or delivered. `expected_statement` and
     `expected_other_statement` are what the reviewer saw; a different current one is `409 statement_changed`.
-    `404 proposal_merge_disabled` while proposal merging is off.
     """
-    if not merge_enabled():
-        raise HTTPException(status_code=404, detail={"error": "proposal_merge_disabled"})
     try:
         result = merge_proposals(
             proposal_id,
@@ -2593,7 +2866,7 @@ def preview_memory_reach(
 ) -> MemoryReachPreviewOut:
     """Who an item with this scope and these domains would reach, as `shared_with` says it on proposals and items.
 
-    Admins, or a curator of every domain asked about, or, while business-owner routing is on, a Decision Owner of
+    Admins, or a curator of every domain asked about, or a Decision Owner of
     every one (`403 not_a_curator` otherwise). Used by the Approve dialog before a decision.
     `reaches_almost_no_one` is true when the scope names a group that cannot read the
     domains.
@@ -2622,7 +2895,13 @@ def retire_memory_item(item_id: str, body: MemoryRetireIn, reviewer: _Reviewer =
     left open.
     """
     try:
-        retired = retire_item(item_id, curated=reviewer.curated, actor_id=reviewer.id, note=body.note)
+        retired = retire_item(
+            item_id,
+            curated=reviewer.curated,
+            actor_id=reviewer.id,
+            note=body.note,
+            expected_revision=body.expected_revision,
+        )
     except ReviewError as exc:
         if exc.code == "target_not_active" and _close_retire_proposals(item_id, reviewer, body.note):
             invalidate_counts()
@@ -2668,7 +2947,8 @@ def list_memory_checks(
         domain_ids=None if reviewer.curated is None else sorted(reviewer.curated),
         reader=MemoryReader.organisation(),
     )
-    return MemoryCheckListResponse(checks=[_check(r) for r in rows])
+    hidden = _hidden_check_proposals(rows, reviewer)
+    return MemoryCheckListResponse(checks=[_check(r) for r in rows if r.get("proposal_id") not in hidden])
 
 
 @router.get("/checks/{check_id}", response_model=MemoryCheckDetailOut)
@@ -2680,6 +2960,8 @@ def get_memory_check(check_id: str, reviewer: _Reviewer = Depends(_reviewer)) ->
         raise HTTPException(status_code=404, detail={"error": "check_not_found"})
     if not _sees_check(reviewer, row):
         raise _forbidden()
+    if _hidden_check_proposals([row], reviewer):
+        raise _content_hidden()
     reader = MemoryReader.organisation()
 
     def summarised(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -2709,6 +2991,8 @@ def request_memory_proposal_evaluation(
     row = _proposal_or_404(proposal_id)
     if not reviewer.sees_proposal(row):
         raise _forbidden()
+    if _hidden_ids([row], reviewer):
+        raise _content_hidden()
     requeued = row["status"] in REEVALUABLE_STATUSES and improvement_proposals_repo().requeue_for_evaluation(
         proposal_id, statuses=REEVALUABLE_STATUSES, target_kinds=checked_target_kinds()
     )
@@ -2763,7 +3047,13 @@ def run_memory_autopilot(body: MemoryAutopilotRunIn, _admin: dict = Depends(requ
     Goes through every open memory proposal, oldest first, and judges up to `limit` of them with one model call
     each: an approved one is stored by Agnes, a rejected one closes with the reason in `decision_note`. A conflict,
     a proposal naming an agreed metric or glossary term, or one that widens an item is held for people instead
-    (a conflict also gets its decision request). `remaining` counts the open proposals this run did not reach.
+    (a conflict also gets its decision request), except a conflict settled by agreement: when more people
+    independently back one newer version than the stored item and every other version, and no person has settled
+    that item, the version is applied and the other conflicts on the item are rejected; only the proposal the run
+    reached is counted, under `approved` or `rejected`. A run makes at most `limit` such agreement model calls.
+    `remaining` counts the open proposals this run did not reach.
+    Before judging, an open source gap that carries `resolve_conflict` is turned into a memory contradiction, or
+    merged into the open contradiction about the same stored item; `repaired` lists both.
     With `rejected: true` it instead reopens up to `limit` proposals Agnes rejected and judges them again.
     """
     if not autopilot_on():
@@ -2776,10 +3066,46 @@ def run_memory_autopilot(body: MemoryAutopilotRunIn, _admin: dict = Depends(requ
         params={
             "rejudged": body.rejected,
             **{key: swept.get(key, 0) for key in ("open", "remaining", "approved", "rejected", "held", "error")},
+            "converted": len((swept.get("repaired") or {}).get("converted") or []),
+            "merged": len((swept.get("repaired") or {}).get("merged") or []),
         },
         result="success",
     )
     return MemoryAutopilotRunOut(**{key: value for key, value in swept.items() if key != "status"})
+
+
+@admin_router.post("/autopilot/widenings", response_model=MemoryReachWideningOut)
+@refreshes_admin_queue
+def widen_memory_reach(body: MemoryReachWideningIn, _admin: dict = Depends(require_admin)) -> MemoryReachWideningOut:
+    """Widen group-kept company memory to everyone. Admins only; `404` while `brain_autopilot` is off.
+
+    Runs only when `corporate_memory_v2.autopilot_reach` is `everyone` (`409` `autopilot_reach_is_groups`
+    otherwise). Every active memory item kept for a group gets a new revision that reaches everyone, and every
+    open memory proposal kept for a group is proposed for everyone, so applying it does not narrow the item
+    again. An item or proposal stays as it is when it is in a domain listed under
+    `corporate_memory_v2.sensitive_domains`, when its title or statement holds a secret, or when it came from a
+    private conversation, or when it is linked to a deleted domain; `kept` lists each with its reason. Each widened item or proposal is audited as
+    `memory.reach_widened`. Safe to re-run: what already reaches everyone is left alone. With `dry_run: true`
+    nothing changes and the response lists what would.
+    """
+    if not autopilot_on():
+        raise HTTPException(status_code=404, detail={"error": "not_found"})
+    if not reaches_everyone():
+        raise HTTPException(status_code=409, detail={"error": "autopilot_reach_is_groups"})
+    widening = widen_to_everyone(actor_id=_admin.get("id"), dry_run=body.dry_run)
+    log_safe(
+        user_id=_admin.get("id"),
+        action="memory.reach_widening_run",
+        resource="memory_item:*",
+        params={
+            "dry_run": body.dry_run,
+            "widened_items": len(widening.items),
+            "widened_proposals": len(widening.proposals),
+            "kept_narrow": len(widening.kept),
+        },
+        result="success",
+    )
+    return MemoryReachWideningOut(**widening.to_dict())
 
 
 @admin_router.post("/proposals/{proposal_id}/promotion", response_model=MemoryProposalOut)
@@ -2836,8 +3162,8 @@ def pass_memory_proposal_to_owners(
     may decide it (`403 not_a_curator`). A Decision Owner of every one of its domains may then approve or reject it
     on the Review list, where those owners see it, and it is never approved automatically while it waits; its
     evidence quotes stay withheld from a Decision Owner who does not curate it. `409 already_passed` once passed
-    on, `409 proposal_decided` once decided. `404 not_found` while business-owner routing
-    (`memory_business_owner_routing`) is off.
+    on, `409 proposal_decided` once decided. `404 not_found` while corporate memory
+    (`corporate_memory_v2`) is off.
     """
     try:
         row = pass_to_owners(proposal_id, actor_id=reviewer.id, curated=reviewer.curated, reason=body.reason)

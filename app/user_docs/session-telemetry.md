@@ -144,12 +144,25 @@ uses it to label each Claude Code session as run under your company's **Claude
 Enterprise organization**, under **another account** (for example a personal
 subscription), or under **no account** (an API key, Bedrock or Vertex). Your
 [Activity center](/me/activity) shows the split for the period as **Claude
-account**, and the `claude_account` column of the `agnes_sessions` table holds
+account**, and the `claude_account` column of the `agnes_sessions` and
+`agnes_sessions_everyone` tables holds
 `enterprise_org`, `other_account` or `no_account`. The organization id itself is
 not shown to you. Sessions from before the label existed, uploaded sessions,
 sessions from other tools and sessions whose client was signed in but reported
 no organization are not labelled: the column is empty and the Activity center
 counts them as **Not labelled**.
+
+The same card shows **Different Claude organizations**: how many different
+Claude organizations your Claude Code sessions in the period reported, for
+example 2 when some ran under your company's organization and some under a
+personal subscription. Two subscriptions on the same Claude login are two
+organizations, so the number counts subscriptions, not logins. Every session
+signed in to one organization counts once, an Enterprise seat included, and
+sessions that reported no organization are not counted. The count starts when
+your instance began recording organizations: earlier sessions are not
+backfilled, so they stay **Not labelled** until they fall out of the period you
+pick. When your administrator turns on **Show how many Claude organizations each
+person used**, the leaderboard shows the same number for each listed person.
 
 An administrator names the Enterprise organization with
 `session_telemetry.enterprise_organization_ids` in `/admin/server-config`: the
@@ -186,8 +199,8 @@ arrived and prints `last received: <time>`, or `last received: never` when
 none has.
 
 If you hold a telemetry token older than the quiet window (24 hours unless
-your administrator changed it), a Claude Code or Codex session of yours was
-uploaded in that window and no telemetry from you arrived in it, the status
+your administrator changed it), a Claude Code or Codex session of yours that
+ran in that window was uploaded and no telemetry from you arrived in it, the status
 also prints a warning, and your administrators see you under **Telemetry gone
 quiet**. Their telemetry is not getting through. Run `agnes telemetry headers`: it must print
 an `Authorization` header, and an error there is why Claude Code sends
@@ -242,7 +255,7 @@ category labels and values are also available in an accessible data table.
 
 ## What it is used for
 
-When your administrator has turned on session analysis, a session that has
+Unless your administrator has turned session analysis off, a session that has
 been quiet for 30 minutes is analysed like an uploaded one: what the task was,
 whether it succeeded and, with company memory on, the moments where you
 taught or corrected the agent. A session that is both sent and uploaded is

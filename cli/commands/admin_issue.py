@@ -32,9 +32,11 @@ from cli import issue_status_filter
 from cli.client import api_get, api_post, api_put, error_detail_object
 from cli.commands.admin_issue_connector import admin_issue_connector_app
 from cli.error_render import render_error
-from cli.issue_render import fit as _fit
+from cli.fixed_width import column_width, fixed_width_cell, fixed_width_row
 from cli.issue_render import comment_author as _comment_author
 from cli.issue_render import header_line as _header_line
+from cli.issue_render import reporter_name
+from cli.lib.terminal_text import terminal_plain
 from cli.lib.user_input import decode_user_text
 from cli.query_hints import issue_not_found_hint
 
@@ -84,7 +86,7 @@ def _display_ref(ref: str) -> str:
 @admin_issue_app.command("list")
 def list_queue(
     status: str = typer.Option(issue_status_filter.DEFAULT, "--status", help=issue_status_filter.HELP),
-    limit: int = typer.Option(100, "--limit", help="Max rows to show"),
+    limit: int = typer.Option(100, "--limit", min=1, help="Max rows to show"),
     search: str | None = typer.Option(
         None, "--search", help="Only reports whose title, message or reporter holds every word, or #N"
     ),
@@ -105,15 +107,24 @@ def list_queue(
         return
 
     teamed = any(r.get("responder") for r in rows)
-    team_head = f"{'TEAM':<18}" if teamed else ""
-    typer.echo(f"{'#':<6} {'TICKET':<12}{'CATEGORY':<18}{team_head}{'STATUS':<10}{'REPORTER':<28} TITLE")
+    number_width = column_width(5, (r.get("number") for r in rows)) + 1
+    widths = (number_width, 11, 17, *((17,) if teamed else ()), 9, 28)
+    team_header = ("TEAM",) if teamed else ()
+    typer.echo(fixed_width_row(widths, "#", "TICKET", "CATEGORY", *team_header, "STATUS", "REPORTER", "TITLE"))
     for r in rows:
-        reporter = r.get("created_by_email") or r.get("created_by") or ""
-        team = f"{_fit((r.get('responder') or {}).get('name'), 18):<18}" if teamed else ""
+        reporter = reporter_name(r)
+        team = ((r.get("responder") or {}).get("name"),) if teamed else ()
         typer.echo(
-            f"{'#' + str(r.get('number')):<6} {_fit(r.get('external_key'), 12):<12}"
-            f"{_fit(r.get('external_category'), 18):<18}{team}{_fit(r.get('status'), 10):<10}"
-            f"{reporter:<28} {r.get('title', '')}"
+            fixed_width_row(
+                widths,
+                f"#{r.get('number')}",
+                r.get("external_key"),
+                r.get("external_category"),
+                *team,
+                r.get("status"),
+                reporter,
+                r.get("title"),
+            )
         )
     truncated = body.get("truncated")
     if truncated:
@@ -285,6 +296,8 @@ def _print_rubric(body: dict) -> None:
     state = f"on since {body.get('enabled_at')}" if body.get("enabled") else "off"
     typer.echo(f"Triage: {state}")
     typer.echo(f"Coordinators group: {body.get('coordinators_group_id') or 'Admin (no group named)'}")
+    if body.get("coordinators_description"):
+        typer.echo(f"Coordinators also take: {terminal_plain(body['coordinators_description'])}")
     responders = body.get("responders") or []
     if not responders:
         typer.echo("No responders: every report goes to the coordinators.")
@@ -321,7 +334,9 @@ def set_rubric(
     The file holds `responders` (each with `id`, `name`, `description`, `kind`
     of `group` or `support_tracker`, `group_id` for a group, and an optional
     `sensitive: true` that sends its reports straight to it, never held for an
-    automated answer), an optional `coordinators_group_id`, and `enabled`.
+    automated answer), an optional `coordinators_group_id`, an optional
+    `coordinators_description` of what the coordinators take on purpose, and
+    `enabled`.
     Switching it on makes new reports wait for triage; reports filed before
     that are sent as before.
     """
@@ -418,7 +433,7 @@ def triage_history(
         )
     for r in body["responders"]:
         typer.echo(
-            f"{_fit(r['name'], 30):<30} {r['received']:>9} {r['passed_on']:>10} {r['declined']:>9} "
+            f"{fixed_width_cell(r['name'], 30)} {r['received']:>9} {r['passed_on']:>10} {r['declined']:>9} "
             f"{r['withdrawn']:>10} {r['resolved']:>9}"
         )
     total = body.get("total")

@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import logging
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import date, datetime, time
+from datetime import UTC, date, datetime, time
 from decimal import Decimal
 from time import monotonic
 from typing import Any
@@ -28,9 +29,11 @@ from src.data_apps.views import (
     VIEWS_FILE,
     HARD_MAX_ROW_LIMIT,
     VIEWS_FILE_MAX_BYTES,
+    TrustDeclaration,
     ViewsDeclaration,
     ViewsError,
     bind_action,
+    bind_action_values,
     bind_parameters,
     parse_views_file,
 )
@@ -161,7 +164,7 @@ def next_step(slug: str, status: str) -> str:
     return _NEXT_STEPS.get(status, "").format(slug=slug)
 
 
-def agent_access_state(row: Mapping[str, Any]) -> dict[str, Any]:
+def agent_access_state(row: Mapping[str, Any], stored: Mapping[str, Any] | None = None) -> dict[str, Any]:
     if unsupported_row(row):
         return {
             "app": row["slug"],
@@ -177,11 +180,14 @@ def agent_access_state(row: Mapping[str, Any]) -> dict[str, Any]:
             "tabs": [],
             "actions": [],
             "ui_targets": [],
+            "trust": None,
             "allowed_agents": None,
+            "append_agents": [],
             "_sha": None,
             "_declaration": None,
         }
-    stored = _repo().get(str(row["id"])) or {}
+    if stored is None:
+        stored = _repo().get(str(row["id"])) or {}
     enabled = bool(stored.get("enabled"))
     problems: list[dict[str, str]] = []
     declaration: ViewsDeclaration | None = None
@@ -232,7 +238,9 @@ def agent_access_state(row: Mapping[str, Any]) -> dict[str, Any]:
         "tabs": [t.public() for t in declaration.tabs] if declaration else [],
         "actions": [a.public() for a in declaration.actions] if declaration else [],
         "ui_targets": [t.public() for t in declaration.ui_targets] if declaration else [],
+        "trust": declaration.trust.public() if declaration and declaration.trust else None,
         "allowed_agents": _allowed_agent_details(stored.get("allowed_agent_ids")),
+        "append_agents": _allowed_agent_details(stored.get("append_agent_ids")) or [],
         "_sha": sha,
         "_declaration": declaration,
     }
@@ -287,30 +295,86 @@ def require_agent_ready(row: Mapping[str, Any]) -> ViewsDeclaration:
 UNSET: Any = object()
 
 
+def _resolve_agent_refs(refs: Any, user_id: str, known: frozenset[str] = frozenset()) -> list[str]:
+    from src.repositories import agents_repo
+
+    resolved: list[str] = []
+    missing: list[str] = []
+    for ref in dict.fromkeys(str(a) for a in refs):
+        if ref in known:
+            resolved.append(ref)
+            continue
+        agent = agents_repo().get_runnable_by_slug(user_id, ref)
+        if agent is None or agent.get("deleted_at") is not None:
+            missing.append(ref)
+        else:
+            resolved.append(str(agent["id"]))
+    if missing:
+        raise ViewAccessError("agent_not_found", 422, {"agents": missing})
+    return list(dict.fromkeys(resolved))
+
+
+def _stored_writers(row: Mapping[str, Any]) -> frozenset[str]:
+    stored = _repo().get(str(row["id"])) or {}
+    return frozenset(str(i) for i in stored.get("append_agent_ids") or [])
+
+
 def set_agent_access(
-    row: Mapping[str, Any], enabled: bool | None, user_id: str, *, agents: Any = UNSET
+    row: Mapping[str, Any],
+    enabled: bool | None,
+    user_id: str,
+    *,
+    agents: Any = UNSET,
+    append_agents: Any = UNSET,
+    append_add: Any = UNSET,
+    append_remove: Any = UNSET,
 ) -> dict[str, Any]:
     _refuse_unsupported(row)
     if agents is not UNSET and agents is not None:
-        from src.repositories import agents_repo
+        agents = _resolve_agent_refs(agents, user_id)
+    touches_writers = any(arg is not UNSET for arg in (append_agents, append_add, append_remove))
+    writers = _stored_writers(row) if touches_writers else frozenset()
+    keep: list[str] = []
+    if append_agents is not UNSET:
+        keep = [str(r) for r in dict.fromkeys(append_agents or []) if str(r) in writers]
+        append_agents = _resolve_agent_refs(append_agents or [], user_id, writers)
+    held_adds: list[str] = []
+    if append_add is not UNSET:
+        held_adds = [str(r) for r in append_add or [] if str(r) in writers]
+        append_add = _resolve_agent_refs([r for r in append_add or [] if str(r) not in writers], user_id)
+    if append_remove is not UNSET:
+        append_remove = _removable_ids([str(r) for r in append_remove or []], user_id, writers)
+    if append_add is not UNSET and append_remove is not UNSET:
+        overlap = [i for i in dict.fromkeys([*held_adds, *append_add]) if i in append_remove]
+        if overlap:
+            raise ViewAccessError("overlapping_append_agents", 422, {"agents": overlap})
+    stored = _repo().set_access(
+        str(row["id"]),
+        enabled=enabled,
+        agent_ids=None if agents is UNSET else agents,
+        set_agents=agents is not UNSET,
+        updated_by=user_id,
+        append_agent_ids=None if append_agents is UNSET else append_agents,
+        set_append=append_agents is not UNSET,
+        append_add=None if append_add is UNSET else append_add,
+        append_remove=None if append_remove is UNSET else append_remove,
+        append_keep=keep,
+    )
+    return public_state(agent_access_state(row, stored))
 
-        refs = list(dict.fromkeys(str(a) for a in agents))
-        resolved: list[str] = []
-        missing: list[str] = []
-        for ref in refs:
-            agent = agents_repo().get_runnable_by_slug(user_id, ref)
-            if agent is None or agent.get("deleted_at") is not None:
-                missing.append(ref)
-            else:
-                resolved.append(str(agent["id"]))
-        if missing:
-            raise ViewAccessError("agent_not_found", 422, {"agents": missing})
-        agents = list(dict.fromkeys(resolved))
-    if agents is not UNSET:
-        _repo().set_allowed_agents(str(row["id"]), agents, user_id)
-    if enabled is not None:
-        _repo().set_enabled(str(row["id"]), enabled, user_id)
-    return public_state(agent_access_state(row))
+
+def _removable_ids(refs: list[str], user_id: str, writers: frozenset[str]) -> list[str]:
+    from src.repositories import agents_repo
+
+    out: list[str] = []
+    for ref in dict.fromkeys(refs):
+        if ref in writers:
+            out.append(ref)
+            continue
+        agent = agents_repo().get_runnable_by_slug(user_id, ref)
+        if agent is not None and agent.get("deleted_at") is None:
+            out.append(str(agent["id"]))
+    return out
 
 
 def sync_agent_access(row: Mapping[str, Any], user_id: str) -> tuple[dict[str, Any], bool]:
@@ -391,6 +455,17 @@ def caller_can_reach_app(caller: Any, row: Mapping[str, Any]) -> bool:
         if not agent_is_allowed(row, caller.agent_id):
             raise ViewAccessError("agent_not_allowed", 403)
     return True
+
+
+def agent_may_append_tables(row: Mapping[str, Any], caller: Any) -> bool:
+    from app.auth.data_app_viewer import can_edit_data_app
+
+    if not switch_enabled() or unsupported_row(row) or not row.get("deployed_sha") or not caller.caller_user_id:
+        return False
+    if not (can_edit_data_app(caller.owner_user_id, row) and can_edit_data_app(caller.caller_user_id, row)):
+        return False
+    stored = _repo().get(str(row["id"])) or {}
+    return caller.agent_id in (stored.get("append_agent_ids") or [])
 
 
 def resolve_acting_identity(row: Mapping[str, Any], caller: Any) -> ActingIdentity:
@@ -480,6 +555,7 @@ def run_action(
     *,
     declaration: ViewsDeclaration,
     require_read_only: bool = False,
+    record_activity: bool = True,
 ) -> tuple[dict[str, Any], ActingIdentity]:
     from app.auth.data_app_viewer import VIEWER_HEADER, mint_viewer_assertion
 
@@ -523,7 +599,8 @@ def run_action(
         raise ViewAccessError("app_unreachable", 502) from exc
     except UnicodeError as exc:
         raise ViewAccessError("app_unreachable", 502) from exc
-    _record_app_activity(row)
+    if record_activity:
+        _record_app_activity(row)
     raw = b"".join(chunks)
     content = raw[:ACTION_BODY_MAX_BYTES]
     truncated = len(raw) > ACTION_BODY_MAX_BYTES
@@ -652,3 +729,293 @@ def handoff_apps_for(user: Mapping[str, Any], source_agent_id: str, target_agent
     except ViewAccessError:
         pass
     return slugs
+
+
+def action_approval_preview(
+    slug: Any, action: Any, parameters: Any, user_email: str | None = None
+) -> dict[str, Any] | None:
+    """How a write action of an app reads on the approval card: the app's own declared wording when
+    it has one, else the action's description and its parameters as facts, with the values the write
+    would really use. None when the app or the action can't be found, the requester can't open the
+    app, or the parameters wouldn't bind, so the card keeps its generic wording."""
+    from app.auth.data_app_viewer import can_view_data_app
+    from src.data_apps.approval_wording import render
+    from src.repositories import data_apps_repo, users_repo
+
+    if not isinstance(slug, str) or not isinstance(action, str) or not slug or not action or not user_email:
+        return None
+    try:
+        user = users_repo().get_by_email(user_email)
+        row = data_apps_repo().get_by_slug(slug)
+        if user is None or row is None or not can_view_data_app(str(user["id"]), row):
+            return None
+        declaration = require_agent_ready(row)
+        declared = declaration.get_action(action)
+        if declared is None:
+            return None
+        args = bind_action_values(declared, parameters if isinstance(parameters, Mapping) else {})
+    except Exception:
+        return None
+    app_name = " ".join(str(row.get("name") or slug).split())
+    if declared.approval is not None:
+        out = render(declared.approval, args)
+        out["app"] = app_name
+        return out
+    summary = declared.description.split(". ")[0].rstrip(".")
+    facts = []
+    for parameter in declared.parameters:
+        value = args.get(parameter.name)
+        if value is None or value == "":
+            continue
+        label = parameter.name.replace("_", " ").capitalize()
+        text = " ".join(str(value).split())
+        facts.append({"label": label, "value": text if len(text) <= 120 else f"{text[:119]}…"})
+    return {"headline": f"{summary} in {app_name}?", "allow_label": None, "facts": facts[:8], "notes": [], "app": app_name}
+
+
+PROGRESS_STATES = ("done", "ready", "open", "blocked")
+PROGRESS_LABEL_MAX = 30
+PROGRESS_UNIT_MAX = 20
+PROGRESS_COUNT_MAX = 100_000
+
+
+def _progress_count(value: Any) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= PROGRESS_COUNT_MAX:
+        return None
+    return value
+
+
+def progress_shape(body: Any) -> dict[str, Any] | None:
+    """The app's answer in the shape the server shows it, or None when it isn't the agreed shape.
+
+    ``{"total": 6, "unit": "companies", "counts": {"done": 2, "ready": 0, "open": 1, "blocked": 3},
+    "labels": {"done": "Certified", ...}, "to_decide": 3}``: how many items are done, ready, still
+    open or blocked, the words the app uses for each, and how many decisions are left. The app's
+    text is untrusted, so only short plain labels are kept.
+    """
+    if not isinstance(body, Mapping):
+        return None
+    total = _progress_count(body.get("total"))
+    raw_counts = body.get("counts")
+    if total is None or not isinstance(raw_counts, Mapping) or set(raw_counts) - set(PROGRESS_STATES):
+        return None
+    counts: dict[str, int] = {}
+    for state in PROGRESS_STATES:
+        count = _progress_count(raw_counts.get(state, 0))
+        if count is None:
+            return None
+        counts[state] = count
+    if sum(counts.values()) > total:
+        return None
+    raw_labels = body.get("labels") if isinstance(body.get("labels"), Mapping) else {}
+    labels = {
+        state: " ".join(str(raw_labels[state]).split())[:PROGRESS_LABEL_MAX]
+        for state in PROGRESS_STATES
+        if isinstance(raw_labels.get(state), str) and raw_labels[state].strip()
+    }
+    unit = body.get("unit")
+    out: dict[str, Any] = {
+        "total": total,
+        "counts": counts,
+        "labels": labels,
+        "unit": " ".join(unit.split())[:PROGRESS_UNIT_MAX] if isinstance(unit, str) and unit.strip() else "",
+    }
+    to_decide = _progress_count(body.get("to_decide")) if "to_decide" in body else None
+    if to_decide is not None:
+        out["to_decide"] = to_decide
+    out["items"] = _progress_items(body.get("items"))
+    return out
+
+
+PROGRESS_ITEMS_MAX = 500
+_EMAIL = re.compile(r"[^@\s]{1,64}@[^@\s]{1,189}")
+
+
+def _progress_items(raw: Any) -> list[dict[str, Any]]:
+    """Each item's state and the person the app says owns it (a company's certifier), kept only when plain."""
+    if not isinstance(raw, list):
+        return []
+    items: list[dict[str, Any]] = []
+    for item in raw[:PROGRESS_ITEMS_MAX]:
+        if not isinstance(item, Mapping):
+            continue
+        entity, state = item.get("entity"), item.get("state")
+        if not isinstance(entity, str) or not 0 < len(entity) <= 128 or state not in PROGRESS_STATES:
+            continue
+        kept: dict[str, Any] = {"entity": entity, "state": state}
+        owner = item.get("owner")
+        if isinstance(owner, Mapping) and isinstance(owner.get("name"), str) and owner["name"].strip():
+            email = owner.get("email")
+            kept["owner"] = {
+                "name": " ".join(owner["name"].split())[:80],
+                "email": email if isinstance(email, str) and _EMAIL.fullmatch(email) else None,
+            }
+        items.append(kept)
+    return items
+
+
+def read_progress(
+    row: Mapping[str, Any],
+    report: str,
+    period: str,
+    caller: Any,
+    *,
+    declaration: ViewsDeclaration,
+    runner: Callable[..., tuple[dict[str, Any], ActingIdentity]] | None = None,
+) -> tuple[dict[str, Any], ActingIdentity]:
+    """How far along ``report`` is for ``period`` (YYYY-MM), from the app's declared progress action, as the caller."""
+    progress = declaration.get_progress(report)
+    if progress is None:
+        raise ViewAccessError("progress_not_declared", 404, {"report": report})
+    match = re.fullmatch(r"(\d{4})-(\d{2})", period)
+    if not match or not 1 <= int(match.group(2)) <= 12:
+        raise ViewAccessError("period_invalid", 422, {"expected": "YYYY-MM"})
+    value = f"{match.group(1)}{match.group(2)}" if progress.period_format == "YYYYMM" else period
+    result, identity = (runner or run_action)(
+        row, progress.action, {progress.period_parameter: value}, caller, declaration=declaration, require_read_only=True
+    )
+    shaped = progress_shape(result.get("body")) if result.get("ok") and not result.get("truncated") else None
+    if shaped is None:
+        raise ViewAccessError("progress_unavailable", 502, {"status_code": result.get("status_code")})
+    return {"app": row["slug"], "report": report, "period": period, **shaped}, identity
+
+
+TRUST_VERDICTS = ("ok", "stale", "blocked")
+TRUST_REASONS_MAX = 3
+TRUST_TEXT_MAX = 200
+TRUST_LIST_MAX = 200
+_CURRENCY_SYMBOLS = {"CZK": "Kč", "EUR": "€", "USD": "$", "GBP": "£"}
+_TB_DETAIL = re.compile(r"difference\s+(-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?![\d.]|,\d)", re.IGNORECASE)
+_COMPLETENESS_DETAIL = re.compile(r"(\d+)\s+missing\s+of\s+(\d+)", re.IGNORECASE)
+
+
+def _trust_text(value: Any) -> str:
+    return " ".join(str(value).split())[:TRUST_TEXT_MAX] if isinstance(value, (str, int, float)) else ""
+
+
+def _readable(code: str) -> str:
+    words = " ".join(code.replace("_", " ").replace("-", " ").split())
+    return words[:1].upper() + words[1:].lower() if words else ""
+
+
+def _money(amount: float, currency: str) -> str:
+    size = f"{abs(amount):,.0f}"
+    symbol = _CURRENCY_SYMBOLS.get(currency)
+    return f"{symbol}{size}" if symbol else f"{size} {currency}".strip()
+
+
+def _check_reason(check: Mapping[str, Any], trust: TrustDeclaration) -> str:
+    """One failed data check as a sentence a person reads, never the app's raw codes when it can help it."""
+    source = _trust_text(check.get("source")).lower()
+    name = _trust_text(check.get("check"))
+    detail = _trust_text(check.get("detail"))
+    if source == "trial_balance":
+        company = trust.label(name) if name else "A company"
+        found = _TB_DETAIL.search(detail)
+        if found:
+            try:
+                amount = float(found.group(1).replace(",", ""))
+            except ValueError:
+                amount = None
+            if amount is not None:
+                return f"{company}: the trial balance is off by {_money(amount, trust.currency)}."
+        return f"{company}: the trial balance doesn't balance."
+    if source == "completeness":
+        found = _COMPLETENESS_DETAIL.search(detail)
+        what = _readable(name).lower() or "records"
+        if found:
+            return f"{found.group(1)} of {found.group(2)} expected {what} are missing."
+    label = _readable(name) if name else "A data check"
+    if source == "score" and detail:
+        return f"{label}: {detail}"
+    return f"{label} check failed." if name else "A data check failed."
+
+
+def trust_shape(body: Any, trust: TrustDeclaration) -> dict[str, Any] | None:
+    """The app's data check in the shape the page shows it, or None when it isn't the agreed shape.
+
+    ``{"verdict": "stale", "tables": [{"key": "journal", "last_import": "...", "stale": true}],
+    "data_version": {"present": true, "missing_subunits": [...], "versions": [...]},
+    "failed_checks": [{"source": "trial_balance", "check": "<company>", "detail": "difference 12400"}],
+    "source": {"freshness_measured": true}}``. The app's ``reason`` is written for agents and is not
+    shown; the app's text is untrusted, so only short plain strings are kept.
+    """
+    if not isinstance(body, Mapping) or body.get("verdict") not in TRUST_VERDICTS:
+        return None
+    tables = body.get("tables") if isinstance(body.get("tables"), list) else []
+    stale_tables = [
+        {
+            "key": _trust_text(t.get("key")),
+            "label": _readable(_trust_text(t.get("key"))),
+            "last_import": _trust_text(t.get("last_import")) or None,
+        }
+        for t in tables[:TRUST_LIST_MAX]
+        if isinstance(t, Mapping) and t.get("stale") is True and _trust_text(t.get("key"))
+    ]
+    version = body.get("data_version") if isinstance(body.get("data_version"), Mapping) else {}
+    raw_missing = version.get("missing_subunits") if isinstance(version.get("missing_subunits"), list) else []
+    missing = [
+        {"entity": code, "label": trust.label(code)}
+        for code in (_trust_text(m) for m in raw_missing[:TRUST_LIST_MAX])
+        if code
+    ]
+    versions = version.get("versions") if isinstance(version.get("versions"), list) else []
+    no_data = version.get("present") is False or (bool(version) and not versions and not missing)
+    raw_checks = body.get("failed_checks") if isinstance(body.get("failed_checks"), list) else []
+    checks = [c for c in raw_checks if isinstance(c, Mapping)][:TRUST_LIST_MAX]
+    source = body.get("source") if isinstance(body.get("source"), Mapping) else {}
+    measured = source.get("freshness_measured")
+    return {
+        "verdict": body["verdict"],
+        "stale_tables": stale_tables,
+        "missing": missing,
+        "no_data": bool(no_data) and body["verdict"] == "blocked",
+        "failed_count": len(checks),
+        "reasons": [_check_reason(c, trust) for c in checks[:TRUST_REASONS_MAX]],
+        "freshness_measured": measured if isinstance(measured, bool) else None,
+    }
+
+
+def default_trust_period(today: date | None = None) -> str:
+    """The month a page checks when the app doesn't say which month is on screen: the month being closed."""
+    today = today or datetime.now(UTC).date()
+    year, month = (today.year, today.month - 1) if today.month > 1 else (today.year - 1, 12)
+    return f"{year:04d}-{month:02d}"
+
+
+def read_trust(
+    row: Mapping[str, Any],
+    period: str | None,
+    tab: str | None,
+    caller: Any,
+    *,
+    declaration: ViewsDeclaration,
+    runner: Callable[..., tuple[dict[str, Any], ActingIdentity]] | None = None,
+) -> tuple[dict[str, Any], ActingIdentity | None]:
+    """Whether the data behind ``period`` (YYYY-MM) can be trusted on ``tab``, from the app's declared check, as the caller.
+
+    A page the declaration doesn't cover answers ``applies: false`` without asking the app.
+    """
+    trust = declaration.trust
+    if trust is None:
+        raise ViewAccessError("trust_not_declared", 404, {})
+    period = period or default_trust_period()
+    match = re.fullmatch(r"(\d{4})-(\d{2})", period)
+    if not match or not 1 <= int(match.group(2)) <= 12:
+        raise ViewAccessError("period_invalid", 422, {"expected": "YYYY-MM"})
+    base: dict[str, Any] = {
+        "app": row["slug"],
+        "period": period,
+        "details_tab": trust.details_tab or None,
+        "sources_tab": trust.sources_tab or None,
+    }
+    if tab is not None and tab not in trust.tabs:
+        return {**base, "applies": False}, None
+    value = f"{match.group(1)}{match.group(2)}" if trust.period_format == "YYYYMM" else period
+    result, identity = (runner or functools.partial(run_action, record_activity=False))(
+        row, trust.action, {trust.period_parameter: value}, caller, declaration=declaration, require_read_only=True
+    )
+    shaped = trust_shape(result.get("body"), trust) if result.get("ok") and not result.get("truncated") else None
+    if shaped is None:
+        raise ViewAccessError("trust_unavailable", 502, {"status_code": result.get("status_code")})
+    return {**base, "applies": True, **shaped}, identity

@@ -1,28 +1,43 @@
 import { useNavigate } from '@tanstack/react-router'
 import { SectionTabs, type SectionTab } from '../../patterns'
 import {
-  PEOPLE_VIEW_IDS,
-  PEOPLE_VIEW_LABELS,
-  peopleHref,
-  writeStoredView,
-  type PeopleSearch,
-  type PeopleViewId,
-} from './peopleView'
+  PEOPLE_TAB_IDS,
+  PEOPLE_TAB_LABELS,
+  PEOPLE_TAB_VIEW,
+  peopleTabHref,
+  peopleTabOf,
+} from './peopleScope'
+import { writeStoredView, type PeopleSearch, type PeopleViewId } from './peopleView'
 
-export function PeopleTabs({ active, search }: { active: PeopleViewId; search: PeopleSearch }) {
+export function PeopleTabs({
+  view,
+  search,
+  isAdmin,
+  noUnitOfMine = false,
+}: {
+  view: PeopleViewId
+  search: PeopleSearch
+  isAdmin: boolean
+  noUnitOfMine?: boolean
+}) {
   const navigate = useNavigate()
-  const items: SectionTab[] = PEOPLE_VIEW_IDS.map((view) => ({
-    label: PEOPLE_VIEW_LABELS[view],
-    href: peopleHref(search, view),
-    active: view === active,
+  const active = peopleTabOf(search, view, isAdmin)
+  const tabs = PEOPLE_TAB_IDS.map((id) => ({
+    id,
+    href: peopleTabHref(search, id, isAdmin, noUnitOfMine),
+  }))
+  const items: SectionTab[] = tabs.map((tab) => ({
+    label: PEOPLE_TAB_LABELS[tab.id],
+    href: tab.href,
+    active: tab.id === active,
   }))
   return (
     <SectionTabs
       items={items}
-      onSelect={(tab) => {
-        const view = PEOPLE_VIEW_IDS.find((id) => peopleHref(search, id) === tab.href)
-        if (view) writeStoredView(view)
-        void navigate({ href: tab.href, resetScroll: false })
+      onSelect={(picked) => {
+        const tab = tabs.find((item) => item.href === picked.href)
+        if (tab) writeStoredView(PEOPLE_TAB_VIEW[tab.id])
+        void navigate({ href: picked.href, resetScroll: false })
       }}
     />
   )

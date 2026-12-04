@@ -16,8 +16,8 @@ There is no role hierarchy, no inheritance and no "deny" rule. A person's
 access is simply everything their groups have been granted, added together.
 
 Manage it all on [Access](/admin/access). Accounts themselves live on
-[People](/admin/users). For the first-day setup order, see [Admin guide:
-setting up your instance](/documentation/admin-guide).
+[People](/admin/users). Only admins can open these pages. For the first-day
+setup order, see [Admin guide: setting up your instance](/documentation/admin-guide).
 
 ## Groups
 
@@ -37,8 +37,8 @@ Create any other group you need, such as `finance`, `sales-emea` or
 from the **+ Invite person** flow on [People](/admin/users) while you add
 someone.
 
-A group name is at most 120 characters and must differ from every other
-group's name by more than letter case: with `Finance` or the built-in
+A group name needs at least one visible character, is at most 120 characters
+and must differ from every other group's name by more than letter case: with `Finance` or the built-in
 **Everyone** in place, `FINANCE` and `everyone` are refused, on create and on
 rename. Groups that already share a name apart from case keep working and can
 be renamed apart.
@@ -347,8 +347,8 @@ ID or an email), attach an access policy to the table.
     lets them try again.
   - One open request per reader, package and table; a declined request does not
     block a new one. The reason is plain text of at most 500 characters. A reader
-    files a request from a signed-in browser session; a CLI login token or personal
-    token works only while the `agent_surface_parity` switch is on (off by default).
+    files a request from a signed-in browser session, a CLI login token or a
+    personal token.
 - **Reporting a decision.** `POST /api/admin/data-packages/access-requests/decision`
   with `{"request_id": "<the id you answered>", "decision": "approved" |
   "declined", "note": "..."}` closes the request. A declined request shows to the
@@ -370,12 +370,13 @@ where they are.
 A person's page, reached from [People](/admin/users), lists their groups,
 their effective access and their access tokens, so you can offboard someone
 from one place. The same page lets you correct the person's display name
-(plain text of at most 120 characters: line breaks, tabs and invisible
-formatting characters are refused).
+(plain text with at least one visible character and at most 120 characters).
+Line breaks, tabs and invisible formatting characters are refused.
 Accounts are deactivated from [People](/admin/users). To review personal
 access tokens across the whole instance, open [Tokens](/admin/tokens): its
 counts cover every token, the list shows the newest first and loads older
-ones as you scroll, and searching by owner email finds any of them.
+ones as you scroll, and you can search by owner email. Tokens and agents
+that still refer to a removed account show **Deleted user** as their owner.
 Memberships synced from your directory are removed at the source, as
 described above. With super admin mode on, a super admin, or anyone who holds
 Transcript access, Audit log access or Full data access, can be reset, deleted, deactivated or
@@ -513,11 +514,11 @@ An admin changes these on [Instance settings](/admin/server-config), in the Chat
 
 ### The card
 
-A change that asks shows a card in the chat. It says in one sentence what will happen, which category it is, and why it asks. Choose **Run it** to make exactly that change, or **Don't run** to stop it. A card waits for five minutes, then it expires and nothing happens. If you do nothing, nothing is changed.
+A change that asks shows a card in the chat. It says in one sentence what will happen, which category it is, and why it asks. Choose **Run it** to make exactly that change, or **Don't run** to stop it. In a conversation in the web app the chat stops and the card waits until you answer it, with no time limit, the same as a card that asks before a tool runs; once you answer, the chat carries on and is told what happened. If you leave the conversation before you answer, the card is in your [Inbox](/inbox) under Needs you, and it leaves the Inbox once you answer it. Elsewhere (the agent API, Slack, Teams) a card waits for five minutes, then it expires and nothing happens. If you do nothing, nothing is changed.
 
 Only you can answer a card, in your own browser. The chat cannot answer it for you. If the request changes before you answer, you are asked to look again.
 
-While a card waits, the chat waits with it. If you answer after the chat has stopped waiting, it says the change is still waiting and checks again later; it never reports a change as done before you chose **Run it**. From the command line, `agnes chat admin-change wait <id>` waits for the same answer.
+Outside the web app, while a card waits, the chat is told at once that the change waits for you, and it keeps checking for your answer. If it stops checking before you answer, it says the change is still waiting, and its next reply learns whether you ran it; it never reports a change as done before you chose **Run it**, and it does not send the change again. From the command line, a command that needs your answer stops at once and names the change, and `agnes chat admin-change wait <id>` keeps checking for your answer for about 50 seconds by default (`--timeout` sets another number of seconds, at least 1; a check already under way can finish a little later; run it again while it still waits).
 
 ### What you see when the chat acts alone
 
@@ -533,6 +534,8 @@ Some things are refused whatever your instance sets. Make them yourself in the w
 - changing the settings of this feature, the trusted sources, who may sign in, or the rollout switches it depends on.
 
 ### Which sources are trusted
+
+This check is off unless an admin turns on **Check content from untrusted sources** on [Instance settings](/admin/server-config), in the Chat section. While it is off, a chat's changes follow only the choices above, whatever it read.
 
 A chat reads many things. Content from a source your organization trusts does not get in the way: {{ brand }}'s own data and tools, your own messages and uploads, the connectors an admin lists as trusted, mail from your organization's own domains, and web pages under the prefixes an admin lists. Everything else is untrusted: the public web, mail from other domains, and anything {{ brand }} could not tell. An admin lists the trusted sources on [Instance settings](/admin/server-config), in the Chat section.
 
@@ -596,14 +599,20 @@ the chat acted without your admin rights rather than that you are not an
 admin.
 
 Unless your administrator has turned off admin reads in chat, your own web
-chat reads with your admin rights: its tools and the `agnes` command in the
-chat read admin lists and settings the way your own `agnes` login does, and
-`whoami` reports the chat as admin. Changes that need admin rights, such as
-creating a data app when only your admin role allows Build apps, are still
-yours to make in the web app or from your own terminal.
-Conversations you share with other people, agent conversations other than
-your own unrestricted agent, and Slack or Teams conversations keep working
-without admin rights.
+chat with your default agent works with your admin rights: its tools and the
+`agnes` command in the chat read admin lists and settings the way your own
+`agnes` login does, `whoami` reports the chat as admin, and it can make admin
+changes, some of which wait for you to approve them on a card in the chat.
+Its admin tools that only read run without asking you. The two source previews
+and the sensitivity backfill estimate count as changes, so they follow the
+same rules as an admin change.
+Your other agents have no admin tools until you turn on **Admin tools** in the
+agent's panel, which applies to your own conversations with that agent only.
+Only an agent with access to all your data, connections, memory and plugins
+can have them. When you ask an agent without admin tools for something that
+needs admin rights, it tells you where to turn them on.
+Conversations you share with other people, someone else's agents, narrowed
+agents, and Slack or Teams conversations keep working without admin rights.
 
 ## Best practices
 

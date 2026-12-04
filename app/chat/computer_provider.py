@@ -22,7 +22,7 @@ from src.computers.runner_client import (
     ComputersRunnerUnavailable,
     runner_client,
 )
-from src.repositories import computers_repo, users_repo
+from src.repositories import chat_session_repo, computers_repo, users_repo
 
 logger = logging.getLogger(__name__)
 
@@ -538,6 +538,16 @@ class ComputerSandboxProvider:
         session_id = (env.get("AGNES_SESSION_ID") or "").strip()
         if not session_id:
             raise RuntimeError("AGNES_SESSION_ID missing from sandbox env — refusing to spawn in a computer")
+        from app.auth.scoring_identity import session_is_scoring
+        from app.chat.manager import SessionRuntimeUnavailable
+
+        try:
+            stored = await asyncio.to_thread(lambda: chat_session_repo().get_session(session_id))
+        except Exception as exc:
+            logger.warning("computer %s: session %s could not be read before spawn", computer.get("id"), session_id)
+            raise SessionRuntimeUnavailable("computer_session_unreadable") from exc
+        if session_is_scoring(stored):
+            raise SessionRuntimeUnavailable("brain_score_runtime_unsupported")
         if computer.get("status") != "running":
             computer = await asyncio.to_thread(computers_service.start, computer)
         self._stage_runner(workdir)
@@ -604,17 +614,19 @@ class ComputerSandboxProvider:
         handle._start_pump()
         return handle
 
-    async def running_session_ids(self, name: str) -> list[str]:
+    async def held_session_ids(self, name: str) -> list[str]:
         try:
-            return list(await asyncio.to_thread(self._client.list_sessions, name))
+            return list(await asyncio.to_thread(self._client.list_sessions, name, include_stopped=True))
         except ComputersRunnerError as exc:
             raise _runner_error(exc) from exc
 
-    async def stop_session(self, name: str, session_id: str) -> None:
+    async def end_session(self, name: str, session_id: str) -> None:
         try:
-            await asyncio.to_thread(self._client.session_signal, name, session_id, "STOP")
+            await asyncio.to_thread(self._client.session_signal, name, session_id, "KILL")
         except ComputersRunnerError as exc:
-            raise _runner_error(exc) from exc
+            if exc.status_code != 409:
+                raise _runner_error(exc) from exc
+        await _remove_session_dir(self._client, name, session_id)
 
     async def pause(self, handle: ComputerSessionHandle) -> None:
         await handle._detach()

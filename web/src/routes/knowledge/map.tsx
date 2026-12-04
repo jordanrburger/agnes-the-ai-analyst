@@ -4,6 +4,7 @@ import { knowledgeNav } from '../../features/knowledge/KnowledgeNav'
 import { knowledgeHeader } from '../../features/knowledge/tabs'
 import { IndexPage } from '../../patterns'
 import { termParams } from '../../patterns/listState'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 const text = (value: unknown) => (typeof value === 'string' && value ? value : undefined)
 
@@ -26,7 +27,7 @@ export const Route = createFileRoute('/knowledge/map')({
 
 function KnowledgeMapRoute() {
   const { api, bootstrap } = Route.useRouteContext()
-  const { explore, pick, doc } = Route.useSearch()
+  const { explore, pick, doc } = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
   return (
     <IndexPage

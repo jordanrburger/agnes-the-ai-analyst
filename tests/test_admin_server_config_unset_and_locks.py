@@ -7,16 +7,9 @@ from pathlib import Path
 import pytest
 import yaml
 
-from app.api.admin import _EDITABLE_SECTIONS, _SECTIONS_REFUSING_LOCKED_SWITCHES
 from app.switches import SWITCHES
 
-LOCKED_SECTION_SWITCHES = {
-    s.name: s
-    for s in SWITCHES
-    if not s.editable
-    and s.config_keys
-    and (s.config_keys[0] not in _EDITABLE_SECTIONS or s.config_keys[0] in _SECTIONS_REFUSING_LOCKED_SWITCHES)
-}
+LOCKED_SECTION_SWITCHES = {s.name: s for s in SWITCHES if not s.editable and s.config_keys}
 
 
 def _auth(seeded_app) -> dict:
@@ -90,6 +83,7 @@ def test_retired_key_can_still_be_cleared_with_null(seeded_app):
         "keboola_export_full_refresh",
         "agents_inbox_next_enabled",
         "vertex_request_labels",
+        "agent_builder_retired",
         "admin_queue_skips_linked_reports",
         "issue_reply_follow_up",
         "issue_withdraw",
@@ -106,6 +100,14 @@ def test_retired_key_can_still_be_cleared_with_null(seeded_app):
         "product_events_unfinished_turns",
         "product_events_access_denials",
         "claude_enterprise_analytics",
+        "settings_card_outcomes",
+        "memory_team_hint_scope",
+        "learned_check_results",
+        "agent_instruction_proposals",
+        "session_projection_incremental",
+        "session_topic_name_fit_check",
+        "memory_check_backfill",
+        "agent_first_prompts",
     ],
 )
 def test_a_retired_feature_switch_left_in_the_overlay_is_ignored_hidden_and_clearable(seeded_app, key):
@@ -121,6 +123,22 @@ def test_a_retired_feature_switch_left_in_the_overlay_is_ignored_hidden_and_clea
     assert refused.status_code == 422 and refused.json()["detail"]["error"] == "retired_key"
     assert _post(seeded_app, {"features": {key: None}}).status_code == 200
     assert key not in (_overlay().get("features") or {})
+
+
+@pytest.mark.parametrize("parent", ["snapshots", "brain_use"])
+def test_a_retired_leaf_under_a_retired_object_is_hidden_refused_and_clearable(seeded_app, parent):
+    path = Path(os.environ["DATA_DIR"]) / "state" / "instance.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump({"session_analysis": {"enabled": True, parent: {"enabled": True}}}))
+    assert parent not in _get(seeded_app)["sections"].get("session_analysis", {})
+    exported = seeded_app["client"].get("/api/admin/server-config/overlay", headers=_auth(seeded_app)).json()
+    assert exported["hidden_retired_keys"] == [f"session_analysis.{parent}.enabled"]
+    assert exported["hidden_unknown_keys"] == []
+    refused = _post(seeded_app, {"session_analysis": {parent: {"enabled": True}}})
+    assert refused.status_code == 422 and refused.json()["detail"]["error"] == "retired_key"
+    cleared = _post(seeded_app, {"session_analysis": {parent: {"enabled": None}}})
+    assert cleared.status_code == 200, cleared.text
+    assert parent not in (_overlay().get("session_analysis") or {})
 
 
 def test_retired_key_does_not_block_its_siblings(seeded_app):

@@ -4,13 +4,15 @@ A native SwiftUI app for talking to Agnes agents from an iPhone: sign in to an
 instance, see the agents with unread marks, open an agent's main conversation
 or a topic, start a topic, send a message, watch the answer stream in with
 tool steps folded, answer approval and question cards inline, and stop a
-running answer. The first tab, **Needs you**, lists the work still waiting on
-the person (the Inbox's Needs you section) and opens each item where it is
-handled. Push notifications tell the person when an agent answers or needs an
-approval or an answer. Two tabs sit beside **Agents**: **Artifacts**
-lists, searches and reads artifacts in the app, with their comments, and **Apps** lists apps and
-opens them in Safari. A **More** tab links to the rest of the instance in
-Safari. Nothing else: the Library, editing and sharing, channels, the rest of
+running answer. The first tab, **Home**, shows up to three Needs you items
+(with **Show all** for the full list of work still waiting on the person),
+the monitored indicators and today's meetings and issues with a brief per item.
+**Team** lists the agents and their conversations, **Artifacts** lists,
+searches and reads artifacts in the app, with their comments. **Apps** (apps
+opened in Safari) and **More** (links to the rest of the instance) open from
+Home's toolbar menu. A floating Ask button starts a new topic with the default
+agent. Push notifications tell the person when an agent answers or needs an
+approval or an answer. Nothing else: the Library, editing and sharing, channels, the rest of
 the inbox and settings beyond the instance, notifications and sign-out stay on
 the web.
 
@@ -113,11 +115,24 @@ App/
       PushRegistrar.swift           permission flow, per-server token registration with bounded retries, binding-based routing
       PushModels.swift              binding, payload checks, environment, tap routing, retract matching, sign-out sequence
       PushActions.swift             notification categories and actions, the device owner check, reminder timing and content
+      ApprovalDecide.swift          Approve/Deny from an AGNES_APPROVAL notification: binding lookup, one bounded REST answer, local notice
       NotificationReconciler.swift  removes delivered card notifications on a retract push and on every foreground
       PushBindingKeychain.swift     one registration binding per server origin
       SystemPushCenter.swift        UserNotifications and UIApplication behind the PushSystem and NotificationTray seams
     NeedsYou/
       NeedsYouModel.swift           the Needs you rows, the badge count, and where a tapped row opens
+    Dictation/
+      DictationSession.swift        one dictation: language check, asset install, listening, stop reasons, one running at a time
+      DictationEngines.swift        SpeechAnalyzer (iOS 26+) and SFSpeechRecognizer routes, on-device first
+      DictationAudio.swift          the audio session, taken and given back only by dictation
+      DictationInsertion.swift      partial and final text placed after what was typed
+      DictationSettings.swift       Czech or English, the per-language consent to Apple's servers
+      DictationButton.swift         the microphone in the conversation and Ask composers, the More section
+      DictationText.swift           dictation strings
+    Home/
+      HomeModels.swift              monitored indicators from the monitoring brief or Home pins, findings, the change against the previous value, day feeds and briefs
+      HomeModel.swift               the Home sections loaded independently, late answers dropped, shown findings recorded once, the per-item brief
+      HomeCache.swift               the last Home on disk per server and account, swept on sign-out, replacement and 401
     Auth/
       SignInCallback.swift          PKCE, the sign-in attempt, typed-instance and callback validation
       WebSignIn.swift               ASWebAuthenticationSession wrapper
@@ -155,16 +170,14 @@ App/
       OfflineOpening.swift          the state machine of one open: online, saved, locked, closed
       OfflineFallback.swift         one open of the screen: the 4 s wait, the saved copy, late answers and denials
       OfflineReader.swift           the locked-down reader: scheme handler, layers, link gate, replay
-    Passages/
-      PassageText.swift             quotes, anchors and their places in the rendered text (the rules of review-helper.js and passage.js)
-      PassageScript.swift           the script in its own content world and the checks of everything it returns
-      PassageReader.swift           selection, marks, taps and Show in text of one loaded document
     Live/
       ChatFrameAdapter.swift        WebSocket chat frames -> AgnesCore AGUIEvent + transport signals
       ChatSocket.swift              URLSessionWebSocketTask wrapper
       ConversationModel.swift       one conversation: history, socket, recovery, composer, cards
       AnswerExtras.swift            sources, files, artifact cards and suggestion blanks read from frames and history
     Views/                          SwiftUI screens, cards, palette
+      HomeView.swift                the Home tab: Needs you cards with Show all, Monitored indicators, Today and its brief sheet
+      AgnesComposer.swift           the floating Ask button, the composer that starts a topic with the default agent, the composer accessory slot
       Chat/                         the answer renderer: Markdown blocks, SVG and diagram figures, charts, code, chips
   Resources/
     pele.global.js                  Pele 1.10.1 (MIT, pele-LICENSE.txt), the Mermaid renderer the web uses
@@ -195,9 +208,15 @@ is rendered by the bundled Pele in a bare `JavaScriptCore` context (no DOM,
 no network) and its SVG goes through the same sanitizer. Flint charts are
 drawn natively with Swift Charts.
 
-The signed-in screen is `MainTabView`: one `NavigationStack` per tab. In a
-regular-width window (the open iPhone Duo, a large iPhone in landscape) Needs
-you, Agents and Artifacts show their list beside that stack:
+The signed-in screen is `MainTabView` with three tabs, Home, Team and
+Artifacts: one `NavigationStack` per tab. Home swaps between `HomeView` and the
+full `NeedsYouView` (`AppModel.needsYouOpen`), so only the full list marks the
+inbox seen; Apps and More are sheets from Home's toolbar menu. `MainTabView` sets
+`EnvironmentValues.composerAccessory` to `DictationButton`, so the Ask
+composer gets the same microphone as the conversation composer; starting one
+`DictationSession` stops any other that is running. In a
+regular-width window (the open iPhone Duo, a large iPhone in landscape) Home,
+Needs you, Team and Artifacts show their list beside that stack:
 `ListDetailView` keeps one `NavigationStack` with the same path and the same
 pushed screens in both widths and only moves the list between the stack's root
 and its own column, so a fold never recreates an open conversation.
@@ -229,10 +248,11 @@ restart (so a draft is also saved while the phone locks), outside
 backups, removed when the comment is posted, on sign-out, when another person signs in to that server, and 30 days
 after the last change unless the person pressed Send on it without a connection; an expired sign-in keeps them for the same person. On
 sign-in it asks `GET /api/artifacts?limit=1` and `GET /api/data-apps?view=mine`
-once; a tab whose answer is `404`, or `403` with a code containing
-`disabled`, is hidden, any other answer shows it (and the tab shows its own
-error). **Needs you** is the first tab and always shown; **More** is the last
-and always shown: the account, **Open Agnes
+once; when the answer is `404`, or `403` with a code containing
+`disabled`, the Artifacts tab or the Apps entry of Home's menu is hidden, any
+other answer shows it (and the screen shows its own error). **Home** is the
+first tab and always shown; **More** opens from Home's menu and is always
+there: the account, **Open Agnes
 in Safari** and rows that open instance pages (Settings, Inbox, Library,
 Knowledge, Workflows, Channels, Documentation, What's new) in Safari, each
 path resolved against the origin and `https` only, and **Sign out**.
@@ -251,10 +271,10 @@ revision guards every async result of the UI. Background work (push
 registration, badge counts, teardown, 401) carries its own account and
 credential generation instead: a `401` expires only the account whose token got
 it, and nothing of an old credential touches a new sign-in of the same server.
-The selected tab is `AppModel.tab`, and the Agents tab's navigation is a value
+The selected tab is `AppModel.tab` (`.home`, `.team`, `.artifacts`), and the Team tab's navigation is a value
 path of `ScreenRoute` (an `AgentRoute`, agent slug, name and optional topic
 id, or an `ArtifactRoute`) with
-`AppModel.open(_:)` to switch to the Agents tab and jump to one. Push
+`AppModel.open(_:)` to switch to the Team tab and jump to one. Push
 notifications hook in there: one `PushRegistrar` owns the permission and the
 device token for the whole app and keeps one registration and binding per
 account; a tapped notification is routed by its `registration_id` and
@@ -292,7 +312,7 @@ inactive, a sign-in runs or the notification explainer is up. An account is
 matched like any other link; with no match it waits for the saved copies and
 asks the servers once for their reader origins, at most 5 seconds. The artifact
 already on screen in the same version gets the Page, section or comment and
-keeps its reader; otherwise the reader is pushed onto the Agents tab. A presented
+keeps its reader; otherwise the reader is pushed onto the Team tab. A presented
 sheet, an unsent chat message or an open conversation that a server switch would
 drop is left only after **Open**. A refusal opens the browser; a failed
 connection or a server that is away offers **Try again**. The browser always gets the original URL.
@@ -340,8 +360,13 @@ again, or opens the iPhone's Settings once iOS has been told no.
 While signed in and allowed, every launch and foreground calls
 `registerForRemoteNotifications`; each device token (lowercase hex) is sent with
 `PUT /api/v1/me/push-devices {device_token, environment, capabilities, alert_level}`
-(`capabilities` is `["structured_v1"]`; a server that refuses the two new fields
-with `400` or `422` gets the plain body at once). `alert_level` is
+(`capabilities` is `["structured_v1", "approval_actions_v1"]`; a server that refuses the two new fields
+with `400` or `422` gets the plain body at once). `approval_actions_v1` tells the
+server this build can answer an approval from the notification, so only such a
+phone gets `AGNES_APPROVAL` with `"actions": "decide"`. The registration is sent
+again on the first foreground after every launch (the last-registered token and
+time are kept in memory only), so an updated build declares the new capability
+without a sign-in. `alert_level` is
 **Notifications** in the account menu, `everything` or `needs_you`, kept per
 server and forgotten on sign-out and when another person signs in; the row shows only when the server's answer
 carries `alert_level`, a change registers again, and one that did not get
@@ -383,8 +408,8 @@ API, and a retract push is applied only when its binding is active (while the
 Keychain is locked, only the card with the same registration ID, generation,
 request and chat is removed). The icon badge is the sum of the latest known new Needs you counts
 of all signed-in servers, refreshed on every foreground with bounded
-concurrency; the **Needs you** tab shows the selected server's count, and only
-the selected server is marked seen, while its list is on screen.
+concurrency; the **Home** tab shows the selected server's count, and only
+the selected server is marked seen, while its full Needs you list is on screen.
 
 The icon badge also stays current while the app is closed. Every alert push
 carries `agnes_badge` (that server's new Needs you count) and
@@ -460,7 +485,7 @@ A notification is acted on only when its `registration_id` and
 `registration_generation` equal the stored binding of the current login. The
 payload is a navigation hint, never an authorization: a tap looks the
 `session_id` up against the current instance with `GET /api/v1/agent-conversations`
-(main conversations and their open topics), switches to the Agents tab and
+(main conversations and their open topics), switches to the Team tab and
 opens the conversation or topic, where its card is. A session missing from that
 list (a plain web chat) is checked with `GET /api/chat/sessions/{id}/status`
 and opened at `{origin}/chat?session=<id>` in Safari; a `403` or `404` there
@@ -481,18 +506,33 @@ opened, the payload's `delivery_id` is reported once with `POST /api/v1/me/push-
 and an update is marked read with `POST /api/notifications/{id}/read`, both best
 effort. A tap closes any sheet first.
 
-The app registers two categories. `AGNES_UPDATE` has no actions.
+The app registers three categories. `AGNES_UPDATE` has no actions.
 `AGNES_NEEDS_YOU` has **Review** (foreground, the same as a tap) and **Remind me
-in 5 min** (no foreground); neither decides anything, deciding a card always
-happens in the conversation. A tap or Review on a needs-you notification (by
-category, or an approval or question of an older server) first runs
-`deviceOwnerAuthentication` with a 60-second reuse of a biometric device unlock,
-before the account is switched or the row fetched. A refusal opens nothing and
-shows **Try again**; a phone without a passcode skips the check. The check waits
-until the app is active. A tap that arrives before the app has restored its
-accounts, or while it is not active, is kept with its action, binding, generation
-and sign-in, and is dropped when that account signs out or its sign-in is
-replaced; the account is checked again after the check and after the lookup.
+in 5 min** (no foreground); neither decides anything. `AGNES_APPROVAL`, sent only
+with `"actions": "decide"` to a phone that declared `approval_actions_v1`, has
+**Approve** and **Deny** (background, `.authenticationRequired`, Deny destructive)
+and **Review**. Approve and Deny never go through the tap path:
+`ApprovalActionHandler` resolves the payload's registration id and generation to
+its server and credential, sends one
+`POST /api/v1/sessions/{sid}/approvals/{rid}` with `Idempotency-Key: <rid>:<decision>`
+bounded to 20 seconds and authorized with that account's own sign-in token,
+removes the notification, posts one notice without actions and calls the
+completion handler once; the whole handler, notice included, is cut off after 25
+seconds. `delivered` posts a quiet **Sent to <agent>**, `409 idempotency_key_reused`
+a quiet **Already decided on this phone**; a locked Keychain, an unknown binding, a
+401 (which signs out only that account), a network failure or a timeout posts
+**Open Agnes to check** without a retry; `already_answered` and `unknown_request`
+post their own notice. The phone's clock never decides that a card expired: the
+server's answer does. Opening a notification asks for no device check. In the
+app, an approval card is one tap when its `approval_request` frame carries
+`decidable: true` or a decide push for the same server, account, session and
+request arrived in this process (kept in memory until the card resolves); any
+other approval runs `deviceOwnerAuthentication` and sends only on `.allowed`
+while the card is still pending. A tap waits until the app is
+active. A tap that arrives before the app has restored its accounts, or while it
+is not active, is kept with its action, binding, generation and sign-in, and is
+dropped when that account signs out or its sign-in is replaced; the account is
+checked again after the lookup.
 
 **Remind me in 5 min** copies the alert into a local notification for the same
 binding and generation: after 5 minutes, or halfway to the payload's `deadline`
@@ -699,8 +739,9 @@ the login changed is discarded, retries are bounded and honor `Retry-After`, sig
 before any network call and still revokes when the delete fails, authorization is requested only when
 not determined, and a tap resolves to a topic. `NotificationReconcilerTests` covers a retract removing only
 its own card, foreground reconciliation keeping answers and busy conversations, and where a Needs you row
-opens. `PushActionsTests` covers Review and Remind: a cancelled check, no passcode, an account replaced or
-signed out during the check, a tap kept across restore, reminder timing and every way a reminder is cancelled,
+opens. `PushActionsTests` covers Review, Remind and Approve/Deny: no device check on opening, an old registration
+or locked phone sending nothing, a 401 without retry, a lost answer never shown as approved, a passed deadline,
+the completion called once, a tap kept across restore, reminder timing and every way a reminder is cancelled,
 old payloads, an unknown row and the per-server setting. `BadgeStoreTests` covers the badge store: an older count is ignored, a
 tombstoned binding stays ignored, the icon sums active bindings only, an
 unknown, tombstoned or incomplete push shows the store total instead of its own
@@ -864,6 +905,12 @@ starts 24 points or more from the screen's edge, and saves once at the end past 
 that has expired at launch.
 
 ## Passages in the reader
+
+`PassageText`, `PassageScript` and `PassageReader` live in `AgnesCore` (`clients/macos/Sources/AgnesCore/Passages/`),
+shared with the Mac app's reader; each app keeps its own touch, click and menu handling. `PassageText` holds quotes,
+anchors and their places in the rendered text (the rules of `review-helper.js` and `passage.js`), `PassageScript` the
+script in its own content world and the checks of everything it returns, `PassageReader` the selection, marks, taps
+and Show in text of one loaded document.
 
 `PassageScript` runs in the content world `agnes-passages`, which the artifact's script cannot reach: it has its own
 globals and built-ins, and DOM getters are taken from the prototypes so a named form field cannot replace them. The

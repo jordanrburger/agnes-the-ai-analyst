@@ -5,6 +5,8 @@ import re
 from contextlib import contextmanager
 from typing import Any
 
+from app.instance_config import with_brand
+
 log = logging.getLogger(__name__)
 
 ERROR_COPY: dict[int, tuple[str, str, str]] = {
@@ -36,7 +38,7 @@ ERROR_COPY: dict[int, tuple[str, str, str]] = {
         "gone",
     ),
     422: (
-        "Agnes couldn’t read that request",
+        "{brand} couldn’t read that request",
         "Something in it wasn’t in the expected shape. Check the address, or start again from the Library.",
         "gone",
     ),
@@ -50,8 +52,8 @@ ERROR_COPY: dict[int, tuple[str, str, str]] = {
         "This one isn’t you. It’s already been logged — quote the reference below if you report it.",
         "broken",
     ),
-    502: ("Agnes is briefly unavailable", "A service is restarting. Try again in a minute.", "wait"),
-    503: ("Agnes is briefly unavailable", "A service is restarting. Try again in a minute.", "wait"),
+    502: ("{brand} is briefly unavailable", "A service is restarting. Try again in a minute.", "wait"),
+    503: ("{brand} is briefly unavailable", "A service is restarting. Try again in a minute.", "wait"),
     504: ("That took too long", "The request timed out upstream. Try again in a moment.", "wait"),
 }
 ERROR_COPY_FALLBACK = (
@@ -61,6 +63,7 @@ ERROR_COPY_FALLBACK = (
 )
 
 RIGHT_REFUSAL_COPY: dict[str, str] = {
+    "Admin access required": "Only admins can open this page. Ask one of them if your work needs it.",
     "transcript_access_required": (
         "It needs Transcript access, which only a super admin grants. Ask one of them if your work needs it."
     ),
@@ -160,8 +163,8 @@ def error_page_payload(
         explain = RIGHT_REFUSAL_COPY[detail]
     return {
         "code": code,
-        "title": title,
-        "explain": explain,
+        "title": with_brand(title),
+        "explain": with_brand(explain),
         "tone": tone,
         "reason": _reason(path, user, code, detail),
         "request_id": request_id_var.get() or None,

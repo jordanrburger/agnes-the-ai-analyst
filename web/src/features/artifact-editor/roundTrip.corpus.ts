@@ -128,7 +128,7 @@ export const KEPT: Kept[] = [
     output: 'See [a](https://youtu.be/dQw4w9WgXcQ){embed}.\n',
   },
   {
-    name: 'an embed suffix on a link Agnes cannot embed is kept',
+    name: 'an embed suffix on a link the app cannot embed is kept',
     input: '[Site](https://example.com){embed}\n',
     output: '[Site](https://example.com){embed}\n',
   },

@@ -16,6 +16,7 @@ import {
   ChatAgentChip,
   ChatAnswerFoot,
   ChatAnswerActions,
+  ChatTimeMark,
   ChatAnswerFrame,
   ChatCardEyebrow,
   ChatDataTable,
@@ -126,13 +127,27 @@ export const Suggestions: Story = {
       }
     >
       <p>Revenue last month was 4.2M CZK, up 8% on the month before.</p>
-      <ChatAnswerActions time="Today 9:28 PM">
+      <ChatAnswerActions>
         <Button variant="invisible" size="small">
           <Copy aria-hidden />
           Copy
         </Button>
       </ChatAnswerActions>
     </ChatAnswerFrame>
+  ),
+}
+
+export const TimeMark: Story = {
+  args: { title: '', chip: null },
+  render: () => (
+    <div className="tw:flex tw:flex-col tw:gap-6">
+      <ChatTimeMark value="2026-11-24T22:44:00" now={new Date('2026-12-01T12:00:00')} />
+      <p>The routine is ready. I will ask here before anything is sent.</p>
+      <ChatTimeMark value="2026-11-30T09:04:00" now={new Date('2026-12-01T12:00:00')} />
+      <p>The reply to your claim arrived. Nothing is needed from you.</p>
+      <ChatTimeMark value="2026-12-01T11:12:00" now={new Date('2026-12-01T12:00:00')} />
+      <p>Jobs last week were up 4% on the week before.</p>
+    </div>
   ),
 }
 
@@ -226,6 +241,7 @@ export const InlineNotice: Story = {
       <ChatInlineNotice tone="stopped" action={{ label: 'Ask again', onClick: () => {} }}>
         Stopped
       </ChatInlineNotice>
+      <ChatInlineNotice tone="waiting">Waiting</ChatInlineNotice>
     </div>
   ),
 }

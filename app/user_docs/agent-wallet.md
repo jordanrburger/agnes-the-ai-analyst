@@ -117,10 +117,13 @@ Wallet grant (managers) and to members of a group that holds the Agent Wallet
 investigator grant (read, export and notices) and to members of a group that
 holds the Finance Reader grant (read-only), while the `wallet` switch is on or once a wallet has
 ever been set up on this instance, so finance can still follow and freeze an
-old wallet after the switch goes off. Anyone else does not see the item and
-the page answers 403. A header on every page says whether the wallet holds
-real or test funds, on which network, whether it is active or frozen and how
-recently reconciliation ran; banners under it list what needs action.
+old wallet after the switch goes off. If the switch is off and no wallet has
+been set up, a direct link explains that the Agent Wallet is off. When the
+wallet is available, the same access rules apply to direct links.
+
+A header on every page says whether the wallet holds real or test funds, on
+which network, whether it is active or frozen and how recently reconciliation
+ran. Banners under it list what needs action.
 
 Each page has its own address, so a filtered view can be bookmarked or shared.
 A search on these pages looks through every record, not only the rows already
@@ -144,7 +147,8 @@ accents. Amounts, dates and states are filters, not search words.
 - **Allowances** (`/wallet/allowances`): each person's daily and monthly
   ceilings, what they used today and this month as a share of each ceiling,
   and their freeze. Sort by utilisation to see who is closest to a ceiling.
-  A person's name opens their page (`/wallet/allowances/<user id>`).
+  A current user's name opens their page (`/wallet/allowances/<user id>`).
+  References to removed accounts read **Deleted user**.
 - **Mandates** (`/wallet/mandates`): every Spending Mandate with its person,
   agent, task, usage window and what is left, searched by task, agent or
   person. A mandate opens its own page (`/wallet/mandates/<id>`).
@@ -560,25 +564,24 @@ change the setting, then set a key.
 You pay for what your agents buy, within the allowance finance gave you. A
 budget belongs to one agent and one task.
 
-- **In the agent builder.** Open [Agents](/agents), pick the agent and use its
-  Spending section to set an amount, the task the money is for, an optional
+- **In the agent's chat.** Open [Agents](/agents), pick the agent and ask it to set an
+  amount, the task the money is for, an optional
   per-purchase ceiling and an expiry.
+- **In the agent panel.** Open [Agents](/agents), pick the agent and open the Spending card in
+  its panel. With no budget it offers **Set a spending budget** (amount, one-off or monthly,
+  expiry, an optional cap per purchase and what it is for). With a budget it shows what is
+  spent and offers **Edit** and **Revoke**; a revoked budget cannot be turned back on, so you
+  set a new one.
 - **For an agent shared with you.** When someone shares an agent with you, its
-  Spending section appears for you too. The budget you set there is your own:
+  Spending card in the agent panel appears for you too. The budget you set there is your own:
   it pays for your runs of that agent, comes out of your own spending allowance,
   and you can edit or revoke it like any other. Agent tokens stay with the
   agent's owner. Without a budget of your own, and unless the agent's owner has
   shared theirs with you, a purchase is refused with `no_active_mandate`: create
   your own in Spending or ask the agent owner to share.
 - **Sharing your budget (agent owner).** On your standing budget for your own
-  agent you can list people and groups who may spend from it. In
-  [Agents](/agents), open the agent's Spending section: under the budget,
-  "Others who may spend from this budget" lists them, with fields to add a
-  person by email or pick one of your groups, and a Remove button on each. Only
-  you, the agent's owner, see these controls. If the budget changed while you
-  were editing, the section reloads it and asks you to review and save again; if
-  a purchase is being paid, adding someone waits ("try again in a moment"),
-  while removing never does. From the CLI:
+  agent you can list people and groups who may spend from it. This is done from
+  the CLI, and only you, the agent's owner, can do it:
   `agnes wallet mandate update <id> --spender user:<email> --spender group:<group-id>`
   (`--no-spenders` empties the list; `create --spender ...` sets it up front).
   A group includes people who join it later and stops covering people who leave.
@@ -594,10 +597,10 @@ budget belongs to one agent and one task.
   `wallet_funding`).
 - **Spending from a budget shared with you.** You see your own purchases and
   whose budget paid, but no balance and no list of other spenders. In
-  [Agents](/agents), the agent's Spending section says it is paid from the owner's
-  budget and lists only your own purchases; "Use my own budget instead" opens
-  the form for a budget of your own. With no budget at all, the section says so
-  and points you to create your own or ask the agent's owner to share theirs.
+  [Agents](/agents), the agent's Spending card says who pays, and **Use my own
+  spending budget** opens the form for a budget of your own. With no budget at
+  all, the card says so and offers **Set a spending budget**; you can also ask
+  the agent's owner to share theirs.
 - **From the CLI.** `agnes wallet mandate create --agent <agent-id> --amount 5
   --task "buy the report the analysis needs" --expires-in-days 7`. Add `--cap`
   for a per-purchase ceiling, `--period monthly` for a budget that renews, and
@@ -614,7 +617,7 @@ budget belongs to one agent and one task.
   is refused too (`agent_pat_not_allowed`): the person who owns the agent makes
   the budget in the web UI.
 - **Changing a budget.** You can edit your own active budget instead of
-  revoking it and setting a new one: the Edit button in the Spending section, or
+  revoking it and setting a new one: **Edit** in the agent's Spending card, or
   `agnes wallet mandate update <id> --task "..." --amount 8 --cap 2 --expires-in-days 30`
   (`--no-cap` removes the ceiling). It works only through your own login or
   full-surface token, never through an agent. Only the amount, the per-purchase
@@ -835,14 +838,12 @@ the manifest, payment terms, delivery and how to get listed — is on
 
 An agent running on a desktop (Claude Code and similar) buys with its own agent
 token, never with your login. To create one, open [Agents](/agents), pick the
-agent, and in its Spending section use **Create agent token for desktop use**:
-give the token a name, choose when it expires (30 days, 90 days or a year) and
-select **Create token**. The token is shown once, with a copy button and the
-commands to run next; it cannot be shown again, so copy it before you leave the
-page.
+agent and ask it in its chat for an agent token: the chat shows a card where you
+name the token and select **Create token**. From the CLI,
+`agnes agent token <slug> --name <label>` does the same. The token is shown
+once; it cannot be shown again, so copy it before you leave.
 
-The control is there only while the Agent Wallet is switched on, only for the
-agent's owner, and only for an agent with its own scope. An agent that can reach
+Only the agent's owner can create one, and only for an agent with its own scope. An agent that can reach
 everything you can (such as the default agent) cannot get an agent token. Agent
 tokens are created from your signed-in browser session; a token cannot create
 another token.

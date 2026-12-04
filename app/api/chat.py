@@ -20,7 +20,6 @@ import anyio
 import duckdb
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, model_validator
-from sqlalchemy import exc as sa_exc
 from starlette.types import Message
 from starlette.websockets import WebSocketState
 
@@ -48,6 +47,8 @@ from app.api.chat_models import (
     PrepareStarted,
     SessionModelResponse,
     SessionRuntimeUnavailableError,
+    AgentPausedError,
+    WithoutPluginsSet,
     StatusStreamTicket,
 )
 from app.api.chat_uploads import attach_uploads_to_new_chat, uploads_for_new_chat
@@ -61,6 +62,7 @@ from app.chat.agent_conversations import (
     is_topic,
     main_conversation_runnable,
     refuse_agent_thread,
+    shown_title,
 )
 from app.chat.agent_display import (
     AgentDisplay,
@@ -83,6 +85,7 @@ from app.chat.artifact_sources import (
 )
 from app.chat.audit import write_audit
 from app.chat.cant_help import attach_cant_help
+from app.chat.default_agent import default_agent_id as _default_agent_id
 from app.chat.client_surface import CLIENT_HEADER, UNKNOWN_SURFACE, client_surface
 from app.chat.context_clear import ContextClearRefused, builtin_commands
 from app.chat.conversation_link import conversation_url
@@ -102,6 +105,7 @@ from app.chat.manager import (
     Delivery,
     SessionNotFound,
     SessionRuntimeUnavailable,
+    session_refusal_detail,
     UserMessageClaimBusy,
     UserMessagePersistedButUndelivered,
     content_refusal,
@@ -109,6 +113,7 @@ from app.chat.manager import (
 from app.chat.message_parts import (
     artifact_read_uses_at_or_before,
     extend_tool_history,
+    messages_at_or_before,
     parts_to_tool_results,
     tool_history_at_or_before,
 )
@@ -127,10 +132,11 @@ from app.chat.profiles import (
     get_profile,
 )
 from app.chat.provider import SandboxCapacityError
+from app.chat.brain_sources import BrainSourceResolver, attach_brain_sources
 from app.chat.record_sources import RecordClaimResolver, attach_record_sources
 from app.chat.replay import GapReplayGate, replay_since
 from app.chat.sandbox_runner_client import SandboxRunnerError, SandboxRunnerUnavailable
-from app.chat.session_export import PERMANENT_DELETE_KILL_REASON
+from src.session_purge import PERMANENT_DELETE_KILL_REASON
 from app.chat.session_status import read_session_status, read_session_statuses, status_channel
 from app.chat.skills_catalog import (
     BUNDLED_TEMPLATE_DIR,
@@ -140,6 +146,7 @@ from app.chat.skills_catalog import (
 )
 from app.chat.sources import verdict as sources_verdict
 from app.chat.steering_state import history_parts as _steering_history_parts
+from app.chat.presentation import parse as presentation_parse
 from app.chat.turn_context import read_turn
 from app.chat.types import ConversationHead, Surface
 from app.chat.user_memory import chat_user_memory_available
@@ -175,7 +182,7 @@ from src.repositories import (
 from src.repositories.agent_conversations_pg import AGENT_POST_KEY_PREFIX
 from src.request_memo import request_memo_scope
 from src.session_purge import PurgeReport, purge_chat_sessions
-from src.sharepoint_access.scope import read_scope_for_request
+from src.sharepoint_access.scope import ReadScope, read_scope_for_request
 from src.source_access import session_audience
 from src.source_access.session_origin import origin_for_request
 from src.voice.instructions import InstructionAccessDenied, InstructionsUnavailable
@@ -410,6 +417,7 @@ class CreateSessionBody(BaseModel):
     agent_slug: str | None = None
     memory_off: bool = False
     model: str | None = Field(default=None, max_length=128)
+    model_provider: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_-]{0,31}$")
     attach_upload_ids: list[str] = Field(default_factory=list, max_length=8)
     #: A draft SKILL to make invokable in this session only — what backs the
     #: /skills builder's Preview. The skills catalog reports what is on disk
@@ -452,24 +460,14 @@ def _hidden_agent_threads() -> tuple[str, ...]:
     return ("main", "topic") if conversations_enabled() else ("topic",)
 
 
+def _home_agent_id(user: dict) -> str | None:
+    from src.personal_agent.conversation import listed_home_agent_id
+
+    return listed_home_agent_id(str(user["id"]))
+
+
 def _get_repo(request: Request) -> ChatRepository:
     return request.app.state.chat_repo
-
-
-def _default_agent_id(owner_user_id: str) -> str:
-    """Resolve the caller's default agent id, attributing every web session
-    to it (behavior otherwise unchanged — same profile, same rails).
-
-    ``get_or_create_default`` is SELECT-then-INSERT with no transaction
-    spanning both statements, so two concurrent first-touch requests for the
-    same user can both miss the SELECT and race the INSERT; the loser hits
-    the unique constraint on the default-agent row. Retry once — the winner's
-    row now exists, so the retried SELECT finds it.
-    """
-    try:
-        return agents_repo().get_or_create_default(owner_user_id)["id"]
-    except (duckdb.ConstraintException, sa_exc.IntegrityError):
-        return agents_repo().get_or_create_default(owner_user_id)["id"]
 
 
 def _routed_ask_agent(context: dict[str, Any], user: dict[str, Any]) -> str | None:
@@ -711,10 +709,12 @@ async def create_session(
         agent_slug = await asyncio.to_thread(_routed_ask_agent, body.profile_context, user)
     agent_id = await asyncio.to_thread(_resolve_agent_id, agent_slug, user)
     wanted = body.model.strip() if body.model else ""
-    chosen = (
-        await asyncio.to_thread(_checked_model_choice, wanted, agent_id=agent_id, surface=body.surface)
-        if wanted
-        else None
+    chosen = await asyncio.to_thread(
+        _checked_model_choice,
+        wanted or None,
+        model_provider=body.model_provider,
+        agent_id=agent_id,
+        surface=body.surface,
     )
     carried = uploads_for_new_chat(user, body.attach_upload_ids)
     try:
@@ -738,12 +738,14 @@ async def create_session(
     except InstructionsUnavailable as exc:
         raise HTTPException(status_code=503, detail={"kind": exc.code, "hint": exc.message}) from exc
     if chosen is not None:
-        await asyncio.to_thread(_get_repo(request).set_model, s.id, chosen)
+        await asyncio.to_thread(lambda: _get_repo(request).set_model(s.id, chosen, model_provider=body.model_provider))
     attached = attach_uploads_to_new_chat(user["email"], carried, s.id) if carried else []
     ticket = _issue_ticket_for(request, s.id, user)
     audit_params: dict[str, Any] = {"surface": body.surface}
     if chosen is not None:
         audit_params["model"] = chosen
+        if body.model_provider is not None:
+            audit_params["model_provider"] = body.model_provider
     if action_run is not None:
         audit_params.update(
             {
@@ -787,11 +789,12 @@ async def create_session(
 
     artifact_chat = {"bound": bound is not None} if is_artifact_profile(body.profile) else None
     toolset = None if bound is not None else await asyncio.to_thread(_run_start_toolset, s, user)
+    title = await asyncio.to_thread(shown_title, s)
     return {
         **(toolset or {}),
         "id": s.id,
         "surface": s.surface.value,
-        "title": s.title,
+        "title": title,
         # Which agent this session runs AS. Always set (an unnamed web session
         # is attributed to the caller's default agent, see _resolve_agent_id),
         # so a client tells "named agent" from "default" by comparing against
@@ -812,7 +815,10 @@ def _conversation_agent(agent_ref: str, user: dict) -> dict:
     _reject_restricted_principal(user, "open an agent conversation")
     row = agents_repo().get_by_id(_resolve_agent_id(agent_ref, user)) or {}
     if row.get("is_default"):
-        raise HTTPException(status_code=400, detail={"error": "default_agent_has_chats", "hint": agent_ref})
+        from src.chief_of_staff.provisioning import is_chief_of_staff
+
+        if not is_chief_of_staff(row):
+            raise HTTPException(status_code=400, detail={"error": "default_agent_has_chats", "hint": agent_ref})
     return row
 
 
@@ -862,11 +868,12 @@ def _live_conversation(rows: list[Any]) -> Any | None:
 
 async def _conversation_payload(s: Any, user: dict) -> dict:
     toolset = await asyncio.to_thread(_run_start_toolset, s, user)
+    title = await asyncio.to_thread(shown_title, s)
     return {
         **(toolset or {}),
         "id": s.id,
         "surface": s.surface.value,
-        "title": s.title,
+        "title": title,
         "agent_id": s.agent_id,
         "memory_off": bool(getattr(s, "memory_off", False) or False),
         "attached_upload_ids": [],
@@ -884,7 +891,7 @@ def _conversation_items(rows: list[Any], live_id: str | None) -> list[dict]:
     return [
         {
             "id": s.id,
-            "title": s.title,
+            "title": shown_title(s),
             "started_at": s.started_at,
             "last_message_at": s.last_message_at,
             "message_count": s.message_count,
@@ -936,6 +943,7 @@ class RunCardFile(BaseModel):
 class RunCardFix(BaseModel):
     label: str
     href: str | None = None
+    reason: str | None = None
 
 
 class RunCardError(BaseModel):
@@ -1031,7 +1039,8 @@ async def list_agent_conversations(
     live_id = live.id if live is not None else None
     earlier = await asyncio.to_thread(_earlier_web_conversations, repo, user, str(agent["id"]))
     asked = await asyncio.to_thread(_app_ask_conversations, repo, user, str(agent["id"]))
-    return {"live_session_id": live_id, "items": _conversation_items([*rows, *earlier, *asked], live_id)}
+    items = await asyncio.to_thread(_conversation_items, [*rows, *earlier, *asked], live_id)
+    return {"live_session_id": live_id, "items": items}
 
 
 def _owned_agent_runs(agent: dict, user: dict) -> bool:
@@ -1430,7 +1439,7 @@ def _project_sessions(
 
     unattended = unattended_session_ids(s.id for s in rows)
     display = resolve_agent_display(user_id, (s.agent_id for s in rows))
-    offered = frozenset(copilot_choice.models())
+    offered = frozenset(option.model for option in copilot_choice.choices()) if copilot_choice.enabled() else None
     statuses = read_session_statuses([s.id for s in rows])
     return [
         _session_row(s, agent_label_cache, subject_of, status=statuses.get(s.id))
@@ -1440,22 +1449,32 @@ def _project_sessions(
     ]
 
 
-def _model_fields(s: Any, display: dict[str, AgentDisplay], offered: frozenset[str]) -> dict:
+def _model_fields(s: Any, display: dict[str, AgentDisplay], offered: frozenset[str] | None) -> dict:
     from app.chat import copilot_choice
 
     shown = display.get(s.agent_id) if s.agent_id else None
     fixed = shown.model if shown is not None and not shown.deleted else None
+    model = None if fixed or offered is None else copilot_choice.chosen_model(s, offered=offered)
     return {
-        "model": None if fixed else copilot_choice.chosen_model(s, offered=offered),
+        "model": model,
+        "model_provider": getattr(s, "model_provider", None) if model is not None else None,
         "agent_model": fixed,
     }
 
 
-def _checked_model_choice(model: str, *, agent_id: str | None, surface: str) -> str:
+def _checked_model_choice(
+    model: str | None, *, model_provider: str | None, agent_id: str | None, surface: str
+) -> str | None:
     from app.chat import copilot_choice
     from src.repositories import agents_repo
 
-    offered = copilot_choice.models()
+    if model is None:
+        if model_provider is not None:
+            raise HTTPException(
+                status_code=422, detail={"kind": "model_not_allowed", "hint": "Choose a model from this provider."}
+            )
+        return None
+    offered = copilot_choice.choices()
     agent = agents_repo().get_by_id(agent_id, include_managed=True) if agent_id else None
     if not offered or agent is None or agent.get("deleted_at") is not None or surface != Surface.WEB.value:
         raise HTTPException(
@@ -1470,10 +1489,15 @@ def _checked_model_choice(model: str, *, agent_id: str | None, surface: str) -> 
             status_code=409,
             detail={"kind": "model_choice_locked", "hint": f"This agent always runs on {agent['model']}."},
         )
-    if model not in offered:
+    allowed = (
+        copilot_choice.ModelChoice(model, model_provider) in offered
+        if model_provider is not None
+        else model in copilot_choice.models()
+    )
+    if not allowed:
         raise HTTPException(
             status_code=422,
-            detail={"kind": "model_not_allowed", "hint": "Choose one of: " + ", ".join(offered)},
+            detail={"kind": "model_not_allowed", "hint": "Choose a model and provider offered in chat."},
         )
     return model
 
@@ -1577,7 +1601,7 @@ def _session_row(
     row = {
         "id": s.id,
         "surface": s.surface.value,
-        "title": s.title,
+        "title": shown_title(s),
         # Raw datetimes, not .isoformat(): DuckDB reads come back naive
         # (clock value UTC), and pre-stringifying bypasses the app's
         # datetime encoder (app/serialization.py) that labels them
@@ -1927,7 +1951,10 @@ def list_sessions(
     if not paged:
         sessions = _without_private_under_view_as(
             _without_hidden_agents(
-                user["id"], repo.list_sessions(user["email"], hide_agent_threads=_hidden_agent_threads())
+                user["id"],
+                repo.list_sessions(
+                    user["email"], hide_agent_threads=_hidden_agent_threads(), keep_main_of=_home_agent_id(user)
+                ),
             ),
             user,
         )
@@ -1974,6 +2001,7 @@ def list_sessions(
         after=after,
         limit=size + 1,
         hide_agent_threads=_hidden_agent_threads(),
+        keep_main_of=_home_agent_id(user),
     )
     more = len(rows) > size
     window = rows[:size]
@@ -2204,6 +2232,10 @@ async def open_in_full_chat(
     source = repo.get_session(chat_id)
     if source is None or source.user_email != user["email"]:
         raise HTTPException(404)
+    from src.sharepoint_access.dependencies import managed_session_files
+
+    if await asyncio.to_thread(managed_session_files, [chat_id]):
+        raise HTTPException(status_code=409, detail="managed_document_conversation_cannot_be_copied")
     if not repo.profile_context_supported:
         raise RequiresPostgresBackend("artifact companion chat (chat_sessions.profile_context)")
     if not is_companion_session(source):
@@ -2410,11 +2442,19 @@ def list_model_choices(user: dict = Depends(require_chat_access)):
     """The models a person may choose for a conversation, and how long a provider keeps a conversation cached."""
     from app.chat import copilot_choice
 
-    return {"models": copilot_choice.models(), "cache_seconds": copilot_choice.CACHE_SECONDS}
+    return {
+        "models": copilot_choice.models(),
+        "choices": [
+            {"model": option.model, "provider": option.provider, "provider_label": option.provider or "Claude"}
+            for option in copilot_choice.choices()
+        ],
+        "cache_seconds": copilot_choice.CACHE_SECONDS,
+    }
 
 
 class SessionModelBody(BaseModel):
     model: str | None = Field(default=None, max_length=128)
+    model_provider: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_-]{0,31}$")
 
 
 @router.put("/sessions/{chat_id}/model", response_model=SessionModelResponse)
@@ -2433,15 +2473,16 @@ def set_session_model(
     if s is None or s.user_email != user["email"]:
         raise HTTPException(404)
     model = body.model.strip() if body.model and body.model.strip() else None
-    if model is not None:
-        model = _checked_model_choice(model, agent_id=s.agent_id, surface=s.surface.value)
+    model = _checked_model_choice(
+        model, model_provider=body.model_provider, agent_id=s.agent_id, surface=s.surface.value
+    )
     if read_executing_turn(chat_id) is not None:
         raise HTTPException(
             status_code=409,
             detail={"kind": "turn_in_progress", "hint": "Wait for the reply to finish, then change the model."},
         )
-    repo.set_model(chat_id, model)
-    return {"id": chat_id, "model": model}
+    repo.set_model(chat_id, model, model_provider=body.model_provider)
+    return {"id": chat_id, "model": model, "model_provider": body.model_provider}
 
 
 class FollowUpSuggestion(BaseModel):
@@ -2461,6 +2502,8 @@ def get_follow_up_suggestion(
     repo = _get_repo(request)
     s = repo.get_session(chat_id)
     if s is None or s.user_email != user["email"]:
+        raise HTTPException(404)
+    if session_audience.hidden_under_view_as(s, user):
         raise HTTPException(404)
     from app.instance_config import get_agent_data_app_access_enabled
 
@@ -2575,9 +2618,7 @@ def submit_feedback(
     if not repo.has_turn(chat_id, body.turn_id):
         raise HTTPException(404, detail="turn not found in this session")
     comment = (body.comment or "").strip() or None
-    from app.switches import switch_value
-
-    reasons = body.reasons if switch_value("quick_choices") else []
+    reasons = body.reasons
     row = feedback_repo.upsert(
         session_id=chat_id,
         turn_id=body.turn_id,
@@ -2773,7 +2814,7 @@ def session_cost(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     repo = _get_repo(request)
     s = repo.get_session(chat_id)
-    if s is None or s.user_email != user["email"]:
+    if s is None or s.user_email != user["email"] or session_audience.hidden_under_view_as(s, user):
         raise HTTPException(404)
     # Uncapped, deliberately: this is ONE conversation's total, and the cap
     # is applied after `GROUP BY (session, model)`, so a session that has run
@@ -2969,7 +3010,7 @@ def _session_owner(chat_id: str) -> tuple[str | None, str]:
     return state.owner, _OWNER_LOCAL if state.owner == this_gw else _OWNER_ELSEWHERE
 
 
-async def _forward_kill_to_owner(chat_id: str, *, reason: str, confirm: bool) -> bool:
+async def forward_kill_to_owner(chat_id: str, *, reason: str, confirm: bool) -> bool:
     """Tear `chat_id` down on the gateway that actually owns it.
 
     The API role has no `chat_manager` at all — sandboxes live in the
@@ -3069,7 +3110,7 @@ async def _kill_quietly(request: Request, chat_id: str, *, reason: str, confirm:
 
     So: locally owned (or nobody else holding it) uses the local manager and
     its result; owned elsewhere — with or without a local manager — goes
-    through `_forward_kill_to_owner`, the one confirm path. `confirm` says
+    through `forward_kill_to_owner`, the one confirm path. `confirm` says
     whether the caller NEEDS that confirmation: the permanent delete does,
     because it is about to remove the only handle on the sandbox; archive
     does not, because its row survives.
@@ -3105,7 +3146,7 @@ async def _kill_quietly(request: Request, chat_id: str, *, reason: str, confirm:
         if mgr is None:
             return True, ""
     elif mgr is None or state == _OWNER_ELSEWHERE:
-        ok = await _forward_kill_to_owner(chat_id, reason=reason, confirm=confirm)
+        ok = await forward_kill_to_owner(chat_id, reason=reason, confirm=confirm)
         return ok, "" if ok else "remote_teardown_unconfirmed"
     try:
         await mgr.kill(chat_id, reason=reason)
@@ -3200,11 +3241,14 @@ async def set_session_archived(
     return {"id": chat_id, "archived": body.archived}
 
 
-def fence_runs_before_teardown(session_ids: list[str], *, user_id: str | None = None) -> None:
+def fence_runs_before_teardown(
+    session_ids: list[str], *, user_id: str | None = None, canceller: str | None = None
+) -> None:
     from src.repositories import agent_runs_repo
+    from src.repositories.agent_runs_pg import SESSION_PURGE_CANCELLER
 
     try:
-        agent_runs_repo().fence_sessions(session_ids, user_id=user_id)
+        agent_runs_repo().fence_sessions(session_ids, user_id=user_id, canceller=canceller or SESSION_PURGE_CANCELLER)
     except RequiresPostgresBackend:
         return
     except Exception:
@@ -3215,8 +3259,10 @@ def fence_runs_before_teardown(session_ids: list[str], *, user_id: str | None = 
         ) from None
 
 
-async def tear_down_for_purge(request: Request, chat_id: str) -> tuple[bool, str]:
-    return await _kill_quietly(request, chat_id, reason=PERMANENT_DELETE_KILL_REASON, confirm=True)
+async def tear_down_for_purge(
+    request: Request, chat_id: str, *, reason: str = PERMANENT_DELETE_KILL_REASON
+) -> tuple[bool, str]:
+    return await _kill_quietly(request, chat_id, reason=reason, confirm=True)
 
 
 @router.delete("/sessions/{chat_id}/permanent", status_code=204)
@@ -3429,6 +3475,8 @@ def _ticket_role(request: Request, chat_id: str, user: dict) -> Literal["owner",
     s = repo.get_session(chat_id)
     if s is None or s.user_email != user["email"]:
         raise HTTPException(404)
+    if session_audience.hidden_under_view_as(s, user):
+        raise HTTPException(404)
     if is_agent_thread(s) and not main_conversation_runnable(s):
         return "revoked"
     return "owner"
@@ -3595,6 +3643,8 @@ def _request_socket_turn_cancel(repo: ChatRepository, chat_id: str, user_email: 
 
 
 async def _cancel_on_socket(ws: WebSocket, mgr: ChatManager, chat_id: str, user_email: str) -> str:
+    if mgr.drop_reaction_turn(chat_id) and not mgr.is_turn_in_flight(chat_id):
+        return "not_running"
     if durable_turns_enabled():
         decisions = await asyncio.to_thread(_request_socket_turn_cancel, ws.app.state.chat_repo, chat_id, user_email)
         if decisions is not None:
@@ -3642,6 +3692,18 @@ async def cancel_turns(
         snapshot = await asyncio.to_thread(turn_snapshot, chat_id, body.turn_ids)
         durable = snapshot is not None and snapshot.tracked
     if not body.turn_ids:
+        mgr = getattr(request.app.state, "chat_manager", None)
+        if mgr is not None and mgr.drop_reaction_turn(chat_id) and not mgr.is_turn_in_flight(chat_id):
+            await asyncio.to_thread(
+                log_safe,
+                user_id=user["id"],
+                action="chat.turn.cancel",
+                resource=f"session:{chat_id}",
+                params={"turn_ids": [], "states": [], "signal": "not_running"},
+            )
+            return TurnCancelResponse(
+                turns=[], durable=False, poll_url=f"/api/chat/sessions/{chat_id}/status", signal="not_running"
+            )
         if durable and await asyncio.to_thread(_conversation_tracked, chat_id):
             raise HTTPException(422, "turn_ids needs at least one turn id for a conversation with durable turns")
         signal = await asyncio.to_thread(_signal_running_turn, chat_id)
@@ -3812,13 +3874,64 @@ async def prepare_session(
     try:
         started = await mgr.prepare_session(chat_id, user["email"])
     except SessionRuntimeUnavailable as exc:
-        raise HTTPException(status_code=409, detail={"error": exc.code, "message": str(exc)}) from exc
+        raise HTTPException(
+            status_code=409, detail={"error": exc.code, "message": str(exc), **session_refusal_detail(exc)}
+        ) from exc
     if started:
         # Only the branch that actually spends something is audited: the
         # deduped calls are the common case (one per focus) and would bury the
         # log in rows describing work nobody did.
         log_safe(user_id=user["id"], action="chat.session.prepare", resource=f"session:{chat_id}")
     return {"started": started}
+
+
+@router.post(
+    "/sessions/{chat_id}/continue-without-plugins",
+    response_model=WithoutPluginsSet,
+    responses={409: {"model": AgentPausedError}},
+)
+async def continue_session_without_plugins(
+    chat_id: str,
+    request: Request,
+    user: dict = Depends(require_chat_access),
+):
+    """Let a conversation whose plugins cannot be checked continue without plugins.
+
+    The answer to a ``session_plugins_unverifiable`` refusal: the next sandbox
+    of this conversation starts with no plugins, and stays that way until its
+    plugin check can run again, when the plugins come back on the next
+    sandbox. Only the conversation's own user can choose it; the choice only
+    takes plugins away. Reconnect or send the message again afterwards.
+    A conversation whose agent is paused because its owner's account is
+    deactivated answers 409 ``agent_owner_deactivated``: without plugins its
+    next turn is still refused, so only a retry after the fix helps. A
+    conversation whose agent was deleted answers 409 ``agent_deleted``.
+    """
+    from app.auth.run_identity import OWNER_DEACTIVATED
+    from app.chat.workdir import continue_without_plugins
+
+    _reject_restricted_principal(user, "continue a conversation without plugins")
+    await asyncio.to_thread(_require_own_session, request, chat_id, user["email"])
+    if await asyncio.to_thread(_session_agent_deleted, request, chat_id):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "kind": "agent_deleted",
+                "message": "This conversation's agent was deleted. Its history remains readable; "
+                "start a new conversation to keep working.",
+            },
+        )
+    if await asyncio.to_thread(_session_agent_owner_block, request, chat_id, user["email"]) == OWNER_DEACTIVATED:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "kind": OWNER_DEACTIVATED,
+                "message": "This agent is paused: its owner's account is deactivated. An admin can reactivate "
+                "the owner's account or move the agent to a new owner.",
+            },
+        )
+    await asyncio.to_thread(continue_without_plugins, request.app.state.chat_data_dir, chat_id)
+    return {"without_plugins": True}
 
 
 def _message_sources(
@@ -3831,6 +3944,8 @@ def _message_sources(
     prior_uses: list[Any] | None = None,
     subject_ref: str | None = None,
     record_resolver: RecordClaimResolver | None = None,
+    brain_resolver: BrainSourceResolver | None = None,
+    read_scope: Callable[[], ReadScope] | None = None,
 ) -> dict:
     """The verdict for one assistant message, with a `document:` claim's
     ``url`` resolved for THIS reader (see app/chat/document_links.py) — the
@@ -3853,13 +3968,21 @@ def _message_sources(
     attach_card(sources, m.content or "", getattr(m, "created_at", None))
     attach_cant_help(sources, m.content or "")
     if any(c.get("kind") == "document" for c in sources.get("claims", [])):
-        attach_document_urls(sources, user, read_scope_for_request(user))
+        attach_document_urls(sources, user, read_scope() if read_scope is not None else read_scope_for_request(user))
     attach_record_sources(
         sources,
         user,
         getattr(m, "session_id", None),
         as_of=getattr(m, "created_at", None),
         resolver=record_resolver,
+    )
+    attach_brain_sources(
+        sources,
+        m.content,
+        getattr(m, "parts", None),
+        brain_resolver or BrainSourceResolver(user),
+        as_of=getattr(m, "created_at", None),
+        chat_id=getattr(m, "session_id", None),
     )
     # The artifacts this answer was built from (#2983) — from the row's own
     # tool record, resolved for THIS reader under the agent read rule; a
@@ -4023,6 +4146,8 @@ def _message_row(
     prior_uses: list[Any] | None = None,
     subject_ref: str | None = None,
     record_resolver: RecordClaimResolver | None = None,
+    brain_resolver: BrainSourceResolver | None = None,
+    read_scope: Callable[[], ReadScope] | None = None,
 ) -> dict:
     return {
         "id": m.id,
@@ -4067,6 +4192,8 @@ def _message_row(
                     prior_uses,
                     subject_ref,
                     record_resolver,
+                    brain_resolver,
+                    read_scope,
                 )
             }
             if m.role == "assistant"
@@ -4137,6 +4264,7 @@ def _message_rows(
     stamp_artifacts: bool = True,
     stamp_any_row: bool = False,
     files_by_turn: dict[str, list[dict]] | None = None,
+    seed_messages: list[Any] | None = None,
 ) -> list[dict]:
     """One row per message, oldest first, each assistant row's `sources`
     verdict checked against every EARLIER assistant message's tool activity
@@ -4173,6 +4301,10 @@ def _message_rows(
     prior_tool_results: list[Any] = list(seed_tool_results or [])
     artifact_cache = ArtifactResolver(user)
     record_resolver = RecordClaimResolver(user, getattr(rows[0], "session_id", None) if rows else None)
+    brain_resolver = BrainSourceResolver(user)
+    read_scope = functools.cache(lambda: read_scope_for_request(user))
+    for earlier in seed_messages or []:
+        brain_resolver.note(earlier)
     out: list[dict] = []
     prior_uses: list[Any] = list(seed_artifact_uses or [])
     user_text: str | None = None
@@ -4191,6 +4323,8 @@ def _message_rows(
                 prior_uses,
                 subject_ref,
                 record_resolver,
+                brain_resolver,
+                read_scope,
             )
         )
         if m.role == "user" and m.id in instruction_events:
@@ -4198,6 +4332,7 @@ def _message_rows(
         if m.id in question_cards:
             out[-1]["agent_question"] = question_cards[m.id]
         extend_tool_history(m, prior_tool_calls, prior_tool_results)
+        brain_resolver.note(m)
         if m.role == "user":
             user_text = m.content
         elif m.role == "assistant":
@@ -4271,6 +4406,7 @@ def _backward_page(s: Any, user: dict, *, cursor: str | None, limit: int | None)
     seed_tool_calls: list[Any] = []
     seed_tool_results: list[Any] = []
     seed_artifact_uses: list[Any] = []
+    seed_messages: list[Any] = []
     if rows and more:
         from app.chat.artifact_sources import artifact_uses, read_uses
         from app.chat.message_parts import extend_tool_history
@@ -4280,6 +4416,7 @@ def _backward_page(s: Any, user: dict, *, cursor: str | None, limit: int | None)
             before_id=rows[0].id,
             limit=_BACKWARD_SEED_MESSAGES,
         )
+        seed_messages = list(preceding)
         for m in preceding:
             extend_tool_history(m, seed_tool_calls, seed_tool_results)
             if getattr(m, "role", None) == "assistant":
@@ -4301,6 +4438,7 @@ def _backward_page(s: Any, user: dict, *, cursor: str | None, limit: int | None)
         stamp_artifacts=newest,
         stamp_any_row=newest,
         files_by_turn=_files_by_turn(s.id) if s.user_email == user["email"] else {},
+        seed_messages=seed_messages,
     )
     body: dict[str, Any] = {
         "messages": page,
@@ -4395,6 +4533,7 @@ def list_messages(
                 history_rows=list(reversed(recent)),
                 subject_ref=_artifact_subject_ref(s),
                 files_by_turn=files_by_turn,
+                seed_messages=messages_at_or_before(after_id, recent),
             )
         rows = repo.list_messages(chat_id)
         return _message_rows(
@@ -4556,7 +4695,13 @@ WS_CLOSE_SANDBOX_START_FAILED = 4513
 
 async def _close_session_runtime_unavailable(ws: WebSocket, chat_id: str, exc: SessionRuntimeUnavailable) -> None:
     try:
-        frame = {"type": "error", "kind": exc.code, "message": str(exc), "persisted": exc.persisted}
+        frame = {
+            "type": "error",
+            "kind": exc.code,
+            "message": str(exc),
+            "persisted": exc.persisted,
+            **session_refusal_detail(exc),
+        }
         if exc.client_msg_id:
             frame["client_msg_id"] = exc.client_msg_id
         if exc.persisted_message_id:
@@ -4885,6 +5030,24 @@ def _session_agent_block(repo: Any, chat_id: str, sender_email: str) -> tuple[st
         return None, None
 
 
+def _session_agent_owner_block(request: Request, chat_id: str, user_email: str) -> str | None:
+    return _session_agent_block(_get_repo(request), chat_id, user_email)[0]
+
+
+def _session_agent_deleted(request: Request, chat_id: str) -> bool:
+    repo = _get_repo(request)
+    try:
+        session = repo.get_session(chat_id) if repo is not None else None
+        agent_id = getattr(session, "agent_id", None) if session is not None else None
+        if not agent_id:
+            return False
+        agent = agents_repo().get_by_id(str(agent_id), include_managed=True)
+    except Exception:
+        logger.warning("chat: could not check whether the agent of %s was deleted", chat_id, exc_info=True)
+        return False
+    return agent is None or agent.get("deleted_at") is not None
+
+
 _PAUSE_RECHECK_S = 30.0
 
 
@@ -4961,7 +5124,7 @@ def _text_replying_to(repo: Any, chat_id: str, user_email: str, raw: Any, text: 
     parsed = reply_context.allowed(repo, chat_id, user_email, raw)
     if parsed is None:
         return text
-    return reply_context.compose(parsed[0], parsed[1], text)
+    return reply_context.compose(parsed[0], parsed[1], text, own=parsed[2])
 
 
 def _text_about_day(repo: Any, chat_id: str, user_email: str, raw: Any, text: str) -> str:
@@ -5018,6 +5181,7 @@ async def _submit_with_selection(
     client_msg_id: str | None,
     raw_artifacts: Any,
     budget: _RefusalBudget | None,
+    presentation: str | None = None,
 ) -> None:
     from app.chat.artifact_selection_images import SelectionImageStaging
 
@@ -5039,7 +5203,14 @@ async def _submit_with_selection(
         if composed is None:
             return
         await _deliver_user_msg(
-            ws, mgr, chat_id, composed, sender_email=user_email, client_msg_id=client_msg_id, outcome=outcome
+            ws,
+            mgr,
+            chat_id,
+            composed,
+            sender_email=user_email,
+            client_msg_id=client_msg_id,
+            outcome=outcome,
+            presentation=presentation,
         )
     finally:
         if staging is not None:
@@ -5075,6 +5246,18 @@ async def _computer_start_heartbeat(ws: WebSocket, mgr: Any, chat_id: str, stop:
             continue
 
 
+def _persisted_turn_id(ws: WebSocket, chat_id: str, client_msg_id: str | None) -> str | None:
+    if not client_msg_id:
+        return None
+    try:
+        row = ws.app.state.chat_repo.get_message_by_client_msg_id(chat_id, client_msg_id)
+    except Exception:
+        logger.warning("could not read the turn of a delivered message in %s", chat_id, exc_info=True)
+        return None
+    turn_id = getattr(row, "turn_id", None) if row is not None else None
+    return turn_id if isinstance(turn_id, str) and turn_id else None
+
+
 async def _deliver_user_msg(
     ws: WebSocket,
     mgr: Any,
@@ -5084,6 +5267,7 @@ async def _deliver_user_msg(
     sender_email: str,
     client_msg_id: str | None,
     outcome: dict[str, bool] | None = None,
+    presentation: str | None = None,
 ) -> None:
     """Hand one ``user_msg`` frame to the manager and answer its fate on the
     SAME socket — used by the owner's ``ws_stream``. Up to 30 s of ``SessionNotFound`` retries while a sandbox boots;
@@ -5107,7 +5291,11 @@ async def _deliver_user_msg(
         attempts_left -= 1
         try:
             message_id = await mgr.send_user_message(
-                chat_id, text, sender_email=sender_email, client_msg_id=client_msg_id
+                chat_id,
+                text,
+                sender_email=sender_email,
+                client_msg_id=client_msg_id,
+                **({"presentation": presentation} if presentation is not None else {}),
             )
         except SessionNotFound:
             waiting_on = "runner"
@@ -5292,8 +5480,12 @@ async def _deliver_user_msg(
             ack["client_msg_id"] = client_msg_id
         if message_id and outcome is not None:
             outcome["persisted"] = True
+        turn_id: str | None = None
         if message_id:
             ack["message_id"] = message_id
+            turn_id = await asyncio.to_thread(_persisted_turn_id, ws, chat_id, client_msg_id)
+            if turn_id:
+                ack["turn_id"] = turn_id
         else:
             # The claim dropped this submit as a duplicate of one already
             # persisted (a resend of a restored draft whose original landed
@@ -5308,6 +5500,7 @@ async def _deliver_user_msg(
                     sender_email=sender_email,
                     message_id=message_id,
                     client_msg_id=client_msg_id,
+                    turn_id=turn_id,
                 )
             except Exception:
                 logger.warning("user message echo failed for %s", chat_id, exc_info=True)
@@ -5337,11 +5530,7 @@ async def _deliver_user_msg(
 
 
 def _approval_change(frame: dict) -> str:
-    from app.switches import switch_value
-
     change = frame.get("change")
-    if not switch_value("quick_choices"):
-        return ""
     return change if isinstance(change, str) else ""
 
 
@@ -5404,7 +5593,15 @@ async def _read_during_attach(
         for task in (reading, attaching):
             if not task.done():
                 task.cancel()
-        await asyncio.gather(reading, attaching, return_exceptions=True)
+        with anyio.CancelScope(shield=True):
+            try:
+                await asyncio.wait({reading, attaching})
+            except asyncio.CancelledError:
+                await asyncio.wait({reading, attaching})
+                raise
+        for task in (reading, attaching):
+            if not task.cancelled():
+                task.exception()
 
 
 def _release_selection_after_admission(staging: SelectionImageStaging, completion: Future[Admission]) -> None:
@@ -5490,7 +5687,7 @@ async def _admit_on_socket(
         for key in ("artifacts", "selection", "reply_to_run_id", "about", "reply_to")
         if frame.get(key) is not None
     }
-    reply: tuple[str, str] | None = None
+    reply: tuple[str, str, bool] | None = None
     if "reply_to" in dispatch:
         from app.chat.reply_context import descriptor
         from app.chat.reply_context import parse as parse_reply
@@ -5499,7 +5696,7 @@ async def _admit_on_socket(
         if reply is None:
             del dispatch["reply_to"]
         else:
-            dispatch["reply_to"] = descriptor(*reply)
+            dispatch["reply_to"] = descriptor(reply[0], reply[1])
     raw_copy = frame.get("working_copy")
     if raw_copy is not None:
         from app.chat import working_copy
@@ -5528,7 +5725,7 @@ async def _admit_on_socket(
         )
         if existing is None:
             if reply is not None:
-                quoted = {"turn_id": reply[0], "text": reply[1]}
+                quoted = {"turn_id": reply[0], "text": reply[1], "own": reply[2]}
                 text = await asyncio.to_thread(_text_replying_to, repo, chat_id, user_email, quoted, text)
             if frame.get("reply_to_run_id"):
                 text = await asyncio.to_thread(
@@ -5616,6 +5813,7 @@ async def _admit_on_socket(
                         sender_email=user_email,
                         message_id=receipt.message_id,
                         client_msg_id=client_id,
+                        turn_id=receipt.turn_id,
                     )
                 except Exception:
                     logger.warning("user message echo failed for %s", chat_id, exc_info=True)
@@ -5664,6 +5862,12 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
         await ws.close(code=4401, reason="invalid_or_expired_ticket")
         return
     chat_id_v, user_email, by_person, by_agent, answered_from = consumed
+
+    from src.sharepoint_access.dependencies import managed_session_files
+
+    if await asyncio.to_thread(managed_session_files, [chat_id_v]):
+        await ws.close(code=4403, reason="managed_documents_require_direct_read")
+        return
 
     await ws.accept()
     mgr: ChatManager = ws.app.state.chat_manager
@@ -5789,6 +5993,7 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                         client_msg_id=client_msg_id,
                         raw_artifacts=frame.get("artifacts"),
                         budget=refusal_budget,
+                        presentation=presentation_parse(frame.get("presentation")),
                     )
                 elif kind == "steer":
                     await _steer_on_socket(ws, mgr, chat_id_v, user_email, frame)

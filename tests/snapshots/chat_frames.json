@@ -472,6 +472,21 @@
       "AnswerSources": {
         "additionalProperties": false,
         "properties": {
+          "brain": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/BrainSource"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Brain"
+          },
           "cant_help": {
             "anyOf": [
               {
@@ -637,6 +652,18 @@
             "default": null,
             "title": "Command Cut"
           },
+          "decidable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Decidable"
+          },
           "durable": {
             "anyOf": [
               {
@@ -660,6 +687,18 @@
             ],
             "default": null,
             "title": "Id"
+          },
+          "owner_check": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Owner Check"
           },
           "parked": {
             "anyOf": [
@@ -1239,6 +1278,61 @@
           "run_id"
         ],
         "title": "BackgroundResultReadyFrame",
+        "type": "object"
+      },
+      "BrainSource": {
+        "additionalProperties": false,
+        "properties": {
+          "changed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Changed At"
+          },
+          "page_id": {
+            "title": "Page Id",
+            "type": "string"
+          },
+          "taught_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Taught By"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Url"
+          }
+        },
+        "required": [
+          "page_id",
+          "title"
+        ],
+        "title": "BrainSource",
         "type": "object"
       },
       "CancelFrame": {
@@ -1895,6 +1989,21 @@
         "additionalProperties": false,
         "description": "A refusal or a failed turn; ``kind`` names which, ``persisted`` whether the submit was kept.",
         "properties": {
+          "actions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Actions"
+          },
           "auto_respawn": {
             "anyOf": [
               {
@@ -1919,6 +2028,18 @@
             "default": null,
             "title": "Card State"
           },
+          "cause": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cause"
+          },
           "client_msg_id": {
             "anyOf": [
               {
@@ -1930,6 +2051,18 @@
             ],
             "default": null,
             "title": "Client Msg Id"
+          },
+          "fixed_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Fixed By"
           },
           "id": {
             "anyOf": [
@@ -2276,6 +2409,18 @@
             ],
             "default": null,
             "title": "Seq"
+          },
+          "turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Turn Id"
           },
           "type": {
             "const": "user_msg",

@@ -1,6 +1,6 @@
 name: Release regression
 
-run-name: Release regression ${{ inputs.candidate_tag }}
+run-name: Release regression ${{ inputs.candidate_tag }} on ${{ inputs.target }}
 
 on:
   workflow_dispatch:
@@ -17,6 +17,14 @@ on:
         description: "The commit the candidate was built from (40 hex characters)"
         type: string
         required: true
+      target:
+        description: "Where the candidate runs: rc-qa for a release candidate, daily for the daily build"
+        type: choice
+        options:
+          - rc-qa
+          - daily
+        default: rc-qa
+        required: true
 
 permissions:
   contents: read
@@ -29,8 +37,14 @@ env:
   CANDIDATE_TAG: ${{ inputs.candidate_tag }}
   CANDIDATE_DIGEST: ${{ inputs.candidate_digest }}
   CANDIDATE_COMMIT: ${{ inputs.candidate_commit }}
+  RC_TARGET: ${{ inputs.target }}
+  RC_RUN_KIND: ${{ inputs.target == 'daily' && 'daily' || 'release' }}
+  RC_RUN_TITLE: ${{ inputs.target == 'daily' && 'Daily regression' || 'Release regression' }}
   RC_TEST_TIMEOUT_MINUTES: "120"
   RC_PURGE_TIMEOUT_MINUTES: "10"
+  RC_BROWSER_REPOSITORY: ghcr.io/keboola/agnes-rc-ui-browsers
+  RC_BROWSER_PULL_TIMEOUT_MINUTES: "10"
+  RC_BROWSER_PYTHON: "3.13"
   RC_LLM: "1"
   RC_VOLUME: heavy
   RC_UI_BROWSERS: chromium,firefox,webkit
@@ -49,6 +63,13 @@ env:
   RC_ARTIFACT_RETENTION_DAYS: "30"
   RC_LAST_GREEN_RETENTION_DAYS: "90"
   RC_PYYAML_VERSION: "6.0.3"
+  RC_LINEAR_TEAM_KEY: TEAG
+  RC_LINEAR_PARENT_LABELS: "QA,Bug"
+  RC_LINEAR_CHILD_LABELS: "QA,Bug"
+  RC_LINEAR_CLASSES: "regression,pre_existing,new_coverage,upgrade"
+  RC_LINEAR_MAX_NEW: "15"
+  RC_LINEAR_UPGRADE_DOMAIN: "domain:operation"
+  RC_LINEAR_TIMEOUT_S: "30"
 
 jobs:
   readiness:
@@ -71,11 +92,31 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Refuse a daily run while a release holds it
+        if: inputs.target == 'daily'
+        env:
+          RC_DAILY_HOLD: ${{ vars.RC_DAILY_HOLD }}
+        run: |
+          set -euo pipefail
+          if [ "${RC_DAILY_HOLD}" = "none" ]; then
+            exit 0
+          fi
+          if [[ ! "${RC_DAILY_HOLD}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || ! until="$(date -u -d "${RC_DAILY_HOLD}" +%s)"; then
+            echo "::error::RC_DAILY_HOLD is '${RC_DAILY_HOLD}', neither none nor a UTC time YYYY-MM-DDTHH:MM:SSZ"
+            exit 1
+          fi
+          if [ "$(date -u +%s)" -lt "${until}" ]; then
+            echo "::error::a release holds the daily regression until ${RC_DAILY_HOLD} (RC_DAILY_HOLD); a daily run must not touch qa-baseline now"
+            exit 1
+          fi
+
       - name: Refuse malformed inputs and missing configuration
         id: config
         env:
-          RC_QA_URL: ${{ vars.RC_QA_URL }}
-          RC_QA_ADMIN_PAT: ${{ secrets.RC_QA_ADMIN_PAT }}
+          RC_QA_URL: ${{ inputs.target == 'rc-qa' && vars.RC_QA_URL || '' }}
+          RC_QA_ADMIN_PAT: ${{ inputs.target == 'rc-qa' && secrets.RC_QA_ADMIN_PAT || '' }}
+          RC_DAILY_URL: ${{ inputs.target == 'daily' && vars.RC_DAILY_URL || '' }}
+          RC_DAILY_ADMIN_PAT: ${{ inputs.target == 'daily' && secrets.RC_DAILY_ADMIN_PAT || '' }}
           RC_BASELINE_URL: ${{ vars.RC_BASELINE_URL }}
           RC_BASELINE_ADMIN_PAT: ${{ secrets.RC_BASELINE_ADMIN_PAT }}
         run: |
@@ -84,18 +125,23 @@ jobs:
           status=0
           python3 scripts/rc/candidate_inputs.py --candidate-tag "${CANDIDATE_TAG}" \
             --candidate-digest "${CANDIDATE_DIGEST}" --candidate-commit "${CANDIDATE_COMMIT}" || status=1
-          python3 scripts/rc/require_config.py --https-var RC_QA_URL --https-var RC_BASELINE_URL \
-            --secret RC_QA_ADMIN_PAT --secret RC_BASELINE_ADMIN_PAT \
-            --purpose "the release regression" || status=1
+          case "${RC_TARGET}" in
+            daily) candidate=RC_DAILY ;;
+            rc-qa) candidate=RC_QA ;;
+            *) echo "::error::target must be rc-qa or daily, got '${RC_TARGET}'"; exit 1 ;;
+          esac
+          python3 scripts/rc/require_config.py --https-var "${candidate}_URL" --https-var RC_BASELINE_URL \
+            --secret "${candidate}_ADMIN_PAT" --secret RC_BASELINE_ADMIN_PAT \
+            --purpose "the ${RC_RUN_TITLE,,}" || status=1
           exit "${status}"
 
-      - name: Require rc-qa to run the candidate
+      - name: Require the target instance to run the candidate
         id: version
         env:
-          RC_QA_URL: ${{ vars.RC_QA_URL }}
+          RC_CANDIDATE_URL: ${{ inputs.target == 'daily' && vars.RC_DAILY_URL || inputs.target == 'rc-qa' && vars.RC_QA_URL || '' }}
         run: |
           set -euo pipefail
-          python3 scripts/rc/instance_version.py --url "${RC_QA_URL}" --out "${OUT}/s0/version-rc-qa.json" \
+          python3 scripts/rc/instance_version.py --url "${RC_CANDIDATE_URL}" --out "${OUT}/s0/version-${RC_TARGET}.json" \
             --expect-build-tag "${CANDIDATE_TAG}" --digest "${CANDIDATE_DIGEST}" \
             --attempts "${RC_VERSION_ATTEMPTS}" --delay-s "${RC_VERSION_DELAY_S}" --timeout-s "${RC_VERSION_TIMEOUT_S}"
 
@@ -247,7 +293,7 @@ jobs:
             fi
           }
           check "the check of the inputs and the configuration" "${CONFIG}"
-          check "the check that rc-qa runs the candidate" "${VERSION_CHECK}"
+          check "the check that ${RC_TARGET} runs the candidate" "${VERSION_CHECK}"
           check "reading the release qa-baseline runs" "${PREV}"
           check "the check that the candidate carries the release regression (its release branch was cut before tests/remote/shards.yaml reached it)" "${CARRIES}"
           check "checking out the previous release" "${PREVIOUS_CHECKOUT}"
@@ -321,11 +367,11 @@ jobs:
         working-directory: candidate
         run: scripts/ci/install-from-lock.sh dev server
 
-      - name: Remove what earlier attempts of this run left on rc-qa
+      - name: Remove what earlier attempts of this run left on the target instance
         continue-on-error: true
         env:
-          AGNES_RC_URL: ${{ vars.RC_QA_URL }}
-          AGNES_RC_TOKEN: ${{ secrets.RC_QA_ADMIN_PAT }}
+          AGNES_RC_URL: ${{ inputs.target == 'daily' && vars.RC_DAILY_URL || inputs.target == 'rc-qa' && vars.RC_QA_URL || '' }}
+          AGNES_RC_TOKEN: ${{ inputs.target == 'daily' && secrets.RC_DAILY_ADMIN_PAT || inputs.target == 'rc-qa' && secrets.RC_QA_ADMIN_PAT || '' }}
         working-directory: candidate
         run: |
           set -euo pipefail
@@ -345,11 +391,11 @@ jobs:
             AGNES_RC_RUN_ID="gh-${GITHUB_RUN_ID}-${attempt}" python -m tests.remote._purge
           done
 
-      - name: Align rc-qa with the profile and fingerprint it
+      - name: Align the target instance with the profile and fingerprint it
         id: align_candidate
         env:
-          AGNES_RC_URL: ${{ vars.RC_QA_URL }}
-          AGNES_RC_TOKEN: ${{ secrets.RC_QA_ADMIN_PAT }}
+          AGNES_RC_URL: ${{ inputs.target == 'daily' && vars.RC_DAILY_URL || inputs.target == 'rc-qa' && vars.RC_QA_URL || '' }}
+          AGNES_RC_TOKEN: ${{ inputs.target == 'daily' && secrets.RC_DAILY_ADMIN_PAT || inputs.target == 'rc-qa' && secrets.RC_QA_ADMIN_PAT || '' }}
         run: |
           set -uo pipefail
           mkdir -p "${OUT}/s1"
@@ -398,7 +444,7 @@ jobs:
           fi
           pending='[]'
           if [ "${CANDIDATE_EXIT}" = "3" ]; then
-            pending="$(jq -c '. + ["profile applied, restart pending on rc-qa"]' <<< "${pending}")"
+            pending="$(jq -c --arg target "${RC_TARGET}" '. + ["profile applied, restart pending on " + $target]' <<< "${pending}")"
           fi
           if [ "${BASELINE_EXIT}" = "3" ]; then
             pending="$(jq -c '. + ["profile applied, restart pending on qa-baseline"]' <<< "${pending}")"
@@ -438,6 +484,7 @@ jobs:
     timeout-minutes: 150
     permissions:
       contents: read
+      packages: read
     strategy:
       fail-fast: false
       matrix:
@@ -449,7 +496,7 @@ jobs:
       SHARD_PATHS: ${{ matrix.shard.paths }}
       SHARD_MARKERS: ${{ matrix.shard.markers }}
       RESULT_DIR: rc-out/s3/${{ matrix.instance }}/${{ matrix.shard.shard }}
-      AGNES_RC_URL: ${{ matrix.instance == 'candidate' && vars.RC_QA_URL || vars.RC_BASELINE_URL }}
+      AGNES_RC_URL: ${{ matrix.instance == 'baseline' && vars.RC_BASELINE_URL || matrix.instance == 'candidate' && inputs.target == 'daily' && vars.RC_DAILY_URL || matrix.instance == 'candidate' && inputs.target == 'rc-qa' && vars.RC_QA_URL || '' }}
       AGNES_RC_RUN_ID: gh-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.instance == 'candidate' && 'cand' || 'base' }}-${{ matrix.shard.shard }}
     steps:
       - name: Check out the workflow's scripts
@@ -460,8 +507,8 @@ jobs:
       - name: Refuse missing configuration
         id: config
         env:
-          RC_INSTANCE_URL: ${{ matrix.instance == 'candidate' && vars.RC_QA_URL || vars.RC_BASELINE_URL }}
-          RC_INSTANCE_ADMIN_PAT: ${{ matrix.instance == 'candidate' && secrets.RC_QA_ADMIN_PAT || secrets.RC_BASELINE_ADMIN_PAT }}
+          RC_INSTANCE_URL: ${{ matrix.instance == 'baseline' && vars.RC_BASELINE_URL || matrix.instance == 'candidate' && inputs.target == 'daily' && vars.RC_DAILY_URL || matrix.instance == 'candidate' && inputs.target == 'rc-qa' && vars.RC_QA_URL || '' }}
+          RC_INSTANCE_ADMIN_PAT: ${{ matrix.instance == 'baseline' && secrets.RC_BASELINE_ADMIN_PAT || matrix.instance == 'candidate' && inputs.target == 'daily' && secrets.RC_DAILY_ADMIN_PAT || matrix.instance == 'candidate' && inputs.target == 'rc-qa' && secrets.RC_QA_ADMIN_PAT || '' }}
         run: |
           set -euo pipefail
           mkdir -p "${RESULT_DIR}"
@@ -483,18 +530,30 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
 
-      - name: Install the suite from the candidate's lock
-        id: install
-        working-directory: candidate
-        run: scripts/ci/install-from-lock.sh dev server
-
-      - name: Install the browsers
+      - name: Pull the browser image
+        id: browsers
         if: matrix.shard.shard == 'ui'
-        working-directory: candidate
+        timeout-minutes: ${{ fromJSON(env.RC_BROWSER_PULL_TIMEOUT_MINUTES) }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          # shellcheck disable=SC2046
-          python -m playwright install --with-deps $(tr ',' ' ' <<< "${RC_UI_BROWSERS}")
+          image="$(python3 scripts/rc/browser_image.py --repository "${RC_BROWSER_REPOSITORY}" --lock candidate/uv.lock)"
+          DOCKER_CONFIG="$(mktemp -d)"
+          export DOCKER_CONFIG
+          trap 'rm -rf "${DOCKER_CONFIG}"' EXIT
+          printf '%s' "${GH_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
+          if ! docker pull --quiet "${image}"; then
+            echo "::error::could not pull the browser image ${image}; if it is not published, run the workflow rc-ui-browsers.yml with ref ${CANDIDATE_COMMIT}"
+            exit 1
+          fi
+          echo "image=${image}" >> "${GITHUB_OUTPUT}"
+
+      - name: Install the suite from the candidate's lock
+        id: install
+        if: ${{ !cancelled() }}
+        working-directory: candidate
+        run: scripts/ci/install-from-lock.sh dev server
 
       - name: Install the Codex CLI
         if: matrix.shard.shard == 'codex'
@@ -503,21 +562,30 @@ jobs:
           npm install --prefix "${RUNNER_TEMP}/codex" "@openai/codex@${RC_CODEX_VERSION}"
           echo "${RUNNER_TEMP}/codex/node_modules/.bin" >> "${GITHUB_PATH}"
 
+      - name: Prepare the suite in the browser image
+        if: steps.browsers.outputs.image != ''
+        timeout-minutes: ${{ fromJSON(env.RC_BROWSER_PULL_TIMEOUT_MINUTES) }}
+        working-directory: candidate
+        env:
+          BROWSER_IMAGE: ${{ steps.browsers.outputs.image }}
+        run: '"${GITHUB_WORKSPACE}/scripts/rc/run_in_browser_image.sh" true'
+
       - name: Run the shard
         id: pytest
         continue-on-error: true
         timeout-minutes: ${{ fromJSON(env.RC_TEST_TIMEOUT_MINUTES) }}
         working-directory: candidate
         env:
-          AGNES_RC_TOKEN: ${{ matrix.instance == 'candidate' && secrets.RC_QA_ADMIN_PAT || secrets.RC_BASELINE_ADMIN_PAT }}
+          AGNES_RC_TOKEN: ${{ matrix.instance == 'baseline' && secrets.RC_BASELINE_ADMIN_PAT || matrix.instance == 'candidate' && inputs.target == 'daily' && secrets.RC_DAILY_ADMIN_PAT || matrix.instance == 'candidate' && inputs.target == 'rc-qa' && secrets.RC_QA_ADMIN_PAT || '' }}
           AGNES_RC_LLM: ${{ env.RC_LLM }}
           AGNES_RC_VOLUME: ${{ env.RC_VOLUME }}
           AGNES_RC_UI_BROWSERS: ${{ env.RC_UI_BROWSERS }}
+          BROWSER_IMAGE: ${{ steps.browsers.outputs.image }}
         run: |
           set -uo pipefail
           code=0
           # shellcheck disable=SC2086
-          pytest ${SHARD_PATHS} -m "${SHARD_MARKERS}" -p no:cacheprovider \
+          "${GITHUB_WORKSPACE}/scripts/rc/run_in_browser_image.sh" pytest ${SHARD_PATHS} -m "${SHARD_MARKERS}" -p no:cacheprovider \
             --junitxml="${GITHUB_WORKSPACE}/${RESULT_DIR}/junit.xml" || code=$?
           echo "exit=${code}" >> "${GITHUB_OUTPUT}"
 
@@ -527,7 +595,7 @@ jobs:
         timeout-minutes: ${{ fromJSON(env.RC_PURGE_TIMEOUT_MINUTES) }}
         working-directory: candidate
         env:
-          AGNES_RC_TOKEN: ${{ matrix.instance == 'candidate' && secrets.RC_QA_ADMIN_PAT || secrets.RC_BASELINE_ADMIN_PAT }}
+          AGNES_RC_TOKEN: ${{ matrix.instance == 'baseline' && secrets.RC_BASELINE_ADMIN_PAT || matrix.instance == 'candidate' && inputs.target == 'daily' && secrets.RC_DAILY_ADMIN_PAT || matrix.instance == 'candidate' && inputs.target == 'rc-qa' && secrets.RC_QA_ADMIN_PAT || '' }}
         run: |
           set -euo pipefail
           python -m tests.remote._purge || { echo "::warning::the purge left objects of ${AGNES_RC_RUN_ID} on the instance"; exit 1; }
@@ -608,7 +676,7 @@ jobs:
       SHARD_PATHS: ${{ matrix.shard.paths }}
       SHARD_MARKERS: ${{ matrix.shard.markers }}
       RESULT_DIR: rc-out/s3/${{ matrix.instance }}/${{ matrix.shard.shard }}
-      AGNES_RC_URL: ${{ matrix.instance == 'candidate' && vars.RC_QA_URL || vars.RC_BASELINE_URL }}
+      AGNES_RC_URL: ${{ matrix.instance == 'baseline' && vars.RC_BASELINE_URL || matrix.instance == 'candidate' && inputs.target == 'daily' && vars.RC_DAILY_URL || matrix.instance == 'candidate' && inputs.target == 'rc-qa' && vars.RC_QA_URL || '' }}
       AGNES_RC_RUN_ID: gh-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.instance == 'candidate' && 'cand' || 'base' }}-${{ matrix.shard.shard }}
     steps:
       - name: Check out the workflow's scripts
@@ -619,8 +687,8 @@ jobs:
       - name: Refuse missing configuration
         id: config
         env:
-          RC_INSTANCE_URL: ${{ matrix.instance == 'candidate' && vars.RC_QA_URL || vars.RC_BASELINE_URL }}
-          RC_INSTANCE_ADMIN_PAT: ${{ matrix.instance == 'candidate' && secrets.RC_QA_ADMIN_PAT || secrets.RC_BASELINE_ADMIN_PAT }}
+          RC_INSTANCE_URL: ${{ matrix.instance == 'baseline' && vars.RC_BASELINE_URL || matrix.instance == 'candidate' && inputs.target == 'daily' && vars.RC_DAILY_URL || matrix.instance == 'candidate' && inputs.target == 'rc-qa' && vars.RC_QA_URL || '' }}
+          RC_INSTANCE_ADMIN_PAT: ${{ matrix.instance == 'baseline' && secrets.RC_BASELINE_ADMIN_PAT || matrix.instance == 'candidate' && inputs.target == 'daily' && secrets.RC_DAILY_ADMIN_PAT || matrix.instance == 'candidate' && inputs.target == 'rc-qa' && secrets.RC_QA_ADMIN_PAT || '' }}
         run: |
           set -euo pipefail
           mkdir -p "${RESULT_DIR}"
@@ -653,7 +721,7 @@ jobs:
         timeout-minutes: ${{ fromJSON(env.RC_TEST_TIMEOUT_MINUTES) }}
         working-directory: candidate
         env:
-          AGNES_RC_TOKEN: ${{ matrix.instance == 'candidate' && secrets.RC_QA_ADMIN_PAT || secrets.RC_BASELINE_ADMIN_PAT }}
+          AGNES_RC_TOKEN: ${{ matrix.instance == 'baseline' && secrets.RC_BASELINE_ADMIN_PAT || matrix.instance == 'candidate' && inputs.target == 'daily' && secrets.RC_DAILY_ADMIN_PAT || matrix.instance == 'candidate' && inputs.target == 'rc-qa' && secrets.RC_QA_ADMIN_PAT || '' }}
           AGNES_RC_LLM: ${{ env.RC_LLM }}
           AGNES_RC_VOLUME: ${{ env.RC_VOLUME }}
         run: |
@@ -670,7 +738,7 @@ jobs:
         timeout-minutes: ${{ fromJSON(env.RC_PURGE_TIMEOUT_MINUTES) }}
         working-directory: candidate
         env:
-          AGNES_RC_TOKEN: ${{ matrix.instance == 'candidate' && secrets.RC_QA_ADMIN_PAT || secrets.RC_BASELINE_ADMIN_PAT }}
+          AGNES_RC_TOKEN: ${{ matrix.instance == 'baseline' && secrets.RC_BASELINE_ADMIN_PAT || matrix.instance == 'candidate' && inputs.target == 'daily' && secrets.RC_DAILY_ADMIN_PAT || matrix.instance == 'candidate' && inputs.target == 'rc-qa' && secrets.RC_QA_ADMIN_PAT || '' }}
         run: |
           set -euo pipefail
           python -m tests.remote._purge || { echo "::warning::the purge left objects of ${AGNES_RC_RUN_ID} on the instance"; exit 1; }
@@ -740,6 +808,7 @@ jobs:
     timeout-minutes: 270
     permissions:
       contents: read
+      packages: read
     strategy:
       fail-fast: false
       matrix:
@@ -749,7 +818,7 @@ jobs:
       INSTANCE: ${{ matrix.instance }}
       SHARD: ${{ matrix.shard.shard }}
       RESULT_DIR: rc-out/s4/rerun/${{ matrix.instance }}/${{ matrix.shard.shard }}
-      AGNES_RC_URL: ${{ matrix.instance == 'candidate' && vars.RC_QA_URL || vars.RC_BASELINE_URL }}
+      AGNES_RC_URL: ${{ matrix.instance == 'baseline' && vars.RC_BASELINE_URL || matrix.instance == 'candidate' && inputs.target == 'daily' && vars.RC_DAILY_URL || matrix.instance == 'candidate' && inputs.target == 'rc-qa' && vars.RC_QA_URL || '' }}
       AGNES_RC_RUN_ID: gh-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.instance == 'candidate' && 'cand' || 'base' }}-rerun${{ matrix.shard.shard }}
     steps:
       - name: Check out the workflow's scripts
@@ -760,8 +829,8 @@ jobs:
       - name: Refuse missing configuration
         id: config
         env:
-          RC_INSTANCE_URL: ${{ matrix.instance == 'candidate' && vars.RC_QA_URL || vars.RC_BASELINE_URL }}
-          RC_INSTANCE_ADMIN_PAT: ${{ matrix.instance == 'candidate' && secrets.RC_QA_ADMIN_PAT || secrets.RC_BASELINE_ADMIN_PAT }}
+          RC_INSTANCE_URL: ${{ matrix.instance == 'baseline' && vars.RC_BASELINE_URL || matrix.instance == 'candidate' && inputs.target == 'daily' && vars.RC_DAILY_URL || matrix.instance == 'candidate' && inputs.target == 'rc-qa' && vars.RC_QA_URL || '' }}
+          RC_INSTANCE_ADMIN_PAT: ${{ matrix.instance == 'baseline' && secrets.RC_BASELINE_ADMIN_PAT || matrix.instance == 'candidate' && inputs.target == 'daily' && secrets.RC_DAILY_ADMIN_PAT || matrix.instance == 'candidate' && inputs.target == 'rc-qa' && secrets.RC_QA_ADMIN_PAT || '' }}
         run: |
           set -euo pipefail
           mkdir -p "${RESULT_DIR}"
@@ -828,19 +897,30 @@ jobs:
         if: steps.failed.outputs.count != '0'
         uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
 
-      - name: Install the suite from the candidate's lock
-        id: install
-        if: steps.failed.outputs.count != '0'
-        working-directory: candidate
-        run: scripts/ci/install-from-lock.sh dev server
-
-      - name: Install the browsers
+      - name: Pull the browser image
+        id: browsers
         if: steps.failed.outputs.has_ui != '0'
-        working-directory: candidate
+        timeout-minutes: ${{ fromJSON(env.RC_BROWSER_PULL_TIMEOUT_MINUTES) }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          # shellcheck disable=SC2046
-          python -m playwright install --with-deps $(tr ',' ' ' <<< "${RC_UI_BROWSERS}")
+          image="$(python3 scripts/rc/browser_image.py --repository "${RC_BROWSER_REPOSITORY}" --lock candidate/uv.lock)"
+          DOCKER_CONFIG="$(mktemp -d)"
+          export DOCKER_CONFIG
+          trap 'rm -rf "${DOCKER_CONFIG}"' EXIT
+          printf '%s' "${GH_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
+          if ! docker pull --quiet "${image}"; then
+            echo "::error::could not pull the browser image ${image}; if it is not published, run the workflow rc-ui-browsers.yml with ref ${CANDIDATE_COMMIT}"
+            exit 1
+          fi
+          echo "image=${image}" >> "${GITHUB_OUTPUT}"
+
+      - name: Install the suite from the candidate's lock
+        id: install
+        if: ${{ !cancelled() && steps.failed.outputs.count != '0' }}
+        working-directory: candidate
+        run: scripts/ci/install-from-lock.sh dev server
 
       - name: Install the Codex CLI
         if: steps.failed.outputs.has_codex != '0'
@@ -848,6 +928,14 @@ jobs:
           set -euo pipefail
           npm install --prefix "${RUNNER_TEMP}/codex" "@openai/codex@${RC_CODEX_VERSION}"
           echo "${RUNNER_TEMP}/codex/node_modules/.bin" >> "${GITHUB_PATH}"
+
+      - name: Prepare the suite in the browser image
+        if: steps.browsers.outputs.image != ''
+        timeout-minutes: ${{ fromJSON(env.RC_BROWSER_PULL_TIMEOUT_MINUTES) }}
+        working-directory: candidate
+        env:
+          BROWSER_IMAGE: ${{ steps.browsers.outputs.image }}
+        run: '"${GITHUB_WORKSPACE}/scripts/rc/run_in_browser_image.sh" true'
 
       - name: Run the failures, first pass
         id: pass1
@@ -857,16 +945,17 @@ jobs:
         working-directory: candidate
         env:
           AGNES_RC_RUN_ID: ${{ env.AGNES_RC_RUN_ID }}1
-          AGNES_RC_TOKEN: ${{ matrix.instance == 'candidate' && secrets.RC_QA_ADMIN_PAT || secrets.RC_BASELINE_ADMIN_PAT }}
+          AGNES_RC_TOKEN: ${{ matrix.instance == 'baseline' && secrets.RC_BASELINE_ADMIN_PAT || matrix.instance == 'candidate' && inputs.target == 'daily' && secrets.RC_DAILY_ADMIN_PAT || matrix.instance == 'candidate' && inputs.target == 'rc-qa' && secrets.RC_QA_ADMIN_PAT || '' }}
           AGNES_RC_LLM: ${{ env.RC_LLM }}
           AGNES_RC_VOLUME: ${{ env.RC_VOLUME }}
           AGNES_RC_UI_BROWSERS: ${{ env.RC_UI_BROWSERS }}
+          BROWSER_IMAGE: ${{ steps.browsers.outputs.image }}
         run: |
           set -uo pipefail
           mapfile -t ids < "${GITHUB_WORKSPACE}/failed-nodes.txt"
           mkdir -p "${GITHUB_WORKSPACE}/passes"
           code=0
-          pytest "${ids[@]}" -m "" -p no:cacheprovider \
+          "${GITHUB_WORKSPACE}/scripts/rc/run_in_browser_image.sh" pytest "${ids[@]}" -m "" -p no:cacheprovider \
             --junitxml="${GITHUB_WORKSPACE}/passes/pass-1.xml" || code=$?
           echo "exit=${code}" >> "${GITHUB_OUTPUT}"
 
@@ -878,10 +967,11 @@ jobs:
         working-directory: candidate
         env:
           AGNES_RC_RUN_ID: ${{ env.AGNES_RC_RUN_ID }}2
-          AGNES_RC_TOKEN: ${{ matrix.instance == 'candidate' && secrets.RC_QA_ADMIN_PAT || secrets.RC_BASELINE_ADMIN_PAT }}
+          AGNES_RC_TOKEN: ${{ matrix.instance == 'baseline' && secrets.RC_BASELINE_ADMIN_PAT || matrix.instance == 'candidate' && inputs.target == 'daily' && secrets.RC_DAILY_ADMIN_PAT || matrix.instance == 'candidate' && inputs.target == 'rc-qa' && secrets.RC_QA_ADMIN_PAT || '' }}
           AGNES_RC_LLM: ${{ env.RC_LLM }}
           AGNES_RC_VOLUME: ${{ env.RC_VOLUME }}
           AGNES_RC_UI_BROWSERS: ${{ env.RC_UI_BROWSERS }}
+          BROWSER_IMAGE: ${{ steps.browsers.outputs.image }}
         run: |
           set -uo pipefail
           settled_outcome=passed
@@ -895,7 +985,7 @@ jobs:
           mapfile -t ids < "${GITHUB_WORKSPACE}/pass-2-nodes.txt"
           code=0
           if [ "${#ids[@]}" -gt 0 ]; then
-            pytest "${ids[@]}" -m "" -p no:cacheprovider \
+            "${GITHUB_WORKSPACE}/scripts/rc/run_in_browser_image.sh" pytest "${ids[@]}" -m "" -p no:cacheprovider \
               --junitxml="${GITHUB_WORKSPACE}/passes/pass-2.xml" || code=$?
           fi
           echo "exit=${code}" >> "${GITHUB_OUTPUT}"
@@ -926,7 +1016,7 @@ jobs:
         timeout-minutes: ${{ fromJSON(env.RC_PURGE_TIMEOUT_MINUTES) }}
         working-directory: candidate
         env:
-          AGNES_RC_TOKEN: ${{ matrix.instance == 'candidate' && secrets.RC_QA_ADMIN_PAT || secrets.RC_BASELINE_ADMIN_PAT }}
+          AGNES_RC_TOKEN: ${{ matrix.instance == 'baseline' && secrets.RC_BASELINE_ADMIN_PAT || matrix.instance == 'candidate' && inputs.target == 'daily' && secrets.RC_DAILY_ADMIN_PAT || matrix.instance == 'candidate' && inputs.target == 'rc-qa' && secrets.RC_QA_ADMIN_PAT || '' }}
         run: |
           set -euo pipefail
           left=0
@@ -958,8 +1048,12 @@ jobs:
         env:
           COUNT: ${{ steps.failed.outputs.count }}
           SCAN: ${{ steps.scan.outputs.status }}
+          FINISHED: ${{ steps.pytest.outputs.finished }}
         run: |
           set -euo pipefail
+          mkdir -p "${RESULT_DIR}"
+          jq -n --arg failed "${COUNT:-}" --arg finished "${FINISHED:-}" --arg scan "${SCAN:-}" \
+            '$ARGS.named' > "${RESULT_DIR}/outcome.json"
           echo "S4 rerun on ${INSTANCE} ${SHARD}: ${COUNT:-0} failure(s) of the candidate left to re-run (up to twice, skipping outcomes already settled), report ${SCAN}" >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Keep the re-run results
@@ -992,6 +1086,7 @@ jobs:
     timeout-minutes: 270
     permissions:
       contents: read
+      packages: read
     strategy:
       fail-fast: false
       matrix:
@@ -1001,7 +1096,7 @@ jobs:
       INSTANCE: ${{ matrix.instance }}
       SHARD: ${{ matrix.shard.shard }}
       RESULT_DIR: rc-out/s4/rerun/${{ matrix.instance }}/${{ matrix.shard.shard }}
-      AGNES_RC_URL: ${{ matrix.instance == 'candidate' && vars.RC_QA_URL || vars.RC_BASELINE_URL }}
+      AGNES_RC_URL: ${{ matrix.instance == 'baseline' && vars.RC_BASELINE_URL || matrix.instance == 'candidate' && inputs.target == 'daily' && vars.RC_DAILY_URL || matrix.instance == 'candidate' && inputs.target == 'rc-qa' && vars.RC_QA_URL || '' }}
       AGNES_RC_RUN_ID: gh-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.instance == 'candidate' && 'cand' || 'base' }}-rerun${{ matrix.shard.shard }}
     steps:
       - name: Check out the workflow's scripts
@@ -1012,8 +1107,8 @@ jobs:
       - name: Refuse missing configuration
         id: config
         env:
-          RC_INSTANCE_URL: ${{ matrix.instance == 'candidate' && vars.RC_QA_URL || vars.RC_BASELINE_URL }}
-          RC_INSTANCE_ADMIN_PAT: ${{ matrix.instance == 'candidate' && secrets.RC_QA_ADMIN_PAT || secrets.RC_BASELINE_ADMIN_PAT }}
+          RC_INSTANCE_URL: ${{ matrix.instance == 'baseline' && vars.RC_BASELINE_URL || matrix.instance == 'candidate' && inputs.target == 'daily' && vars.RC_DAILY_URL || matrix.instance == 'candidate' && inputs.target == 'rc-qa' && vars.RC_QA_URL || '' }}
+          RC_INSTANCE_ADMIN_PAT: ${{ matrix.instance == 'baseline' && secrets.RC_BASELINE_ADMIN_PAT || matrix.instance == 'candidate' && inputs.target == 'daily' && secrets.RC_DAILY_ADMIN_PAT || matrix.instance == 'candidate' && inputs.target == 'rc-qa' && secrets.RC_QA_ADMIN_PAT || '' }}
         run: |
           set -euo pipefail
           mkdir -p "${RESULT_DIR}"
@@ -1080,19 +1175,30 @@ jobs:
         if: steps.failed.outputs.count != '0'
         uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
 
-      - name: Install the suite from the candidate's lock
-        id: install
-        if: steps.failed.outputs.count != '0'
-        working-directory: candidate
-        run: scripts/ci/install-from-lock.sh dev server
-
-      - name: Install the browsers
+      - name: Pull the browser image
+        id: browsers
         if: steps.failed.outputs.has_ui != '0'
-        working-directory: candidate
+        timeout-minutes: ${{ fromJSON(env.RC_BROWSER_PULL_TIMEOUT_MINUTES) }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          # shellcheck disable=SC2046
-          python -m playwright install --with-deps $(tr ',' ' ' <<< "${RC_UI_BROWSERS}")
+          image="$(python3 scripts/rc/browser_image.py --repository "${RC_BROWSER_REPOSITORY}" --lock candidate/uv.lock)"
+          DOCKER_CONFIG="$(mktemp -d)"
+          export DOCKER_CONFIG
+          trap 'rm -rf "${DOCKER_CONFIG}"' EXIT
+          printf '%s' "${GH_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
+          if ! docker pull --quiet "${image}"; then
+            echo "::error::could not pull the browser image ${image}; if it is not published, run the workflow rc-ui-browsers.yml with ref ${CANDIDATE_COMMIT}"
+            exit 1
+          fi
+          echo "image=${image}" >> "${GITHUB_OUTPUT}"
+
+      - name: Install the suite from the candidate's lock
+        id: install
+        if: ${{ !cancelled() && steps.failed.outputs.count != '0' }}
+        working-directory: candidate
+        run: scripts/ci/install-from-lock.sh dev server
 
       - name: Install the Codex CLI
         if: steps.failed.outputs.has_codex != '0'
@@ -1100,6 +1206,14 @@ jobs:
           set -euo pipefail
           npm install --prefix "${RUNNER_TEMP}/codex" "@openai/codex@${RC_CODEX_VERSION}"
           echo "${RUNNER_TEMP}/codex/node_modules/.bin" >> "${GITHUB_PATH}"
+
+      - name: Prepare the suite in the browser image
+        if: steps.browsers.outputs.image != ''
+        timeout-minutes: ${{ fromJSON(env.RC_BROWSER_PULL_TIMEOUT_MINUTES) }}
+        working-directory: candidate
+        env:
+          BROWSER_IMAGE: ${{ steps.browsers.outputs.image }}
+        run: '"${GITHUB_WORKSPACE}/scripts/rc/run_in_browser_image.sh" true'
 
       - name: Run the failures, first pass
         id: pass1
@@ -1109,16 +1223,17 @@ jobs:
         working-directory: candidate
         env:
           AGNES_RC_RUN_ID: ${{ env.AGNES_RC_RUN_ID }}1
-          AGNES_RC_TOKEN: ${{ matrix.instance == 'candidate' && secrets.RC_QA_ADMIN_PAT || secrets.RC_BASELINE_ADMIN_PAT }}
+          AGNES_RC_TOKEN: ${{ matrix.instance == 'baseline' && secrets.RC_BASELINE_ADMIN_PAT || matrix.instance == 'candidate' && inputs.target == 'daily' && secrets.RC_DAILY_ADMIN_PAT || matrix.instance == 'candidate' && inputs.target == 'rc-qa' && secrets.RC_QA_ADMIN_PAT || '' }}
           AGNES_RC_LLM: ${{ env.RC_LLM }}
           AGNES_RC_VOLUME: ${{ env.RC_VOLUME }}
           AGNES_RC_UI_BROWSERS: ${{ env.RC_UI_BROWSERS }}
+          BROWSER_IMAGE: ${{ steps.browsers.outputs.image }}
         run: |
           set -uo pipefail
           mapfile -t ids < "${GITHUB_WORKSPACE}/failed-nodes.txt"
           mkdir -p "${GITHUB_WORKSPACE}/passes"
           code=0
-          pytest "${ids[@]}" -m "" -p no:cacheprovider \
+          "${GITHUB_WORKSPACE}/scripts/rc/run_in_browser_image.sh" pytest "${ids[@]}" -m "" -p no:cacheprovider \
             --junitxml="${GITHUB_WORKSPACE}/passes/pass-1.xml" || code=$?
           echo "exit=${code}" >> "${GITHUB_OUTPUT}"
 
@@ -1130,10 +1245,11 @@ jobs:
         working-directory: candidate
         env:
           AGNES_RC_RUN_ID: ${{ env.AGNES_RC_RUN_ID }}2
-          AGNES_RC_TOKEN: ${{ matrix.instance == 'candidate' && secrets.RC_QA_ADMIN_PAT || secrets.RC_BASELINE_ADMIN_PAT }}
+          AGNES_RC_TOKEN: ${{ matrix.instance == 'baseline' && secrets.RC_BASELINE_ADMIN_PAT || matrix.instance == 'candidate' && inputs.target == 'daily' && secrets.RC_DAILY_ADMIN_PAT || matrix.instance == 'candidate' && inputs.target == 'rc-qa' && secrets.RC_QA_ADMIN_PAT || '' }}
           AGNES_RC_LLM: ${{ env.RC_LLM }}
           AGNES_RC_VOLUME: ${{ env.RC_VOLUME }}
           AGNES_RC_UI_BROWSERS: ${{ env.RC_UI_BROWSERS }}
+          BROWSER_IMAGE: ${{ steps.browsers.outputs.image }}
         run: |
           set -uo pipefail
           settled_outcome=passed
@@ -1147,7 +1263,7 @@ jobs:
           mapfile -t ids < "${GITHUB_WORKSPACE}/pass-2-nodes.txt"
           code=0
           if [ "${#ids[@]}" -gt 0 ]; then
-            pytest "${ids[@]}" -m "" -p no:cacheprovider \
+            "${GITHUB_WORKSPACE}/scripts/rc/run_in_browser_image.sh" pytest "${ids[@]}" -m "" -p no:cacheprovider \
               --junitxml="${GITHUB_WORKSPACE}/passes/pass-2.xml" || code=$?
           fi
           echo "exit=${code}" >> "${GITHUB_OUTPUT}"
@@ -1178,7 +1294,7 @@ jobs:
         timeout-minutes: ${{ fromJSON(env.RC_PURGE_TIMEOUT_MINUTES) }}
         working-directory: candidate
         env:
-          AGNES_RC_TOKEN: ${{ matrix.instance == 'candidate' && secrets.RC_QA_ADMIN_PAT || secrets.RC_BASELINE_ADMIN_PAT }}
+          AGNES_RC_TOKEN: ${{ matrix.instance == 'baseline' && secrets.RC_BASELINE_ADMIN_PAT || matrix.instance == 'candidate' && inputs.target == 'daily' && secrets.RC_DAILY_ADMIN_PAT || matrix.instance == 'candidate' && inputs.target == 'rc-qa' && secrets.RC_QA_ADMIN_PAT || '' }}
         run: |
           set -euo pipefail
           left=0
@@ -1210,8 +1326,12 @@ jobs:
         env:
           COUNT: ${{ steps.failed.outputs.count }}
           SCAN: ${{ steps.scan.outputs.status }}
+          FINISHED: ${{ steps.pytest.outputs.finished }}
         run: |
           set -euo pipefail
+          mkdir -p "${RESULT_DIR}"
+          jq -n --arg failed "${COUNT:-}" --arg finished "${FINISHED:-}" --arg scan "${SCAN:-}" \
+            '$ARGS.named' > "${RESULT_DIR}/outcome.json"
           echo "S4 rerun on ${INSTANCE} ${SHARD}: ${COUNT:-0} failure(s) of the candidate left to re-run (up to twice, skipping outcomes already settled), report ${SCAN}" >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Keep the re-run results
@@ -1241,7 +1361,7 @@ jobs:
     needs: [readiness, align, suite, suite-exclusive, rerun, rerun-exclusive]
     if: always()
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     permissions:
       contents: read
       actions: read
@@ -1333,7 +1453,7 @@ jobs:
             --candidate-commit "${CANDIDATE_COMMIT}" --run-url "${RUN_URL}" \
             --commit-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${CANDIDATE_COMMIT}" \
             --slack-green "${RC_SLACK_GREEN}" --slack-amber "${RC_SLACK_AMBER}" --slack-red "${RC_SLACK_RED}" \
-            --slack-none "${RC_SLACK_NONE}" --no-upgrade-check "${args[@]}" \
+            --slack-none "${RC_SLACK_NONE}" --run-kind "${RC_RUN_KIND}" --no-upgrade-check "${args[@]}" \
             --max-items "${RC_SUMMARY_MAX_ITEMS}" --max-message-chars "${RC_SUMMARY_MAX_MESSAGE_CHARS}" \
             --summary-out semaphore/summary.md --slack-out semaphore/slack.json \
             --result-out semaphore/result.json --last-green-out semaphore/last-green.json
@@ -1346,7 +1466,7 @@ jobs:
             cat semaphore/summary.md >> "${GITHUB_STEP_SUMMARY}"
           else
             rm -f semaphore/summary.md
-            echo "## Release regression ${CANDIDATE_TAG}: no semaphore (the semaphore step failed; see its log)" >> "${GITHUB_STEP_SUMMARY}"
+            echo "## ${RC_RUN_TITLE} ${CANDIDATE_TAG}: no semaphore (the semaphore step failed; see its log)" >> "${GITHUB_STEP_SUMMARY}"
           fi
 
       - name: Send the semaphore to Slack
@@ -1371,7 +1491,7 @@ jobs:
           overwrite: true
 
       - name: Keep the last green digest
-        if: always() && steps.verdict.outputs.verdict == 'GREEN'
+        if: always() && steps.verdict.outputs.verdict == 'GREEN' && inputs.target == 'rc-qa'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rc-last-green
@@ -1389,11 +1509,61 @@ jobs:
           scope: e2e
           suite: rc-regression
           service: agnes-rc-regression
-          env: rc-qa
+          env: ${{ inputs.target }}
           artifacts-safe: ${{ steps.report_scan.outputs.status == 'clean' }}
           status: ${{ steps.verdict.outputs.telemetry_status || 'error' }}
           keboola-runs-url: ${{ secrets.KEBOOLA_TEST_TELEMETRY_STAGING_RUNS_URL }}
           keboola-results-url: ${{ secrets.KEBOOLA_TEST_TELEMETRY_STAGING_RESULTS_URL }}
+
+      - name: Report the findings to Linear
+        id: linear
+        if: always() && steps.verdict.outcome == 'success'
+        timeout-minutes: 10
+        env:
+          MODE: ${{ vars.RC_LINEAR_REPORT_MODE }}
+          RC_LINEAR_PROJECT_ID: ${{ vars.RC_LINEAR_PROJECT_ID }}
+          RC_LINEAR_API_KEY: ${{ secrets.RC_LINEAR_API_KEY }}
+        run: |
+          set -euo pipefail
+          case "${MODE}" in
+            off)
+              echo "Linear report off" >> "${GITHUB_STEP_SUMMARY}"
+              exit 0 ;;
+            dry-run|on) ;;
+            *)
+              echo "::error::the repository variable RC_LINEAR_REPORT_MODE must be off, dry-run or on (got '${MODE}')"
+              exit 1 ;;
+          esac
+          python3 scripts/rc/require_config.py --var RC_LINEAR_PROJECT_ID --secret RC_LINEAR_API_KEY \
+            --purpose "the Linear report"
+          started="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/1" --jq .run_started_at)"
+          run_date="$(TZ=Europe/Prague date -d "${started}" +%F)"
+          code=0
+          python3 scripts/rc/linear_report.py --result semaphore/result.json \
+            --run-date "${run_date}" --run-url "${RUN_URL}" --candidate-tag "${CANDIDATE_TAG}" \
+            --team-key "${RC_LINEAR_TEAM_KEY}" --project-id "${RC_LINEAR_PROJECT_ID}" \
+            --parent-labels "${RC_LINEAR_PARENT_LABELS}" --child-labels "${RC_LINEAR_CHILD_LABELS}" \
+            --classes "${RC_LINEAR_CLASSES}" --max-new "${RC_LINEAR_MAX_NEW}" --upgrade-domain "${RC_LINEAR_UPGRADE_DOMAIN}" --mode "${MODE}" \
+            --repo-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --token-env RC_LINEAR_API_KEY --timeout-s "${RC_LINEAR_TIMEOUT_S}" \
+            --summary-out semaphore/linear.md --plan-out semaphore/linear-plan.json || code=$?
+          if [ -f semaphore/linear.md ] && python3 scripts/rc/scan_secrets.py semaphore/linear.md; then
+            cat semaphore/linear.md >> "${GITHUB_STEP_SUMMARY}"
+          else
+            rm -f semaphore/linear.md
+            echo "Linear report (${MODE}): no summary (see the step log)" >> "${GITHUB_STEP_SUMMARY}"
+          fi
+          exit "${code}"
+
+      - name: Keep the Linear plan
+        if: always() && steps.linear.outcome != 'skipped'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rc-regression-linear-plan
+          path: semaphore/linear-plan.json
+          retention-days: ${{ env.RC_ARTIFACT_RETENTION_DAYS }}
+          if-no-files-found: ignore
+          overwrite: true
 
       - name: Fail when the semaphore did not go out everywhere
         if: always()
@@ -1401,6 +1571,7 @@ jobs:
           CONFIG: ${{ steps.config.outcome }}
           VERDICT: ${{ steps.verdict.outcome }}
           SLACK: ${{ steps.slack.outcome }}
+          LINEAR: ${{ steps.linear.outcome }}
         run: |
           set -euo pipefail
           status=0
@@ -1414,6 +1585,10 @@ jobs:
           fi
           if [ "${SLACK}" != "success" ]; then
             echo "::error::the semaphore was not sent to Slack (${SLACK})"
+            status=1
+          fi
+          if [ "${LINEAR}" = "failure" ]; then
+            echo "::error::the Linear report failed (see its step)"
             status=1
           fi
           exit "${status}"

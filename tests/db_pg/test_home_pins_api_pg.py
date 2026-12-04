@@ -345,16 +345,6 @@ def test_with_values_never_serves_a_value_after_access_ends(ctx, monkeypatch):
     assert pin["last_value"] is None
 
 
-@pytest.fixture
-def usage_on(monkeypatch):
-    from app import switches
-
-    real = switches.switch_value
-    monkeypatch.setattr(
-        switches, "switch_value", lambda name: name in ("home_dashboard", "home_usage_numbers") or real(name)
-    )
-
-
 def _finished_run(run_id: str, owner: str, finished_days_ago: int) -> None:
     import sqlalchemy as sa
 
@@ -370,7 +360,7 @@ def _finished_run(run_id: str, owner: str, finished_days_ago: int) -> None:
         )
 
 
-def test_usage_numbers_are_offered_by_scope(state_backend, seeded_app_both, usage_on):
+def test_usage_numbers_are_offered_by_scope(state_backend, seeded_app_both, home_on):
     _skip_unless_pg(state_backend)
     c = seeded_app_both["client"]
     admin, analyst = _auth(seeded_app_both["admin_token"]), _auth(seeded_app_both["analyst_token"])
@@ -383,15 +373,7 @@ def test_usage_numbers_are_offered_by_scope(state_backend, seeded_app_both, usag
     assert c.get("/api/me/home/usage/instance_questions", headers=admin).status_code == 200
 
 
-def test_usage_numbers_are_hidden_while_their_switch_is_off(state_backend, seeded_app_both, home_on):
-    _skip_unless_pg(state_backend)
-    c, tok = seeded_app_both["client"], _auth(seeded_app_both["admin_token"])
-    assert c.get("/api/me/home/tile-candidates", headers=tok).json()["usage"] == []
-    assert c.post("/api/me/home/pins/usage", json={"key": "my_questions"}, headers=tok).status_code == 404
-    assert c.get("/api/me/home/usage/my_questions", headers=tok).status_code == 404
-
-
-def test_usage_pin_roundtrip_counts_the_window_against_the_one_before(state_backend, seeded_app_both, usage_on):
+def test_usage_pin_roundtrip_counts_the_window_against_the_one_before(state_backend, seeded_app_both, home_on):
     _skip_unless_pg(state_backend)
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     _finished_run("run-now", "analyst1", 1)
@@ -489,3 +471,45 @@ def test_metric_that_is_not_one_number_comes_back_as_a_failing_number(state_back
     assert value["rows"] == [] and value["error"]
     refused = c.post("/api/me/home/pins/metric", json={"metric_id": "mrr_by_plan"}, headers=tok)
     assert refused.status_code == 422 and refused.json()["detail"]["error"] == "metric_not_a_number"
+
+
+def test_pinning_and_unpinning_records_home_pin_changed(ctx, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from src.repositories import product_events_repo
+
+    monkeypatch.setattr("src.product_events.emit.enabled", lambda: True)
+    c, tok = ctx
+    aid = _artifact(c, tok, "revenue")
+    pin = c.post("/api/me/home/pins", json={"artifact_id": aid, "query_name": "revenue"}, headers=tok).json()
+    assert (
+        c.post("/api/me/home/pins", json={"artifact_id": aid, "query_name": "revenue"}, headers=tok).status_code == 200
+    )
+    assert c.delete(f"/api/me/home/pins/{pin['id']}", headers=tok).status_code == 204
+    window = {"since": datetime.now(UTC) - timedelta(days=1), "until": datetime.now(UTC) + timedelta(days=1)}
+    rows = [r for r in product_events_repo().export_rows(**window) if r["event"] == "home.pin_changed"]
+    assert [(r["attrs"]["change"], r["attrs"]["kind"], r["object_id"], r["section"]) for r in rows] == [
+        ("added", "artifact", aid, "home"),
+        ("removed", "artifact", aid, "home"),
+    ]
+
+
+def test_a_pin_removed_by_monitoring_records_home_pin_changed(ctx, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from src.monitoring.home_pins import _cleanup_removed_pins
+    from src.repositories import product_events_repo
+
+    monkeypatch.setattr("src.product_events.emit.enabled", lambda: True)
+    monkeypatch.setattr("app.api.home_pins.cleanup_removed_home_pins", lambda *a, **k: None)
+    rows = [
+        {"id": "pin-metric", "kind": "metric", "artifact_id": "", "query_name": "revenue/mrr"},
+        {"id": "pin-usage", "kind": "usage", "artifact_id": "", "query_name": "chats"},
+    ]
+    _cleanup_removed_pins("admin1", rows, None)
+    window = {"since": datetime.now(UTC) - timedelta(days=1), "until": datetime.now(UTC) + timedelta(days=1)}
+    events = [r for r in product_events_repo().export_rows(**window) if r["event"] == "home.pin_changed"]
+    assert sorted((r["attrs"]["kind"], r["attrs"]["change"], r["object_id"]) for r in events) == [
+        ("metric", "removed", "revenue/mrr"),
+        ("usage", "removed", "chats"),
+    ]

@@ -10,7 +10,7 @@ Settings live in [`../scripts/daily_config.json`](../scripts/daily_config.json):
 the window, the agents' hard stop, the row cap per charter, the churn that
 earns a PR a second row, the eight daily charters D1–D8 with the code areas
 they cover, the pages of the console check, the double-Send modes, the
-browser, the waits of the scripted checks and the Linear parent for findings.
+browser and the waits of the scripted checks.
 Change them there, not in this text.
 
 ## Starting a run
@@ -23,7 +23,7 @@ explicit-only, so the operator starts it by name, for example:
 ```text
 /agnes-rc-regression daily on <daily-instance URL>, CLI profile <daily-profile>.
 Base: <head of the previous daily run, or a stable-* tag>. Head: the commit of the build the instance reports.
-Start every charter agent that has rows at once. Do not file findings in Linear; list them in the report as proposals.
+Start every charter agent that has rows at once. File the confirmed findings in Linear (step 7).
 Finish with the cleanup of step 9 and tell me the minutes to the verdict and the row counts from daily_report.py.
 ```
 
@@ -53,6 +53,17 @@ with `rcqa-` or `qad-` and, for every run id that is not this one, check
 `/api/admin/users/<id>/activity` for activity in the last 30 minutes, as
 precondition 3 of the skill describes. A daily run and a release regression on
 one instance measure each other, so either one active stops the run.
+
+The automated daily regression (`rc-regression-daily.yml`) writes to the same
+`<daily-instance>` and to qa-baseline, so hold it first. Before anything
+writes to `<daily-instance>` or qa-baseline, run the hold block of
+keboola/agnes-fleet `.claude/skills/agnes-release/references/fleet.md` §3 (The
+release regression) in the foreground with `HOLD_HOURS=4` in place of `HOLD_HOURS=72`. It sets the repository variable
+`RC_DAILY_HOLD`, cancels the daily dispatchers already in flight and waits
+until no `rc-regression.yml` run is left. Continue only after it printed
+`HOLD OK`; a run that ends without it stops here. `HOLD OK` prints the UTC time
+the hold ends; run the block again before that time if the session goes on
+longer. The hold is never cleared by hand, as that section describes.
 
 | Minute | Step |
 |---|---|
@@ -256,10 +267,11 @@ Log the `verdict` point when the report is written. A verdict later than
 
 ## 7. Findings in Linear
 
-Confirmed findings are filed as sub-issues of the issue named
-`linear_parent` in the config, after the duplicate check of
-[`linear.md`](linear.md) against that parent's children and the open
-`Regression tests findings` parents. A duplicate gets a comment with the new
+Confirmed findings are filed as sub-issues of the day's
+`Regression tests findings <YYYY-MM-DD>` parent, which the deterministic daily
+run may already have created; otherwise create it (a day with no confirmed finding needs none). Use the title, labels,
+project and state of [`linear.md`](linear.md). First make its duplicate check,
+and give each child the labels it names, the `domain:*` label included. A duplicate gets a comment with the new
 evidence instead. Priority follows step 7b of the skill. Unconfirmed findings
 stay in the report.
 

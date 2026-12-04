@@ -39,6 +39,7 @@ import {
 import { RenameField } from '../../features/chats/RenameField'
 import type { ChatRow, ChatView } from '../../features/chats/types'
 import { pluralWord } from '../../patterns/pluralize'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 type ChatsSearch = {
   view?: Exclude<ChatView, 'active'>
@@ -106,7 +107,7 @@ function noun(count: number): string {
 
 function ChatsRoute() {
   const { api } = Route.useRouteContext()
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
   const client = useMemo(() => chatsApi(api), [api])
   const queryClient = useQueryClient()
@@ -282,7 +283,8 @@ function ChatsRoute() {
 
   const pinnable = chosen.filter((r) => !r.pinned && !r.archived)
   const unpinnable = chosen.filter((r) => r.pinned)
-  const archivable = chosen.filter((r) => !r.archived)
+  const archivable = chosen.filter((r) => !r.archived && !r.home)
+  const deletable = chosen.filter((r) => !r.home)
   const restorable = chosen.filter((r) => r.archived)
 
   return (
@@ -419,7 +421,15 @@ function ChatsRoute() {
                   },
                 ]
               : []),
-            { label: 'Delete', tone: 'danger' as const, onClick: () => setDeleting(chosen) },
+            ...(deletable.length > 0
+              ? [
+                  {
+                    label: 'Delete',
+                    tone: 'danger' as const,
+                    onClick: () => setDeleting(deletable),
+                  },
+                ]
+              : []),
           ]}
         />
       ) : null}

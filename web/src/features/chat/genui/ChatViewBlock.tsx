@@ -119,6 +119,7 @@ import {
   type ViewValues,
   useViewValues,
 } from './viewState'
+import { useBrand } from '../../../brand'
 
 interface Ctx {
   view: View
@@ -1394,11 +1395,12 @@ function Blocks({ blocks, ctx }: { blocks: readonly ViewBlock[]; ctx: Ctx }) {
 }
 
 function Invalid({ source }: { source: string }) {
+  const brand = useBrand()
   return (
     <Note
       tone="neutral"
       details={{
-        summary: 'Show the data Agnes sent',
+        summary: `Show the data ${brand.full} sent`,
         body: <Markdown.Block>{`\`\`\`json\n${source.slice(0, 4000)}\n\`\`\``}</Markdown.Block>,
       }}
     >

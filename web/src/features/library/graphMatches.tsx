@@ -4,6 +4,7 @@ import { unwrap } from '../../api/errors'
 import { pluralLabel, subjectName, typeLabel, type GraphSubject } from './knowledge'
 import type { AccessBlock, Entry, RowPage, SectionInfo } from './types'
 import { pluralize } from '../../patterns/pluralize'
+import { currentBrand } from '../../brand'
 
 export const GRAPH_SECTION_KEY = 'graph_subject'
 const MIN_TERM = 2
@@ -16,7 +17,9 @@ export const GRAPH_SECTION: SectionInfo = {
   label: 'Found in documents',
   kind: 'graph_subject',
   glyph: 'group',
-  hint: 'People, clients and projects Agnes found in your files.',
+  get hint() {
+    return `People, clients and projects ${currentBrand().full} found in your files.`
+  },
   band_link: null,
 }
 

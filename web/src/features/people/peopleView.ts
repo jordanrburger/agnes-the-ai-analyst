@@ -8,10 +8,13 @@ export type PeopleViewId = (typeof PEOPLE_VIEW_IDS)[number]
 
 export const DEFAULT_PEOPLE_VIEW: PeopleViewId = 'chart'
 
-export const DEFAULT_PEOPLE_WHO: PeopleWho = 'mine'
+export const TOP_FOCUS = 'top'
 
 export const PEOPLE_WHO = ['mine', 'unit'] as const
 export type PeopleWho = (typeof PEOPLE_WHO)[number]
+
+export const PEOPLE_SHAPES = ['team', 'tree'] as const
+export type PeopleShape = (typeof PEOPLE_SHAPES)[number]
 
 export const PEOPLE_HIGHLIGHTS = [
   'leads',
@@ -40,11 +43,6 @@ export const PEOPLE_GROUPS = [
 ] as const
 export type PeopleGroup = (typeof PEOPLE_GROUPS)[number]
 
-export const PEOPLE_VIEW_LABELS: Record<PeopleViewId, string> = {
-  chart: 'Org chart',
-  list: 'List',
-}
-
 export const NOT_IN_DIRECTORY_PARAM = '!outside'
 
 export const NOT_IN_DIRECTORY = 'Not in the directory'
@@ -60,12 +58,13 @@ export interface PeopleSearch {
   levels?: number
   who?: PeopleWho
   unit?: string
-  hl?: PeopleHighlight
+  hl?: string
   groups?: string
   person?: string
   agent?: string
   unit_panel?: string
   lines?: string
+  shape?: PeopleShape
 }
 
 const text = (value: unknown): string | undefined =>
@@ -94,10 +93,36 @@ export function writeStoredView(view: PeopleViewId): void {
   }
 }
 
-const isHighlight = (value: unknown): value is PeopleHighlight =>
-  PEOPLE_HIGHLIGHTS.some((hl) => hl === value)
+export function highlightsOf(value: unknown): PeopleHighlight[] {
+  const parts = Array.isArray(value) ? value : typeof value === 'string' ? value.split(',') : []
+  const asked = new Set(parts.map((part) => (typeof part === 'string' ? part.trim() : part)))
+  return PEOPLE_HIGHLIGHTS.filter((hl) => asked.has(hl))
+}
+
+const hlText = (value: unknown): unknown => (Array.isArray(value) ? value.join(',') : value)
+
+export const hlParam = (list: readonly PeopleHighlight[]): string => highlightsOf(list).join(',')
+
+export const litHighlights = (search: PeopleSearch): PeopleHighlight[] => highlightsOf(search.hl)
+
+export const hasHighlight = (search: PeopleSearch, hl: PeopleHighlight): boolean =>
+  litHighlights(search).includes(hl)
+
+export function toggleHighlight(search: PeopleSearch, hl: PeopleHighlight): PeopleSearch {
+  const on = hasHighlight(search, hl)
+  const next = highlightsOf(
+    on ? litHighlights(search).filter((item) => item !== hl) : [...litHighlights(search), hl],
+  )
+  const rest: PeopleSearch = { ...search }
+  delete rest.hl
+  if (!next.includes('groups')) delete rest.groups
+  return next.length > 0 ? { ...rest, hl: hlParam(next) } : rest
+}
 
 const whoOf = (value: unknown): PeopleWho | undefined => PEOPLE_WHO.find((who) => who === value)
+
+const shapeOf = (value: unknown): PeopleShape | undefined =>
+  PEOPLE_SHAPES.find((shape) => shape === value)
 
 const HIGHLIGHT_OF_GROUP: Partial<Record<PeopleGroup, PeopleHighlight>> = {
   leads: 'leads',
@@ -122,8 +147,8 @@ export function isLegacyPeopleSearch(raw: Record<string, unknown>): boolean {
     (raw.who !== undefined && who === undefined) ||
     (who === 'unit' && text(raw.unit) === undefined) ||
     (who !== 'unit' && raw.unit !== undefined) ||
-    (raw.hl !== undefined && !isHighlight(raw.hl)) ||
-    (raw.groups !== undefined && raw.hl !== 'groups') ||
+    (raw.hl !== undefined && hlText(raw.hl) !== hlParam(highlightsOf(raw.hl))) ||
+    (raw.groups !== undefined && !highlightsOf(raw.hl).includes('groups')) ||
     (raw.view === 'chart' && raw.unit === NOT_IN_DIRECTORY_PARAM)
   )
 }
@@ -177,21 +202,24 @@ export function parsePeopleSearch(raw: Record<string, unknown>): PeopleSearch {
       : raw.layout === 'focus'
         ? 'chart'
         : undefined
-  const hl = isHighlight(raw.hl) ? raw.hl : oldGroup ? HIGHLIGHT_OF_GROUP[oldGroup] : undefined
+  const asked = highlightsOf(raw.hl)
+  const fromGroup = oldGroup ? HIGHLIGHT_OF_GROUP[oldGroup] : undefined
+  const lit: readonly PeopleHighlight[] = asked.length > 0 ? asked : fromGroup ? [fromGroup] : []
+  const hl = lit.length > 0 ? hlParam(lit) : undefined
   const unit = text(raw.unit)
-  const asked = whoOf(raw.who)
+  const shape = shapeOf(raw.shape)
+  const askedWho = whoOf(raw.who)
   const who: PeopleWho | undefined =
-    asked === 'unit' || (asked === undefined && unit)
+    askedWho === 'unit' || (askedWho === undefined && unit)
       ? unit
         ? 'unit'
         : undefined
-      : (asked ?? (oldGroup === 'my_unit' ? 'mine' : undefined))
+      : (askedWho ?? (oldGroup === 'my_unit' ? 'mine' : undefined))
   const outsideOnChart = view === 'chart' && unit === NOT_IN_DIRECTORY_PARAM
   const scoped = who === 'unit' && !outsideOnChart
-  const groups =
-    hl === 'groups'
-      ? (text(raw.groups) ?? (accessGroup ? groupsParam([accessGroup]) : undefined))
-      : undefined
+  const groups = lit.includes('groups')
+    ? (text(raw.groups) ?? (accessGroup ? groupsParam([accessGroup]) : undefined))
+    : undefined
   return {
     ...(view && { view }),
     ...(text(raw.q) && { q: text(raw.q) }),
@@ -207,6 +235,7 @@ export function parsePeopleSearch(raw: Record<string, unknown>): PeopleSearch {
     ...(text(raw.agent) && { agent: text(raw.agent) }),
     ...(text(raw.unit_panel) && { unit_panel: text(raw.unit_panel) }),
     ...(text(raw.lines) && { lines: text(raw.lines) }),
+    ...(shape && { shape }),
   }
 }
 
@@ -234,7 +263,10 @@ export function peopleHref(search: PeopleSearch, view: PeopleViewId): string {
   }
   if (next.who === 'unit' && !next.unit) delete next.who
   if (next.who !== 'unit') delete next.unit
-  if (next.hl !== 'groups') delete next.groups
+  const lit = litHighlights(search)
+  if (lit.length > 0) next.hl = hlParam(lit)
+  else delete next.hl
+  if (!lit.includes('groups')) delete next.groups
   return PEOPLE_PATH + stringifySearch(next)
 }
 
@@ -275,11 +307,7 @@ export function peopleCanonicalHref(
   narrow: boolean,
 ): string {
   const search = parsePeopleSearch(raw)
-  const landing = Object.keys(raw).length === 0
-  return peopleHref(
-    landing ? { ...search, who: DEFAULT_PEOPLE_WHO } : search,
-    resolvePeopleView(search, stored, narrow),
-  )
+  return peopleHref(search, resolvePeopleView(search, stored, narrow))
 }
 
 export const unitListHref = (param: string): string =>

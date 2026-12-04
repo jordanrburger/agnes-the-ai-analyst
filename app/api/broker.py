@@ -73,8 +73,11 @@ from app.auth.admin_routes import route_requires_session_token as _route_require
 from app.auth.data_app_viewer import is_data_app_collaborator
 from app.auth.jwt import create_access_token
 from app.auth.pat_resolver import ADMIN_GATE_CLOSED_CLAIM
+from app.auth.scoring_identity import REFUSAL_CODE as SCORING_REFUSAL_CODE
+from app.auth.scoring_identity import session_id_is_scoring, session_is_scoring
 from app.chat.turn_context import TurnRecord, read_turn, started_no_later_than
 from app.chat.turn_usage import add_turn_timing, add_turn_usage
+from app.middleware.request_id import forward_request_id, preserve_error_body
 from src.observability import otel as _otel
 from src.observability.llm_context import LlmCallContext
 from src.observability.llm_error_reason import classify_error_reason
@@ -136,6 +139,16 @@ def _broker_admin_reads_enabled() -> bool:
     from app.instance_config import feature_enabled
 
     return feature_enabled("chat", "broker_admin_reads", env_var="AGNES_CHAT_BROKER_ADMIN_READS", default=True)
+
+
+def _admin_tools_allow(session_id: Any, session_row: Any) -> bool:
+    user_id = _replay_actor_user_id(session_id, session_row)
+    if not session_id or not user_id:
+        return False
+    from src.agent_admin_tools import session_agent_allows
+
+    session = session_row if session_row is not None else chat_session_repo().get_session(str(session_id))
+    return session is not None and session_agent_allows(session, str(user_id))
 
 
 def _admin_write_session_eligible(session_id: Any, session_row: Any) -> bool:
@@ -628,6 +641,12 @@ _ACTION_MODE_PATH = re.compile(
 )
 
 
+def _unattended_default(session: Any, agent: dict) -> bool:
+    from src.source_access.session_origin import UNATTENDED_ORIGINS
+
+    return bool(agent.get("is_default")) and getattr(session, "origin", None) in UNATTENDED_ORIGINS
+
+
 def _mint_identity_jwt(session_id: str, *, admin_gate_closed: bool = True) -> str:
     """Mint the JWT the replayed request runs under, for the ticket's session.
 
@@ -655,6 +674,21 @@ def _mint_identity_jwt(session_id: str, *, admin_gate_closed: bool = True) -> st
     session = chat_session_repo().get_session(session_id)
     if session is None:
         raise HTTPException(status_code=401, detail="ticket_session_not_found")
+    from app.auth.scoring_identity import scoring_mint_identity
+
+    scoring = scoring_mint_identity(session)
+    if scoring is not None:
+        from datetime import timedelta
+
+        from app.api.sandbox_foundation import _MCP_ACCESS_TOKEN_TTL_SECONDS
+
+        persona, scoring_claims = scoring
+        return create_access_token(
+            user_id=persona["id"],
+            email=persona["email"],
+            expires_delta=timedelta(seconds=_MCP_ACCESS_TOKEN_TTL_SECONDS),
+            extra_claims=scoring_claims,
+        )
     if getattr(session, "channel_thread_id", None):
         from app.chat import channel_turns
 
@@ -671,7 +705,7 @@ def _mint_identity_jwt(session_id: str, *, admin_gate_closed: bool = True) -> st
             # deleted/missing agent must not silently regain the owner's
             # full authority via the plain-identity fall-through below.
             raise HTTPException(status_code=401, detail="ticket_agent_not_found")
-        if is_action_mode_session(session) or not agent_is_passthrough(agent):
+        if is_action_mode_session(session) or not agent_is_passthrough(agent) or _unattended_default(session, agent):
             # Anything that is not an explicit all-'all' agent — including a
             # misconfigured/unknown mode value — takes the enforced
             # agent-session path; the resolver rebuilds the intersection
@@ -814,7 +848,12 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
         raise HTTPException(status_code=403, detail="interactive_session_required")
 
     is_admin_route = match_path.startswith(_ADMIN_PATH_PREFIX) or _route_requires_admin(request.app, method, match_path)
-    admin_read_allowed = method in _ADMIN_READ_METHODS and row.get("scope") == "main" and _broker_admin_reads_enabled()
+    admin_read_allowed = (
+        method in _ADMIN_READ_METHODS
+        and row.get("scope") == "main"
+        and _broker_admin_reads_enabled()
+        and await asyncio.to_thread(_admin_tools_allow, row.get("session_id"), session_row)
+    )
     admin_write_replayable = (
         is_admin_route
         and not admin_read_allowed
@@ -832,8 +871,10 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
         )
         raise HTTPException(status_code=403, detail="admin_mutations_require_interactive_auth")
 
-    jwt_token = _mint_identity_jwt(
-        row["session_id"], admin_gate_closed=not (is_admin_route and method in _ADMIN_READ_METHODS)
+    jwt_token = await asyncio.to_thread(
+        _mint_identity_jwt,
+        row["session_id"],
+        admin_gate_closed=not (is_admin_route and method in _ADMIN_READ_METHODS),
     )
     transport = httpx.ASGITransport(app=_BrokerReplayApp(request.app, row["session_id"]))
     import contextlib
@@ -971,6 +1012,8 @@ def _agent_and_caller_for_ticket(
 @router.post("/copilot-background", include_in_schema=False)
 async def copilot_background(request: Request, row: dict[str, Any] = Depends(require_broker_ticket)) -> dict[str, Any]:
     _require_scope(row, "main")
+    if await asyncio.to_thread(session_id_is_scoring, row.get("session_id")):
+        raise HTTPException(status_code=403, detail=SCORING_REFUSAL_CODE)
     return await _copilot_background_request(request, row)
 
 
@@ -1157,6 +1200,8 @@ async def data_apps_git_broker(
     _require_scope(row, "data_apps")
     if await asyncio.to_thread(outside_text.session_id_is_outside_text, row.get("session_id")):
         raise HTTPException(status_code=403, detail=outside_text.REFUSAL_CODE)
+    if await asyncio.to_thread(session_id_is_scoring, row.get("session_id")):
+        raise HTTPException(status_code=403, detail=SCORING_REFUSAL_CODE)
 
     from app.api.data_apps import mint_git_token
 
@@ -1197,6 +1242,7 @@ async def data_apps_git_broker(
     try:
         basic = base64.b64encode(f"agnes:{token}".encode()).decode()
         headers = {"Authorization": f"Basic {basic}"}
+        forward_request_id(headers)
         ctype = request.headers.get("content-type")
         if ctype:
             headers["Content-Type"] = ctype
@@ -1247,11 +1293,12 @@ async def data_apps_git_broker(
         except Exception:
             logger.warning("draft heads not recorded after a push to %s", repo_slug, exc_info=True)
 
-    return Response(
+    response = Response(
         content=upstream.content,
         status_code=upstream.status_code,
         media_type=upstream.headers.get("content-type"),
     )
+    return preserve_error_body(request.scope, response)
 
 
 # Registered as two distinct routes rather than one `methods=["GET", "POST"]`
@@ -1306,6 +1353,8 @@ async def data_apps_broker(request: Request, row: Dict[str, Any] = Depends(requi
     _require_scope(row, "data_apps")
     if await asyncio.to_thread(outside_text.session_id_is_outside_text, row.get("session_id")):
         raise HTTPException(status_code=403, detail=outside_text.REFUSAL_CODE)
+    if await asyncio.to_thread(session_id_is_scoring, row.get("session_id")):
+        raise HTTPException(status_code=403, detail=SCORING_REFUSAL_CODE)
     body = await request.json()
     raw_path = body.get("path")
 
@@ -1961,9 +2010,11 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
     if request.method == "POST":
         if model_session is not None:
             outside_session = outside_text.session_is_outside_text(model_session)
+            scoring_session = session_is_scoring(model_session)
         else:
             outside_session = await asyncio.to_thread(outside_text.session_id_is_outside_text, row.get("session_id"))
-        if outside_session and outside_text.refused_provider_request(
+            scoring_session = await asyncio.to_thread(session_id_is_scoring, row.get("session_id"))
+        if (outside_session or scoring_session) and outside_text.refused_provider_request(
             request.method,
             normalized_upstream_path,
             vertex=vertex_target is not None,
@@ -1972,12 +2023,14 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
         ):
             await asyncio.to_thread(
                 log_safe,
-                action="broker_outside_text_write_rejected",
+                action="brain_score.request_refused" if scoring_session else "broker_outside_text_write_rejected",
                 params={"method": request.method, "path": request.url.path, "session_id": row.get("session_id")},
                 result="denied",
                 client_kind="broker",
             )
-            raise HTTPException(status_code=403, detail=outside_text.REFUSAL_CODE)
+            raise HTTPException(
+                status_code=403, detail=SCORING_REFUSAL_CODE if scoring_session else outside_text.REFUSAL_CODE
+            )
     if not vertex_mode and parse_vertex_path(normalized_upstream_path) is not None:
         raise HTTPException(
             status_code=409,
@@ -2082,7 +2135,9 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
         )
     if agent_row is not None:
         utility_models = getattr(chat_cfg, "agent_api_utility_models", []) or []
-        if vertex_target is not None:
+        if native_copilot and (agent_row.get("model_provider") is not None or agent_row.get("model_requires_provider")):
+            model_err = "model_not_allowed"
+        elif vertex_target is not None:
             model_err = check_model_value(vertex_target.model, agent_row, utility_models)
         else:
             model_err = check_model(raw_body, agent_row, utility_models)
@@ -2446,9 +2501,10 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
         if routed_attempt is not None:
             planned = routed_attempt
 
-            async def authorize_body(planned=planned):
+            async def authorize_body(begin_claim: Callable[[], None], planned=planned):
                 await require_native_copilot_rollout()
                 current_row, current_agent, _ = await _routing_authority(request, raw_body, chat_cfg)
+                begin_claim()
                 authorized = await prepare_routed_attempt(
                     current_row,
                     raw_body,
@@ -2508,7 +2564,8 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
                                     await routed_body.aclose()
                         except TimeoutError as exc:
                             raise httpx.WriteTimeout(
-                                "Routed provider body dispatch deadline reached", request=upstream_req
+                                f"Routed provider body dispatch deadline reached during {routed_body.phase}",
+                                request=upstream_req,
                             ) from exc
                 finally:
                     if routed_body is not None:
@@ -3075,7 +3132,7 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
             count_tokens_key, resp.status_code, resp.content, resp.headers.get("content-type")
         )
 
-    return _to_response(resp, budget_headers)
+    return preserve_error_body(request.scope, _to_response(resp, budget_headers))
 
 
 # LLM-credential failure statuses worth an operator signal: auth (invalid /

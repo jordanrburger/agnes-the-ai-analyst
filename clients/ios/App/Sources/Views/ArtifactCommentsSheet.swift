@@ -401,7 +401,7 @@ private struct CommentThreadView: View {
       if let thread = model.thread(threadID) {
         VStack(alignment: .leading, spacing: 16) {
           if let quote = thread.quote { CommentQuote(quote: quote, stale: thread.stale) }
-          if thread.isPassage, let passages = panel.passages {
+          if thread.isPassage, model.mayPlace(thread), let passages = panel.passages {
             PassagePlaceView(place: passages.places[thread.id]) { panel.request = .show(thread.id) }
           }
           if let title = thread.title {

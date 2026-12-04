@@ -33,7 +33,7 @@ A schedule waits until the agent's connections work. When the job needs a
 service you have not signed in to, or one you have no access to yet, the answer
 shows a card to sign in or ask for access, and the agent gets its schedule once
 you have: ask again, or pick the suggested next step. A schedule that could not
-reach its services would only spend tokens every day, so Agnes does not add one,
+reach its services would only spend tokens every day, so {{ brand }} does not add one,
 and applying its card later is refused the same way while a connection still
 does not work.
 When something you asked for cannot be given to it, such as data you cannot
@@ -45,29 +45,18 @@ the same chat, deletes the new agent. That works for 24 hours, and only while
 nobody has written to the new agent, it is in no channel, it has no computer and it has not run;
 after that, delete it on the agent's page.
 
-## The new agent sets itself up
+## The new agent is ready to use
 
-A new agent's conversation opens with its own questions: what it should do,
-unless you already said, and what it should check with you before acting.
-Answer the second with a click or the keys 1 to 4; S skips it and keeps the
-default, "before any write, send or delete". The agent saves your answers to its
-settings and asks about data or a schedule only when the job needs them.
+A new agent asks no setup questions, whether you made it in chat, by name on the
+Agents page, from Claude or with the CLI. Its conversation opens with its
+greeting, one sentence on what its job is and what it works with, and it is
+ready to use. A **New agent** made with **+** asks only what it should do.
 
-The questions never hold up work. Ask a question or give the agent something to
-do instead, and it does it right away, checking with you before any write, send
-or delete until you answer; it does not save the request as its job and does not
-ask the questions again. Asking it to create a new agent creates a separate one.
-You can answer the questions in the opening message whenever you want.
-
-When you already said what the agent is for and what it should check with you
-before acting, it asks nothing: its conversation opens with its greeting, one
-sentence on what its job is and what it works with.
-
-Where your admin turned it on, a new agent asks no setup questions at all, whether
-you made it in chat, by name on the Agents page, from Claude or with the CLI. Its conversation opens with its greeting and it is ready to use. To have it
-check with you first, say so when you ask for it ("check with me before sending
-anything"), or tell it later in its chat or set it on the agent's page. An agent
-that was still waiting for your answers stops asking them.
+Until you tell it otherwise, the agent checks with you before any write, send or
+delete. To have it check with you about something else, say so when you ask for
+it ("check with me before sending anything"), or tell it later in its chat or
+set it on the agent's page. An agent that was still waiting for answers to its
+old setup questions stops asking them.
 
 ## Changing an agent in chat
 
@@ -81,10 +70,20 @@ change would let the agent do more (a connection signed in with your account,
 a new allowed action, resuming a paused agent), nothing changes until you press
 **Apply change** on the card; **Decline** drops it.
 
-Where your admin turned it on, the agent also learns what happened to the cards
-it proposed in a chat: on your next message there it knows which you applied,
-declined or let expire, wherever you decided them, so it no longer calls an
-applied change waiting. While a card waits it says only that it waits for your
+When a card adds or removes connections, knowledge or plugins and the list changed
+since it was shown (say you connected another service on a card above it),
+**Apply change** still works: it adds or removes only what the card shows and
+keeps the rest. **Undo** likewise takes back only what that card changed, except
+when the card was the one that limited the agent to chosen items (before it the
+agent used everything): then Undo after a later edit of the list says the
+settings changed since, and you change the list on the agent's page instead.
+
+The agent also learns what happened to the cards it proposed in a chat: on your
+next message there it knows which you applied, declined or let expire, wherever
+you decided them, so it no longer calls an applied change waiting. When you
+press **Apply change** or **Decline** on a card in the chat, the chat tells the
+agent right away (once it has finished answering), so it carries on without
+you writing again. While a card waits it says only that it waits for your
 OK, never that the change is saved. When it proposed a card by mistake, it
 withdraws the card itself instead of asking you to decline it: the card turns
 grey and says **Withdrawn**, and nothing changes. It can withdraw only a card it
@@ -94,6 +93,30 @@ applied is taken back with **Undo** instead.
 When the agent adds or changes one of its schedules, the time zone it names
 applies only to that schedule: every schedule it does not change keeps its own
 time and time zone.
+
+A schedule runs when nobody is watching, so the agent checks the tools its runs will use before
+the schedule is saved. A tool that would otherwise ask you, such as reading your email or
+calendar, is approved for the agent's runs nobody watches when the schedule is saved, and the
+card lists those tools under **Will run without asking you**, with the ones that can change data
+listed apart. A run may need a read the agent did not name, so when a schedule uses a connection,
+every tool of that connection that only reads is approved with it (the card says "everything it
+can read"); tools that change data are approved only by name. When a tool can never run without you (sending an email, sending a Slack message,
+a service you are not signed in to, a tool your groups may not use), the agent tells you why and
+saves nothing until you sort it out or leave that step out. **Undo** on the card reverses
+the schedule change but keeps those approvals; a schedule that needs an approval the agent
+does not hold yet always waits for the button on its card, at any level, and one whose
+approvals the agent already holds is saved as the level says; remove them in the agent's **Unattended approvals**
+section if you no longer want them. A run nobody watches is offered only the connected tools it
+may use without asking, so it never stops on a tool you were not there to approve.
+
+A schedule that adds rows to a hosted data app's tables names that app, and the same
+rule holds: it is checked before the schedule is saved. The app has to be published, agent access to
+data apps has to be on, and you have to be able to edit the app (owner, collaborator or admin),
+otherwise the agent tells you why and saves nothing. Saving the schedule also lets the agent write to that
+app's tables, a permission that is separate from reading the app. A schedule that would add that
+permission always waits for the button on its card. The card lists it as **Can add rows
+to the tables of** the app. **Undo** keeps that permission too; remove it under **Agents that may write
+to this app's tables** in the app's Agent access.
 
 Where your admin turned it on, a schedule you ask for in the web chat with only a
 clock time ("every Monday at 9:00") uses your own time zone from your settings. If you
@@ -109,7 +132,9 @@ do without asking (see [How much agents may do without asking](/documentation/ag
 - **Everything except critical:** a change is made at once with **Undo**; a change that lets the
   agent do more waits for the card. Adding or changing a routine and changing what the agent
   checks with you before acting count as that.
-- **Everything:** every change is made at once with **Undo**, routines too.
+- **Everything:** every change is made at once with **Undo**, routines too, except a schedule
+  that needs tools approved or a data app write permission the agent does not have yet: that
+  one always waits for the button on its card.
 
 Whatever you choose, deleting the agent, letting it do more without asking you (a looser approval
 level or more tools in unattended runs), sharing it with everyone and removing every limit on its
@@ -117,12 +142,12 @@ allowed actions always wait for the card. A card that changes routines is applie
 not from a terminal. Sharing an artifact from a chat with an agent someone else shared with you
 also shows a card first.
 
-Everything you can set in the agent builder you can also ask for in chat: its
+Everything you can set on an agent you can also ask for in chat: its
 status (draft or ready), instructions from an artifact, team channels, run
 limits and internet access, the runtime and answer review, triggers, the connection
 tools it may call (allowed actions), the tools it may use in unattended runs, who it is shared with, its spending budget,
 its monthly token cap, voice calls, how much it may do without asking you, pausing or resuming it,
-and making a copy, saving it as a template or deleting it. Sharing with more
+and making a copy or deleting it. Sharing with more
 people, a spending budget, a trigger, internet access, a higher limit or token cap, a change
 to allowed actions or unattended tools and deleting always wait for **Apply change**. A new trigger's
 address and secret appear once on the card after you apply it.

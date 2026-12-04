@@ -120,6 +120,7 @@ class GcCandidate(BaseModel):
 
 class GcResponse(BaseModel):
     dry_run: bool
+    trash: bool = False
     idle_days: int
     candidates: list[GcCandidate]
     deleted: list[str]
@@ -335,6 +336,12 @@ def transfer_data_app_ownership(
         moved = data_apps_repo().transfer_owner(row["id"], new_id)
         app_alerts.on_owner_changed(row["id"], by_user_id=admin["id"])
         try:
+            from src.data_apps import notifications_service
+
+            notifications_service.close_after_transfer(row, new_id, "The app changed owner")
+        except Exception:
+            logger.warning("transfer: closing the app's notices failed for %s", slug, exc_info=True)
+        try:
             collaborators = data_app_collaborators_repo()
             keep = [
                 (r["principal_type"], r["principal_id"])
@@ -479,6 +486,7 @@ async def collect_idle_data_apps(
     )
     return GcResponse(
         dry_run=payload.dry_run,
+        trash=payload.trash,
         idle_days=window_days,
         candidates=candidates[:MAX_GC_PER_RUN] if payload.dry_run else candidates,
         deleted=deleted,

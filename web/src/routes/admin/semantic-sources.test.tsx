@@ -72,7 +72,7 @@ function rowOf(name: string) {
   return screen.getByText(name).closest('tr') as HTMLElement
 }
 
-function mount(overrides: Record<string, Handler> = {}, vaultToken = false) {
+function mount(overrides: Record<string, Handler> = {}) {
   handlers.set('GET /api/admin/semantic-sources', () => json(SOURCES))
   for (const [key, handler] of Object.entries(overrides)) handlers.set(key, handler)
   const queryClient = new QueryClient({
@@ -83,14 +83,6 @@ function mount(overrides: Record<string, Handler> = {}, vaultToken = false) {
     user: { id: '1', email: 'admin@example.com', name: 'Ada', is_admin: true },
     csrf_token: 'csrf-test',
     instance: { name: 'Acme Analyst', brand: 'Agnes' },
-    ...(vaultToken
-      ? {
-          switches: {
-            plugins_destination: false,
-            semantic_source_vault_token: true,
-          },
-        }
-      : {}),
     route: PILOT,
     routes: [
       {
@@ -186,13 +178,10 @@ describe('SemanticSourcesPage', () => {
   })
 
   it('stores the access token typed in the add-source panel after the source is created', async () => {
-    mount(
-      {
-        'POST /api/admin/semantic-sources': () => json({ ...GIT_SOURCE, id: 's3' }),
-        'PUT /api/admin/semantic-sources/s3/secret': () => new Response(null, { status: 204 }),
-      },
-      true,
-    )
+    mount({
+      'POST /api/admin/semantic-sources': () => json({ ...GIT_SOURCE, id: 's3' }),
+      'PUT /api/admin/semantic-sources/s3/secret': () => new Response(null, { status: 204 }),
+    })
     await screen.findByText('Finance models')
     await userEvent.click(screen.getByRole('button', { name: '+ Add semantic source' }))
     const dialog = screen.getByRole('dialog', { name: 'Add semantic source' })
@@ -212,14 +201,11 @@ describe('SemanticSourcesPage', () => {
   })
 
   it('asks before removing a stored token and removes it only on confirm', async () => {
-    mount(
-      {
-        'GET /api/admin/semantic-sources': () =>
-          json([{ ...GIT_SOURCE, secret_stored: true }, CONNECTION_SOURCE]),
-        'DELETE /api/admin/semantic-sources/s1/secret': () => new Response(null, { status: 204 }),
-      },
-      true,
-    )
+    mount({
+      'GET /api/admin/semantic-sources': () =>
+        json([{ ...GIT_SOURCE, secret_stored: true }, CONNECTION_SOURCE]),
+      'DELETE /api/admin/semantic-sources/s1/secret': () => new Response(null, { status: 204 }),
+    })
     await screen.findByText('Finance models')
     await userEvent.click(
       within(rowOf('Finance models')).getByRole('button', { name: 'Replace token' }),
@@ -241,8 +227,8 @@ describe('SemanticSourcesPage', () => {
     ).toBe(true)
   })
 
-  it('offers Set token on a git row only while the switch is on', async () => {
-    const { unmount } = mount({}, true)
+  it('offers Set token on a git row only', async () => {
+    mount()
     await screen.findByText('Finance models')
     expect(
       within(rowOf('Finance models')).getByRole('button', { name: 'Set token' }),
@@ -250,10 +236,6 @@ describe('SemanticSourcesPage', () => {
     expect(
       within(rowOf('Snowflake native')).queryByRole('button', { name: 'Set token' }),
     ).toBeNull()
-    unmount()
-    mount()
-    await screen.findByText('Finance models')
-    expect(within(rowOf('Finance models')).queryByRole('button', { name: 'Set token' })).toBeNull()
   })
 
   it('opens a blank add-source panel after a successful create', async () => {

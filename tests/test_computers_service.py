@@ -93,6 +93,9 @@ class FakeRepo:
     def touch(self, computer_id):
         self.rows[computer_id]["last_used_at"] = datetime.now(UTC).isoformat()
 
+    def any_started(self):
+        return any(r["last_used_at"] or r["status"] == "running" for r in self.rows.values())
+
     def delete(self, computer_id):
         self.rows.pop(computer_id, None)
 
@@ -735,3 +738,45 @@ def test_admit_of_a_vanished_computer_is_not_found(world):
     with pytest.raises(ComputerError) as err:
         service._admit("missing")
     assert err.value.code == "computer_not_found"
+
+
+def test_conversations_wait_for_the_host_until_its_runner_and_image_are_up(world, monkeypatch):
+    monkeypatch.setattr(service, "_host_ready", False)
+    monkeypatch.setattr(service, "_host_checked_at", None)
+    monkeypatch.setattr(service, "HOST_READY_RECHECK_SECONDS", 0.0)
+    probe = world.client.probe
+
+    def down():
+        raise ComputersRunnerUnavailable("down")
+
+    world.client.probe = down
+    assert service.host_ready() is False
+    world.client.probe = probe
+    assert service.host_ready() is False
+    world.client.images = ["agnes-computer/2"]
+    assert service.host_ready() is True
+    world.client.probe = down
+    assert service.host_ready() is True
+
+
+def test_a_pinned_image_makes_the_host_ready_only_once_the_runner_lists_it(world, monkeypatch):
+    monkeypatch.setattr(service, "_host_ready", False)
+    monkeypatch.setattr(service, "_host_checked_at", None)
+    monkeypatch.setattr(service, "HOST_READY_RECHECK_SECONDS", 0.0)
+    world.cfg["settings"] = make_settings(image="agnes-computer/team", image_pinned=True, kind="container")
+    assert service.host_ready() is False
+    world.client.images = ["agnes-computer/team/container"]
+    assert service.host_ready() is True
+
+
+def test_a_host_that_already_ran_a_computer_is_ready_without_its_runner(world, monkeypatch):
+    monkeypatch.setattr(service, "_host_ready", False)
+    monkeypatch.setattr(service, "_host_checked_at", None)
+    used = row(world, "alice", status="stopped")
+    world.repo.touch(used["id"])
+
+    def down():
+        raise ComputersRunnerUnavailable("down")
+
+    monkeypatch.setattr(world.client, "probe", down)
+    assert service.host_ready() is True

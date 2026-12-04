@@ -8,7 +8,16 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
-from src.artifacts import error_text, provenance, reader_filters, reader_params, result_records, verified_metrics
+from src.artifacts import (
+    error_text,
+    provenance,
+    query_timing,
+    reader_filters,
+    reader_params,
+    result_records,
+    row_cap,
+    verified_metrics,
+)
 from src.artifacts.audience import COMPUTE
 from src.artifacts.errors import ArtifactError
 from src.artifacts.live_data import _LAPSE_TEXT, LiveDataService, _is_authorization_failure
@@ -42,6 +51,7 @@ class Plan:
     sql: str | None = None
     param_echo: dict[str, Any] | None = None
     param_names: tuple[str, ...] = ()
+    run_date: str | None = None
 
 
 def _entry_key(run_key: str) -> str:
@@ -61,6 +71,12 @@ def require_governance() -> None:
 
 def _now() -> datetime:
     return datetime.now(UTC)
+
+
+def _error_code(exc: BaseException) -> str | None:
+    if isinstance(exc, ArtifactError) and exc.code in (row_cap.CODE, row_cap.BYTES_CODE):
+        return exc.code
+    return None
 
 
 class FilteredRuns:
@@ -254,6 +270,7 @@ class FilteredRuns:
                 hint='send params, for example {"params": {"from": "2026-01-01", "to": "2026-03-31"}}',
             )
         values = reader_params.decode(raw_params)
+        day = reader_params.today()
         if not values:
             raise ArtifactError(
                 "no_filters",
@@ -261,7 +278,7 @@ class FilteredRuns:
                 "send at least one parameter value in params",
                 hint="the defaults are the published result: read it with GET .../data/{name} instead",
             )
-        bound = reader_params.bind_entry(query, values)
+        bound = reader_params.bind_entry(query, values, day)
         principal, budget_user_id = self._principal(artifact, viewer)
         live = self.live
         key = reader_filters.run_key(
@@ -296,6 +313,7 @@ class FilteredRuns:
             sql=bound.sql,
             param_echo=bound.values,
             param_names=tuple(sorted(values)),
+            run_date=day.isoformat(),
         )
 
     def _load(self, run_key: str) -> dict | None:
@@ -373,7 +391,14 @@ class FilteredRuns:
         if status == "running":
             return base
         if status != "ready":
-            return {**base, "status": "failed", "error": entry.get("error") or "the run failed"}
+            code = entry.get("error_code")
+            return {
+                **base,
+                "status": "failed",
+                "error": entry.get("error") or "the run failed",
+                **({"error_code": code} if code else {}),
+                **query_timing.of(entry),
+            }
         try:
             denial = self._serve_denial(artifact, entry, viewer)
         except Exception:
@@ -387,6 +412,9 @@ class FilteredRuns:
 
         if not result_open(artifact, disclosed_to, entry.get("tables")):
             return {**base, "status": "failed", "error": "these numbers read tables you were not allowed to see"}
+        refusal = row_cap.stored_refusal(str(entry.get("query")), entry)
+        if refusal is not None:
+            return {**base, "status": "failed", "error": refusal.message, "error_code": row_cap.CODE}
         manifest = self.live.manifest(artifact)
         query = manifest.get(str(entry["query"]))
         mode = artifact.get("data_mode") or "none"
@@ -413,6 +441,7 @@ class FilteredRuns:
             "computed_at": entry.get("computed_at"),
             "expires_at": entry.get("expires_at"),
             "result_id": entry.get("result_id"),
+            **query_timing.of(entry),
             "filters": entry.get("echo"),
             "error": verification["reason"] if withheld else None,
             "verification": verification,
@@ -539,6 +568,26 @@ class FilteredRuns:
             )
         return self._body(artifact, run_key, entry, viewer, viewer, disclosed_to=reader)
 
+    def charge_artifact_hour(self, artifact_id: str) -> str:
+        per_artifact = self._limit("max_filtered_runs_per_hour", 60)
+        hour = _now().strftime("%Y-%m-%dT%H")
+        repo = self.live.repo
+        with repo.engine.begin() as conn:
+            used = repo.bump_counter(conn, "filtered_runs", artifact_id, hour, amount=1)
+            if per_artifact and used > per_artifact:
+                raise ArtifactError(
+                    "filtered_runs_quota_exhausted",
+                    429,
+                    f"this artifact reached its hourly limit of {per_artifact} filtered runs",
+                    hint="try again next hour, or raise artifacts.limits.max_filtered_runs_per_hour",
+                )
+        return hour
+
+    def give_back_artifact_hour(self, artifact_id: str, hour: str) -> None:
+        repo = self.live.repo
+        with repo.engine.begin() as conn:
+            repo.bump_counter(conn, "filtered_runs", artifact_id, hour, amount=-1)
+
     def _reserve(self, artifact_id: str, budget_user_id: str) -> None:
         self._bump(artifact_id, budget_user_id, 1, enforce=True)
 
@@ -651,10 +700,15 @@ class FilteredRuns:
     def _run_to_entry(
         self, artifact: dict, plan: Plan, viewer: dict | None, *, shared: bool, http_request: Any = None
     ) -> dict:
+        started = query_timing.start()
         try:
             user = self.live._identity(artifact) if shared else viewer
             assert user is not None
             entry = self._execute(artifact, plan, user, shared=shared, http_request=http_request)
+            took = query_timing.elapsed_ms(started)
+            entry.update(
+                result_duration_ms=took, last_attempt_duration_ms=took, last_attempt_status=query_timing.SUCCEEDED
+            )
             raw = json.dumps(entry, allow_nan=False)
             self.live._assert_result_size(raw.encode("utf-8"))
             self._reserve_bytes(artifact["id"], plan.run_key, len(raw), plan.ttl_s, entry["result_id"])
@@ -671,6 +725,10 @@ class FilteredRuns:
                 "principal": plan.principal,
                 "error": message,
                 "authorization": _is_authorization_failure(exc),
+                **({"error_code": code} if (code := _error_code(exc)) else {}),
+                "result_duration_ms": None,
+                "last_attempt_duration_ms": query_timing.elapsed_ms(started),
+                "last_attempt_status": query_timing.FAILED,
             }
             self._save(plan.run_key, entry, min(plan.ttl_s, _FAILURE_TTL_S))
             return entry
@@ -692,6 +750,7 @@ class FilteredRuns:
         live._assert_executable_sql(sql)
         dependencies = live._dependencies(sql, user)
         tables = dependencies["tables"]
+        live.assert_remote_at_run(artifact, query, sql, tables)
         registry_rows = live.catalog.list_all()
         before = provenance.read_versions(tables, registry_rows)
         with bq_references.collect_source_bases() as bases:
@@ -737,6 +796,7 @@ class FilteredRuns:
         live._assert_executable_sql(sql)
         dependencies = live._dependencies(sql, user)
         tables = dependencies["tables"]
+        live.assert_remote_at_run(artifact, query, sql, tables)
         with bq_references.collect_source_bases() as bases:
             result = live._run(query, user, shared_identity=shared, http_request=http_request, sql=sql)
         scope = result_records.execution_scope(getattr(result, "row_scope", None))
@@ -879,6 +939,10 @@ class FilteredRuns:
             item["error"] = denial
             item["verification"] = verified_metrics.unavailable(query, now)
             return item
+        refusal = row_cap.stored_refusal(str(entry.get("query")), entry)
+        if refusal is not None:
+            item["error"] = refusal.message
+            return item
         columns = [c.get("name") if isinstance(c, dict) else c for c in entry.get("columns") or []]
         rows = entry.get("rows") or []
         item["columns"] = columns[:NUMBERS_COLUMN_LIMIT]
@@ -1011,10 +1075,11 @@ class FilteredRuns:
         }
 
 
-def filtered_runs() -> FilteredRuns:
+def filtered_runs(consumer: str) -> FilteredRuns:
+    from src.artifacts.ledger_access import attribute
     from src.artifacts.live_data import live_data_service
 
-    return FilteredRuns(live_data_service())
+    return FilteredRuns(attribute(live_data_service(), consumer))
 
 
 __all__ = ["JOB_KIND", "FilteredRuns", "filtered_runs"]

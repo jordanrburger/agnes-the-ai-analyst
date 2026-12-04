@@ -992,6 +992,18 @@ def _memory_question_asks_schedule() -> "str | None":
     return "cron 0 8 * * *"
 
 
+def _new_agent_cleanup_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no new-agent-cleanup row")
+        return None
+    return "cron 30 3 * * *"
+
+
 def _sharepoint_crawl_watch_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -1004,6 +1016,18 @@ def _sharepoint_crawl_watch_schedule() -> "str | None":
     return "every 1h"
 
 
+def _document_source_sync_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no document-source-sync row")
+        return None
+    return "every 5m"
+
+
 def _telemetry_identity_watch_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -1014,6 +1038,17 @@ def _telemetry_identity_watch_schedule() -> "str | None":
         logger.exception("scheduler: could not tell the app-state backend; no telemetry-identity-watch row")
         return None
     return "every 1h"
+
+
+def _document_reader_schedule() -> str | None:
+    from src.ingest.document_source_config import available_document_source_types
+    from src.repositories import use_pg
+
+    try:
+        return "every 1m" if use_pg() and available_document_source_types() else None
+    except Exception:
+        logger.exception("scheduler: unable to resolve document reader schedules")
+        return None
 
 
 def _data_app_jobs_due_schedule() -> "str | None":
@@ -1078,6 +1113,30 @@ def _agent_job_deliveries_schedule() -> "str | None":
         logger.exception("scheduler: could not tell the app-state backend; no agent-job-deliveries row")
         return None
     return "every 1m"
+
+
+def _ontology_auto_proposal_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no ontology-auto-proposal row")
+        return None
+    return "every 1h"
+
+
+def _graph_extraction_sweep_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no graph-extraction-sweep row")
+        return None
+    return "every 10m"
 
 
 def _graph_record_reconcile_schedule() -> "str | None":
@@ -1165,6 +1224,19 @@ def _ops_export_schedule() -> "str | None":
         logger.exception("scheduler: could not read the ops export state; no ops-export row")
         return None
     return "every 1h" if provisioned else None
+
+
+def _instance_mirror_schedule() -> "str | None":
+    try:
+        from src.instance_mirror import settings as mirror_settings
+
+        if not mirror_settings.configured():
+            return None
+        interval = int(mirror_settings.settings()["interval_minutes"])
+    except Exception:
+        logger.exception("scheduler: could not read the instance mirror settings; no instance-mirror-sync row")
+        return None
+    return f"every {interval}m"
 
 
 def _session_topics_schedule() -> "str | None":
@@ -1265,6 +1337,18 @@ def _corpus_chunks_embed_schedule() -> "str | None":
         logger.exception("scheduler: could not tell whether the embeddings extra is installed")
         return None
     return "every 15m" if installed else None
+
+
+def _collections_search_mirror_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no collections-search-mirror row")
+        return None
+    return "every 15m"
 
 
 #: Daily, off-peak. See :func:`_subscription_renewal_schedule` for why this
@@ -1412,6 +1496,7 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     # unconditionally — harmless on a legacy-backend instance.
     "ducklake-maintenance": {"kind": "ducklake-maintenance", "idempotency_key": "ducklake-maintenance"},
     "jobs-prune": {"kind": "jobs-prune", "idempotency_key": "jobs-prune"},
+    "brain-test-cleanup": {"kind": "brain-test-cleanup", "idempotency_key": "brain-test-cleanup"},
     "extraction-runs-prune": {"kind": "extraction-runs-prune", "idempotency_key": "extraction-runs-prune"},
     "session-sensitivity-rate": {"kind": "session-sensitivity-rate", "idempotency_key": "session-sensitivity-rate"},
     # Jira organizations dimension. Daily rather than interval-driven: organization
@@ -1504,12 +1589,20 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
         "kind": "corpus-chunks-embed",
         "idempotency_key": "corpus-chunks-embed",
     },
+    "collections-search-mirror": {
+        "kind": "collections-search-mirror",
+        "idempotency_key": "collections-search-mirror",
+    },
     # Artifact expiry reminders (spec 2026-09-26 §1). Postgres only — the
     # notice outbox is a Postgres-only table; the handler also no-ops while
     # `artifacts.enabled` is off, which it reads live on every tick.
     "artifacts-expiry-reminders": {
         "kind": "artifacts-expiry-reminders",
         "idempotency_key": "artifacts-expiry-reminders",
+    },
+    "artifacts-prepare": {
+        "kind": "artifacts-prepare",
+        "idempotency_key": "artifacts-prepare",
     },
     "capability-evidence": {
         "kind": "capability-evidence",
@@ -1599,6 +1692,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
         "kind": "memory-question-asks",
         "idempotency_key": "memory-question-asks",
     },
+    "new-agent-cleanup": {
+        "kind": "new-agent-cleanup",
+        "idempotency_key": "new-agent-cleanup",
+    },
     "sharepoint-origin-classify": {
         "kind": "sharepoint-origin-classify",
         "idempotency_key": "sharepoint-origin-classify",
@@ -1610,6 +1707,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "sharepoint-crawl-watch": {
         "kind": "sharepoint-crawl-watch",
         "idempotency_key": "sharepoint-crawl-watch",
+    },
+    "document-source-sync": {
+        "kind": "document-source-sync",
+        "idempotency_key": "document-source-sync",
     },
     "telemetry-identity-watch": {
         "kind": "telemetry-identity-watch",
@@ -1638,6 +1739,14 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "agent-job-sweep": {
         "kind": "agent-job-sweep",
         "idempotency_key": "agent-job-sweep",
+    },
+    "ontology-auto-proposal": {
+        "kind": "ontology-auto-proposal",
+        "idempotency_key": "ontology-auto-proposal",
+    },
+    "graph-extraction-sweep": {
+        "kind": "graph-extraction-sweep",
+        "idempotency_key": "graph-extraction-sweep",
     },
     "graph-record-reconcile": {
         "kind": "graph-record-reconcile",
@@ -1673,6 +1782,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "ops-export": {
         "kind": "ops-export",
         "idempotency_key": "ops-export",
+    },
+    "instance-mirror-sync": {
+        "kind": "instance-mirror-sync",
+        "idempotency_key": "instance-mirror-sync",
     },
 }
 
@@ -1831,6 +1944,14 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             "POST",
             _ENQUEUE_TIMEOUT_SEC,
             _ENQUEUE_BODIES["jobs-prune"],
+        ),
+        (
+            "brain-test-cleanup",
+            "daily 02:40",
+            "/api/jobs",
+            "POST",
+            _ENQUEUE_TIMEOUT_SEC,
+            _ENQUEUE_BODIES["brain-test-cleanup"],
         ),
         (
             "extraction-runs-prune",
@@ -2232,6 +2353,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             )
         )
 
+    mirror_sched = _collections_search_mirror_schedule()
+    if mirror_sched is not None:
+        jobs.append(
+            (
+                "collections-search-mirror",
+                mirror_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["collections-search-mirror"],
+            )
+        )
+
     topics_assign_sched = _session_topics_schedule()
     if topics_assign_sched is not None:
         jobs.append(
@@ -2309,6 +2443,18 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["artifacts-expiry-reminders"],
+            )
+        )
+
+    if expiry_sched is not None:
+        jobs.append(
+            (
+                "artifacts-prepare",
+                expiry_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["artifacts-prepare"],
             )
         )
 
@@ -2595,6 +2741,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             )
         )
 
+    new_agent_cleanup_sched = _new_agent_cleanup_schedule()
+    if new_agent_cleanup_sched is not None:
+        jobs.append(
+            (
+                "new-agent-cleanup",
+                new_agent_cleanup_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["new-agent-cleanup"],
+            )
+        )
+
     crawl_watch_sched = _sharepoint_crawl_watch_schedule()
     if crawl_watch_sched is not None:
         jobs.append(
@@ -2605,6 +2764,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["sharepoint-crawl-watch"],
+            )
+        )
+
+    document_sync_sched = _document_source_sync_schedule()
+    if document_sync_sched is not None:
+        jobs.append(
+            (
+                "document-source-sync",
+                document_sync_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["document-source-sync"],
             )
         )
 
@@ -2632,6 +2804,12 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["service-account-token-expiry"],
             )
+        )
+
+    reader_schedule = _document_reader_schedule()
+    if reader_schedule:
+        jobs.append(
+            ("document-reader-schedules", reader_schedule, "/api/admin/document-reader-schedules/run-due", "POST", 60)
         )
 
     jobs_due_sched = _data_app_jobs_due_schedule()
@@ -2708,6 +2886,32 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             )
         )
 
+    ontology_sched = _ontology_auto_proposal_schedule()
+    if ontology_sched is not None:
+        jobs.append(
+            (
+                "ontology-auto-proposal",
+                ontology_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["ontology-auto-proposal"],
+            )
+        )
+
+    extraction_sweep_sched = _graph_extraction_sweep_schedule()
+    if extraction_sweep_sched is not None:
+        jobs.append(
+            (
+                "graph-extraction-sweep",
+                extraction_sweep_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["graph-extraction-sweep"],
+            )
+        )
+
     graph_record_sched = _graph_record_reconcile_schedule()
     if graph_record_sched is not None:
         jobs.append(
@@ -2767,6 +2971,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
     if ops_export_sched is not None:
         jobs.append(
             ("ops-export", ops_export_sched, "/api/jobs", "POST", _ENQUEUE_TIMEOUT_SEC, _ENQUEUE_BODIES["ops-export"])
+        )
+
+    mirror_sched = _instance_mirror_schedule()
+    if mirror_sched is not None:
+        jobs.append(
+            (
+                "instance-mirror-sync",
+                mirror_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["instance-mirror-sync"],
+            )
         )
 
     return jobs

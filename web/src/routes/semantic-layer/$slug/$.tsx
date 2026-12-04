@@ -10,6 +10,7 @@ import type {
   ObjectDetailSearch,
   SemanticObjectDetail,
 } from '../../../features/semantic-object-detail/types'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 function validateSearch(raw: Record<string, unknown>): ObjectDetailSearch {
   const model_id = raw.model_id == null ? undefined : String(raw.model_id)
@@ -23,7 +24,7 @@ export const Route = createFileRoute('/semantic-layer/$slug/$')({
 
 function SemanticObjectDetailRoute() {
   const { slug, _splat } = Route.useParams()
-  const search = validateSearch(Route.useSearch())
+  const search = validateSearch(useValidatedSearch(Route))
   const { api, bootstrap } = Route.useRouteContext()
   const client = semanticObjectApi(api)
   const object_id = _splat ?? ''

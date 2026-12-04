@@ -13,7 +13,9 @@ from app.auth.dependencies import _get_db, get_current_user
 from app.auth.pat_resolver import agent_id_from_request
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.chat.agent_conversations import (
+    CONVERSATIONS_DISABLED_CODE,
     conversation_view,
+    conversations_enabled,
     message_preview,
     require_conversations_enabled,
     topics_enabled,
@@ -35,7 +37,6 @@ router = APIRouter(
     dependencies=[
         Depends(request_memo_scope),
         Depends(require_agent_profiles_enabled),
-        Depends(require_conversations_enabled),
     ],
 )
 
@@ -87,6 +88,15 @@ class EnsuredConversationOut(ConversationOut):
     created: bool
 
 
+def _home_or_disabled(user: dict) -> str:
+    from src.personal_agent.conversation import listed_home_agent_id
+
+    home = listed_home_agent_id(str(user["id"]))
+    if home is None:
+        raise HTTPException(status_code=409, detail={"code": CONVERSATIONS_DISABLED_CODE})
+    return home
+
+
 def _conversation_agent(
     agent_id: str,
     request: Request,
@@ -95,9 +105,15 @@ def _conversation_agent(
 ) -> tuple[dict, dict]:
     if isinstance(user, PRINCIPAL_TYPES):
         raise HTTPException(status_code=403, detail=OWNER_CREDENTIAL_REQUIRED)
+    enabled = conversations_enabled()
     if agent_id_from_request(request) is not None:
+        if not enabled:
+            raise HTTPException(status_code=409, detail={"code": CONVERSATIONS_DISABLED_CODE})
         raise HTTPException(status_code=403, detail={"code": "agent_pat_not_allowed"})
+    home = None if enabled else _home_or_disabled(user)
     agent = agents_repo().get_runnable_by_slug(user["id"], agent_id)
+    if home is not None and (agent is None or str(agent["id"]) != home):
+        raise HTTPException(status_code=409, detail={"code": CONVERSATIONS_DISABLED_CODE})
     if agent is None or agent.get("deleted_at") is not None:
         raise HTTPException(status_code=404, detail={"code": "agent_not_found"})
     if not can_access(user["id"], ResourceType.CHAT.value, "chat", conn):
@@ -119,7 +135,11 @@ def _conversation_caller(
     return user
 
 
-@router.get("/agent-conversations", response_model=list[RailConversationOut])
+@router.get(
+    "/agent-conversations",
+    response_model=list[RailConversationOut],
+    dependencies=[Depends(require_conversations_enabled)],
+)
 def list_agent_conversations(user: dict = Depends(_conversation_caller)) -> list[dict]:
     """The caller's main conversations, one per agent they can still run, with the unread marker. With agent topics on, each row also lists the agent's open topics and `unread` is true when the main conversation or any open topic has an unread post."""
     agents = agents_repo()

@@ -7,6 +7,15 @@ import { ShareDialog } from './ShareDialog'
 import { AccessSection } from '../artifact-detail/AccessSection'
 import { artifactDetailApi } from '../artifact-detail/api'
 
+const copies = vi.hoisted(() => ({
+  copyText: vi.fn(async () => true),
+  copyTitledLink: vi.fn(async () => true),
+}))
+vi.mock('../../patterns/useCopy', async (original) => ({
+  ...(await original<typeof import('../../patterns/useCopy')>()),
+  ...copies,
+}))
+
 vi.mock('../../patterns/toast', async (original) => ({
   ...(await original<typeof import('../../patterns/toast')>()),
   toast: vi.fn(),
@@ -109,7 +118,7 @@ beforeEach(() => {
 
 afterEach(() => vi.unstubAllGlobals())
 
-function mount(draft: boolean) {
+function mount(draft: boolean, link: Partial<import('./model').OpenRequest> = {}) {
   const onClose = vi.fn()
   const onSaved = vi.fn()
   const onMarkedReady = vi.fn()
@@ -126,6 +135,7 @@ function mount(draft: boolean) {
           title: 'Scratch',
           approvalRequired: false,
           draft,
+          ...link,
         }}
         onClose={onClose}
         onSaved={onSaved}
@@ -173,6 +183,7 @@ function mountArtifact(
         people={[{ user_id: 'u1', name: 'Ann', level: 'read' }]}
         peopleCount={1}
         ownerLabel="Owner"
+        isOwner
         brand="Agnes"
         publicLinks={publicLinks}
         canShare={canShare}
@@ -540,6 +551,7 @@ describe('artifact sharing panels', () => {
           people={[]}
           peopleCount={0}
           ownerLabel="Owner"
+          isOwner
           brand="Agnes"
           publicLinks
           canShare={false}
@@ -720,7 +732,7 @@ describe('ShareDialog on a draft agent', () => {
     expect(onMarkedReady).not.toHaveBeenCalled()
   })
 
-  it('keeps the dialog open with the builder link when the agent has no role yet', async () => {
+  it('keeps the dialog open with a link to the agent when the agent has no role yet', async () => {
     readyResponse = () =>
       json(
         { detail: { code: 'agent_not_ready_to_publish', message: 'needs a name and a role' } },
@@ -730,9 +742,9 @@ describe('ShareDialog on a draft agent', () => {
     await addFinance()
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     expect(
-      await screen.findByText('Give “Scratch” a role in the builder before you share it.'),
+      await screen.findByText('Say what “Scratch” is for in its panel before you share it.'),
     ).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Open builder' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Open the agent' })).toBeInTheDocument()
     expect(calls.map((c) => c.path)).toEqual(['/api/v1/agents/a3'])
     expect(onSaved).not.toHaveBeenCalled()
     expect(onMarkedReady).not.toHaveBeenCalled()
@@ -998,5 +1010,72 @@ describe('an unsent draft beside the dialog', () => {
       listen.mockRestore()
       bootstrap.remove()
     }
+  })
+})
+
+describe('copying a link while another version is on screen', () => {
+  const link = {
+    linkUrl: 'https://agnes.example.com/a/brisk-otter',
+    linkTitle: 'Scratch',
+  }
+
+  it('says the plain link opens the latest and offers the version on screen as its own button', async () => {
+    mount(false, {
+      ...link,
+      linkVersion: {
+        showing: 3,
+        current: 5,
+        currentIsNewest: true,
+        url: 'https://hub.example.com/p/s1/v/3',
+      },
+    })
+    expect(
+      await screen.findByText('You’re reading v3. Copy link opens the latest version, v5.'),
+    ).toBeTruthy()
+    await waitFor(() =>
+      expect(
+        (screen.getByRole('button', { name: 'Copy link to v3' }) as HTMLButtonElement).disabled,
+      ).toBe(false),
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Copy link to v3' }))
+    expect(copies.copyTitledLink).toHaveBeenCalledWith(
+      'https://hub.example.com/p/s1/v/3',
+      'Scratch (v3)',
+      expect.objectContaining({ copied: expect.stringMatching(/^Link to v3 copied\./) }),
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Copy link' }))
+    expect(copies.copyTitledLink).toHaveBeenLastCalledWith(
+      link.linkUrl,
+      'Scratch',
+      expect.anything(),
+    )
+  })
+
+  it('names the version readers see when an older one is the current version', async () => {
+    mount(false, {
+      ...link,
+      linkVersion: { showing: 3, current: 4, currentIsNewest: false, url: 'u' },
+    })
+    expect(
+      await screen.findByText('You’re reading v3. Copy link opens v4, the version readers see.'),
+    ).toBeTruthy()
+  })
+
+  it('offers no pinned link to a version readers cannot open yet', async () => {
+    mount(false, {
+      ...link,
+      linkVersion: { showing: 5, current: 4, currentIsNewest: false, url: null },
+    })
+    expect(
+      await screen.findByText('You’re reading v5. Copy link opens v4, the version readers see.'),
+    ).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Copy link to v/ })).toBeNull()
+  })
+
+  it('stays as it was on the version the link opens', async () => {
+    mount(false, link)
+    await screen.findByRole('button', { name: 'Copy link' })
+    expect(screen.queryByRole('button', { name: /Copy link to v/ })).toBeNull()
+    expect(screen.queryByText(/You’re reading v/)).toBeNull()
   })
 })

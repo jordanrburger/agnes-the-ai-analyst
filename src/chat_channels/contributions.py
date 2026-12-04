@@ -262,13 +262,16 @@ def _entity_visible(entity: dict, user: dict) -> bool:
     if entity.get("visibility_status") == "approved":
         return True
     from app.api.store import granted_entity_readable
-    from app.auth.access import _user_group_ids
+    from app.auth.access import _reaches_everyone_scope, _user_group_ids
     from src.repositories import resource_grants_repo
 
     entity_id = str(entity.get("id") or "")
+    user_id = str(user.get("id") or "")
     try:
         grants = resource_grants_repo().list_for_groups(
-            sorted(_user_group_ids(str(user.get("id") or ""))), resource_type=ResourceType.STORE_ENTITY.value
+            sorted(_user_group_ids(user_id)),
+            resource_type=ResourceType.STORE_ENTITY.value,
+            include_everyone=_reaches_everyone_scope(user_id),
         )
     except Exception:
         logger.warning("contributed skill %s: visibility unreadable", entity_id, exc_info=True)
@@ -1121,7 +1124,7 @@ async def call_contributed_tool(r: Resolved, tool_name: str, arguments: dict, *,
         enforce_per_user_credential,
         enforce_personal_sign_in,
         enforce_source_url_runtime_policy,
-        redact_response,
+        passthrough_text,
     )
     from connectors.mcp.client import call_tool_async
     from src.audit_helpers import log_safe
@@ -1166,10 +1169,10 @@ async def call_contributed_tool(r: Resolved, tool_name: str, arguments: dict, *,
     except Exception as exc:
         logger.warning("contributed tool %s failed", tool.get("tool_id"), exc_info=True)
         raise ContributionError(502, "contribution_tool_failed", tool=tool_name, detail=type(exc).__name__) from exc
-    text, _data = redact_response(
-        text=result.text,
-        data=result.data,
-        pii_fields=tool.get("pii_fields") if isinstance(tool.get("pii_fields"), list) else None,
+    text, _data = await asyncio.to_thread(
+        passthrough_text,
+        result,
+        tool.get("pii_fields") if isinstance(tool.get("pii_fields"), list) else None,
     )
     log_safe(
         user_id=contributor_id,
@@ -1288,6 +1291,7 @@ DATA_TOOL_COLLECTION_ARGS = {
     "collection_get": "collection_id",
     "collection_files": "collection_id",
     "collection_file_preview": "collection_id",
+    "collections_document_counts": "collection_id",
     "collections_search": "collection_id",
 }
 

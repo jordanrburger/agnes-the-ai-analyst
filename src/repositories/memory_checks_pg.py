@@ -12,6 +12,8 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection, Engine
 
+from src.instance_mirror.gate import own_clause
+from src.brain_testing.visibility import visible
 from src.corporate_memory.candidates import candidate_item_id
 from src.corporate_memory.check_budget import CHECK_DRAFT_PURPOSE, CHECK_WORKLOAD
 from src.models.improvement_proposals import ImprovementProposal
@@ -75,7 +77,7 @@ def _after_statement_edit(evaluations: Any) -> sa.ColumnElement:
     proposals = ImprovementProposal.__table__
     edited_at = (
         sa.select(sa.cast(proposals.c.payload["statement_edited_at"].astext, evaluations.c.started_at.type))
-        .where(proposals.c.id == evaluations.c.proposal_id)
+        .where(proposals.c.id == evaluations.c.proposal_id, visible(proposals))
         .scalar_subquery()
     )
     return sa.or_(edited_at.is_(None), evaluations.c.started_at > edited_at)
@@ -179,9 +181,12 @@ class MemoryChecksPgRepository:
             sa.func.jsonb_typeof(proposal_domains) == "array",
             proposal_domains.has_any(sa.cast(domain_ids, ARRAY(sa.String))),
             proposals.c.payload["admin_only"].astext.is_distinct_from("true"),
+            visible(proposals),
         )
         on_item = sa.exists().where(
-            item_domains.c.item_id == checks.c.item_id, item_domains.c.domain_id.in_(domain_ids)
+            item_domains.c.item_id == checks.c.item_id,
+            item_domains.c.domain_id.in_(domain_ids),
+            visible(item_domains),
         )
         has_source = sa.or_(checks.c.proposal_id.is_not(None), checks.c.item_id.is_not(None))
         return sa.and_(
@@ -203,7 +208,12 @@ class MemoryChecksPgRepository:
                 .over(partition_by=checks.c.item_id, order_by=(checks.c.created_at.desc(), checks.c.id))
                 .label("_rank"),
             )
-            .where(checks.c.item_id.in_(wanted), checks.c.status == CHECK_ACTIVE, _visible_source(reader, checks))
+            .where(
+                checks.c.item_id.in_(wanted),
+                checks.c.status == CHECK_ACTIVE,
+                _visible_source(reader, checks),
+                own_clause(checks),
+            )
             .subquery()
         )
         stmt = (

@@ -5,6 +5,7 @@ import { useGreeting } from '../../features/login/greeting'
 import { ProviderButtons } from '../../features/login/ProviderButtons'
 import { validateLoginSearch } from '../../features/login/search'
 import { SignInPage } from '../../patterns/SignInPage'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 export const Route = createFileRoute('/login/')({
   validateSearch: validateLoginSearch,
@@ -13,7 +14,7 @@ export const Route = createFileRoute('/login/')({
 
 function LoginRoute() {
   const { api } = Route.useRouteContext()
-  const { next = '', error = '' } = Route.useSearch()
+  const { next = '', error = '' } = useValidatedSearch(Route)
   const options = useLoginOptions(api, next, error)
   const greeting = useGreeting()
   const navigate = useNavigate()

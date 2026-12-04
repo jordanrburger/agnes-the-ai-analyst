@@ -15,6 +15,7 @@ export interface WatchSectionProps {
   artifact: { id: string; title: string }
   agentProfiles: boolean
   canManage?: boolean
+  statusEvents?: boolean
 }
 
 export function WatchSection({
@@ -23,6 +24,7 @@ export function WatchSection({
   artifact,
   agentProfiles,
   canManage,
+  statusEvents = true,
 }: WatchSectionProps) {
   const queryClient = useQueryClient()
   const [open, setOpen] = useState(false)
@@ -61,6 +63,7 @@ export function WatchSection({
               watch={row}
               removeLabel="Stop watching"
               onRemove={() => stop.mutate(row)}
+              statusEvents={statusEvents}
             />
           ))}
         </div>
@@ -77,6 +80,7 @@ export function WatchSection({
         artifact={artifact}
         agentProfiles={agentProfiles}
         canManage={canManage}
+        statusEvents={statusEvents}
         onWatched={() => {
           setOpen(false)
           toast.success('You are watching this artifact')

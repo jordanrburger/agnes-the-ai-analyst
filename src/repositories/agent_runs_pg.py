@@ -60,7 +60,7 @@ _BASE_COLS = (
     "tokens_input, tokens_output, tokens_cache_read, tokens_cache_creation, cost_usd, "
     "started_at, finished_at, duration_ms, turn_id, dispatched_at, "
     "cancel_requested_at, cancel_requested_by, cancel_signalled_at, cancel_signal_attempts, cancel_confirmed_at, "
-    "completion_verified_at, compactions, end_detail, report_kind, headline, home_session_id"
+    "completion_verified_at, compactions, end_detail, report_kind, headline, home_session_id, scrubbed_at"
 )
 
 _TASK_YIELD_COL = (
@@ -72,6 +72,8 @@ _TASK_YIELD_COL = (
 _COLS = f"{_BASE_COLS}, {_TASK_YIELD_COL}"
 
 SESSION_PURGE_CANCELLER = "system:session_purge"
+ACCOUNT_EMAIL_CHANGE_CANCELLER = "system:account_email_change"
+MERGE_CANCELLER = "system:account_merge"
 CANCELLED_BY_USER = "cancelled_by_user"
 CANCELLED_BY_SESSION_PURGE = "session_purged"
 
@@ -141,7 +143,8 @@ class RunDispatchRefused(RuntimeError):
 _ATTENTION_STATUSES_SQL = ", ".join(f"'{s}'" for s in sorted(ATTENTION_STATUSES))
 
 _SCRUBBED_CONTENT_SQL = (
-    "prompt = '', summary = NULL, outcome_json = NULL, attention_reason = NULL, error_message = NULL, "
+    "prompt = '', summary = NULL, outcome_json = NULL, attention_reason = NULL, attention_tool = NULL, "
+    "error_message = NULL, "
     "end_detail = NULL, headline = NULL, scrubbed_at = COALESCE(scrubbed_at, :now)"
 )
 
@@ -1174,7 +1177,9 @@ class AgentRunsPgRepository:
             res = conn.execute(sa.text("DELETE FROM agent_runs WHERE agent_id = :a"), {"a": agent_id})
         return int(res.rowcount or 0)
 
-    def fence_sessions(self, session_ids: list[str], *, user_id: str | None = None) -> int:
+    def fence_sessions(
+        self, session_ids: list[str], *, user_id: str | None = None, canceller: str = SESSION_PURGE_CANCELLER
+    ) -> int:
         wanted = [s for s in dict.fromkeys(session_ids) if s]
         if not wanted and not user_id:
             return 0
@@ -1185,7 +1190,7 @@ class AgentRunsPgRepository:
                     "WHERE (session_id = ANY(:ids) OR owner_user_id = :u OR triggered_by_user_id = :u) "
                     f"AND status NOT IN ({_TERMINAL_SQL}) AND cancel_requested_at IS NULL"
                 ),
-                {"ids": wanted, "u": user_id, "now": datetime.now(UTC), "purge": SESSION_PURGE_CANCELLER},
+                {"ids": wanted, "u": user_id, "now": datetime.now(UTC), "purge": canceller},
             )
         return int(res.rowcount or 0)
 

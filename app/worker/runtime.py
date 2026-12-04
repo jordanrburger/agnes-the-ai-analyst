@@ -145,12 +145,14 @@ from app.worker.registry import (
     INTERACTIVE_LANE,
     JOB_KINDS,
     LIGHT_LANE,
+    PERSON_LANE,
     WORKFLOW_LANE,
     Deferred,
     HandedOff,
     JobKind,
 )
 from src.db_transient import is_transient_db_error
+from src.ingest.embeddings import BACKGROUND
 from src.wallet.access_network import install_log_containment
 
 #: Live finding (64-vCPU extraction-worker host, 2026-09): numpy's OpenBLAS
@@ -230,9 +232,13 @@ _LANE_CONCURRENCY: dict[str, int] = {
 }
 
 _INTERACTIVE_CONCURRENCY = 2
+_PERSON_CONCURRENCY = 2
 _DEFAULT_WORKFLOW_SLOTS = 2
 _MAX_WORKFLOW_SLOTS = 16
-_IMPLICIT_LANES: dict[str, str] = {EXTRACTION_LANE: INTERACTIVE_LANE, LIGHT_LANE: WORKFLOW_LANE}
+_IMPLICIT_LANES: dict[str, tuple[str, ...]] = {
+    EXTRACTION_LANE: (INTERACTIVE_LANE,),
+    LIGHT_LANE: (WORKFLOW_LANE, PERSON_LANE),
+}
 
 
 def workflow_slots() -> int:
@@ -256,7 +262,7 @@ def _slot_open(lane: str, index: int) -> bool:
 
 
 def spawned_lanes(lanes: tuple[str, ...]) -> tuple[str, ...]:
-    return lanes + tuple(_IMPLICIT_LANES[lane] for lane in lanes if lane in _IMPLICIT_LANES)
+    return lanes + tuple(implicit for lane in lanes for implicit in _IMPLICIT_LANES.get(lane, ()))
 
 
 #: Floor on the heartbeat cadence so a misconfigured/very short
@@ -580,7 +586,7 @@ def _maybe_continue_facts_extraction(job: dict, result: dict | None) -> None:
     again here so a malformed payload can never turn an already-persisted
     success into a worker crash.
     """
-    if job.get("kind") != "sharepoint-facts-extraction":
+    if job.get("kind") != "sharepoint-facts-extraction" or (job.get("payload_json") or {}).get("sweep"):
         return
     try:
         from connectors.sharepoint.facts_extraction import maybe_continue_pass
@@ -622,6 +628,21 @@ def _maybe_continue_page_backfill(job: dict, result: dict | None) -> None:
         continue_backfill(result)
     except Exception:
         logger.exception("worker: corpus-chunks-pages continuation failed for job %s (non-fatal)", job.get("id"))
+
+
+def _maybe_run_collections_mirror(job: dict, result: dict | None) -> None:
+    kind = job.get("kind")
+    try:
+        from src.ingest import search_mirror_job
+
+        if kind == search_mirror_job.KIND:
+            search_mirror_job.continue_mirror(result)
+        elif kind in search_mirror_job.WRITE_KINDS:
+            search_mirror_job.enqueue_mirror()
+    except Exception:
+        logger.exception(
+            "worker: the Collections search mirror could not be queued after job %s (non-fatal)", job.get("id")
+        )
 
 
 def _maybe_continue_note_fill(job: dict, result: dict | None) -> None:
@@ -867,9 +888,13 @@ async def _run_one(
         # writes its `job.run` audit row — every kind funnels through it
         # instead of this module calling `kind.handler(...)` directly, so
         # audit coverage lives in exactly one place regardless of kind.
-        handler_future = asyncio.get_running_loop().run_in_executor(
-            executor, functools.partial(contextvars.copy_context().run, dispatch_job, job)
-        )
+        background_token = BACKGROUND.set(True)
+        try:
+            handler_future = asyncio.get_running_loop().run_in_executor(
+                executor, functools.partial(contextvars.copy_context().run, dispatch_job, job)
+            )
+        finally:
+            BACKGROUND.reset(background_token)
         handed_off = False
         obs_metrics.begin_job_running(job["kind"], kind.lane)
         started_at = time.monotonic()
@@ -1012,6 +1037,7 @@ async def _run_one(
                 _maybe_continue_embedding_backfill(job, handler_result)
                 if job.get("kind") == "corpus-chunks-pages":
                     await to_thread_drain_on_cancel(_maybe_continue_page_backfill, job, handler_result)
+                await to_thread_drain_on_cancel(_maybe_run_collections_mirror, job, handler_result)
                 _notify_folder_reindex_job(job["id"], job["kind"], result=handler_result, error=None)
                 await to_thread_drain_on_cancel(report_internal_job, job, result=handler_result)
                 await to_thread_drain_on_cancel(_maybe_continue_note_fill, job, handler_result)
@@ -1463,6 +1489,7 @@ async def worker_loop(*, worker_id: str, poll_interval_s: float = 5.0) -> None:
         EXTRACTION_LANE: _extraction_concurrency(),
         INTERACTIVE_LANE: _INTERACTIVE_CONCURRENCY,
         WORKFLOW_LANE: _MAX_WORKFLOW_SLOTS,
+        PERSON_LANE: _PERSON_CONCURRENCY,
     }
     in_flight: dict[str, _InFlightJob] = {}
     worker_executor = ThreadPoolExecutor(

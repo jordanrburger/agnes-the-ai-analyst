@@ -345,7 +345,7 @@ export function RailAccount({
                   (path.startsWith('/features/') && !path.startsWith('/features/whats-new'))
                 }
               >
-                Agnes features
+                {brand.short} features
               </MenuLink>
               <MenuLink
                 className="rail-help-item"

@@ -10,17 +10,18 @@ import { humanError } from '../../api/errorMessages'
 import { toast } from '../../patterns/toast'
 import { copyText } from '../../patterns/useCopy'
 import { ConfirmAction, type OverflowMenuItem } from '../../patterns'
-import { ShareDialog } from '../share-dialog/ShareDialog'
+import { DataAppShareDialog } from './DataAppShareDialog'
 import { dataAppDetailApi } from './api'
-import { CollaboratorsEditor } from './collaborators'
 import { DeleteAppChoiceDialog } from './DeleteAppChoiceDialog'
 import { DETAIL_QUERY_KEY, LOGS_QUERY_KEY, SHARING_QUERY_KEYS, TABLES_QUERY_KEY } from './keys'
 import { canOpenApp, needsStandaloneOpen } from '../artifacts-filters/appRows'
 import { useLookNext } from '../../patterns/look'
 import type { DataAppDetail } from './types'
 import { DeployConfirm } from './DeployConfirm'
+import { refreshDeployedState } from './refreshDeployedState'
 import { pluralize } from '../../patterns/pluralize'
 import { TEXT_LINK } from '../../patterns/textLink'
+import { useBrand } from '../../brand'
 
 export interface DataAppHeaderActions {
   primaryAction?: ReactNode
@@ -37,6 +38,8 @@ export type DataAppActionTarget = Pick<
   | 'can_author'
   | 'my_role'
   | 'name'
+  | 'owner_email'
+  | 'owner_name'
   | 'parent_slug'
   | 'reachable'
   | 'slug'
@@ -64,6 +67,7 @@ export function useDataAppHeaderActions(
   inAgnesView = false,
   fromList = false,
 ): DataAppHeaderActions | undefined {
+  const brand = useBrand()
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const queryClient = useQueryClient()
   const [confirmingStop, setConfirmingStop] = useState(false)
@@ -94,7 +98,7 @@ export function useDataAppHeaderActions(
     onSuccess: () => {
       setConfirmingDeploy(false)
       toast('Deployed', 'success')
-      return invalidate()
+      return Promise.all([invalidate(), refreshDeployedState(queryClient, slug)])
     },
     onError: (e: unknown) => toast.error(errMessage(e)),
   })
@@ -176,13 +180,16 @@ export function useDataAppHeaderActions(
   }
   const discussItem: OverflowMenuItem | null =
     canDiscuss && app.kind === 'hosted'
-      ? { label: 'Discuss in Agnes', href: `/chat?data_app=${encodeURIComponent(app.slug)}` }
+      ? {
+          label: `Discuss in ${brand.full}`,
+          href: `/chat?data_app=${encodeURIComponent(app.slug)}`,
+        }
       : null
 
   const opensInAgnes =
     inAgnesView && app.kind === 'hosted' && !app.is_draft && !needsStandaloneOpen(app)
   const openInAgnesButton = opensInAgnes ? (
-    <IconButton asChild variant="primary" label={`Open ${app.name} inside Agnes`}>
+    <IconButton asChild variant="primary" label={`Open ${app.name} inside ${brand.full}`}>
       <AppLink href={`/apps/view/${encodeURIComponent(app.slug)}`}>Open</AppLink>
     </IconButton>
   ) : undefined
@@ -206,7 +213,7 @@ export function useDataAppHeaderActions(
       body={
         app.is_draft
           ? "This permanently removes the app, its deployments, secrets and files. Type the app's slug to confirm."
-          : "This permanently removes the app, the code and git history Agnes hosts for it, its deployments, secrets, files and sharing. It cannot be undone. Type the app's slug to confirm."
+          : `This permanently removes the app, the code and git history ${brand.full} hosts for it, its deployments, secrets, files and sharing. It cannot be undone. Type the app's slug to confirm.`
       }
       confirmLabel="Delete permanently"
       busyLabel="Deleting…"
@@ -261,18 +268,13 @@ export function useDataAppHeaderActions(
   const trashFlow = trashEnabled && !app.is_draft
   const shareItem: OverflowMenuItem = { label: 'Share…', onSelect: () => setSharing(true) }
   const shareDialog = sharing ? (
-    <ShareDialog
+    <DataAppShareDialog
       api={api}
-      request={{
-        resourceType: 'data_app',
-        resourceId: app.slug,
-        title: app.name,
-        linkUrl:
-          shareLink && canOpenApp(app) ? new URL(app.url, window.location.origin).toString() : null,
-      }}
+      app={app}
+      linkUrl={
+        shareLink && canOpenApp(app) ? new URL(app.url, window.location.origin).toString() : null
+      }
       onClose={() => setSharing(false)}
-      onDeclinesSeen={() => undefined}
-      extra={app.is_draft ? undefined : <CollaboratorsEditor api={api} slug={app.slug} />}
       onSaved={() => {
         setSharing(false)
         void invalidate()

@@ -17,6 +17,7 @@ import {
   sortApps,
 } from '../../features/admin-app-usage/sections'
 import { DisplayMenu, IndexPage, type FacetSelection } from '../../patterns'
+import { useValidatedSearch } from '../../useValidatedSearch'
 
 type AppUsageSearch = {
   window?: (typeof APP_USAGE_WINDOWS)[number]
@@ -47,7 +48,7 @@ export const Route = createFileRoute('/admin/app-usage')({
 })
 
 function AdminAppUsageRoute() {
-  const routed = Route.useSearch()
+  const routed = useValidatedSearch(Route)
   const search = useMemo(() => validateSearch(routed), [routed])
   const window = search.window ?? DEFAULT_APP_USAGE_WINDOW
   const sort = search.sort ?? DEFAULT_ORDERING

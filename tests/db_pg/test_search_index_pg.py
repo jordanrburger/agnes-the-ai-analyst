@@ -62,6 +62,24 @@ def test_a_changed_document_loses_its_vectors_and_an_unchanged_one_keeps_them(pg
     assert len(repo.vector_candidates("bge-m3", [1.0, 0.0], OwnerRefScope({"collection_chunk": None}), 5)) == 1
 
 
+def test_kind_reads_stay_inside_their_kind_model_and_ids(pg_app):
+    repo = search_index_repo()
+    gaps = repo.upsert_documents("memory_source_gap", [_doc("g1", "gap one"), _doc("g2", "gap two")])
+    notes = repo.upsert_documents("note_chunk", [_doc("g1", "a note"), _doc("n2", "another note")])
+    repo.set_vectors("bge-m3", [(gaps["g1"], [1.0, 0.0]), (notes["g1"], [0.0, 1.0])])
+    repo.set_vectors("bge-small", [(gaps["g2"], [0.5, 0.5])])
+
+    assert repo.kind_hashes("memory_source_gap") == {
+        "g1": hashlib.sha256(b"gap one").hexdigest(),
+        "g2": hashlib.sha256(b"gap two").hexdigest(),
+    }
+    assert [row[0] for row in repo.documents_missing("bge-m3", 10, kinds=["memory_source_gap"])] == [gaps["g2"]]
+    assert [row[0] for row in repo.documents_missing("bge-m3", 10)] == [gaps["g2"], notes["n2"]]
+    assert repo.kind_vectors("bge-m3", "memory_source_gap", ["g1", "g2", "n2"]) == {"g1": [1.0, 0.0]}
+    assert repo.kind_vectors("bge-small", "memory_source_gap", ["g1", "g2"]) == {"g2": [0.5, 0.5]}
+    assert repo.kind_vectors("bge-m3", "memory_source_gap", []) == {}
+
+
 def test_models_are_rows_and_a_deleted_document_takes_its_vectors(pg_app):
     repo = search_index_repo()
     ids = repo.upsert_documents("note_chunk", [_doc("a", "alpha"), _doc("b", "beta")])

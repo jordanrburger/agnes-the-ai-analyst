@@ -104,7 +104,7 @@ def _stack_denial(
     there at all, so the package sentence would send the analyst to an admin
     for a grant they may already hold and that could never surface the table.
     """
-    from connectors.internal.access import is_internal_table, is_switch_gated
+    from connectors.internal.access import INTERNAL_TABLES_BY_ID, is_internal_table, is_switch_gated
     from src.table_retirement import retired_denial
 
     retired = retired_denial(table_id, user, conn, lookup)
@@ -126,9 +126,9 @@ def _stack_denial(
         if not internal_table_available(table_id) and is_switch_gated(table_id):
             return TableDenial(
                 "internal_unavailable",
-                f"Table '{table_id}' is not available on this instance: it lists everyone's sessions and "
-                f"needs the `usage_visible_to_everyone` switch turned on. Your own sessions are in "
-                f"'agnes_sessions'.",
+                f"Table '{table_id}' is not available on this instance: it lists everyone's usage and "
+                f"needs the `usage_visible_to_everyone` switch turned on. Your own rows are in "
+                f"'{INTERNAL_TABLES_BY_ID[table_id].own_rows_table}'.",
                 table_id,
             )
 

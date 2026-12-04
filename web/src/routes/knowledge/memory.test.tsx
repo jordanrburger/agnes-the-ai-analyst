@@ -145,6 +145,8 @@ beforeEach(() => {
                   target_id: 'm3',
                   conflict_item_ids: ['m3'],
                   can_decide: true,
+                  status: 'verified',
+                  evaluation: { status: 'verified', reason: null },
                 },
               ]
             : [],
@@ -186,7 +188,10 @@ function mount(path: string, options: { knowledge?: boolean } = {}) {
     csrf_token: 'csrf-test',
     instance: { name: 'Acme Analyst', brand: 'Agnes' },
     route: path.split('?')[0]!,
-    routes: [{ path: path.split('?')[0]!, spa: true }],
+    routes: [
+      { path: path.split('?')[0]!, spa: true },
+      { path: '/admin/improvement/proposals/{proposal_id}', spa: true },
+    ],
     switches: {
       plugins_destination: true,
       knowledge: options.knowledge ?? true,
@@ -202,7 +207,7 @@ function mount(path: string, options: { knowledge?: boolean } = {}) {
 }
 
 describe('Knowledge memory list', () => {
-  it('groups items in use above a folded history and marks conflicts, out of date and checked', async () => {
+  it('groups items in use above a folded history and marks conflicts, out of date and verified', async () => {
     mount('/knowledge/memory')
     expect(await screen.findByText(FISCAL)).toBeInTheDocument()
     expect(screen.getByText(TRAVEL)).toBeInTheDocument()
@@ -214,9 +219,9 @@ describe('Knowledge memory list', () => {
     expect(screen.getAllByText('Conflict')).toHaveLength(2)
     expect(screen.getByRole('button', { name: /^Out of date/ })).toBeInTheDocument()
     expect(screen.getAllByText('Out of date').length).toBeGreaterThan(1)
-    expect(screen.getByText('Checked')).toBeInTheDocument()
+    expect(screen.getByText('Verified')).toBeInTheDocument()
     expect(screen.getByText('Travel budget statement.')).toBeInTheDocument()
-    expect(screen.getAllByText('Not reviewed').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Applied without checks').length).toBeGreaterThan(0)
     expect(screen.queryByRole('columnheader', { name: 'Source' })).toBeNull()
 
     await userEvent.click(screen.getByRole('button', { name: /History/ }))
@@ -300,7 +305,7 @@ describe('Knowledge memory panel', () => {
     const panel = await screen.findByRole('dialog', { name: FISCAL })
     expect(within(panel).getByText('Company memory · Finance')).toBeInTheDocument()
     expect(within(panel).getByText('Everyone. Agents use it in every answer.')).toBeInTheDocument()
-    expect(within(panel).getAllByText('Checked')).toHaveLength(2)
+    expect(within(panel).getAllByText('Verified')).toHaveLength(2)
     expect(within(panel).getByText('Something wrong or missing?')).toBeInTheDocument()
     expect(within(panel).getByText('Fiscal year start statement.')).toBeInTheDocument()
     expect(within(panel).getByText('Taught in 2 conversations')).toBeInTheDocument()

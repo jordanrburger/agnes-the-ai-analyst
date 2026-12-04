@@ -26,6 +26,11 @@ from uuid import uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.exc import IntegrityError
+
+from src.models.artifacts import COMMENT_REACTIONS
+
+_FOREIGN_KEY_VIOLATION = "23503"
 
 #: The thread lifecycle (``src.models.artifacts.COMMENT_STATUSES``).
 STATUSES: tuple[str, ...] = ("open", "addressed", "dismissed")
@@ -244,6 +249,7 @@ class ArtifactCommentsPgRepository:
             thread = _thread(row)
             thread["replies"] = self._replies(conn, [thread_id]).get(thread_id, [])
             self._attach_mentions(conn, [thread])
+            self._attach_reactions(conn, [thread])
         return thread
 
     def list_threads(
@@ -292,6 +298,7 @@ class ArtifactCommentsPgRepository:
             for thread in threads:
                 thread["replies"] = replies.get(thread["id"], [])
             self._attach_mentions(conn, threads)
+            self._attach_reactions(conn, threads)
         return threads
 
     def counts(
@@ -481,6 +488,43 @@ class ArtifactCommentsPgRepository:
         reply["mentions"] = mentions
         return reply
 
+    def set_reaction(self, *, thread_id: str, target_id: str, user_id: str, reaction: str | None) -> None:
+        """Set ``user_id``'s one reaction on a thread's opening comment
+        (``target_id == thread_id``) or on one of its replies; ``None`` takes
+        it back. ``KeyError`` when the comment no longer exists."""
+        if reaction is not None and reaction not in COMMENT_REACTIONS:
+            raise ValueError(f"unknown reaction: {reaction!r}")
+        params = {
+            "target": target_id,
+            "uid": user_id,
+            "tid": thread_id,
+            "rid": None if target_id == thread_id else target_id,
+            "reaction": reaction,
+        }
+        try:
+            with self._engine.begin() as conn:
+                if reaction is None:
+                    conn.execute(
+                        sa.text("DELETE FROM artifact_comment_reactions WHERE target_id = :target AND user_id = :uid"),
+                        params,
+                    )
+                    return
+                conn.execute(
+                    sa.text(
+                        """
+                        INSERT INTO artifact_comment_reactions (target_id, user_id, thread_id, reply_id, reaction)
+                        VALUES (:target, :uid, :tid, :rid, :reaction)
+                        ON CONFLICT (target_id, user_id)
+                        DO UPDATE SET reaction = EXCLUDED.reaction, created_at = current_timestamp
+                        """
+                    ),
+                    params,
+                )
+        except IntegrityError as exc:
+            if getattr(exc.orig, "sqlstate", None) != _FOREIGN_KEY_VIOLATION:
+                raise
+            raise KeyError(target_id) from exc
+
     def thread_bytes(self, thread_id: str) -> int:
         """Bytes of a passage thread's body plus every reply — the per-thread
         size cap. A document comment's own body has its own (larger) bound,
@@ -633,6 +677,25 @@ class ArtifactCommentsPgRepository:
             thread["mentions"] = by_target.get(thread["id"], [])
             for reply in thread.get("replies") or []:
                 reply["mentions"] = by_target.get(reply["id"], [])
+
+    @staticmethod
+    def _attach_reactions(conn: Any, threads: list[dict[str, Any]]) -> None:
+        if not threads:
+            return
+        rows = conn.execute(
+            sa.text(
+                "SELECT target_id, user_id, reaction FROM artifact_comment_reactions "
+                "WHERE thread_id = ANY(:ids) ORDER BY created_at, user_id"
+            ),
+            {"ids": [t["id"] for t in threads]},
+        ).all()
+        by_target: dict[str, dict[str, list[str]]] = {}
+        for target_id, user_id, reaction in rows:
+            by_target.setdefault(target_id, {}).setdefault(reaction, []).append(user_id)
+        for thread in threads:
+            thread["reactions"] = by_target.get(thread["id"], {})
+            for reply in thread.get("replies") or []:
+                reply["reactions"] = by_target.get(reply["id"], {})
 
     def _replies(self, conn: Any, thread_ids: list[str]) -> dict[str, list[dict[str, Any]]]:
         if not thread_ids:

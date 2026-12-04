@@ -158,7 +158,7 @@ def test_an_agent_session_cannot_confirm_a_rule(world, shared_app):
     client = TestClient(shared_app)
 
     refused = client.post(
-        f"/api/me/personal-agent/rules/{proposal['id']}/confirmation", headers={"Authorization": f"Bearer {token}"}
+        f"/api/me/artifact-updates/rules/{proposal['id']}/confirmation", headers={"Authorization": f"Bearer {token}"}
     )
 
     assert refused.status_code == 403
@@ -167,7 +167,7 @@ def test_an_agent_session_cannot_confirm_a_rule(world, shared_app):
 
     own = create_access_token(PERSON, _user()["email"])
     confirmed = client.post(
-        f"/api/me/personal-agent/rules/{proposal['id']}/confirmation", headers={"Authorization": f"Bearer {own}"}
+        f"/api/me/artifact-updates/rules/{proposal['id']}/confirmation", headers={"Authorization": f"Bearer {own}"}
     )
     assert confirmed.status_code == 200
     assert [r["id"] for r in personal_agent_rules_repo().live(PERSON)] == [proposal["id"]]

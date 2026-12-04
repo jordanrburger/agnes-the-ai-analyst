@@ -75,6 +75,57 @@ class TestExport:
         assert result.exit_code == 0, result.output
         assert yaml.safe_load(out_file.read_text()) == {"instance": {"name": "Acme"}}
 
+    def test_export_reports_hidden_keys_without_changing_sections(self, tmp_path):
+        overlay = {
+            "sections": {"instance": {"name": "Acme"}},
+            "omitted_keys": ["email.smtp_password"],
+            "hidden_invalid_keys": ["email.from_address"],
+            "hidden_unknown_keys": ["mcp.source_url_runtime_enforce", "memory.legacy\n\uffff"],
+        }
+        hidden_paths = {
+            "hidden_invalid_keys": ["email.from_address"],
+            "hidden_unknown_keys": ["mcp.source_url_runtime_enforce", r"memory.legacy\n\uffff"],
+        }
+        for as_json, to_file in ((False, False), (True, False), (False, True), (True, True)):
+            args = ["admin", "config", "export"]
+            if as_json:
+                args.append("--json")
+            out_file = tmp_path / ("overlay.json" if as_json else "overlay.yaml")
+            if to_file:
+                args.extend(["--out", str(out_file)])
+            with patch("cli.commands.admin_config.api_get", return_value=_resp(200, overlay)):
+                result = runner.invoke(app, args)
+            assert result.exit_code == 0, result.output
+            lines = result.stderr.splitlines()
+            assert any(
+                "email.smtp_password" in line and not any(category in line for category in hidden_paths)
+                for line in lines
+            )
+            for category, paths in hidden_paths.items():
+                assert any(category in line and all(path in line for path in paths) for line in lines)
+                if to_file:
+                    assert category not in result.stdout
+            text = out_file.read_text(encoding="utf-8") if to_file else result.stdout
+            if as_json:
+                assert json.loads(text) == overlay["sections"]
+            else:
+                assert yaml.safe_load(text) == overlay["sections"]
+                for category, paths in hidden_paths.items():
+                    for path in paths:
+                        assert any(line.startswith("#") and path in line for line in text.splitlines())
+                    assert any(line.startswith("#") and category in line for line in text.splitlines())
+
+        for metadata in ({}, dict.fromkeys(hidden_paths, [])):
+            with patch(
+                "cli.commands.admin_config.api_get",
+                return_value=_resp(200, {"sections": overlay["sections"], **metadata}),
+            ):
+                result = runner.invoke(app, ["admin", "config", "export"])
+            assert result.exit_code == 0, result.output
+            assert not result.stderr
+            assert not any(category in result.stdout for category in hidden_paths)
+            assert yaml.safe_load(result.stdout) == overlay["sections"]
+
     def test_export_deterministic_key_order(self):
         # Insertion order deliberately NOT alphabetical.
         overlay = {
@@ -380,21 +431,22 @@ class TestApplyPosts:
         assert "totally_bogus_section" not in posted_sections
         assert posted_sections == {"instance": {"name": "New Name"}}
 
-    def test_apply_strips_literal_secret_keeps_env_name_and_env_ref(self, tmp_path):
+    def test_apply_strips_literal_secrets_and_null_credentials(self, tmp_path):
         f = tmp_path / "overlay.yaml"
         f.write_text(
             yaml.dump(
                 {
+                    "ai": {"model": "sonnet", "api_key": None},
                     "email": {
                         "smtp_host": "smtp.example.com",
                         "smtp_password": "literal-cleartext-secret",
                         "token_env": "SOME_TOKEN_ENV",
                         "smtp_password_ref": "${SMTP_PASSWORD}",
-                    }
+                    },
                 }
             )
         )
-        meta = dict(_SERVER_CONFIG_META, editable_sections=["email"])
+        meta = dict(_SERVER_CONFIG_META, editable_sections=["ai", "email"])
         current_overlay = {"sections": {}, "editable_sections": ["email"]}
 
         def get_side_effect(path, **kwargs):
@@ -413,12 +465,15 @@ class TestApplyPosts:
         ):
             result = runner.invoke(app, ["admin", "config", "apply", str(f)])
         assert result.exit_code == 0, result.output
-        posted_email = post.call_args.kwargs["json"]["sections"]["email"]
+        posted = post.call_args.kwargs["json"]["sections"]
+        assert posted["ai"] == {"model": "sonnet"}
+        posted_email = posted["email"]
         assert posted_email["smtp_host"] == "smtp.example.com"
         assert "smtp_password" not in posted_email
         assert posted_email["token_env"] == "SOME_TOKEN_ENV"
         assert posted_email["smtp_password_ref"] == "${SMTP_PASSWORD}"
-        assert "smtp_password" in result.output  # warned about the stripped field
+        assert "smtp_password" in result.output
+        assert "api_key" in result.output
 
     def test_apply_keeps_boolean_field_with_secret_shaped_name(self, tmp_path):
         """Regression: `mcp.allow_query_param_token` (and similar switches)

@@ -20,6 +20,9 @@ To go straight to a list, open [All metrics](/semantic-layer?tab=all_metrics) or
 
 ### Reading a metric
 
+The metric catalog and certified queries show **Deleted user** for a saved
+user reference whose account has been removed.
+
 Click a metric in the metric list to open it. Depending on how it was defined, you'll see:
 
 - a description of what it measures
@@ -116,6 +119,10 @@ When you run a query with inputs, with `agnes certified-query run` or the `certi
 Open the **Certified queries** tab of the Semantic layer ([certified queries](/certified-queries)) to see every query you can read with its linked metric, owner, state and certification time. Search by title, slug, question or metric, narrow the list by **Owner** (All, Mine) and **State** (All, Certified, Stale, Not certified), and use **Load more** to see further queries. Click a query to open it: the **Definition** section shows the question, the SQL, the parameters and a link to its metric, and the **Certification** section shows the state and, for the owner or an admin, the saved reference run. A metric's own page lists the certified queries linked to it.
 
 The owner or an admin can certify the query from its page: type a reference value for each parameter, paste the expected result as JSON in the form `{"columns": ["revenue"], "rows": [[1250]]}`, optionally set an allowed difference, either absolute or as a percentage (1 means 1%; when both are set the larger allowance applies), tick **I reviewed the SQL and the parameters of this query** and press **Certify**. If the result does not match, the page shows which cells or rows differ; if the query cannot run as its owner, it says so. If the query changed while you were reviewing it, your draft is kept and you must review and certify again. **Revoke certification** withdraws every active certification and asks for a reason. An admin assigns or removes the owner on the same page; a query without an owner cannot be certified.
+
+A certification reference run needs the complete query result. If it hits the server row ceiling or answer
+size cap, the error names the setting and value so you can narrow the query. A reference run also has a fixed
+1,000-row limit, even if an admin raises the server ceiling.
 
 A report that uses a certified query shows its numbers as verified only while they are recent. To keep them fresh, the owner or an admin ticks **Refresh when a reader opens a report** in the **Refresh policy** section of the query's page, or runs `agnes certified-query refresh-policy <query> --refresh-on-open` (`--no-refresh-on-open` turns it off; `agnes certified-query show` prints the setting). When a reader opens a report, the entries that use this query are then recomputed once they are older than the report's refresh interval. This happens only while the certification is current and its daily check is healthy; a revoked, stale or overdue certification is never refreshed, and the setting does not change the certification.
 

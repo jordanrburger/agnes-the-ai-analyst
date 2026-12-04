@@ -59,7 +59,7 @@ def test_upgrade_adds_the_columns_and_downgrade_restores_username_not_null(pg_en
         files = [r[0] for r in conn.execute(sa.text("SELECT session_file FROM usage_session_summary"))]
     assert files == ["u1/b.jsonl"]
 
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "heads")
 
 
 def test_a_cutover_from_a_source_without_the_columns_copies_and_verifies(pg_engine):

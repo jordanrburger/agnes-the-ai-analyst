@@ -9,16 +9,18 @@ from src.brain_pages.naming import Ref, humanize, parse_ref, tag_of
 
 logger = logging.getLogger(__name__)
 
+FAILED = "failed"
+
 
 def _valid(kind: Any, sources: list[Ref | None], targets: list[Ref | None], current: set[Ref]) -> bool:
     if kind not in RESTRUCTURE_KINDS or not sources or not targets:
         return False
     if any(s is None or s not in current for s in sources) or any(t is None for t in targets):
         return False
+    if kind == "split":
+        return len(sources) == 1 and len(set(targets) - set(sources)) >= 1 and len(targets) >= 2
     if set(sources) & set(targets):
         return False
-    if kind == "split":
-        return len(sources) == 1 and len(targets) >= 2
     return len(targets) == 1 and (kind == "merge" or len(sources) == 1)
 
 
@@ -55,23 +57,29 @@ def apply_restructure(
         if wanted is not None and target is not None and wanted != target:
             planned[target] = wanted[0]
     moved = sorted(i for i, ref in logical.items() if ref in froms)
-    for target in tos:
-        carry.setdefault(target, froms[0])
     if kind == "split":
-        logical.update(_split([items[i] for i in moved], froms[0], tos, extractor))
+        split = _split([items[i] for i in moved], froms[0], tos, extractor)
+        if split is None:
+            return {"kind": kind, "reason": str(row.get("reason") or ""), "items": [], FAILED: True}
+        logical.update(split)
     else:
         logical.update({i: tos[0] for i in moved})
+    for target in tos:
+        carry.setdefault(target, froms[0])
     return {"kind": kind, "reason": str(row.get("reason") or ""), "items": moved}
 
 
-def _split(moved: list[dict], source: Ref, targets: list[Ref], extractor: Any) -> dict[str, Ref]:
+def _split(moved: list[dict], source: Ref, targets: list[Ref], extractor: Any) -> dict[str, Ref] | None:
     structure = [
         {"area": a, "area_title": humanize(a), "topic": t, "topic_title": humanize(t), "items": 1} for a, t in targets
     ]
     request = f"Split {source[0]}/{source[1]} into {', '.join(f'{a}/{t}' for a, t in targets)}."
     result = assign_items(moved, existing={}, structure=structure, structure_requests=[request], extractor=extractor)
+    if result.failed:
+        return None
+    fallback = source if source in targets else targets[0]
     return {
-        item["id"]: result.assigned[item["id"]] if result.assigned.get(item["id"]) in targets else targets[0]
+        item["id"]: result.assigned[item["id"]] if result.assigned.get(item["id"]) in targets else fallback
         for item in moved
     }
 

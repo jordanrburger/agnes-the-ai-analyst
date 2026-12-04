@@ -8,6 +8,7 @@ from collections import Counter
 
 import pytest
 
+from src.artifacts.errors import ArtifactError
 from tests.artifacts.fakes import FakeObjectStore
 from tests.db_pg._memory_delivery_util import memory_world
 
@@ -55,6 +56,7 @@ class FakeExtractor:
         self.drop: dict[str, int] = {}
         self.writes: Counter[str] = Counter()
         self.checks: Counter[str] = Counter()
+        self.off_subject: set[str] = set()
 
     def extract_json(self, prompt, *, max_tokens, json_schema, schema_name, system):
         if schema_name == "brain_pages_write":
@@ -63,6 +65,8 @@ class FakeExtractor:
             return self._check(prompt)
         if schema_name == "brain_pages_comment":
             return self._classify(prompt)
+        if schema_name == "brain_pages_off_subject":
+            return {"off_subject": [i for i in re.findall(r"^- id: (\S+) \|", prompt, re.M) if i in self.off_subject]}
         self.assign_calls += 1
         self.prompts.append(prompt)
         rows = []
@@ -452,18 +456,41 @@ def test_one_narrowed_item_trashes_a_page_that_keeps_enough_items(world, monkeyp
     assert REVENUE not in _artifact_html(fresh)
 
 
-def test_topic_shrinking_to_two_items_is_folded_and_trashed(world):
+def test_topic_shrinking_to_two_items_moves_to_the_general_page_and_is_trashed(world):
+    from src.brain_pages.naming import GENERAL_PAGE_SLUG
+
     _sync(world.extractor)
     old = _topic_by_slug("revenue")
     world.retire(world.ids["revenue3"])
     result = _sync(world.extractor)
     assert _status(old["artifact_id"]) == "trashed" and result["trashed"] == 1
-    refunds = _topic_by_slug("refunds")
-    moved = _topic_by_slug("revenue")
-    assert moved["moved_to_topic_id"] == refunds["id"] and moved["artifact_id"] is None
-    items = _record(refunds["artifact_id"])["items"]
-    assert {world.ids["revenue"], world.ids["revenue2"]} <= set(items)
-    assert REVENUE in html.unescape(_artifact_html(refunds["artifact_id"]))
+    assert _topic_by_slug("revenue")["artifact_id"] is None
+    general = _topic_by_slug(GENERAL_PAGE_SLUG)
+    assert set(_record(general["artifact_id"])["items"]) == {world.ids["revenue"], world.ids["revenue2"]}
+    assert world.ids["revenue"] not in _record(_topic_by_slug("refunds")["artifact_id"])["items"]
+    assert REVENUE in html.unescape(_artifact_html(general["artifact_id"]))
+
+
+def test_TEAG_3304_an_unrelated_fact_filed_before_one_subject_placement_is_refiled_once(world):
+    from src.brain_pages.naming import GENERAL_PAGE_SLUG
+    from src.brain_pages.sync import PLACEMENT_KEY
+    from src.repositories import brain_pages_repo
+
+    world.extractor.topics["warranty"] = TOPICS["revenue"]
+    warranty = _approve("E-bike batteries are covered for 2 years.", "warranty", ["md_company"])
+    _sync(world.extractor)
+    assert warranty in _record(_topic_by_slug("revenue")["artifact_id"])["items"]
+
+    brain_pages_repo().delete_page_state(PLACEMENT_KEY)
+    world.extractor.topics["warranty"] = ("product", "Product", "warranty", "Warranty")
+    world.extractor.off_subject = {warranty}
+    result = _sync(world.extractor)
+    assert result["refiled"] == 1
+    assert warranty not in _record(_topic_by_slug("revenue")["artifact_id"])["items"]
+    assert warranty in _record(_topic_by_slug(GENERAL_PAGE_SLUG)["artifact_id"])["items"]
+
+    calls = world.extractor.assign_calls
+    assert _sync(world.extractor)["refiled"] == 0 and world.extractor.assign_calls == calls
 
 
 def test_item_in_two_brains_gets_a_page_in_each(world):
@@ -501,16 +528,45 @@ def test_reading_order_puts_domain_brains_before_company():
     assert [p["audience_key"] for p in reading_order(places)] == ["domain:a", "domain:b", "everyone"]
 
 
-def test_reach_with_two_items_publishes_nothing(world):
+def test_reach_with_two_items_shows_them_on_its_general_page(world):
+    from src.brain_pages.naming import GENERAL_PAGE_SLUG
+
     world.add_domain("md_sales", "sales", "Sales")
     _share_domain_only_with(world, "md_sales", "Sales")
-    _approve("The pipeline is reviewed on Mondays.", "pipeline 1", ["md_sales"])
-    _approve("Pipeline stages follow the playbook.", "pipeline 2", ["md_sales"])
+    ids = [
+        _approve("The pipeline is reviewed on Mondays.", "pipeline 1", ["md_sales"]),
+        _approve("Pipeline stages follow the playbook.", "pipeline 2", ["md_sales"]),
+    ]
     result = _sync(world.extractor)
-    assert result["too_few"] == 2 and result["topics"] == 3
-    sales = "domain:md_sales"
-    assert not [a for a in _areas().values() if a["audience_key"] == sales and a.get("artifact_id")]
+    assert result["too_few"] == 0 and result["topics"] == 4
     assert _topic_by_slug("pipeline", everyone=False)["artifact_id"] is None
+    general = _topic_by_slug(GENERAL_PAGE_SLUG, everyone=False)
+    assert set(_record(general["artifact_id"])["items"]) == set(ids)
+    assert _home_of("domain:md_sales")["artifact_id"]
+
+
+def test_TEAG_3304_small_subject_under_autopilot_is_on_the_general_page_until_it_has_three(world, monkeypatch):
+    from src.brain_pages.delivery import build_index, readable_pages
+    from src.brain_pages.naming import GENERAL_PAGE_SLUG
+
+    _switches(monkeypatch, brain_autopilot=True)
+    statements = ("The pipeline is reviewed on Mondays.", "Pipeline stages follow the playbook.", "Pipeline is in EUR.")
+    small = [_approve(s, f"pipeline {n}", ["md_company"]) for n, s in enumerate(statements[:2], start=1)]
+    result = _sync(world.extractor)
+    assert result["too_few"] == 0
+    general = _topic_by_slug(GENERAL_PAGE_SLUG)
+    assert set(_record(general["artifact_id"])["items"]) == set(small)
+    assert _topic_by_slug("pipeline")["artifact_id"] is None
+    assert any('"subject": "Pipeline"' in prompt for prompt in world.extractor.write_prompts)
+    index = build_index(readable_pages({"id": "fin1"}), None)
+    assert any(page.general for page in index.pages) and not set(small) & set(index.covered)
+
+    third = _approve(statements[2], "pipeline 3", ["md_company"])
+    result = _sync(world.extractor)
+    assert result["too_few"] == 0
+    pipeline = _topic_by_slug("pipeline")
+    assert set(_record(pipeline["artifact_id"])["items"]) == {*small, third}
+    assert _status(general["artifact_id"]) == "trashed"
 
 
 def test_unsupported_sentence_replaced_verbatim(world):
@@ -1053,6 +1109,49 @@ def test_agent_artifact_reach_does_not_list_brain_artifacts(world, monkeypatch):
     brain = {a["artifact_id"] for a in _areas().values() if a.get("artifact_id")} | set(_page_artifacts())
     world.add_user("reader1")
     assert not brain & identity_ids_for_type("reader1", "artifact")
+
+
+def _brain_artifact(title: str, audience: str, visibility: str = "instance") -> str:
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+
+    created = _service().create(
+        actor=_admin(),
+        title=title,
+        content={"html": "<html><head><title>T</title></head><body><p>x</p></body></html>", "markdown_source": "x"},
+        visibility=visibility,
+        instance_audience=audience,
+        reader_menu=True,
+        password=None,
+        design_system_ref=None,
+    )
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifacts SET status = 'final', brain_state = 'added' WHERE id = :id"),
+            {"id": created["id"]},
+        )
+    return str(created["id"])
+
+
+def test_company_brain_lists_a_brain_artifact_shared_with_everyone_only(world):
+    from src.artifacts import spaces
+    from src.brain_pages.sync import HOME_SLUG
+    from src.repositories import artifact_spaces_repo
+
+    everyone = _brain_artifact("Everyone Brain Artifact", "everyone")
+    narrow = _brain_artifact("Narrow Brain Artifact", "shared")
+    link_only = _brain_artifact("Public link Brain Artifact", "shared", visibility="public")
+    for _ in range(2):
+        assert _sync(world.extractor)["failed"] == 0
+    home = _areas()[HOME_SLUG]["artifact_id"]
+    members = {m["member_artifact_id"] for m in artifact_spaces_repo().list_members(home)}
+    assert everyone in members
+    assert narrow not in members
+    assert link_only not in members
+    other = {"id": "fin1", "email": "fin1@example.com", "is_admin": False}
+    with pytest.raises(ArtifactError):
+        spaces.service().put_member(user=other, artifact_id=home, member_artifact_id=narrow)
 
 
 def _curation(artifact_id: str) -> dict:

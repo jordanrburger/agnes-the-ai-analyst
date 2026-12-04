@@ -244,6 +244,129 @@ def test_an_unanswered_task_expires_and_ends_the_step(svc):
     assert _notices(OTHER)[0]["resolved_at"] is not None
 
 
+LONG_REPORT = """
+workflow: human-long
+goal: "A long answer is passed on to the next person"
+trigger: {manual: true}
+budget: {minutes: 90}
+bindings:
+  checker: {person: wf-other}
+do:
+  - ask:
+      human: $bindings.checker
+      task: "Write the report"
+      output_schema: {note: string}
+  - confirm:
+      human: $bindings.checker
+      task: "Read this: $ask.output.note"
+      output_schema: {ok: bool}
+"""
+
+
+def test_a_task_lasts_no_longer_than_the_run_and_a_long_text_is_shortened_not_refused(svc):
+    from src.repositories import workflow_human_tasks_repo, workflow_runs_repo
+
+    _, activation = _save(svc, LONG_REPORT)
+    root = _root(activation)
+    assert not _tick(root).done
+    first = _task(root)
+    assert first["expires_at"] == workflow_runs_repo().get(root)["started_at"] + timedelta(minutes=90)
+    report = "word " * 1998
+    human_tasks.answer_task(task_id=first["id"], user_id=OTHER, answer={"note": report})
+    assert not _tick(root).done
+    with workflow_human_tasks_repo().engine.connect() as conn:
+        text, parts = conn.execute(
+            sa.text(
+                "SELECT task, task_parts FROM workflow_human_tasks WHERE root_run_id = :r AND step_name = 'confirm'"
+            ),
+            {"r": root},
+        ).one()
+    kept = human_tasks.MAX_TASK_CHARS - human_tasks.TASK_CUT_RESERVE
+    assert len(text) <= human_tasks.MAX_TASK_CHARS and text.startswith(f"Read this: {report}"[:kept])
+    assert "10,001" in text and parts is None
+
+
+def test_a_step_with_no_answer_delivers_the_message_and_the_run_goes_on(svc):
+    from src.repositories import workflow_human_tasks_repo
+
+    told = PLAIN.replace('task: "Is the plan fine?"', 'task: "The plan is fine."\n      answer: none')
+    _, activation = _save(svc, told)
+    root = _root(activation)
+    assert _tick(root).state == "succeeded", _steps(root)["ask"]["decision"]
+    task = _task(root)
+    assert task["state"] == "delivered" and task["assignee_user_id"] == OTHER
+    assert _steps(root)["ask"]["output"] == {}
+    assert _notices(OTHER) == [] and human_tasks.list_pending(OTHER) == []
+    with workflow_human_tasks_repo().engine.connect() as conn:
+        told_once = conn.execute(
+            sa.text("SELECT count(*) FROM notifications WHERE user_id = :u AND kind = 'workflow_message'"), {"u": OTHER}
+        ).scalar_one()
+    assert told_once == 1
+    assert human_tasks.view_task(task["id"], OTHER)["state"] == "delivered"
+    with pytest.raises(TaskClosed):
+        human_tasks.answer_task(task_id=task["id"], user_id=OTHER, answer={"answer": "ok"})
+    with pytest.raises(NotEligible):
+        human_tasks.view_task(task["id"], OWNER)
+
+
+def test_a_message_and_the_end_of_its_step_are_stored_together_or_not_at_all(svc, pg_engine):
+    told = PLAIN.replace('task: "Is the plan fine?"', 'task: "The plan is fine."\n      answer: none')
+    _, activation = _save(svc, told)
+    root = _root(activation)
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("ALTER TABLE notifications RENAME TO notifications_away"))
+    try:
+        refused = _tick(root)
+    finally:
+        with pg_engine.begin() as conn:
+            conn.execute(sa.text("ALTER TABLE notifications_away RENAME TO notifications"))
+    with pg_engine.connect() as conn:
+        rows, told = conn.execute(
+            sa.text(
+                "SELECT (SELECT count(*) FROM workflow_human_tasks WHERE root_run_id = :r), "
+                "(SELECT count(*) FROM notifications WHERE user_id = :u AND kind = 'workflow_message')"
+            ),
+            {"r": root, "u": OTHER},
+        ).one()
+    assert refused.state == "failed" and (rows, told) == (0, 0)
+    failed = _steps(root)["ask"]
+    assert failed["state"] == "failed" and failed["decision"]["error"] == human_tasks.MESSAGE_NOT_STORED
+    again = _root(activation)
+    assert _tick(again).state == "succeeded" and _task(again)["state"] == "delivered"
+    with pg_engine.connect() as conn:
+        told_once = conn.execute(
+            sa.text("SELECT count(*) FROM notifications WHERE user_id = :u AND kind = 'workflow_message'"), {"u": OTHER}
+        ).scalar_one()
+    assert told_once == 1
+
+
+def test_rolling_the_message_state_back_and_forward_keeps_messages_and_cancelled_questions_apart(svc, pg_engine):
+    import importlib
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+
+    from src.repositories import workflow_runs_repo
+
+    revision = importlib.import_module("migrations.versions.261203_wf_task_delivered")
+    told = PLAIN.replace('task: "Is the plan fine?"', 'task: "The plan is fine."\n      answer: none')
+    _, sent = _save(svc, told.replace("human-demo", "message-demo"))
+    message_root = _root(sent)
+    assert _tick(message_root).state == "succeeded"
+    _, asked = _save(svc, ASK)
+    question_root = _root(asked)
+    _tick(question_root)
+    workflow_runs_repo().request_cancel(question_root)
+    assert _tick(question_root).state == "cancelled"
+    with pg_engine.begin() as conn, Operations.context(MigrationContext.configure(conn)):
+        revision.downgrade()
+    assert {_task(message_root)["state"], _task(question_root)["state"]} == {"cancelled"}
+    with pg_engine.begin() as conn, Operations.context(MigrationContext.configure(conn)):
+        revision.upgrade()
+    assert _task(message_root)["state"] == "delivered" and _task(message_root)["idempotency_key"] is None
+    assert _task(question_root)["state"] == "cancelled"
+
+
 def test_cancelling_the_run_voids_the_open_task(svc):
     from src.repositories import workflow_runs_repo
 

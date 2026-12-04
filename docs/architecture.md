@@ -306,6 +306,16 @@ dispatch on the configured [analytics backend](#analytics-data-plane-legacy-vs-d
 Convenience wrapper that calls `rebuild()` in full (partial rebuild is not possible because
 `analytics.duckdb` is written fresh from scratch each time). Used after Jira webhooks.
 
+A collection upload or reingest does not call it per file. The table file is written without a rebuild and
+stays `processing` with `awaiting_rebuild` in its detail; one rebuild of the collection then covers every file
+waiting on it and marks each `indexed` once its view answers (`src/ingest/collection_rebuild.py`). With a
+separate worker that rebuild is the `collections-rebuild` job, keyed per collection and queued 10 s ahead so a
+burst folds into one queued job; a request that lands while it runs queues one follow-up. In a single process it
+runs after the request's ingests, one at a time per collection. While the burst is ingesting or its rebuild is
+queued or running, a waiting file is not read as a crashed ingest however long it waits; once neither holds, the
+usual 15-minute rule lets a reingest or re-upload recover the file, and any later rebuild of the collection
+finishes it. A waiting file cannot be moved to another collection while its rebuild is live (409 `file_indexing`).
+
 On the `ducklake` backend the equivalent call is genuinely incremental instead —
 see below.
 
@@ -1051,7 +1061,26 @@ answering cards and the first-answer rule work with the switch off.
    A phone with `structured_v1` also gets chat alerts in this layout (subtitle the
    fixed line, body the conversation title or a fixed sentence, and the card's
    fixed `deadline`, the Inbox row's `expires_at`, in epoch seconds); other phones
-   get the chat payload as before.
+   get the chat payload as before. A phone that also registered `approval_actions_v1`
+   gets, for an approval, the body `card_summary`, written by the server from known
+   fields only (`approval_summary`: a fixed phrase per allowlisted tool, else the
+   tool's name; never an argument, the card's reason, headline or other agent-written
+   text, which only the app shows) and,
+   when the ledger row has `decide` true, category `AGNES_APPROVAL` with
+   `actions: "decide"`. `decide` is computed in the chat process before the card fans
+   out, from the full arguments, with `approval_level.decidable_from_notification`: a
+   positive allowlist (`NOTIFICATION_DECIDABLE`) of first-party tools whose effect stays
+   inside Agnes and can be undone (a data app draft, a personal
+   note, following, snoozing, marking a notification read), each with an argument
+   check, and then `is_critical` and `opens_sharing` both false, independent of the
+   `approval_levels` switch. Any other tool, a third-party MCP tool, an unknown name, a
+   plan or a classifier error is not decidable. The result is stamped on the
+   `approval_request` frame as `decidable` before it fans out, whether push is on or
+   not; that field is the one record of it: the pending-card replay to a reconnecting
+   client, a parked card restored after a restart and a push re-armed when the person
+   leaves all read it from the frame, and `PushIntent` carries it into the ledger row.
+   It is not part of the agent API's `APPROVAL_REQUEST` event. Questions and every other card
+   keep `AGNES_NEEDS_YOU`.
 8. *Measurement.* Independently of push and of the Inbox, `ChatCardFacts`
    (`app/chat/card_facts.py`) keeps one `chat_card_facts` row per card a person
    could answer: chat, request, kind, when it was raised, its deadline, outcome,
@@ -1062,14 +1091,16 @@ answering cards and the first-answer rule work with the switch off.
    runner reports them, before the frame goes out to any client. Writes are best
    effort, in event order on one thread per gateway process, and are dropped
    once 256 wait. The first outcome stays, except that a person's answer
-   replaces `ended`; a conversation that ends after an answer was sent but
-   before its result came back records nothing. An outcome nobody saw (a
+   replaces `ended`; a conversation that ends after an answer was handed over
+   but before its result came back records nothing. An outcome nobody saw (a
    restart, a takeover, a lost write) stays unset and is reported as `unknown`
    once the deadline passed. The answering client comes from the `X-Agnes-Client`
    header (`iphone`, `macos`, `web`, `cli`, anything else `unknown`) on the REST
    answer or on the request that minted the WebSocket ticket; it travels with a
-   forwarded answer, is kept with the answer `CardAnswers` let through, and
-   decides nothing. Every alert carries its `delivery_id`; `POST /api/v1/me/push-deliveries/opened`
+   forwarded answer and is kept with the answer `CardAnswers` let through once
+   that answer is handed over (written to the runner, including the message that
+   resumes a parked approval, or published to the owning gateway), so a failed or
+   losing attempt never sets it. It decides nothing. Every alert carries its `delivery_id`; `POST /api/v1/me/push-deliveries/opened`
    sets `push_deliveries.first_opened_at` once. `GET /api/admin/cards/report`
    (`agnes admin cards report`, MCP `admin_cards_report`) reads both. For a
    question answered on an engine that reports it resolved only after its own
@@ -1964,7 +1995,24 @@ description: `agnes-config/views.json` read at the app's deployed version (`depl
 - Frame protocol of `/apps/view/{slug}` (`web/src/features/data-app-view/`): the app posts
   `agnes:ask` and `agnes:ready` to the page, the page posts `agnes:theme` and
   `agnes:command` (`{id, target, kind, parameters}`) to the app with the app's origin as target
-  origin. The app answers `agnes:command-result` (`{id, ok, message, result}`); the page accepts it
+  origin. When the app's pages are in a left-menu section, the page posts `agnes:menu
+  {shown}` so the app can hide its own sidebar; the app posts `agnes:location {tab, title,
+  period, company, params}` whenever it shows another page, and the page follows it (highlight, `?tab=`
+  replaced, header, Ask context), accepting it only from the framed window and origin. `params`
+  is the app's own plain address parameters for where the person is (a step such as `lens`, a
+  company, a period): the page writes them into its own address with `replace` (no extra history
+  entry, no frame reload), dropping the previous ones, so reload, Back and a shared link reopen the
+  app there. On load, plain extra search parameters of `/apps/view/{slug}` are appended to the tab's
+  path (the tab's own win); a link that changes them on an open page is sent as `agnes:navigate`
+  or reloads the frame. Only lowercase keys up to 32 characters and values of letters, digits and
+  ` ._:+-` up to 128 characters pass, at most five; Agnes's own keys (`tab`, `chat`, `settings`,
+  `ops`, `ask`, `flag`) never reach the app. An app that leaves `params` out keeps the address's
+  parameters on the same page; they never carry over to another page. An app
+  whose `agnes:ready` carries `navigate: true` gets `agnes:navigate {tab, path}` when the person
+  picks another page in Agnes and should show it with `history.replaceState` (Agnes already
+  added the history entry) and answer with `agnes:location`; without an answer for that tab
+  within 1.5 seconds, or for an app that doesn't opt in, Agnes reloads the frame at the page's
+  path. The app answers `agnes:command-result` (`{id, ok, message, result}`); the page accepts it
   only from the framed window and origin, and reports a frame silent for 12 seconds as failed. A
   destructive target first shows an Allow / Decline bar; the app's own confirmation dialogs stay a
   human step.
@@ -2155,6 +2203,23 @@ guarantee how a page looks.
 read-only, so it asks for approval where tools do); CLI `agnes render` (waits
 and downloads them).
 
+**Live data.** An artifact render's page carries a read-only data token bound
+to the running job, answered with the caller's own authority (see
+[`artifacts.md` → Live data in a render](artifacts.md#live-data)). After the
+page loads, the driver polls `window.Agnes.settled()` (the page's own account
+of itself, which author code can change) until every data request has
+answered and every report component has drawn it, at a stable generation, or
+until the job deadline minus `render.capture_reserve_seconds` per viewport
+still to capture, rechecks the generation around each screenshot, and reports
+`live_data` per viewport; the app summarises it (`app/render/live_data.py`) and
+counts anything but `ready` or `not_applicable` as a finding. The job's
+absolute deadline (`deadline_at`, set when it is claimed) travels through the
+apps-runner to the driver, which caps every browser step by it; script
+evaluations are bounded on the driver's side, so a page whose scripts never
+answer still returns its screenshot. Each data call replays the credential that
+asked for the render through the same decision normal sign-in takes
+(`resolve_verified_claims`).
+
 **Jobs.** Postgres only (`render_jobs`, `render_evidence`, revision
 `0569_render_jobs`; repository `render_jobs_repo()`), no Redis. Statuses
 `queued`, `running`, `done` (outcome `rendered` or `errors_found`), `failed`
@@ -2332,6 +2397,111 @@ generation), and the metrics `agnes_artifact_preview_queue_depth`,
 `agnes_artifact_preview_outcomes_total` and
 `agnes_artifact_preview_recycles_total` (no artifact ids as labels).
 
+#### App screenshots
+
+The same preview container also takes the card picture of a hosted data app
+(cover source `rendered` on `GET /api/data-apps`), while the kill switch
+`data_app_screenshots`, `render.previews.enabled` and `data_apps.enabled` are
+on (`app_screenshot_grants.screenshots_enabled()`, read before every claim and
+again at store time). It does not need `artifact_static_previews`.
+
+**Queue.** Postgres only (`data_app_screenshots`, one row per app and
+deployment, repository `data_app_screenshots_repo()`). `_finish_deployment`
+adds a row when a `prod` deployment is recorded `succeeded` and its trigger is
+not `wake-redeploy` (a wake records its own deployment of the same code);
+resizes record no deployment and add nothing. A newer row supersedes the app's
+pending one. Every row has a deadline 15 minutes after it was queued. The
+`render-sweep` job also queues running, eligible apps with no row waiting or
+running, no stored picture of the same `deployed_sha` and fewer than
+three tries already spent on that `deployed_sha`, within
+`render.previews.backfill_per_hour`; it takes the current succeeded `prod`
+deployment whatever its trigger, so an app that only ever woke up still gets a
+first picture. The deployment hook and the current deployment queued after a
+superseded row skip a deployment whose trigger is `wake-redeploy`.
+A try is counted only when the browser is about to open the app (after the
+claim, under the lease), so a row claimed and then superseded or cancelled
+spends nothing. Each row stores the `deployed_sha` it was queued for; the queue,
+the claim, the opening and each retry add up the tries of the app's rows of that
+sha that hold no stored picture, so one deployed code opens the app at most three
+times without a stored picture, across wakes, redeploys and pruned deployment
+history. Eligible means hosted, not trashed, not a
+draft, deployed, data identity `owner` or a Service account (never `viewer`),
+no uploaded `_cover.*` file, and an instance with `data_apps.subdomain_base`;
+it is checked when a row is queued, when it is claimed and in the store
+transaction. Claims share the advisory lock of `artifact_previews` and wait
+while a row of either table holds a lease, so one browser job runs at a time.
+The two workers take turns (`app/render/browser_turn.py`): after each finished
+job, a worker whose other queue has a row due hands the browser over, wakes the
+other worker and stops claiming until that one hands it back (at most 30 s).
+After each run the worker sets one timer for the next row that falls due (a
+retry, a not-ready wait or a runner backoff), and a wake-up that arrives while
+it is finishing starts another run.
+
+**Worker.** `app/render/app_screenshots.py`, a daemon thread per process like
+the artifact worker. A row whose deployment is no longer current closes
+`superseded` and queues the current one (same trigger rule); an app still `deploying`, `starting`
+or `reloading` goes back to the queue without spending a try; a sleeping,
+stopped or failed app closes without being woken. Otherwise it mints a
+job-bound grant (`app/render/app_screenshot_grants.py`, token prefix `as.`,
+kept in coordination KV and bound to the app, host, deployment, lease and the
+app's data authority) and sends it to the runner as the browser's own
+`__Host-agnes_app_shot` cookie for `https://<slug>.<subdomain_base>/`, with an
+egress plan of exactly that host and port (`plan_for_app`) and
+`ready_marker: true` (the driver waits for `window.__agnesReady === true` or
+`<meta name="agnes-ready">` in the top document, else for network idle). The
+grant is revoked when the job ends. A runner that does not echo
+`accepted.cookies` (one older than the server) or refuses the new fields sends
+the row back without spending a try, as do a busy browser, a refused payload
+and a runner that could not be reached at all; a runner connection that fails
+after the request was sent spends the try (`runner_lost`), because the app may
+have been opened. A usable picture (same checks as above, except that a `4xx` on a request
+never fails it, and, unless the first screen set the ready marker, no request to
+the app's own host answered with a `5xx`; the driver reports that as
+`own_host_server_error`, apart from its capped list of failed requests) is
+normalised to the same 1200x900 JPEG and stored in the artifacts object store
+(the one artifact pictures use) at `data-app-screenshots/{app_id}/{deployment}-{lease}.jpg`,
+outside the `artifacts/` and `design-systems/` prefixes the artifact GC sweeps
+(a picture stored earlier in the data-app files store is still read from there,
+and deleting or replacing a picture removes it from both stores), only when the
+main document answered 2xx; one transaction then takes the app's advisory lock,
+a share lock on the app's row (so an owner, identity, trash or deployed-sha
+change either commits first and is seen, or waits for the store) and the row
+lock, re-checks the switch, eligibility, the current deployment and the data
+authority (identity, owner, Service account, deployed sha), and records it; any
+change deletes the file and closes the row. Up to three tries per deployment
+(30 s, then 2 min); a failure never replaces a stored picture. One
+`data_app.screenshot` audit row (system actor) per row that reaches an end
+state, including a passed deadline, an expired last lease, a superseded row and
+a switch-off cancellation. The `render-sweep` also deletes files under `data-app-screenshots/` that no
+stored picture refers to and that are older than an hour (a failed delete, a
+crash between upload and commit, a deleted app). It examines 200 files per run,
+resuming after the last file of the previous run (a cursor in coordination KV,
+starting over at the end), and deletes a file only while holding the app's
+advisory lock, after re-checking that no picture refers to it and that the app
+has no capture running.
+
+**Proxy.** The app proxy accepts the cookie only on the app's own subdomain and
+only as a screenshot request (a value that is not shaped like a grant is
+ignored, so an app cannot lock visitors out by setting the cookie itself); it
+allows `GET`, `HEAD` and `POST` (`405` otherwise), waits at most
+`render.previews.timeout_seconds` for the app to answer, never falls back to
+another credential, never
+wakes, resumes or restarts the app (`503 app_not_running`), writes no
+`data_app.access` row (also not for a session cookie sent along) and no idle touch, forwards a neutral viewer assertion
+(subject `agnes:screenshot`, no email, name or groups) and drops any
+`Set-Cookie` the app sends for a `__Host-agnes_*` name. A WebSocket opened with
+the grant closes when it is revoked or stops holding.
+
+**Serving.** `GET /api/data-apps/{slug}/screenshot` serves the picture to
+anyone who may open the app, `private, no-cache` with an `ETag`, only while
+the switch is on, the app has no uploaded cover, is eligible, still runs the
+`deployed_sha` the picture was taken of (a wake keeps it; a deploy records the
+full commit id its target resolves to) and still has the
+data identity, owner and Service account it had when the picture was taken.
+`cover_url` prefers an uploaded cover, then the picture, then nothing, and
+`cover_source` says which (`author`, `rendered` or `null`). Deleting an app
+removes its pictures; a replaced picture's file is deleted after the commit.
+
 ---
 
 ## Background Jobs
@@ -2395,7 +2565,9 @@ below). The `ingest` lane (8 slots) runs no jobs: it drains the telemetry inbox
 queues behind the light lane (`app/worker/otlp_inbox_drain.py`). A process that lists lanes explicitly and omits `agent` never runs
 `agent_response` jobs. A process that runs `light` also spawns the implicit `workflow` lane, which runs only
 `workflow-run` jobs with `workflows.run_slots` slots (default 2, read on every poll); it is not an
-`AGNES_WORKER_LANES` token, the same way `interactive` comes with `extraction`. Mirrors `AGNES_ROLE`'s
+`AGNES_WORKER_LANES` token, the same way `interactive` comes with `extraction`. A process that runs `light` also
+spawns the implicit `person` lane (2 slots), which runs only `artifacts-filtered-run`, so a reader's filtered run
+never waits behind a long light-lane job such as `knowledge-packaging` or `artifacts-index`. Mirrors `AGNES_ROLE`'s
 env-var convention, including failing loudly on an unknown token.
 
 **Kinds registry** (`app/worker/kinds.py::register_all_kinds()`,
@@ -2488,6 +2660,10 @@ Which scheduler rows moved to the queue vs. stayed synchronous HTTP, and
 why: [`jobs-classification.md`](jobs-classification.md).
 
 ---
+
+### Brain Score
+
+A confirmed Brain Score run enqueues the chat-bound job `brain-score-run` (`app/worker/kinds_brain_score.py`), which asks every planned question as every persona through `run_one_shot(..., scoring=...)` on the chat loop, up to `brain_score.parallel_attempts` attempts at once across questions and personas (each worker claims the next pending slot in plan order; the runner's chat concurrency cap is the setting's ceiling, 25, so admission reads no setting, and an attempt refused for sandbox or concurrency capacity goes back to the queue and is asked again after a pause, up to three times), reserving each attempt's estimated cost against the run budget and charging the attempt its answer, judge and diagnosis calls, revalidating the initiator's authority before every attempt, and grading, drift-checking and diagnosing in the job's own threads (`src/brain_score/runner.py`); a reclaimed job releases every ungraded attempt the lost worker held and runs it again. An answer has two copies, the attempt row (`brain_score_attempts`) and the runner's archived chat session, and both follow the instance's chat retention: purging a session also clears the answer, tools, drift and diagnosis of its attempts, keeping grades, points and cost; a failed attempt keeps the chat engine's error message, or only the exception's type, in `error_message` next to its code, and purging its session clears it; an attempt whose reservation is refused while other answers hold reservations goes back to the queue and is tried again once they settle; removing a set removes its expectations, their history and its attempts through the foreign keys.
 
 ## Coordination Backend
 

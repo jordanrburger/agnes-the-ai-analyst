@@ -32,16 +32,19 @@ unaffected.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import logging
 import re
 import threading
-import unicodedata
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from functools import partial
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import sqlalchemy as sa
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
@@ -55,15 +58,18 @@ from app.auth.access import (
 )
 from app.auth.dependencies import get_current_user
 from app.auth.read_scope import get_read_scope, require_collection_read
+from app.auth.session_principal import ChannelPrincipal
 from app.cursor import MAX_OFFSET
 from app.services.journey import mark_journey
 from src.audit_helpers import log_safe
 from src.collection_kinds import FOLDER_ORIGIN
 from src.collection_sources import collection_source, collection_sources, connections_for_collection
 from src.corpus_allowlist import classify
+from src.db_pg import after_commit
 from src.file_storage import delete_corpus_file, store_corpus_bytes, store_corpus_file
 from src.ingest.member_identity import is_reserved_member_stable_id
 from src.ingest.tabular import file_id_suffix
+from src.plain_text import has_visible_character
 from src.registry_view_name import collection_label, renamed_upload_description
 from src.repositories import (
     corpus_chunks_repo,
@@ -98,6 +104,8 @@ REINGEST_STALE_PROCESSING_MINUTES = 15
 # GET .../files endpoint and the inline `files` preview on GET .../{id}.
 DEFAULT_FILE_LIST_LIMIT = 25
 MAX_FILE_LIST_LIMIT = 200
+_DOCUMENT_CALCULATION_COLLECTION_PAGE_SIZE = 2
+_DOCUMENT_CALCULATION_MANIFEST_SCAN_LIMIT = 8
 
 
 def _clamp_file_list_limit(limit: int) -> int:
@@ -142,6 +150,13 @@ class UpdateCollectionRequest(BaseModel):
     description: str | None = Field(None, max_length=2000)
 
 
+class DocumentCalculationOut(BaseModel):
+    title: str
+    selection: str | None
+    revision: str
+    operation: Literal["list", "sum", "join"]
+
+
 class CollectionOut(BaseModel):
     id: str
     slug: str
@@ -151,10 +166,12 @@ class CollectionOut(BaseModel):
     created_by: str | None = None
     created_at: str | None = None
     updated_at: str | None = None
+    document_calculations: dict[str, DocumentCalculationOut] | None = None
 
 
 class CollectionListOut(BaseModel):
     items: list[CollectionOut]
+    document_calculations_next_after: str | None = None
 
 
 class CollectionFileOut(BaseModel):
@@ -184,10 +201,6 @@ class CollectionFileListOut(BaseModel):
 # ---------------------------------------------------------------------------
 
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
-
-
-def _blank_name(name: str) -> bool:
-    return all(ch.isspace() or unicodedata.category(ch) == "Cf" for ch in name)
 
 
 def _auto_slug(name: str) -> str:
@@ -239,7 +252,12 @@ def _files_out(rows: list[dict], scope: ReadScope) -> list[dict]:
 
 
 def _file_out(row: dict, source_url: str | None = None) -> dict:
-    turn_marks.note_files([row["id"]])
+    from src.ingest.spreadsheet import XLSX_SCHEMAS_KEY
+
+    turn_marks.note_file_revisions([(row["id"], row["sha256"])])
+    detail = row.get("processing_detail")
+    if detail is not None:
+        detail = {key: value for key, value in detail.items() if key != XLSX_SCHEMAS_KEY}
     return {
         "file_id": row["id"],
         "corpus_id": row["corpus_id"],
@@ -250,7 +268,7 @@ def _file_out(row: dict, source_url: str | None = None) -> dict:
         "parent_file_id": row.get("parent_file_id"),
         "path": row.get("path"),
         "processing_status": row["processing_status"],
-        "processing_detail": row.get("processing_detail"),
+        "processing_detail": detail,
         "created_at": str(row["created_at"]) if row.get("created_at") else None,
         "source_url": source_url,
     }
@@ -285,7 +303,7 @@ async def create_collection(
     # becomes "my-collection"; a whitespace-only or all-symbol slug collapses to
     # empty and falls back to the name (then _auto_slug's "collection" default).
     name = payload.name.strip()
-    if _blank_name(name):
+    if not has_visible_character(name):
         raise HTTPException(
             status_code=400,
             detail="collection_name_empty: a collection needs a name with at least one visible character.",
@@ -337,30 +355,102 @@ def _accessible_corpus_ids(user) -> list[str]:
     return [r["id"] for r in rows if (allowed is None or r["id"] in allowed) and r["id"] not in withheld]
 
 
-@router.get("", response_model=CollectionListOut)
+def _add_document_calculations(items: list[dict], after: str, operation: str | None) -> str | None:
+    from app.api.document_queries import current_review_manifest
+    from src.ingest.document_source_access import collections_reserved_for_connections
+    from src.ingest.document_source_config import reviewed_manifest_approvals
+    from src.ingest.reviewed_text_evidence import reviewed_calculations
+
+    approved = collections_reserved_for_connections(reviewed_manifest_approvals().keys())
+    candidates = sorted(
+        (item for item in items if item["id"] > after and item["id"] in approved),
+        key=lambda item: item["id"],
+    )
+    published = 0
+    for examined, item in enumerate(candidates[:_DOCUMENT_CALCULATION_MANIFEST_SCAN_LIMIT], start=1):
+        if manifest := current_review_manifest(item["id"]):
+            calculations = reviewed_calculations(manifest)
+            if operation is not None:
+                calculations = {name: entry for name, entry in calculations.items() if entry["operation"] == operation}
+            if calculations:
+                item["document_calculations"] = calculations
+                published += 1
+        if (
+            published == _DOCUMENT_CALCULATION_COLLECTION_PAGE_SIZE
+            or examined == _DOCUMENT_CALCULATION_MANIFEST_SCAN_LIMIT
+        ):
+            return item["id"] if examined < len(candidates) else None
+    return None
+
+
+@router.get("", response_model=CollectionListOut, response_model_exclude_unset=True)
 def list_collections(
+    response: Response,
+    document_calculations_after: Annotated[
+        str | None,
+        Query(
+            max_length=255,
+            description="Discover approved calculations. Send an empty string for the first page, or the returned cursor.",
+        ),
+    ] = None,
+    document_calculations_operation: Annotated[
+        Literal["list", "sum", "join"] | None,
+        Query(
+            description="Discover only approved calculations with this operation. Keep it when following the cursor."
+        ),
+    ] = None,
     user=Depends(get_current_user),
 ):
-    """List collections accessible to the caller (fail-closed)."""
+    """List accessible Collections and optionally discover their approved calculations."""
     reader = read_scope_for_management(user)
-    allowed = reader.accessible_collection_ids
     from app.auth.super_admin import withheld_collection_ids
 
     withheld = withheld_collection_ids(user)
-    rows = [r for r in file_corpora_repo().list_all() if allowed is None or r["id"] in allowed]
+    rows = [r for r in file_corpora_repo().list_all() if reader.can_read_corpus(r["id"])]
     sources = collection_sources(reader)
-    return {
-        "items": [
-            {**_collection_out(r, sources.get(r["id"])), "description": None}
-            if r["id"] in withheld
-            else _collection_out(r, sources.get(r["id"]))
-            for r in rows
-        ]
-    }
+    items = [
+        {**_collection_out(r, sources.get(r["id"])), "description": None}
+        if r["id"] in withheld
+        else _collection_out(r, sources.get(r["id"]))
+        for r in rows
+    ]
+    payload: dict[str, Any] = {"items": items}
+    if (document_calculations_after is not None or document_calculations_operation is not None) and not isinstance(
+        user, ChannelPrincipal
+    ):
+        response.headers["Cache-Control"] = "private, no-store"
+        payload["document_calculations_next_after"] = _add_document_calculations(
+            items, document_calculations_after or "", document_calculations_operation
+        )
+        if document_calculations_operation is not None:
+            payload["items"] = [item for item in items if item.get("document_calculations")]
+    return payload
+
+
+def _document_search_scope(user, scope: ReadScope, corpus_id: str | None = None) -> tuple[ReadScope, list[str]]:
+    from app.services.corpus_file_access import standalone_file_grants
+    from src.audience_classes import text_withheld_collection_ids
+
+    allowed = _accessible_corpus_ids(user)
+    if corpus_id is not None:
+        allowed = [cid for cid in allowed if cid == corpus_id]
+    grants = standalone_file_grants(scope, allowed, corpus_id=corpus_id)
+    narrowed = scope.narrowed(allowed)
+    if not grants:
+        return narrowed, allowed
+    withheld = text_withheld_collection_ids(user, {parent["id"] for parent, _ in grants})
+    direct_files = tuple((row["id"], parent["id"]) for parent, row in grants if parent["id"] not in withheld)
+    return dataclasses.replace(narrowed, direct_search_files=direct_files), allowed
 
 
 def _empty_search_hint(
-    searched: int, corpus_id: str | None, *, still_indexing: int = 0, formats: list[str] | None = None
+    searched: int,
+    corpus_id: str | None,
+    *,
+    still_indexing: int = 0,
+    formats: list[str] | None = None,
+    shared_files: int = 0,
+    path_prefix: str | None = None,
 ) -> str:
     """Why an empty search is empty, in terms the caller can act on.
 
@@ -377,7 +467,7 @@ def _empty_search_hint(
       - there is no wildcard — ``*`` and ``""`` return nothing, not
         everything, so "show me what is in here" has no query form.
     """
-    if searched == 0:
+    if searched == 0 and not shared_files:
         if corpus_id:
             return (
                 "That collection is not accessible to you, so nothing was searched. "
@@ -388,31 +478,51 @@ def _empty_search_hint(
             "This is an access question, not a query one — call collections_list to confirm, "
             "then ask an admin to grant a collection."
         )
-    scope = "the selected collection" if corpus_id else f"{searched} accessible collection(s)"
+    sources = []
+    if searched:
+        sources.append("the selected collection" if corpus_id else f"{searched} accessible collection(s)")
+    if shared_files:
+        sources.append("individually shared documents")
+    scope = " and ".join(sources)
     indexing = (
         f"{still_indexing} of the searched collection(s) is still on its first sync and nothing in it is "
         "searchable yet, so the document may be there: say so briefly and suggest trying again later. "
         if still_indexing
         else ""
     )
+    location = f"under the selected folder in {scope}" if path_prefix else f"in {scope}"
     if formats:
         listed = ", ".join(ext.upper() for ext in formats)
+        outcome = (
+            f"Searched for {listed} documents {location}"
+            if shared_files
+            else f"Searched only {listed} files {location}"
+        )
         return indexing + (
-            f"Searched only {listed} files in {scope} and found no match. Files in other "
+            f"{outcome} and found no match. Files in other "
             "formats were not searched, so the document may be one of them: search again "
             "without the format filter before concluding it is not there."
         )
-    return indexing + (
-        f"Searched {scope} and found no match. Everything shared with this account "
-        "was searched, so an empty result is NOT evidence that access is missing — "
-        "far more often it is the wording. (This cannot speak for anything that "
-        "has not been shared with you: a term naming that will not match here "
-        "either.) "
-        "Note: matching is whole word (`test` will not find "
-        "`Testovaci`) and there is no wildcard (`*` and an empty query return nothing). "
-        "File names are searched too, as a fallback when no document body matches — so "
-        "nothing here matched either. Try a distinctive word you expect inside the "
-        "document, or call collection_get to list the files first."
+    if path_prefix:
+        outcome = f"Found no match {location}. Try searching without the folder filter. "
+    else:
+        outcome = (
+            f"Searched {scope} and found no match. Everything shared with this account "
+            "was searched, so an empty result is NOT evidence that access is missing — "
+            "far more often it is the wording. (This cannot speak for anything that "
+            "has not been shared with you: a term naming that will not match here "
+            "either.) "
+        )
+    return (
+        indexing
+        + outcome
+        + (
+            "Note: matching is whole word (`test` will not find "
+            "`Testovaci`) and there is no wildcard (`*` and an empty query return nothing). "
+            "File names are searched too, as a fallback when no document body matches — so "
+            "nothing here matched either. Try a distinctive word you expect inside the "
+            "document, or call collection_get to list the files first."
+        )
     )
 
 
@@ -463,6 +573,13 @@ async def search_collections(
         ),
     ),
     body_only: bool = False,
+    count_mentions: list[str] | None = Query(
+        None,
+        description=(
+            "Also count the readable documents that contain any of these words or phrases. Repeat the "
+            "parameter for several, e.g. `?count_mentions=incident&count_mentions=incidents`."
+        ),
+    ),
     user=Depends(get_current_user),
     scope: ReadScope = Depends(get_read_scope),
 ):
@@ -518,6 +635,16 @@ async def search_collections(
     no filter; a value that is not a short alphanumeric extension, or more than
     ``MAX_FORMATS`` values, is a 422. The applied list is echoed in
     ``searched_in.formats`` (``null`` when unfiltered).
+
+    ``count_mentions`` (repeatable, rollout switch ``collections_mention_count``)
+    adds a ``mentions`` block: how many readable documents in the same scope
+    contain any of the given words or phrases, whole and exact, plus their
+    ontology names while ``ontology_query_map`` is on. ``status`` is
+    ``complete``, ``incomplete`` (``time_limit``, or ``unread_files`` when some
+    files have no searchable text, so ``documents`` is a lower bound) or
+    ``unavailable`` (``switched_off``, ``requires_postgres``). ``listed`` holds
+    up to 50 of the documents, each with one passage to cite. Documents whose
+    text is withheld from the caller are neither counted nor listed.
     """
     from starlette.concurrency import run_in_threadpool
 
@@ -530,14 +657,15 @@ async def search_collections(
         {"collection_id": corpus_id},
         description="A search across the collections this member can read.",
     )
+    from src.ingest.index_progress import index_progress
     from src.ingest.retrieval import (
         BROAD_CORPUS_HINT,
         SearchQueryTooBroad,
         retrieval_mode,
         search_with_meta,
     )
+    from src.search import mentions as mention_count
 
-    allowed = _accessible_corpus_ids(user)
     # A BLANK `corpus_id` means "no filter", not "the collection whose id is
     # the empty string". `is not None` accepted `?corpus_id=` — which every
     # HTML form and most clients send for an unset optional — narrowed the
@@ -546,9 +674,6 @@ async def search_collections(
     # shared with them: the exact wrong conclusion this change set exists to
     # prevent, produced by the fix for it. (Devin Review on this PR.)
     corpus_id = corpus_id or None
-    if corpus_id is not None:
-        allowed = [c for c in allowed if c == corpus_id]
-    scope = scope.narrowed(allowed)
     # Same "blank means no filter" rule as `corpus_id` above: `?path_prefix=`
     # is what an unset optional looks like on the wire, and treating it as a
     # real prefix would scope the search to files whose path starts with the
@@ -556,8 +681,19 @@ async def search_collections(
     # opposite of harmless the day the clause changes shape.
     path_prefix = (path_prefix or "").strip() or None
     formats = _clean_formats(format)
+    try:
+        mentions = mention_count.clean_mentions(count_mentions)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"count_mentions takes at most {mention_count.MAX_MENTIONS} words or phrases, each with a letter "
+                f"or digit and at most {mention_count.MAX_MENTION_CHARS} characters"
+            ),
+        ) from exc
     k = max(1, min(k, 50))
     try:
+        scope, allowed = await run_in_threadpool(_document_search_scope, user, scope, corpus_id)
         # #2151: search_with_meta does a DB fetch + pure-Python IDF/cosine
         # ranking over up to `collections.search_max_chunks` rows — real CPU
         # + I/O work that must not run inline on the event loop and block
@@ -566,7 +702,21 @@ async def search_collections(
         # (e.g. `app/api/mcp/foundation_tools.py`'s
         # `graph_repo().count_visible_nodes_by_type` call).
         meta = await asyncio.to_thread(
-            search_with_meta, scope, q, k=k, path_prefix=path_prefix, formats=formats, body_only=body_only
+            search_with_meta,
+            scope,
+            q,
+            k=k,
+            path_prefix=path_prefix,
+            formats=formats,
+            body_only=body_only,
+            document_pilot=bool(corpus_id),
+        )
+        counted = (
+            await asyncio.to_thread(
+                mention_count.count_mentions, scope, mentions, path_prefix=path_prefix, formats=formats
+            )
+            if mentions
+            else None
         )
     except SearchQueryTooBroad as exc:
         raise HTTPException(
@@ -596,7 +746,7 @@ async def search_collections(
         # server-side, never as the anonymous 500 the app-wide catch-all
         # would otherwise turn it into. Anything else (a real bug) still
         # propagates unchanged.
-        logger.warning("collections search unavailable (corpora=%s): %s", allowed, exc)
+        logger.warning("collections search unavailable (collection=%s): %s", corpus_id, exc)
         raise HTTPException(
             status_code=503,
             detail={
@@ -628,7 +778,17 @@ async def search_collections(
     await run_in_threadpool(_attach_paths, results)
     turn_marks.note_files(r.get("file_id") for r in results)
     payload: dict = {"results": results, "retrieval": await run_in_threadpool(retrieval_mode)}
+    if counted is not None:
+        listed = counted.get("listed") or []
+        await run_in_threadpool(_attach_paths, listed)
+        turn_marks.note_files(r.get("file_id") for r in listed)
+        payload["mentions"] = counted
+    if meta.get("ontology_terms"):
+        payload["ontology_terms"] = meta["ontology_terms"]
     payload["searched_in"] = await run_in_threadpool(_searched_in, allowed, path_prefix, formats)
+    shared_files = len(scope.direct_search_files)
+    if shared_files:
+        payload["shared_documents_in_scope"] = shared_files
     if meta["truncated"]:
         # The bounded candidate scan filled its cap — `min(knowledge.
         # retrieval.max_candidate_chunks, collections.search_max_chunks)`,
@@ -655,13 +815,22 @@ async def search_collections(
             meta["cap"], payload["truncated_source"], timed_out=bool(meta.get("timed_out"))
         )
         payload["candidates_capped"] = True
+    if allowed and (progress := await asyncio.to_thread(index_progress, allowed)):
+        payload["indexing"] = progress
     if not results:
         payload["searched_collections"] = len(allowed)
         syncing = await run_in_threadpool(_collections_first_syncing, allowed)
         if syncing:
             payload["still_indexing"] = len(syncing)
             payload["still_indexing_names"] = syncing[:_SEARCHED_NAMES_SHOWN]
-        payload["hint"] = _empty_search_hint(len(allowed), corpus_id, still_indexing=len(syncing), formats=formats)
+        payload["hint"] = _empty_search_hint(
+            len(allowed),
+            corpus_id,
+            still_indexing=len(syncing),
+            formats=formats,
+            shared_files=shared_files,
+            path_prefix=path_prefix,
+        )
     return payload
 
 
@@ -782,7 +951,9 @@ def get_collection(
     whole thing or a preview of it. A caller that needs the rest, or wants to
     search/paginate/filter, uses ``GET /{collection_id}/files``.
     """
+    from app.api.document_queries import current_review_manifest
     from src.chat_channels.guard_rail_gate import gate_data_tool
+    from src.ingest.reviewed_text_evidence import reviewed_calculations, reviewed_query_schema
 
     gate_data_tool(
         user,
@@ -793,6 +964,11 @@ def get_collection(
     payload = collection_detail_payload(collection_id, user, None)
     if payload is None:
         raise HTTPException(status_code=404, detail="collection_not_found")
+    if manifest := current_review_manifest(collection_id):
+        if planning_schema := reviewed_query_schema(manifest):
+            payload["document_query_schema"] = planning_schema
+        if calculations := reviewed_calculations(manifest):
+            payload["document_calculations"] = calculations
     return payload
 
 
@@ -816,7 +992,7 @@ def _purge_derived_tabular_rows(corpus_id: str) -> None:
     _remove_derived_tables(f"collection_{corpus_id}", deleted_ids)
 
 
-def _remove_derived_tables(source_name: str, table_ids: list[str]) -> None:
+def _remove_derived_tables(source_name: str, table_ids: list[str], *, rebuild: bool = True) -> set[str]:
     from src.db import _get_data_dir
     from src.orchestrator import SyncOrchestrator, drop_extract_tables, rebuild_mutex
 
@@ -839,16 +1015,18 @@ def _remove_derived_tables(source_name: str, table_ids: list[str]) -> None:
                 except Exception as exc:
                     logger.warning("could not clean extract.duckdb for %s: %s", name, exc)
 
-    for name in source_names:
-        try:
-            SyncOrchestrator().rebuild_source(name)
-        except Exception as exc:
-            logger.warning("rebuild_source(%s) after derived-table purge failed: %s", name, exc)
+    if rebuild:
+        for name in source_names:
+            try:
+                SyncOrchestrator().rebuild_source(name)
+            except Exception as exc:
+                logger.warning("rebuild_source(%s) after derived-table purge failed: %s", name, exc)
 
     from app.api.v2_catalog import invalidate_for_table
 
     for table_id in table_ids:
         invalidate_for_table(table_id)
+    return source_names
 
 
 def _schedule_derived_purge(corpus_id: str, file_id: str | None = None) -> None:
@@ -982,7 +1160,7 @@ def _refuse_reingest_of_policied_file(corpus_id: str, file_id: str) -> None:
     )
 
 
-def _purge_derived_tabular_row_for_file(corpus_id: str, file_id: str) -> None:
+def _purge_derived_tabular_row_for_file(corpus_id: str, file_id: str, *, rebuild: bool = True) -> set[str]:
     """Variant of ``_purge_derived_tabular_rows`` for a single file deletion.
 
     The table_id encoding is defined in ``src/ingest/tabular.py``::
@@ -997,11 +1175,115 @@ def _purge_derived_tabular_row_for_file(corpus_id: str, file_id: str) -> None:
     source_name = f"collection_{corpus_id}"
     matching = _derived_rows_for_file(corpus_id, file_id)
     if not matching:
-        return  # non-tabular file or not yet indexed — nothing to purge
+        return set()
     for row in matching:
         table_registry_repo().unregister(row["id"])
 
-    _remove_derived_tables(source_name, [row["id"] for row in matching])
+    return _remove_derived_tables(source_name, [row["id"] for row in matching], rebuild=rebuild)
+
+
+class ReingestRefused(RuntimeError):
+    pass
+
+
+POLICY_REFUSAL_REASON = (
+    "access_policy_protected_row: an admin must clear the table's access policy before the file can be re-ingested"
+)
+
+
+def _reingest_detail(row: dict, tables: list[dict]) -> dict:
+    from src.ingest.runner import is_xlsx_file
+    from src.ingest.spreadsheet import XLSX_SCHEMAS_KEY
+    from src.ingest.tabular import existing_xlsx_schemas
+
+    detail = row.get("processing_detail") or {}
+    if not tables or not is_xlsx_file(row):
+        return detail
+    table_ids = [table["id"] for table in tables]
+    schemas = existing_xlsx_schemas(table_ids, detail.get(XLSX_SCHEMAS_KEY) or {}, row)
+    return {
+        **detail,
+        XLSX_SCHEMAS_KEY: schemas,
+        "derived_table_id": detail.get("derived_table_id") or table_ids[0],
+        "derived_table_ids": table_ids,
+    }
+
+
+def _reingest_without_rebuild(corpus_id: str, file_id: str, owe: Callable[[str], None]) -> None:
+    from src.ingest.runner import ingest_file, is_tabular_file, is_xlsx_file
+
+    if _policied_derived_rows_for_file(corpus_id, file_id):
+        raise ReingestRefused(
+            f"access_policy_protected_row: derived table for file {file_id} in collection "
+            f"{corpus_id} carries an access policy; an admin must clear it before the file "
+            "can be re-ingested"
+        )
+    row = corpus_files_repo().get(file_id)
+    tables = _derived_rows_for_file(corpus_id, file_id)
+    preserve_tables = bool(tables and row and is_xlsx_file(row))
+    if row and preserve_tables:
+        detail = _reingest_detail(row, tables)
+        if detail != (row.get("processing_detail") or {}):
+            corpus_files_repo().set_status(file_id, status=row["processing_status"], detail=detail)
+    elif tables:
+        owe(corpus_id)
+        sources = _purge_derived_tabular_row_for_file(corpus_id, file_id, rebuild=False)
+        for other in sources - {f"collection_{corpus_id}"}:
+            owe(other.removeprefix("collection_"))
+    try:
+        status = ingest_file(file_id, defer_rebuild=True)
+        if preserve_tables and status == "processing":
+            current = corpus_files_repo().get(file_id) or {}
+            detail = current.get("processing_detail") or {}
+            kept = set(detail.get("derived_table_ids") or ())
+            obsolete = [table["id"] for table in tables if table["id"] not in kept]
+            if kept and obsolete:
+                for table_id in obsolete:
+                    table_registry_repo().unregister(table_id)
+                sources = _remove_derived_tables(f"collection_{corpus_id}", obsolete, rebuild=False)
+                for other in sources:
+                    owe(other.removeprefix("collection_"))
+    finally:
+        if row and is_tabular_file(row):
+            owe((corpus_files_repo().get(file_id) or row)["corpus_id"])
+
+
+def _reingest_queued_file(corpus_id: str, file_id: str) -> None:
+    from src.ingest.collection_rebuild import schedule_collection_rebuild
+
+    _reingest_without_rebuild(corpus_id, file_id, schedule_collection_rebuild)
+
+
+def _ingest_files_then_rebuild(corpus_id: str, file_ids: list[str]) -> None:
+    from src.ingest.collection_rebuild import deferring_rebuild, rebuild_collection
+
+    touched: set[str] = set()
+    with deferring_rebuild(corpus_id):
+        try:
+            for file_id in file_ids:
+                try:
+                    _reingest_without_rebuild(corpus_id, file_id, touched.add)
+                except ReingestRefused:
+                    _park_failed_reingest(file_id, POLICY_REFUSAL_REASON)
+                except Exception:
+                    logger.exception("ingest of collection file %s failed", file_id)
+                    _park_failed_reingest(file_id, "reingest_failed: reingest the file")
+        finally:
+            for touched_id in sorted(touched):
+                try:
+                    rebuild_collection(touched_id)
+                except Exception:
+                    logger.exception("rebuild of collection %s after its ingests failed", touched_id)
+
+
+def _park_failed_reingest(file_id: str, reason: str) -> None:
+    cf_repo = corpus_files_repo()
+    from src.ingest.runner import xlsx_schema_detail
+
+    row = cf_repo.get(file_id) or {}
+    if row.get("processing_status") == "pending":
+        schemas = xlsx_schema_detail(row.get("processing_detail"))
+        cf_repo.set_status(file_id, status="needs_review", detail={"tier": 1, "reason": reason, **schemas})
 
 
 @router.patch("/{collection_id}")
@@ -1063,12 +1345,13 @@ def update_collection(
 
     if "name" in sent:
         name = (payload.name or "").strip()
-        if _blank_name(name):
+        if has_visible_character(name):
+            fields["name"] = name
+        elif payload.name != row["name"]:
             raise HTTPException(
                 status_code=400,
                 detail="collection_name_empty: a collection must keep a name — omit the field to leave it unchanged.",
             )
-        fields["name"] = name
 
     if "slug" in sent:
         # Mirror create_collection: normalise to [a-z0-9-] so the result is
@@ -1084,6 +1367,8 @@ def update_collection(
         fields["description"] = desc
 
     if not fields:
+        if "name" in sent:
+            return _collection_out(row, collection_source(collection_id, read_scope_for_request(user)))
         raise HTTPException(
             status_code=400,
             detail=(
@@ -1166,20 +1451,31 @@ def delete_collection(
         raise HTTPException(status_code=404, detail="collection_not_found")
     if not admin_override and row.get("created_by") != user["id"]:
         raise HTTPException(status_code=403, detail="collection_not_owned")
-    from app.resource_types import ResourceType
-    from src.repositories import resource_grants_repo
+    from contextlib import nullcontext
 
-    with _corpus_file_write_lock:
-        if file_corpora_repo().get(collection_id) is None:
-            raise HTTPException(status_code=404, detail="collection_not_found")
-        file_corpora_repo().soft_delete(collection_id)
-    try:
-        _schedule_derived_purge(collection_id)
-        _schedule_content_purge(collection_id)
-    except Exception:
-        file_corpora_repo().restore(collection_id)
-        raise
-    resource_grants_repo().delete_by_resource(ResourceType.COLLECTION.value, collection_id)
+    from app.resource_types import ResourceType
+    from src.ingest.document_source_access import reserved_connection_id
+    from src.repositories import document_reader_access_repo, resource_grants_repo
+
+    managed_connection = reserved_connection_id(collection_id)
+    managed = document_reader_access_repo() if managed_connection is not None else None
+    lease = managed.collection_lock(collection_id, shared=False) if managed is not None else nullcontext(True)
+    with lease as acquired:
+        if not acquired:
+            raise HTTPException(status_code=409, detail="document_source_refresh_in_progress")
+        with _corpus_file_write_lock:
+            if file_corpora_repo().get(collection_id) is None:
+                raise HTTPException(status_code=404, detail="collection_not_found")
+            if managed is not None:
+                managed.revoke_connection(managed_connection)
+            file_corpora_repo().soft_delete(collection_id)
+        try:
+            _schedule_derived_purge(collection_id)
+            _schedule_content_purge(collection_id)
+        except Exception:
+            file_corpora_repo().restore(collection_id)
+            raise
+        resource_grants_repo().delete_by_resource(ResourceType.COLLECTION.value, collection_id)
     logger.info("collection deleted id=%s by=%s", collection_id, user.get("email"))
 
 
@@ -1419,18 +1715,26 @@ def _purge_children_and_content(
                 children.append(child)
                 stack.append(child["id"])
 
-    child_blob_paths = {c.get("storage_path") for c in children if c.get("storage_path")}
+    child_blob_paths = {path for child in children if (path := child.get("storage_path"))}
     for child in children:
-        _schedule_derived_purge(collection_id, child["id"])
+        after_commit(partial(_schedule_derived_purge, collection_id, child["id"]))
         chunks_repo.delete_for_file(child["id"])
         cf_repo.delete(child["id"])
         _delete_file_grants(child["id"])
     for blob in child_blob_paths:
-        if cf_repo.count_by_storage_path(collection_id, blob) == 0:
-            delete_corpus_file(blob)
+        after_commit(partial(_delete_unreferenced_corpus_blob, collection_id, blob))
 
     if not defer_row_purge:
-        _schedule_derived_purge(collection_id, row["id"])
+        after_commit(partial(_schedule_derived_purge, collection_id, row["id"]))
+    from src.ingest.runner import keeps_text_vectors
+
+    try:
+        if keeps_text_vectors(new_filename):
+            chunks_repo.park_vectors(row["id"])
+        else:
+            chunks_repo.clear_parked_vectors(row["id"])
+    except Exception:
+        logger.exception("could not keep the vectors of file_id=%s for its re-ingest", row["id"])
     chunks_repo.delete_for_file(row["id"])
 
     # Claims are derived from the content too, and the content is being
@@ -1442,7 +1746,7 @@ def _purge_children_and_content(
     # facts flag off, which is the default.
     purged = _purge_facts_claims_for_replaced_file(row["id"])
     if purged or children:
-        _sweep_facts_orphans_after_delete(trigger=f"replace_file:{row['id']}")
+        after_commit(partial(_sweep_facts_orphans_after_delete, trigger=f"replace_file:{row['id']}"))
     if purged:
         logger.info(
             "facts claims purged on content replace collection=%s file_id=%s claims=%d",
@@ -1451,6 +1755,20 @@ def _purge_children_and_content(
             purged,
         )
     return purged
+
+
+def _delete_unreferenced_corpus_blob(collection_id: str, storage_path: str) -> None:
+    if corpus_files_repo().count_by_storage_path(collection_id, storage_path) == 0:
+        delete_corpus_file(storage_path)
+
+
+def _sections_out_of_date(row: dict) -> bool:
+    from src.ingest.markdown_sections import SECTION_VERSION
+
+    if (row.get("file_type") or "").lower() not in ("md", "markdown"):
+        return False
+    detail = row.get("processing_detail")
+    return isinstance(detail, dict) and detail.get("kind") == "document" and detail.get("sections") != SECTION_VERSION
 
 
 def _ingest_incomplete(row: dict) -> bool:
@@ -1468,10 +1786,13 @@ def _ingest_incomplete(row: dict) -> bool:
     A row genuinely mid-ingest (``processing``, not stale) is the one
     exception: leave it alone rather than race the in-flight run — the same
     rule ``reingest_file`` applies with its 409.
+
+    A markdown document indexed before the current section version counts as
+    incomplete too, so an unchanged resync cuts it into heading sections once.
     """
     status = row.get("processing_status") or "pending"
     if status == "indexed":
-        return False
+        return _sections_out_of_date(row)
     if status == "processing" and not _is_stale_processing(row):
         return False
     return True
@@ -1539,17 +1860,39 @@ def _purge_file_row_with_event(collection_id: str, row: dict, *, source_stable_i
     )
 
 
+def _hand_off_ingests(collection_id: str, file_ids: list[str]) -> None:
+    from src.repositories import jobs_repo
+
+    for fid in file_ids:
+        jobs_repo().enqueue(
+            "collections-purge",
+            payload={"corpus_id": collection_id, "file_id": fid, "reingest_after_purge": True},
+            idempotency_key=f"collections-purge:{collection_id}:{fid}",
+        )
+
+
+def _upsert_or_hand_off(
+    pending: list[str], collection_id: str, upload: UploadFile, **fields: Any
+) -> tuple[dict, bool, int] | None:
+    try:
+        return _upsert_corpus_file_serialized(collection_id, upload, **fields)
+    except Exception:
+        _hand_off_ingests(collection_id, pending)
+        raise
+
+
 def _upsert_corpus_file_serialized(
     collection_id: str, upload: UploadFile, *, rejected_detail: dict | None = None, **fields: Any
 ) -> tuple[dict, bool, int] | None:
     storage_path = fields.get("storage_path")
-    with _corpus_file_write_lock:
+    with _collection_write_lease(collection_id), _corpus_file_write_lock:
         if file_corpora_repo().get(collection_id) is None:
             return None
+        _refuse_source_managed_upload(collection_id)
         if storage_path and not Path(storage_path).exists():
             upload.file.seek(0)
             store_corpus_bytes(collection_id, fields["filename"], upload.file.read())
-        file_id, needs_processing, claims_purged = _upsert_corpus_file(collection_id, **fields)
+        file_id, needs_processing, claims_purged = _write_corpus_file(collection_id, **fields)
         cf_repo = corpus_files_repo()
         if rejected_detail is not None:
             cf_repo.set_status(file_id, status="rejected", detail=rejected_detail)
@@ -1557,6 +1900,47 @@ def _upsert_corpus_file_serialized(
 
 
 def _upsert_corpus_file(
+    collection_id: str, *, managed_connection_id: str | None = None, **fields: Any
+) -> tuple[str, bool, int]:
+    with _collection_write_lease(collection_id, managed_connection_id):
+        return _write_corpus_file(collection_id, **fields)
+
+
+@contextmanager
+def _collection_write_lease(collection_id: str, managed_connection_id: str | None = None) -> Iterator[None]:
+    from src.repositories import document_reader_access_repo, use_pg
+
+    if not use_pg():
+        if managed_connection_id is not None:
+            raise HTTPException(status_code=409, detail="collection_source_managed")
+        yield
+        return
+    policies = document_reader_access_repo()
+    with policies.collection_lock(collection_id, shared=True) as acquired:
+        if not acquired or policies.reservation_for(collection_id) != managed_connection_id:
+            raise HTTPException(status_code=409, detail="collection_source_managed")
+        yield
+
+
+def _record_storage_rejection(collection_id: str, filename: str, detail: object) -> dict | None:
+    with _collection_write_lease(collection_id), _corpus_file_write_lock:
+        if file_corpora_repo().get(collection_id) is None:
+            return None
+        _refuse_source_managed_upload(collection_id)
+        files = corpus_files_repo()
+        file_id = files.add(
+            corpus_id=collection_id,
+            filename=filename,
+            sha256="",
+            file_type=None,
+            size_bytes=None,
+            storage_path=None,
+        )
+        files.set_status(file_id, status="rejected", detail={"reason": f"storage_error:{detail}"})
+        return files.get(file_id)
+
+
+def _write_corpus_file(
     collection_id: str,
     *,
     path: str | None,
@@ -1619,9 +2003,16 @@ def _upsert_corpus_file(
 
     claims_purged = 0
     if existing is not None:
+        from src.ingest.runner import is_xlsx_file, xlsx_schema_detail
+
         file_id = existing["id"]
         content_changed = existing.get("sha256") != sha256
         old_blob = existing.get("storage_path")
+        needs_processing = content_changed or _ingest_incomplete(existing)
+        schemas = {}
+        if needs_processing and is_xlsx_file(existing) and is_xlsx_file({"filename": filename, "file_type": file_type}):
+            detail = _reingest_detail(existing, _derived_rows_for_file(collection_id, file_id))
+            schemas = xlsx_schema_detail(detail)
         if content_changed:
             # A changed-content match purges + re-registers the SAME derived
             # table_id, so it is a re-ingest by another name: refuse it while
@@ -1629,7 +2020,7 @@ def _upsert_corpus_file(
             # purge, and only on the branch that actually purges — an
             # unchanged-content resync stays a no-op.
             _refuse_reingest_of_policied_file(collection_id, file_id)
-            cf_repo.set_status(file_id, status="pending")
+            cf_repo.set_status(file_id, status="pending", detail=schemas or None)
             try:
                 claims_purged = _purge_children_and_content(
                     collection_id, existing, new_filename=filename, defer_row_purge=defer_row_purge
@@ -1652,17 +2043,16 @@ def _upsert_corpus_file(
         # being stranded (see `_ingest_incomplete`). No purge for that case —
         # a row that never indexed has nothing to purge, and the ingest
         # itself is idempotent over chunks.
-        needs_processing = content_changed or _ingest_incomplete(existing)
         if needs_processing:
-            cf_repo.set_status(file_id, status="pending")
+            cf_repo.set_status(file_id, status="pending", detail=schemas or None)
         # The old blob is cleaned up whenever the row's storage_path moved,
         # not only when content changed: storage paths are content-addressed
         # as {sha256}{ext} with ext derived from the FILENAME, so an
         # extension-only rename keeps the sha yet allocates a new blob —
         # skipping cleanup there leaked the old file on disk (the replaced
         # delete+insert path cleaned unconditionally).
-        if old_blob and old_blob != storage_path and cf_repo.count_by_storage_path(collection_id, old_blob) == 0:
-            delete_corpus_file(old_blob)
+        if old_blob and old_blob != storage_path:
+            after_commit(partial(_delete_unreferenced_corpus_blob, collection_id, old_blob))
     else:
         needs_processing = True  # brand new row always needs processing
         file_id = cf_repo.add(
@@ -1820,6 +2210,38 @@ def _refuse_unreadable_upload_targets(
                 raise HTTPException(status_code=404, detail="file_not_found")
 
 
+def _prepare_upload_batch(
+    collection_id: str,
+    *,
+    n_files: int,
+    paths: list[str] | None,
+    source_stable_ids: list[str] | None,
+    user: dict,
+) -> tuple[Any, Any, ReadScope]:
+    sources_repo = corpus_file_sources_repo() if source_stable_ids is not None else None
+    cf_repo = corpus_files_repo()
+    scope = read_scope_for_request(user)
+    _refuse_unreadable_upload_targets(
+        collection_id,
+        n_files=n_files,
+        paths=paths,
+        source_stable_ids=source_stable_ids,
+        sources_repo=sources_repo,
+        cf_repo=cf_repo,
+        scope=scope,
+    )
+    if sources_repo is not None:
+        _preflight_source_anchored_batch(
+            collection_id,
+            n_files=n_files,
+            paths=paths,
+            source_stable_ids=source_stable_ids,
+            sources_repo=sources_repo,
+            cf_repo=cf_repo,
+        )
+    return sources_repo, cf_repo, scope
+
+
 def source_managing_connection(collection_id: str, *, fail_soft: bool = False) -> dict | None:
     """The source connection whose confirmed scope feeds ``collection_id``,
     or ``None`` for an ordinary collection.
@@ -1858,7 +2280,12 @@ def source_managing_connection(collection_id: str, *, fail_soft: bool = False) -
     source notice, and any write the user then attempts still meets the
     fail-closed default on the API. A mutation caller never passes it.
     """
+    from src.ingest.document_source_access import reserved_connection_id
+
     try:
+        managed_id = reserved_connection_id(collection_id)
+        if managed_id is not None:
+            return {"id": managed_id, "name": "Document source"}
         feeding = connections_for_collection(collection_id)
     except Exception as exc:  # any repository failure: refuse, never wave through
         if fail_soft:
@@ -1880,6 +2307,27 @@ def source_managing_connection(collection_id: str, *, fail_soft: bool = False) -
     return feeding[0] if feeding else None
 
 
+def _refuse_managed_document_change(collection_id: str) -> None:
+    from src.ingest.document_source_access import reserved_connection_id
+
+    if reserved_connection_id(collection_id) is not None:
+        raise HTTPException(status_code=409, detail="collection_source_managed")
+
+
+def _require_uploadable_collection(collection_id: str) -> dict:
+    corpus = file_corpora_repo().get(collection_id)
+    if not corpus:
+        raise HTTPException(status_code=404, detail="collection_not_found")
+    _refuse_source_managed_upload(collection_id)
+    return corpus
+
+
+def _refuse_source_managed_upload(collection_id: str) -> None:
+    managing = source_managing_connection(collection_id)
+    if managing is not None:
+        _refuse_source_managed(managing)
+
+
 def _refuse_source_managed(connection: dict, *, operation: str = "upload") -> None:
     """Raise the typed 409 for a write into a source-managed collection.
 
@@ -1897,15 +2345,18 @@ def _refuse_source_managed(connection: dict, *, operation: str = "upload") -> No
         if operation == "edit"
         else "Its content arrives through that source's pipeline, not manual upload."
     )
+    message = (
+        f"This collection is fed by the '{name}' source connection. {why} Unselect the "
+        "scope in the connect wizard first if you really need to hand-manage it."
+    )
+    if operation == "move":
+        message = f"Files synchronized by '{name}' stay in this Collection while the connection is active."
     raise HTTPException(
         status_code=409,
         detail={
             "error": "collection_source_managed",
             "connection": name,
-            "message": (
-                f"This collection is fed by the '{name}' source connection. {why} Unselect the "
-                "scope in the connect wizard first if you really need to hand-manage it."
-            ),
+            "message": message,
         },
     )
 
@@ -2001,16 +2452,7 @@ async def upload_files(
     otherwise disagree silently (live-verified: a rename recomputing a
     provenance header purged claims that were never re-sent).
     """
-    # Verify the collection exists (grant check already done by the dependency).
-    corpus = await run_in_threadpool(lambda: file_corpora_repo().get(collection_id))
-    if not corpus:
-        raise HTTPException(status_code=404, detail="collection_not_found")
-
-    # This is an integrity rule, not an access rule (see
-    # `source_managing_connection`).
-    managing = source_managing_connection(collection_id)
-    if managing is not None:
-        _refuse_source_managed(managing)
+    corpus = await run_in_threadpool(_require_uploadable_collection, collection_id)
 
     # Positional pairing is only safe when the lists line up 1:1.
     if paths is not None and len(paths) != len(files):
@@ -2080,28 +2522,14 @@ async def upload_files(
     # with a 501 before any file is stored, never partway through a batch.
     # Omitting `source_stable_ids` entirely never touches this repo at all,
     # which is what keeps the plain-`paths` flow byte-identical on DuckDB.
-    sources_repo = corpus_file_sources_repo() if source_stable_ids is not None else None
-
-    cf_repo = corpus_files_repo()
-    upload_scope = read_scope_for_request(user)
-    _refuse_unreadable_upload_targets(
+    sources_repo, cf_repo, upload_scope = await run_in_threadpool(
+        _prepare_upload_batch,
         collection_id,
         n_files=len(files),
         paths=paths,
         source_stable_ids=source_stable_ids,
-        sources_repo=sources_repo,
-        cf_repo=cf_repo,
-        scope=upload_scope,
+        user=user,
     )
-    if sources_repo is not None:
-        _preflight_source_anchored_batch(
-            collection_id,
-            n_files=len(files),
-            paths=paths,
-            source_stable_ids=source_stable_ids,
-            sources_repo=sources_repo,
-            cf_repo=cf_repo,
-        )
 
     # 2026-08-31 plan, Task 5: SharePoint source-ACL ingest gate — refuse a
     # batch carrying any file whose source path/item sits under an excluded
@@ -2110,7 +2538,7 @@ async def upload_files(
     # for every non-SharePoint (or sharepoint-switch-off) collection.
     from connectors.sharepoint.ingest_gate import source_acl_index_for_collection, source_acl_refusal
 
-    acl_index = source_acl_index_for_collection(collection_id)
+    acl_index = await run_in_threadpool(source_acl_index_for_collection, collection_id)
     if acl_index is not None:
         acl_offenders = []
         for idx in range(len(files)):
@@ -2135,18 +2563,8 @@ async def upload_files(
                 detail={"error": "source_acl_excluded_paths", "items": acl_offenders},
             )
 
-    # A content-changed match now keeps the row's id, and the derived
-    # `table_id` is computed from that id — so on a process WITHOUT the worker
-    # role the enqueued derived purge and an in-process `ingest_file` would
-    # target the SAME table and could land in either order, letting the purge
-    # delete the table the re-ingest just rebuilt. (The replaced delete+insert
-    # path was immune: the new row got a fresh id, hence a different
-    # `table_id`.) So on that plane the row's purge is withheld here and both
-    # halves ride one ordered `collections-purge` job with
-    # `reingest_after_purge=True`, exactly as `reingest_file` does.
     from app.roles import Role, role_enabled
 
-    _defer_purge_to_ordered_job = not role_enabled(Role.WORKER)
     keep_folder_after_upload = False
     if target_is_folder and corpus.get("origin") in (None, "uploaded"):
         keep_folder_after_upload = not await run_in_threadpool(_keep_upload_folder, collection_id)
@@ -2193,7 +2611,8 @@ async def upload_files(
             effective_path = path if storage_path is not None else None
             effective_stable_id = stable_id if storage_path is not None else None
             upserted = await run_in_threadpool(
-                _upsert_corpus_file_serialized,
+                _upsert_or_hand_off,
+                _to_ingest,
                 collection_id,
                 upload,
                 rejected_detail={"reason": "unsupported_type", "filename": fname},
@@ -2212,7 +2631,8 @@ async def upload_files(
                 collection_gone = True
                 break
             row, _, claims_purged = upserted
-            results.append({**_files_out([row], upload_scope)[0], "claims_purged": claims_purged})
+            [file_out] = await run_in_threadpool(_files_out, [row], upload_scope)
+            results.append({**file_out, "claims_purged": claims_purged})
             any_rejected = True
 
         else:
@@ -2222,21 +2642,12 @@ async def upload_files(
             except HTTPException as exc:
                 # Size cap or empty — treat as rejected so the rest of the
                 # batch still processes.
-                file_id = cf_repo.add(
-                    corpus_id=collection_id,
-                    filename=fname,
-                    sha256="",
-                    file_type=None,
-                    size_bytes=None,
-                    storage_path=None,
-                )
-                cf_repo.set_status(
-                    file_id,
-                    status="rejected",
-                    detail={"reason": f"storage_error:{exc.detail}"},
-                )
-                row = cf_repo.get(file_id)
-                results.append({**_files_out([row], upload_scope)[0], "claims_purged": 0})
+                row = await run_in_threadpool(_record_storage_rejection, collection_id, fname, exc.detail)
+                if row is None:
+                    collection_gone = True
+                    break
+                [file_out] = await run_in_threadpool(_files_out, [row], upload_scope)
+                results.append({**file_out, "claims_purged": 0})
                 any_rejected = True
                 continue
 
@@ -2244,7 +2655,8 @@ async def upload_files(
             # False only for the unchanged-content short-circuit (rename/
             # move) — that row keeps whatever chunks/status it already had.
             upserted = await run_in_threadpool(
-                _upsert_corpus_file_serialized,
+                _upsert_or_hand_off,
+                _to_ingest,
                 collection_id,
                 upload,
                 path=path,
@@ -2257,14 +2669,15 @@ async def upload_files(
                 size_bytes=stored.size_bytes,
                 storage_path=stored.storage_path,
                 sources_repo=sources_repo,
-                defer_row_purge=_defer_purge_to_ordered_job,
+                defer_row_purge=True,
             )
             if upserted is None:
                 collection_gone = True
                 break
             row, needs_processing, claims_purged = upserted
             file_id = row["id"]
-            results.append({**_files_out([row], upload_scope)[0], "claims_purged": claims_purged})
+            [file_out] = await run_in_threadpool(_files_out, [row], upload_scope)
+            results.append({**file_out, "claims_purged": claims_purged})
             if needs_processing:
                 _to_ingest.append(file_id)
             logger.info(
@@ -2280,35 +2693,16 @@ async def upload_files(
 
     # Kick off Tier-1 ingestion (tabular → registered DuckDB table; documents
     # → chunks). Rejected/unsupported files are not scheduled.
-    #
-    # Worker-role process (single-box `all`) → in-process BackgroundTask, and
-    # any derived purge already ran inline before it, so the order holds.
-    # Process WITHOUT the worker role → one ordered `collections-purge` job
-    # per file carrying `reingest_after_purge=True`, so the worker plane
-    # purges and re-ingests in that order inside a single job. The purge half
-    # is a no-op for a file that had nothing to purge (a new row, or an
-    # unchanged-content retry), and the idempotency key is the same one
-    # `_schedule_derived_purge` would have used, so this replaces the bare
-    # purge rather than racing it.
     if collection_gone:
         _to_ingest = [
             fid for fid in _to_ingest if (moved := cf_repo.get(fid)) and file_corpora_repo().get(moved["corpus_id"])
         ]
 
-    if _defer_purge_to_ordered_job:
-        from src.repositories import jobs_repo
-
-        for fid in _to_ingest:
-            jobs_repo().enqueue(
-                "collections-purge",
-                payload={"corpus_id": collection_id, "file_id": fid, "reingest_after_purge": True},
-                idempotency_key=f"collections-purge:{collection_id}:{fid}",
-            )
+    if role_enabled(Role.WORKER):
+        if _to_ingest:
+            background_tasks.add_task(_ingest_files_then_rebuild, collection_id, _to_ingest)
     else:
-        from src.ingest.runner import ingest_file
-
-        for fid in _to_ingest:
-            background_tasks.add_task(ingest_file, fid)
+        _hand_off_ingests(collection_id, _to_ingest)
 
     from fastapi.responses import JSONResponse
 
@@ -2540,6 +2934,8 @@ def _move_file_serialized(collection_id: str, file_id: str, target_id: str, user
     if not can_user_edit_collection(user, collection_id):
         raise collection_edit_refusal(collection_id)
 
+    _refuse_managed_document_change(collection_id)
+
     target = fc_repo.get(target_id)
     if not target:
         raise HTTPException(status_code=404, detail="target_not_found")
@@ -2550,17 +2946,45 @@ def _move_file_serialized(collection_id: str, file_id: str, target_id: str, user
     if not can_user_edit_collection(user, target_id):
         raise collection_edit_refusal(target_id)
 
-    # Moving INTO a source-managed collection is the same pollution as
-    # uploading into it — refused for every interactive caller (a producer
-    # never reaches this route at all; its principal 403s on the path
-    # dependency). Moving OUT of one stays allowed: pulling a file from a
-    # mirror is an admin's judgment call, and the next crawl reconciles.
+    managing_source = source_managing_connection(collection_id)
+    if managing_source is not None and managing_source.get("source_type") == "confluence_service":
+        _refuse_source_managed(managing_source, operation="move")
+    with _collection_write_lease(target_id):
+        return _move_checked_file(
+            collection_id,
+            file_id,
+            target_id,
+            user,
+            row=row,
+            source=source,
+            target=target,
+            target_is_folder=target_is_folder,
+        )
+
+
+def _move_checked_file(
+    collection_id: str,
+    file_id: str,
+    target_id: str,
+    user,
+    *,
+    row: dict,
+    source: dict,
+    target: dict,
+    target_is_folder: bool,
+) -> dict:
+    cf_repo = corpus_files_repo()
+    fc_repo = file_corpora_repo()
     managing = source_managing_connection(target_id)
     if managing is not None:
         _refuse_source_managed(managing)
     if fc_repo.get(target_id) is None:
         raise HTTPException(status_code=404, detail="target_not_found")
 
+    from src.ingest.collection_rebuild import collection_rebuild_live, is_awaiting_rebuild
+
+    if is_awaiting_rebuild(row) and collection_rebuild_live(collection_id):
+        raise HTTPException(status_code=409, detail="file_indexing")
     if source.get("origin") in (None, "uploaded") and source_managing_connection(collection_id) is None:
         fc_repo.keep_folder_if_not_single(collection_id)
     keep_folder_after_move = (
@@ -2706,6 +3130,7 @@ def delete_file(
     if not row or row.get("corpus_id") != collection_id:
         raise HTTPException(status_code=404, detail="file_not_found")
     _require_sp_readable_file(file_id, user)
+    _refuse_managed_document_change(collection_id)
     # Read BEFORE the purge cascades corpus_file_sources' own mapping row away.
     source_stable_id = _resolve_source_stable_id(file_id)
     with _corpus_file_write_lock:
@@ -2747,7 +3172,11 @@ def _is_stale_processing(row: dict) -> bool:
     if updated_at.tzinfo is None:
         updated_at = updated_at.replace(tzinfo=UTC)
     cutoff = datetime.now(UTC) - timedelta(minutes=REINGEST_STALE_PROCESSING_MINUTES)
-    return updated_at < cutoff
+    if updated_at >= cutoff:
+        return False
+    from src.ingest.collection_rebuild import collection_rebuild_live, is_awaiting_rebuild
+
+    return not (is_awaiting_rebuild(row) and collection_rebuild_live(row["corpus_id"]))
 
 
 @router.post("/{collection_id}/files/{file_id}/reingest", status_code=202)
@@ -2760,10 +3189,11 @@ def reingest_file(
     """Re-run ingestion for one file (after a fix, a new extractor, or a
     pre-status-honesty backfill).
 
-    Purges the file's derived artifacts first — the derived table_registry
-    row/parquet for tabular files (chunks are cleared by the ingest itself,
-    which is idempotent) — then resets the row to ``pending`` and re-runs
-    ``ingest_file``. Returns 202 with the pending row.
+    Returns 202 with the pending row. A tabular file stays ``processing``
+    until the collection rebuild makes its table queryable. Excel tables keep
+    their existing column types during re-ingest. If an Excel replacement
+    contains an incompatible value, the previous table stays queryable.
+    Other tabular files purge the old table before re-ingest.
 
     Worker-role process (single-box ``all``) → purge runs inline, then
     ``ingest_file`` is scheduled as a FastAPI BackgroundTask — unchanged from
@@ -2784,6 +3214,7 @@ def reingest_file(
     if not row or row.get("corpus_id") != collection_id:
         raise HTTPException(status_code=404, detail="file_not_found")
     _require_sp_readable_file(file_id, user)
+    _refuse_managed_document_change(collection_id)
 
     # Reject while a run is already in flight so two near-simultaneous
     # requests (second admin tab, direct API caller) don't schedule racing
@@ -2797,7 +3228,7 @@ def reingest_file(
         raise HTTPException(status_code=409, detail="reingest_in_progress")
 
     from app.roles import Role, role_enabled
-    from src.ingest.runner import mark_reingest_requested
+    from src.ingest.runner import is_xlsx_file, mark_reingest_requested
 
     with _corpus_file_write_lock:
         row = cf_repo.get(file_id)
@@ -2809,14 +3240,16 @@ def reingest_file(
         if role_enabled(Role.WORKER):
             mark_reingest_requested(file_id, row.get("processing_detail"))
             try:
-                _purge_derived_tabular_row_for_file(collection_id, file_id)
+                if not is_xlsx_file(row):
+                    _purge_derived_tabular_row_for_file(collection_id, file_id, rebuild=False)
             except Exception:
                 _restore_status_after_failed_purge(file_id, row)
+                from src.ingest.collection_rebuild import schedule_collection_rebuild
+
+                schedule_collection_rebuild(collection_id)
                 raise
 
-            from src.ingest.runner import ingest_file
-
-            background_tasks.add_task(ingest_file, file_id)
+            background_tasks.add_task(_ingest_files_then_rebuild, collection_id, [file_id])
         else:
             from src.repositories import jobs_repo
 
@@ -2999,15 +3432,15 @@ def _document_text_visible(caller: Any, collection_id: str) -> bool:
     return collection_id not in text_withheld_collection_ids(caller, [collection_id])
 
 
-def _require_sp_readable_file(file_id: str, user: dict) -> None:
-    if not read_scope_for_request(user).sp_allows_file(file_id):
+def _require_sp_readable_file(file_id: str, user: dict, *, revision: str | None = None) -> None:
+    if not read_scope_for_request(user).sp_allows_file(file_id, revision=revision):
         raise HTTPException(status_code=404, detail="file_not_found")
 
 
 def _readable_file_or_404(collection_id: str, file_id: str, user: dict) -> dict:
     row = _collection_or_grant_file_or_404(collection_id, file_id, user)
-    _require_sp_readable_file(file_id, user)
-    turn_marks.note_files([file_id])
+    _require_sp_readable_file(file_id, user, revision=row.get("sha256"))
+    turn_marks.note_file_revisions([(file_id, row["sha256"])])
     return row
 
 
@@ -3188,6 +3621,11 @@ def _read_head(path, size: int) -> bytes:
         return fh.read(size)
 
 
+def _chunk_window_for(user, collection_id: str, file_id: str, sha256: str, chunk_id: str) -> list[dict]:
+    scope = read_scope_for_request(user).widened_by_file_grant(collection_id)
+    return corpus_chunks_repo().chunk_window(scope, collection_id, file_id, sha256, chunk_id)
+
+
 @router.get("/{collection_id}/files/{file_id}/preview")
 async def preview_file(
     collection_id: str,
@@ -3196,6 +3634,7 @@ async def preview_file(
     limit: int = _PREVIEW_MAX_CHARS,
     find: Annotated[str | None, Query(max_length=_FIND_MAX_CHARS)] = None,
     user=Depends(get_current_user),
+    chunk_id: Annotated[str | None, Query(min_length=1, max_length=128)] = None,
 ):
     """What to show for this file, and how — the modal's single fetch.
 
@@ -3207,6 +3646,10 @@ async def preview_file(
       says this response is not the end of the text.
     * ``none`` — nothing to show yet; ``reason`` says why, in the words the
       modal shows the caller.
+
+    Pass ``chunk_id`` from a search result to read the matching chunk with its
+    previous and next chunks in this file. The ``chunks`` field identifies
+    them in order. In this mode pagination describes only that window.
 
     The text is paged. ``offset`` (characters, default ``0``) and ``limit``
     (default and maximum ``_PREVIEW_MAX_CHARS``; both clamped, never a 422)
@@ -3229,8 +3672,6 @@ async def preview_file(
     know which extensions are streamable, which are text and which are only
     previewable once ingestion has run.
     """
-    from starlette.concurrency import run_in_threadpool
-
     from src.chat_channels.guard_rail_gate import gate_data_tool
 
     await run_in_threadpool(
@@ -3265,6 +3706,20 @@ async def preview_file(
         # none): the same "no text preview available" shape a not-yet-
         # indexed file gets — no new error vocabulary, no 403 oracle.
         return {**base, "kind": "none", "reason": _no_text_reason(row)}
+
+    if chunk_id is not None:
+        chunks = await run_in_threadpool(_chunk_window_for, user, collection_id, file_id, row["sha256"], chunk_id)
+        if not chunks:
+            raise HTTPException(status_code=404, detail="chunk_not_found")
+        text = _join_chunks([part["text"] or "" for part in chunks])
+        return {
+            **base,
+            **_text_page(text, offset, limit),
+            "kind": "text",
+            "source": "chunk",
+            "chunk_id": chunk_id,
+            "chunks": [{key: part[key] for key in ("chunk_id", "ordinal", "section_path")} for part in chunks],
+        }
 
     if ext in _PREVIEW_INLINE_MEDIA:
         # A present blob is still the normal case, and a *text-less* inline
@@ -3365,7 +3820,7 @@ async def preview_file(
 
 
 @router.get("/{collection_id}/files/{file_id}/raw")
-async def raw_file(
+def raw_file(
     collection_id: str,
     file_id: str,
     download: bool = False,
@@ -3391,6 +3846,9 @@ async def raw_file(
     path = _blob_path_or_404(row)
     display_name = row.get("filename") or "file"
     inline_media = _PREVIEW_INLINE_MEDIA.get(ext)
+    from src.ingest.document_source_access import reserved_connection_id
+
+    managed = reserved_connection_id(collection_id) is not None
     if inline_media and not download:
         return DisconnectAwareFileResponse(
             path=str(path),
@@ -3398,7 +3856,7 @@ async def raw_file(
             headers={
                 "Content-Disposition": f'inline; filename="{_safe_download_name(row)}"',
                 "X-Content-Type-Options": "nosniff",
-                "Cache-Control": "private, max-age=60",
+                "Cache-Control": "private, no-store" if managed else "private, max-age=60",
                 "X-Frame-Options": "SAMEORIGIN",
                 "Content-Security-Policy": "frame-ancestors 'self'; object-src 'none'; base-uri 'none'",
             },
@@ -3451,6 +3909,7 @@ def publish_collection_file(
     from src.artifacts.errors import ArtifactError
 
     row = _readable_file_or_404(collection_id, file_id, user)
+    _refuse_managed_document_change(collection_id)
     if not _document_text_visible(user, collection_id):
         # Same 404 shape a non-readable file gets elsewhere in this module.
         raise HTTPException(status_code=404, detail="file_not_found")

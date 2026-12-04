@@ -30,6 +30,10 @@ genuinely self-service routes, or a documented `_EXEMPT` entry in
   ([RBAC → Admin elevation consent gate](../../../../docs/RBAC.md#admin-elevation-consent-gate)).
   When you change such a read, a listing or a derived-access path, run it with a
   narrowed admin token: its own resource is served, a foreign private one is refused.
+  A read of one chat session by id (a GET or WebSocket route with `{chat_id}` or
+  `{session_id}`) also answers 404 when `session_audience.hidden_under_view_as` is
+  true, as `list_messages` does; a listing drops `hidden_ids_under_view_as`.
+  `tests/test_chat_session_visibility_guard.py` fails on a route that does not reach it.
   Examples: `app/api/marketplace.py::curated_detail` (interpolated), `app/api/chat.py::require_chat_access` (fixed id).
 
 ```python

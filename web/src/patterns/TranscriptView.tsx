@@ -52,6 +52,7 @@ export interface TranscriptViewProps {
   events: readonly TranscriptEvent[]
   turnCosts?: Readonly<Record<string, number | null>>
   emptyText?: string
+  linkable?: boolean
 }
 
 function rawInput(input: unknown): string {
@@ -340,7 +341,7 @@ function Attributes({ card }: { card: ToolCard }) {
   )
 }
 
-function ToolStep({ card }: { card: ToolCard }) {
+function ToolStep({ card, linkable }: { card: ToolCard; linkable: boolean }) {
   const error = isErrorCard(card)
   const input = rawInput(card.call?.input)
   const next = useLookNext()
@@ -374,9 +375,11 @@ function ToolStep({ card }: { card: ToolCard }) {
           ) : (
             <p className="transcript__muted">No result: the call was interrupted.</p>
           )}
-          <span className="transcript__control-links">
-            <CopyLink eventKey={card.key} />
-          </span>
+          {linkable && (
+            <span className="transcript__control-links">
+              <CopyLink eventKey={card.key} />
+            </span>
+          )}
           <Attributes card={card} />
         </div>
       </InlineStepDetail>
@@ -384,7 +387,17 @@ function ToolStep({ card }: { card: ToolCard }) {
   )
 }
 
-function ToolRun({ cards, errors, reveal }: { cards: ToolCard[]; errors: number; reveal: number }) {
+function ToolRun({
+  cards,
+  errors,
+  reveal,
+  linkable,
+}: {
+  cards: ToolCard[]
+  errors: number
+  reveal: number
+  linkable: boolean
+}) {
   const [open, setOpen] = useState(false)
   useEffect(() => {
     if (reveal > 0) setOpen(true)
@@ -403,14 +416,14 @@ function ToolRun({ cards, errors, reveal }: { cards: ToolCard[]; errors: number;
         surface="var(--ds-surface)"
       >
         {cards.map((card) => (
-          <ToolStep key={card.key} card={card} />
+          <ToolStep key={card.key} card={card} linkable={linkable} />
         ))}
       </InlineStepGroup>
     </div>
   )
 }
 
-function Message({ card }: { card: TextCard }) {
+function Message({ card, linkable }: { card: TextCard; linkable: boolean }) {
   return (
     <div id={anchorId(card.key)} tabIndex={-1}>
       {isInjected(card) ? (
@@ -420,7 +433,7 @@ function Message({ card }: { card: TextCard }) {
           <ProseBlock source={card.ev.text} />
         </MessageBubble>
       )}
-      <CopyLink eventKey={card.key} />
+      {linkable && <CopyLink eventKey={card.key} />}
     </div>
   )
 }
@@ -430,11 +443,13 @@ function TurnBody({
   showTools,
   revealRun,
   onPick,
+  linkable,
 }: {
   turn: TranscriptTurn
   showTools: boolean
   revealRun: (runKey: number) => number
   onPick: (cardKey: number) => void
+  linkable: boolean
 }) {
   return (
     <div className="transcript__body">
@@ -442,7 +457,7 @@ function TurnBody({
       {toolRuns(turn.cards).map((run) =>
         run.type === 'card' ? (
           run.card.group === 'text' ? (
-            <Message key={run.card.key} card={run.card} />
+            <Message key={run.card.key} card={run.card} linkable={linkable} />
           ) : null
         ) : showTools ? (
           <ToolRun
@@ -450,6 +465,7 @@ function TurnBody({
             cards={run.cards}
             errors={run.errors}
             reveal={revealRun(run.key)}
+            linkable={linkable}
           />
         ) : null,
       )}
@@ -479,6 +495,7 @@ export function TranscriptView({
   events,
   turnCosts = {},
   emptyText = 'This transcript has no messages.',
+  linkable = true,
 }: TranscriptViewProps) {
   const turns = useMemo(() => buildTurns(events), [events])
   const [chosen, setChosen] = useState<ReadonlyMap<string, boolean>>(() => new Map())
@@ -583,6 +600,7 @@ export function TranscriptView({
                   showTools={showTools}
                   revealRun={revealRun}
                   onPick={(cardKey) => reveal(locateEvent(turns, cardKey))}
+                  linkable={linkable}
                 />
               </Collapsible.Content>
             </Collapsible>

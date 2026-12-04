@@ -1,5 +1,4 @@
 import { Badge, Button, Select } from '@keboola/design'
-import { PersonAvatar } from '../../patterns/PersonAvatar'
 import {
   keepPreviousData,
   useInfiniteQuery,
@@ -33,6 +32,7 @@ import {
 } from '../../patterns'
 import { formatCount, formatUsd } from '../admin-adoption/sections'
 import { enterpriseSections, type EnterpriseState } from './claudeEnterprise'
+import { LeaderboardPerson } from './leaderboardPerson'
 
 import {
   meActivityApi,
@@ -347,12 +347,20 @@ export function overviewMeta(rangeLabel: string, updatingToDays: number | null):
 function claudeAccountSections(strip: ActivityStrip): DetailSection[] {
   const accounts = strip.claude_accounts
   if (!accounts) return []
-  if (accounts.enterprise_org + accounts.other_account + accounts.no_account === 0) return []
+  const organizations = accounts.organizations ?? null
+  if (
+    accounts.enterprise_org + accounts.other_account + accounts.no_account === 0 &&
+    organizations === null
+  )
+    return []
   return [
     {
       id: 'claude-account',
       title: 'Claude account',
-      meta: 'How many of your Claude Code sessions ran under each kind of Claude account.',
+      meta:
+        organizations === null
+          ? 'How many of your Claude Code sessions ran under each kind of Claude account.'
+          : 'How many of your Claude Code sessions ran under each kind of Claude account, and how many different Claude organizations they used.',
       body: (
         <FactList
           layout="grid"
@@ -361,11 +369,13 @@ function claudeAccountSections(strip: ActivityStrip): DetailSection[] {
             { label: 'Another account', value: formatNumber(accounts.other_account) },
             { label: 'No account', value: formatNumber(accounts.no_account) },
             { label: 'Not labelled', value: formatNumber(accounts.unknown) },
+            ...(organizations === null
+              ? []
+              : [{ label: 'Different Claude organizations', value: formatNumber(organizations) }]),
           ]}
         />
       ),
-      footer:
-        'Sessions active in this period, as in Sessions above. No account means the session used an API key or a cloud provider instead of a Claude sign-in. Not labelled covers sessions from before the label existed, uploaded sessions and other tools.',
+      footer: `Sessions active in this period, as in Sessions above. No account means the session used an API key or a cloud provider instead of a Claude sign-in. Not labelled covers sessions from before the label existed, uploaded sessions and other tools.${organizations === null ? '' : ' Different Claude organizations counts the Claude organizations your sessions reported in this period, one per subscription; sessions that reported none are not counted.'}`,
     },
   ]
 }
@@ -493,22 +503,47 @@ const leaderboardColumns: Column<ActivityLeaderboard['rows'][number]>[] = [
   {
     id: 'person',
     header: 'Person',
+    col: { width: '36%' },
     cell: (row) => (
-      <div className="tw:flex tw:items-center tw:gap-3">
-        <PersonAvatar aria-hidden user={{ name: row.display_name, email: undefined }} size={32} />
-        <div>
-          <div className="tw:flex tw:items-center tw:gap-2">
-            <strong>{row.display_name}</strong>
-            {row.is_me ? <Badge color="blue-inverse">You</Badge> : null}
+      <LeaderboardPerson
+        name={row.display_name}
+        team={row.team_label}
+        isMe={row.is_me}
+        enterprise={row.enterprise}
+      />
+    ),
+  },
+  {
+    id: 'tokens',
+    header: 'Tokens',
+    cell: (row) => (
+      <div>
+        <strong>{formatNumber(row.tokens)}</strong>
+        {row.seat_tokens ? (
+          <div className="tw:text-sm tw:text-muted-foreground">
+            {`of which ${formatNumber(row.seat_tokens)} Claude Enterprise (seat)`}
           </div>
-          <div className="tw:text-sm tw:text-muted-foreground">{row.team_label}</div>
-        </div>
+        ) : null}
       </div>
     ),
   },
-  { id: 'tokens', header: 'Tokens', cell: (row) => <strong>{formatNumber(row.tokens)}</strong> },
   { id: 'prompts', header: 'Prompts', cell: (row) => formatNumber(row.prompts) },
   { id: 'active_days', header: 'Active days', cell: (row) => formatNumber(row.active_days) },
+]
+
+const claudeOrganizationsColumn: Column<ActivityLeaderboard['rows'][number]> = {
+  id: 'claude_organizations',
+  header: 'Claude organizations',
+  cell: (row) =>
+    row.claude_organizations === null || row.claude_organizations === undefined
+      ? 'Not reported'
+      : formatNumber(row.claude_organizations),
+}
+
+const leaderboardColumnsWithOrganizations = [
+  ...leaderboardColumns.slice(0, 3),
+  claudeOrganizationsColumn,
+  ...leaderboardColumns.slice(3),
 ]
 
 const teamColumns: Column<ActivityLeaderboard['teams'][number]>[] = [
@@ -519,7 +554,7 @@ const teamColumns: Column<ActivityLeaderboard['teams'][number]>[] = [
       <div>
         <strong>{team.display_name}</strong>
         <div className="tw:text-sm tw:text-muted-foreground">
-          {`${team.members} ${pluralize(team.members, 'member', 'members')}`}
+          {pluralize(team.members, 'member', 'members')}
         </div>
       </div>
     ),
@@ -571,6 +606,8 @@ function leaderboardSections(
     ]
   const onBoard = board.rows.some((row) => row.is_me)
   const topCount = board.top_count ?? 0
+  const withSeat = board.with_seat
+  const withOrganizations = board.with_organizations ?? false
   const teams = [...board.teams].sort((a, b) => b.tokens - a.tokens)
   return [
     {
@@ -587,7 +624,7 @@ function leaderboardSections(
             a rank.
           </p>
           <IndexBody
-            columns={leaderboardColumns}
+            columns={withOrganizations ? leaderboardColumnsWithOrganizations : leaderboardColumns}
             rows={board.rows}
             rowKey={(row) => String(board.rows.indexOf(row))}
             state="ready"
@@ -596,7 +633,7 @@ function leaderboardSections(
           />
         </>
       ),
-      footer: `Tokens are input, output and cache tokens across a person's sessions in the period.${caveat ? LEADERBOARD_UPLOAD_CAVEAT : ''}${onBoard ? '' : ' You are not on the board yet — your first session in this period adds you with its tokens.'}`,
+      footer: `Tokens are input, output and cache tokens across a person's sessions in the period${withSeat ? ', plus their Claude Enterprise (seat) usage outside Claude Code' : ''}.${withOrganizations ? " Claude organizations counts the different Claude organizations a person's sessions reported in the period, one per subscription." : ''}${caveat ? LEADERBOARD_UPLOAD_CAVEAT : ''}${onBoard ? '' : ' You are not on the board yet — your first session in this period adds you with its tokens.'}`,
     },
     {
       id: 'teams',

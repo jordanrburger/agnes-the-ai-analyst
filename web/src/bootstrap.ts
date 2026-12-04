@@ -89,6 +89,7 @@ export const NavSchema = z.object({
       docs: z.array(z.object({ label: z.string(), href: z.string() })),
       attention: z.record(z.string(), z.number()),
       hints: z.record(z.string(), z.string()),
+      attention_pending: z.boolean().optional(),
     })
     .nullable(),
 })
@@ -205,6 +206,7 @@ export const BootstrapSchema = z.object({
       sheet_engine_version: z.string().nullish(),
       space_reader_enabled: z.boolean().optional(),
       confluence_import_enabled: z.boolean().optional(),
+      brain_available: z.boolean().optional(),
       editor_assistant: z
         .object({
           enabled: z.boolean(),
@@ -215,6 +217,7 @@ export const BootstrapSchema = z.object({
       edit_prompt: z.string().optional(),
       static_previews: z.boolean().optional(),
       public_links: z.boolean(),
+      status_enabled: z.boolean().optional(),
       default_visibility: z.enum(['instance', 'public']),
       host: z.string().nullable(),
       origin: z.string().nullable().optional(),
@@ -228,7 +231,6 @@ export const BootstrapSchema = z.object({
     .object({
       artifacts: z.boolean(),
       agents: z.boolean(),
-      guided_add: z.boolean().optional(),
       monitored_indicators: z.boolean().optional(),
       focus: z.boolean().optional(),
     })
@@ -249,7 +251,6 @@ export const BootstrapSchema = z.object({
       decision_owner: z.boolean().optional(),
       topic_findings: z.boolean().optional(),
       curated_domain_ids: z.array(z.string()).optional(),
-      team_hint: z.boolean().optional(),
       data_requests: z.boolean().optional(),
       curator_routing: z.boolean().optional(),
       business_owner_routing: z.boolean().optional(),
@@ -276,10 +277,12 @@ export const BootstrapSchema = z.object({
       artifact_viewer: z.boolean().optional(),
       knowledge: z.boolean().optional(),
       company_decisions: z.boolean().optional(),
+      brain_score: z.boolean().optional(),
+      brain_home: z.boolean().optional(),
+      wallet: z.boolean().optional(),
       metric_governance: z.boolean().optional(),
       agent_data_app_access: z.boolean().optional(),
       data_app_viewer: z.boolean().optional(),
-      semantic_source_vault_token: z.boolean().optional(),
       semantic_ossie_0_3: z.boolean().optional(),
       data_app_trash: z.boolean().optional(),
       named_browse_destinations: z.boolean().optional(),
@@ -287,18 +290,17 @@ export const BootstrapSchema = z.object({
       copilot_conversation_prewarm: z.boolean().optional(),
       copilot_conversation_background_runs: z.boolean().optional(),
       admin_apps_status_marks: z.boolean().optional(),
-      learned_check_results: z.boolean().optional(),
       watch_channel_edit: z.boolean().optional(),
-      agent_first_prompts: z.boolean().optional(),
       simple_agents_list: z.boolean().optional(),
+      agent_topics: z.boolean().optional(),
       agent_chat_setup: z.boolean().optional(),
-      agent_opens_ready: z.boolean().optional(),
       mcp_display_names: z.boolean().optional(),
       sharepoint_parent_scope_proposal: z.boolean().optional(),
       quick_search: z.boolean().optional(),
       person_initials_avatars: z.boolean().optional(),
       artifact_embeds: z.boolean().optional(),
       artifact_recently_opened: z.boolean().optional(),
+      artifact_prepared_numbers: z.boolean().optional(),
       artifact_agnes_panel: z.boolean().optional(),
       artifact_space_reader: z.boolean().optional(),
       data_app_service_identity: z.boolean().optional(),
@@ -315,7 +317,6 @@ export const BootstrapSchema = z.object({
   chat_media_upload: z.object({ accept: z.string(), hint: z.string() }).optional(),
   chat_stream_block_sealing: z.boolean().optional(),
   chat_merge_follow_ups: z.boolean().optional(),
-  chat_quick_choices: z.boolean().optional(),
   chat_question_offers: z.boolean().optional(),
   chat_decision_offers: z.boolean().optional(),
   chat_message_max_chars: z.number().int().positive().optional(),
@@ -384,4 +385,18 @@ export function readBootstrap(doc: Document = document): Bootstrap {
   const el = doc.getElementById('agnes-bootstrap')
   if (!el?.textContent) throw new BootstrapMissingError()
   return parseBootstrap(el.textContent)
+}
+
+let guardsRead: { text: string; guards: Record<string, boolean> } | null = null
+
+export function guardOn(name: string): boolean {
+  if (typeof document === 'undefined') return true
+  try {
+    const text = document.getElementById('agnes-bootstrap')?.textContent ?? ''
+    if (guardsRead?.text !== text)
+      guardsRead = { text, guards: parseBootstrap(text).flags?.guards ?? {} }
+    return guardsRead.guards[name] !== false
+  } catch {
+    return true
+  }
 }

@@ -69,6 +69,7 @@ function mount(
   framed = false,
   listed: Record<string, unknown> = {},
   switches?: Bootstrap['switches'],
+  settings: Partial<NonNullable<Bootstrap['artifacts']>> = {},
 ) {
   handlers.set(`GET /api/artifacts/${ID}`, () => json(artifact(level, extra)))
   handlers.set(`GET /api/artifacts/${ID}/versions`, () =>
@@ -105,7 +106,13 @@ function mount(
     instance: { name: 'Acme Analyst', brand: 'Agnes' },
     route: '/artifacts/{artifact_id}',
     routes: [{ path: '/artifacts/{artifact_id}', spa: true }],
-    artifacts: { public_links: true, default_visibility: 'instance', host: null, viewer: true },
+    artifacts: {
+      public_links: true,
+      default_visibility: 'instance',
+      host: null,
+      viewer: true,
+      ...settings,
+    },
     ...(framed ? { framed: true } : {}),
     ...(switches ? { switches } : {}),
   }
@@ -477,8 +484,7 @@ describe('artifact viewer', () => {
     expect(screen.getByText('Nothing linked to or from it yet.')).toBeInTheDocument()
   })
 
-  it('opens Settings from ⋯ with its sections and no Save', async () => {
-    const user = userEvent.setup()
+  function stubSettings() {
     handlers.set(`GET /api/artifacts/${ID}/data-settings`, () =>
       json({
         data_mode: 'none',
@@ -507,21 +513,24 @@ describe('artifact viewer', () => {
     )
     handlers.set(`GET /api/artifacts/${ID}/webhooks`, () => json({ data: [] }))
     handlers.set(`GET /api/artifacts/${ID}/watches`, () => json({ data: [] }))
-    mount('owner', {
-      settings: {
-        reach: { who: { text: 'Only you' }, data: { text: 'No live data.' }, checks: [] },
-        public_links: true,
-        chat_switch: false,
-        chat_agent_options: [],
-        chat_questions_max: 5,
-        chat_question_max_chars: 200,
-        reader_menu_items: [],
-        cadence_choices: [{ value: '3600', label: 'Hourly' }],
-        backing_accounts: [],
-        other_service_accounts: 0,
-        remote_tables_available: false,
-      },
-    })
+    return {
+      reach: { who: { text: 'Only you' }, data: { text: 'No live data.' }, checks: [] },
+      public_links: true,
+      chat_switch: false,
+      chat_agent_options: [],
+      chat_questions_max: 5,
+      chat_question_max_chars: 200,
+      reader_menu_items: [],
+      cadence_choices: [{ value: '3600', label: 'Hourly' }],
+      backing_accounts: [],
+      other_service_accounts: 0,
+      remote_tables_available: false,
+    }
+  }
+
+  it('opens Settings from ⋯ with its sections and no Save', async () => {
+    const user = userEvent.setup()
+    mount('owner', { settings: stubSettings() })
     await screen.findByRole('heading', { name: 'Q3 revenue review' })
     await user.click(screen.getByRole('button', { name: /more actions$/i }))
     await user.click(await screen.findByRole('menuitem', { name: 'Settings…' }))
@@ -554,6 +563,31 @@ describe('artifact viewer', () => {
     expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument()
     await userEvent.setup().click(within(sections).getByRole('button', { name: /^Versions/ }))
     expect(await screen.findByRole('button', { name: 'Actions for version 1' })).toBeInTheDocument()
+  })
+
+  it('leaves Status, Valid until and reminders out of Settings while Draft/Final is off', async () => {
+    const user = userEvent.setup()
+    mount('owner', { status: null, settings: stubSettings() }, undefined, false, {}, undefined, {
+      status_enabled: false,
+    })
+    await screen.findByRole('heading', { name: 'Q3 revenue review' })
+    await user.click(screen.getByRole('button', { name: /more actions$/i }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Settings…' }))
+    expect(await screen.findByRole('button', { name: 'Rename…' })).toBeInTheDocument()
+    expect(screen.queryByText('Lifecycle')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Valid until')).not.toBeInTheDocument()
+    expect(screen.queryByText('Remind before it expires (days)')).not.toBeInTheDocument()
+  })
+
+  it('gives an owner no status control while Draft/Final is off, and keeps it while on', async () => {
+    mount('owner', { status: null }, undefined, false, {}, undefined, { status_enabled: false })
+    await screen.findByRole('heading', { name: 'Q3 revenue review' })
+    expect(screen.queryByRole('button', { name: /Change status$/ })).not.toBeInTheDocument()
+    expect(screen.queryByText('Draft')).not.toBeInTheDocument()
+    cleanup()
+    mount('owner')
+    await screen.findByRole('heading', { name: 'Q3 revenue review' })
+    expect(screen.getByRole('button', { name: 'Status: Final. Change status' })).toBeInTheDocument()
   })
 
   describe('editing', () => {
@@ -845,6 +879,22 @@ describe('artifact viewer reading', () => {
     expect(screen.getByText(/The content may be out of date/)).toBeInTheDocument()
   })
 
+  it('shows a reader no Draft, Final or validity while the instance turns them off', async () => {
+    mount(
+      'read',
+      { status: null, expires_at: '2026-01-10T00:00:00Z' },
+      undefined,
+      false,
+      {},
+      undefined,
+      { status_enabled: false },
+    )
+    await screen.findByRole('heading', { name: 'Q3 revenue review' })
+    expect(screen.queryByText('Draft')).not.toBeInTheDocument()
+    expect(screen.queryByText('Final')).not.toBeInTheDocument()
+    expect(screen.queryByText(/^Expired on /)).not.toBeInTheDocument()
+  })
+
   it('loads a password-protected link in the viewer and lets the frame ask for the password', async () => {
     mount('read', { has_password: true, visibility: 'public' })
     await readingFrame()
@@ -894,6 +944,12 @@ describe('artifact viewer parity with the reader', () => {
 
   async function settled() {
     await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+  }
+
+  async function frameHasData() {
+    const frame = await readingFrame()
+    await settled()
+    fromFrame(frame, { type: 'pub-data' })
   }
 
   function activation(isActive: boolean | null) {
@@ -949,6 +1005,7 @@ describe('artifact viewer parity with the reader', () => {
       ),
     )
     mount('read', { data_mode: 'viewer' })
+    await frameHasData()
     expect(await screen.findByRole('link', { name: /^Connect Salesforce/ })).toHaveAttribute(
       'href',
       '/settings/connections?source=sfdc',
@@ -979,11 +1036,13 @@ describe('artifact viewer parity with the reader', () => {
     let over: Record<string, unknown> = { missing_columns }
     handlers.set(`GET /api/artifacts/${ID}/data-status`, () => json(dataStatus(over)))
     mount('read', { data_mode: 'viewer' })
+    await frameHasData()
     expect(await screen.findByText('Some numbers are not verified.')).toBeInTheDocument()
     expect(screen.getByText(/sales\.<b>amount \(mrr\), crm\.amount \(churn\)/)).toBeInTheDocument()
     over = { missing_columns, held: { state: 'pending', message: 'A security check is running.' } }
     cleanup()
     mount('read', { data_mode: 'viewer' })
+    await frameHasData()
     expect(await screen.findByText('Live data is not shown yet.')).toBeInTheDocument()
     expect(screen.queryByText('Some numbers are not verified.')).not.toBeInTheDocument()
   })
@@ -996,6 +1055,7 @@ describe('artifact viewer parity with the reader', () => {
     }
     handlers.set(`GET /api/artifacts/${ID}/data-status`, () => json(dataStatus(held)))
     mount('read', { data_mode: 'viewer' })
+    await frameHasData()
     expect(await screen.findByText('Live data is not shown yet.')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Contact the author' })).toHaveAttribute(
       'href',
@@ -1008,6 +1068,7 @@ describe('artifact viewer parity with the reader', () => {
       json(dataStatus({ ...held, readers_note: 'Readers see version 1.' })),
     )
     mount('manage', { data_mode: 'viewer' })
+    await frameHasData()
     expect(await screen.findByText(/Readers see version 1\./)).toBeInTheDocument()
   })
 

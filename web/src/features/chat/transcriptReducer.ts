@@ -21,10 +21,16 @@ import {
   chatErrorCopy,
   chatErrorDetail,
   chatErrorRetryable,
+  isEngineMissing,
   chatErrorTone,
   isReadOnlyKind,
+  pluginCheckDetail,
+  PLUGINS_UNVERIFIABLE,
+  PLUGINS_UNVERIFIABLE_NOTICE,
+  CONTINUE_WITHOUT_PLUGINS,
   RESTARTING_NOTICE_ID,
-  restartedCopy,
+  STALE_PROBLEM_COPY,
+  updatedCopy,
 } from './errorCopy'
 import type {
   AdminChangeDecisionCard,
@@ -47,7 +53,7 @@ import type {
 } from './model'
 import { artifactsFromHistory } from './artifactStrip'
 import { emptyTranscript } from './model'
-import { isFailedResult } from './toolText'
+import { isFailedResult, sentToCard } from './toolText'
 import { mergeSteering } from './steering'
 import type { TurnRecord } from './turnStatus'
 
@@ -70,6 +76,7 @@ export type TranscriptAction =
   | { type: 'localReply'; id: string; text: string; at: string }
   | { type: 'steer'; clientMsgId: string; text: string; turnId: string; at: string }
   | { type: 'resend'; clientMsgId: string }
+  | { type: 'serverBack' }
   | { type: 'discard'; clientMsgId: string }
   | { type: 'undelivered'; clientMsgIds: readonly string[] }
   | { type: 'frame'; frame: ServerFrame; now: number; brand: string }
@@ -80,6 +87,7 @@ export type TranscriptAction =
   | { type: 'prepend'; messages: readonly HistoryMessage[]; brand: string }
   | { type: 'restoreUnsent'; submits: readonly { clientMsgId: string; text: string }[] }
   | { type: 'dropNotice'; id: string }
+  | { type: 'newVersion'; brand: string; reload: () => void }
   | {
       type: 'decisionSending'
       requestId: string
@@ -88,7 +96,7 @@ export type TranscriptAction =
     }
 
 type HistoryPart = NonNullable<HistoryMessage['parts']>[number]
-type StoredPart = Exclude<HistoryPart, { type: 'context_cleared' }>
+type StoredPart = Exclude<HistoryPart, { type: 'context_cleared' } | { type: 'continued_from' }>
 type FramePart = NonNullable<AssistantMessageFrame['parts']>[number]
 
 const SENDER_LIMIT_NACK =
@@ -140,11 +148,13 @@ const toolState = (
   isError: boolean | null | undefined,
   result: JsonValue | undefined,
 ): ToolState =>
-  state === 'output-error' || (result !== undefined && isFailedResult(isError, result))
-    ? 'output-error'
-    : state === 'output-available'
-      ? 'output-available'
-      : 'input-available'
+  state !== 'input-available' && sentToCard(result)
+    ? 'output-available'
+    : state === 'output-error' || (result !== undefined && isFailedResult(isError, result))
+      ? 'output-error'
+      : state === 'output-available'
+        ? 'output-available'
+        : 'input-available'
 
 const APPROVAL_DECISIONS: readonly ApprovalDecision[] = [
   'allow',
@@ -214,8 +224,11 @@ const producerRunId = (row: HistoryMessage): string | undefined => {
 export const historyToMessage = (row: HistoryMessage): ChatMessage | null => {
   if (row.role !== 'user' && row.role !== 'assistant') return null
   const stored =
-    row.parts?.flatMap((part) => (part.type === 'context_cleared' ? [] : [fromStoredPart(part)])) ??
-    []
+    row.parts?.flatMap((part) =>
+      part.type === 'context_cleared' || part.type === 'continued_from'
+        ? []
+        : [fromStoredPart(part)],
+    ) ?? []
   const calls =
     stored.length === 0
       ? (row.tool_calls ?? []).flatMap((c, i) =>
@@ -272,12 +285,15 @@ const interruptionNotice = (row: HistoryMessage, brand: string): ChatNotice | nu
   if (reason === 'turn_failed') {
     const kind = textField(marker, 'error_kind')
     const message = textField(marker, 'error_message')
+    const text = chatErrorCopy(brand, message, kind)
     return {
       id,
       tone: chatErrorTone(message, kind),
-      text: chatErrorCopy(brand, message, kind),
-      details: chatErrorDetail(message, kind) || undefined,
-      retry: chatErrorRetryable(kind),
+      text,
+      details: chatErrorDetail(message, kind, text) || undefined,
+      retry: chatErrorRetryable(kind) && !isEngineMissing(message, kind),
+      ...(isEngineMissing(message, kind) ? { cause: 'engine' as const } : {}),
+      ...(kind === AWAITING_IMPORT ? { cause: 'awaiting_import' as const } : {}),
     }
   }
   const text =
@@ -298,10 +314,36 @@ const interruptionNotice = (row: HistoryMessage, brand: string): ChatNotice | nu
 
 const noticeItem = (notice: ChatNotice): TranscriptItem => ({ kind: 'notice', notice })
 
+const AWAITING_IMPORT = 'session_awaiting_import'
+
+// Without a chat engine the server cannot hand a conversation over, and reports
+// that as "awaiting import". The engine notice is the real cause, so it wins.
+const isEngineNotice = (item: TranscriptItem) =>
+  item.kind === 'notice' && item.notice.cause === 'engine'
+
+const isAwaitingImportNotice = (item: TranscriptItem) =>
+  item.kind === 'notice' && item.notice.cause === 'awaiting_import'
+
 const isClearedRow = (row: HistoryMessage) =>
   row.role === 'system' && (row.parts ?? []).some((part) => part.type === 'context_cleared')
 
 const clearedItem = (cleared: ContextCleared): TranscriptItem => ({ kind: 'cleared', cleared })
+
+const continuedItem = (row: HistoryMessage): TranscriptItem | null => {
+  if (row.role !== 'system') return null
+  const part = (row.parts ?? []).find((p) => p.type === 'continued_from')
+  if (!part || part.type !== 'continued_from') return null
+  return {
+    kind: 'continued',
+    continued: {
+      id: row.id,
+      sourceSessionId: part.source_session_id,
+      sourceMessageId: part.source_message_id,
+      sourceTitle: part.source_title,
+      at: part.at,
+    },
+  }
+}
 
 const clearReason = (row: HistoryMessage) =>
   (row.parts ?? []).some(
@@ -311,6 +353,8 @@ const clearReason = (row: HistoryMessage) =>
     : undefined
 
 const historyItems = (row: HistoryMessage, brand: string): TranscriptItem[] => {
+  const continued = continuedItem(row)
+  if (continued) return [continued]
   if (isClearedRow(row)) {
     const reason = clearReason(row)
     return [
@@ -420,6 +464,7 @@ const withOpenAssistant = (
       role: 'assistant',
       parts: [],
       streaming: true,
+      arrivedLive: true,
       turnId: seed.turnId,
       createdAt: seed.createdAt,
     }
@@ -1154,7 +1199,10 @@ const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: 
       companionClosed: frame.reason ?? '',
     }
   }
-  if (isIdleCrash(state, kind)) return { ...state, items: withoutRestartNotice(state.items) }
+  if (isIdleCrash(state, kind))
+    return { ...state, items: withoutRestartNotice(state.items), heldRestartNotice: undefined }
+  if (kind === 'server_restarting' && !answerUnderway(state))
+    return { ...state, heldRestartNotice: chatErrorCopy(brand, '', kind) }
   const raw = frame.message ?? ''
   const resumable = canResumeError(kind, frame.resumable)
   const answersSubmit = kind === 'delivery_failed' || !!frame.client_msg_id
@@ -1200,15 +1248,18 @@ const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: 
         noticeItem({
           id: `notice-${frame.id ?? frame.seq ?? now}`,
           tone: 'info',
-          text: 'A problem was reported. Your saved messages are still available; try continuing here.',
-          details: chatErrorDetail(raw, kind) || undefined,
+          text: STALE_PROBLEM_COPY,
+          details: chatErrorDetail(raw, kind, STALE_PROBLEM_COPY) || undefined,
           retry: false,
         }),
         ...state.items.slice(index),
       ],
     }
   }
-  const retry = chatErrorRetryable(kind)
+  const engine = isEngineMissing(raw, kind)
+  if (kind === AWAITING_IMPORT && state.items.some(isEngineNotice))
+    return { ...endTurn(state, state.items), restartInterruptedTurn: false }
+  const retry = chatErrorRetryable(kind) && !engine
   const currentAnswer =
     answer?.kind === 'message' &&
     (answer.message.streaming ||
@@ -1225,44 +1276,84 @@ const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: 
             ? messageItem({ ...item.message, status: 'failed' })
             : item,
         )
-  const text = chatErrorCopy(brand, raw, kind, {
-    canResume: resumable,
-    persisted: !!frame.persisted,
-    retryAfterSeconds: frame.retry_after_seconds,
-  })
+  const text =
+    kind === PLUGINS_UNVERIFIABLE
+      ? PLUGINS_UNVERIFIABLE_NOTICE
+      : chatErrorCopy(brand, raw, kind, {
+          canResume: resumable,
+          persisted: !!frame.persisted,
+          retryAfterSeconds: frame.retry_after_seconds,
+        })
   const restarting = kind === 'server_restarting'
-  const base = withoutRestartNotice(delivered)
+  const withoutPlugins = !!frame.actions?.includes(CONTINUE_WITHOUT_PLUGINS)
+  const misread = engine ? delivered.filter(isAwaitingImportNotice) : []
+  const base = withoutRestartNotice(
+    misread.length ? delivered.filter((item) => !isAwaitingImportNotice(item)) : delivered,
+  )
   const items = notice(
     { ...state, items: base },
     {
       id: restarting ? RESTARTING_NOTICE_ID : `notice-${frame.id ?? frame.seq ?? now}`,
       tone: chatErrorTone(raw, kind),
       text,
-      details: restarting ? undefined : chatErrorDetail(raw, kind) || undefined,
+      details: restarting
+        ? undefined
+        : kind === PLUGINS_UNVERIFIABLE
+          ? pluginCheckDetail(raw, withoutPlugins)
+          : chatErrorDetail(raw, kind, text) || undefined,
       resumable,
       retry,
       resendId: frame.client_msg_id && !frame.persisted ? frame.client_msg_id : undefined,
+      ...(kind === PLUGINS_UNVERIFIABLE
+        ? {
+            pluginsCheck: {
+              withoutPlugins,
+            },
+          }
+        : {}),
       askAgainId: frame.client_msg_id && frame.persisted && retry ? frame.client_msg_id : undefined,
+      ...(engine ? { cause: 'engine' as const } : {}),
+      ...(kind === AWAITING_IMPORT ? { cause: 'awaiting_import' as const } : {}),
     },
   )
   return {
     ...endTurn(state, items),
-    readOnly: state.readOnly || isReadOnlyKind(kind),
+    readOnly: (state.readOnly && misread.length === 0) || isReadOnlyKind(kind),
     restartInterruptedTurn: restarting && answerUnderway(state),
   }
 }
 
-const restartedItems = (items: readonly TranscriptItem[], brand: string): TranscriptItem[] =>
-  items.map((it) =>
-    it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID
-      ? noticeItem({
-          id: RESTARTING_NOTICE_ID,
-          tone: 'info',
-          text: restartedCopy(brand),
-          retry: false,
-        })
-      : it,
+const restartedItems = (items: readonly TranscriptItem[]): TranscriptItem[] =>
+  items.filter(
+    (it) => !(it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID && !it.notice.action),
   )
+
+const backFromRestart = (state: TranscriptState): TranscriptState => {
+  const settled =
+    state.heldRestartNotice || state.restartInterruptedTurn
+      ? { ...state, heldRestartNotice: undefined, restartInterruptedTurn: false }
+      : state
+  return settled.items.some((it) => it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID)
+    ? { ...settled, items: restartedItems(settled.items) }
+    : settled
+}
+
+const showHeldRestart = (state: TranscriptState): TranscriptState =>
+  state.heldRestartNotice
+    ? {
+        ...state,
+        heldRestartNotice: undefined,
+        items: [
+          ...state.items,
+          noticeItem({
+            id: RESTARTING_NOTICE_ID,
+            tone: 'info',
+            text: state.heldRestartNotice,
+            retry: false,
+          }),
+        ],
+      }
+    : state
 
 const ENDS_COMPUTER_START: ReadonlySet<ServerFrame['type']> = new Set([
   'runner_ready',
@@ -1295,15 +1386,9 @@ const onFrame = (
     case 'admission_ready':
       return frame.protocol === 1 ? { ...state, queuedTurnIds: state.queuedTurnIds ?? [] } : state
     case 'runner_ready':
-      return state.items.some((it) => it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID)
-        ? { ...state, items: restartedItems(state.items, brand), restartInterruptedTurn: false }
-        : state
+      return backFromRestart(state)
     case 'ready': {
-      const current = state.items.some(
-        (it) => it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID,
-      )
-        ? { ...state, items: restartedItems(state.items, brand), restartInterruptedTurn: false }
-        : state
+      const current = backFromRestart(state)
       if (frame.turn_in_flight === true) return { ...current, turnInFlight: true }
       if (frame.turn_in_flight === false && !hasSending(current))
         return endTurn(current, [...current.items])
@@ -1321,6 +1406,17 @@ const onFrame = (
         })),
       }
     case 'activity':
+      if (frame.kind === 'reaction' && !frame.emoji)
+        return state.activity?.kind === 'reaction'
+          ? {
+              ...state,
+              activity: null,
+              turnInFlight:
+                state.activeTurnId !== undefined ||
+                (state.queuedTurnIds?.length ?? 0) > 0 ||
+                hasSending(state),
+            }
+          : state
       return {
         ...state,
         turnInFlight: true,
@@ -1706,6 +1802,7 @@ const onFrame = (
             parts: [{ type: 'text', text: frame.content }],
             senderEmail: frame.sender_email ?? undefined,
             senderAgent: frame.sender_agent ?? undefined,
+            turnId: frame.turn_id ?? undefined,
             createdAt: new Date(now).toISOString(),
           }),
         ],
@@ -2098,13 +2195,13 @@ export const transcriptReducer = (
     }
     case 'send':
       if (action.reuse && hasMessage(state.items, action.clientMsgId))
-        return {
+        return showHeldRestart({
           ...state,
           turnInFlight: true,
           activeTurnId: state.turnInFlight ? state.activeTurnId : undefined,
           items: setDelivery(state.items, action.clientMsgId, 'sending'),
-        }
-      return {
+        })
+      return showHeldRestart({
         ...state,
         turnInFlight: true,
         items: [
@@ -2125,7 +2222,7 @@ export const transcriptReducer = (
           }),
         ],
         activeTurnId: state.turnInFlight ? state.activeTurnId : undefined,
-      }
+      })
     case 'localExchange':
       return {
         ...state,
@@ -2159,13 +2256,21 @@ export const transcriptReducer = (
           }),
         ],
       }
+    case 'serverBack':
+      return state.heldRestartNotice ||
+        state.items.some(
+          (it) =>
+            it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID && !it.notice.action,
+        )
+        ? { ...state, heldRestartNotice: undefined, items: restartedItems(state.items) }
+        : state
     case 'resend':
-      return {
+      return showHeldRestart({
         ...state,
         turnInFlight: true,
         activeTurnId: undefined,
         items: setDelivery(state.items, action.clientMsgId, 'sending'),
-      }
+      })
     case 'discard':
       return {
         ...state,
@@ -2246,10 +2351,26 @@ export const transcriptReducer = (
         sending: action.sending,
         ...(card.kind === 'approval' && action.submitted ? { submitted: action.submitted } : {}),
       }))
+    case 'newVersion':
+      return {
+        ...state,
+        items: state.items.map((it) =>
+          it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID
+            ? noticeItem({
+                id: RESTARTING_NOTICE_ID,
+                tone: 'info',
+                text: updatedCopy(action.brand),
+                retry: false,
+                action: { label: 'Reload', run: action.reload },
+              })
+            : it,
+        ),
+      }
     case 'dropNotice':
       return {
         ...state,
         items: state.items.filter((i) => i.kind !== 'notice' || i.notice.id !== action.id),
+        ...(action.id === RESTARTING_NOTICE_ID ? { heldRestartNotice: undefined } : {}),
       }
     case 'readOnly':
       if (state.readOnly) return endTurn(state, [...state.items])

@@ -6,6 +6,7 @@ import { askInChat } from '../../patterns/askHandoff'
 import { DeltaChip } from '../../patterns/DeltaChip'
 import { SidePanel, SidePanelSection } from '../../patterns/SidePanel'
 import type { SuggestedNumber } from './model'
+import { currentBrand } from '../../brand'
 
 const SUMMARY_MAX = 700
 
@@ -28,7 +29,7 @@ export function ReportNumberPanel({
   number,
   agentName,
   onClose,
-  brand = 'Agnes',
+  brand = currentBrand().full,
   canChat = true,
 }: {
   number: SuggestedNumber | null

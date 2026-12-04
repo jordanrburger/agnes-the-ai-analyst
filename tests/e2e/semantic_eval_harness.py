@@ -384,8 +384,10 @@ def render_workspace_prompt(*, has_models: bool) -> str:
         "cant_answer_reports": {"enabled": False},
         "metric_governance": {"enabled": False},
         "how_to_talk": HOW_TO_TALK,
-        "answer_card": {"enabled": False},
-        "quick_choices": {"enabled": False},
+        "mention_count": {"enabled": False},
+        "answer_card": {"enabled": True},
+        "artifacts": {"enabled": False},
+        "quick_choices": {"enabled": True},
         "agent_chat_setup": {"enabled": False},
         "chief_of_staff": {"enabled": False},
         # Referenced unconditionally by the "Documents" section (TEAG-21). The
@@ -408,6 +410,7 @@ def render_workspace_prompt(*, has_models: bool) -> str:
         # icon-syntax rule), not gated on has_models — both arms need it.
         "chat_icons": list(CHAT_INLINE_ICON_NAMES),
         "data_app_agent_access": {"enabled": False},
+        "ontology": {"terms": []},
     }
     env = make_prompt_env()
     return env.from_string(_TEMPLATE_PATH.read_text(encoding="utf-8")).render(**context)

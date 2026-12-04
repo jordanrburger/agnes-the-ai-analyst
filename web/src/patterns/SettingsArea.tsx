@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ConfirmAction } from './ConfirmAction'
 import { openConnectionEvent } from './ConnectionCard'
 import type { QueryLike } from './IndexPage'
+import { byUrgency, Note, type NoteItem } from './Note'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
 import { SideNavPage } from './SideNavPage'
 import { StateView } from './StateView'
@@ -47,7 +48,7 @@ export interface SettingsAreaProps<T> {
   nav: (data: T) => AreaNavProps
   settings: (data: T) => SettingItem[]
   preview?: (data: T, view: SettingsView) => ReactNode
-  notices?: (data: T) => { id: string; tone: 'bad' | 'warn'; text: string; action?: ReactNode }[]
+  notices?: (data: T, revealSetting: (key: string) => void) => NoteItem[]
   readOnly?: string
   connections?: (data: T) => ReactNode
   connectionsFirst?: boolean
@@ -130,6 +131,7 @@ function SettingsAreaBody<T>({
   const [asked, setAsked] = useState<SettingsConfirmationRequired | null>(null)
   const [saved, setSaved] = useState<string | null>(null)
   const [flash, setFlash] = useState<string | null>(null)
+  const [target, setTarget] = useState<{ anchor: string } | null>(null)
   const main = useRef<HTMLDivElement | null>(null)
 
   const view: SettingsView = (key) => {
@@ -149,8 +151,11 @@ function SettingsAreaBody<T>({
     setSaved(null)
   }, [navKey])
   useEffect(() => {
-    const anchor = hash.replace(/^#/, '')
-    if (!anchor.startsWith('setting-') && !anchor.startsWith('card-')) return
+    setTarget({ anchor: hash.replace(/^#/, '') })
+  }, [hash, navKey])
+  useEffect(() => {
+    const anchor = target?.anchor
+    if (!anchor || (!anchor.startsWith('setting-') && !anchor.startsWith('card-'))) return
     const item = itemsRef.current.find((i) => settingAnchor(i.key) === anchor)
     if (item && (item.essential === null || item.essential === undefined))
       setOpen((o) => ({ ...o, [item.group]: true }))
@@ -178,7 +183,7 @@ function SettingsAreaBody<T>({
     }
     timer = window.setTimeout(land, 0)
     return () => window.clearTimeout(timer)
-  }, [hash, navKey])
+  }, [target])
   useEffect(() => {
     if (!flash) return
     const timer = window.setTimeout(() => setFlash(null), 2400)
@@ -194,13 +199,15 @@ function SettingsAreaBody<T>({
   const isSecret = (i: SettingItem) => i.kind === 'secret' || i.control === 'secret'
   const changes: SettingsChange[] = Object.entries(draft).flatMap(([key, entry]) => {
     const item = byKey.get(key)
-    if (!item) return []
+    if (!item || entry.invalid) return []
     if (isSecret(item) && !entry.reset && !secretEdited(entry)) return []
     return [{ item, before: item.value, after: entry.value, reset: !!entry.reset }]
   })
   const pageOrder = [...essentials, ...groups.flatMap((g) => advanced.filter((i) => i.group === g))]
   changes.sort((a, b) => pageOrder.indexOf(a.item) - pageOrder.indexOf(b.item))
-  const dirty = changes.length > 0
+  const invalidCount = items.filter((item) => draft[item.key]?.invalid).length
+  const unsavedCount = changes.length + invalidCount
+  const dirty = unsavedCount > 0
   const restartCount = changes.filter((c) => c.item.effect !== 'live').length
 
   const blocker = useBlocker({
@@ -221,6 +228,7 @@ function SettingsAreaBody<T>({
     })
 
   const save = async (extra: string[] = confirmations) => {
+    if (invalidCount || !changes.length) return
     setSaving(true)
     setSaveError(null)
     try {
@@ -269,6 +277,8 @@ function SettingsAreaBody<T>({
   }
 
   const h = header(data)
+  const notes = [...(notices?.(data, (key) => setTarget({ anchor: settingAnchor(key) })) ?? [])]
+  if (readOnly) notes.push({ id: 'settings-read-only', tone: 'neutral', title: readOnly })
   const searching = !!search && query.trim() !== ''
   const unsavedIn = (group: string) => advanced.some((i) => i.group === group && draft[i.key])
 
@@ -290,17 +300,7 @@ function SettingsAreaBody<T>({
             }
           />
           {restartState && <RestartBanner state={restartState} />}
-          {readOnly && (
-            <div className="settings__banner" data-tone="info" role="note">
-              <span>{readOnly}</span>
-            </div>
-          )}
-          {notices?.(data).map((n) => (
-            <div key={n.id} className="settings__banner" data-tone="warn" role="note">
-              <span>{n.text}</span>
-              {n.action}
-            </div>
-          ))}
+          <Note items={byUrgency(notes)} />
           {search && (
             <div className="settings__toolbar">
               <SearchBox value={query} onChange={setQuery} onSubmit={openTop} />
@@ -397,7 +397,7 @@ function SettingsAreaBody<T>({
             <div className="settings__savebar" role="region" aria-label="Unsaved changes">
               <div className="settings__savebar-inner">
                 <span>
-                  {pluralize(changes.length, 'unsaved change')}
+                  {pluralize(unsavedCount, 'unsaved change')}
                   <span className="settings__savebar-where"> in {h.title}</span>
                   {restartCount > 0 && ` · ${pluralize(restartCount, 'needs', 'need')} a restart`}
                 </span>
@@ -406,6 +406,7 @@ function SettingsAreaBody<T>({
                 </Button>
                 <Button
                   size="small"
+                  disabledReason={invalidCount ? 'Correct or discard the invalid JSON.' : undefined}
                   onClick={() => {
                     setSaveError(null)
                     setReviewing(true)
@@ -419,7 +420,7 @@ function SettingsAreaBody<T>({
         </div>
       </SideNavPage>
       <Review
-        open={reviewing && dirty && asked === null}
+        open={reviewing && dirty && !invalidCount && asked === null}
         changes={changes}
         consequence={consequence}
         emptyMeaning={(c, side) =>
@@ -450,7 +451,7 @@ function SettingsAreaBody<T>({
       <ConfirmAction
         open={blocker.status === 'blocked'}
         title="Leave without saving?"
-        body={`You have ${pluralize(changes.length, 'unsaved change')} in ${h.title}. They are lost if you leave.`}
+        body={`You have ${pluralize(unsavedCount, 'unsaved change')} in ${h.title}. They are lost if you leave.`}
         confirmLabel="Leave"
         busy={false}
         tone="danger"

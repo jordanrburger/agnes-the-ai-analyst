@@ -169,6 +169,10 @@ copy the token anywhere.
 
 ## 1. Preconditions — stop if one fails
 
+0. The automated daily regression (`rc-regression-daily.yml`) also writes to qa-baseline. Before
+   the first write of a session (also one resumed later), run the hold block of keboola/agnes-fleet
+   `.claude/skills/agnes-release/references/fleet.md` §3 with `HOLD_HOURS=72` in the foreground and
+   continue only after it printed `HOLD OK`; run it again before the hold it printed ends.
 1. The RC is deployed on `<rc-instance>`: `curl -s <rc-instance>/api/version | jq '{version, image_tag, build_tag}'`
    matches the cut PR's version and build.
 2. Credentials live in one env file per instance outside the repo, mode 0600
@@ -233,7 +237,7 @@ copy the token anywhere.
    When upstream's `rc-regression.yml` ran for this candidate (its `rc-regression-s0` artifact
    holds the candidate's build in `version-rc-qa.json`, and the run's inputs name the candidate's commit),
    use its results instead of a serial run of your own (several hours on a stack-scoped PAT): download the
-   `rc-regression-*` artifacts (`gh run download <run id> -R keboola/agnes-the-ai-analyst --pattern 'rc-regression-*'`),
+   `rc-regression-*` artifacts (`gh run download <run id> -R keboola/agnes-the-ai-analyst --pattern 'rc-regression-*' -D $RUN/baseline/suite`),
    which hold one junit per instance and shard under `s3/<candidate|baseline>/<shard>/`, the re-runs under
    `s4/rerun/`, and `rc-regression-semaphore` with the classified `result.json`. It ran the candidate's
    tests on both instances in the converged configuration, so there is no "not compared" class. Run on both

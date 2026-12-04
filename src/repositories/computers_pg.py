@@ -162,6 +162,13 @@ class ComputersPgRepository:
             raise KeyError(computer_id)
         return _row(r)
 
+    def any_started(self) -> bool:
+        with self._engine.connect() as conn:
+            r = conn.execute(
+                sa.text("SELECT 1 FROM computers WHERE last_used_at IS NOT NULL OR status = 'running' LIMIT 1")
+            ).first()
+        return r is not None
+
     def touch(self, computer_id: str) -> None:
         with self._engine.begin() as conn:
             conn.execute(
@@ -206,6 +213,19 @@ class ComputersPgRepository:
                 {"c": computer_id},
             ).all()
         return [_assignment_row(r) for r in rows]
+
+    def hand_waiting_sessions(self, seconds: float) -> set[str]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT hand_request_session_id FROM computers "
+                    "WHERE hand_request_session_id IS NOT NULL AND hand_requested_at IS NOT NULL "
+                    "AND GREATEST(hand_requested_at, COALESCE(held_at, hand_requested_at)) "
+                    "> now() - make_interval(secs => :s)"
+                ),
+                {"s": float(seconds)},
+            ).all()
+        return {str(r[0]) for r in rows}
 
     def idle_since(self, minutes: int) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:

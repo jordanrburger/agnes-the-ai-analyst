@@ -235,19 +235,32 @@ def apply_view_as_attribution(user_id: "str | None", params: "dict | None") -> "
     Rewrites ONLY when the row names the target — a row a view-as request
     writes about somebody else (rare, but possible) keeps its own subject.
 
-    No-op outside a view-as, which is every request on an instance that never
-    uses the feature.
+    A Brain Score attempt (``app/auth/scoring_identity.py``) is re-attributed
+    the same way: a row naming the persona, or no one, goes to the initiator,
+    and ``params`` gains ``viewed_as``, ``brain_score_run`` and
+    ``brain_score_attempt``.
+
+    No-op outside a view-as or a Brain Score attempt, which is every request on
+    an instance that never uses either feature.
     """
+    from app.auth.scoring_identity import active_binding
     from app.auth.view_as import active_ticket
 
     ticket = active_ticket()
-    if ticket is None:
-        return user_id, params
-    if user_id is not None and user_id != ticket.target_user_id:
+    if ticket is not None:
+        if user_id is not None and user_id != ticket.target_user_id:
+            return user_id, params
+        enriched = dict(params or {})
+        enriched.setdefault("viewed_as", ticket.target_user_id)
+        return ticket.viewer_user_id, enriched
+    binding = active_binding()
+    if binding is None or user_id not in (None, binding.acting_user_id):
         return user_id, params
     enriched = dict(params or {})
-    enriched.setdefault("viewed_as", ticket.target_user_id)
-    return ticket.viewer_user_id, enriched
+    enriched.setdefault("viewed_as", binding.acting_user_id)
+    enriched.setdefault("brain_score_run", binding.run_id)
+    enriched.setdefault("brain_score_attempt", binding.attempt_id)
+    return binding.initiator_user_id, enriched
 
 
 @contextmanager
@@ -334,6 +347,15 @@ def mark_audit_written() -> None:
     counter = _written.get()
     if counter is not None:
         counter.n += 1
+
+
+@contextmanager
+def without_write_tracking() -> Iterator[None]:
+    token = _written.set(None)
+    try:
+        yield
+    finally:
+        _written.reset(token)
 
 
 def audit_written_count() -> int:

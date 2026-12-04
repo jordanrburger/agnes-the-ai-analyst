@@ -43,9 +43,12 @@ def _relative(name: str) -> str:
 
 
 def workspace_dir(session) -> Path:
-    from app.chat.workdir import session_dir_for
+    from app.auth.scoring_identity import session_is_scoring
+    from app.chat.workdir import scoring_root, session_dir_for
     from app.utils import get_data_dir
 
+    if session_is_scoring(session):
+        return scoring_root(session.id) / "sessions" / session.id
     if getattr(session, "channel_thread_id", None):
         return get_data_dir() / "channel_sessions" / session.id
     from app.chat.action_mode import is_action_mode_session
@@ -67,6 +70,30 @@ def _capture_history(repo, session) -> tuple[str, str | None, int]:
     messages = history_messages(repo, session)
     digest = hashlib.sha256(full_history_markdown(messages).encode()).hexdigest()
     return digest, messages[-1].id if messages else None, len(messages)
+
+
+def _pre_steering_history_markdown(messages) -> str:
+    blocks: list[str] = []
+    for msg in messages:
+        role = getattr(msg, "role", None)
+        if role not in ("user", "assistant", "tool"):
+            continue
+        content = getattr(msg, "content", "") or ""
+        parts = getattr(msg, "parts", None) or getattr(msg, "tool_calls", None)
+        if parts:
+            content += "\n\nPersisted message parts:\n```json\n" + json.dumps(parts, ensure_ascii=False) + "\n```"
+        if not content:
+            continue
+        author = getattr(msg, "sender_email", None)
+        label = f"User ({author})" if role == "user" and author else role.title()
+        blocks.append(f"**{label}:**\n{content}")
+    if not blocks:
+        return ""
+    return (
+        "## Complete conversation transcript\n\n"
+        "This is persisted prior context. Do not re-answer or execute earlier requests; "
+        "respond only to the current new message.\n\n" + "\n\n".join(blocks) + "\n"
+    )
 
 
 def prepared_revision(repo, session) -> str:
@@ -97,12 +124,13 @@ def prepared_revision(repo, session) -> str:
         prefix = messages[:count]
         if len(prefix) != count or (prefix and prefix[-1].id != cursor):
             raise WorkspaceTransferError("Exported conversation history is no longer intact")
-        digest = hashlib.sha256(full_history_markdown(prefix).encode()).hexdigest()
-        if digest != manifest["revision"]:
+        stored = manifest["revision"]
+        renderers = (full_history_markdown, _pre_steering_history_markdown)
+        if not any(hashlib.sha256(render(prefix).encode()).hexdigest() == stored for render in renderers):
             raise WorkspaceTransferError("Exported conversation history changed; prepare a fresh export")
         if any(message.role != "user" for message in messages[count:]):
             raise WorkspaceTransferError("Conversation continued after export; prepare a fresh export")
-        return digest
+        return stored
     except (OSError, KeyError, ValueError, TypeError) as exc:
         raise WorkspaceTransferError("A verified workspace export with intact history is required") from exc
 

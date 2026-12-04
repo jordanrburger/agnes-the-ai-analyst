@@ -20,7 +20,11 @@ class WorkspacePreparation:
         lock = self._locks.setdefault(user.casefold(), asyncio.Lock())
 
         async def prepare() -> Any:
+            from app.chat.early_admission import mark_startup
+
+            mark_startup("workspace_lock_wait")
             async with lock:
+                mark_startup("workspace_lock_acquired")
                 if self._closed:
                     raise RuntimeError("Workspace preparation is closed")
                 return await critical_thread(operation) if offload else operation()
@@ -35,6 +39,11 @@ class WorkspacePreparation:
             with contextlib.suppress(BaseException):
                 await settle_owned(task)
             raise
+
+    def forget(self, user: str) -> None:
+        lock = self._locks.get(user.casefold())
+        if lock is not None and not lock.locked():
+            del self._locks[user.casefold()]
 
     async def close(self, timeout: float | None = None) -> bool:
         self._closed = True

@@ -55,7 +55,7 @@ export function PurchasesPanel({
 }: PurchasesPanelProps) {
   const router = useRouter()
   const [picked, setPicked] = useState<FilterNames>({})
-  const { term, setTerm } = useUrlSearchTerm()
+  const { term, setTerm } = useUrlSearchTerm('q', { search })
   const purchases = useInfiniteQuery({
     queryKey: purchasesKeys.list(search),
     queryFn: ({ pageParam }) => client.list(search, pageParam),

@@ -152,15 +152,27 @@ class Publisher:
             if changed:
                 repo.bump_share_generation(conn, artifact_id)
 
-    def curate_space(self, artifact_id: str, members: list[tuple[str, str]]) -> bool:
+    def curate_space(
+        self,
+        artifact_id: str,
+        members: list[tuple[str, str]],
+        audience: Audience | None = None,
+        audience_covered: frozenset[str] = frozenset(),
+    ) -> bool:
         from src.artifacts import spaces
         from src.repositories import artifact_spaces_repo
 
+        from app.artifacts.access import effective_level
+        from app.auth.elevation import admin_reach
+
         rows = self.artifacts.repo.get_many([member_id for member_id, _ in members])
+        reader = {**self.actor, "is_admin": admin_reach(self.actor)}
         ordered = sorted(
             (_label(label), str(rows[member_id].get("title") or ""), member_id)
             for member_id, label in members
-            if member_id in rows and rows[member_id].get("status") != "trashed"
+            if member_id in rows
+            and rows[member_id].get("status") != "trashed"
+            and (effective_level(reader, rows[member_id]) is not None or member_id in audience_covered)
         )
         if len(ordered) > MAX_SPACE_MEMBERS:
             logger.warning(
@@ -183,7 +195,9 @@ class Publisher:
                         user=self.actor, artifact_id=artifact_id, member_artifact_id=row["member_artifact_id"]
                     )
             for attempt in range(2):
-                current = svc.curation(user=self.actor, artifact_id=artifact_id)
+                current = svc.curation(
+                    user=self.actor, artifact_id=artifact_id, audience=audience, audience_covered=audience_covered
+                )
                 if _curated(current, wanted):
                     return True
                 try:
@@ -196,6 +210,8 @@ class Publisher:
                         index_layout=INDEX_LAYOUT,
                         members=wanted,
                         navigation_enabled=True,
+                        audience=audience,
+                        audience_covered=audience_covered,
                     )
                 except ArtifactError as exc:
                     if exc.code == CURATION_CONFLICT and attempt == 0:

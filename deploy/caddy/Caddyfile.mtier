@@ -23,6 +23,24 @@
 		}
 	}
 
+	@spa_asset {
+		method GET HEAD
+		path_regexp ^/static/spa/assets/[A-Za-z0-9._-]+-[A-Za-z0-9_-]{8}\.(css|js|ttf|woff2?|wasm|png|jpe?g|webp|gif|avif|svg|ico)$
+		file {
+			root /caddy-static/spa-static
+			try_files {path}
+		}
+	}
+	handle @spa_asset {
+		root * /caddy-static/spa-static
+		header {
+			Cache-Control "public, max-age=31536000, immutable"
+			match status 200 206 304
+		}
+		encode zstd gzip
+		file_server
+	}
+
 	# Gateway-role paths (chat HA — see docs/DEPLOYMENT.md -> "Multi-replica
 	# chat HA" -> the LB routing rule). Only Role.GATEWAY processes run a
 	# ChatManager, so the chat WS + session lifecycle REST, the
@@ -122,8 +140,8 @@ http://{$AGNES_ARTIFACTS_HOST:artifacts.invalid}:8080 {
 	@metrics path /metrics
 	respond @metrics 404
 
-	@presence path /p/*/presence/*
-	reverse_proxy @presence gateway:8000 {
+	@reader_gateway path /p/*/presence/* /p/*/data/refresh /p/*/data/refresh/* /p/*/data/query
+	reverse_proxy @reader_gateway gateway:8000 {
 		health_uri /readyz
 		health_interval 5s
 		fail_duration 10s

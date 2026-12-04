@@ -1,6 +1,7 @@
 import type { JsonValue } from '../../api/chatFrames'
 import { maskSecrets, maskSecretText } from './secretMask'
 import { formatNumber } from '../../patterns/numberFormat'
+import { currentBrand } from '../../brand'
 
 export const ARGS_PREVIEW_CHARS = 4000
 export const TEXT_PREVIEW_CHARS = 280
@@ -214,7 +215,7 @@ const errorText = (result: JsonValue | undefined): string => {
   return field ?? ''
 }
 
-const FRIENDLY_ERRORS: readonly (readonly [RegExp, string])[] = [
+const FRIENDLY_ERRORS: readonly (readonly [RegExp, string | ((brand: string) => string)])[] = [
   [/graph_disabled/i, 'Company knowledge search is turned off. An admin can turn it on.'],
   [/search_unavailable/i, 'Document search was unavailable.'],
   [/capped_no_match/i, 'Document search ran out of time before it finished.'],
@@ -229,7 +230,7 @@ const FRIENDLY_ERRORS: readonly (readonly [RegExp, string])[] = [
   ],
   [
     /table with name .+ does not exist|no table with|unknown table/i,
-    "Agnes looked for a table that doesn't exist here.",
+    (brand) => `${brand} looked for a table that doesn't exist here.`,
   ],
   [
     /binder error|parser error|catalog error|conversion error|syntax error|not found in from clause|column .+ (not found|does not exist)/i,
@@ -250,7 +251,10 @@ const TECHNICAL = /[{}[\]<>]|https?:\/\/|^\w+_\w+:|::|traceback|exception|errno|
 
 export const friendlyStepError = (line: string): string => {
   const known = FRIENDLY_ERRORS.find(([pattern]) => pattern.test(line))
-  if (known) return known[1]
+  if (known) {
+    const text = known[1]
+    return typeof text === 'string' ? text : text(currentBrand().full)
+  }
   return TECHNICAL.test(line) ? "That step didn't work." : line
 }
 
@@ -263,10 +267,18 @@ export const errorLine = (result: JsonValue | undefined, friendly = true): strin
   return (friendly ? friendlyStepError(plain) : plain).slice(0, ERROR_LINE_CHARS)
 }
 
+const WAITING_ON_CARD = /\(admin_change_waiting_on_card\)|"code":\s*"admin_change_waiting_on_card"/
+
+export const sentToCard = (result: JsonValue | undefined): boolean =>
+  result !== undefined &&
+  result !== null &&
+  WAITING_ON_CARD.test(typeof result === 'string' ? result : JSON.stringify(result))
+
 export const isFailedResult = (
   isError: boolean | null | undefined,
   result: JsonValue | undefined,
 ): boolean =>
-  isError === true ||
-  (isError !== false && looksLikeToolError(result)) ||
-  notConnectedTarget(result) !== null
+  !sentToCard(result) &&
+  (isError === true ||
+    (isError !== false && looksLikeToolError(result)) ||
+    notConnectedTarget(result) !== null)

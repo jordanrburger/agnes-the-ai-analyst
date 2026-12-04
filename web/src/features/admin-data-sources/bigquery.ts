@@ -1,4 +1,5 @@
 import { ApiError } from '../../api/errors'
+import { currentBrand } from '../../brand'
 import { passesRegisterCheck } from './tablePicks'
 import type { RegisterTableBody, SourceConnection } from './types'
 
@@ -54,17 +55,16 @@ export function planBigQuerySave(
   return { kind: 'none' }
 }
 
-const REASON_TEXT: Record<string, string> = {
+const reasonText = (brand: string): Record<string, string> => ({
   passthrough_blocked_by_materialized:
     'Passthrough cannot apply while these BigQuery tables are materialized (a saved server-side copy).',
   passthrough_blocked_by_ducklake_file_catalog:
     'Passthrough is not available while the DuckLake analytics catalog is a DuckDB file.',
-  local_copy_forbidden:
-    'This BigQuery table reads as each person, so Agnes cannot keep a synced copy of it.',
+  local_copy_forbidden: `This BigQuery table reads as each person, so ${brand} cannot keep a synced copy of it.`,
   enforcement_mode_would_widen:
     "This change makes BigQuery tables read with the service identity instead of each person's own access.",
   enforcement_change_in_progress: 'Another change to BigQuery access is being saved right now.',
-}
+})
 
 interface RefusalDetail {
   reason?: unknown
@@ -87,7 +87,8 @@ export function widenTables(error: unknown): string[] | null {
 
 export function refusalText(error: unknown, fallback: string): string {
   const detail = refusal(error)
-  const reason = typeof detail?.reason === 'string' ? REASON_TEXT[detail.reason] : undefined
+  const reason =
+    typeof detail?.reason === 'string' ? reasonText(currentBrand().full)[detail.reason] : undefined
   if (!reason) return error instanceof Error && error.message ? error.message : fallback
   const parts = [reason]
   if (Array.isArray(detail?.tables) && detail.tables.length > 0)

@@ -5,6 +5,7 @@ import { BuilderSection } from '../../patterns/BuilderShell'
 import type { Server } from './lister'
 import { MAP_FIELDS, emptied, fullySkipped, type FetchState, type ReadResult } from './model'
 import { pluralize } from '../../patterns/pluralize'
+import { useBrand } from '../../brand'
 
 const NOUN = { one: 'app', other: 'apps' }
 const AUTO = '__auto__'
@@ -100,6 +101,7 @@ function Lister({
 }: Pick<AppsSectionProps, 'toolId' | 'stalePick' | 'pending' | 'onToolPick'> & {
   server: Server
 }) {
+  const brand = useBrand()
   const candidates = server.listerCandidates
   const [only] = candidates
   if (candidates.length === 1 && only)
@@ -108,7 +110,7 @@ function Lister({
     <>
       <FormGroup>
         <Label htmlFor="linked-apps-lister">
-          Tool that reads the list — Agnes picked the one most likely to list apps
+          Tool that reads the list — {brand.full} picked the one most likely to list apps
         </Label>
         <Picker
           id="linked-apps-lister"
@@ -129,6 +131,7 @@ function Lister({
 }
 
 function ReadNotes({ result }: { result: ReadResult }) {
+  const brand = useBrand()
   const kept = result.apps.length > 0
   if (fullySkipped(result))
     return (
@@ -137,7 +140,7 @@ function ReadNotes({ result }: { result: ReadResult }) {
         heading={`The server listed ${pluralize(result.skipped, 'app', 'apps')}, but none could be read.`}
       >
         {pluralize(result.skipped, 'row', 'rows')} could not be read — the columns did not match
-        what Agnes expects of an app (an id and a URL).
+        what {brand.full} expects of an app (an id and a URL).
         {result.columns.length > 0 && ` Columns offered: ${result.columns.join(', ')}.`}
         {kept && ' What is listed below was cataloged by an earlier read and left as it was.'}
       </Note>
@@ -159,7 +162,7 @@ function ReadNotes({ result }: { result: ReadResult }) {
     return (
       <Note tone="warn">
         {pluralize(result.skipped, 'row', 'rows')} could not be read — the columns did not match
-        what Agnes expects of an app.
+        what {brand.full} expects of an app.
       </Note>
     )
   return null
@@ -177,6 +180,7 @@ function MappingPanel({
   AppsSectionProps,
   'mapDraft' | 'onMapDraft' | 'mapSaving' | 'mapError' | 'onSaveMap' | 'pending'
 > & { result: ReadResult }) {
+  const brand = useBrand()
   const set = (key: string, value: string) => {
     const next = { ...mapDraft }
     if (value === AUTO) delete next[key]
@@ -187,14 +191,14 @@ function MappingPanel({
     <Note tone="neutral" heading="Which columns carry what">
       <div className="tw:flex tw:flex-col tw:gap-3">
         <p className="tw:m-0">
-          Agnes guesses which of the columns this tool emits hold an app's id, URL and name. Name
-          them here when the guess is wrong; the list above is read again with your choice.
+          {brand.full} guesses which of the columns this tool emits hold an app's id, URL and name.
+          Name them here when the guess is wrong; the list above is read again with your choice.
         </p>
         {MAP_FIELDS.map((field) => {
           const current = mapDraft[field.key]
           const stale = current && !result.columns.includes(current)
           const items = [
-            { value: AUTO, label: 'auto — let Agnes guess' },
+            { value: AUTO, label: `auto — let ${brand.full} guess` },
             ...(stale ? [{ value: current, label: `${current} — not emitted by this tool` }] : []),
             ...result.columns.map((column) => ({ value: column, label: column })),
           ]
@@ -212,9 +216,9 @@ function MappingPanel({
           )
         })}
         <p className="tw:m-0 tw:text-xs tw:text-muted-foreground">
-          Moving the app id to another column re-keys the apps. So does choosing auto, when Agnes
-          would guess a different column than the one stored: the rows already cataloged are hidden
-          together with their grants, and the new ones need granting again.
+          Moving the app id to another column re-keys the apps. So does choosing auto, when{' '}
+          {brand.full} would guess a different column than the one stored: the rows already
+          cataloged are hidden together with their grants, and the new ones need granting again.
         </p>
         {mapError && <Note tone="warn">Could not save the column mapping: {mapError}</Note>}
         <div>
@@ -282,6 +286,7 @@ function AppList({
 
 export function AppsSection(props: AppsSectionProps) {
   const { server, fetch, draining, toolId, stalePick, onRead, chosen, onChosen, pending } = props
+  const brand = useBrand()
   const busy = draining || fetch.kind === 'fetching' || props.mapSaving
   const body = () => {
     if (!server)
@@ -312,8 +317,8 @@ export function AppsSection(props: AppsSectionProps) {
         {fetch.kind === 'idle' && (
           <Note tone="neutral" heading="This server lists apps.">
             {props.appsPage
-              ? 'Agnes can read the list and catalog it here, so the apps show up on the Apps page for the groups you grant. Reading it writes the catalog; nothing is shared until you grant.'
-              : 'Agnes can read the list and catalog it here, so the apps show up in the Library for the groups you grant. Reading it writes the catalog; nothing is shared until you grant.'}
+              ? `${brand.full} can read the list and catalog it here, so the apps show up on the Apps page for the groups you grant. Reading it writes the catalog; nothing is shared until you grant.`
+              : `${brand.full} can read the list and catalog it here, so the apps show up in the Library for the groups you grant. Reading it writes the catalog; nothing is shared until you grant.`}
           </Note>
         )}
         {fetch.kind === 'error' && <Note tone="warn">{fetch.message}</Note>}

@@ -24,6 +24,7 @@ log = logging.getLogger(__name__)
 SECTION = "search"
 SECRET_NAME = "search/api_key"
 BUILTIN = "builtin"
+PROVIDER_ROUTES = {"embeddings": "/embeddings", "reranker": "/rerank"}
 PROMPT_TEMPLATES = ("none", "qwen3")
 NEARBY_MIN_SCORE_DEFAULT = 0.65
 TEMPLATE_MIN_ARTIFACTS_DEFAULT = 10
@@ -32,6 +33,9 @@ TEMPLATE_SIMILARITY_DEFAULT = 0.9
 TEMPLATE_SIMILARITY_RANGE = (0.8, 0.99)
 MAX_RESPONSE_BYTES = 32 * 1024 * 1024
 
+BUILTIN_RERANK_TIMEOUT_MS_DEFAULT = 2000
+BUILTIN_RERANK_TOP_N_DEFAULT = 10
+BUILTIN_RERANK_PASSAGE_CHARS_DEFAULT = 400
 EMBED_TIMEOUT_MS_DEFAULT = 300
 EMBED_BATCH_DEFAULT = 32
 MODEL_CALL_SLOTS = 8
@@ -386,6 +390,7 @@ class EmbeddingsConfig:
     timeout_ms: int
     batch: int
     revision: str = ""
+    provider: str = ""
 
     @property
     def builtin(self) -> bool:
@@ -410,6 +415,11 @@ class RerankerConfig:
     timeout_ms: int
     top_n: int
     passage_chars: int = 1200
+    provider: str = ""
+
+    @property
+    def builtin(self) -> bool:
+        return not self.url
 
 
 def _value(*keys: str) -> Any:
@@ -471,18 +481,51 @@ def builtin_key_of_fingerprint(fingerprint: str) -> str | None:
     return next((key for key, (name, dim) in BUILTIN_MODELS.items() if name == parts[0] and str(dim) == parts[1]), None)
 
 
+def picked_provider(node: Any) -> str:
+    node = node if isinstance(node, dict) else {}
+    if str(node.get("url") or "").strip():
+        return ""
+    return str(node.get("provider") or "").strip()
+
+
+def provider_parts(search: Any) -> dict[str, list[str]]:
+    picked: dict[str, list[str]] = {}
+    for part in PROVIDER_ROUTES:
+        name = picked_provider(search.get(part) if isinstance(search, dict) else None)
+        if name:
+            picked.setdefault(name, []).append(part)
+    return picked
+
+
+def _endpoint(part: str) -> tuple[str, str]:
+    url = _text(part, "url")
+    name = "" if url else _text(part, "provider")
+    if not name:
+        return url, ""
+    from app.instance_config import get_value
+    from connectors.llm.providers import compat_base_url
+
+    base = compat_base_url(name, get_value("ai", default={}))
+    return (base.rstrip("/") + PROVIDER_ROUTES[part] if base else ""), name
+
+
+def _unset(part: str) -> bool:
+    return not (_text(part, "url") or _text(part, "provider") or _text(part, "model"))
+
+
 def half_set(part: str) -> bool:
-    return bool(_text(part, "url")) != bool(_text(part, "model"))
+    url, provider = _endpoint(part)
+    return bool(url) != bool(_text(part, "model")) or bool(provider and not url)
 
 
 def embeddings_config() -> EmbeddingsConfig | None:
-    if not _text("embeddings", "url") and not _text("embeddings", "model"):
+    if _unset("embeddings"):
         return _builtin_config()
     return endpoint_embeddings_config()
 
 
 def endpoint_embeddings_config() -> EmbeddingsConfig | None:
-    url, model = _text("embeddings", "url"), _text("embeddings", "model")
+    (url, provider), model = _endpoint("embeddings"), _text("embeddings", "model")
     if not url or not model:
         return None
     return EmbeddingsConfig(
@@ -492,11 +535,14 @@ def endpoint_embeddings_config() -> EmbeddingsConfig | None:
         timeout_ms=_positive_int(EMBED_TIMEOUT_MS_DEFAULT, "embeddings", "timeout_ms"),
         batch=_positive_int(EMBED_BATCH_DEFAULT, "embeddings", "batch"),
         revision=_text("embeddings", "model_revision"),
+        provider=provider,
     )
 
 
 def reranker_config() -> RerankerConfig | None:
-    url, model = _text("reranker", "url"), _text("reranker", "model")
+    if _unset("reranker"):
+        return _builtin_reranker_config()
+    (url, provider), model = _endpoint("reranker"), _text("reranker", "model")
     if not url or not model:
         return None
     template = _text("reranker", "prompt_template").lower() or "none"
@@ -507,6 +553,23 @@ def reranker_config() -> RerankerConfig | None:
         timeout_ms=_positive_int(800, "reranker", "timeout_ms"),
         top_n=_positive_int(20, "reranker", "top_n"),
         passage_chars=_positive_int(1200, "reranker", "passage_chars"),
+        provider=provider,
+    )
+
+
+def _builtin_reranker_config() -> RerankerConfig | None:
+    from src.ingest.builtin_models import BUILTIN_RERANKERS
+
+    model = BUILTIN_RERANKERS.get(_text("reranker", "builtin_model").lower(), "")
+    if not model:
+        return None
+    return RerankerConfig(
+        url="",
+        model=model,
+        prompt_template="none",
+        timeout_ms=_positive_int(BUILTIN_RERANK_TIMEOUT_MS_DEFAULT, "reranker", "timeout_ms"),
+        top_n=_positive_int(BUILTIN_RERANK_TOP_N_DEFAULT, "reranker", "top_n"),
+        passage_chars=_positive_int(BUILTIN_RERANK_PASSAGE_CHARS_DEFAULT, "reranker", "passage_chars"),
     )
 
 
@@ -557,6 +620,14 @@ def _api_key() -> str | None:
     value = system_secrets_repo().get(SECRET_NAME)
     text = str(value).strip() if value is not None else ""
     return text or None
+
+
+def _key_for(provider: str) -> str | None:
+    if not provider:
+        return _api_key()
+    from connectors.llm.factory import provider_key
+
+    return provider_key(provider) or None
 
 
 def _require_allowed(url: str) -> None:
@@ -713,6 +784,7 @@ def _start(
     mode: str = INDEX,
     allowance: float | None = None,
     endpoint: str = "",
+    provider: str = "",
 ) -> PendingCall:
     if deadline - time.monotonic() <= 0:
         raise SearchModelSkipped("search deadline exhausted")
@@ -720,7 +792,7 @@ def _start(
     guard = _guard(url, deadline, mode, allowance, endpoint)
     try:
         headers = {"Content-Type": "application/json", "Accept-Encoding": "identity"}
-        key = _api_key()
+        key = _key_for(provider)
         if key:
             headers["Authorization"] = f"Bearer {key}"
         return _submit(lambda call: _receive(url, body, headers, deadline, call), guard)
@@ -730,8 +802,8 @@ def _start(
         raise
 
 
-def _post(url: str, body: dict[str, Any], deadline: float) -> Any:
-    return _start(url, body, deadline).result(deadline)
+def _post(url: str, body: dict[str, Any], deadline: float, provider: str = "") -> Any:
+    return _start(url, body, deadline, provider=provider).result(deadline)
 
 
 def _checked(
@@ -742,8 +814,9 @@ def _checked(
     allowance: float,
     endpoint: str,
     parse: Callable[[Any], Any],
+    provider: str = "",
 ) -> Any:
-    pending = _start(url, body, deadline, mode, allowance, endpoint)
+    pending = _start(url, body, deadline, mode, allowance, endpoint, provider)
     payload = pending.result(deadline)
     try:
         value = parse(payload)
@@ -796,7 +869,10 @@ def embed(
         else:
             end = time.monotonic() + budget
             payload = _post(
-                config.url, {"model": config.model, "input": batch}, end if deadline is None else min(end, deadline)
+                config.url,
+                {"model": config.model, "input": batch},
+                end if deadline is None else min(end, deadline),
+                config.provider,
             )
         out.extend(_vectors(config, payload, len(batch)))
     return out
@@ -813,6 +889,7 @@ def probe_embedding(config: EmbeddingsConfig, text: str, *, timeout_s: float) ->
         timeout_s,
         "embeddings",
         lambda payload: _parse(payload, 1)[0],
+        config.provider,
     )
 
 
@@ -881,7 +958,13 @@ def start_query_embedding(config: EmbeddingsConfig, text: str, deadline: float) 
     if config.builtin:
         return PendingEmbedding(config, _start_builtin(text, end), end)
     pending = _start(
-        config.url, {"model": config.model, "input": [text]}, end, SEARCH, config.timeout_ms / 1000, "embeddings"
+        config.url,
+        {"model": config.model, "input": [text]},
+        end,
+        SEARCH,
+        config.timeout_ms / 1000,
+        "embeddings",
+        config.provider,
     )
     return PendingEmbedding(config, pending, end)
 
@@ -891,6 +974,8 @@ def rerank(
 ) -> list[float]:
     if not documents:
         return []
+    if config.builtin:
+        return _rerank_builtin(config, query, documents, deadline, probe)
     if config.prompt_template == "qwen3":
         query = _QWEN3_QUERY_PREFIX + query + "\n"
         documents = ["<Document>: " + d + _QWEN3_DOCUMENT_SUFFIX for d in documents]
@@ -902,7 +987,42 @@ def rerank(
         config.timeout_ms / 1000,
         "reranker",
         lambda payload: _scores(payload, len(documents)),
+        config.provider,
     )
+
+
+def _rerank_builtin(
+    config: RerankerConfig, query: str, documents: list[str], deadline: float, probe: bool
+) -> list[float]:
+    from src.ingest import reranker
+
+    if probe:
+        scores = reranker.score(config.model, query, documents)
+        if scores is None:
+            raise SearchModelError("the built-in re-ranking model is unavailable")
+        return scores
+    end = min(deadline, time.monotonic() + config.timeout_ms / 1000)
+    if end - time.monotonic() <= 0:
+        raise SearchModelSkipped("search deadline exhausted")
+    state = reranker.status(config.model)
+    if state == "failed":
+        raise SearchModelError("the built-in re-ranking model is unavailable")
+    if state == "loading":
+        raise SearchModelSkipped("the built-in re-ranking model is loading")
+
+    def run(call: _Call) -> list[float] | None:
+        try:
+            return reranker.score(config.model, query, documents, block=False, cancelled=lambda: call.closed)
+        except reranker.Skipped as exc:
+            raise SearchModelSkipped(str(exc)) from None
+        finally:
+            call.finished_at = time.monotonic()
+            _SLOTS.release()
+
+    scores = _submit(run).result(end)
+    if scores is None or len(scores) != len(documents):
+        raise SearchModelError("the built-in re-ranking model is unavailable")
+    return scores
 
 
 def _scores(payload: Any, count: int) -> list[float]:

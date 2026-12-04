@@ -45,9 +45,9 @@ Most knobs resolve in this order — **first non-empty wins**:
 > The UI warns you only for the fields listed under
 > [Locked fields](#locked-fields). For every other env-pinned knob — the
 > feature switches included — the save succeeds and changes nothing; the
-> *Feature flags* table then shows the switch's source as `env`. The one
-> exception is `data_source.type`, where the saved value outranks `DATA_SOURCE`
-> (see the ownership map below), so the save does take effect.
+> *Feature flags* table then shows the switch's source as `env`. Saving
+> `data_source.type` or `query.max_rows` takes effect even when the legacy
+> environment variable is still set (see the ownership map below).
 
 ### Locked fields
 
@@ -171,10 +171,11 @@ migrated twice.
 **The rule: an admin can change a new value on a running instance, and the
 change takes effect without restarting the container, pod or VM.**
 
-`POST /api/admin/server-config` refuses a key that is not declared in the
-`features`, `mcp`, `voice`, `access_policies`, `memory` and `acl_sync` sections
-(`_CLOSED_SCHEMA_SECTIONS`), so a new key there
-needs its `_KNOWN_FIELDS` entry or `Switch` first.
+`POST /api/admin/server-config` refuses undeclared keys in editable sections
+and declared objects. Declare a new setting in `_KNOWN_FIELDS` or as a
+`Switch` before adding its writer. Dynamic maps such as connector parameters
+keep their existing keys, and settings with a dedicated edit policy still
+follow that policy.
 
 | What you are adding | Where it lives | How code reads it | How it is set |
 |---|---|---|---|
@@ -280,9 +281,12 @@ change stick" has one place to check. Four owner shapes:
 | `instance.{brand,brand_short,subtitle,copyright,logo_svg,favicon,custom_scripts}` | first-boot-seed (unchanged — the pattern D1 extends) | `/admin/server-config` (after day 1); the matching `prod_instance`/`dev_instances[]` fields (day-1 seed only) | env (per-field, if hand-set) > `instance.yaml` > default |
 | `theme:` colour overrides (`theme.primary`, etc. — distinct from `instance.theme` above) | first-boot-seed (unchanged) | `/admin/server-config` (after day 1); `prod_instance.theme_colors` / `dev_instances[].theme_colors` (day-1 seed only) | `instance.yaml` > default (YAML-only, no env override) |
 | `database.backend` | first-boot-seed (unchanged — the A1 pattern D1 follows) | the DB backend state machine / migration UI (after day 1); seeded `side_car` on a fresh VM | state-machine-managed; not a plain env/YAML precedence |
-| `data_source.type` (the connector: `keboola`/`bigquery`/`local`) | first-boot-seed (was bootstrap-env before D1 residual) | `/admin/server-config` (after day 1); `var.data_source` (day-1 seed only, module-wide) | **`instance.yaml` > `DATA_SOURCE` env > default** — the one knob in this doc where the overlay outranks env, not the other way around (see `get_data_source_type()`); protects against a stale `.env`/already-running-container env from before this change |
+| `data_source.type` (the connector: `keboola`/`bigquery`/`local`) | first-boot-seed (was bootstrap-env before D1 residual) | `/admin/server-config` (after day 1); `var.data_source` (day-1 seed only, module-wide) | **`instance.yaml` > `DATA_SOURCE` env > default** — protects against stale environment values from before the migration (see `get_data_source_type()`) |
+| `query.max_rows` (server query row ceiling) | UI | `/admin/server-config` or `instance.yaml` | `instance.yaml` > legacy `AGNES_MAX_QUERY_ROWS` > default |
 | `instance.slug` | first-boot-seed (when the module is given `instance_slug`) | `/admin/server-config` (after day 1); `POST /auth/llm/provision` also sets it when sent; `prod_instance.instance_slug` or `dev_instances[].instance_slug` (day-1 seed only) | `instance.yaml` > default (unset) |
 | `ai.provider`, `ai.vertex.project_id`, `ai.vertex.region`, `ai.model`; `chat.llm.provider`, `chat.llm.vertex.project_id`, `chat.llm.vertex.region`, `chat.llm.model`; `chat.vertex_background_model` | first-boot-seed (when the module is given `llm_vertex`) | `/admin/server-config` (after day 1), the only way to replace a model or leave Vertex; `POST /auth/llm/provision` re-points the Vertex project and region and fills a model only while it is unset; `prod_instance.llm_vertex` or `dev_instances[].llm_vertex` (day-1 seed only) | unchanged: the overlay over the static `instance.yaml`; the routing keys apply live |
+| `features.{better_search,search_index_mirror,library_knowledge_map,graph_merge_tools,graph_write_time_resolution,graph_auto_reconcile,graph_word_order_key}`, `graph.{source_anchors,record_route,record_organisations,record_unknown_sources,typed_values,exact_answers,document_status}`, `extraction.facts.coverage_manifest_enabled` (the Terraform seed writes `true`; a Compose install never runs it and keeps the application defaults; `features.bge_m3_default` is not seeded, because bge-m3 needs about 2.3 GB in the API process and the module's default VM has 2 GiB) | first-boot-seed | `/admin/server-config` (after day 1); module-wide, no variable (day-1 seed only, so an instance whose `instance.yaml` exists keeps its own values) | `instance.yaml` > application default |
+| `search.embeddings.{url,model,dimensions,timeout_ms}`, `search.reranker.{url,model,prompt_template,timeout_ms}` (the API key is not seeded: it is the vault row `search/api_key`) | first-boot-seed (when the module is given `search_models`) | `/admin/server-config` or `agnes admin config apply` (after day 1); `prod_instance.search_models` or `dev_instances[].search_models` (day-1 seed only) | `instance.yaml` > default (the built-in model, no re-ranker) |
 | `chat.enabled` (the seed writes only `true`, for `llm_vertex.chat_enabled = true`) | first-boot-seed | `/admin/server-config` (after day 1; a change needs a restart); `POST /auth/llm/provision` turns it on but never overrides an explicit `false` | `AGNES_CHAT_ENABLED` env > the writable overlay > `false` (the static `instance.yaml` is not read for it) |
 | Per-connection `data_source.{keboola,bigquery,snowflake,databricks}.*` settings (credentials, stack URL, etc.) | bootstrap-env / `instance.yaml` (mixed) | `.env` (self-contained infra) or the relevant Terraform variable + re-apply; `/admin/server-config` also writes `instance.yaml` | env > `instance.yaml` > default — **unchanged, see D2** (a connection model for derived sources) |
 | `SERVER_URL` / `AGNES_BASE_URL` / `DOMAIN` | bootstrap-env | `.env` (self-contained infra) or the module's `domain`/TLS variables + re-apply | env only (no `instance.yaml` path) — **unchanged, out of scope for D1** |
@@ -355,26 +359,24 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Expose the paste-a-SKILL.md publish page (`/admin/contribute-skill`), the landing target for an external "Load skill to Agnes" button. While off, the page redirects home, so a stale external button cannot publish past it; the Library's skill builder is the supported path | `AGNES_CONTRIBUTE_SKILL_ENABLED` | `features.contribute_skill_enabled` | `false` | `get_contribute_skill_enabled()` |
 | Expose the Moderation & Trust hub (`/admin/store`) and its nav + palette entries. Its three zones each have a nearer door — Submissions is its own nav row, curation is `/admin/marketplaces`, verification has `store.verification_enabled` — so the page was a landing spot for links already in the column. UI only: the store APIs and `/api/admin/share-requests*` keep serving | `AGNES_STORE_MODERATION_ENABLED` | `features.store_moderation_enabled` | `false` | `get_store_moderation_enabled()` |
 | Expose the unattended ANALYST onboarding layer: the three guided coach-mark tours (the welcome walkthrough on `/chat`, the `/agents` and Connect cards) and the analyst checklist card in the rail foot, with its popover, its replay control and the Help menu's "Restart getting started" entry. **On by default** — a kill switch for a surface every instance already has, so an upgrade changes nothing. The ADMIN setup chain is a separate card and stays. UI only: `/api/chat/journey` keeps serving and keeps recording steps, so re-enabling resumes every user where they were. The chat's greeting and the empty-Stack data-package recommendation are outside the switch | `AGNES_ONBOARDING_ENABLED` | `features.onboarding_enabled` | `true` | `get_onboarding_enabled()` |
-| Show the Home page at `/dashboard` and its rail item: what needs you, your agents' reports, recent chats and artifacts, and pinned live-data numbers. The sidebar then also leads with one "Ask or search" field in place of New chat and Search, groups its rows, and moves Wallet into the account menu. Off: `/dashboard` redirects to Chat (or the Library without a chat grant) and `/api/me/home/*` answers 404. Pins and layouts need a Postgres-backed instance. See [`feature-flags.md`](feature-flags.md) | — | `features.home_dashboard_enabled` | `false` | `get_home_dashboard_enabled()` |
+| Show the Home page at `/dashboard` and its rail item: what needs you, your agents' reports, recent chats and artifacts, and pinned live-data numbers. With Home enabled, the sidebar leads with one "Ask or search" field, then Home. The field replaces New chat and Search. The sidebar groups its rows and moves Wallet into the account menu. Off: `/dashboard` redirects to Chat (or the Library without a chat grant) and `/api/me/home/*` answers 404. Pins and layouts need a Postgres-backed instance. See [`feature-flags.md`](feature-flags.md) | — | `features.home_dashboard_enabled` | `false` | `get_home_dashboard_enabled()` |
 | Give named agents a glass-bot look: a colour and shape that tell them apart, chosen by Agnes and changeable by the owner. Off: the avatar routes answer 404 and agent payloads carry no `avatar`. Needs agent profiles on: while they are off, avatars keep the classic style. Owner choices are stored on Postgres only. See [`feature-flags.md`](feature-flags.md) | — | `features.agent_glass_avatars_enabled` | `false` | `app.agent_looks.avatars_enabled()` |
 | Show the "What Agnes knows" map of the Knowledge Graph at the top of the Library's All view. Needs `graph` on; hides itself while the graph is empty. UI only. See [`feature-flags.md`](feature-flags.md) | — | `features.library_knowledge_map` | `false` | `get_library_knowledge_map_enabled()` |
 | Fold Apps into Artifacts: `/apps` opens Artifacts filtered to apps, the Apps sidebar row hides, and Artifacts gets Kind and Hosting filters. Needs Artifacts and data apps on. Off: `/apps` keeps its own page. See [`feature-flags.md`](feature-flags.md) | — | `features.artifacts_apps_merged_enabled` | `false` | `get_artifacts_apps_merged_enabled()` |
 | Show the Plugins page for skills, plugins and connections, with the Library keeping data and knowledge; old Library and `/marketplace` links open Plugins. Ignored while `named_browse_destinations` is on. Off: `/plugins` opens the Library. See [`feature-flags.md`](feature-flags.md) | — | `features.plugins_destination_enabled` | `false` | `get_plugins_destination_enabled()` |
 | Show Knowledge in the menu, with definitions, decisions and company memory in one place and the Library slimmed to data and files; old Decisions, Memory and Semantic layer links open the matching tab. Off: `/knowledge` is not reachable. See [`feature-flags.md`](feature-flags.md) | — | `features.knowledge_enabled` | `false` | `get_knowledge_enabled()` |
 | Open artifacts in the in-app viewer (a slim bar, the page on a full canvas, Comments and Details beside it, a settings sheet) and offer the web editor's entry from it. Off: an artifact opens on the classic detail page. See [`feature-flags.md`](feature-flags.md) | — | `features.artifact_viewer` | `false` | `get_artifact_viewer_enabled()` |
-| Store the git access token of a private-repository semantic source in the vault, on the source or with `agnes admin semantic source set-secret`, instead of naming a server environment variable. Off: only `config.token_env` gives a source a credential. See [`feature-flags.md`](feature-flags.md) | — | `features.semantic_source_vault_token_enabled` | `true` | `app.instance_config.get_semantic_source_vault_token_enabled()` |
 | Ask before a dialog or side panel with typed input is dismissed (Escape, a click outside, its close button) or the browser tab closes. Off: they close at once. See [`feature-flags.md`](feature-flags.md) | — | `features.unsaved_changes_guard` | `false` | `get_unsaved_changes_guard_enabled()` |
 | Show an app's state in Admin → Apps with the shared status marks; a running app stays unmarked. Off: the coloured state badges. See [`feature-flags.md`](feature-flags.md) | — | `features.admin_apps_status_marks` | `false` | `get_admin_apps_status_marks_enabled()` |
-| Show each waiting proposal's check result on Brain › Learned and offer Approve there only on verified ones; Review stops leading with Approve on failed or unchecked proposals. Off: one-click Approve on every waiting proposal. See [`feature-flags.md`](feature-flags.md) | — | `features.learned_check_results` | `false` | `get_learned_check_results_enabled()` |
 | Let people edit their watch channels: Edit on My watches, and a new receiver URL for a URL channel through the API, CLI and MCP (the channel keeps its id, watches and signing secret). Off: no Edit, and a new URL answers `409 watch_channel_edit_disabled`. See [`feature-flags.md`](feature-flags.md) | — | `features.watch_channel_edit` | `false` | `get_watch_channel_edit_enabled()` |
-| Show an agent you have not talked to yet its greeting and suggested first prompts instead of an empty page. Off: the empty page. See [`feature-flags.md`](feature-flags.md) | — | `features.agent_first_prompts` | `false` | `get_agent_first_prompts_enabled()` |
-| Show the Agents page as one flat list: Agnes first with her own conversation, then your agents by their newest message or finished run, with a last-message preview, an unread dot and mark as unread, rename and delete in a row menu. Off: the grouped list with views and filters. See [`feature-flags.md`](feature-flags.md) | — | `features.simple_agents_list` | `false` | `get_simple_agents_list_enabled()` |
+| Show the Agents page as one flat list: Agnes first with her own conversation, then your agents by their newest message or finished run, with a last-message preview, an unread dot and mark as unread, rename and delete in a row menu. Off: the grouped list with views and filters. See [`feature-flags.md`](feature-flags.md) | — | `features.simple_agents_list` | `true` (since 2026-12-02) | `get_simple_agents_list_enabled()` |
 | Expose the Agnes features pages — what Agnes can do and what is new, reached from the Help menu — and their API (`/api/agnes-features*`). **Off by default.** Off: the pages and the API answer 404 and the Help menu keeps pointing at the documentation and the changelog | — | `features.agnes_features` | `false` | `get_agnes_features_enabled()` |
 | Expose agent profiles (`/agents` builder, `/api/v1/agents*` management + runtime API, `agnes agent`/`agnes chat` CLI). `false` hides the nav/palette entries, redirects `/agents` home, and 403s the API with `agent_profiles_disabled`; internal mechanisms (default-agent seeding, chat attribution, broker agent policy) keep running and data survives re-enabling. Deliberately not writable via the `/admin/server-config` editor — set the env var (or hand-edit the static `instance.yaml`) and restart | `AGNES_AGENT_PROFILES_ENABLED` | `agent_profiles.enabled` | `true` | `get_agent_profiles_enabled()` |
 | Answer the public inbound agent-trigger endpoint (`POST /api/v1/triggers/{trigger_id}/fire`), which starts an unattended agent run from a signed webhook without any session credential. **Off by default** for that reason; while off every fire URL answers `404`, and owners can still create and manage triggers. Needs the Postgres app-state backend and `AGNES_VAULT_KEY`. See [`agents.md`](agents.md) → *Inbound triggers* | `AGNES_AGENT_INBOUND_TRIGGERS_ENABLED` | `agents.inbound_triggers.enabled` | `false` | `get_agent_inbound_triggers_enabled()` |
 | Allowed MCP OAuth redirect-URI prefixes, read on every registration, authorization and consent submission. Absent uses the built-in Claude, VS Code, ChatGPT, Cursor, Google Antigravity, Gemini Enterprise and Vertex AI Search callback list; an explicit list replaces it, and `[]` permits only loopback; a value that is not a list also permits only loopback. Scheme, host and port must match; a path ending in `/` admits paths with that prefix, other paths match exactly. HTTP(S) loopback (`127.0.0.1`, `::1`, `localhost`, any port and path) is always allowed. Editable live in `/admin/server-config`. | none | `mcp.oauth_redirect_uri_allowlist` | built-in callback list | `get_mcp_oauth_redirect_uri_allowlist()` |
-| Expose the user-facing MCP connector surface (`/me/ai-connector`, `/mcp-connect`, and the MCP tab of `/home#connect`, plus their nav/palette entries). `false` hides all of them — for a VPN/intranet-only instance whose cloud-side MCP clients can never reach the endpoint. UI only: the MCP protocol endpoints (`/api/mcp/http`, `/api/mcp/sse`) keep serving in-network clients regardless. See [`DEPLOYMENT.md`](DEPLOYMENT.md) | `AGNES_MCP_CONNECTOR_UI_ENABLED` | `mcp.connector_ui_enabled` | `true` | `get_mcp_connector_ui_enabled()` |
+| Show setup for MCP clients that reach Agnes from their vendor's cloud (the Claude connector for claude.ai and Claude desktop, and ChatGPT). `false` hides only those, for a VPN/intranet-only instance they can never reach; in-network setups stay. UI only: the MCP protocol endpoints (`/api/mcp/http`, `/api/mcp/sse`) keep serving in-network clients regardless. See [`DEPLOYMENT.md`](DEPLOYMENT.md) | `AGNES_MCP_CONNECTOR_UI_ENABLED` | `mcp.connector_ui_enabled` | `true` | `get_mcp_connector_ui_enabled()` |
 | Send people who haven't finished setup to the `/connect` page ("Use {brand} in your AI tool") after their first sign-in, instead of `/home#connect`. `false` (default): first sign-in lands on `/home#connect` as before | — | `features.connect_page` | `false` | `get_connect_page_enabled()` |
+| Use the saved ontology as a map when a Collection is searched: a question that names an ontology term, or one of its other names, is also searched with those names, the answer lists the terms used, and the workspace prompt names the vocabulary. Nothing is stored per passage and no document is read again when the ontology changes. `false` (default): Collections search ignores the ontology | — | `features.ontology_query_map` | `false` | `switch_value("ontology_query_map")` |
 | Colour/font override block. Recolors both the legacy `--*` variable family AND, for known keys (`primary`, `background`, `surface`, `border`, `text_primary`, `text_secondary`, `success`, `warning`, `error`), the matching design-system `--ds-*` token — so it rebrands the "paper"/"navy"/"dark" surfaces too, not just the pre-redesign chrome. See `THEME_CSS_VAR_MAP` in `app/instance_config.py` for the full key-by-key mapping | — | `theme` | `{}` | `get_theme()` / `get_theme_css_overrides()` |
 
 ### Onboarding & `/home`
@@ -417,7 +419,7 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Longest elevation the server grants, in minutes, clamped to 5-1440. Read on every call | — | `auth.cli_elevation_max_minutes` | `1440` | `app.api.cli_auth.max_elevation_minutes()` |
 | Full auth block | — | `auth` | `{}` | `get_auth_config()` |
 | SSRF allowlist — hostnames exempt from the private/reserved-network guard on **all** admin URLs routed through the shared validator (marketplace + initial-workspace clone URLs, Keboola `stack_url`, server-config URL fields), not just clone URLs; use for an internal git host on a private network (e.g. on-prem GitHub Enterprise). List or comma-string. Empty = guard fail-closed. | `AGNES_SSRF_ALLOWED_HOSTS` | `security.ssrf_allowed_hosts` | `""` (fail-closed) | `get_ssrf_allowed_hosts()` |
-| Hosted data apps block (`enabled`, `runtime_image`, `subdomain_base`, `default_idle_timeout_s`, `default_sleep_mode`, `default_mem_limit`, `default_cpus`, `max_apps_per_user`, `container_pids_limit`, `container_read_only`, `credential_refresh_days`, `credential_expiry_warning_days`) — see [`DEPLOYMENT.md`](DEPLOYMENT.md#data-apps) | — | `data_apps` | `{}` (feature off) | `get_data_apps_config()` |
+| Hosted data apps block (`enabled`, `runtime_image`, `subdomain_base`, `default_idle_timeout_s`, `home_number_refresh_minutes`, `default_sleep_mode`, `default_mem_limit`, `default_cpus`, `max_apps_per_user`, `container_pids_limit`, `container_read_only`, `credential_refresh_days`, `credential_expiry_warning_days`) — see [`DEPLOYMENT.md`](DEPLOYMENT.md#data-apps) | — | `data_apps` | `{}` (feature off) | `get_data_apps_config()` |
 
 Hosted-app credentials expire after 365 days. `data_apps.credential_refresh_days` (default 30) sets the renewal window; `data_apps.credential_expiry_warning_days` (default 14) sets the audit-only warning window for credentials that were not rotated. Both are integers clamped to 1–364 days, read on every call and editable in `/admin/server-config`. Automatic redeploy renews only internal non-draft apps whose `agnes-live` branch still points at the deployed commit; drafts, external-repo and linked apps are excluded.
 
@@ -455,6 +457,7 @@ See [`STORE_GUARDRAILS.md`](STORE_GUARDRAILS.md) for the pipeline these tune.
 | Guardrail block | `guardrails` | `{}` | `get_guardrails_config()` |
 | Pipeline enabled (operator intent) | `guardrails.enabled` | `true` | `get_guardrails_enabled()` |
 | LLM review model tier | `guardrails.review_model` | `haiku` | `get_guardrails_review_model()` |
+| LLM review byte budget (65536 to 1968000) | `guardrails.review_max_bytes` | `262144` | `get_guardrails_review_max_bytes()` |
 | Per-submitter blocked-row quota / day | `guardrails.blocked_quota_per_day` | `50` | `get_guardrails_blocked_quota_per_day()` |
 | Dry-run LLM reviews per user / hour | `guardrails.dryrun_reviews_per_hour` | `30` | `get_guardrails_dryrun_reviews_per_hour()` |
 | Blocked-bundle byte TTL (days) | `guardrails.blocked_bundle_ttl_days` | `30` | `get_guardrails_blocked_bundle_ttl_days()` |
@@ -493,15 +496,15 @@ Semantic artifact search (rollout switch `better_search`, see
 [`artifacts.md`](artifacts.md)) calls two model servers, typically vLLM on the
 instance's own network. All keys live in the `search:` section, are editable in
 `/admin/server-config` (Integrations → Artifact search) and are read on every
-call through `src/artifacts/search_models.py`. With `search.embeddings.url` and
-`.model` both empty, search ranks by meaning with the model built into the image
+call through `src/artifacts/search_models.py`. With `search.embeddings.url`,
+`.provider` and `.model` all empty, search ranks by meaning with the model built into the image
 (`search.embeddings.builtin_model`: `bge-small`, 384 dimensions and English only, or `bge-m3`, 1024 dimensions and many languages, about 10 times slower on a CPU; unset, it is `bge-small` while the rollout switch `bge_m3_default` is off and `bge-m3` once it is on; on the CPU; re-ranking only when
-`search.reranker.*` is set); with only one of the two set, search stays word matching.
-The same source (the endpoint when `url` and `model` are set, else the built-in model) embeds Collections and artifacts, so one instance runs one model for them. Collections follow the endpoint with no switch; only artifact search waits for `better_search`. Personal and derived text (notes in the knowledge repository, corporate memory, session analysis) is always embedded by the built-in model in the process, so it never leaves the instance; with an endpoint of another vector length those vectors are not comparable with Collections vectors, which is intended. Changing
-`builtin_model` builds the vectors of the new model in the background beside the stored ones; search keeps using the stored model until every source (Collections chunks, corporate memory notes, artifact sections and session facets) holds the new model's vectors, then switches in one step and drops the old vectors. The old Collections chunk and note vectors go in batches of 2000 rows, for about 20 s per run of the Collections embedding job and with the same rest between runs, and only for a text that already has its new vector, starting with the first run of the job after the switch is a minute old, so that a process holding the old model for up to 30 s does not lose its vectors; the freed space is reused by Postgres after vacuum, and the files shrink only after a `VACUUM FULL` or a rewrite of the table; the job records when it is done, so an idle instance pays two small reads per run. Switching back to the old model before that point keeps the old vectors and discards the partial new ones; switching back after it embeds the old model again from the start. A custom embeddings endpoint (`embeddings.url`) is not part of this: there a model change still replaces vectors in place. On the CPU the background jobs work in small steps and leave the CPU to the app between them: Collections chunks are embedded 8 at a time in runs of up to 60 s, each followed by a rest that keeps the CPU seconds used (run time times the encoder threads) to `search.embeddings.background_cpu_percent` of one CPU on average (default 25, so a rest of three times a one-thread run), artifact sections are indexed in runs of about 120 s with the same rest before the next run, and a sweep asked for during that rest waits for it, and session analysis embeds for about 300 s per run (it stops when the next slice is expected, from the last one, to pass it). A large collection therefore needs hours to days on `bge-m3`, not minutes. Move to `bge-m3` one instance at a time and watch the CPU of the app container before the next.
+`search.reranker.*` is set); with only an address or only a model set, search stays word matching. The address is `url` when it is not empty, else the `base_url` of the named provider in `provider`, plus `/embeddings` (`/rerank` for the re-ranker).
+The same source (the endpoint when `url` and `model` are set, else the built-in model) embeds Collections and artifacts, so one instance runs one model for them. Collections follow the endpoint with no switch (on an instance that already holds vectors of the built-in model, after the endpoint's vectors are filled in, see below); only artifact search waits for `better_search`. Personal and derived text (notes in the knowledge repository, corporate memory, session analysis) is always embedded by the built-in model in the process, so it never leaves the instance; with an endpoint of another vector length those vectors are not comparable with Collections vectors, which is intended. Changing
+`builtin_model` builds the vectors of the new model in the background beside the stored ones; search keeps using the stored model until every source (Collections chunks, corporate memory notes, artifact sections and session facets) holds the new model's vectors, then switches in one step and drops the old vectors. The old Collections chunk and note vectors go in batches of 2000 rows, for about 20 s per run of the Collections embedding job and with the same rest between runs, and only for a text that already has its new vector, starting with the first run of the job after the switch is a minute old, so that a process holding the old model for up to 30 s does not lose its vectors; the freed space is reused by Postgres after vacuum, and the files shrink only after a `VACUUM FULL` or a rewrite of the table; the job records when it is done, so an idle instance pays two small reads per run. Switching back to the old model before that point keeps the old vectors and discards the partial new ones; switching back after it embeds the old model again from the start. Setting a custom embeddings endpoint (`embeddings.url` and `.model`) on an instance whose Collections vectors come from the built-in model works the same way for Collections: search and new uploads keep the built-in model while the Collections embedding job sends the stored chunks to the endpoint, in id order, from a saved position, and stores the new vectors beside the old ones; Collections switch when a whole pass finds at most 2000 chunks left to embed, and the job then waits ten minutes and keeps going until a pass finds none. Nothing is overwritten or deleted, so clearing `embeddings.url` and `.model` returns Collections to the built-in vectors at once (chunks that have none are embedded again by the built-in model, in the background), and chunks added or ingested again during the last pass rank by words only until the job reaches them. Artifacts do not wait: they follow the endpoint at once, and notes, session analysis and corporate memory stay on the built-in model. An instance without the built-in model, with no stored built-in vectors, or that already used an endpoint switches at once. Changing the endpoint's model or revision at the same vector length embeds nothing again; another length switches at once and the job embeds the chunks again. Before an instance with more than a million chunks gets an endpoint, see [Moving Collections to a model server](DEPLOYMENT.md#moving-collections-to-a-model-server). On the CPU the background jobs work in small steps and leave the CPU to the app between them: Collections chunks are embedded 8 at a time in runs of up to 60 s, each followed by a rest that keeps the CPU seconds used (run time times the encoder threads) to `search.embeddings.background_cpu_percent` of one CPU on average (default 25, so a rest of three times a one-thread run), artifact sections are indexed in runs of about 120 s with the same rest before the next run, and a sweep asked for during that rest waits for it, and session analysis embeds for about 300 s per run (it stops when the next slice is expected, from the last one, to pass it). A large collection therefore needs hours to days on `bge-m3`, not minutes. Move to `bge-m3` one instance at a time and watch the CPU of the app container before the next.
 The frozen DuckDB backend always uses `bge-small`.
 `search.embeddings.model_revision` also applies to the built-in model: change it after an
-image update that ships new weights under the same name, and artifacts are indexed again. Both URLs must name a host in
+image update that ships new weights under the same name, and artifacts are indexed again. Both URLs, and the `base_url` of a picked provider, must name a host in
 `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, the allowlist `ai.base_url` uses, checked
 on save and before every call. The `vector` extension is optional: the
 migration creates it when it can; without it the section vectors are stored as
@@ -510,20 +513,25 @@ arrays and each app process ranks them in memory, up to
 
 | Knob | `instance.yaml` path | Default |
 |------|----------------------|---------|
-| Built-in model of the image (`bge-small` or `bge-m3`) | `search.embeddings.builtin_model` | empty: `bge-small`, or `bge-m3` with the switch `bge_m3_default` on |
+| Search model: a built-in model of the image (`bge-small` or `bge-m3`), or `keboola-gpu`, which is never stored here and instead copies the preset below into the endpoint and re-ranker settings | `search.embeddings.builtin_model` | empty: `bge-small`, or `bge-m3` with the switch `bge_m3_default` on |
+| Keboola GPU preset, written by whoever runs the server: `embeddings_url` and `embeddings_model` (required), `dimensions`, `reranker_url` and `reranker_model` (together or not at all), `reranker_prompt_template`, `timeout_ms`. Read when `keboola-gpu` is chosen, which also needs the rollout switch `keboola_gpu_search`; the copied values are recorded in `search.keboola_gpu_applied`, written by the server; the access key is the vault row `search/api_key`. See [Keboola GPU](admin/better-search-setup.md#keboola-gpu) | `search.keboola_gpu.*` | empty: the choice is greyed out |
 | Share of a CPU the background embedding of stored texts may use on the built-in model, 1 to 100 | `search.embeddings.background_cpu_percent` | `25` |
+| Maximum CPU share per background embedding job, 1 to 100. Up to two jobs can run at once. The floor is `background_cpu_percent`. After each run with no task waiting for CPU and no throttling, the share rises by 25 percentage points up to this ceiling. It returns to the floor on the first run with either kind of CPU pressure. Set both limits to the same value to keep the share fixed. | `search.embeddings.background_cpu_percent_max` | the floor (`25`) |
 | Embeddings endpoint (OpenAI shape: `POST {model, input: [str]}` answers `data[].embedding`) | `search.embeddings.url` | empty |
+| Named provider that serves the embeddings instead of a typed address: the name of an `openai_compat` entry in `ai.providers` with a `base_url` (its `models` may be empty). The address is `base_url` plus `/embeddings` and the key is the vault row `ai/providers/<name>/api_key`, never `search/api_key`; with none stored, no key is sent. A non-empty `url` wins. A missing or unsuitable provider leaves search on words only, never on the built-in model, and a provider search uses cannot be removed or retyped. Its `verify_ssl` setting does not apply to these calls | `search.embeddings.provider` | empty |
 | Embedding model, for example `BAAI/bge-m3` | `search.embeddings.model` | empty |
 | Optional label of the model's weights; change it when new weights are served under the same name | `search.embeddings.model_revision` | empty |
 | Vector length of an endpoint (the built-in model has 384 for `bge-small` and 1024 for `bge-m3`); changing it, the model or the revision re-indexes every artifact; changing only the endpoint address, or moving between an endpoint and the built-in model that has the same model name, vector length and revision, keeps the stored vectors | `search.embeddings.dimensions` | `1024` |
 | Wait for a query's embedding, milliseconds | `search.embeddings.timeout_ms` | `300` |
 | Sections per embeddings request while indexing | `search.embeddings.batch` | `32` |
-| Rerank endpoint (vLLM/Jina shape: `POST {model, query, documents: [str]}` answers `results: [{index, relevance_score}]`); empty skips re-ranking | `search.reranker.url` | empty |
+| Re-ranking model built into the image, on the CPU, used when the address and model below are empty (`none` or `minilm-multilingual`; about 0.75 s for 10 passages of 400 characters on 4 cores, so raise `search.deadline_ms` above 3000); an endpoint is faster and more accurate | `search.reranker.builtin_model` | `none` |
+| Rerank endpoint (vLLM/Jina shape: `POST {model, query, documents: [str]}` answers `results: [{index, relevance_score}]`); with the model empty too, the built-in model above or no re-ranking | `search.reranker.url` | empty |
+| Named provider that serves re-ranking instead of a typed address; the rules of `search.embeddings.provider`, with `base_url` plus `/rerank`. A missing or unsuitable provider skips re-ranking | `search.reranker.provider` | empty |
 | Rerank model, for example `BAAI/bge-reranker-v2-m3` or `Qwen/Qwen3-Reranker-4B` | `search.reranker.model` | empty |
 | Prompt wrapping: `none`, or `qwen3` for Qwen3 rerankers | `search.reranker.prompt_template` | `none` |
-| Wait for re-ranking, milliseconds | `search.reranker.timeout_ms` | `800` |
-| Results re-ranked | `search.reranker.top_n` | `20` |
-| Longest passage of each result sent to re-ranking, characters: the title and best section, plus the second-best section when both together fit in this length | `search.reranker.passage_chars` | `1200` |
+| Wait for re-ranking, milliseconds | `search.reranker.timeout_ms` | `800` (`2000` for the built-in model) |
+| Results re-ranked | `search.reranker.top_n` | `20` (`10` for the built-in model) |
+| Longest passage of each result sent to re-ranking, characters: the title and best section, plus the second-best section when both together fit in this length | `search.reranker.passage_chars` | `1200` (`400` for the built-in model) |
 | Whole semantic search budget, milliseconds; past it the search answers with word matching | `search.deadline_ms` | `1500` |
 | Failed calls in a row (1 to 100) to one model address before searches stop calling it and use words (the check `agnes admin search-models check` still calls it and shows the pause) | `search.breaker_failures` | `5` |
 | Seconds a paused model is skipped; then one call tries it again | `search.breaker_pause_seconds` | `30` |
@@ -541,9 +549,12 @@ the reason (host not allowlisted, no answer, a malformed answer, a vector length
 failed call also prints a hint with the setting or step that fixes it (allowlist, key, wrong
 route, unreachable server, wrong answer shape). The command exits 1 when the models are not ready. It also prints how many collection chunks still need a vector of the active model and, with the switch on, how many artifacts the indexer still has to work on (to embed, or to clear from the index once trashed; up to 1000), which shows the progress of a reindex after an upgrade or a model change; `--throughput` embeds eight full-size chunks through the active source (endpoint or built-in) and prints chunks per second and the hours the rest would take, which is the estimate to read before changing the model on an instance with a large collection.
 
-The optional API key both servers receive as `Authorization: Bearer` is the
-vault row `search/api_key`, set with `agnes admin search-key set` (or
-`PUT /api/admin/search/api-key`) and read on every call.
+The optional API key a server at a typed `url` (or the Keboola GPU preset)
+receives as `Authorization: Bearer` is the vault row `search/api_key`, set with
+`agnes admin search-key set` (or `PUT /api/admin/search/api-key`) and read on
+every call. A server picked with `provider` receives only that provider's key,
+set with `agnes admin ai-key set --provider <name>`; this works with
+`llm_model_routing` off.
 
 ### SQL text size
 
@@ -564,11 +575,22 @@ proportional to its length, so it has its own, lower cap:
 request, so a change in `/admin/server-config` applies without a restart. A
 non-positive or non-numeric value falls back to the default.
 
-### Query answer size
+### Query answer limits
 
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|
+| Maximum rows returned by `POST /api/query` | `query.max_rows` | `1000000` | `app.api.query._max_query_rows()` |
 | Approximate size of the rows one query answer carries, in bytes | `query.max_result_bytes` | `268435456` (256 MiB) | `src.result_rows.max_result_bytes()` |
+
+`query.max_rows` clamps the request's `limit`. The same ceiling applies to
+callers of the catalog runner, including artifact live data, workflows and
+certified-query reference runs. It must be a positive integer. When the key is unset or invalid, existing deployments still use
+`AGNES_MAX_QUERY_ROWS` with its original parsing, then the built-in default
+if needed. An invalid value in `instance.yaml` logs a warning once per
+process. Set `query.max_rows` in Server config or in `instance.yaml` to take
+over live, then remove the legacy variable from the deployment configuration.
+Server config offers the legacy fallback or the built-in default as the
+reset value when the static file leaves this key unset.
 
 The cap covers `POST /api/query` (and every caller of the same code: the MCP
 `query` tool, `agnes query` on the server, artifact live data, certified
@@ -582,10 +604,12 @@ cap, Agnes stops taking rows and the answer holds the rows that fit with
 Agnes builds (row list, response model, JSON body), not the engine's own
 result: DuckDB holds a statement's whole result before the first row is
 taken, and a BigQuery or Databricks result arrives whole. That is bounded by
-the row limit and `query.timeout_s` (and the remote engines' own caps). `agnes query` then says the result reached a server
-limit. A single row larger than the cap gives an empty, truncated answer.
-Read on every request, so a change in `/admin/server-config` applies without
-a restart. A non-positive, non-numeric or boolean value falls back to the default.
+the row limit and `query.timeout_s` (and the remote engines' own caps). A single
+row larger than the cap gives an empty, truncated answer. The REST response
+includes the limiting setting and its effective value, and the CLI and MCP
+tool explain what to change. Both settings are read on every request, so a
+change in `/admin/server-config` applies without a restart. A non-positive,
+non-numeric or boolean byte cap falls back to the default.
 `/api/v2/scan` has its own cap, `api.scan.max_result_bytes`.
 
 ### CLAUDE.local.md uploads
@@ -696,7 +720,7 @@ and `agent_scope_snapshots` is pruned while the `agents` rows are not.
 | Time one bulk reassign of a person's artifacts may run before it reports the rest as not attempted (`docs/artifacts.md`) | `artifacts.handover.request_budget_s` | `20` | `_budget_s()` in `app/api/artifacts_handover.py`, every request |
 | Hours before an artifact access end date its owner is reminded, once per date; `0` is off (`docs/artifacts.md` → Access end dates) | `artifacts.access_end_reminder_hours` | `72` | `artifacts_config()["access_end_reminder_hours"]` |
 | Time and scroll measuring on public links (`docs/artifacts.md`) | `artifacts.engagement.idle_seconds`, `report_seconds`, `close_minutes`, `min_active_seconds`, `max_new_visits_per_hour` | `60`, `15`, `15`, `10`, `500` | `src.artifacts.engagement.settings()` |
-| Admin > Activity > Artifacts: failed previews one retry call queues (1 to 5000) and seconds a computed overview section is reused (0 to 3600, `0` computes every request) | `artifacts.admin_overview.retry_cap`, `cache_seconds` | `500`, `60` | `retry_cap()` and `cache_seconds()` in `app/services/artifacts_overview.py`, every call |
+| Admin > Activity > Artifacts: failed previews one retry call queues (1 to 5000) and seconds a computed overview section, and the artifact inventory of one window, is reused (0 to 3600, `0` computes every request) | `artifacts.admin_overview.retry_cap`, `cache_seconds` | `500`, `60` | `retry_cap()` and `cache_seconds()` in `app/services/artifacts_overview.py`, every call |
 | Live cursors on artifact documents (`docs/artifacts.md` → *Live cursors*, switch `artifact_live_cursors`), each per app process: open sockets per person per room, per room, per process, and sockets still waiting for their ticket | `artifacts.live_cursors.max_sockets_per_user`, `max_sockets_per_room`, `max_sockets_per_process`, `max_unauthenticated_sockets` | `5`, `300`, `3000`, `200` | `app.artifacts.presence.limits()`, per connection |
 | Finished background job retention (days, `0` = keep forever), by `finished_at`; applies only while the `jobs_retention` rollout switch is on. Only `done` and `failed` rows, deleted by the hourly `jobs-prune` job in batches of 5,000 for about 20 seconds a run, so a large backlog drains over several runs; agent runs and the SharePoint baseline kinds are kept (`docs/jobs-classification.md`) | `retention.jobs_days` | `30` | `get_jobs_retention_days()`, every run |
 | Extraction run detail retention (days, `0` = keep everything), by `started_at`: the detail of a run older than the window (and of its shards) is deleted by the hourly `extraction-runs-prune` job, in batches of 1,000, deleting for about 20 seconds a run (on top of the time it takes to find the runs to keep), and replaced by one summary row per day, connection, status and phase in `extraction_run_days` (runs, files seen and done, tokens, estimated cost), which the fleet export `extraction_runs_daily` reads together with the detail, so its counts do not drop. Running runs are never deleted, and per connection the newest 20 top-level runs, the newest failed, the newest finished, the newest 10 done ones, the first run and the first finished one, and for every scope the newest run that covered it stay with their shards, because the source card, the folder reindex and the graph onboarding export read them. The run history of a connection lists only the retained runs, the extraction breakdown says how many runs were pruned on the UTC days of its period (their failures and skips are not counted), and the detail of a pruned run answers 404 `run_not_found` | `retention.extraction_runs_days` | `90` | `get_extraction_runs_retention_days()`, every run |
@@ -704,7 +728,7 @@ and `agent_scope_snapshots` is pruned while the `agents` rows are not.
 | Daily state-backup retention (number of dated backups kept, the new one included, at least `1`; unlike the trails above `0` never means forever) — the nightly `agnes-db-backup.sh` job on a VM deployed with the Terraform module; covers the `system.duckdb` copy and the Postgres side-car `pg_dump`. See [`DEPLOYMENT.md`](DEPLOYMENT.md) → *Ops tooling* | `retention.daily_backups_days` | `8` | read by the host script on every run |
 | When the nightly backup and its quick restore check run, as a systemd calendar expression — see [`DEPLOYMENT.md`](DEPLOYMENT.md) → *Ops tooling* | `backup.daily_schedule` | `*-*-* 03:17:00` | re-read by the host every 5 minutes |
 | When and how often the newest Postgres dump is restored in full, as a systemd calendar expression | `backup.full_restore_schedule` | `Sun 19:00:00` | re-read by the host every 5 minutes |
-| Tables, comma-separated, whose rows the daily quick check does not load; also list any table that references one of them through a foreign key, or the check fails on a healthy dump | `backup.quick_check_skip_table_data` | `corpus_chunks` | read by the host script on every run |
+| Tables, comma-separated, whose rows the daily quick check does not load; tables that reference one of them through a foreign key or are partitions of one, directly or through other tables, are skipped too (until a VM runs the current backup script, keep listing them, such as `corpus_chunk_vectors`) | `backup.quick_check_skip_table_data` | `corpus_chunks` | read by the host script on every run |
 | Session transcript retention (days since last activity, `0` = keep forever) — uploaded Claude Code sessions and exported chat transcripts, each removed with the rows derived from it; see `docs/observability.md` | `retention.session_transcripts_days` | `0` | `get_session_transcripts_retention_days()` |
 
 **Unsent form answer retention.** `artifacts.limits.draft_retention_days` (Server config, 1 to 365, default 30) is how many days a reader's unsent answers to an artifact form stay on the server after their last change; the daily `artifacts-reserved-expire` job deletes older ones. Read on every run.
@@ -712,6 +736,8 @@ and `agent_scope_snapshots` is pruned while the `agents` rows are not.
 **Form answer receipt retention.** `artifacts.limits.response_receipt_retention_days` (Server config, 1 to 3650, default 90; a value outside that range in `instance.yaml` is held to it) is how many days the receipt of a saved form answer stays. Within it a resent answer with the same ref is recognised and saved once, and the fields it carried count as sent; after it a resent ref creates a new answer and those fields count as unsent again. The daily `artifacts-reserved-expire` job deletes older receipts (Postgres only). Read on every run.
 
 **Composed artifact limits.** `artifacts.limits.max_composed_part_bytes` (64 KiB to 100 MiB, default 5 MiB) caps one part of a composed artifact version (its design, behaviour, content or one dataset) and `artifacts.limits.max_composed_total_bytes` (1 MiB to 100 MiB, default 30 MiB) all its parts together; both are editable in Server config and read on every publish, and the compiled page is still held to `max_html_bytes`.
+
+**Row check at publish.** `artifacts.limits.publish_row_check_s` (Server config, 1 to 20, default 20; optional, a missing, malformed or out-of-range value uses the default) is how long creating or publishing a `shared`-mode artifact may spend running its new or changed live-data queries once to check their row cap; each query gets the lower of `query_timeout_s` and the time left. A query over its cap refuses the publish with `422 row_cap_exceeded`; one the check cannot finish in time is published with a `row_check_unavailable` warning. The cap of 20 seconds leaves time for the write within the CLI's 30 second and MCP's 60 second request timeouts. Read on every publish.
 
 **MCP tool fetch limits.** `artifacts.limits.max_fetch_pages`, `max_fetch_rows`, `max_fetch_bytes`, `max_fetch_run_bytes`, `max_fetch_calls_per_day` and `max_fetch_page_concurrency` (Server config, read on every run) bound the MCP tool fetches of an artifact's live data and, with the same values, the inputs of a certified query when it is certified and in its daily check; one run of either may take as long as `artifacts.limits.query_timeout_s`. The daily call budget is counted per artifact and per certified query (`certified_query:<id>`), each against `max_fetch_calls_per_day`. A certified query run stops with an `input_*` error instead of using an input that hit any of these limits. A person's or an agent's own run of a certified query (`POST /api/certified-queries/{id}/run`) uses the same limits for its inputs, counted against the same per-query budget.
 
@@ -793,7 +819,10 @@ which carries Chromium; URL renders follow `chat.docker_egress_mode` and
 | `render.max_queued` | `10` | Renders that may wait (1 to 200); one more answers `429 render_queue_full`. |
 | `render.max_per_caller` | `2` | Renders one caller may have queued or running (`429 render_caller_busy`). |
 | `render.timeout_seconds` | `60` | Hard limit for one render, browser start included (10 to 110). |
+| `render.capture_reserve_seconds` | `10` | Seconds of that limit kept for each viewport still to capture while an artifact's live data loads (3 to 30). The wait for live data ends early enough to leave them; queries still running then report `timed_out`. |
 | `render.retention_minutes` | `60` | How long results and screenshots stay readable to their caller. |
+| `render.trace_max_elements` | `500` | Most bound numbers a render's trace lists per viewport (1 to 2000); the rest are counted and the trace is `truncated`. |
+| `render.trace_max_bytes` | `262144` | Largest stored trace of one viewport, in bytes (16 384 to 1 048 576); numbers past it are left out and the trace is `truncated`. |
 | `render.browser_memory_mb` | `1024` | Memory limit of one browser container, in MiB (256 to 8192). |
 | `render.browser_cpus` | `1.0` | CPUs of one browser container (0.25 to 8). |
 | `render.browser_pids` | `512` | Process limit of one browser container (64 to 4096). |
@@ -827,14 +856,15 @@ resolution order, the cascade, the fallback and the refusals.
 | Model or tier a failed structured answer is rerun on, per the same keys; needs a route under the same key and, while the switch is on, a priced model | `ai.cascades` | `{}` (no cascade) | `connectors/llm/routing.py::resolve_route()`, when the extractor is built |
 | Tiers or models, comma-separated and tried in order, that a call moves to when its model is unreachable, rate-limited, out of quota or failing upstream, per the same keys; needs a route under the same key and, while the switch is on, priced models | `ai.fallbacks` | `{}` (no fallback: a failed call fails) | `connectors/llm/routing.py::resolve_route()`, when the extractor is built |
 | Admin-set price per model id the built-in price table does not know: `input=<USD> output=<USD>`, optionally `cache_read=` and `cache_write=`, per million tokens | `ai.prices` | `{}` (an unknown model prices at the default price) | `src/llm_pricing.py::admin_prices()`, every priced call |
-| Named AI providers next to the `ai:` one: per name, `provider`, the `models` it serves and its `base_url` or `vertex` settings; its key is the vault row `ai/providers/<name>/api_key` (`agnes admin ai-key set --provider <name>`, or the provider's card in `/admin/server-config`; a Vertex provider needs no key). An `openai_compat`, `openai` or `vertex` provider also takes `reasoning_effort` (`low`, `medium` or `high`), sent with the chat calls of a Copilot conversation on one of its models; see [`cloud-chat.md`](cloud-chat.md#llm-provider-a-named-providers-model-copilot-engine) | `ai.providers` | `{}` (every call on the `ai:` provider) | `connectors/llm/providers.py::serving_provider()`, when a routed extractor is built; `app/chat/copilot_providers.py::resolve()`, on every chat call to a named provider |
+| Named AI providers next to the `ai:` one: per name, `provider`, the `models` it serves (empty is allowed only for an `openai_compat` provider, for example a server only `search.*.provider` uses) and its `base_url` or `vertex` settings; its key is the vault row `ai/providers/<name>/api_key` (`agnes admin ai-key set --provider <name>`, or the provider's card in `/admin/server-config`; a Vertex provider needs no key). An `openai_compat`, `openai` or `vertex` provider also takes `reasoning_effort` (`none`, `low`, `medium` or `high`), sent with the chat calls of a Copilot conversation on one of its models; see [`cloud-chat.md`](cloud-chat.md#llm-provider-a-named-providers-model-copilot-engine) | `ai.providers` | `{}` (every call on the `ai:` provider) | `connectors/llm/providers.py::serving_provider()`, when a routed extractor is built; `app/chat/copilot_providers.py::resolve()`, on every chat call to a named provider |
 
 ### Copilot model routing
 
-Select `chat.provider: docker` and `chat.harness: copilot`, enable the
-default-off `features.copilot_conversations` rollout, and enable its independent
-`chat_durable_turns`, `agent_job_durable_runs` and `agent_run_cancel`
-prerequisites. This makes model routing, preparation and bounded background work available
+Copilot is the default on Postgres app-state: an unset `chat.harness` resolves
+to `copilot` there (`claude-code` on DuckDB), and `features.copilot_conversations`
+with its independent `chat_durable_turns`, `agent_job_durable_runs` and
+`agent_run_cancel` prerequisites is on by default. An explicit
+`chat.harness: claude-code` keeps the Claude engine. This makes model routing, preparation and bounded background work available
 without user model settings. Startup refuses missing prerequisites. Postgres
 and sandbox contract 10 or newer are required.
 An explicit agent model, current access, approvals and budgets still take
@@ -897,7 +927,7 @@ agent's pinned Claude model) at high effort. This does not use `ai.routes` or en
 | The same for agent API runs and delegated work | `chat.copilot.work.model` | `claude-opus-5-5` | `current_model_policy()`, at every turn; `copilot_providers.default_model()`, on every model call |
 | Models a person may choose for a web conversation: Claude models the Copilot engine serves and models a named provider serves to chat. See [`cloud-chat.md`](cloud-chat.md#a-persons-model-choice-copilot-engine) | `chat.copilot.choice.models` | `[]` (no choice) | `copilot_choice.models()`, at every turn, on every model call and on `GET /api/chat/models` |
 | Native tier requests and broker tier transitions per turn, integer 1–32 | `chat.copilot.routing.max_changes` | `8` | `current_routing_policy()`, every provider attempt; the bridge captures the turn limit at turn start |
-| Light model and effort. A tier's model is a Claude model or, while `llm_model_routing` is on, a model a named provider serves to chat; the three tiers are all Claude models or all named providers' models that speak one wire, and a named provider's tier takes `low`, `medium` or `high` (unset: the provider's own). See [`cloud-chat.md`](cloud-chat.md#llm-provider-a-named-providers-model-copilot-engine) | `chat.copilot.routing.light` | `model: claude-haiku-5-5`, `reasoning_effort: low` | `current_routing_policy()`, every provider attempt |
+| Light model and effort. A tier's model is a Claude model or, while `llm_model_routing` is on, a model a named provider serves to chat; the three tiers are all Claude models or all named providers' models that speak one wire, and a named provider's tier takes `none`, `low`, `medium` or `high` (unset: the provider's own). See [`cloud-chat.md`](cloud-chat.md#llm-provider-a-named-providers-model-copilot-engine) | `chat.copilot.routing.light` | `model: claude-haiku-5-5`, `reasoning_effort: low` | `current_routing_policy()`, every provider attempt |
 | Standard model and effort | `chat.copilot.routing.standard` | `model: claude-sonnet-5-5`, `reasoning_effort: medium` | `current_routing_policy()`, every provider attempt |
 | Heavy model and effort | `chat.copilot.routing.heavy` | `model: claude-opus-5-5`, `reasoning_effort: high` | `current_routing_policy()`, every provider attempt |
 | Per-conversation background run observed-spend limit, finite positive USD | `chat.copilot.background_run_budget_usd` | `1.00` | `background_run_budget_usd()`, every admission and dispatch; smaller admitted, profile and conversation limits win |
@@ -921,9 +951,9 @@ the two corpora, incremental caching, the reconciliation rules, and cost.
 
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|
-| Facet-extraction config block (`None` = off) | `session_analysis.enabled` | `false` | `get_session_analysis_config()` |
+| Facet-extraction config block (`None` = off) | `session_analysis.enabled` | `true` | `get_session_analysis_config()` |
 
-Off by default. Setting `enabled: true` turns it on; `model` (blank = the
+On by default; `enabled: false` turns it off, for an instance with no model provider or a tight budget. `model` (blank = the
 instance's own `ai.model`, which may be a frontier model — one call per
 conversation, so pinning a small model here is the cost control) pins a
 specific model; `corpora`
@@ -962,6 +992,7 @@ its absence is a clean fallback, not an error.
 | Failed ratings in a row before a session gets an error mark (1 to 1000) | `session_analysis.sensitivity.error_after_attempts` | `24` | `get_session_sensitivity_config()` |
 | Provider calls a rating run makes at once: built-in chunk calls of all due sessions, or HTTP provider requests (1 to 64); the model's or provider's rate limits bound how many help | `session_analysis.sensitivity.concurrency` | `8` | `get_session_sensitivity_config()` |
 | Built-in questions version; raise it after changing a question: raising the version re-asks pieces of sessions that are rated from now on; to re-rate stored sessions, run a backfill for their date range (1 to 1000000) | `session_analysis.sensitivity.builtin.questions_version` | `1` | `get_session_sensitivity_config()` |
+| What scores the built-in provider's pieces: `llm` (one session-analysis model call per piece) or `decision_model` (one decision model call per piece, each category's question as a yes/no question, probability × 100 compared with the threshold, no LLM spend; set the thresholds for it after `python -m scripts.eval.sensitivity_agreement`) | `session_analysis.sensitivity.builtin.scorer` | `llm` | `get_session_sensitivity_config()` |
 | Built-in provider per category (`mnpi`, `personal`, `pii_high` or a new one): `question`, `threshold` (0 to 100) and `aggregate` (`max`, or `share` of text in pieces scoring 50 or more) | `session_analysis.sensitivity.builtin.categories.<category>.question\|threshold\|aggregate` | `mnpi` 70 max, `personal` 30 share, `pii_high` 90 max | `get_session_sensitivity_config()` |
 
 Nested under, and a separate gate from, `session_analysis.enabled` above,
@@ -1008,7 +1039,7 @@ uses `session_analysis.model`, then the `ai:` block's model);
 which a named Conversation Topic is asked whether its name still fits;
 `max_name_fit_checks_per_run` (default `5`, clamped `0`-`100`), `name_fit_below` (default `0.75`, clamped
 `0.0`-`1.0`) and `name_fit_recheck_days` (default `14`, clamped `1`-`365`), which bound the check of names against
-member labels and summaries when the `session_topic_name_fit_check` switch is on;
+member labels and summaries;
 `max_naming_calls_per_run` (default `200`, clamped `0`-`10000`);
 `max_new_categories_per_run` (default `3`, clamped `0`-`100`) and
 `max_new_themes_per_run` (default `1`, clamped `0`-`50`), which do not limit
@@ -1020,11 +1051,11 @@ embedding above which naming waits. See
 
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|
-| Recurring-failure issue reports (`None` = off) | `session_analysis.enabled` | `false` | `get_session_analysis_failure_issues_config()` |
-| Topic Findings (`None` = off) | `session_analysis.enabled` | `false` | `get_session_analysis_findings_config()` |
+| Recurring-failure issue reports (`None` = off) | `session_analysis.enabled` | `true` | `get_session_analysis_failure_issues_config()` |
+| Topic Findings (`None` = off) | `session_analysis.enabled` | `true` | `get_session_analysis_findings_config()` |
 | Skill proposals from Topic Findings | `session_analysis.skill_proposals.enabled` | `false` | `switch_value("session_analysis_skill_proposals")` |
 | Skill checks and apply | `session_analysis.skill_proposals.apply` | `false` | `switch_value("session_analysis_skill_apply")` |
-| Agent findings (`None` = off) | `features.agent_instruction_proposals`, thresholds under `session_analysis.findings.agent` | `false` | `get_agent_findings_config()` |
+| Agent findings (`None` = off) | `session_analysis.enabled`, thresholds under `session_analysis.findings.agent` | `true` | `get_agent_findings_config()` |
 
 Also needs `session_analysis.enabled` and Postgres. `min_conversations`
 (default `3`, clamped `1`-`10000`) and `min_users` (default `2`, clamped
@@ -1047,7 +1078,7 @@ each run: `window_days` (default `30`, clamped `1`-`365`);
 `teaching_min_users` (default `3`, clamped `1`-`10000`). See
 [`session-analysis.md`](session-analysis.md#topic-findings).
 
-Agent findings (the `agent_instruction_proposals` switch, `features.agent_instruction_proposals`) reuse
+Agent findings reuse
 `window_days` and read their own keys under `session_analysis.findings.agent`, on each run:
 `gap_points` (default `15`, clamped `1`-`100`), `min_conversations` (default `20`, clamped `1`-`100000`),
 `min_users` (default `3`, clamped `3`-`10000`), `min_behavioral_share` (default `0.6`, clamped `0`-`1`),
@@ -1060,15 +1091,21 @@ share are privacy floors: a setting can make them stricter, never looser. See
 
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|
-| Memory config block (`None` = off) | `corporate_memory_v2.enabled` | `false` | `get_memory_config()` |
+| Memory config block (`None` = off) | `corporate_memory_v2.enabled` | `true` | `get_memory_config()` |
 | Model for the signal pass, improvement agent and check drafting | `corporate_memory_v2.model` | blank: `claude-haiku-5-5` on Anthropic/Vertex (falls back to the session analysis model when the provider lacks it); the session analysis model on `openai_compat` | `src/corporate_memory/llm_client.py::build_memory_extractor()`, every run |
 | Model that writes Brain Pages and checks each sentence against its memory | `corporate_memory_v2.brain_pages_model` | blank: the `standard` tier model (`ai.tiers.standard`, Sonnet) | `src/corporate_memory/llm_client.py::build_brain_pages_extractor()`, every run |
 | Who applies a proposal | `corporate_memory_v2.approval_policy` | `review` | `get_memory_config()` |
 | Distinct users needed under `auto` | `corporate_memory_v2.min_distinct_users` | `2` | `get_memory_config()` |
 | Share of conversations with a correction the fast path should catch (with the `brain_fast_path` switch) | `corporate_memory_v2.fast_path_catch_target` | `0.9` (clamped `0.5`-`0.99`) | `memory_fast_path_catch_target()`, every scored turn |
+| What scores messages for the fast path: `embedding` (the classifier on the built-in embedding model) or `decision_model` (the decision model below, with the cutoffs shipped for its model name) | `features.brain_fast_path_scorer` | `embedding` | `fast_path.scorer()`, every scored turn |
+| Decision model base address, a server with Kev's `/v1/systemone` API; its host must be on `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`. Its bearer token is the vault row `decision_model/token` (`agnes admin decision-model-key set`) | `decision_model.url` | — | `get_decision_model_config()`, every call |
+| Decision model name the server serves, for example `kev-latest`; with `url` unset or empty, no decision model is configured | `decision_model.model` | — | `get_decision_model_config()`, every call |
+| Decision model timeout per call, seconds (1 to 300) | `decision_model.timeout_s` | `30` | `get_decision_model_config()`, every call |
 | Shortest evidence quote a re-read keeps | `corporate_memory_v2.keep_quoted_min_chars` | `20` (characters after collapsing spaces, clamped `1`-`500`) | `memory_keep_quoted_min_chars()`, every capture |
 | Audience hints `auto` may apply (`org-wide`, `team`; `personal` and unknown values never) | `corporate_memory_v2.auto_audience_hints` | `[org-wide]` (empty or no known value = default; `POST /api/admin/server-config` refuses other values) | `get_memory_config()` |
 | Groups that keep their own knowledge | `corporate_memory_v2.knowledge_groups` | `[]` | the improvement agent, at the start of each run |
+| Under Brain autopilot, who company knowledge reaches: `groups` keeps an item with the group it was kept for (widening waits for a person); `everyone` proposes new and changed knowledge for everyone and lets Agnes widen a group's item, except sensitive domains, secrets and private conversations | `corporate_memory_v2.autopilot_reach` | `groups` | `src/corporate_memory/reach.py::reaches_everyone()`, every proposal and every autopilot decision |
+| Memory Domains (id, slug or name) whose knowledge keeps its group reach under `autopilot_reach: everyone` | `corporate_memory_v2.sensitive_domains` | `[]` | `src/corporate_memory/reach.py::sensitive_domain_ids()`, every improvement run, autopilot decision and reach widening |
 | Memory check budget, USD per UTC day | `corporate_memory_v2.check_daily_budget_usd` | `5.0` (clamped `0`-`1000`) | `get_memory_config()` |
 | Runs per arm of a memory check | `corporate_memory_v2.check_runs_per_arm` | `3` (clamped `1`-`10`) | `get_memory_config()` |
 | Pass-rate lift a proposal must show | `corporate_memory_v2.check_margin` | `0.5` (clamped `0.1`-`1.0`) | `get_memory_config()` |
@@ -1076,15 +1113,14 @@ share are privacy floors: a setting can make them stricter, never looser. See
 | How often each memory item's checks are re-run (`0` = only when requested) | `corporate_memory_v2.recheck_interval_days` | `14` (clamped `0`-`365`) | `get_memory_config()` |
 | Days without use or a passing re-check before an item is proposed for retirement (`0` = never) | `corporate_memory_v2.stale_after_days` | `90` (clamped `0`-`3650`) | `get_memory_config()` |
 | Apply an upstream-approved note without a person | `corporate_memory_v2.trust_upstream_approval` | `false` | `get_memory_config()` |
-| Under `approval_policy: auto`, settle proposals whose checks show no gain | `corporate_memory_v2.settle_unproven` | `false` | `get_memory_config()` |
 
-Off by default. Setting `enabled: true` has session analysis record what
+On by default; it is a kill switch that stops the memory loop's spend. With `enabled: true` session analysis records what
 users teach or correct, where the written-down description of the data is
 wrong or silent, and what knowledge is missing, as memory signals, listed at
 `GET /api/memory/signals`. Adds one LLM call per lesson found, not per
 conversation. Needs `session_analysis` on as well. Postgres-only. Live —
 read on every call via the `corporate_memory_v2` switch, so a save needs no
-restart. While it is off (the default), or on the DuckDB backend, no
+restart. While it is off, or on the DuckDB backend, no
 corporate memory is delivered to anyone: the memory bundle and `agnes pull`'s
 domain bundles are empty. See [`corporate-memory-v2.md`](corporate-memory-v2.md).
 `check_daily_budget_usd: 0` runs no memory checks, and every proposal then
@@ -1105,6 +1141,23 @@ re-analyzes the history once more, on instances with the switch on only.
 Turning it off again returns to version 1 and re-analyzes nothing: rows
 already at a signals version count as current. An instance that never turns it on
 keeps the version 1 prompt and pays for no re-analysis.
+
+### Brain Score
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| Points for a right answer by a trusted path | `brain_score.weights.trusted` | `1.0` (clamped `0`-`1`) | `get_brain_score_settings()` |
+| Points for a right answer by a cited source | `brain_score.weights.sourced` | `0.75` (clamped `0`-`1`) | `get_brain_score_settings()` |
+| Points for a right answer from nothing stored | `brain_score.weights.improvised` | `0.5` (clamped `0`-`1`) | `get_brain_score_settings()` |
+| Points for a wrong answer | `brain_score.weights.wrong` | `0.0` (clamped `0`-`1`) | `get_brain_score_settings()` |
+| Run budget, USD | `brain_score.default_budget_usd` | `15.0` (clamped `0`-`1000`) | `get_brain_score_settings()` |
+| Brain Score answers at once, across questions and people | `brain_score.parallel_attempts` | `8` (clamped `1`-`25`) | `get_brain_score_settings()`; the scoring runner's chat concurrency cap is 25, the setting's ceiling. Each answer holds a sandbox, so the host's `docker_max_total_sandboxes`, its memory and the model provider's rate limits bound what helps |
+| Time limit per question, seconds | `brain_score.attempt_timeout_s` | `600` (clamped `60`-`3600`) | `get_brain_score_settings()` |
+
+The `brain_score` switch (`features.brain_score`, on by default) turns the
+feature off for every route and command; stored sets are kept. A weight that
+is not a number falls back to its default. All of it is read on every call, so
+a save needs no restart.
 
 ### Voice calls to agents
 
@@ -1340,7 +1393,7 @@ Both are **operator-owned**. No environment variable overrides them and no API
 writes them: the `access` section is not an editable server-config section, so
 `POST /api/admin/server-config` and `agnes admin config apply` refuse it
 (`422 switch_locked`), and the switch is listed as locked in the feature
-switches of Instance settings and in [`feature-flags.md`](feature-flags.md). An
+switches of Instance settings and in the registry, `app/switches.py`. An
 admin can therefore neither turn super admin mode on after preparing the role
 nor turn it off. Edit the file on
 disk: on a fleet VM that is `/data/state/instance.yaml`, the file on the data
@@ -1420,10 +1473,9 @@ override. See [`RBAC.md`](RBAC.md#token-scopes).
 
 ### Admin changes from a chat: `chat_admin_policy` and `chat_admin_trust`
 
-Both sections apply only while the `chat_admin_writes` switch is on. They are
+Both sections apply to admin changes from an admin's own chat. They are
 read on every call and editable in `/admin/server-config` under Chat, with no
 environment override and no restart. A chat can never write them, nor
-`features.chat_admin_writes`, `features.chat_admin_reads`,
 `chat.broker_admin_reads`, `data_apps.allow_same_origin` or
 `auth.allowed_domain`: the server-config and configure routes refuse a patch
 that touches one of them when it comes from a chat credential.
@@ -1431,6 +1483,7 @@ that touches one of them when it comes from a chat credential.
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|
 | What a chat does for one category of admin change: `allow`, `ask` or `deny` | `chat_admin_policy.<category>` | `allow` for `data_apps`, `tables`, `jobs_routine`, `knowledge`, `semantic`; `ask` for the other nine | `src.chat_admin_policy.policy_for()` |
+| Whether a chat's reads from untrusted sources are recorded and hold its admin changes (the trust lists below apply only while this is on) | `chat_admin_trust.enabled` | `false` | `app.chat.outside_observer.outside_content_checks_on()` (switch `chat_admin_outside_content`) |
 | MCP sources whose results a chat may read without the conversation becoming untrusted | `chat_admin_trust.trusted_connectors` | `[]` | `app.instance_config.chat_admin_trust()` |
 | MCP sources that read mail | `chat_admin_trust.mail_connectors` | `[]` | same |
 | Sender domains whose mail is trusted | `chat_admin_trust.trusted_email_domains` | the sign-in domains (`auth.allowed_domain`) | same |
@@ -1440,7 +1493,7 @@ The categories are `data_apps`, `tables`, `jobs_routine`, `knowledge`,
 `semantic`, `other_peoples_content`, `ownership_transfers`, `authority_graph`,
 `accounts`, `secrets_and_sign_in`, `instance_config`, `audit_trail`,
 `deletes_and_purges` and `other_admin`. An invalid policy value falls back to
-the category's default. Turning `chat_admin_writes` on is refused while
+the category's default. Admin changes from a chat are unavailable while
 `data_apps.allow_same_origin` is on. List values are lower-cased.
 
 ## Annotated `instance.yaml` examples
@@ -1523,6 +1576,14 @@ server:
 ```
 
 `server.host` was dropped: nothing read it.
+
+### Document source catalog
+
+`document_sources.available_types` lists the reader-scoped document connectors an administrator can configure in Data sources when the instance uses PostgreSQL app state. The supported values are `sharepoint_documents`, `google_drive_documents`, `confluence`, and `domino`. The default is an empty list. Saving a connection defines its Collection and upstream scope. Each reader needs a delegated provider credential for that scope. SharePoint with reader access uses an eligible folder from an existing SharePoint connection and a dedicated destination Collection. The separate `google_drive` service account connection uses Collection grants and has its own setup.
+
+`document_sources.reviewed_manifests` maps up to 500 document source connection IDs to SHA-256 digests of reviewed evidence manifests. The default `{}` approves no manifests. Copy the connection ID from the `source` parameter in the Data sources detail URL. Compute the SHA-256 digest of the manifest's exact file bytes, then stage the file at `${DATA_DIR}/document-evidence/<digest>.json`. In Instance settings → Data sources → Advanced, save the complete map using 64 lowercase hexadecimal characters for each digest. Agnes checks the staged file and source scope for each new or changed approval. After saving, choose **Refresh access** for each reader under **Reader access** on the connection detail.
+
+The writable map replaces the static map as a whole. Remove an entry to revoke its approval. Clearing or resetting this setting saves `{}` and revokes every approval. Changes apply live. See [Reviewed Evidence Manifest](document-sources.md#reviewed-evidence-manifest) for the file format and refresh procedure.
 
 ### Data Source
 

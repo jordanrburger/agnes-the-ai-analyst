@@ -130,7 +130,11 @@ def _catalog_fields(
 
 
 def connection_statuses(
-    user: dict[str, Any], *, is_admin: bool = False, popularity: InstancePopularity | None = None
+    user: dict[str, Any],
+    *,
+    is_admin: bool = False,
+    popularity: InstancePopularity | None = None,
+    only: str | None = None,
 ) -> list[dict[str, Any]]:
     """The caller's per-user MCP sources with their connection state.
 
@@ -141,7 +145,7 @@ def connection_statuses(
     """
     from app.api.mcp_passthrough import _visible_passthrough_tools
     from app.documentation import render_curated
-    from src.repositories import mcp_sources_repo, mcp_user_oauth_tokens_repo, per_user_secrets_repo
+    from src.repositories import mcp_sources_repo, per_user_secrets_repo
 
     granted_ids = {t["source_id"] for t in _visible_passthrough_tools(user)}
     # Caller-relative (`granted_ids`) and source-level (`sourced_ids`) are two
@@ -167,11 +171,13 @@ def connection_statuses(
     for src in without_purchased(mcp_sources_repo().list_all(enabled_only=True)):
         if (src.get("scope") or "shared").lower() != "per_user":
             continue
+        if only is not None and src["id"] != only:
+            continue
         is_oauth = (src.get("auth_method") or "").lower() == "oauth"
         if is_oauth:
-            from app.api.mcp_policy import oauth_connection_usable
+            from app.api.mcp_policy import oauth_connection_usable, oauth_token_for_request
 
-            token_row = mcp_user_oauth_tokens_repo().get(src["id"], user["id"])
+            token_row = oauth_token_for_request(src["id"], user["id"])
             # Same validity rule the server enforces at call time — a lapsed,
             # unrenewable token must show Connect, not a green Connected pill
             # (Devin Review on #1130).

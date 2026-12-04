@@ -90,9 +90,9 @@ caption: The finance overview: real or test funds, what needs action, and spend 
 ```
 
 ```screenshot
-path: /agents (builder, Spending section of one agent)
+path: /agents (agent panel, Spending card of one agent)
 state: an active Spending Mandate of $5 with a task, cap per purchase and expiry; one spender group listed under "Others who may spend from this budget"
-crop: Spending section only
+crop: Spending card only
 caption: A person gives an agent a budget and a task in the agent's Spending section.
 ```
 

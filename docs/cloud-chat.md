@@ -79,10 +79,12 @@ What to do:
   `/api/admin/kai/e2b-key` are gone.
 - The `customer-instance` module no longer runs the engine. Its per-instance
   `kai_agent_*` and `kai_sandbox_*` fields are ignored, the module-level
-  `kai_agent_*` and `kai_sandbox_image` inputs are ignored for one release and
-  then removed, and `chat_provider = "kai-agent"` fails the plan. Delete those
-  inputs from the root module and set `chat_provider = "docker"`. The one
-  exception is `kai_agent_jwt_secret` on a root whose VM ran the engine: it
+  `kai_agent_image`, `kai_sandbox_image`, `kai_agent_model`,
+  `kai_agent_utility_model` and `kai_agent_env` inputs are removed (a root that
+  still passes one fails the plan with an unsupported argument), and
+  `chat_provider = "kai-agent"` fails the plan. Delete those inputs from the
+  root module and set `chat_provider = "docker"`. The one exception is
+  `kai_agent_jwt_secret` on a root whose VM ran the engine: it
   keeps the VM's read access to that secret, which the VM's old startup script
   needs at every boot, so delete it in the apply that recreates the VM with
   `-replace`, or after.
@@ -211,8 +213,7 @@ the chart's text rendering as the element `fallback`), an area chart, which Team
 cannot draw, as an inline PNG (`app/chat/chart_image.py` at zoom 1, quantised to
 32 colours, sent as a `data:` URL of at most 18,000 bytes, else the text
 rendering), code in a `CodeBlock` with a monospace fallback for
-mobile, the answer card (`sources.card` of the `assistant_message` frame, present
-only with the `answer_card` switch on) as an emphasis `Container` with the
+mobile, the answer card (`sources.card` of the `assistant_message` frame) as an emphasis `Container` with the
 label and period, the value in `ExtraLarge` and the change, placed after the
 headline sentence, with the "Based on" line as a subtle note at the end, the suggested questions as `messageBack` buttons that send the question
 back as an ordinary message, and an "Open in web chat" button. A button's data carries
@@ -348,10 +349,12 @@ runaway-conversation guard — ten context windows of re-sent input; the
 per-sender daily spend cap is the cost control. When it trips, the user is
 told the conversation has reached its token budget and to start a new one;
 the reason string surfaces to operators as `max_session_tokens_exhausted`.
-Two kinds of conversation count from a fresh start instead of from their
-first message: an agent's main conversation and topics count from their
-current segment, and a workflow designer conversation (profile
-`workflow-designer`) counts from its last clear. A designer conversation that
+An agent's main conversation and its topics are never refused by this
+budget: they never end, so the per-sender daily spend cap and the agent's
+monthly token budget bound their cost, and reaching the budget only renews
+the conversation's segment (a fresh runtime) before the next turn. A
+workflow designer conversation (profile `workflow-designer`) counts from
+its last clear. A designer conversation that
 has reached the budget is cleared by the server before the socket admits the
 next message, with a divider whose stored part carries
 `reason: "length_limit"`, so the person keeps working in the same
@@ -487,12 +490,13 @@ against `APPROVED_HARNESSES` at boot (unknown explicit values refuse
 chat), passed to the runner as `AGNES_HARNESS`, and resolved there
 against the runner's own id→loop registry (an *inherited* unknown id —
 version-skewed sandbox — degrades to the default with a stderr warning
-instead of crashing). `claude-code` uses the Claude Agent SDK. The optional
+instead of crashing). `claude-code` uses the Claude Agent SDK. The
 `copilot` adapter uses the pinned GitHub Copilot SDK and its native runtime,
-with model requests still passing through the Agnes broker. Select
-`chat.provider: docker` and `chat.harness: copilot`, enable the default-off
-`copilot_conversations` rollout and the existing independent durable-turn,
-durable-agent-job and run-cancellation switches. Saved questions during startup,
+with model requests still passing through the Agnes broker. An unset
+`chat.harness` resolves to `copilot` on Postgres app-state and to `claude-code`
+on DuckDB app-state, and the `copilot_conversations` rollout and the
+independent durable-turn, durable-agent-job and run-cancellation switches are
+on by default. An explicit `chat.harness: claude-code` keeps the Claude engine. Saved questions during startup,
 preparation, model routing and background work belong to this one rollout. Copilot
 requires Postgres with its durable-turn and agent-job schema, plus sandbox
 contract `10` or newer; startup refuses an unsupported or incomplete selection. See
@@ -553,7 +557,11 @@ swap, a pause or a kill no longer retires them, and the Inbox row lives 30
 days. An answer to a parked card starts a resume turn: `user_msg` with
 `approval_resume` and no visible message, for which the runner calls
 `handle_pending_permission_request` instead of sending text; a sharing grant
-for a critical card is given to that new turn. Any other new message
+for a critical card is given to that new turn. When a person answered the
+card, the resume turn records the message of the turn that raised it
+(`origin_message_id` on the parked frame), so it stays that person's verified
+human turn and their approval level keeps applying to the next tool call; an
+answer that no person gave leaves the resume turn without one. Any other new message
 supersedes the parked cards: the manager resolves them as `superseded`, and
 the runner aborts the pending work and prefixes the message with a note that
 names the action and asks the agent to request it again at the end of its
@@ -663,6 +671,13 @@ the `X-Agnes-Mcp-Surface` request header that the server reads on a native
 `tools/list`. `copilot_runtime.canonical_tool` folds `agnes-core` into
 `agnes-foundation`, so approvals, audit, step labels and turn records see the
 same `mcp__agnes-foundation__<tool>` name on both harnesses.
+
+The internal `agnes` stdio server uses the MCP initialize handshake in a
+Copilot sandbox. Copilot probes for the newer protocol before sending
+`initialize`. If loading the source catalog outlasts the probe, Copilot
+sends the handshake on the same connection. Using the handshake protocol
+for this subprocess lets both requests finish on that connection and
+preserves the source instructions loaded at startup.
 
 ### Marketplace plugins in a chat session
 
@@ -1104,6 +1119,8 @@ clone the marketplace, which cannot work from there — the git endpoint is
 PAT-gated, the sandbox deliberately holds no PAT, and the in-sandbox relay
 routes no marketplace path. Shipping the marketplace as files is what makes the
 install offline, and therefore possible.
+`agnes refresh-marketplace`, `agnes update`, `agnes onboard` and `agnes global enable` stop in a
+chat sandbox with that answer (`cli/chat_sandbox.py`); `agnes auth import-token` refuses there.
 
 ### Corporate memory in a chat session
 
@@ -1174,8 +1191,7 @@ archive and the prompt are byte-for-byte what they were.
 
 ### User memory
 
-On by default (`features.chat_user_memory`, `/admin/server-config`);
-needs a Postgres-backed instance and agent profiles.
+Needs a Postgres-backed instance and agent profiles.
 
 The note store is the user's own Memory Notes: memory items in the
 `user:<id>` scope, served as the notebook of the user's default agent. With
@@ -1273,7 +1289,7 @@ off the archive and the tool listing are what they were.
 
 ### Open knowledge questions offered under an answer
 
-Off by default (`memory_question_offers`, needs `corporate_memory_v2`), web
+On while `corporate_memory_v2` is on and agent profiles are available, web
 chat only, both providers. Nothing changes in the runtime: no turn note, no
 rules file, no tool. After a turn ends with an answer, the web chat calls
 `POST /api/chat/{chat_id}/question-offer` with the turn id; the server decides
@@ -1391,8 +1407,7 @@ serves every process in the sandbox, so a script the agent starts reaches the
 broker with no card. The sandbox never holds an API credential. The broker
 mints the replay identity per request, and the foundation tools call the API
 with a token only server-side code holds, so every chat request enters the API
-through code the server controls. With the `chat_admin_writes` rollout switch
-on, an admin's write from the person's own web chat is classified by
+through code the server controls. An admin's write from the person's own web chat is classified by
 `ChatAdminChangeMiddleware` and run, held for a card in the person's browser,
 or refused according to the instance's `chat_admin_policy`, and the broker
 replays an admin-route write on the `main` ticket only for such a chat (the
@@ -1513,7 +1528,7 @@ the very hole this closes.
 
 **A denial with a change.** An `approval_decision` frame with `decision:
 "deny"` may carry `change`, what the person wants instead (up to 4 000
-characters; the WebSocket keeps it only with the `quick_choices` rollout on).
+characters).
 The gate puts it in the deny reason the agent reads: for a plan the agent
 revises the plan, for any other call the agent is told the call was not
 performed and to change it the way the person asked. Both harnesses pass it
@@ -1526,7 +1541,7 @@ says (`runner._DENIAL_PROMPT`, appended on `claude-code` and part of the
 Copilot system message) that a denial naming what the user asked for instead
 carries the person's own words from the card, and the workspace CLAUDE.md's
 "if it is declined, stop" rule makes the same exception. In the web chat the
-plan card's **Change the plan** box and, with `quick_choices` on, the
+plan card's **Change the plan** box and the
 **Something else** box under an ordinary approval card send it.
 
 The gate is armed on every surface. Whether a given request can be
@@ -1564,9 +1579,20 @@ connection scope are still enforced where the call is forwarded. On the
 DuckDB app-state backend the table does not exist, and the lookup quietly
 finds nothing.
 
+A `Surface.API` session is never offered a passthrough tool it could only be
+refused: `GET /api/mcp/passthrough/tools`, called by the sandbox's stdio
+server with the session's chat JWT, leaves out every tool that would raise a
+card (not marked read-only by an admin, a Slack send, or critical while
+`approval_levels` is on) and that
+no `tool:` / `source:` approval of the agent covers, unless the owner's
+approval level for the agent is `everything` (criticals and Slack sends are
+left out then too). The run never ends on a denied passthrough call; a
+failure of this lookup lists every tool as before
+(`tool_approvals.unattended_refused_tool_ids`).
+
 **Tools an admin marked read-only.** The runner gate treats every
 connected-service (passthrough) tool as a write, so each call raises a card.
-With the rollout switch `chat_passthrough_read_only_autoallow` on, the
+The
 manager answers such a request `allow` without a card when its name maps to
 exactly one enabled tool of an enabled source whose registry row has
 `mutating = false` and `admin_read_only = true` — the row an admin set
@@ -1858,8 +1884,44 @@ all deliberate:
   old sandbox or raises a refusal; a released or taken-over claim raises
   `ChatOwnedElsewhere`. A live runner
   that has not paused is not replaced: a message to it is refused when its
-  snapshot is stale, as is any failure of the check itself (no marketplace
-  identity, an unreadable record, a stored fingerprint that is not a string).
+  snapshot is stale.
+- An unreadable or invalid launch record (a foreign or corrupt snapshot file, a
+  fingerprint that is not a string) counts as stale, not as a refusal. The
+  snapshot also records the launch identity (`user:<email>` or
+  `agent:<agent id>:<owner id>`); an agent that moved to a new owner, or a
+  run-as change, makes it stale, so the conversation continues on a fresh
+  sandbox under the new account.
+- When the marketplace identity cannot be resolved (the session's account or
+  the agent's owner deactivated or gone, the agent deleted, or the check itself
+  failing), the check raises `MarketplaceIdentityUnavailable` with that cause.
+  A deleted agent (`agent_unavailable`) is refused with `agent_deleted`
+  (`SessionAgentDeleted`) on the chat WebSocket and `/api/chat` routes, which
+  the web and iOS show read-only, since no choice can make that conversation
+  answer again. The agent-session API (`/api/v1/sessions/{id}/…`) stops
+  earlier: `require_session_principal` answers `404 session_not_found` for a
+  deleted agent's conversation. For every other cause the manager
+  refuses with `session_plugins_unverifiable`, a recoverable
+  refusal carrying `cause`, `fixed_by` and `actions` on the WebSocket error
+  frame and the 409 bodies. `actions` comes from the cause
+  (`_PLUGIN_CHECK_CAUSES`): `continue_without_plugins` and `retry`, except
+  `agent_owner_unavailable`, which offers only `retry`, because the agent
+  stays paused (`agent_run_block` → `agent_owner_deactivated`) and its next
+  turn would be refused anyway. Every surface (web notice, Slack/Teams reply,
+  CLI hint) offers continue-without-plugins only when `actions` lists it. A conversation on a computer in that state keeps `session_plugins_changed`, because the computer's home folder keeps its plugins across a respawn.
+  `POST /api/chat/sessions/{id}/continue-without-plugins` (CLI
+  `agnes chat sessions continue-without-plugins`, MCP
+  `chat_continue_without_plugins`) writes `native_runtime/<chat_id>.without-plugins`,
+  or answers 409 `agent_owner_deactivated` without writing it when the
+  conversation's agent is paused for its owner, and 409 `agent_deleted` when
+  the agent was deleted.
+  While it exists and the identity is unresolved, a runner launched with an
+  empty marketplace (snapshot fingerprint `""`) passes, a paused runner with
+  plugins is replaced through the stale branch, and an idle live runner with
+  plugins is replaced at the turn boundary (`_respawn_native_runner_for_profile_change`);
+  the replacement exports nothing because the identity is unresolved. The first
+  check that resolves the identity again deletes the marker, so the next fresh
+  sandbox gets the plugins back. A live runner launched without plugins keeps
+  running after that, since it cannot load a revoked plugin.
 
 After a host reboot, the next attach to a paused session produces a *fresh*
 sandbox seeded with the restored-conversation transcript — the same path a
@@ -2492,7 +2554,7 @@ chat:
   three tiers are all Claude models or all named providers' models that speak
   one wire: `openai_compat` and `vertex` providers share Chat Completions and
   can be combined, an `openai` provider (Responses) only with itself. A tier's
-  `reasoning_effort` (`low`, `medium` or `high`) is sent with that tier's
+  `reasoning_effort` (`none`, `low`, `medium` or `high`) is sent with that tier's
   calls; without it the provider's own `reasoning_effort` applies, and with
   neither the call carries no effort. The Copilot runtime builds every
   request for the light tier's model and the broker changes only the model
@@ -2508,8 +2570,9 @@ chat:
 - **What stays on Claude.** Background runs, through
   `chat.llm.provider`; they are off while the tiers are not Claude models. So
   does a pinned Claude model the engine serves itself, even when a named
-  provider lists the same id, and a model two providers list is served by
-  neither.
+  provider lists the same id. A model listed by two providers can be offered
+  for explicit provider selection in web chat. Defaults and agent pins
+  still need a unique model ID.
 - **The wire.** It follows the provider's kind; an admin does not choose it.
   An `openai_compat` provider is spoken to with the OpenAI Chat Completions
   API: the in-sandbox Copilot runtime sends `POST /chat/completions` to the
@@ -2553,8 +2616,13 @@ chat:
   placeholder thought signature to a tool call in the history that carries
   none, as in a conversation that moved there from another model; Vertex AI
   refuses such a call otherwise (`400`).
-- **Reasoning effort.** `reasoning_effort` on the provider (`low`, `medium` or
-  `high`) is sent with every call for its models. Leave it out for a model
+- **Reasoning effort.** Set `reasoning_effort: none` (**Off** in the provider form)
+  to ask a provider to disable reasoning on a model that supports it. The
+  broker sends this value on initial calls and on calls after tool results.
+  For example, set **Off** for a Qwen deployment behind LiteLLM when it
+  otherwise emits its answer only in the reasoning stream.
+  Use `low`, `medium` or `high` to request a reasoning level. Leave it
+  out for a model
   that takes no reasoning effort; the call then carries a temperature instead.
   A model that requires one of the two refuses the other, and the provider's
   refusal reaches the chat as the turn's error. For a model id it knows, the
@@ -2689,7 +2757,7 @@ What changes when that holds and no Claude credential exists:
   (`chat.copilot.choice.models`) refuses a Claude model added while chat has
   no Claude provider, with `422 chat_no_claude_provider` on that field. An
   agent create or a change of its `model` to a Claude model is refused with the
-  same code and reason; the agent builder has no model picker, so the refusal
+  same code and reason; the agent panel has no model picker, so the refusal
   is the only place this shows. `claude_model_refusal` in
   `app/api/server_config_ai_providers.py` decides it.
 - **Provider list.** The AI provider list drops chat's own Anthropic row
@@ -2709,8 +2777,8 @@ off, start-up, saves and pickers behave as before.
 
 ## A person's model choice (Copilot engine)
 
-On the Copilot engine a person holds one of their web conversations to a model
-an admin allowed:
+On the Copilot engine a person can choose a model and provider for one of
+their web conversations from the models an admin allows:
 
 ```yaml
 chat:
@@ -2722,14 +2790,18 @@ chat:
 - **What can be chosen.** The entries of `chat.copilot.choice.models` the
   engine can serve now: the Claude models it serves itself and the models
   [named providers serve to chat](#llm-provider-a-named-providers-model-copilot-engine).
-  `GET /api/chat/models` lists them. An entry no provider serves is refused
+  `GET /api/chat/models` lists the provider and model pairs in `choices`.
+  Models listed by multiple providers have one option per provider. An
+  entry no provider serves is refused
   on save (`copilot_policy_invalid`); one whose provider is removed later, or
   whose switch is turned off, is left out of the list.
-- **Setting it.** `PUT /api/chat/sessions/{chat_id}/model` with `{model}`
-  sets the choice and `{model: null}` clears it; `POST /api/chat/sessions`
-  takes `model` for a new conversation; `agnes chat sessions model <chat_id>
-  [<model> | --auto]` does the same from a terminal. The choice is stored on
-  the conversation (`chat_sessions.model`).
+- **Setting it.** `PUT /api/chat/sessions/{chat_id}/model` and
+  `POST /api/chat/sessions` take `model` and `model_provider`. Clients can
+  omit `model_provider` for an unambiguous model. Sending `{model: null}`
+  clears the choice. From a terminal,
+  `agnes chat sessions model <chat_id> <model> --provider <name>` picks
+  a pair and `agnes chat sessions model <chat_id> --auto` clears it. Both
+  fields are stored on the conversation.
 - **What it does.** The conversation runs on the chosen model as one fixed
   model, exactly like an agent that pins it: no automatic model tiers
   and no background runs, and the broker refuses its model calls for
@@ -2752,9 +2824,10 @@ chat:
   not listed. Clearing is accepted in all of those. A change and a clear
   both answer `409 turn_in_progress` while a reply is running, because the
   broker would refuse the rest of that reply.
-- **A stored choice that no longer applies** (the Copilot engine turned off, the
-  model taken off the list) is ignored, not refused: the conversation runs as
-  if none were set, and the list reports `model: null`.
+- **A stored pair that is no longer available** stays selected. Choose
+  another pair or **Automatic** to continue. An older choice with only the
+  model ID also asks for a provider when several providers serve the ID.
+  Turning off Copilot stops applying conversation choices.
 - **The cache.** A provider keeps a conversation's prefix cached for a few
   minutes after a reply, and another model cannot use that cache: the first
   message after a change resends the whole conversation at full price.
@@ -2822,12 +2895,19 @@ return to light for routine work. The internal `request_model_tier` tool
 selects a tier for the next provider request within the same native turn;
 it neither starts another user turn nor repeats a completed business tool.
 It adds no separate classifier inference. The default tier settings under
-`chat.copilot.routing` are Haiku 5.5/low, Sonnet 5.5/medium and Opus 5.5/high;
+`chat.copilot.routing` are Opus 5.5/high for all three tiers, and
+`chat.copilot.conversation` and `chat.copilot.work` default to Opus 5.5/high
+too, so an instance that sets nothing runs every conversation on Opus 5.5.
+Tiered routing starts when an administrator sets the tiers to different
+models, such as Haiku 5.5/low, Sonnet 5.5/medium and Opus 5.5/high;
 the tiers can be named providers' models instead, see
 [a named provider's model](#llm-provider-a-named-providers-model-copilot-engine).
 All requests retain adaptive thinking and the native message history,
 including opaque signed thinking blocks. An explicit agent model disables
-automatic choice. The maximum number of accepted tier requests is eight
+automatic choice. An agent pinned to a Claude model the Copilot engine does not
+run (an older Claude, or Fable) runs on the Claude 5.5 model of its family:
+Haiku on Haiku 5.5, Sonnet on Sonnet 5.5, everything else on Opus 5.5. A pin
+that is neither such a model nor a named provider's model counts as no pin. The maximum number of accepted tier requests is eight
 per turn by default; requests from the same provider round choose the
 strongest tier, and a later round can downgrade. Routing state resets on
 the next turn and Stop.
@@ -2925,8 +3005,9 @@ until started preparation has settled and does not start a runner afterward.
 This ownership covers these preparation bundles, not every older
 asynchronous staging callback in the sandbox lifecycle.
 
-For a fresh managed single-user Web session using the Docker Copilot harness,
-this gated path can omit the unused personal marketplace export. The session
+When a managed single-user Web session needs a new Docker Copilot sandbox,
+this path omits the unused personal marketplace export, including when a
+previous start already created the session directory. The session
 receives its own current scoped marketplace, with a mandatory refresh and
 fingerprint check before spawn. Workspace initialization, feature skills and
 corporate memory still reconcile; other workspace callers keep their existing
@@ -3347,7 +3428,9 @@ The worker uses the existing durable agent-job queue and a fixed model at high
 reasoning effort before API automatic-light or tools-runtime dispatch. The
 model is the agent's pinned model when it has one (which must be a Claude
 model), otherwise the live `chat.copilot.background_run_model` (default
-`claude-opus-5-5`), chosen at admission and kept for the run. A PG-only
+`claude-opus-5-5`). The worker keeps that admission-time policy for the whole
+run, including when its parent switches to a named provider. The parent can
+still send updates to that run. A PG-only
 lineage receipt preserves admission deduplication after terminal cleanup,
 retains retry-session identities for cost floors and binds result delivery.
 Permanent chat or account deletion scrubs identifying bindings and update

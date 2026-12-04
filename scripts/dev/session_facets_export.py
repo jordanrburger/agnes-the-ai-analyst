@@ -134,7 +134,7 @@ def switch_state() -> dict:
         from app.instance_config import feature_enabled, get_value
 
         state["session_analysis_enabled"] = feature_enabled(
-            "session_analysis", "enabled", env_var="AGNES_SESSION_ANALYSIS_ENABLED", default=False
+            "session_analysis", "enabled", env_var="AGNES_SESSION_ANALYSIS_ENABLED", default=True
         )
         state["clustering_enabled"] = feature_enabled(
             "session_analysis",

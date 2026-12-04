@@ -1,0 +1,8 @@
+{
+  "apply": [
+    "0728_brain_test_data",
+    "0729_brain_test_held",
+    "0730_brain_score_stories"
+  ],
+  "stamp": "0731_ontology_draft_auto"
+}

@@ -12,12 +12,19 @@ from src.personal_agent.settings import setting
 log = logging.getLogger(__name__)
 
 EXHAUSTED_KIND = "personal_agent_budget"
-EXHAUSTED_TITLE = "Your artifact agent: budget used up"
+
+
+def _exhausted_title() -> str:
+    from src.personal_agent.delivery import inbox_title
+
+    return inbox_title(suffix=": budget used up")
+
+
 EXHAUSTED_BODY = (
-    "Your artifact agent has no budget left for another wake this month. "
+    "Artifact updates have no budget left for another check this month. "
     "Changes wait and are handled when the budget is raised or on the 1st."
 )
-EXHAUSTED_URL = "/me/personal-agent"
+EXHAUSTED_URL = "/me/artifact-updates"
 
 
 def _money(value: float | Decimal) -> Decimal:
@@ -142,7 +149,7 @@ def notify_exhausted(user_id: str, now: datetime | None = None) -> None:
             user_id,
             {
                 "kind": EXHAUSTED_KIND,
-                "title": EXHAUSTED_TITLE,
+                "title": _exhausted_title(),
                 "body": EXHAUSTED_BODY,
                 "event_key": f"{EXHAUSTED_KIND}:{period}",
                 "url": EXHAUSTED_URL,

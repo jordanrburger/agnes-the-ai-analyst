@@ -86,3 +86,10 @@ class TicketPgRepository:
     def revoke_session(self, session_id: str) -> None:
         with self._engine.begin() as conn:
             _revoke_session_tickets(conn, session_id)
+
+    def purge_expired(self, session_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("DELETE FROM chat_broker_tickets WHERE session_id = :session_id AND expires_at <= :now"),
+                {"session_id": session_id, "now": datetime.now(timezone.utc)},
+            )

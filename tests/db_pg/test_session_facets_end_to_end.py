@@ -292,6 +292,7 @@ def _run_chat_driver(monkeypatch):
             "max_concurrent": 2,
         },
     )
+    monkeypatch.setattr(mod, "get_memory_config", lambda: None)
     extractor = ScriptedExtractor()
     monkeypatch.setattr(llm_mod, "create_routed_extractor", lambda *_a, **_k: extractor)
     return mod.run_session_facets({}), extractor

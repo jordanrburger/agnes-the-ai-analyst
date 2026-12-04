@@ -35,6 +35,8 @@ import {
 import type { FeatureNews, FeatureNewsEntry } from '../../features/agnes-features/types'
 import { pluralize } from '../../patterns/pluralize'
 import { useUrlSearchTerm } from '../../patterns/listState'
+import { useValidatedSearch } from '../../useValidatedSearch'
+import { useBrand } from '../../brand'
 
 export const Route = createFileRoute('/features/whats-new')({
   validateSearch: validateTimelineSearch,
@@ -65,8 +67,9 @@ function pluralChanges(count: number): string {
 }
 
 function WhatsNewTimelineRoute() {
+  const brand = useBrand()
   const { api, bootstrap } = Route.useRouteContext()
-  const search = Route.useSearch()
+  const search = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
   const client = useMemo(() => agnesFeaturesApi(api), [api])
   const news = useQuery<FeatureNews>({
@@ -74,7 +77,7 @@ function WhatsNewTimelineRoute() {
     queryFn: () => client.news(),
   })
   const today = useMemo(() => new Date(), [])
-  const { term, setTerm } = useUrlSearchTerm()
+  const { term, setTerm } = useUrlSearchTerm('q', { search })
 
   useEffect(() => {
     document.title = `What's new — ${bootstrap.instance.brand}`
@@ -153,9 +156,9 @@ function WhatsNewTimelineRoute() {
   return (
     <IndexPage<FeatureNewsEntry>
       header={{
-        eyebrow: 'Agnes features',
+        eyebrow: `${brand.full} features`,
         title: "What's new",
-        subtitle: 'What changed in Agnes, by feature area. Pick a period to see what you missed.',
+        subtitle: `What changed in ${brand.full}, by feature area. Pick a period to see what you missed.`,
       }}
       secondaryAction={{ label: 'Formal changelog', href: '/whats-new' }}
       views={

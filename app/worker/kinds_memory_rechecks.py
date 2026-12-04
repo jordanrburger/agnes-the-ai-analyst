@@ -38,14 +38,14 @@ def run_corporate_memory_rechecks(payload: dict) -> dict:
     from app.chat.check_executor import ChatTurnExecutor
     from app.worker.kinds_corporate_memory import _build_extractor
     from app.worker.kinds_memory_checks import _catalog
-    from src.corporate_memory.recheck_runner import backfill_on, run_rechecks
+    from src.corporate_memory.recheck_runner import run_rechecks
 
     runner = ensure_memory_check_runner_user()
     stats = run_rechecks(
         executor=ChatTurnExecutor(manager, loop),
         deadline=time.monotonic() + RECHECK_TICK_BUDGET_SECONDS,
         extractor=_build_extractor(),
-        catalog=_catalog(runner) if backfill_on() else None,
+        catalog=_catalog(runner),
     )
     if stats.get("checked") or stats.get("stale_retire_proposals"):
         from app.services.admin_queue_notify import refresh_waiting_counts

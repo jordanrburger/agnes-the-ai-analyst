@@ -1,0 +1,12 @@
+{
+ "name": "artifact-comments-loading",
+ "description": "Artifact comments: listing the threads takes 8 seconds",
+ "rules": [
+  {
+   "method": "GET",
+   "path": "/api/artifacts/[^/]+/comments",
+   "match": "regex",
+   "delay_ms": 8000
+  }
+ ]
+}

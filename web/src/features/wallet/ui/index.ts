@@ -14,7 +14,7 @@ export {
 } from './ControlResult'
 export { CopyButton, CopyIdButton, type CopyButtonProps } from './CopyButton'
 export {
-  BASIS_TEXT,
+  basisText,
   DOCUMENTATION_PATH,
   METRIC_DEFINITIONS,
   type MetricBasis,
@@ -22,11 +22,11 @@ export {
   type MetricId,
 } from './definitions'
 export { ExposureFacts, type ExposureFactsProps } from './ExposureFacts'
+export { personLabel } from '../../../patterns/personLabel'
 export {
   AgentName,
   PersonName,
   agentLabel,
-  personLabel,
   type AgentNameProps,
   type PersonNameProps,
 } from './Identity'

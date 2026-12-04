@@ -180,6 +180,58 @@ def test_put_is_per_user_scoped(seeded_app_both):
     assert r.json()["has_secret"] is False
 
 
+def test_a_token_saved_while_the_source_address_changes_is_refused(seeded_app_both, monkeypatch):
+    import app.api.mcp_user_secrets as mcp_user_secrets
+    from src.repositories import mcp_sources_repo, per_user_secrets_repo
+
+    source_id = _seed_source(scope="per_user")
+    build = mcp_user_secrets.per_user_secrets_repo
+
+    def repoint_then_build():
+        row = mcp_sources_repo().get(source_id)
+        kept = {k: v for k, v in row.items() if k not in ("created_at", "updated_at", "url")}
+        assert mcp_sources_repo().update(**kept, url="https://moved.notion.example/v1")
+        return build()
+
+    monkeypatch.setattr(mcp_user_secrets, "per_user_secrets_repo", repoint_then_build)
+    r = seeded_app_both["client"].put(
+        f"/api/mcp/sources/{source_id}/my-secret",
+        json={"value": "secret-token-abc"},
+        headers={"Authorization": f"Bearer {seeded_app_both['analyst_token']}"},
+    )
+
+    assert r.status_code == 409, f"[{seeded_app_both['backend']}] {r.text}"
+    assert r.json()["detail"] == "mcp_source_changed"
+    assert per_user_secrets_repo().list_for_source(source_id) == []
+
+
+def test_an_address_change_that_loses_to_another_update_keeps_the_token(seeded_app_both, monkeypatch):
+    import app.api.admin_mcp as admin_mcp
+    from src.repositories import mcp_sources_repo, per_user_secrets_repo
+
+    source_id = _seed_source(scope="per_user")
+    per_user_secrets_repo().upsert(source_id, "analyst1", "secret-token-abc")
+    validate = admin_mcp.validate_source_fields
+
+    def rename_then_validate(**fields):
+        row = mcp_sources_repo().get(source_id)
+        kept = {k: v for k, v in row.items() if k not in ("created_at", "updated_at", "name")}
+        assert mcp_sources_repo().update(**kept, name="renamed")
+        validate(**fields)
+
+    monkeypatch.setattr(admin_mcp, "validate_source_fields", rename_then_validate)
+    r = seeded_app_both["client"].put(
+        f"/api/admin/mcp-sources/{source_id}",
+        json={"url": "https://moved.notion.example/v1"},
+        headers={"Authorization": f"Bearer {seeded_app_both['admin_token']}"},
+    )
+
+    assert r.status_code == 409, f"[{seeded_app_both['backend']}] {r.text}"
+    assert r.json()["detail"] == "mcp_source_changed"
+    assert per_user_secrets_repo().has(source_id, "analyst1") is True
+    assert mcp_sources_repo().get(source_id)["name"] == "renamed"
+
+
 def test_delete_drops_secret(seeded_app_both):
     """DELETE removes the caller's secret; GET then reports has_secret=False."""
     client = seeded_app_both["client"]

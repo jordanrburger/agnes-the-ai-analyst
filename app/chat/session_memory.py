@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from app.chat.profiles import live_profile
 from src.corporate_memory.allocation import (
     AGENT,
     ORGANISATION,
@@ -136,7 +137,7 @@ def personal_allowed_on(agent: Mapping | None, person_id: str) -> bool:
 def personal_notes_agent(session: Any, owner: dict | None) -> dict | None:
     from app.chat.user_memory import chat_user_memory_available, personal_mode
 
-    if session is None or getattr(session, "profile", None) or not getattr(session, "agent_id", None):
+    if session is None or live_profile(session) or not getattr(session, "agent_id", None):
         return None
     person = _person(session, owner)
     person_id = str(person.get("id") or "") if person else ""
@@ -177,10 +178,9 @@ def repository_capture_on() -> bool:
 
 
 def _repository_session(session: Any) -> str | None:
+    from src.repositories import use_pg
     from src.source_access.session_audience import REPOSITORY_FULL_ORIGINS
     from src.source_access.session_origin import effective_origin
-
-    from src.repositories import use_pg
 
     session_id = getattr(session, "id", None)
     if not session_id or not use_pg() or not repository_capture_on():
@@ -246,11 +246,12 @@ def _agent_notes(session: Any, agent: dict) -> list[dict]:
 
 
 def organisation_subject(session: Any, owner: dict | None) -> Any:
+    from app.auth.scoring_identity import session_is_scoring
     from app.chat.session_identity import content_principal, narrows_the_caller
 
     if session is None or not getattr(session, "user_email", None):
         return None
-    if getattr(session, "agent_id", None):
+    if getattr(session, "agent_id", None) or session_is_scoring(session):
         if owner is None:
             return None
         principal = content_principal(session, owner)

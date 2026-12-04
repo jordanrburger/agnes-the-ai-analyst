@@ -22,7 +22,7 @@ DATA_TOO_OLD = "data_too_old"
 
 FEATURE_DISABLED = "feature_disabled"
 SQL_ENTRY = "sql_entry"
-TRUNCATED = "truncated"
+ROW_CAP_EXCEEDED = "row_cap_exceeded"
 INVALID_TIME_VALUES = "invalid_time_values"
 INVALID_TIME_CHECK_FAILED = "invalid_time_check_failed"
 
@@ -106,7 +106,22 @@ def load_pinned(query: Query, conn: Any = None) -> tuple[dict[str, Any] | None, 
     approval_id = str((query.pin or {}).get("approval_id") or "")
     if conn is not None:
         return approvals.get_in(conn, approval_id), approvals.metric_in(conn, metric_id)
-    return approvals.get(approval_id), metric_repo().get(metric_id)
+    from src.request_memo import memoized
+
+    approval = memoized(
+        ("metric_approval", approval_id), lambda: approvals.get(approval_id), tables=("metric_approvals",)
+    )
+    metric = memoized(
+        ("metric_definition", metric_id), lambda: metric_repo().get(metric_id), tables=("metric_definitions",)
+    )
+    return approval, metric
+
+
+def load_current(query: Query) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    from src.repositories import metric_approvals_repo, metric_repo
+
+    approval_id = str((query.pin or {}).get("approval_id") or "")
+    return metric_approvals_repo().get(approval_id), metric_repo().get(query.metric_id)
 
 
 def lapse_reason(query: Query, approval: dict[str, Any] | None, metric: dict[str, Any] | None) -> str | None:
@@ -245,8 +260,11 @@ def evaluate(
     has_object: bool,
     now: datetime,
     loaded: tuple[dict[str, Any] | None, dict[str, Any] | None] | None = None,
+    transient: bool = False,
 ) -> dict[str, Any]:
-    verification = _evaluate(query, mode=mode, row=row, has_object=has_object, now=now, loaded=loaded)
+    verification = _evaluate(
+        query, mode=mode, row=row, has_object=has_object, now=now, loaded=loaded, transient=transient
+    )
     verification["data_mode"] = mode
     return verification
 
@@ -259,12 +277,17 @@ def _evaluate(
     has_object: bool,
     now: datetime,
     loaded: tuple[dict[str, Any] | None, dict[str, Any] | None] | None = None,
+    transient: bool = False,
 ) -> dict[str, Any]:
     if query is not None and query.certified is not None:
-        return certified_entries.evaluate(query, row=row, has_object=has_object, now=now, mode=mode)
+        return certified_entries.evaluate(
+            query, row=row, has_object=has_object, now=now, mode=mode, transient=transient
+        )
     if query is None or query.metric is None:
         return _projection(query, "unverified", SQL_ENTRY, now)
     row = row or {}
+    if row.get("truncated"):
+        return _projection(query, "unverified", ROW_CAP_EXCEEDED, now)
     evidence = row.get("evidence")
     if not isinstance(evidence, dict) or evidence.get("kind") != "metric":
         return _projection(query, "unverified", provenance.PROVENANCE_UNKNOWN, now)
@@ -279,12 +302,10 @@ def _evaluate(
 
     if not get_metric_governance_enabled():
         return _projection(query, "unverified", FEATURE_DISABLED, now, evidence, result_id)
-    if not has_object or not result_id:
+    if not has_object or not (result_id or transient):
         return _projection(query, "unverified", provenance.PROVENANCE_UNKNOWN, now, evidence)
     if evidence.get("unverified"):
         return _projection(query, "unverified", str(evidence["unverified"]), now, evidence, result_id)
-    if row.get("truncated"):
-        return _projection(query, "unverified", TRUNCATED, now, evidence, result_id)
     expires = evidence.get("expires_at")
     if not expires:
         return _projection(query, "unverified", provenance.PROVENANCE_UNKNOWN, now, evidence, result_id)
@@ -297,9 +318,13 @@ def _evaluate(
 
 
 def unavailable(query: Query | None, now: datetime) -> dict[str, Any]:
+    return labelled(query, "unverified", provenance.PROVENANCE_UNKNOWN, now)
+
+
+def labelled(query: Query | None, status: str, reason: str | None, now: datetime) -> dict[str, Any]:
     if query is not None and query.certified is not None:
-        return certified_entries.projection(query, "unverified", provenance.PROVENANCE_UNKNOWN, now)
-    return _projection(query, "unverified", provenance.PROVENANCE_UNKNOWN, now)
+        return certified_entries.projection(query, status, reason, now)
+    return _projection(query, status, reason, now)
 
 
 def withholds_rows(verification: dict[str, Any]) -> bool:

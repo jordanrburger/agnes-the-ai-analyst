@@ -43,6 +43,7 @@ interface PickerProps<T> {
   options: T[] | undefined
   optionKey: (option: T) => string
   optionLabel: (option: T) => string
+  optionTitle?: (option: T) => string | undefined
   onPick: (option: T) => void
 }
 
@@ -56,6 +57,7 @@ function Picker<T>({
   options,
   optionKey,
   optionLabel,
+  optionTitle,
   onPick,
 }: PickerProps<T>) {
   const hintId = `${id}-hint`
@@ -79,6 +81,7 @@ function Picker<T>({
             <li key={optionKey(option)}>
               <ButtonInline
                 type="button"
+                title={optionTitle?.(option)}
                 onClick={() => {
                   onPick(option)
                   onTerm('')
@@ -132,6 +135,7 @@ function statesFromSelection(selection: FacetSelection): PaymentState[] | undefi
 interface Chip {
   key: string
   label: string
+  title?: string
   remove: PurchaseSearch
 }
 
@@ -140,9 +144,11 @@ function filterChips(search: PurchaseSearch, names: FilterNames): Chip[] {
   for (const key of ['user', 'agent', 'merchant', 'mandate'] as const) {
     const id = search[key]
     if (!id) continue
+    const name = names[key]?.[id] ?? (key === 'user' ? undefined : id)
     chips.push({
       key,
-      label: `${FILTER_LABEL[key]}: ${names[key]?.[id] ?? id}`,
+      label: name ? `${FILTER_LABEL[key]}: ${name}` : FILTER_LABEL[key],
+      title: key === 'user' ? id : undefined,
       remove: { ...search, [key]: undefined },
     })
   }
@@ -236,6 +242,7 @@ export function PurchaseFilters({
           options={personQuery === null ? undefined : people.data}
           optionKey={(p) => p.id}
           optionLabel={personLabel}
+          optionTitle={(person) => (person.deleted ? person.id : undefined)}
           onPick={(p) => {
             onName('user', p.id, personLabel(p))
             onChange({ ...search, user: p.id })
@@ -289,6 +296,7 @@ export function PurchaseFilters({
                 type="button"
                 variant="secondary"
                 size="small"
+                title={chip.title}
                 aria-label={`Remove filter ${chip.label}`}
                 onClick={() => onChange(chip.remove)}
               >

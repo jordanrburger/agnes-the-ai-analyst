@@ -23,6 +23,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import unicodedata
 from typing import Any
 
 from fastapi import HTTPException
@@ -65,7 +66,8 @@ def _auto_slug(name: str, *, max_length: int = AGENT_SLUG_MAX) -> str:
     collisions on the second such name. Mirrors
     ``app/api/collections.py::_auto_slug``.
     """
-    return _SLUG_RE.sub("-", name.lower()).strip("-")[:max_length].strip("-") or "agent"
+    folded = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode("ascii")
+    return _SLUG_RE.sub("-", folded.lower()).strip("-")[:max_length].strip("-") or "agent"
 
 
 def _slug_tracks_name(slug: str, name: Any, *, allow_legacy: bool = True) -> bool:
@@ -131,7 +133,9 @@ def _draft_slug_rename(before: dict[str, Any], new_name: Any, owner_user_id: str
         # PERMANENT draft the builder happily renames: without this exemption
         # the rule would relocate that address and never freeze it again.
         return None
-    if (before.get("status") or "") != "draft":
+    from src.agent_chat_setup.names import is_placeholder_name
+
+    if (before.get("status") or "") != "draft" and not is_placeholder_name(before.get("name")):
         return None
     current = before.get("slug") or ""
     if not _slug_tracks_name(current, before.get("name")):

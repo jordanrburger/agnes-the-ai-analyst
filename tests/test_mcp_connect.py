@@ -114,12 +114,6 @@ class TestMcpConnectConfig:
         assert body["endpoint_url"] == "http://testserver/api/mcp/sse"
         assert all("agnes-host:8000" not in e["snippet"] for e in body["editors"])
 
-    def test_404_when_connector_ui_is_off(self, seeded_app, monkeypatch):
-        monkeypatch.setattr("app.api.mcp_connect.get_mcp_connector_ui_enabled", lambda: False)
-        r = self._get(seeded_app)
-        assert r.status_code == 404
-        assert r.json()["detail"] == "mcp_connector_ui_disabled"
-
 
 class TestMcpConnectPage:
     """GET /mcp-connect — page renders for authenticated users."""

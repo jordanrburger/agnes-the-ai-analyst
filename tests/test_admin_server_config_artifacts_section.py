@@ -82,6 +82,7 @@ def test_artifacts_is_editable_for_the_review_model_and_status_bars(seeded_app):
         "mcp_fetch_tools",
         "readable_link",
         "admin_overview",
+        "prepared_numbers",
     }
     assert fields["external_access"]["kind"] == "select"
     assert fields["external_access"]["options"] == ["allow", "deny"]
@@ -90,6 +91,7 @@ def test_artifacts_is_editable_for_the_review_model_and_status_bars(seeded_app):
     assert set(fields["object_store"]["fields"]) == {"endpoint_url", "region"}
     live_data_caps = {
         "max_rows_per_query",
+        "max_parameters_per_query",
         "max_result_bytes",
         "max_refreshes_per_day",
         "viewer_query_concurrency_per_reader",
@@ -213,6 +215,11 @@ def test_saving_usage_telemetry_resumes_a_paused_flush(seeded_app, monkeypatch):
         pytest.param({"limits": {"max_rows_per_query": 50001}}, id="limits-6"),
         pytest.param({"limits": {"max_rows_per_query": 0}}, id="limits-7"),
         pytest.param({"limits": {"max_result_bytes": 33554433}}, id="limits-8"),
+        pytest.param({"limits": {"publish_row_check_s": 90}}, id="row-check-0"),
+        pytest.param({"limits": {"publish_row_check_s": 0}}, id="row-check-1"),
+        pytest.param({"limits": {"max_parameters_per_query": 0}}, id="parameters-0"),
+        pytest.param({"limits": {"max_parameters_per_query": 101}}, id="parameters-1"),
+        pytest.param({"limits": {"max_parameters_per_query": True}}, id="parameters-2"),
         pytest.param({"limits": {"max_html_bytes": 1048575}}, id="html-0"),
         pytest.param({"limits": {"max_html_bytes": 104857601}}, id="html-1"),
         pytest.param({"limits": {"max_html_bytes": True}}, id="html-2"),
@@ -323,7 +330,6 @@ def test_an_empty_model_falls_back_to_the_ai_model(seeded_app):
 @pytest.mark.parametrize(
     "patch",
     [
-        {"enabled": True},
         {"host": "hub.example.com"},
         {"code_review": {"enabled": False}},
         {"code_review": {"timeout_seconds": 5}},
@@ -567,6 +573,16 @@ def test_saved_viewer_query_concurrency_is_read_by_the_next_refresh(seeded_app, 
     )
     assert _viewer_query_concurrency() == (4, 8)
     assert instance_config.artifacts_limits()["max_rows_per_query"] == 5000
+
+
+@pytest.mark.parametrize("value", ["20s", 90, 0, True, [5]])
+def test_a_malformed_publish_row_check_deadline_falls_back_to_the_default(monkeypatch, value):
+    from app import instance_config
+
+    monkeypatch.setattr(instance_config, "_instance_config", {"artifacts": {"limits": {"publish_row_check_s": value}}})
+    limits = instance_config.artifacts_limits()
+    assert limits["publish_row_check_s"] == 20
+    assert limits["max_rows_per_query"] == 5000
 
 
 def test_a_saved_form_response_cap_is_used_by_the_next_call_without_a_restart(seeded_app):

@@ -78,6 +78,8 @@ class PushDelivery(Base):
     notification_id: Mapped[str | None] = mapped_column(String, nullable=True)
     generation: Mapped[int | None] = mapped_column(Integer, nullable=True)
     summarized: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    decide: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    card_summary: Mapped[str | None] = mapped_column(String, nullable=True)
 
     __table_args__ = (
         Index(

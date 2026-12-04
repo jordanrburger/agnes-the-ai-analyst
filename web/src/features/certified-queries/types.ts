@@ -38,4 +38,5 @@ export interface ParamDeclaration {
   allowed?: unknown[] | null
   min?: unknown
   max?: unknown
+  format?: string | null
 }

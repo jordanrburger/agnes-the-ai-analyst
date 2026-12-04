@@ -5,13 +5,22 @@ from __future__ import annotations
 import ipaddress
 import logging
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import yaml
 
+from app.auth.scoring_identity import is_scoring_runner
 from app.auth.system_users import is_check_runner
-from app.instance_config import coerce_flag_value, get_memory_config, get_value
+from app.instance_config import (
+    BRAIN_SCORE_PARALLEL_BOUNDS,
+    coerce_flag_value,
+    get_instance_brand_short,
+    get_memory_config,
+    get_value,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -438,6 +447,8 @@ def concurrency_cap(config: ChatConfig) -> int:
 
 def concurrency_cap_for(config: ChatConfig, user_email: str) -> int:
     cap = concurrency_cap(config)
+    if is_scoring_runner(user_email):
+        return max(cap, BRAIN_SCORE_PARALLEL_BOUNDS[2])
     if not is_check_runner(user_email):
         return cap
     memory = get_memory_config() or {}
@@ -445,11 +456,13 @@ def concurrency_cap_for(config: ChatConfig, user_email: str) -> int:
 
 
 def daily_spend_cap_for(config: ChatConfig, user_email: str) -> float:
-    return 0.0 if is_check_runner(user_email) else float(config.daily_anthropic_spend_usd)
+    if is_check_runner(user_email) or is_scoring_runner(user_email):
+        return 0.0
+    return float(config.daily_anthropic_spend_usd)
 
 
 def daily_topup_usd(user_email: str) -> float:
-    if not user_email or is_check_runner(user_email):
+    if not user_email or is_check_runner(user_email) or is_scoring_runner(user_email):
         return 0.0
     from datetime import UTC, datetime
 
@@ -533,6 +546,15 @@ def _resolve_chat_provider(raw: dict) -> str:
     return _raw_str(raw, "provider", "docker")
 
 
+def _resolve_chat_harness(raw: Mapping[str, Any]) -> str:
+    explicit = _raw_str(dict(raw), "harness", "")
+    if explicit:
+        return explicit
+    from src.repositories import use_pg
+
+    return "copilot" if use_pg() else "claude-code"
+
+
 def _main_ai_section(data: dict) -> dict:
     from app.instance_config import _deep_merge, load_instance_config
 
@@ -546,11 +568,9 @@ def _main_ai_section(data: dict) -> dict:
     return _deep_merge(base, own) if isinstance(own, dict) else base
 
 
-def _llm_route(data: dict, raw: dict):
+def _llm_route(data: dict, llm: dict):
     from app.chat.llm_main import PROVIDER, chat_llm_route
 
-    value = raw.get("llm")
-    llm: dict = value if isinstance(value, dict) else {}
     following = _raw_str(llm, "provider", "anthropic").lower() == PROVIDER
     return chat_llm_route(llm, _main_ai_section(data) if following else {})
 
@@ -563,11 +583,14 @@ def load_chat_config(instance_yaml: Path) -> ChatConfig:
             # infra-pinned provider — without this the first boot ran the
             # default provider regardless of the deployment env.
             provider=_resolve_chat_provider({}),
+            harness=_resolve_chat_harness({}),
             approvals_enabled=_resolve_chat_approvals({}),
         )
     data = yaml.safe_load(instance_yaml.read_text()) or {}
     raw = data.get("chat", {}) or {}
-    route = _llm_route(data, raw)
+    value = raw.get("llm")
+    llm = value if isinstance(value, dict) else {}
+    route = _llm_route(data, llm)
     detach_linger_seconds = _raw_int(raw, "detach_linger_seconds", 60)
     max_session_tokens = _raw_int(raw, "max_session_tokens", 2_000_000)
     if 0 < max_session_tokens <= LOW_SESSION_TOKEN_BUDGET:
@@ -585,7 +608,7 @@ def load_chat_config(instance_yaml: Path) -> ChatConfig:
     return ChatConfig(
         enabled=_resolve_chat_enabled(raw),
         provider=_resolve_chat_provider(raw),
-        harness=_raw_str(raw, "harness", "claude-code"),
+        harness=_resolve_chat_harness(raw),
         concurrency_per_user=_raw_int(raw, "concurrency_per_user", DEFAULT_CONCURRENCY_PER_USER),
         idle_ttl_seconds=_raw_int(raw, "idle_ttl_seconds", 30 * 60),
         per_tool_call_seconds=_raw_int(raw, "per_tool_call_seconds", 90),
@@ -617,7 +640,7 @@ def load_chat_config(instance_yaml: Path) -> ChatConfig:
         # — see ChatConfig.idle_grace_seconds's docstring.
         idle_grace_seconds=_raw_int(raw, "idle_grace_seconds", detach_linger_seconds),
         paused_ttl_seconds=_raw_int(raw, "paused_ttl_seconds", 7 * 24 * 3600),
-        llm_auth=_raw_str(raw.get("llm") or {}, "auth", "api_key").lower(),
+        llm_auth=_raw_str(llm, "auth", "api_key").lower(),
         llm_provider=route.provider,
         vertex_project_id=route.vertex_project_id,
         vertex_region=route.vertex_region,
@@ -910,7 +933,7 @@ def egress_compose_mismatches(cfg: ChatConfig) -> list[str]:
         if host and not sandbox_can_reach_directly(host):
             out.append(
                 f"the sandbox rails URL resolves from {src} to {host!r}, which the internal "
-                "no-route-out network cannot reach directly — sandbox traffic to Agnes will be "
+                f"no-route-out network cannot reach directly — sandbox traffic to {get_instance_brand_short()} will be "
                 f"forced through the egress proxy, so {host!r} must also be in the sidecar's "
                 "EGRESS_ALLOW_HOSTS. Set AGNES_INTERNAL_URL to a container-reachable address "
                 "(e.g. http://app:8000) to keep it off the proxy entirely; it takes precedence "

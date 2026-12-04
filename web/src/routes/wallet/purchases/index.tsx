@@ -13,6 +13,7 @@ import {
 } from '../../../features/wallet/purchases/search'
 import { useWalletShell } from '../../../features/wallet/shell/useWalletShell'
 import { IndexPage } from '../../../patterns'
+import { useValidatedSearch } from '../../../useValidatedSearch'
 
 export const Route = createFileRoute('/wallet/purchases/')({
   validateSearch: validatePurchaseSearch,
@@ -21,7 +22,7 @@ export const Route = createFileRoute('/wallet/purchases/')({
 
 function WalletPurchasesRoute() {
   const { api, bootstrap } = Route.useRouteContext()
-  const search = validatePurchaseSearch(Route.useSearch())
+  const search = validatePurchaseSearch(useValidatedSearch(Route))
   const navigate = Route.useNavigate()
   const client = useMemo(() => purchasesApi(api), [api])
   const fundingUsers = useMemo(() => fundingUsersApi(api), [api])

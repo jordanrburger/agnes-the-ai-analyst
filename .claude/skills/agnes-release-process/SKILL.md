@@ -96,8 +96,10 @@ of hand-editing:
 
 ```bash
 python3 scripts/release_cut.py --version 2026.42.0 --dry-run --json   # inspect the plan first
-python3 scripts/release_cut.py --version 2026.42.0                    # write the cut
 ```
+
+To write a cut by hand, run the guarded recipe in `docs/RELEASING.md`
+§ Emergency path, never `release_cut.py --version` on its own.
 
 With a version that passes the checks, nothing pending (no fragment, empty
 `[Unreleased]`) is a no-op (nothing written, exit 0).
@@ -116,17 +118,27 @@ Agnes is versioned `YYYY.W.P`: the ISO year and week of the cut's date in
 Europe/Prague without a leading zero, then the number of the cut in that week
 from 0. The first cut of week 42 of 2026 is `2026.42.0`, a second one that week
 `2026.42.1`. There is no minor, patch or major bump; a fix is the next cut.
-Dispatch `gh workflow run daily-cut.yml -f version=2026.42.0` (or run
-`scripts/release_cut.py --version 2026.42.0` directly). The script refuses a
+Dispatch `gh workflow run daily-cut.yml -f version=2026.42.0` (or, without
+Actions, the guarded recipe in `docs/RELEASING.md` § Emergency path). The script refuses a
 version that is not `YYYY.W.P`, whose year and week are not today's in
 Europe/Prague, or that is not above the current `pyproject.toml` version. The
 cut ships the entire current `[Unreleased]` content and every fragment. A
 hotfix on `release/YYYY.W` uses `--patch --version YYYY.W.P`: the next patch of
 the branch's version, in its own week, refused on any other branch.
+Once `release/YYYY.W` exists, every later version of that week is such a patch,
+never a cut from `main`: `daily-cut.yml` refuses it, and a cut by hand runs
+`docs/RELEASING.md` § Emergency path, which checks `scripts/ci/release_branch_absent.sh <version>` first and stops when it fails.
+A patch takes the branch's version plus one; if that tag exists, stop and ask. To get more of `main` onto
+one instance before the next week's release, pin a `main` build (a
+`rel-dev-trial-*` manifest on `release_channel = "none"`, preferred when a
+patch would carry too many commits), or let a test instance follow a tag
+(`follow_tag`); `docs/RELEASING.md` § A later version of a week.
 A patch that carries an Alembic revision whose parent is not the release's head
 needs that revision lifted on `main` first, never a plain cherry-pick or a
 re-parent on the release branch only:
-`docs/migrations.md` § A migration a patch release carries.
+`docs/migrations.md` § A migration a patch release carries. For a cherry-pick
+or merge between `main` and another branch that instances deploy from:
+`docs/migrations.md` § A revision on more than one branch.
 
 ## Landing PRs: the merge queue
 

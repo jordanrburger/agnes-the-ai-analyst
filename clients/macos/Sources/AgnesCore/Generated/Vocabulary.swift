@@ -316,7 +316,7 @@ public enum Vocabulary {
   public static let menuMyConnections = "My connections"
   public static let menuWhatAgnesRemembers = "What Agnes remembers"
   public static let menuMyWatches = "My watches"
-  public static let menuYourArtifactAgent = "Your artifact agent"
+  public static let menuYourArtifactAgent = "Artifact updates"
   public static let railAdminTag = "Admin"
   public static let desktopAgentsLede = "An agent is a narrower version of the chat in your sidebar: one role, only the data you give it, only the tools you enable — and never more than you can reach yourself. Build one here and try it in Preview before you mark it ready."
   public static let desktopSettings = "Desktop settings…"
@@ -949,6 +949,21 @@ public enum Vocabulary {
   public static let commentsStale = "This passage has changed"
   public static let commentsClose = "Hide comments"
   public static let commentsLinkUnresolved = "The linked comment could not be found here. These are the comments of this Page."
+  public static let commentsOnSelection = "Comment on selection"
+  public static let commentsSelectedPassage = "Comment on the selected passage"
+  public static let commentsPassagePlaceholder = "Comment on this passage…"
+  public static let commentsWholeDocumentInstead = "Comment on the whole document instead"
+  public static func commentsFromVersion(version: CustomStringConvertible) -> String {
+    "From version \(version)"
+  }
+  public static let commentsShowInText = "Show in text"
+  public static let commentsNotInText = "This passage is not in the text on screen."
+  public static let commentsSeveralInText = "This passage appears more than once in the text on screen, so it is not marked there."
+  public static let commentsNotVisible = "This passage is not visible on screen now. It may be in another language or in a closed section."
+  public static let commentsStaleNotInText = "This passage has changed since the comment was written, so it is not in the text on screen."
+  public static let commentsPassageRefused = "The quoted passage is not in this version's text. Your text is kept."
+  public static let commentsTextUnreadable = "The text on screen could not be read. Comment on the whole document instead."
+  public static let commentsTooLong = "This comment is too long."
 
   /// Spec section 4: the registry a review reads on every addition.
   public static let exceptions: [VocabularyException] = [
@@ -991,7 +1006,7 @@ public enum Vocabulary {
     VocabularyException(key: "menu.my_connections", text: "My connections", rationale: "The web account menu folded My connections into Settings › Connections. The desktop menu keeps its own entry, which opens the same page."),
     VocabularyException(key: "menu.what_agnes_remembers", text: "What Agnes remembers", rationale: "The web account menu folded this into Settings › Memory. The desktop menu keeps its own entry, which opens the same page."),
     VocabularyException(key: "menu.my_watches", text: "My watches", rationale: "The web account menu no longer lists watches; they are reached from Settings › Notifications. The desktop menu keeps its own entry."),
-    VocabularyException(key: "menu.your_artifact_agent", text: "Your artifact agent", rationale: "The web account menu no longer lists the artifact agent; it is reached from Settings › Notifications and the command palette. The desktop menu keeps its own entry."),
+    VocabularyException(key: "menu.your_artifact_agent", text: "Artifact updates", rationale: "The web account menu no longer lists Artifact updates; they are reached from Settings › Notifications and the command palette. The desktop menu keeps its own entry."),
     VocabularyException(key: "rail.admin_tag", text: "Admin", rationale: "The desktop's account block tags an admin; the web sidebar's account row no longer shows a role badge (it truncated the name), and the account menu header still names the role."),
     VocabularyException(key: "desktop.agents_lede", text: "An agent is a narrower version of the chat in your sidebar: one role, only the data you give it, only the tools you enable — and never more than you can reach yourself. Build one here and try it in Preview before you mark it ready.", rationale: "The web's agents.lede closes by pointing at the Schedules page, which the desktop app has no screen for; this is the same sentence without that pointer."),
     VocabularyException(key: "desktop.settings", text: "Desktop settings…", rationale: "The desktop's own CLI path and developer switch; the web has no such screen."),
@@ -1494,5 +1509,18 @@ public enum Vocabulary {
     VocabularyException(key: "comments.stale", text: "This passage has changed", rationale: "The comments inspector beside the native reader, mirroring the iPhone app's comments sheet; the web's comments live on the reader host, which has no catalogued string."),
     VocabularyException(key: "comments.close", text: "Hide comments", rationale: "The comments inspector beside the native reader, mirroring the iPhone app's comments sheet; the web's comments live on the reader host, which has no catalogued string."),
     VocabularyException(key: "comments.link_unresolved", text: "The linked comment could not be found here. These are the comments of this Page.", rationale: "The comments inspector beside the native reader, mirroring the iPhone app's comments sheet; the web's comments live on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.on_selection", text: "Comment on selection", rationale: "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.selected_passage", text: "Comment on the selected passage", rationale: "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.passage_placeholder", text: "Comment on this passage…", rationale: "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.whole_document_instead", text: "Comment on the whole document instead", rationale: "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.from_version", text: "From version {version}", rationale: "A passage comment drafted before a newer version opened is posted to the version the passage was selected in; the line under the quoted passage says which."),
+    VocabularyException(key: "comments.show_in_text", text: "Show in text", rationale: "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.not_in_text", text: "This passage is not in the text on screen.", rationale: "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.several_in_text", text: "This passage appears more than once in the text on screen, so it is not marked there.", rationale: "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.not_visible", text: "This passage is not visible on screen now. It may be in another language or in a closed section.", rationale: "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.stale_not_in_text", text: "This passage has changed since the comment was written, so it is not in the text on screen.", rationale: "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.passage_refused", text: "The quoted passage is not in this version's text. Your text is kept.", rationale: "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.text_unreadable", text: "The text on screen could not be read. Comment on the whole document instead.", rationale: "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."),
+    VocabularyException(key: "comments.too_long", text: "This comment is too long.", rationale: "Commenting on a passage in the native reader, mirroring the iPhone app's passage comments; the web's passage composer (web/src/features/artifact-viewer/CommentsPanel.tsx, app/web/static/artifacts/review.js) lives on the reader host, which has no catalogued string."),
   ]
 }

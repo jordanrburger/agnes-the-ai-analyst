@@ -72,6 +72,8 @@ from cli.error_render import (
     render_response_error,
     validation_errors_text,
 )
+from cli.lib.numbers import FiniteFloat
+from cli.lib.terminal_text import terminal_plain
 from cli.lib.upload_name import safe_upload_name
 from cli.query_hints import chat_session_not_found_hint
 from cli.session_handoff import announce_session
@@ -166,8 +168,8 @@ chat_app = typer.Typer(
     help="Streaming terminal chat with a composed agent, plus the skills/commands catalog.",
     epilog=(
         'Usage: agnes chat [<slug>] [--once "<prompt>" [--json]]\n\n'
-        "Without <slug>, agnes chat talks to your Chief of Staff, the personal "
-        "agent bound to you.\n\n"
+        "Without <slug>, agnes chat talks to your Default agent, the agent that "
+        "works for you.\n\n"
         "Starts an interactive REPL against agent <slug> over its streaming "
         "session API; --once sends one prompt non-interactively (scriptable) "
         "and exits. If <slug> collides with a subcommand name (e.g. an agent "
@@ -2050,6 +2052,14 @@ def _render_unknown_completion(result: TurnResult, session_id: str) -> None:
         typer.echo(f"Full traceback: {exc.logfile_path}", err=True)
 
 
+def _plugins_unverifiable_hint(session_id: str | None) -> str:
+    target = session_id or "<conversation id>"
+    return (
+        f"\n  To continue without plugins: agnes chat sessions continue-without-plugins {target}"
+        "\n  Then send your message again. To retry the check, just send it again."
+    )
+
+
 def _render_turn_error(result: TurnResult, *, session_id: str | None = None) -> None:
     if session_id is not None and _turn_outcome(result) is _TurnOutcome.UNKNOWN:
         _render_unknown_completion(result, session_id)
@@ -2062,6 +2072,13 @@ def _render_turn_error(result: TurnResult, *, session_id: str | None = None) -> 
                 "\n  A previous turn on this session is still running — "
                 "wait for it to finish before sending another message."
             )
+        if (
+            status == 409
+            and isinstance(detail, dict)
+            and detail.get("code") == "session_plugins_unverifiable"
+            and "continue_without_plugins" in (detail.get("actions") or [])
+        ):
+            msg += _plugins_unverifiable_hint(session_id)
         typer.echo(msg, err=True)
     elif result.cancelled:
         typer.echo("Cancelled.", err=True)
@@ -2300,9 +2317,9 @@ def _repl(
         typer.echo("Error: give exactly one of an agent slug or --session <id>.", err=True)
         raise typer.Exit(2)
     if slug is None and session is None:
-        from cli.lib.chief_of_staff import chief_of_staff_slug
+        from cli.lib.chief_of_staff import my_agent_slug
 
-        slug = chief_of_staff_slug()
+        slug = my_agent_slug()
     if jsonl and (once is not None or as_json):
         typer.echo("Error: --jsonl cannot be combined with --once or --json.", err=True)
         raise typer.Exit(2)
@@ -2657,7 +2674,12 @@ chat_app.add_typer(admin_change_app, name="admin-change", rich_help_panel=_SECTI
 @admin_change_app.command("wait")
 def chat_admin_change_wait(
     request_id: str = typer.Argument(..., help="Id of the held admin change"),
-    timeout: float = typer.Option(100.0, "--timeout", min=1, help="Seconds to wait before giving up"),
+    timeout: float = typer.Option(
+        50.0,
+        "--timeout",
+        parser=FiniteFloat(minimum=1),
+        help="Seconds to wait before giving up, at least 1; run it again while it is still waiting",
+    ),
     as_json: bool = typer.Option(False, "--json", help="Emit the outcome as JSON"),
 ) -> None:
     """Wait for a held admin change to be run or declined."""
@@ -2699,7 +2721,7 @@ def _thread_line(row: dict) -> str:
     kind = "main" if row.get("kind") == "main" else "topic"
     mark = "*" if row.get("unread") else " "
     state = " (closed)" if row.get("closed_at") else ""
-    title = row.get("title") or ("Main conversation" if kind == "main" else "Untitled topic")
+    title = row.get("title") or ("Main conversation" if kind == "main" else "New topic")
     return f"{mark} {row.get('session_id', '')}  {kind:<5}  {title}{state}"
 
 
@@ -2740,16 +2762,21 @@ def chat_topics(
 @topic_app.command("new")
 def chat_topic_new(
     slug: str = typer.Argument(..., help="Agent slug"),
-    title: str = typer.Argument(..., help="Topic title"),
+    title: str | None = typer.Argument(
+        None, help="Topic title; without one the topic is named from its first question"
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
     """Open a topic with an agent; continue it with `agnes chat <agent> --topic <id>`."""
     _mutate(
         as_json,
         lambda: _for_agent(
-            slug, lambda ref: api_post_json(f"/api/v1/agents/{encode_segment(ref)}/topics", {"title": title})
+            slug,
+            lambda ref: api_post_json(
+                f"/api/v1/agents/{encode_segment(ref)}/topics", {"title": title} if title else {}
+            ),
         ),
-        lambda body: f"Opened topic {body.get('session_id')}: {body.get('title')}",
+        lambda body: f"Opened topic {body.get('session_id')}: {body.get('title') or 'New topic'}",
     )
 
 
@@ -2790,6 +2817,48 @@ def chat_topic_reopen(
         as_json,
         lambda: api_patch_json(f"/api/v1/agent-threads/{encode_segment(topic_id)}", {"closed": False}),
         lambda body: f"Reopened {topic_id}.",
+    )
+
+
+@topic_app.command("delete")
+def chat_topic_delete(
+    topic_id: str = typer.Argument(..., help="Topic id"),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Delete without asking"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Delete a topic and its messages for good; to keep them, close it instead."""
+    if not as_json and not yes:
+        typer.confirm(f"Delete topic {topic_id} and its messages for good?", abort=True)
+    _mutate(
+        as_json,
+        lambda: (
+            api_delete(f"/api/v1/agent-threads/{encode_segment(topic_id)}") or {"session_id": topic_id, "deleted": True}
+        ),
+        lambda body: f"Deleted topic {topic_id}.",
+    )
+
+
+@topic_app.command("continue")
+def chat_topic_continue(
+    session_id: str = typer.Argument(..., help="The main conversation or topic to continue from"),
+    through_turn: str = typer.Option(
+        ...,
+        "--through-turn",
+        help="The turn whose answer the new topic continues from; list them with `agnes chat transcript <id> --turns`",
+    ),
+    title: str | None = typer.Option(
+        None, "--title", help="Topic title; without one it is named from its first question"
+    ),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Start a topic holding the conversation up to and including that turn's answer."""
+    payload: dict = {"through_turn_id": through_turn}
+    if title:
+        payload["title"] = title
+    _mutate(
+        as_json,
+        lambda: api_post_json(f"/api/v1/agent-threads/{encode_segment(session_id)}/continue", payload),
+        lambda body: f"Opened topic {body.get('session_id')} with {body.get('copied', 0)} messages from {session_id}.",
     )
 
 
@@ -2992,7 +3061,7 @@ def chat_conversations(
             typer.echo(f"    {link}")
         for topic in row["topics"]:
             topic_mark = "*" if topic.get("unread") else " "
-            typer.echo(f"    {topic_mark} {topic.get('session_id', '')}  {topic.get('title') or 'Untitled topic'}")
+            typer.echo(f"    {topic_mark} {topic.get('session_id', '')}  {topic.get('title') or 'New topic'}")
             topic_link = conversation_link(topic.get("url"), topic.get("session_id"))
             if topic_link:
                 typer.echo(f"        {topic_link}")
@@ -3147,6 +3216,24 @@ def chat_sessions_unpin(
     )
 
 
+@sessions_app.command("continue-without-plugins")
+def chat_sessions_continue_without_plugins(
+    chat_id: str = typer.Argument(..., help="Conversation id"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Continue a conversation whose plugins can't be checked, without plugins.
+
+    The answer to a `session_plugins_unverifiable` refusal. The conversation's
+    next sandbox starts with no plugins, until the plugin check works again;
+    then its plugins come back on their own. Send your message again afterwards.
+    """
+    _mutate(
+        as_json,
+        lambda: api_post_json(f"/api/chat/sessions/{encode_segment(chat_id)}/continue-without-plugins", {}),
+        lambda body: f"{chat_id} continues without plugins. Send your message again.",
+    )
+
+
 @sessions_app.command("rename")
 def chat_sessions_rename(
     chat_id: str = typer.Argument(..., help="Conversation id"),
@@ -3165,6 +3252,7 @@ def chat_sessions_rename(
 def chat_sessions_model(
     chat_id: str = typer.Argument(..., help="Conversation id"),
     model: str | None = typer.Argument(None, help="Model to hold the conversation to; leave out to list the choices"),
+    provider: str | None = typer.Option(None, "--provider", help="Named provider for this model"),
     auto: bool = typer.Option(False, "--auto", help="Clear the choice; the instance picks the model again"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
@@ -3175,20 +3263,35 @@ def chat_sessions_model(
     ends with `source: server`.
     """
     path = f"/api/chat/sessions/{encode_segment(chat_id)}/model"
+    if provider and (not model or auto):
+        raise typer.BadParameter("--provider requires a model and cannot be used with --auto.")
+
+    def label(model_id: str, provider_name: str | None = None) -> str:
+        name = f"{model_id} ({provider_name})" if provider_name else model_id
+        return terminal_plain(name).replace("\n", r"\n").replace("\t", r"\t")
+
+    def selected(body: dict) -> str:
+        conversation = terminal_plain(chat_id)
+        if not body.get("model"):
+            return f"{conversation} is on automatic."
+        return f"{conversation} runs on {label(body['model'], body.get('model_provider'))}."
+
     if auto or model:
-        _mutate(
-            as_json,
-            lambda: api_put_json(path, {"model": None if auto else model}),
-            lambda body: f"{chat_id} runs on {body['model']}." if body.get("model") else f"{chat_id} is on automatic.",
-        )
+        payload = {"model": None if auto else model}
+        if provider:
+            payload["model_provider"] = provider
+        _mutate(as_json, lambda: api_put_json(path, payload), selected)
         return
-    _mutate(
-        as_json,
-        lambda: api_get_json("/api/chat/models"),
-        lambda body: (
-            ("\n".join(body.get("models") or []) or "No model can be chosen on this instance.") + "\nsource: server"
-        ),
-    )
+
+    def listed(body: dict) -> str:
+        choices = body.get("choices")
+        if choices is None:
+            rows = [label(model_id) for model_id in body.get("models") or []]
+        else:
+            rows = [label(option["model"], option.get("provider")) for option in choices]
+        return ("\n".join(rows) or "No model can be chosen on this instance.") + "\nsource: server"
+
+    _mutate(as_json, lambda: api_get_json("/api/chat/models"), listed)
 
 
 @sessions_app.command("archive")
@@ -3624,10 +3727,27 @@ def render_transcript(
 _TRANSCRIPT_PAGE_SIZE = 200
 
 
+def _answered_turns(messages: list[dict]) -> list[tuple[str, str]]:
+    questions: dict[str, str] = {}
+    answered: list[str] = []
+    for message in messages:
+        turn_id = message.get("turn_id")
+        if not turn_id:
+            continue
+        if message.get("role") == "user" and turn_id not in questions:
+            questions[turn_id] = (str(message.get("content") or "").strip().splitlines() or [""])[0][:80]
+        elif message.get("role") == "assistant" and turn_id not in answered:
+            answered.append(turn_id)
+    return [(turn_id, questions.get(turn_id, "")) for turn_id in answered]
+
+
 @chat_app.command("transcript", rich_help_panel=_SECTION_CONVERSATIONS)
 def chat_transcript(
     chat_id: str = typer.Argument(..., help="Conversation id (see `agnes chat sessions`)"),
     as_json: bool = typer.Option(False, "--json", help="Emit the raw message list instead of markdown"),
+    turns: bool = typer.Option(
+        False, "--turns", help="List each finished answer's turn id and question, for `agnes chat topic continue`"
+    ),
 ) -> None:
     """The whole thread, in the web's Copy transcript markdown layout.
 
@@ -3650,7 +3770,7 @@ def chat_transcript(
     message, and is `null` from a server that does not report it.
     """
     title = UNTITLED_CHAT_LABEL
-    if not as_json:
+    if not as_json and not turns:
         try:
             session_row = _find_session_row(chat_id)
         except (V2ClientError, AuthError) as exc:
@@ -3682,6 +3802,10 @@ def chat_transcript(
             break
     if as_json:
         typer.echo(json.dumps({"messages": messages, "agent_post_seq": agent_post_seq}, indent=2, default=str))
+        return
+    if turns:
+        for turn_id, question in _answered_turns(messages):
+            typer.echo(f"{turn_id}  {question}")
         return
     exported_at = datetime.now(UTC).isoformat()
     typer.echo(render_transcript(messages, title=title, chat_id=chat_id, exported_at=exported_at), nl=False)

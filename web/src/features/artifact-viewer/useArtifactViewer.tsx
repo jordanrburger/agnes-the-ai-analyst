@@ -58,7 +58,7 @@ import { viewerApi, VIEWER_KEYS, type ArtifactView, type VersionRow } from './ap
 import { NoticeSlot, bannerItems } from './banners'
 import { useVersionBannerShut } from './versionBannerShut'
 import { CommentComposer, CommentsBody, commentsQuery, useComments } from './CommentsPanel'
-import { CompareView } from './VersionsPanel'
+import { CompareView, versionLink } from './VersionsPanel'
 import { SHEET_TARGETS, SettingsSheet } from './settings/SettingsSheet'
 import { DecisionsBody } from './DecisionsPanel'
 import {
@@ -98,11 +98,12 @@ import { isQuickPrompt, QUICK_PROMPTS } from '../agnes-panel/quick'
 import { useTypedEdits } from './typedEdits'
 import { changedPages, draftKey } from '../artifact-editor/pages'
 import { artifactDetailApi, KEYS as DETAIL_KEYS } from '../artifact-detail/api'
-import { validUntilDate } from '../artifact-detail/settings'
+import { artifactStatusOn, validUntilDate } from '../artifact-detail/settings'
 import { Contents, pagesQuery, useSpaceTrail, type SpaceSearch } from './contents'
 import { SpaceHome, useSpaceHome } from './spaceHome'
 import { clearLocal, recordKey } from '../artifact-editor/localStore'
 import { humanError } from '../../api/errorMessages'
+import { reportContentScroll } from '../../chrome/hideOnScroll'
 import {
   holdRestore,
   keepsRestore,
@@ -124,6 +125,10 @@ import {
   withVersion,
   withoutArrival,
 } from './arrival'
+import { BrainArtifactMark } from '../artifact-brain/BrainArtifactMark'
+import { useRemoveFromBrain } from '../artifact-brain/useRemoveFromBrain'
+import { detailTarget } from '../artifact-brain/types'
+import { useMarkFinal } from '../artifact-brain/useMarkFinal'
 import { useArtifactSave } from './settings/autosave'
 import { ApiError } from '../../api/errors'
 import {
@@ -149,6 +154,7 @@ import {
 } from './bridge'
 import type { DataProgress, DataStatus } from './liveData'
 import { DataMark, heldItems, liveItems, useLiveData } from './liveDataView'
+import { usePreparedNumbers } from '../prepared-numbers/viewer'
 import { useOfferDecision } from '../ownership-transfer/useOfferDecision'
 import { useRailHold } from '../agents-list/useRailHold'
 import { offerItems } from './offer'
@@ -196,6 +202,7 @@ import {
   type Publisher,
 } from '../agnes-panel/workingCopy'
 import { backTarget, stepBackOut, visitAt } from './backTarget'
+import { brandNames } from '../../brand'
 
 const EmbeddedEditor = lazy(() =>
   import('../artifact-editor/EmbeddedEditor').then((m) => ({ default: m.EmbeddedEditor })),
@@ -234,6 +241,17 @@ const VIEW_TARGETS: Record<string, string> = {
 
 function viewTarget(): string | null {
   return VIEW_TARGETS[new URLSearchParams(window.location.search).get('view') ?? ''] ?? null
+}
+
+function markParam(): boolean {
+  return new URLSearchParams(window.location.search).get('mark') === 'final'
+}
+
+function withoutMark(): string {
+  const params = new URLSearchParams(window.location.search)
+  params.delete('mark')
+  const query = params.toString()
+  return `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`
 }
 
 function withoutEdit(): string {
@@ -317,7 +335,7 @@ export function useArtifactViewer(
   bootstrap: Bootstrap,
   id: string,
   enabled = true,
-  search: SpaceSearch = {},
+  search: SpaceSearch & { q?: string } = {},
 ): ArtifactViewerState {
   const client = useMemo(() => viewerApi(api, id), [api, id])
   const narrow = useNarrow('(max-width: 767px)')
@@ -631,6 +649,7 @@ export function useArtifactViewer(
     if (at(viewer.level, 'owner') && !trashed) setSharing(true)
   }, [viewer, shareAsked, trashed])
   const recentOn = bootstrap.switches?.artifact_recently_opened === true
+  const statusOn = artifactStatusOn(bootstrap.artifacts)
   const recentlyOpenedOn = useCallback(() => recentOn, [recentOn])
   useRecordOpen(id, id, artifact.isSuccess && !trashed, detailClient.opened, recentlyOpenedOn)
 
@@ -691,7 +710,7 @@ export function useArtifactViewer(
       queryClient.invalidateQueries({ queryKey: DETAIL_KEYS.contentsPages(id) }),
     ])
 
-  const brand = bootstrap.instance.brand_short || 'Agnes'
+  const brand = brandNames(bootstrap.instance).short
   const router = useRouter()
   const historyIndex = router.history.location.state.__TSR_index
   const [entry, setEntry] = useState({ id, index: historyIndex })
@@ -753,7 +772,19 @@ export function useArtifactViewer(
     if (!openEditor.isPending) mutateEditor({ inPlace: true, caret })
   }
   const reopenToEdit = () => setSettings('lifecycle')
-  const saveStatus = useArtifactSave(api, id)
+  const saveStatus = useArtifactSave(api, id, 'Status saved.')
+  const markFinal = useMarkFinal(api)
+  const markFinalOpen = markFinal.open
+  const removeFromBrain = useRemoveFromBrain(api, id, data?.can_add_to_brain === true)
+  const [markAsked] = useState(markParam)
+  const markHandled = useRef(false)
+  useEffect(() => {
+    if (!markAsked || markHandled.current || !data) return
+    markHandled.current = true
+    router.history.replace(withoutMark())
+    if (data.status !== 'draft' || !at(data.viewer?.level, 'manage')) return
+    markFinalOpen([detailTarget(id, data)])
+  }, [markAsked, data, id, router, markFinalOpen])
   const [editAsked] = useState(editParam)
   const editHandled = useRef(false)
   useEffect(() => {
@@ -845,7 +876,6 @@ export function useArtifactViewer(
     else void copyTitledLink(text, title, { copied: `${what} copied` })
   }
 
-  const showingRow = versionRows?.find((v) => v.number === showing)
   const [agnesPassage, setAgnesPassage] = useState<AgnesPassage | null>(null)
   const clearAgnesPassage = useCallback(() => setAgnesPassage(null), [])
   const agnesOn =
@@ -1342,6 +1372,7 @@ export function useArtifactViewer(
     api,
     id: enabled && afterFirst ? id : '',
     imagesEnabled: !!pageFlags?.knowledge_spaces_enabled,
+    trashed,
     pages: pageTitles,
     allPages: flagsPending
       ? undefined
@@ -1596,6 +1627,7 @@ export function useArtifactViewer(
         const y = Number(msg.y)
         scrolled.current = Number.isFinite(y) && y > 0 ? y : 0
         scrollFeed.set(scrolled.current)
+        reportContentScroll(scrolled.current)
         const reported = typeof msg.page === 'string' ? msg.page : 'home'
         if (reported !== scrollPlaceRef.current.page) return
         if (msg.settled !== true && keepsRestore(restoring.current, scrolled.current, Date.now()))
@@ -1653,6 +1685,13 @@ export function useArtifactViewer(
       postToFrame(message)
     },
   })
+  const preparedNumbers = usePreparedNumbers(
+    api,
+    id,
+    live.state,
+    bootstrap.switches?.artifact_prepared_numbers === true,
+    bootstrap.instance.brand || bootstrap.instance.name,
+  )
   const liveRef = useRef(live.controller)
   liveRef.current = live.controller
   const presenceVersion = onPage ? pageVersion : showing
@@ -1987,6 +2026,15 @@ export function useArtifactViewer(
       return `${pageUrl(a, viewedPage.id)}${search.page_version && pageVersion ? `/v/${pageVersion}` : ''}`
     return showing !== null && head !== null && showing !== head ? `${base}/v/${showing}` : base
   }
+  const shareLinkVersion = (() => {
+    const reader = versions.data?.readerVersion ?? head
+    if (onPage || showing === null || reader === null || showing === reader || !data?.url)
+      return null
+    const newest = versionRows?.length ? Math.max(...versionRows.map((v) => v.number)) : reader
+    const awaitingReview = versions.data?.readerVersion != null && showing > reader
+    const url = awaitingReview ? null : versionLink(data.url, showing)
+    return { showing, current: reader, currentIsNewest: newest <= reader, url }
+  })()
   const newTabHref = () => {
     const params = new URLSearchParams(window.location.search)
     params.delete('edit')
@@ -2371,6 +2419,10 @@ export function useArtifactViewer(
               }}
               onCompare={(from, to) => setComparing({ from, to })}
               onAll={() => setSettings('pd-versions')}
+              onCopyLink={(n) => {
+                const link = versionLink(data?.url ?? null, n)
+                if (link) void copyText(link, { copied: `Link to v${n} copied` })
+              }}
             />
           )}
           <Marks
@@ -2381,20 +2433,28 @@ export function useArtifactViewer(
             instanceName={bootstrap.instance.name}
             designFallback={designFallback}
             space={!!pageFlags?.is_space}
+            brain={
+              a.brain_state === 'added' ? (
+                <BrainArtifactMark domainLabel={a.brain_domain_label} />
+              ) : undefined
+            }
             data={
               <DataMark
                 state={live.state}
+                prepared={preparedNumbers.mark}
                 onRefresh={() => void live.controller?.refresh()}
                 onRetry={() => void live.controller?.read()}
               />
             }
             status={
-              at(a.viewer?.level, 'manage') && !trashed
+              statusOn && at(a.viewer?.level, 'manage') && !trashed
                 ? {
                     setStatus: (next) =>
-                      void saveStatus({ status: next }).catch((e: unknown) =>
-                        toast.error(humanError(e)),
-                      ),
+                      next === 'final'
+                        ? markFinalOpen([detailTarget(id, a)])
+                        : void saveStatus({ status: next }).catch((e: unknown) =>
+                            toast.error(humanError(e)),
+                          ),
                     openReviewDate: () => setSettings('lifecycle'),
                     validUntil: a.expires_at ? validUntilDate(a.expires_at) : null,
                   }
@@ -2501,6 +2561,8 @@ export function useArtifactViewer(
           : []),
         ...viewerMenu(a, a.viewer, {
           brand,
+          learnedHref:
+            brain && bootstrap.flags?.guards.brain_learned === true ? '/brain/learned' : undefined,
           narrow,
           xlsxVersion: showing,
           present:
@@ -2521,6 +2583,10 @@ export function useArtifactViewer(
                 }
             : undefined,
           shownUrl: shownUrl(a),
+          versionLink:
+            !onPage && showing !== null && head !== null && showing !== head
+              ? { number: showing, href: versionLink(a.url ?? null, showing) }
+              : null,
           newTabHref: standalone() ? undefined : newTabHref(),
           presentUrl: onPage && viewedPage ? pageUrl(a, viewedPage.id) : a.url,
           printUrl: a.url ? `${shownUrl(a)}?reader=once` : null,
@@ -2560,7 +2626,10 @@ export function useArtifactViewer(
           rename: () => setDialog({ kind: 'rename' }),
           versions: () => setSettings('pd-versions'),
           status:
-            narrow && !pageFlags?.is_space && (a.status === 'draft' || a.status === 'final')
+            statusOn &&
+            narrow &&
+            !pageFlags?.is_space &&
+            (a.status === 'draft' || a.status === 'final')
               ? at(a.viewer?.level, 'manage')
                 ? {
                     label: a.status === 'final' ? 'Status: Final' : 'Status: Draft',
@@ -2575,10 +2644,7 @@ export function useArtifactViewer(
                           }
                         : {
                             label: 'Mark as final',
-                            onSelect: () =>
-                              void saveStatus({ status: 'final' }).catch((e: unknown) =>
-                                toast.error(humanError(e)),
-                              ),
+                            onSelect: () => markFinalOpen([detailTarget(id, a)]),
                           },
                       { label: 'Set a review date…', onSelect: () => setSettings('lifecycle') },
                     ],
@@ -2588,6 +2654,10 @@ export function useArtifactViewer(
                     disabled: true,
                     disabledReason: 'You need Editor access to change the status.',
                   }
+              : undefined,
+          removeFromBrain:
+            a.brain_state === 'added' && a.can_remove_from_brain === true && !trashed
+              ? () => void removeFromBrain()
               : undefined,
           rotate: () => setDialog({ kind: 'confirm', action: 'rotate' }),
           setPassword: () => setDialog({ kind: 'password' }),
@@ -2609,6 +2679,7 @@ export function useArtifactViewer(
                 : suggestionsNotice(suggestionCount, () => setPanel(BRAIN_SUGGESTIONS_PANEL))),
               ...bannerItems({
                 draftBar:
+                  statusOn &&
                   !at(a.viewer?.level, 'manage') &&
                   a.status === 'draft' &&
                   a.viewer?.status_bars?.draft_mode === 'full'
@@ -2617,7 +2688,7 @@ export function useArtifactViewer(
                 trashed: trashed,
                 showing: onPage ? head : showing,
                 head: head,
-                showingNote: onPage ? undefined : showingRow?.note,
+                newest: versionRows?.length ? Math.max(...versionRows.map((v) => v.number)) : null,
                 onBackToCurrent: () => pick(null),
                 versionShut: versionBanner.shut,
                 onDismissVersion: versionBanner.dismiss,
@@ -2653,9 +2724,10 @@ export function useArtifactViewer(
                     : null,
                 onDiscardDraft: () => setDialog({ kind: 'confirm', action: 'discard' }),
                 checks: redesigned ? (spaceContext.data?.reach?.checks ?? []) : [],
-                validUntil: spaceContext.isPending
-                  ? null
-                  : validityNote(a, redesigned, a.viewer?.status_bars?.expiry_warning_days),
+                validUntil:
+                  !statusOn || spaceContext.isPending
+                    ? null
+                    : validityNote(a, redesigned, a.viewer?.status_bars?.expiry_warning_days),
                 onReviewData: at(a.viewer?.level, 'manage')
                   ? () => setSettings('pd-data')
                   : undefined,
@@ -2791,6 +2863,7 @@ export function useArtifactViewer(
             shareId={a.share_id}
             trail={trail.pending ? null : trail.steps.map((s) => s.shareId)}
             first={spaceHome.data}
+            q={search.q}
             summary={a.head_summary}
             onSettings={at(a.viewer?.level, 'manage') ? () => setSettings('pd-space') : undefined}
             staticPreviews={bootstrap.artifacts?.static_previews === true}
@@ -2861,6 +2934,8 @@ export function useArtifactViewer(
   const overlays = data ? (
     <>
       {wcTools.dialogs}
+      {markFinal.element}
+      {preparedNumbers.dialog}
       <EmbedPlayerDialog player={player} />
       {navConfirm && (
         <ConfirmAction
@@ -2961,7 +3036,14 @@ export function useArtifactViewer(
                 title: data.title || 'Untitled artifact',
                 editPeople: true,
                 linkUrl: data.share_url ?? data.url ?? null,
+                linkPassword: Boolean(data.has_password),
+                publicLinks: bootstrap.artifacts?.public_links !== false,
+                linkOwner: {
+                  name: data.viewer?.owner_name ?? '',
+                  you: !!bootstrap.user.id && data.owner_user_id === bootstrap.user.id,
+                },
                 linkTitle: data.title || 'Untitled artifact',
+                linkVersion: shareLinkVersion,
               }}
               extraDirty={shareExtraDirty}
               ownership={ownership}
@@ -3042,6 +3124,7 @@ export function useArtifactViewer(
                   viewer,
                   manage,
                   head,
+                  statusOn,
                   onShowDecisions: () => {
                     closeSheet()
                     setPanel('decisions')
@@ -3085,6 +3168,7 @@ export function useArtifactViewer(
         client={api}
         agentProfiles={bootstrap.flags?.guards.agent_profiles !== false}
         canManage={manage}
+        statusEvents={statusOn}
         artifact={{ id, title: data.title || 'Untitled artifact' }}
         onWatched={() => toast.success('Watching')}
       />

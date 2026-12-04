@@ -10,6 +10,8 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Engine
 
+from src.instance_mirror.gate import own_sql
+from src.brain_testing.visibility import visible_sql, with_run
 from src.models.session_classification import (
     SessionClassification,
     SessionClassificationHistory,
@@ -42,6 +44,8 @@ _REQUESTIONED = (
 _WINDOW_REQUESTIONED = (
     "(c.end_at between cast(:window_from as timestamptz) and cast(:window_to as timestamptz) and " + _REQUESTIONED + ")"
 )
+_OWN_STORE = own_sql("s", source="'analyst'", thread="s.client_session_id")
+_OWN_CHAT = own_sql("cs", source="'chat'", thread="cs.id")
 _DUE_CANDIDATES = sa.text(
     "with tracked as (select source, thread_id from session_classification "
     "where source = any(:sources) and purged_at is null and " + _ATTENTION + "), "
@@ -61,7 +65,7 @@ _DUE_CANDIDATES = sa.text(
     "min(coalesce(s.first_event_at, s.first_received_at)) as first_at, "
     "max(coalesce(s.last_event_at, s.last_received_at)) as end_at, max(s.last_received_at) as changed_at "
     "from client_sessions s join store_keys k on k.thread_id = s.client_session_id "
-    "where s.client = any(:clients) and s.owner_user_id is not null "
+    "where s.client = any(:clients) and s.owner_user_id is not null and " + _OWN_STORE + " "
     "group by s.client_session_id), "
     "files as (select cast(:analyst as text) as source, u.session_id as thread_id, min(u.user_id) as user_id, "
     "count(distinct u.user_id) as owners, "
@@ -75,7 +79,7 @@ _DUE_CANDIDATES = sa.text(
     "group by u.session_id), "
     "chats as (select cast(:chat as text) as source, cs.id as thread_id, " + _CHAT_OWNER + " as user_id, 1 as owners, "
     "cs.last_message_at as first_at, cs.last_message_at as end_at, cs.last_message_at as changed_at "
-    "from chat_sessions cs join chat_keys k on k.thread_id = cs.id where " + _CHAT_RATABLE + "), "
+    "from chat_sessions cs join chat_keys k on k.thread_id = cs.id where " + _CHAT_RATABLE + " and " + _OWN_CHAT + "), "
     "sessions as (select * from store union all select * from files "
     "union all select * from chats where user_id is not null) "
     "select c.source, c.thread_id, c.user_id, c.owners, c.first_at, c.end_at, c.changed_at, "
@@ -644,9 +648,10 @@ class SessionClassificationPgRepository:
             rows = conn.execute(
                 sa.text(
                     "select thread_id from session_facets "
-                    "where source = :source and user_id = :user_id and thread_id = any(:ids)"
+                    f"where {visible_sql('session_facets')} and source = :source and user_id = :user_id "
+                    "and thread_id = any(:ids)"
                 ),
-                {"source": source, "user_id": user_id, "ids": ids},
+                with_run({"source": source, "user_id": user_id, "ids": ids}),
             )
             return {row.thread_id for row in rows}
 
@@ -671,9 +676,10 @@ class SessionClassificationPgRepository:
                         conn.execute(
                             sa.text(
                                 "select thread_id, user_id from session_facets "
-                                "where source = :source and thread_id = any(:ids)"
+                                f"where {visible_sql('session_facets')} and source = :source "
+                                "and thread_id = any(:ids)"
                             ),
-                            {"source": source, "ids": unclassified},
+                            with_run({"source": source, "ids": unclassified}),
                         ).all()
                     )
                     held.update({thread: owners.get(thread) for thread in unclassified})
@@ -843,13 +849,14 @@ class SessionClassificationPgRepository:
             unclassified.update(
                 conn.execute(
                     sa.text(
-                        "select f.source, count(*) from session_facets f where f.source = any(:sources) "
+                        "select f.source, count(*) from session_facets f "
+                        f"where {visible_sql('f')} and f.source = any(:sources) "
                         "and not (f.source = :analyst and exists (select 1 from chat_sessions x "
                         "where x.id = f.thread_id)) "
                         "and not exists (select 1 from session_classification c "
                         "where c.source = f.source and c.thread_id = f.thread_id) group by f.source"
                     ),
-                    {"sources": list(SOURCES), "analyst": ANALYST_SOURCE},
+                    with_run({"sources": list(SOURCES), "analyst": ANALYST_SOURCE}),
                 ).all()
             )
         return {
@@ -990,8 +997,11 @@ class SessionClassificationPgRepository:
             ).first()
             if row is None:
                 owner = conn.execute(
-                    sa.text("select user_id from session_facets where source = :source and thread_id = :thread"),
-                    {"source": source, "thread": thread_id},
+                    sa.text(
+                        "select user_id from session_facets "
+                        f"where {visible_sql('session_facets')} and source = :source and thread_id = :thread"
+                    ),
+                    with_run({"source": source, "thread": thread_id}),
                 ).scalar()
                 if owner is None or str(owner) != user_id or not restricted:
                     return False

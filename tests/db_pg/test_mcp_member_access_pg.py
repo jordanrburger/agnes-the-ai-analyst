@@ -252,7 +252,7 @@ class TestDiscovery:
         pg["client"].put(_url(), json={"group_ids": [sales]}, headers=_h(pg["admin_token"]))
         repo = tool_registry_repo()
         assert repo.get(f"{SOURCE_ID}__tracker_get_issue")["exposed_name"] == "tracker_get_issue"
-        assert repo.get(f"{SOURCE_ID}__get_issue") is None
+        assert repo.get(f"{SOURCE_ID}__get_issue")["exposed_name"] == "tracker_get_issue_2"
 
     @pytest.mark.pg_only
     def test_a_name_another_source_already_exposes_gets_the_prefix(self, pg, upstream):

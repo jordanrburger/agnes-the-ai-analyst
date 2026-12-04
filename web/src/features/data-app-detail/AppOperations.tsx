@@ -7,6 +7,7 @@ import { AppLink, SidePanelSection } from '../../patterns'
 import { useFormSections } from '../../patterns/FormPage'
 import { UrlTabs } from '../../patterns/UrlTabs'
 import { DEPLOYMENTS_QUERY_KEY } from './keys'
+import { refreshDeployedState } from './refreshDeployedState'
 import { mainSections } from './sections'
 import type { DataAppDetail } from './types'
 
@@ -49,8 +50,10 @@ export function AppOperations({ api, app, tab, isAdmin, canChat, backHref }: App
   const wasDeploying = useRef(app.state === 'deploying')
   useEffect(() => {
     const deploying = app.state === 'deploying'
-    if (wasDeploying.current && !deploying)
+    if (wasDeploying.current && !deploying) {
       void queryClient.invalidateQueries({ queryKey: DEPLOYMENTS_QUERY_KEY(app.slug) })
+      void refreshDeployedState(queryClient, app.slug)
+    }
     wasDeploying.current = deploying
   }, [app.state, app.slug, queryClient])
   const sections = mainSections(app, {

@@ -55,6 +55,7 @@ WORKLOADS: frozenset[str] = frozenset(
         "home",
         "voice_summary",
         "voice_call",
+        "brain_score",
     }
 )
 

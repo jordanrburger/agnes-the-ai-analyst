@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import secrets
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -628,6 +629,45 @@ def own_computer(agent: dict, owner_user_id: str) -> dict:
     row = _make_own(agent, owner_user_id)
     assign(agent["id"], row["id"], owner_user_id)
     return row
+
+
+def _host_has_image(probe: dict) -> bool:
+    s = settings()
+    if not s.image_pinned:
+        return image_published(probe)
+    if not s.image.startswith(IMAGE_PREFIX):
+        return True
+    kind = s.kind if s.kind in ("vm", "container") else ("vm" if probe.get("kvm") else "container")
+    return _flavour(s.image, kind) in [str(alias) for alias in probe.get("images") or []]
+
+
+HOST_READY_RECHECK_SECONDS = 30.0
+_host_ready = False
+_host_checked_at: float | None = None
+
+
+def host_ready() -> bool:
+    global _host_ready, _host_checked_at
+    if _host_ready:
+        return True
+    now = time.monotonic()
+    if _host_checked_at is not None and now - _host_checked_at < HOST_READY_RECHECK_SECONDS:
+        return False
+    _host_checked_at = now
+    if computers_repo().any_started():
+        _host_ready = True
+        return True
+    try:
+        probe = runner_client().probe()
+    except (ComputersRunnerUnavailable, ComputersRunnerError) as exc:
+        logger.info("computers host not set up yet, conversations stay in the docker sandbox: %s", exc)
+        return False
+    if not _host_has_image(probe):
+        logger.info("computers host has no computer image yet, conversations stay in the docker sandbox")
+        return False
+    _host_ready = True
+    logger.info("computers host is ready, new conversations run in computers")
+    return True
 
 
 def computer_for_run(agent: dict | None, person_user_id: str) -> dict | None:

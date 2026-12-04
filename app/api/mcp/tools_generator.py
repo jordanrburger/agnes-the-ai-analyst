@@ -35,6 +35,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.api.mcp_policy import (
     SourceUrlRefused,
+    agent_credential_refused,
     credential_read_refusal,
     source_unavailable_text,
     tool_error_text,
@@ -127,6 +128,7 @@ class _AuthorizedCall:
     pii_fields: Optional[List[str]]
     reader_credential_only: bool = False
     dispatch_guard: Optional[DispatchGuard] = None
+    owner_view: bool = True
 
 
 _IDENTITY_FIELDS = ("source_id", "original_name", "exposed_name", "input_schema")
@@ -299,6 +301,7 @@ def _authorize_call(
         pii_fields=pii if isinstance(pii, list) else None,
         reader_credential_only=authority.action_mode or slack_post,
         dispatch_guard=guard,
+        owner_view=not authority.driven_by_non_owner,
     )
 
 
@@ -378,12 +381,15 @@ async def _forward_with_gates(
         ) from exc
     except Exception as exc:
         logger.warning("mcp tool call to source %s failed: %s", call.source.get("id"), exc_summary(exc), exc_info=True)
-        raise PassthroughRefusal(upstream_failure_text(exc, call.source, is_admin=call.caller_is_admin)) from exc
+        raise PassthroughRefusal(
+            upstream_failure_text(exc, call.source, is_admin=call.caller_is_admin, owner_view=call.owner_view)
+        ) from exc
     images = await screen_images(
         result, pii_fields=call.pii_fields, is_error=effective_is_error(result), policy=images_policy
     )
     record_call_images(images)
     if result.is_error:
+        agent_refused = await agent_credential_refused(call.source, call.caller_agent_id, True)
         error_body = result.text
         error_scrubbed = result.error_text
         if call.pii_fields:
@@ -396,14 +402,17 @@ async def _forward_with_gates(
                 error_body,
                 is_admin=call.caller_is_admin,
                 scrubbed=error_scrubbed,
+                agent_credential=agent_refused,
+                owner_view=call.owner_view,
             )
         )
-    text, data = result.text, result.data
-    if call.pii_fields:
-        from app.api.mcp_policy import redact_response
+    from app.api.mcp_policy import passthrough_text
 
-        text, data = redact_response(text=result.text, data=result.data, pii_fields=call.pii_fields)
-    text, data = await asyncio.to_thread(cap_passthrough_result, text, data, tool_name=call.original_name)
+    def _answer() -> tuple[str, Any]:
+        shaped_text, shaped_data = passthrough_text(result, call.pii_fields)
+        return cap_passthrough_result(shaped_text, shaped_data, tool_name=call.original_name)
+
+    text, data = await asyncio.to_thread(_answer)
     return passthrough_tool_result(with_image_summary(text, images, tool_name=call.original_name), data, images.wire())
 
 

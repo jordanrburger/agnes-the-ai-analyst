@@ -48,6 +48,22 @@ def repository() -> Any:
     return copilot_background_runs_repo()
 
 
+def parent_tools(session: Any, config: Any = None) -> dict[str, bool]:
+    from app.chat.copilot_policy import background_parent_allowed
+
+    if not enabled(config):
+        return {}
+    if background_parent_allowed(session, config=config):
+        return {"copilot_background_runs": True}
+    if (
+        getattr(session, "model_provider", None) is not None
+        and background_parent_allowed(session, config=config, check_chosen_provider=False)
+        and repository().has_updatable_run(session.id)
+    ):
+        return {"copilot_background_updates": True}
+    return {}
+
+
 def worker_binding(session_id: str | None) -> dict[str, Any] | None:
     from src.repositories import use_pg
 
@@ -120,7 +136,11 @@ def _limits(agent_id: str, parent_id: str) -> dict[str, Any]:
         raise BackgroundRunRefused("background_config_invalid") from exc
     pinned = (agents_repo().get_by_id(agent_id, include_managed=True) or {}).get("model")
     if pinned:
-        model = worker_model_policy({"model": pinned, "reasoning_effort": BACKGROUND_RUN_REASONING_EFFORT}).model
+        from app.chat.copilot_policy import copilot_pin
+        from app.chat.copilot_providers import configured_models
+
+        effective = copilot_pin(pinned, configured_models()) or pinned
+        model = worker_model_policy({"model": effective, "reasoning_effort": BACKGROUND_RUN_REASONING_EFFORT}).model
     caps = [_positive(fallback), _positive(get_execution_policy().run_budget_usd_ceiling)]
     root_budget = profile.get("run_budget_usd")
     if root_budget is not None:
@@ -138,7 +158,9 @@ def _limits(agent_id: str, parent_id: str) -> dict[str, Any]:
     }
 
 
-def resolve_parent(ticket: dict[str, Any], expected_turn_id: str) -> tuple[dict[str, Any], Any]:
+def resolve_parent(
+    ticket: dict[str, Any], expected_turn_id: str, *, check_chosen_provider: bool = True
+) -> tuple[dict[str, Any], Any]:
     from app.chat.copilot_policy import background_parent_allowed
     from app.chat.session_status import read_executing_turn
     from app.chat.turn_context import read_turn
@@ -153,7 +175,9 @@ def resolve_parent(ticket: dict[str, Any], expected_turn_id: str) -> tuple[dict[
     owner = chat_turns_repo().get_owner(parent.id)
     if (
         turn is None
-        or not background_parent_allowed(parent, caller_user_id=turn.user_id)
+        or not background_parent_allowed(
+            parent, caller_user_id=turn.user_id, check_chosen_provider=check_chosen_provider
+        )
         or not turn.is_open()
         or turn.turn_id != read_executing_turn(parent.id)
         or owner is None
@@ -264,7 +288,9 @@ def hold_worker_root(binding: dict[str, Any], idle_timeout_ms: int = 60000) -> A
     try:
         current = claim.snapshot
         parent = chat_session_repo().get_session(current["parent_session_id"])
-        if not enabled() or not background_parent_allowed(parent, caller_user_id=current["actor_user_id"]):
+        if not enabled() or not background_parent_allowed(
+            parent, caller_user_id=current["actor_user_id"], check_chosen_provider=False
+        ):
             raise BackgroundRunRefused("background_unavailable")
         limits = current["limits"]
         if datetime.now(UTC) >= datetime.fromisoformat(limits["deadline_at"]):
@@ -340,7 +366,7 @@ def update(
         or not 1 <= len(invocation_id) <= 256
     ):
         raise BackgroundRunRefused("background_invalid_request")
-    authority, _parent = resolve_parent(ticket, expected_turn_id)
+    authority, _parent = resolve_parent(ticket, expected_turn_id, check_chosen_provider=False)
     update_id = str(
         uuid5(
             NAMESPACE_URL,

@@ -11,7 +11,7 @@ from pydantic import BaseModel, StringConstraints
 from app.api.admin_product_events import bump_hourly_counter, repo_dependency
 from app.artifacts.access import human_id
 from app.auth.dependencies import bearer_token, get_current_user
-from app.auth.session_principal import ChannelPrincipal
+from app.auth.session_principal import PRINCIPAL_TYPES, ChannelPrincipal
 from src.audit_events import names_owner_only_tool
 from src.product_events import client_names, emit
 from src.product_events.schema import CLIENT_ERROR_TYPES, normalise_client, normalise_client_version
@@ -129,4 +129,67 @@ def record_client_tool_call(
         client_name=client_name,
         attrs={"reported_by": "client"},
         source_ref=("tool_call", f"{subject}:{body.tool_name}:{time.time_ns()}"),
+    )
+
+
+HOME_QUOTA_SCOPE = "product_events_home"
+MAX_HOME_RECORDS_PER_HOUR = 600
+HOME_VIEW_WINDOW_S = 900
+
+HomeItemKind = Literal[
+    "artifact",
+    "metric",
+    "usage",
+    "check",
+    "approval",
+    "question",
+    "finding",
+    "task",
+    "review",
+    "mention",
+    "access",
+    "agent",
+    "meeting",
+    "signal",
+    "other",
+]
+
+
+class HomeEventRecord(BaseModel):
+    event: Literal["home.viewed", "home.item_opened"]
+    layout: Literal["focus", "classic"] | None = None
+    item: Literal["number", "needs_you"] | None = None
+    kind: HomeItemKind | None = None
+
+
+@router.post("/home-events", status_code=204)
+def record_home_event(body: HomeEventRecord, user: Any = Depends(get_current_user)) -> None:
+    """Record that a person opened Home, or opened a number or a Needs you item
+    from it. The server stamps the time and the person; only the layout, what
+    was opened and its kind travel, never a title, an id or a value. Opening Home
+    again in the same quarter of an hour counts once. Credentials that are not a
+    person's are ignored, and so is every call where product events are off
+    (including an instance without Postgres). 600 per user per hour."""
+    if not emit.enabled():
+        return
+    if isinstance(user, PRINCIPAL_TYPES) or not emit.is_person(user):
+        return
+    if body.event == "home.item_opened" and body.item is None:
+        raise HTTPException(status_code=422, detail={"error": "item_required"})
+    subject = _subject_id(user)
+    if bump_hourly_counter(HOME_QUOTA_SCOPE, f"{HOME_QUOTA_SCOPE}:{subject}") > MAX_HOME_RECORDS_PER_HOUR:
+        raise HTTPException(status_code=429, detail={"error": "quota_exceeded"})
+    if body.event == "home.viewed":
+        attrs: dict[str, Any] = {"layout": body.layout}
+        source_ref = ("home_view", f"{subject}:{int(time.time() // HOME_VIEW_WINDOW_S)}")
+    else:
+        attrs = {"item": body.item, "kind": body.kind}
+        source_ref = ("home_open", f"{subject}:{time.time_ns()}")
+    emit.record(
+        body.event,
+        actor=user,
+        occurred_at=datetime.now(UTC),
+        client_kind="web",
+        attrs=attrs,
+        source_ref=source_ref,
     )

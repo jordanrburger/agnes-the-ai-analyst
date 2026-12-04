@@ -1,5 +1,6 @@
 import type { JsonValue } from '../../api/chatFrames'
 import { writtenStatus } from './textingStyle'
+import { currentBrand } from '../../brand'
 
 const TOOL_LABELS: Readonly<Record<string, string>> = {
   Bash: 'Running a command',
@@ -73,7 +74,6 @@ const STEP_LABELS: Readonly<Record<string, readonly [string, string]>> = {
   schema: ["Checking a table's columns", "Checked a table's columns"],
   describe: ['Looking at sample rows', 'Looked at sample rows'],
   get_schema: ["Checking a table's columns", "Checked a table's columns"],
-  server_info: ['Checking that Agnes is ready', 'Checked that Agnes is ready'],
   whoami: ['Checking your profile', 'Checked your profile'],
   get_me: ['Checking your profile', 'Checked your profile'],
   wallet_discover: ['Looking for paid services', 'Looked for paid services'],
@@ -86,6 +86,7 @@ const STEP_LABELS: Readonly<Record<string, readonly [string, string]>> = {
     'Checked the query against definitions',
   ],
   certified_query_get: ['Reading a certified query', 'Read a certified query'],
+  certified_query_run: ['Running a certified query', 'Ran a certified query'],
   certified_queries_list: ['Listing certified queries', 'Listed certified queries'],
   artifact_query: ['Reading data from an artifact', 'Read data from an artifact'],
   artifact_share: ['Sharing an artifact', 'Shared an artifact'],
@@ -299,6 +300,10 @@ const settledLabels = (tool: string, args: Record<string, JsonValue>): StepLabel
     const to = typeof args['to'] === 'string' ? args['to'].trim() : ''
     if (to) return { present: `Messaging ${to}`, past: `Messaged ${to}` }
   }
+  if (bare === 'server_info') {
+    const brand = currentBrand().full
+    return { present: `Checking that ${brand} is ready`, past: `Checked that ${brand} is ready` }
+  }
   const fixed = STEP_LABELS[bare]
   if (fixed) return { present: fixed[0], past: fixed[1] }
   if (bare === 'Bash' && CHAINED.test(commandOf(args))) {
@@ -343,6 +348,8 @@ const DESTRUCTIVE_VERBS: ReadonlySet<string> = new Set([
   'purge',
   'drop',
   'trash',
+  'unset',
+  'revoke',
 ])
 
 const withArticle = (phrase: string) => {

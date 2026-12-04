@@ -1,5 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
+import { guardOn } from '../../bootstrap'
 import type { ConversationActivity } from './activity'
 import { forgetSessionHints, readSessionHints, rememberSessionHints } from './sessionHints'
 
@@ -20,6 +21,10 @@ export const readActivity = async (
   api: ApiClient,
   queryClient: QueryClient,
 ): Promise<ActivityRead> => {
+  if (!guardOn('agent_conversations')) {
+    forgetSessionHints()
+    return { ok: false, rows: NONE }
+  }
   const { data, response } = await api.GET('/api/v1/agent-conversations')
   if (CONVERSATIONS_OFF.has(response.status)) {
     forgetSessionHints()
@@ -44,7 +49,6 @@ export const prepareOpenedAgent = (
   const params = new URLSearchParams(window.location.search)
   const open = params.get('open')
   if (!open || HELD_BY_OTHER_PARAMS.some((key) => params.has(key))) return
-  if (params.get('view') === 'templates') return
   import('./AgentChat').catch(() => undefined)
   const history = import('../chat/historyCache')
   history.catch(() => undefined)

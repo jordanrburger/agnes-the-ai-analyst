@@ -29,8 +29,11 @@ belongs in the edit loop instead:
 * the OpenAPI snapshot refreshed without regenerating the SPA's API types
 * ``query_mode='remote'`` in a connector without a ``_remote_attach`` row
 * a deleted or renamed ``migrations/shipped/<revision_id>`` marker (append-only)
-* a new Alembic revision without a rewritten ``migrations/HEAD``
+* an Alembic revision already on the base that gains a new parent
+* (WARN) a changed API contract whose path ``tests/remote/`` mentions, without touching ``tests/remote/``
 * (WARN) a new entity-scoped endpoint carrying authn but no authz dependency
+* (WARN) a LIKE or ILIKE pattern from a bound value without an ESCAPE clause
+* (WARN) an added test assertion that compares user-visible prose (REVIEW.md section 7)
 
 Usage::
 
@@ -46,6 +49,7 @@ Stdlib only, on purpose — it runs before/independently of the venv.
 
 from __future__ import annotations
 
+import os
 import argparse
 import ast
 import io
@@ -53,6 +57,7 @@ import json
 import re
 import subprocess
 import sys
+import tarfile
 import tokenize
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
@@ -83,6 +88,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 RESOURCE_TYPES_PATH = "app/resource_types.py"
 CHANGELOG_PATH = "CHANGELOG.md"
 FRAGMENTS_DIR = "changelog.d"
+PROTOTYPE_BRANCH_PREFIX = "proto/"
 
 # The SPA's API types are GENERATED from the OpenAPI snapshot by
 # `pnpm --dir web gen:api`, and CI's web job asserts the committed copy is
@@ -284,11 +290,13 @@ def _type_bearing(snapshot: str) -> object | None:
     """
     try:
         document = json.loads(snapshot)
-    except ValueError:
+        if not isinstance(document, dict):
+            return None
+        return _without_bounds(
+            {key: value for key, value in document.items() if key not in NON_TYPE_BEARING_SNAPSHOT_KEYS}
+        )
+    except (ValueError, RecursionError):
         return None
-    if not isinstance(document, dict):
-        return None
-    return _without_bounds({key: value for key, value in document.items() if key not in NON_TYPE_BEARING_SNAPSHOT_KEYS})
 
 
 def check_openapi_spa_types(changed_paths: list[str], snapshot_before: str, snapshot_after: str) -> list[Finding]:
@@ -323,6 +331,239 @@ def check_openapi_spa_types(changed_paths: list[str], snapshot_before: str, snap
                 f"on the merge-queue build of some later PR rather than on this one."
             ),
             mirror=SPA_API_TYPES_PATH,
+        )
+    ]
+
+
+REMOTE_SUITE_DIR = "tests/remote/"
+REMOTE_SUITE_LISTED_OPERATIONS = 10
+_OPENAPI_METHODS = frozenset({"get", "put", "post", "delete", "options", "head", "patch", "trace"})
+_PATH_END_RE = re.compile(r"[?#\s]")
+
+
+def remote_suite_sources() -> dict[str, str]:
+    sources: dict[str, str] = {}
+    for path in sorted((REPO_ROOT / REMOTE_SUITE_DIR).rglob("*.py")):
+        try:
+            sources[str(path.relative_to(REPO_ROOT))] = path.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+    return sources
+
+
+def _formatted_part(part: ast.expr, constants: dict[str, str]) -> str:
+    if isinstance(part, ast.Constant) and isinstance(part.value, str):
+        return part.value
+    if (
+        isinstance(part, ast.FormattedValue)
+        and isinstance(part.value, ast.Name)
+        and part.value.id in constants
+        and part.format_spec is None
+    ):
+        return constants[part.value.id]
+    return "{}"
+
+
+def _string_paths(source: str) -> set[str]:
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError, RecursionError):
+        return set()
+    constants = {
+        target.id: node.value.value
+        for node in tree.body
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str)
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    }
+    formatted_parts = {id(part) for node in ast.walk(tree) if isinstance(node, ast.JoinedStr) for part in node.values}
+    found: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.JoinedStr):
+            text = "".join(_formatted_part(part, constants) for part in node.values)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in formatted_parts:
+            text = node.value
+        else:
+            continue
+        if text.startswith("{}/"):
+            text = text[2:]
+        if text.startswith("/") and not text.startswith("//"):
+            found.add(_PATH_END_RE.split(text, maxsplit=1)[0])
+    return found
+
+
+def _segments(path: str) -> list[str]:
+    return path.rstrip("/").split("/")
+
+
+def _segment_pattern(segment: str) -> re.Pattern[str]:
+    return re.compile(".+".join(re.escape(part) for part in re.split(r"\{[^}]*\}", segment)))
+
+
+def _static_matches(template: list[str], candidate: list[str]) -> int | None:
+    if len(template) != len(candidate):
+        return None
+    static = 0
+    for expected, actual in zip(template, candidate):
+        if "{" in expected:
+            if not _segment_pattern(expected).fullmatch(actual):
+                return None
+            continue
+        if expected != actual:
+            return None
+        static += 1
+    return static
+
+
+def remote_suite_mentions(sources: dict[str, str], templates: set[str]) -> dict[str, list[str]]:
+    """The files of the suite that mention each route template, by its best match.
+
+    A concrete path (a fixed id) matches a template's parameter segment; when a
+    static route and a parameterized one both match, the static one wins.
+    """
+    shapes = {template: _segments(template) for template in templates}
+    mentions: dict[str, set[str]] = {}
+    for file, text in sources.items():
+        for path in _string_paths(text):
+            candidate = _segments(path)
+            if len(candidate) < 2:
+                continue
+            scored = [
+                (score, template)
+                for template, shape in shapes.items()
+                if (score := _static_matches(shape, candidate)) is not None
+            ]
+            if not scored:
+                continue
+            best = max(score for score, _ in scored)
+            for score, template in scored:
+                if score == best:
+                    mentions.setdefault(template, set()).add(file)
+    return {template: sorted(files) for template, files in mentions.items()}
+
+
+def _without_text(node: object, *, names: bool = False) -> object:
+    if isinstance(node, list):
+        return [_without_text(item) for item in node]
+    if not isinstance(node, dict):
+        return node
+    if names:
+        return {key: _without_text(value) for key, value in node.items()}
+    return {
+        key: value
+        if key in VERBATIM_VALUE_KEYWORDS
+        else _without_text(value, names=key in NAME_MAP_KEYWORDS and isinstance(value, dict))
+        for key, value in node.items()
+        if not (key in NON_TYPE_BEARING_TEXT_KEYWORDS and isinstance(value, str))
+    }
+
+
+def _resolve_ref(document: dict, ref: str) -> object:
+    node: object = document
+    for raw in ref.removeprefix("#/").split("/"):
+        part = raw.replace("~1", "/").replace("~0", "~")
+        if isinstance(node, dict):
+            node = node.get(part)
+        elif isinstance(node, list) and part.isdigit() and int(part) < len(node):
+            node = node[int(part)]
+        else:
+            return None
+    return node
+
+
+def _refs_in(node: object) -> set[str]:
+    found: set[str] = set()
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, dict):
+            ref = current.get("$ref")
+            if isinstance(ref, str) and ref.startswith("#/"):
+                found.add(ref)
+            stack.extend(current.values())
+        elif isinstance(current, list):
+            stack.extend(current)
+    return found
+
+
+def _operation_contracts(snapshot: str) -> dict[tuple[str, str], str] | None:
+    try:
+        document = json.loads(snapshot)
+        if not isinstance(document, dict) or not isinstance(document.get("paths"), dict):
+            return None
+        contracts: dict[tuple[str, str], str] = {}
+        for path, item in document["paths"].items():
+            if not isinstance(item, dict):
+                continue
+            for method, operation in item.items():
+                if method not in _OPENAPI_METHODS:
+                    continue
+                contract = {"path_parameters": item.get("parameters"), "operation": operation}
+                resolved: dict[str, object] = {}
+                pending = _refs_in(contract)
+                while pending:
+                    ref = pending.pop()
+                    resolved[ref] = _resolve_ref(document, ref)
+                    pending |= _refs_in(resolved[ref]) - resolved.keys()
+                contracts[(method, path)] = json.dumps(_without_text({**contract, "refs": resolved}), sort_keys=True)
+        return contracts
+    except (ValueError, RecursionError):
+        return None
+
+
+def check_remote_suite_contracts(
+    changed_paths: list[str],
+    snapshot_before: str,
+    snapshot_after: str,
+    remote_sources: Callable[[], dict[str, str]],
+) -> list[Finding]:
+    """An API operation whose contract changed, mentioned by ``tests/remote/``.
+
+    The release regression runs ``tests/remote/`` against a deployed build every
+    day, so a contract change that leaves the suite behind surfaces there as a
+    false regression. The refreshed OpenAPI snapshot names every operation whose
+    parameters, request or response schema (through its ``$ref``s) changed or
+    that was removed; a path string in the suite names what it may call. WARN,
+    not BLOCKING: a mention is not always a request with that method, a
+    compatible change leaves the tests valid, and a change to behaviour behind
+    an unchanged contract (a permission, a default) is not seen.
+    """
+    if OPENAPI_SNAPSHOT_PATH not in changed_paths:
+        return []
+    if any(path.startswith(REMOTE_SUITE_DIR) for path in changed_paths):
+        return []
+    before, after = _operation_contracts(snapshot_before), _operation_contracts(snapshot_after)
+    if before is None or after is None:
+        return []
+    changed = sorted((key for key in before if after.get(key) != before[key]), key=lambda key: (key[1], key[0]))
+    if not changed:
+        return []
+    sources = remote_sources()
+    before_mentions = remote_suite_mentions(sources, {path for _, path in before})
+    after_mentions = remote_suite_mentions(sources, {path for _, path in after})
+    hits = [
+        (method, path, files)
+        for method, path in changed
+        if (files := sorted(set(before_mentions.get(path, [])) | set(after_mentions.get(path, []))))
+    ]
+    if not hits:
+        return []
+    listed = [f"{method.upper()} {path} ({', '.join(files)})" for method, path, files in hits]
+    more = len(listed) - REMOTE_SUITE_LISTED_OPERATIONS
+    summary = "; ".join(listed[:REMOTE_SUITE_LISTED_OPERATIONS]) + (f"; and {more} more" if more > 0 else "")
+    return [
+        Finding(
+            file=OPENAPI_SNAPSHOT_PATH,
+            line=1,
+            severity=WARN,
+            rule="API contract the release regression may call → update tests/remote/ in the same PR",
+            message=(
+                f"The contract of operations whose path tests/remote/ mentions changed, and no file "
+                f"under tests/remote/ did: {summary}. Check that those tests still assert the intended "
+                f"behaviour and update them in this PR; if they still hold, or only mention the path, "
+                f"nothing to do."
+            ),
+            mirror=REMOTE_SUITE_DIR,
         )
     ]
 
@@ -873,6 +1114,14 @@ def _repo_calls_on_loop(
     return found
 
 
+def _new_route_repo_calls(node: ast.AsyncFunctionDef, added_linenos: set[int]) -> list[ast.Call]:
+    if not any(_route_path(d) is not None for d in node.decorator_list):
+        return []
+    if not {node.lineno, *(d.lineno for d in node.decorator_list)} & added_linenos:
+        return []
+    return _repo_calls_on_loop(node, _local_helpers(node))
+
+
 def check_async_route_blocking_repo(added: dict[str, list[tuple[int, str]]], sources: dict[str, str]) -> list[Finding]:
     findings: list[Finding] = []
     for path, lines in added.items():
@@ -885,12 +1134,7 @@ def check_async_route_blocking_repo(added: dict[str, list[tuple[int, str]]], sou
         for node in ast.walk(tree):
             if not isinstance(node, ast.AsyncFunctionDef):
                 continue
-            if not any(_route_path(d) is not None for d in node.decorator_list):
-                continue
-            signature_lines = {node.lineno, *(d.lineno for d in node.decorator_list)}
-            if not signature_lines & added_linenos:
-                continue
-            calls = _repo_calls_on_loop(node, _local_helpers(node))
+            calls = _new_route_repo_calls(node, added_linenos)
             if not calls:
                 continue
             findings.append(
@@ -908,6 +1152,181 @@ def check_async_route_blocking_repo(added: dict[str, list[tuple[int, str]]], sou
                     mirror="starlette.concurrency.run_in_threadpool",
                 )
             )
+    return findings
+
+
+_LOOP_SCAN_PREFIXES = ("app/", "src/", "services/", "connectors/")
+_BLOCKING_NAMES = frozenset({"open", "get_system_db", "urlopen"})
+_BLOCKING_ATTRS = frozenset(
+    {
+        "read_text",
+        "read_bytes",
+        "write_text",
+        "write_bytes",
+        "iterdir",
+        "rglob",
+        "unlink",
+        "mkdir",
+        "stat",
+        "execute",
+        "executemany",
+        "fetchall",
+        "fetchone",
+        "fetchdf",
+        "fetch_arrow_table",
+        "commit",
+        "acquire",
+    }
+)
+_AWAITABLE_CONSUMERS = frozenset({"wait_for", "gather", "shield"})
+_BLOCKING_MODULES = frozenset({"requests", "shutil", "subprocess"})
+_BLOCKING_MODULE_CALLS = frozenset(
+    {
+        ("time", "sleep"),
+        ("duckdb", "connect"),
+        ("zipfile", "ZipFile"),
+        ("os", "walk"),
+        ("os", "listdir"),
+        ("os", "scandir"),
+        ("os", "remove"),
+        ("os", "unlink"),
+        ("os", "rename"),
+        ("os", "replace"),
+        ("os", "makedirs"),
+        ("os", "stat"),
+        ("httpx", "get"),
+        ("httpx", "post"),
+        ("httpx", "put"),
+        ("httpx", "patch"),
+        ("httpx", "delete"),
+        ("httpx", "request"),
+        ("httpx", "stream"),
+        ("httpx", "Client"),
+    }
+)
+
+
+def _blocking_call_name(call: ast.Call) -> str | None:
+    func = call.func
+    if isinstance(func, ast.Name):
+        return func.id if func.id.endswith("_repo") or func.id in _BLOCKING_NAMES else None
+    if not isinstance(func, ast.Attribute):
+        return None
+    if func.attr.endswith("_repo"):
+        return func.attr
+    if isinstance(func.value, ast.Name):
+        module = func.value.id
+        if module in _BLOCKING_MODULES or (module, func.attr) in _BLOCKING_MODULE_CALLS:
+            return f"{module}.{func.attr}"
+    if func.attr == "acquire" and _non_blocking_acquire(call):
+        return None
+    if func.attr in _BLOCKING_ATTRS:
+        return f".{func.attr}"
+    return None
+
+
+def _non_blocking_acquire(call: ast.Call) -> bool:
+    flags = [*call.args[:1], *(k.value for k in call.keywords if k.arg == "blocking")]
+    return any(isinstance(f, ast.Constant) and f.value is False for f in flags)
+
+
+def _calls_left_on_loop(node: ast.AST) -> list[ast.Call]:
+    awaited: set[int] = set()
+    found: list[ast.Call] = []
+
+    def visit(parent: ast.AST) -> None:
+        for child in ast.iter_child_nodes(parent):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+                continue
+            if isinstance(child, ast.Await) and isinstance(child.value, ast.Call):
+                awaited.add(id(child.value))
+                if _call_name(child.value) in _AWAITABLE_CONSUMERS:
+                    awaited.update(id(arg) for arg in child.value.args if _is_acquire(arg))
+            if isinstance(child, ast.AsyncWith):
+                awaited.update(id(item.context_expr) for item in child.items if _is_acquire(item.context_expr))
+            if isinstance(child, ast.Call) and id(child) not in awaited:
+                found.append(child)
+            visit(child)
+
+    visit(node)
+    return found
+
+
+def _is_acquire(node: ast.expr) -> bool:
+    return isinstance(node, ast.Call) and _call_name(node) == "acquire"
+
+
+def _blocking_via(
+    defs: dict[str, ast.FunctionDef], name: str, memo: dict[str, str | None], entered: frozenset[str] = frozenset()
+) -> str | None:
+    if name in memo:
+        return memo[name]
+    memo[name] = None
+    for call in _calls_left_on_loop(defs[name]):
+        direct = _blocking_call_name(call)
+        callee = call.func.id if isinstance(call.func, ast.Name) else None
+        if direct is None and callee in defs and callee not in entered | {name}:
+            inner = _blocking_via(defs, callee, memo, entered | {name})
+            direct = f"{callee}() -> {inner}" if inner else None
+        if direct:
+            memo[name] = direct
+            break
+    return memo[name]
+
+
+def check_async_blocking_on_added_lines(
+    added: dict[str, list[tuple[int, str]]], sources: dict[str, str]
+) -> list[Finding]:
+    findings: list[Finding] = []
+    for path, lines in added.items():
+        if not path.startswith(_LOOP_SCAN_PREFIXES) or not path.endswith(".py") or "/tests/" in path:
+            continue
+        tree = _parse(sources.get(path))
+        if tree is None:
+            continue
+        added_linenos = {lineno for lineno, _ in lines}
+        module_defs = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.AsyncFunctionDef):
+                continue
+            if _first_added_line(node.lineno, node.end_lineno, added_linenos) is None:
+                continue
+            if path.startswith("app/") and _new_route_repo_calls(node, added_linenos):
+                continue
+            defs = {**module_defs, **_local_helpers(node)}
+            memo: dict[str, str | None] = {}
+            reported: set[tuple[int, str]] = set()
+            for call in _calls_left_on_loop(node):
+                callee_end = call.func.end_lineno or call.lineno
+                line = (
+                    callee_end
+                    if callee_end in added_linenos
+                    else _first_added_line(call.lineno, callee_end, added_linenos)
+                )
+                if line is None:
+                    continue
+                name = _blocking_call_name(call)
+                if name is None and isinstance(call.func, ast.Name) and call.func.id in defs:
+                    via = _blocking_via(defs, call.func.id, memo)
+                    name = f"{call.func.id}() -> {via}" if via else None
+                if name is None or (line, name) in reported:
+                    continue
+                reported.add((line, name))
+                findings.append(
+                    Finding(
+                        file=path,
+                        line=line,
+                        severity=WARN,
+                        rule="Added line → no blocking call on the event loop",
+                        message=(
+                            f"`async def {node.name}` calls `{name}` on the event loop without `await` or a "
+                            f"thread hop; a synchronous wait there stalls every other request in the process. "
+                            f"Move it into `await asyncio.to_thread(...)` / `run_in_threadpool(...)` (the factory "
+                            f"call included), or make the function a plain `def`."
+                        ),
+                        mirror="docs/event-loop.md#how-to-offload",
+                    )
+                )
     return findings
 
 
@@ -1081,6 +1500,108 @@ def check_raw_page_headings(added: dict[str, list[tuple[int, str]]]) -> list[Fin
                     f"pick the level from the layout and take their look from a class."
                 ),
                 mirror="web/src/patterns/README.md#headings",
+            )
+        )
+    return findings
+
+
+_PINNED_COPY_TEST_PATH_RE = re.compile(
+    r"^(tests/.*\.py|connectors/.*/tests/.*\.py|.*\.test\.tsx?|.*\.spec\.tsx?|web/e2e/.*|.*\.stories\.tsx"
+    r"|clients/ios/Tests/.*\.swift)$"
+)
+_STRING_LITERAL_RE = re.compile(r""""(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`""")
+_PROSE_SQL_RE = re.compile(r"\b(SELECT|FROM|WHERE|INSERT|UPDATE|DELETE|CREATE)\b")
+_PROSE_WORD_RE = re.compile(r"[A-Za-z][A-Za-z'’-]*")
+_PROSE_WORD_STRIP = ".,!?:;()\"'"
+_PROSE_FINAL_PUNCTUATION = (".", "!", "?", ":")
+_PROSE_MIN_WORDS = 3
+_PROSE_MIN_WORDS_PUNCTUATED = 2
+_PY_ASSERT_MARKERS = ("match=", "assertIn", "assertEqual", ".assert_")
+_TS_ASSERT_RE = re.compile(
+    r"getByText|findByText|queryByText|getAllByText|findAllByText|queryAllByText|toHaveTextContent|toContain"
+    r"|toBe\(|toEqual|toStrictEqual|toMatch|getByLabelText|getByPlaceholderText|toHaveAccessibleName|getByTitle"
+)
+_TS_ROLE_NAME_RE = re.compile(r"(getByRole|findByRole|queryByRole|getAllByRole).*name:")
+_SWIFT_ASSERT_MARKER = "XCTAssert"
+_PINNED_COPY_SHOWN = 15
+
+
+def _is_prose(text: str) -> bool:
+    if text.startswith(("http://", "https://")) or _PROSE_SQL_RE.search(text):
+        return False
+    words = [t for t in text.split() if _PROSE_WORD_RE.fullmatch(t.strip(_PROSE_WORD_STRIP))]
+    if len(words) >= _PROSE_MIN_WORDS:
+        return True
+    return len(words) >= _PROSE_MIN_WORDS_PUNCTUATED and text.rstrip().endswith(_PROSE_FINAL_PUNCTUATION)
+
+
+def _has_prose_literal(line: str) -> bool:
+    return any(_is_prose(m.group(0)[1:-1]) for m in _STRING_LITERAL_RE.finditer(line))
+
+
+def _bracket_balance(line: str) -> int:
+    return sum(line.count(c) for c in "([{") - sum(line.count(c) for c in ")]}")
+
+
+def _python_assertion_starts(lines: list[tuple[int, str]]) -> dict[int, int]:
+    starts: dict[int, int] = {}
+    open_start: int | None = None
+    depth = 0
+    for lineno, line in lines:
+        stripped = line.strip()
+        opens_assert = stripped.startswith("assert")
+        if opens_assert:
+            open_start, depth = lineno, 0
+        if open_start is not None:
+            depth += _bracket_balance(line)
+            starts[lineno] = open_start
+        elif any(marker in line for marker in _PY_ASSERT_MARKERS):
+            starts[lineno] = lineno
+        if open_start is not None and depth <= 0 and (opens_assert or stripped):
+            open_start = None
+    return starts
+
+
+def _pinned_copy_assertions(path: str, lines: list[tuple[int, str]], source: str | None) -> list[int]:
+    added = {n for n, _ in lines}
+    text = dict(lines)
+    if path.endswith(".py"):
+        scanned = list(enumerate(source.splitlines(), start=1)) if source is not None else lines
+        starts = _python_assertion_starts(scanned)
+        text = dict(scanned)
+    elif path.endswith(".swift"):
+        starts = {n: n for n, line in lines if _SWIFT_ASSERT_MARKER in line}
+    else:
+        starts = {n: n for n, line in lines if _TS_ASSERT_RE.search(line) or _TS_ROLE_NAME_RE.search(line)}
+    hits: dict[int, int] = {}
+    for n in sorted(added):
+        if n in starts and _has_prose_literal(text.get(n, "")):
+            hits.setdefault(starts[n], n)
+    return sorted(hits.values())
+
+
+def check_pinned_copy(added: dict[str, list[tuple[int, str]]], sources: dict[str, str]) -> list[Finding]:
+    findings: list[Finding] = []
+    for path, lines in added.items():
+        if not _PINNED_COPY_TEST_PATH_RE.match(path):
+            continue
+        hits = _pinned_copy_assertions(path, lines, sources.get(path))
+        if not hits:
+            continue
+        shown = ", ".join(str(n) for n in hits[:_PINNED_COPY_SHOWN]) + (", …" if len(hits) > _PINNED_COPY_SHOWN else "")
+        subject = "1 added assertion compares" if len(hits) == 1 else f"{len(hits)} added assertions compare"
+        findings.append(
+            Finding(
+                file=path,
+                line=hits[0],
+                severity=WARN,
+                rule="Tests do not pin user-visible copy",
+                message=(
+                    f"{subject} prose text (line(s) {shown}). A rewording with no behaviour "
+                    f"change would fail the test: assert the state, status, id or key instead, or locate the "
+                    f"element by test id. Advisory; review flags it under REVIEW.md section 7."
+                ),
+                mirror="REVIEW.md#7-tests-are-the-exception-not-the-default",
             )
         )
     return findings
@@ -1297,6 +1818,209 @@ def check_stale_model_ids(added: dict[str, list[tuple[int, str]]], latest: tuple
     return findings
 
 
+_LIKE_PREFIXES = ("src/", "app/", "services/", "connectors/", "cli/")
+_SQL_LIKE_RE = re.compile(r"(?<![:\w(])i?like\b(?!\s+(?:any|all)\b)", re.IGNORECASE)
+_SQL_STOP_WORD_RE = re.compile(
+    r"(?<![:\w(])(?:i?like|and|or|then|when|else|end|where|order|group|limit|offset|having|union|returning"
+    r"|from|join|on|as|select|set|values|into)\b",
+    re.IGNORECASE,
+)
+_SPHINX_ROLE_RE = re.compile(r"(?::\w+)+:`[^`]*`")
+_SQL_MASKED_RE = re.compile(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|--[^\n]*|/\*.*?\*/", re.DOTALL)
+_SQL_EMPTY_ESCAPE_RE = re.compile(r"(?<![:\w(])ESCAPE\s+''(?!')", re.IGNORECASE)
+_SQL_NAMED_BIND_RE = re.compile(r"(?<![\w:]):(?:[A-Za-z_]\w*|\{)|%s|%\(\w+\)s")
+_SQL_LEADING_POSITIONAL_RE = re.compile(r"^\s+(?:\w*\(\s*)*\?|\?\s*\|\||\|\|\s*\?")
+_SQL_CONTEXT_RE = re.compile(r"\b(?:select|where|from|join|update|delete)\b", re.IGNORECASE)
+_SQL_ESCAPE_RE = re.compile(r"(?<![:\w(])ESCAPE\b", re.IGNORECASE)
+_PY_STRING_RE = re.compile(r"^[A-Za-z]*(\"\"\"|'''|\"|')(?P<body>.*)\1$", re.DOTALL)
+_ORM_LIKE_METHODS = frozenset({"like", "ilike"})
+_JOINING_TOKENS = frozenset({"NL", "COMMENT"})
+LIKE_RULE_DOC = (
+    ".claude/skills/agnes-conventions/references/security.md#17-a-like-pattern-from-a-value-escapes-its-wildcards"
+)
+
+
+def _blank_except_newlines(match: re.Match) -> str:
+    return "".join("\n" if char == "\n" else " " for char in match.group())
+
+
+def _string_value(token: str) -> str:
+    match = _PY_STRING_RE.match(token)
+    body = match.group("body") if match else token
+    prefix = token[: match.start(1)].lower() if match else ""
+    if "r" in prefix or "b" in prefix:
+        return body
+    try:
+        value = ast.literal_eval(token)
+    except (ValueError, SyntaxError):
+        return body
+    return value if isinstance(value, str) else body
+
+
+def _string_expressions(source: str) -> list[list[tuple[int, str, bool]]]:
+    expressions: list[list[tuple[int, str, bool]]] = []
+    current: list[tuple[int, str, bool]] = []
+    fstring_starts: list[tuple[int, int]] = []
+    lines = source.splitlines(keepends=True)
+    try:
+        for token in tokenize.generate_tokens(io.StringIO(source).readline):
+            name = tokenize.tok_name[token.type]
+            if fstring_starts and name != "FSTRING_START" and name != "FSTRING_END":
+                continue
+            if name == "STRING":
+                single_line = token.start[0] == token.end[0]
+                value = _string_value(token.string) if single_line else _PY_STRING_RE.sub(r"\g<body>", token.string)
+                current.append((token.start[0], value, single_line))
+            elif name == "FSTRING_START":
+                fstring_starts.append(token.end)
+            elif name == "FSTRING_END":
+                start = fstring_starts.pop()
+                if fstring_starts:
+                    continue
+                (start_row, start_col), (end_row, end_col) = start, token.start
+                if start_row == end_row:
+                    body = lines[start_row - 1][start_col:end_col]
+                else:
+                    body = lines[start_row - 1][start_col:] + "".join(lines[start_row : end_row - 1])
+                    body += lines[end_row - 1][:end_col]
+                current.append((start_row, body, start_row == end_row))
+            elif name not in _JOINING_TOKENS and current:
+                expressions.append(current)
+                current = []
+    except (tokenize.TokenError, IndentationError, SyntaxError):
+        return []
+    if current:
+        expressions.append(current)
+    return expressions
+
+
+def _expression_text(parts: list[tuple[int, str, bool]]) -> tuple[str, list[int]]:
+    text = ""
+    line_of: list[int] = []
+    for start, body, single_line in parts:
+        row = start
+        for char in body:
+            text += char
+            line_of.append(row)
+            if char == "\n" and not single_line:
+                row += 1
+    return text, line_of
+
+
+def _operand_end(rest: str) -> int:
+    depth = 0
+    for index, char in enumerate(rest):
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            if depth == 0:
+                return index
+            depth -= 1
+        elif char == "," and depth == 0:
+            return index
+        elif depth == 0 and _SQL_STOP_WORD_RE.match(rest, index):
+            return index
+    return len(rest)
+
+
+def _sql_like_spans(text: str) -> list[tuple[int, int]]:
+    masked = _SPHINX_ROLE_RE.sub(_blank_except_newlines, text)
+    empty_escapes = [found.start() for found in _SQL_EMPTY_ESCAPE_RE.finditer(masked)]
+    masked = _SQL_MASKED_RE.sub(_blank_except_newlines, masked)
+    positional_context = _SQL_CONTEXT_RE.search(masked) is not None
+    spans: list[tuple[int, int]] = []
+    for match in _SQL_LIKE_RE.finditer(masked):
+        rest = masked[match.end() :]
+        operand = rest[: _operand_end(rest)]
+        bound = _SQL_NAMED_BIND_RE.search(operand) or (
+            "?" in operand
+            if match.group().isupper() or positional_context
+            else _SQL_LEADING_POSITIONAL_RE.search(operand)
+        )
+        operand_end = match.end() + len(text[match.end() : match.end() + len(operand)].rstrip())
+        escaped = _SQL_ESCAPE_RE.search(operand) and not any(
+            match.end() <= start < operand_end for start in empty_escapes
+        )
+        if bound and not escaped:
+            spans.append((match.start(), operand_end))
+    return spans
+
+
+def _sql_like_lines(source: str, added_linenos: set[int]) -> set[int]:
+    hits: set[int] = set()
+    for parts in _string_expressions(source):
+        text, line_of = _expression_text(parts)
+        for start, end in _sql_like_spans(text):
+            rows = sorted({line_of[index] for index in range(start, max(start + 1, end)) if index < len(line_of)})
+            added = [row for row in rows if row in added_linenos]
+            if added:
+                hits.add(added[0])
+    return hits
+
+
+def _call_argument(node: ast.Call, position: int, keyword: str) -> ast.expr | None:
+    for item in node.keywords:
+        if item.arg == keyword:
+            return item.value
+    return node.args[position] if len(node.args) > position else None
+
+
+def _orm_like_spans(tree: ast.Module) -> list[tuple[int, int | None]]:
+    spans: list[tuple[int, int | None]] = []
+    for node in ast.walk(tree):
+        if not (
+            isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in _ORM_LIKE_METHODS
+        ):
+            continue
+        pattern = _call_argument(node, 0, "other")
+        if pattern is None or (isinstance(pattern, ast.Constant) and isinstance(pattern.value, (str, bytes))):
+            continue
+        escape = _call_argument(node, 1, "escape")
+        if escape is not None and not (isinstance(escape, ast.Constant) and escape.value in (None, "")):
+            continue
+        spans.append((node.lineno, node.end_lineno))
+    return spans
+
+
+def _source_for(lines: list[tuple[int, str]], source: str | None) -> str:
+    if source:
+        return source
+    numbered = dict(lines)
+    return "\n".join(numbered.get(n, "") for n in range(1, max(numbered, default=0) + 1)) + "\n"
+
+
+def check_like_escape(added: dict[str, list[tuple[int, str]]], sources: dict[str, str]) -> list[Finding]:
+    findings: list[Finding] = []
+    for path, lines in added.items():
+        if not path.endswith(".py") or not path.startswith(_LIKE_PREFIXES) or "/tests/" in path:
+            continue
+        source = _source_for(lines, sources.get(path))
+        added_linenos = {n for n, _ in lines}
+        hits = _sql_like_lines(source, added_linenos)
+        tree = _parse(source)
+        if tree is not None:
+            hits |= {n for start, end in _orm_like_spans(tree) if (n := _first_added_line(start, end, added_linenos))}
+        for lineno in sorted(hits):
+            findings.append(
+                Finding(
+                    file=path,
+                    line=lineno,
+                    severity=WARN,
+                    rule="a LIKE pattern built from a value escapes its wildcards",
+                    message=(
+                        "A LIKE or ILIKE whose pattern comes from a bound value has no ESCAPE, so a `%` or `_` "
+                        "in the value may match anything (an admin filter for `query_local` also matched "
+                        "`query.local`). For a case-sensitive prefix use `starts_with(column, prefix)`; otherwise "
+                        "escape `\\`, `%` and `_` in the literal value and add `ESCAPE '\\'` (`escape=\"\\\\\"` in "
+                        "SQLAlchemy). A pattern a person types on purpose keeps its wildcards and still gets the "
+                        "ESCAPE clause."
+                    ),
+                    mirror=LIKE_RULE_DOC,
+                )
+            )
+    return findings
+
+
 CLI_PACKAGE_PREFIX = "cli/"
 TYPER_CHOICE_EXAMPLE = "cli/commands/data_apps.py"
 
@@ -1508,6 +2232,86 @@ def check_new_env_reads(
 SHIPPED_MARKER_PREFIX = "migrations/shipped/"
 SHIPPED_MARKER_README = "README"
 RENUMBERED_REPAIR_PREFIX = "migrations/renumbered/"
+MIGRATION_VERSIONS_PREFIX = "migrations/versions/"
+
+
+def _revision_parents(source: str) -> tuple[str | None, frozenset[str], int]:
+    revision: str | None = None
+    parents: frozenset[str] = frozenset()
+    line = 1
+    tree = _parse(source)
+    for node in tree.body if tree else []:
+        if not isinstance(node, (ast.Assign, ast.AnnAssign)) or node.value is None:
+            continue
+        target = node.targets[0] if isinstance(node, ast.Assign) else node.target
+        name = getattr(target, "id", None)
+        if name not in {"revision", "down_revision"}:
+            continue
+        value = ast.literal_eval(node.value)
+        if name == "revision":
+            revision = value
+        else:
+            parents = frozenset((value,) if isinstance(value, str) else value or ())
+            line = node.lineno
+    return revision, parents, line
+
+
+def check_migration_reparented(base_sources: list[str], changed: dict[str, str]) -> list[Finding]:
+    graph = {revision: parents for revision, parents, _ in map(_revision_parents, base_sources) if revision}
+    findings: list[Finding] = []
+    for path, source in changed.items():
+        revision, parents, line = _revision_parents(source)
+        if revision not in graph:
+            continue
+        reachable: set[str] = set()
+        queue = list(graph[revision])
+        while queue:
+            parent = queue.pop()
+            if parent not in reachable:
+                reachable.add(parent)
+                queue.extend(graph.get(parent, ()))
+        added = sorted(parents - reachable)
+        if added:
+            findings.append(
+                Finding(
+                    file=path,
+                    line=line,
+                    severity=BLOCKING,
+                    rule="migration-reparented",
+                    message=(
+                        f"revision {revision!r} is already on the base branch and gains parent(s) {added}. A database "
+                        "that ran it counts them as applied and skips them without an error. Keep down_revision."
+                    ),
+                    mirror="docs/migrations.md -> A revision on more than one branch",
+                )
+            )
+    return findings
+
+
+def _reparented_inputs(name_status: str, base: str) -> tuple[list[str], dict[str, str]]:
+    changed: dict[str, str] = {}
+    for line in name_status.splitlines():
+        parts = line.split("\t")
+        if len(parts) < 2 or parts[0][:1] not in {"M", "R"}:
+            continue
+        old, new = parts[1], parts[-1]
+        if not new.startswith(MIGRATION_VERSIONS_PREFIX) or not new.endswith(".py"):
+            continue
+        source = _read_or_empty(REPO_ROOT / new)
+        if _revision_parents(source)[1] != _revision_parents(_git_or_empty("show", f"{base}:{old}"))[1]:
+            changed[new] = source
+    if not changed:
+        return [], {}
+    archive = subprocess.run(
+        ["git", "archive", base, MIGRATION_VERSIONS_PREFIX], cwd=REPO_ROOT, capture_output=True, check=True
+    ).stdout
+    with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+        sources = [tar.extractfile(m).read().decode("utf-8") for m in tar if m.isfile() and m.name.endswith(".py")]
+    return sources, changed
+
+
+def _migration_parent_findings(base: str) -> list[Finding]:
+    return check_migration_reparented(*_reparented_inputs(_git("diff", "--name-status", "-M", base), base))
 
 
 def check_shipped_markers(name_status: str) -> list[Finding]:
@@ -1657,10 +2461,6 @@ def check_label_exemptions(base_text: str, head_text: str) -> list[Finding]:
     return findings
 
 
-MIGRATION_VERSIONS_PREFIX = "migrations/versions/"
-MIGRATION_HEAD_PATH = "migrations/HEAD"
-
-
 def check_desktop_parity_ledger(changed_paths: list[str], *, repo_root: Path = REPO_ROOT) -> list[Finding]:
     problems = ledger_problems(repo_root)
     if problems is None:
@@ -1707,42 +2507,6 @@ def check_css_unused() -> list[Finding]:
     ]
 
 
-def check_migration_head(name_status: str) -> list[Finding]:
-    added: list[str] = []
-    head_changed = False
-    for line in name_status.splitlines():
-        parts = line.split("\t")
-        if len(parts) < 2:
-            continue
-        path = parts[-1]
-        head_changed = head_changed or MIGRATION_HEAD_PATH in parts[1:]
-        if (
-            parts[0][:1] in {"A", "R", "C"}
-            and path.startswith(MIGRATION_VERSIONS_PREFIX)
-            and path.endswith(".py")
-            and not path.endswith("/__init__.py")
-        ):
-            added.append(path)
-    if not added or head_changed:
-        return []
-    return [
-        Finding(
-            file=path,
-            line=1,
-            severity=BLOCKING,
-            rule="migration-head-file",
-            message=(
-                f"new Alembic revision without a rewritten {MIGRATION_HEAD_PATH}. Every migration PR rewrites "
-                "that one line to its own revision id, so two PRs on the same parent conflict in git as soon "
-                "as one lands instead of failing in the merge queue. Run "
-                "`python3 scripts/dev/renumber_migration.py`."
-            ),
-            mirror="docs/migrations.md",
-        )
-        for path in added
-    ]
-
-
 def _git(*args: str) -> str:
     return subprocess.run(
         ["git", *args],
@@ -1751,6 +2515,11 @@ def _git(*args: str) -> str:
         text=True,
         check=True,
     ).stdout
+
+
+def on_prototype_branch() -> bool:
+    names = (os.environ.get("GITHUB_HEAD_REF", ""), _git_or_empty("rev-parse", "--abbrev-ref", "HEAD").strip())
+    return any(name.startswith(PROTOTYPE_BRANCH_PREFIX) for name in names)
 
 
 def _git_or_empty(*args: str) -> str:
@@ -1785,7 +2554,8 @@ def _added_from_untracked(paths: list[str]) -> dict[str, list[tuple[int, str]]]:
     added: dict[str, list[tuple[int, str]]] = {}
     for path in paths:
         candidate = REPO_ROOT / path
-        if not candidate.is_file() or candidate.suffix not in {".py", ".md", *_WHOLE_LINE_COMMENT_BY_SUFFIX}:
+        scanned = candidate.suffix in {".py", ".md", *_WHOLE_LINE_COMMENT_BY_SUFFIX}
+        if not candidate.is_file() or not (scanned or _PINNED_COPY_TEST_PATH_RE.match(path)):
             continue
         try:
             text = candidate.read_text(encoding="utf-8", errors="ignore")
@@ -1863,12 +2633,15 @@ def collect_findings(base: str, *, agent_rules_only: bool = False) -> list[Findi
     agent_rule_findings = [
         *check_code_comments(added, sources),
         *check_raw_page_headings(added),
+        *check_pinned_copy(added, sources),
         *check_cloud_provider_dependencies(added, sources),
         *check_new_env_reads(added, _env_name_exists_at(base), sources),
         *check_async_route_blocking_repo(added, sources),
+        *check_async_blocking_on_added_lines(added, sources),
         *check_markitdown_imports(added, sources),
         *check_stale_model_ids(added, latest_models(_read_or_empty(REPO_ROOT / LATEST_MODELS_PATH))),
         *check_cli_click_imports(added, sources),
+        *check_like_escape(added, sources),
     ]
     if agent_rules_only:
         return sorted(agent_rule_findings, key=lambda f: (order[f.severity], f.file, f.line))
@@ -1885,7 +2658,7 @@ def collect_findings(base: str, *, agent_rules_only: bool = False) -> list[Findi
     findings: list[Finding] = []
     if resource_types_file.is_file():
         findings += check_resource_type_registry(resource_types_file.read_text(encoding="utf-8"))
-    if changelog_file.is_file():
+    if changelog_file.is_file() and not on_prototype_branch():
         findings += check_changelog(
             base_changelog=_git_or_empty("show", f"{base}:{CHANGELOG_PATH}"),
             head_changelog=changelog_file.read_text(encoding="utf-8"),
@@ -1893,14 +2666,16 @@ def collect_findings(base: str, *, agent_rules_only: bool = False) -> list[Findi
             added_fragments=added_fragments,
             version_bumped=_version_bumped(base),
         )
-    findings += check_openapi_spa_types(
-        changed_paths,
-        _git_or_empty("show", f"{base}:{OPENAPI_SNAPSHOT_PATH}"),
-        _read_or_empty(REPO_ROOT / OPENAPI_SNAPSHOT_PATH),
+    snapshot_pair = (
+        (_git_or_empty("show", f"{base}:{OPENAPI_SNAPSHOT_PATH}"), _read_or_empty(REPO_ROOT / OPENAPI_SNAPSHOT_PATH))
+        if OPENAPI_SNAPSHOT_PATH in changed_paths
+        else ("", "")
     )
+    findings += check_openapi_spa_types(changed_paths, *snapshot_pair)
+    findings += check_remote_suite_contracts(changed_paths, *snapshot_pair, remote_suite_sources)
     name_status = _git_or_empty("diff", "--name-status", "-M", base)
     findings += check_shipped_markers(name_status)
-    findings += check_migration_head(name_status)
+    findings += _migration_parent_findings(base)
     findings += check_desktop_parity_ledger(changed_paths)
     findings += check_css_unused()
     findings += check_label_exemptions(
@@ -1938,11 +2713,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--annotations", action="store_true", help="Print findings as GitHub Actions workflow annotations."
     )
+    parser.add_argument(
+        "--migration-parents",
+        action="store_true",
+        help="Run only migration-reparented: a revision on the base must not gain a parent.",
+    )
     args = parser.parse_args(argv)
 
     try:
         base = _resolve_base(args.base)
-        findings = collect_findings(base, agent_rules_only=args.agent_rules)
+        findings = (
+            _migration_parent_findings(base)
+            if args.migration_parents
+            else collect_findings(base, agent_rules_only=args.agent_rules)
+        )
     except subprocess.CalledProcessError as exc:
         print(f"verify-syncmap: git failed: {exc.stderr or exc}", file=sys.stderr)
         return 2

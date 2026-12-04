@@ -24,6 +24,7 @@ from services.session_processors.usage_lib import (
     WINDOW_30D_REFRESH_SECONDS,
     _aggregate_events,
 )
+from src.brain_testing.visibility import visible_sql, with_run
 from src.db_pg import bounded_statements, exceeded_statement_bound
 from src.marketplace_item_index import BareNameIndex, load_bare_name_index
 from src.repositories.session_facets_pg import category_filter_sql
@@ -295,6 +296,9 @@ FROM (SELECT GROUPING(username) AS by_tool, username, tool_name, COUNT(*) AS n,
              COUNT(*) FILTER (WHERE is_error) AS errors
       FROM usage_events WHERE {where}
       GROUP BY GROUPING SETS ((username), (tool_name))) grouped"""
+
+
+_ORGANIZATION_SQL = "nullif(lower(btrim(c.organization_id)), '')"
 
 
 class UsagePgRepository:
@@ -632,14 +636,35 @@ class UsagePgRepository:
         ctes, params = self._active_session_days(since, user_id)
         return _activity_days(self._activity_read(f"WITH {ctes} {_ACTIVITY_BY_DAY}", params))
 
-    def sessions_by_claude_account(self, user_id: str, since: datetime) -> dict[str, int]:
+    def claude_account_split(self, user_id: str, since: datetime) -> tuple[dict[str, int], int | None]:
         ctes, params = self._active_session_days(since, user_id)
         rows = self._activity_read(
-            f"WITH {ctes} SELECT s.claude_account, count(*) FROM active_sessions a "
-            "JOIN usage_session_summary s ON s.session_file = a.session GROUP BY s.claude_account",
+            f"WITH {ctes}, mine AS MATERIALIZED (SELECT s.claude_account, {_ORGANIZATION_SQL} AS organization "
+            "FROM active_sessions a JOIN usage_session_summary s ON s.session_file = a.session "
+            "LEFT JOIN client_sessions c ON c.legacy_key = a.session) "
+            "SELECT claude_account, count(*), (SELECT count(DISTINCT organization) FROM mine) "
+            "FROM mine GROUP BY claude_account",
             params,
         )
-        return {account or "unknown": int(count) for account, count in rows}
+        kinds = {account or "unknown": int(count) for account, count, _ in rows}
+        organizations = int(rows[0][2]) if rows and rows[0][2] else None
+        return kinds, organizations
+
+    def shared_claude_organization_counts(self, since: datetime, user_ids: Sequence[str]) -> dict[str, int]:
+        from src.repositories.session_taxonomy_pg import not_held_sql
+
+        if not user_ids:
+            return {}
+        ctes, params = self._active_session_days(since, user_ids=user_ids)
+        rows = self._activity_read(
+            f"WITH {ctes} SELECT a.user_id, count(DISTINCT {_ORGANIZATION_SQL}) "
+            "FROM active_sessions a "
+            "JOIN client_sessions c ON c.legacy_key = a.session "
+            "CROSS JOIN LATERAL (SELECT CAST('analyst' AS text) AS source, c.client_session_id AS thread_id) t "
+            f"WHERE {not_held_sql('t')} GROUP BY a.user_id",
+            params,
+        )
+        return {user_id: int(count) for user_id, count in rows if count}
 
     def summary_slow_actions(self, cutoff: datetime, limit: int = 10) -> list[dict]:
         # PG has no approx_quantile; pull raw durations and reuse the shared
@@ -1161,7 +1186,12 @@ class UsagePgRepository:
                     terms.append("f.task_succeeded = :facet_succeeded")
                     params["facet_succeeded"] = outcome == "succeeded"
                 terms.append(not_private_sql("f"))
-                exists = "EXISTS (SELECT 1 FROM session_facets f WHERE " + " AND ".join(terms) + ")"
+                exists = (
+                    f"EXISTS (SELECT 1 FROM session_facets f WHERE {visible_sql('f')} AND "
+                    + " AND ".join(terms)
+                    + ")"
+                )
+                params.update(with_run())
                 where.append(f"NOT {exists}" if outcome == "unknown" else exists)
         # A human's own reading of the session: tag, review state, thumb.
         # Same shape as the verdict filter above and for the same reasons —
@@ -1209,7 +1239,7 @@ class UsagePgRepository:
 
                 corpus = "CASE WHEN " + _CHAT_FILE_PREDICATE + " THEN 'chat' ELSE 'analyst' END"
                 flagged = (
-                    "EXISTS (SELECT 1 FROM session_facets WHERE "
+                    f"EXISTS (SELECT 1 FROM session_facets WHERE {visible_sql('session_facets')} AND "
                     "session_facets.thread_id = usage_session_summary.session_id AND "
                     f"session_facets.source = {corpus} AND ({any_flag_sql()}) "
                     f"AND {not_private_sql('session_facets')})"
@@ -1217,6 +1247,7 @@ class UsagePgRepository:
                 signed_off = f"EXISTS ({ann} AND a.review_state = 'reviewed')"
                 asked_for = f"EXISTS ({ann} AND a.review_state = 'needs_review')"
                 where.append(f"({asked_for} OR ({flagged} AND NOT {signed_off}))")
+                params.update(with_run())
         if filters.get("identity_id"):
             where.append(
                 "EXISTS (SELECT 1 FROM client_sessions c WHERE c.legacy_key = usage_session_summary.session_file "
@@ -2032,6 +2063,8 @@ class UsagePgRepository:
 
     # ── per-user variants ─────────────────────────────────────────────
 
+    _ADOPTION_USER_MATCH = "(user_id = :uid OR (user_id IS NULL AND username = NULLIF(:uname, '')))"
+
     def adoption_user_kpis(self, since: datetime, user_id: str, username: str) -> dict:
         p = {"since": since, "uid": user_id, "uname": username}
         with self._engine.connect() as conn:
@@ -2047,19 +2080,19 @@ class UsagePgRepository:
                                MAX(ended_at)
                           FROM usage_session_summary
                           WHERE started_at >= :since
-                            AND (user_id = :uid OR username = :uname)
+                            AND {self._ADOPTION_USER_MATCH}
                             AND {self.REAL_SESSION_PREDICATE}"""
                 ),
                 p,
             ).fetchone()
             e = conn.execute(
                 sa.text(
-                    """SELECT COUNT(DISTINCT tool_name),
+                    f"""SELECT COUNT(DISTINCT tool_name),
                               COUNT(DISTINCT skill_name),
                               COUNT(DISTINCT CAST((occurred_at AT TIME ZONE 'UTC') AS DATE))
                          FROM usage_events
                          WHERE occurred_at >= :since
-                           AND (user_id = :uid OR username = :uname)"""
+                           AND {self._ADOPTION_USER_MATCH}"""
                 ),
                 p,
             ).fetchone()
@@ -2069,10 +2102,10 @@ class UsagePgRepository:
             # Headline KPIs filter; diagnostic breakdowns do not.
             models = conn.execute(
                 sa.text(
-                    """SELECT primary_model, COUNT(*) AS n
+                    f"""SELECT primary_model, COUNT(*) AS n
                          FROM usage_session_summary
                          WHERE started_at >= :since
-                           AND (user_id = :uid OR username = :uname)
+                           AND {self._ADOPTION_USER_MATCH}
                            AND primary_model IS NOT NULL
                          GROUP BY primary_model ORDER BY n DESC"""
                 ),
@@ -2108,7 +2141,7 @@ class UsagePgRepository:
                                COALESCE(SUM({self._TOKEN_SUM}) FILTER (WHERE user_id IS NULL), 0)
                           FROM usage_session_summary
                           WHERE CAST((started_at AT TIME ZONE 'UTC') AS DATE) >= :sd
-                            AND (user_id = :uid OR username = :uname)
+                            AND {self._ADOPTION_USER_MATCH}
                             AND {self.REAL_SESSION_PREDICATE}
                           GROUP BY day ORDER BY day"""
                 ),
@@ -2120,11 +2153,11 @@ class UsagePgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    """SELECT CAST((occurred_at AT TIME ZONE 'UTC') AS DATE) AS day,
+                    f"""SELECT CAST((occurred_at AT TIME ZONE 'UTC') AS DATE) AS day,
                               SUM(CASE WHEN skill_name IS NOT NULL THEN 1 ELSE 0 END)
                          FROM usage_events
                          WHERE CAST((occurred_at AT TIME ZONE 'UTC') AS DATE) >= :sd
-                           AND (user_id = :uid OR username = :uname)
+                           AND {self._ADOPTION_USER_MATCH}
                          GROUP BY day ORDER BY day"""
                 ),
                 {"sd": start_date, "uid": user_id, "uname": username},
@@ -2135,10 +2168,10 @@ class UsagePgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    """SELECT skill_name, COUNT(*) AS n
+                    f"""SELECT skill_name, COUNT(*) AS n
                          FROM usage_events
                          WHERE occurred_at >= :since
-                           AND (user_id = :uid OR username = :uname)
+                           AND {self._ADOPTION_USER_MATCH}
                            AND skill_name IS NOT NULL
                          GROUP BY skill_name ORDER BY n DESC LIMIT :lim"""
                 ),
@@ -2150,10 +2183,10 @@ class UsagePgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    """SELECT tool_name, COUNT(*) AS n
+                    f"""SELECT tool_name, COUNT(*) AS n
                          FROM usage_events
                          WHERE occurred_at >= :since
-                           AND (user_id = :uid OR username = :uname)
+                           AND {self._ADOPTION_USER_MATCH}
                            AND tool_name IS NOT NULL
                          GROUP BY tool_name ORDER BY n DESC LIMIT :lim"""
                 ),
