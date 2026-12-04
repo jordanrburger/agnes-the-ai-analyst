@@ -1150,11 +1150,12 @@ def test_a_next_page_and_a_repeated_search_reuse_work_but_never_access(
     state_backend, seeded_app_both, array_sections, monkeypatch
 ):
     _skip_unless_pg(state_backend)
-    from src.artifacts import section_vectors, semantic_search
-    from src.artifacts.search_models import RerankerConfig
+    from src.artifacts import search_cache, section_vectors, semantic_search
+    from src.artifacts.search_models import RerankerConfig, SearchModelSkipped
 
     embedded: list[str] = []
     reranked: list[str] = []
+    refusing: list[bool] = []
     start = semantic_search.start_query_embedding
 
     def embedding(cfg, query, deadline):
@@ -1162,38 +1163,63 @@ def test_a_next_page_and_a_repeated_search_reuse_work_but_never_access(
         return start(cfg, query, deadline)
 
     def rerank(cfg, query, documents, deadline):
+        if refusing:
+            raise SearchModelSkipped("busy")
         reranked.extend(documents)
-        return [float(len(documents) - i) for i in range(len(documents))]
+        return [{"One": 1.0, "Two": 2.0, "Three": 3.0}.get(d.split("\n")[0], 0.0) for d in documents]
 
     reranker = RerankerConfig(url="", model="m", prompt_template="none", timeout_ms=300, top_n=20)
     monkeypatch.setattr(semantic_search, "start_query_embedding", embedding)
     monkeypatch.setattr(semantic_search, "reranker_config", lambda: reranker)
     monkeypatch.setattr(semantic_search, "rerank", rerank)
     c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
-    for title in ("One", "Two"):
-        assert run_index_job({"artifact_id": _create(c, me, title, "capybara")["id"]}) == {"status": "indexed"}
     sections, config = array_sections
-    section_vectors.load(sections, config.fingerprint, config.dimensions)
 
-    def page(offset, headers=me):
-        body = c.get("/api/artifacts", params={"q": "capybara", "limit": 1, "offset": offset}, headers=headers).json()
-        assert body["search_mode"] == "semantic" and body["total"] >= 1, body
+    def publish(title):
+        body = f"## Habitat\n\ncapybara habitat of {title}\n\n## Diet\n\ncapybara diet of {title}"
+        aid = _create(c, me, title, body)["id"]
+        assert run_index_job({"artifact_id": aid}) == {"status": "indexed"}
+        section_vectors.load(sections, config.fingerprint, config.dimensions)
+        return aid
+
+    def page(offset, q="capybara", headers=me, **params):
+        params = {"q": q, "limit": 1, "offset": offset, **params}
+        body = c.get("/api/artifacts", params=params, headers=headers).json()
+        assert body["search_mode"] == "semantic", body
         return [row["id"] for row in body["data"]]
 
-    first = page(0)
+    one, two = publish("One"), publish("Two")
+    assert page(0) == [two]
     asked = len(reranked)
-    second = page(1)
-    assert len(second) == 1 and second != first
-    assert (len(embedded), len(reranked)) == (1, asked)
+    assert page(1) == [one]
+    assert len(embedded) == 1
+    asked_for_page_two = len(reranked)
+    assert asked_for_page_two > asked
 
-    assert page(0) == first
-    assert (len(embedded), len(reranked)) == (2, asked)
+    assert page(0) == [two]
+    assert (len(embedded), len(reranked)) == (2, asked_for_page_two)
 
-    assert c.delete(f"/api/artifacts/{second[0]}", headers=me).status_code == 204
-    assert page(1) == []
+    page(1, view="mine")
+    page(1, headers=_auth(seeded_app_both["admin_token"]))
+    assert len(embedded) == 4
 
-    c.get("/api/artifacts", params={"q": "capybara", "offset": 1}, headers=_auth(seeded_app_both["admin_token"]))
-    assert len(embedded) == 3
+    refusing.append(True)
+    page(0, q="capybara diet")
+    refusing.clear()
+    page(1, q="capybara diet")
+    assert len(embedded) == 6
+
+    three = publish("Three")
+    before = len(reranked)
+    assert page(0) == [three]
+    first_lines = {d.split("\n")[0] for d in reranked[before:]}
+    assert "Three" in first_lines and not first_lines & {"One", "Two"}
+
+    assert c.delete(f"/api/artifacts/{one}", headers=me).status_code == 204
+    search_cache.scores.clear()
+    before = len(reranked)
+    assert page(2) == []
+    assert not any(d.endswith("of One") for d in reranked[before:])
 
 
 def test_a_reranked_search_reports_how_many_results_the_reranker_reread(monkeypatch):

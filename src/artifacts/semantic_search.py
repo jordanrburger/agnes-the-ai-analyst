@@ -545,8 +545,6 @@ def _semantic(
     by_id = ranking.by_id
     page_ids = ranking.fused[offset : offset + limit]
     with bounded_statements(_budget_ms(deadline)):
-        with _timed(outcome, "section_rerank"):
-            chosen = _section_reranked(query, page_ids[:SECTION_RERANK_RESULTS], by_id, deadline, outcome)
         outcome.mode = SEMANTIC
         outcome.reranked = ranking.reranked
         outcome.total = len(ranking.fused)
@@ -562,7 +560,10 @@ def _semantic(
                 artifact_ids=page_ids,
                 **{**list_kwargs, "include_trashed": False},
             )
-    found_rows = {row["id"]: row for row in rows}
+        found_rows = {row["id"]: row for row in rows}
+        readable = [artifact_id for artifact_id in page_ids if artifact_id in found_rows]
+        with _timed(outcome, "section_rerank"):
+            chosen = _section_reranked(query, readable[:SECTION_RERANK_RESULTS], by_id, deadline, outcome)
     best_sections: dict[str, dict[str, Any]] = {}
     hits: list[Hit] = []
     for artifact_id, row in found_rows.items():
