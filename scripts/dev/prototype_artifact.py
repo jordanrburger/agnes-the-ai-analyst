@@ -49,8 +49,8 @@ from prototype_artifact_page import (
 from prototype_artifact_share import NoServer, ShareRefused, fenced_comment, guard_profile, list_comments
 from prototype_artifact_share import answer as answer_comments
 from prototype_artifact_share import publish as publish_artifact
-from ui_flow import record as record_on_branch
 from ui_flow import NOTES, PROTOTYPE, PUBLISHED_CONFIG_KEY, change_stamp, evidence, mode_of, sandbox_of
+from ui_flow import record as record_on_branch
 
 ROOT = Path(__file__).resolve().parents[2]
 WEB = ROOT / "web"
@@ -62,11 +62,11 @@ MAX_HTML_BYTES = 30 * 1024 * 1024
 BUDGET_BYTES = 27 * 1024 * 1024
 MAX_ANSWER_BYTES = 512 * 1024
 LIST_ROWS = (
-    "#agnes-spa .split-view__column--list :is([role=option], .list-row__main, "
-    "a[href]:not(:is([role=option], .list-row__main) a))"
+    "#agnes-spa .split-view__column--list :is([role=option], .list-row__main, a[href], "
+    "button:not([aria-expanded])):not(.list-pane-header *)"
 )
 LIST_VIEWS = "#agnes-spa .split-view__column--list [role=radio]"
-MAX_ROWS = 24
+MAX_ROWS = 48
 READ_METHODS = ("GET", "HEAD", "OPTIONS")
 PLACEHOLDER_TOKEN = "prototype"
 REMOTE_COMMANDS = ("publish", "comments", "answer")
@@ -364,6 +364,7 @@ def open_view_rows(page: Any, base: str, screen: str, view: int | None) -> list[
         detail = here(page)
         if detail != screen and detail not in opened:
             opened.append(detail)
+        page.keyboard.press("Escape")
     return opened
 
 
