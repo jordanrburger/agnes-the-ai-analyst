@@ -26,6 +26,7 @@ export interface Recording {
   commit: string
   pages: RecordedPage[]
   redirects: Record<string, string>
+  details?: string[]
   answers: RecordedAnswer[]
 }
 

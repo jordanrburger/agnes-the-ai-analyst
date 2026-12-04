@@ -61,6 +61,9 @@ RECORDING_ID = "agnes-prototype-recording"
 MAX_HTML_BYTES = 30 * 1024 * 1024
 BUDGET_BYTES = 27 * 1024 * 1024
 MAX_ANSWER_BYTES = 512 * 1024
+LIST_ROWS = "#agnes-spa .split-view__column--list :is([role=option], .list-row__main)"
+MAX_ROWS = 24
+READ_METHODS = ("GET", "HEAD", "OPTIONS")
 PLACEHOLDER_TOKEN = "prototype"
 REMOTE_COMMANDS = ("publish", "comments", "answer")
 CSRF_FIELD = re.compile(r'("csrf_token"\s*:\s*")[^"\\]*(")')
@@ -126,6 +129,7 @@ class Recording:
     origin: str
     pages: list[dict[str, str]] = field(default_factory=list)
     redirects: dict[str, str] = field(default_factory=dict)
+    details: list[str] = field(default_factory=list)
     answers: list[dict[str, Any]] = field(default_factory=list)
     document: str = ""
     whole_app: bool = False
@@ -140,6 +144,7 @@ class Recording:
             "source": {"origin": self.origin, "world": world_name()},
             "pages": self.pages,
             "redirects": self.redirects,
+            "details": self.details,
             "wholeApp": self.whole_app,
             "answers": self.answers,
         }
@@ -304,6 +309,32 @@ def settle(page: Any) -> None:
     page.wait_for_timeout(700)
 
 
+def here(page: Any) -> str:
+    landed = urlsplit(page.url)
+    return landed.path + (f"?{landed.query}" if landed.query else "")
+
+
+def open_rows(page: Any, base: str, screen: str) -> list[str]:
+    opened: list[str] = []
+    count = min(page.locator(LIST_ROWS).count(), MAX_ROWS)
+    for index in range(count):
+        if urlsplit(page.url).path != urlsplit(urljoin(base, screen)).path:
+            page.goto(urljoin(base, screen), wait_until="load", timeout=60_000)
+            settle(page)
+        rows = page.locator(LIST_ROWS)
+        if rows.count() <= index:
+            break
+        try:
+            rows.nth(index).click(timeout=5_000)
+        except Exception:
+            continue
+        settle(page)
+        detail = here(page)
+        if detail != screen and detail not in opened:
+            opened.append(detail)
+    return opened
+
+
 def record(base: str, start: str, paths: list[str], depth: int, limit: int) -> Recording:
     from playwright.sync_api import sync_playwright
 
@@ -317,6 +348,7 @@ def record(base: str, start: str, paths: list[str], depth: int, limit: int) -> R
     )
     seen: dict[tuple[str, str, str, str], dict[str, Any]] = {}
     dropped: list[str] = []
+    opening = [False]
     queue = [(p, 0) for p in dict.fromkeys([start, *paths])]
     visited: set[str] = set()
     with sync_playwright() as playwright:
@@ -324,8 +356,16 @@ def record(base: str, start: str, paths: list[str], depth: int, limit: int) -> R
         context = browser.new_context(viewport={"width": 1440, "height": 900})
         page = context.new_page()
 
+        def hold_writes(route: Any) -> None:
+            if opening[0] and route.request.method not in READ_METHODS:
+                route.fulfill(status=204, body="")
+                return
+            route.continue_()
+
         def keep(response: Any) -> None:
             request = response.request
+            if opening[0] and request.method not in READ_METHODS:
+                return
             url = urlsplit(response.url)
             if f"{url.scheme}://{url.netloc}" != base.rstrip("/") or request.resource_type not in RECORDED_TYPES:
                 return
@@ -356,6 +396,7 @@ def record(base: str, start: str, paths: list[str], depth: int, limit: int) -> R
             seen[(request.method, url.path, url.query, answer["body"])] = answer
 
         page.on("response", keep)
+        context.route("**/*", hold_writes)
         page.goto(urljoin(base, start), wait_until="load", timeout=60_000)
         recording.redirects["/"] = start
         for path in BACKGROUND_GETS:
@@ -384,9 +425,15 @@ def record(base: str, start: str, paths: list[str], depth: int, limit: int) -> R
                 continue
             heading = page.evaluate(SCREEN_HEADING, "?" in path)
             recording.pages.append({"path": path, "title": heading or page.title().split(" — ")[0]})
+            hrefs = page.eval_on_selector_all("a[href]", "els => els.map(e => e.getAttribute('href'))")
+            opening[0] = True
+            try:
+                recording.details += [d for d in open_rows(page, base, here(page)) if d not in recording.details]
+            finally:
+                opening[0] = False
             if level >= depth:
                 continue
-            for href in page.eval_on_selector_all("a[href]", "els => els.map(e => e.getAttribute('href'))"):
+            for href in hrefs:
                 link = in_app_link(str(href), base)
                 if link and link not in visited:
                     queue.append((link, level + 1))

@@ -36,6 +36,7 @@ const withoutHash = (href: string) => href.split('#')[0] ?? href
 
 const RECORD_KEYS = [
   'open',
+  'item',
   'session',
   'agent',
   'run',
@@ -65,6 +66,7 @@ export const createMissing = (recording: Recording): Missing => {
     ...recording.pages.map((page) => page.path),
     ...Object.keys(recording.redirects),
     ...Object.values(recording.redirects),
+    ...(recording.details ?? []),
     recording.start,
   ])
   let here = recording.start
