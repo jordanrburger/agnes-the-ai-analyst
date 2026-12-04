@@ -65,8 +65,8 @@ def summarise_behaviour(qs: QuestionSet, attempts: list[dict[str, Any]]) -> dict
     }
     groups: dict[str, list[dict[str, Any]]] = {}
     tools: Counter[str] = Counter()
-    for (check_id, _), attempt in latest.items():
-        check = by_id[check_id]
+    for attempt in latest.values():
+        check = by_id[attempt["check_id"]]
         row = measure(check, attempt)
         for group in (check.tags[0] if check.tags else "untagged", ALL):
             groups.setdefault(group, []).append(row)
