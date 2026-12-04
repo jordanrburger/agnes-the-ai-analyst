@@ -360,6 +360,7 @@ __all__ = [
     "artifact_data_repo",
     "artifact_reads_repo",
     "artifact_visits_repo",
+    "knowledge_imports_repo",
     "artifact_webhooks_repo",
     "artifact_user_tags_repo",
     "data_app_alerts_repo",
@@ -1449,6 +1450,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "artifact_visits": {
         PG: ("src.repositories.artifact_visits_pg", "ArtifactVisitsPgRepository"),
+    },
+    "knowledge_imports": {
+        PG: ("src.repositories.knowledge_imports_pg", "KnowledgeImportsPgRepository"),
     },
     "artifact_webhooks": {
         PG: ("src.repositories.artifact_webhooks_pg", "ArtifactWebhooksPgRepository"),
@@ -2850,6 +2854,10 @@ def artifact_reads_repo() -> Any:
 def artifact_visits_repo() -> Any:
     """Measured public-link document loads (PG-only)."""
     return _build("artifact_visits")
+
+
+def knowledge_imports_repo() -> Any:
+    return _build("knowledge_imports")
 
 
 def artifact_webhooks_repo() -> Any:
