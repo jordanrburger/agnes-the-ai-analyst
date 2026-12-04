@@ -892,12 +892,7 @@ def certificate_generate(
         json={"replace": replace},
     )
     if resp.status_code != 201:
-        hint = (
-            "Pass --replace to generate a new one; the client's IT must then upload the new certificate."
-            if resp.status_code == 409 and "credential_exists" in resp.text
-            else None
-        )
-        _fail(resp, hint)
+        _fail(resp)
     body = resp.json()
     target = out or Path(body.get("filename") or f"agnes-sharepoint-{connection_id}.cer")
     target.write_text(body["certificate_pem"])
@@ -915,6 +910,7 @@ def certificate_generate(
 def certificate_download(
     connection_id: str = typer.Argument(..., help="SharePoint source_connections id"),
     out: Optional[Path] = typer.Option(None, "--out", help="Where to write the public certificate (.cer)"),
+    as_json: bool = typer.Option(False, "--json"),
 ):
     """Write the connection's current public certificate (.cer) again.
 
@@ -928,8 +924,11 @@ def certificate_download(
     if not cert.get("certificate_pem"):
         typer.echo(f"No certificate to download: {body.get('reason') or 'none stored'}.", err=True)
         raise typer.Exit(1)
-    target = out or Path(f"agnes-sharepoint-{connection_id}.cer")
+    target = out or Path(body.get("filename") or f"agnes-sharepoint-{connection_id}.cer")
     target.write_text(cert["certificate_pem"])
+    if as_json:
+        typer.echo(json.dumps({**body, "written_to": str(target)}, indent=2))
+        return
     typer.echo(f"Wrote the public certificate to {target}")
     typer.echo(f"Thumbprint: {cert.get('thumbprint_sha1_hex')}  (expires {cert.get('not_after')})")
 

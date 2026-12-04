@@ -95,8 +95,9 @@ async def generate_connection_certificate(
             detail={
                 "error": "credential_exists",
                 "message": (
-                    "This connection already has a stored credential. Generate again with replace to swap it; "
-                    "the client's IT must then upload the new certificate before the connection works again."
+                    "This connection already has a stored credential. Replace it to generate a new one "
+                    "(--replace on the CLI); the client's IT must then upload the new certificate before "
+                    "the connection works again."
                 ),
             },
         )

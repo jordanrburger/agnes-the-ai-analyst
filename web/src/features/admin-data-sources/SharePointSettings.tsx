@@ -11,15 +11,7 @@ import {
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { ApiError } from '../../api/errors'
-import {
-  ConfirmAction,
-  DialogShell,
-  FactList,
-  Note,
-  SidePanelSection,
-  StateView,
-  Timestamp,
-} from '../../patterns'
+import { DialogShell, FactList, Note, SidePanelSection, StateView, Timestamp } from '../../patterns'
 import { useFormSections } from '../../patterns/FormPage'
 import { formatTimestamp } from '../../patterns/timeFormat'
 import { toast } from '../../patterns/toast'
@@ -351,7 +343,6 @@ function CredentialDialog({
   const [value, setValue] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [confirming, setConfirming] = useState(false)
   const [generated, setGenerated] = useState<SpGeneratedCertificate | null>(null)
   const [uploading, setUploading] = useState(secret)
   const check = secret ? null : pemCheck(value)
@@ -362,7 +353,7 @@ function CredentialDialog({
       .spGenerateCertificate(connectionId, stored)
       .then((certificate) => {
         setGenerated(certificate)
-        saveCertificate(certificate.filename, certificate.certificate_pem)
+        saveCertificate(certificate.filename, certificate.certificate_pem, false)
         onSaved()
       })
       .catch((e: unknown) =>
@@ -372,10 +363,7 @@ function CredentialDialog({
             : `Failed: ${message(e, 'unknown error')}`,
         ),
       )
-      .finally(() => {
-        setBusy(false)
-        setConfirming(false)
-      })
+      .finally(() => setBusy(false))
   }
   if (generated)
     return (
@@ -391,21 +379,6 @@ function CredentialDialog({
       >
         <CertificateNote certificate={generated} />
       </DialogShell>
-    )
-  if (confirming)
-    return (
-      <ConfirmAction
-        open
-        title="Replace this connection's certificate?"
-        body="The stored certificate and its private key are deleted. The connection stops reading SharePoint until the client's IT uploads the new certificate to the app registration."
-        confirmLabel="Generate and replace"
-        busyLabel="Generating…"
-        busy={busy}
-        tone="danger"
-        error={error ?? undefined}
-        onCancel={() => setConfirming(false)}
-        onConfirm={generate}
-      />
     )
   const save = () => {
     if (!value.trim()) {
@@ -437,7 +410,7 @@ function CredentialDialog({
     return (
       <DialogShell
         open
-        title={stored ? 'Replace certificate' : 'Create certificate'}
+        title={stored ? "Replace this connection's certificate?" : 'Create certificate'}
         onDismiss={onClose}
         error={error ?? undefined}
         actions={
@@ -447,16 +420,17 @@ function CredentialDialog({
             </Button>
             <Button
               type="button"
-              variant="primary"
+              variant={stored ? 'danger' : 'primary'}
               disabled={busy}
-              onClick={() => (stored ? setConfirming(true) : generate())}
+              onClick={generate}
             >
-              {busy ? 'Generating…' : 'Generate new certificate'}
+              {busy ? 'Generating…' : stored ? 'Generate and replace' : 'Generate certificate'}
             </Button>
           </>
         }
       >
         <p>
+          {stored ? 'The stored certificate and its private key are deleted. ' : ''}
           The server creates a new key pair and keeps the private key in its vault. You download
           only the public certificate (.cer) for the client&apos;s IT.
           {stored &&

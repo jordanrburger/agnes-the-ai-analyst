@@ -39,6 +39,7 @@ const NEXT_REASON = {
 } as const
 
 const CERTIFICATE_WORDS: Record<string, string> = {
+  ok: 'valid',
   expiring_soon: 'expiring soon',
   awaiting_ids: 'waiting for IDs',
 }

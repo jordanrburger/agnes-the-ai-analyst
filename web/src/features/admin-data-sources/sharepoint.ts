@@ -71,8 +71,7 @@ export function downloadCertificate(filename: string, pem: string): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-export const SP_NAME_MISSING =
-  'Name the connection, so you can find it again when the tenant and client IDs come back.'
+export const SP_NAME_MISSING = 'Name the connection, so you can tell it apart and find it again.'
 export const SP_NAME_TAKEN = 'A connection with this name already exists. Pick another name.'
 export const SP_IDS_HALF = 'Fill in both the tenant ID and the client ID, or leave both empty.'
 export const SP_IDS_REQUIRED = 'Tenant ID and Client ID are both required.'
@@ -119,7 +118,7 @@ export const spGeneratesOnly = (form: SpForm): boolean =>
   form.credential === 'generate' && !form.tenantId.trim() && !form.clientId.trim()
 
 export function checkSpForm(form: SpForm): string | null {
-  if (form.credential === 'generate' && !form.name.trim()) return SP_NAME_MISSING
+  if (!form.name.trim()) return SP_NAME_MISSING
   const identity = checkSpIdentity(form)
   if (identity) return identity
   if (form.credential === 'upload') {

@@ -208,7 +208,7 @@ change travels, and what hides a document, is in
    private key. **Server certificate** is listed only when the server's
    operator has provided a certificate in its environment. To replace a
    generated certificate, open the connection, choose **Update…** under
-   **Credential** and **Generate new certificate**; the connection stops working
+   **Credential** and **Generate and replace**; the connection stops working
    until IT uploads the new one. **Download certificate** there gets the
    current one again, and **Upload your own certificate instead** in the same
    dialog takes a certificate the client made.
@@ -949,6 +949,7 @@ Find a connection's ID with `agnes admin connection list --source-type
 sharepoint`.
 
 ```bash
+agnes admin connection add --source-type sharepoint --name <name>  # a connection before IT sends the IDs
 agnes admin sharepoint certificate generate <connection-id>  # make the key pair on the server, write only the .cer
 agnes admin sharepoint certificate download <connection-id>  # write the current .cer again
 agnes admin sharepoint extract <connection-id>               # run a crawl now

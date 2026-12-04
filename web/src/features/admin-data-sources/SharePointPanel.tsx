@@ -190,7 +190,7 @@ function ConnectBody({
       )}
       {needsIdentity && (
         <>
-          <Note tone="warn">
+          <Note tone="neutral">
             This connection has no tenant ID or client ID yet. Enter them to continue; the stored
             credential is kept.
           </Note>
@@ -200,9 +200,7 @@ function ConnectBody({
       {chosen === NEW_CONNECTION && (
         <>
           <FormGroup state={nameError ? 'error' : 'default'}>
-            <Label htmlFor="sp-name">
-              {form.credential === 'generate' ? 'Connection name' : 'Connection name (optional)'}
-            </Label>
+            <Label htmlFor="sp-name">Connection name</Label>
             <TextInput
               id="sp-name"
               value={form.name}
@@ -213,11 +211,10 @@ function ConnectBody({
             {nameError ? (
               <FormGroup.Error role="alert">{nameError}</FormGroup.Error>
             ) : (
-              form.credential === 'generate' && (
-                <FormGroup.Help>
-                  So you can find the connection again when IT sends back the IDs.
-                </FormGroup.Help>
-              )
+              <FormGroup.Help>
+                So you can tell connections apart, and find this one again when IT sends back the
+                IDs.
+              </FormGroup.Help>
             )}
           </FormGroup>
           <IdentityFields
@@ -597,7 +594,7 @@ export function SharePointPanel({
         : await connectSharePoint(client, form)
       if (saved.certificate) {
         setCertificate(saved.certificate)
-        saveCertificate(saved.certificate.filename, saved.certificate.certificate_pem)
+        saveCertificate(saved.certificate.filename, saved.certificate.certificate_pem, false)
       }
       setCreatedId(saved.id)
       onSaved(saved.id)

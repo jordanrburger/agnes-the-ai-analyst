@@ -177,6 +177,8 @@ def _resolve_add_config(
         cfg = parsed
     elif stack_url:
         cfg = {"stack_url": stack_url}
+    elif source_type == "sharepoint":
+        cfg = {}
     else:
         typer.echo(
             f"Error: {source_type} connection config is required — pass --config '<json>' "
@@ -482,7 +484,7 @@ def add_connection(
         # ON the connection and "not stored yet" would be the wrong sentence.
         else f"A {source_type} connection carries no credential of its own."
     )
-    typer.echo(lead + (f"\n  {spec.secret_help}" if spec.secret_help else ""))
+    typer.echo(lead + (f"\n  {spec.secret_help.replace('<id>', str(conn_id))}" if spec.secret_help else ""))
     _warn_if_unreachable_without_default(source_type, default)
 
 
