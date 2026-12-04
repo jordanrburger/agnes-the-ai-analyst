@@ -90,8 +90,7 @@ function Output({ step, title }: { step: RunStep; title: string }) {
   return (
     <section
       aria-label="Output"
-      className="tw:flex tw:flex-col tw:gap-2 tw:rounded-lg tw:bg-muted tw:px-3 tw:pt-2"
-      style={{ paddingBottom: '0.75rem' }}
+      className="tw:flex tw:flex-col tw:gap-2 tw:rounded-lg tw:bg-muted tw:p-3 tw:pt-2"
     >
       <div className="tw:flex tw:min-h-6 tw:items-center tw:justify-between tw:gap-2">
         <span className="tw:text-xs tw:text-muted-foreground">Output</span>

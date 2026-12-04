@@ -23,7 +23,7 @@ export function StepCardHead({
 }) {
   return (
     <div className="tw:flex tw:flex-col tw:gap-1.5">
-      <div className="tw:flex tw:items-center tw:gap-1" style={{ minHeight: '1.75rem' }}>
+      <div className="step-card-head tw:flex tw:items-center tw:gap-1">
         <div className="tw:flex tw:min-w-0 tw:flex-1 tw:flex-wrap tw:items-center tw:gap-2 tw:text-xs">
           {kindLabel && (
             <Badge variant="pill" color="gray-inverse">
