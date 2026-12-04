@@ -416,8 +416,11 @@ def test_a_prototype_asks_once_to_share_and_then_follows_the_answer(
     store.parent.mkdir(parents=True, exist_ok=True)
     store.write_text('{"https://dev.example": {"artifact_id": "a1", "url": "https://dev.example/a/x"}}\n')
     assert sandbox.codes() == ["artifact-publish"]
-    flow.record(sandbox.root, flow.PUBLISHED_CONFIG_KEY, flow.change_stamp(sandbox.root) or "")
+    flow.record(sandbox.root, flow.PUBLISHED_CONFIG_KEY, flow.publish_stamp(sandbox.root))
     assert sandbox.codes() == []
+    sandbox.evidence("handoff.md", NOTE + "Try: open the popover first\n", later)
+    assert "artifact-publish" in sandbox.codes()
+    flow.record(sandbox.root, flow.PUBLISHED_CONFIG_KEY, flow.publish_stamp(sandbox.root))
     sandbox.change_ui("export const Inbox = () => <Popover onOpenChange={close} />\n")
     assert "artifact-publish" in sandbox.codes()
 

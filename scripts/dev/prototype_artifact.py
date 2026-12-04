@@ -49,7 +49,7 @@ from prototype_artifact_page import (
 from prototype_artifact_share import NoServer, ShareRefused, fenced_comment, guard_profile, list_comments
 from prototype_artifact_share import answer as answer_comments
 from prototype_artifact_share import publish as publish_artifact
-from ui_flow import NOTES, PROTOTYPE, PUBLISHED_CONFIG_KEY, change_stamp, evidence, mode_of, sandbox_of
+from ui_flow import NOTES, PROTOTYPE, PUBLISHED_CONFIG_KEY, evidence, mode_of, publish_stamp, sandbox_of
 from ui_flow import record as record_on_branch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -512,6 +512,7 @@ def record(base: str, start: str, paths: list[str], depth: int, limit: int) -> R
             try:
                 recording.details += [d for d in open_rows(page, base, here(page)) if d not in recording.details]
             finally:
+                page.goto("about:blank")
                 opening[0] = False
             if level >= depth:
                 continue
@@ -832,9 +833,8 @@ def handoff_note() -> Path | None:
 
 
 def remember_published() -> None:
-    stamp = change_stamp(ROOT)
-    if stamp is not None and mode_of(ROOT) == PROTOTYPE:
-        record_on_branch(ROOT, PUBLISHED_CONFIG_KEY, stamp)
+    if mode_of(ROOT) == PROTOTYPE:
+        record_on_branch(ROOT, PUBLISHED_CONFIG_KEY, publish_stamp(ROOT))
 
 
 def default_title() -> str:

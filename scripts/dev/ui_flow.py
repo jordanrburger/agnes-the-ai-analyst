@@ -953,7 +953,9 @@ def stop_todos(root: Path) -> list[Todo]:
         ]
     changed_at = newest_change(root, ui)
     if not ui or changed_at is None:
-        return []
+        rolled_back = mode == PROTOTYPE and published_stamp(root) is not None and artifact_state(root) == "stale"
+        shared = artifact_todo(root) if rolled_back else None
+        return [shared] if shared is not None else []
     sandbox = sandbox_of(root)
     todos: list[Todo] = []
     fit = fit_todo(sandbox, mode)
@@ -1004,9 +1006,15 @@ def published_stamp(root: Path) -> str | None:
     return stamps[-1] if stamps else None
 
 
+def publish_stamp(root: Path) -> str:
+    note = read_text(evidence(sandbox_of(root), PROTOTYPE, NOTES[PROTOTYPE]))
+    handoff = hashlib.sha256(note[0].encode() if note else b"").hexdigest()[:8]
+    return f"{change_stamp(root) or 'unchanged'}:{handoff}"
+
+
 def artifact_state(root: Path) -> str:
     if artifact_approved(root):
-        return "published" if published_stamp(root) == change_stamp(root) else "stale"
+        return "published" if published_stamp(root) == publish_stamp(root) else "stale"
     return artifact_answer(root) or "unasked"
 
 
@@ -1022,7 +1030,7 @@ def artifact_todo(root: Path) -> Todo | None:
         return None
     return Todo(
         "artifact-ask",
-        f'end your message with this question, once: "{ARTIFACT_QUESTION}" Then record that you asked: '
+        f"end your message with this question, once: “{ARTIFACT_QUESTION}” Then record that you asked: "
         f"`python3 {SCRIPT} artifact asked`. On yes, publish (`python3 scripts/dev/prototype_artifact.py publish "
         f"--profile dev`); on no, record it (`python3 {SCRIPT} artifact declined`) and publish nothing",
     )
