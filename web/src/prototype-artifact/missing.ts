@@ -141,11 +141,29 @@ export const createMissing = (recording: Recording): Missing => {
     shelter(target)
   }
 
+  let paneWatch: MutationObserver | null = null
+
+  const stopWatchingForPane = () => {
+    paneWatch?.disconnect()
+    paneWatch = null
+  }
+
+  const followPane = () => {
+    stopWatchingForPane()
+    const app = document.getElementById('agnes-spa')
+    if (!app || !listCoveredHere()) return
+    paneWatch = new MutationObserver(() => {
+      const pane = detailPane()
+      if (!host.hidden && pane && pane !== sheltered) place()
+    })
+    paneWatch.observe(app, { childList: true, subtree: true })
+  }
+
   const show = () => {
     if (!host.isConnected) (window.agnesPrototypeBody?.() ?? document.body).append(host)
     host.hidden = false
     place()
-    requestAnimationFrame(place)
+    followPane()
     back.focus({ preventScroll: true })
   }
 
@@ -157,6 +175,7 @@ export const createMissing = (recording: Recording): Missing => {
     at: (href) => {
       here = withoutHash(href)
       host.hidden = true
+      stopWatchingForPane()
       shelter(null)
       if (!coveredHere()) show()
     },
