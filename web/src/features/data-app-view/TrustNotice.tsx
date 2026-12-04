@@ -79,12 +79,12 @@ export function TrustStop({
         </span>
       }
       action={
-        <div className="tw:flex tw:flex-wrap tw:justify-center tw:gap-2">
+        <>
           <LinkButton link={view.link} hrefs={hrefs} variant="primary" />
           <Button variant="secondary" onClick={onShowAnyway}>
             Show the numbers anyway
           </Button>
-        </div>
+        </>
       }
     />
   )
