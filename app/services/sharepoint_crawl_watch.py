@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.api.server_config_layout import setting_label, setting_path
+from app.instance_config import get_instance_brand_short
 
 logger = logging.getLogger(__name__)
 
@@ -111,7 +112,7 @@ def schedule_problem(configured: str, sweep: str, sweep_source: str | None) -> s
         return f"The {SCHEDULE_LABEL.lower()} is empty, so no SharePoint connection is crawled on its own."
     if not is_valid_schedule(configured):
         return (
-            f"The {SCHEDULE_LABEL.lower()} {configured!r} isn't a schedule Agnes understands "
+            f"The {SCHEDULE_LABEL.lower()} {configured!r} isn't a schedule {get_instance_brand_short()} understands "
             "(try 'every 6h' or 'daily 03:00'), so no SharePoint connection is crawled on its own."
         )
     return None
@@ -146,7 +147,7 @@ def _post_alert_webhook(payload: dict) -> None:
 
     url = _alert_webhook_url()
     if url:
-        post_webhook(url, {"text": f"Agnes: {payload['title']}. {payload['body']}"})
+        post_webhook(url, {"text": f"{get_instance_brand_short()}: {payload['title']}. {payload['body']}"})
 
 
 def _resolve_all(inbox: Any, resolution: str) -> None:

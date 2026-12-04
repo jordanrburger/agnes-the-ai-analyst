@@ -44,6 +44,7 @@ from app.auth.dependencies import _get_db, require_session_or_user_pat, require_
 from app.auth.human_witnessed import deny_non_human
 from app.chat import slack_post_approval
 from app.chat import tool_approvals as ta
+from app.instance_config import get_instance_brand_short
 from src.audit_helpers import log_safe
 from src.repositories import agent_tool_approvals_repo, mcp_sources_repo, tool_registry_repo
 from src.repositories.agent_tool_approvals_pg import AgentToolApprovalsChanged
@@ -241,7 +242,7 @@ def _validate_new_key(
     # auto-allow a tool the moment an operator enables it, without the owner
     # ever having been offered it.
     if ref not in _approvable_foundation_names(engine):
-        return "not an approvable Agnes tool (unknown, read-only, admin-only, or not enabled on this instance)"
+        return f"not an approvable {get_instance_brand_short()} tool (unknown, read-only, admin-only, or not enabled on this instance)"
     return None
 
 
