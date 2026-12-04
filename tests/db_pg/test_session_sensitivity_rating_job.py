@@ -176,6 +176,25 @@ def test_an_aws_or_private_key_stores_secrets_yes_and_the_provider_never_sees_it
     assert job.provider.texts and not any("ABCDEFGHIJKLMNOP" in t or "MIIBOg" in t for t in job.provider.texts)
 
 
+def test_a_completed_session_rated_before_the_upgrade_is_not_rated_again_and_its_coverage_still_verifies(job):
+    import hashlib
+
+    from src.session_sensitivity import events as ev
+
+    aws = "AKIA" + "ABCDEFGHIJKLMNOP"
+    _append(job.engine, "s-mask", ["the task-management-service is down", f"use {aws} please", "ok"], ENDED)
+    _received(job.engine, "s-mask", ENDED)
+    assert job.run()["rated"] == 1
+    before = [("k0", "user\nthe ta<secret> is down"), ("k1", f"assistant\nuse {aws} please"), ("k2", "user\nok")]
+    main_checked = [[key, hashlib.sha256(text.encode()).hexdigest()] for key, text in before]
+    assert job.row("s-mask")["checked"] == main_checked
+    calls = len(job.provider.calls)
+    assert job.run()["rated"] == 0 and len(job.provider.calls) == calls
+    events = ev.session_events("s-mask", "owner")[0]
+    assert ev.checked_prefix(events, job.row("s-mask")["checked"]) == len(events) == 3
+    assert [event.text for event in events] == ["the ta<secret> is down", "use <secret> please", "ok"]
+
+
 def test_partial_coverage_never_marks_more_than_covered(job):
     _append(job.engine, "s2", ["a", "b", "c", "d", "e"], ENDED)
     job.provider.covered = 2

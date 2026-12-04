@@ -23,9 +23,16 @@ CHAT_SURFACE_ORIGINS = {
 }
 SUMMARY_PREFIX = "This session is being continued"
 SECRET_PLACEHOLDER = "<secret>"
-# The scanner's key shapes plus wider session ones; every match is masked and
-# counts as a secret. key_start keeps a word such as task-management-service
-# unmasked; the trailing key characters take the rest of a key glued to another.
+# Event hashes stay on this mask, main's before the secrets category: stored coverage was hashed with it.
+_HASH_MASK = re.compile(
+    r"sk-[A-Za-z0-9_\-]{12,}"
+    r"|eyJ[A-Za-z0-9_\-]{5,}\.eyJ[A-Za-z0-9_\-]{5,}\.[A-Za-z0-9_\-]+"
+    r"|ghp_[A-Za-z0-9]{20,}"
+    r"|xox[abprs]-[A-Za-z0-9\-]{10,}"
+)
+# The scanner's key shapes plus wider session ones; only these count as a secret.
+# key_start keeps a word such as task-management-service from counting; the
+# trailing key characters take the rest of a key glued to another.
 _SECRET = re.compile(
     "(?:"
     + "|".join(
@@ -40,6 +47,25 @@ _SECRET = re.compile(
     + ")"
     + KEY_CHAR
     + "*"
+)
+_PEM = next(regex.pattern for regex in SECRET_PATTERNS if regex.pattern.startswith("-----BEGIN "))
+# Tails main's mask leaves of a key it cut: key characters, a JWT's payload and
+# signature after a header taken by a glued key, a private key header's rest.
+_SENT_MASK = re.compile(
+    _SECRET.pattern
+    + "|"
+    + re.escape(SECRET_PLACEHOLDER)
+    + KEY_CHAR
+    + r"*\.eyJ"
+    + KEY_CHAR
+    + r"{5,}\."
+    + KEY_CHAR
+    + "+|"
+    + re.escape(SECRET_PLACEHOLDER)
+    + KEY_CHAR
+    + "+|"
+    + re.escape(SECRET_PLACEHOLDER)
+    + _PEM.removeprefix("-----BEGIN")
 )
 _INJECTED = re.compile(
     r"<(system-reminder|user-prompt-submit-hook|local-command-caveat)>.*?</\1>",
@@ -64,8 +90,12 @@ class SessionEvent:
     has_secret: bool = False
 
 
+def _hash_masked(text: str) -> str:
+    return _HASH_MASK.sub(SECRET_PLACEHOLDER, text)
+
+
 def mask_secrets(text: str) -> str:
-    return _SECRET.sub(SECRET_PLACEHOLDER, text)
+    return _SENT_MASK.sub(SECRET_PLACEHOLDER, _hash_masked(text))
 
 
 def _event(key: str, role: str, text: str, at: datetime | None) -> SessionEvent | None:
@@ -75,8 +105,11 @@ def _event(key: str, role: str, text: str, at: datetime | None) -> SessionEvent 
         return None
     if role == "user" and text.startswith(SUMMARY_PREFIX):
         role = "summary"
-    text, found = _SECRET.subn(SECRET_PLACEHOLDER, text)
-    return SessionEvent(key, role, text, at, hashlib.sha256(f"{role}\n{text}".encode()).hexdigest(), found > 0)
+    hashed = _hash_masked(text)
+    sha256 = hashlib.sha256(f"{role}\n{hashed}".encode()).hexdigest()
+    return SessionEvent(
+        key, role, _SENT_MASK.sub(SECRET_PLACEHOLDER, hashed), at, sha256, _SECRET.search(text) is not None
+    )
 
 
 def _tool_call_text(tool_name: str | None, content: str | None, attrs: dict) -> str:

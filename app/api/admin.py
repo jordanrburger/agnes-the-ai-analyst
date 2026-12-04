@@ -10931,7 +10931,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                             "options": ["restrict", "erase", "record", "off"],
                             "default": DEFAULT_SENSITIVITY_ACTIONS["secrets"],
                             "hint": "Keys and tokens the built-in secret scan finds. The server checks this itself; "
-                            "AWS keys and private keys still reach the rating service.",
+                            "the rating service never receives the keys.",
                         },
                     },
                 },

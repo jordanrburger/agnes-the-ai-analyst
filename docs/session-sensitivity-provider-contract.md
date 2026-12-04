@@ -96,7 +96,10 @@ What Agnes does to the text before it sends it:
 - known secret shapes (API keys, JWTs, personal access tokens, chat bot
   tokens, AWS access keys, private key blocks from header to footer) are
   replaced with `<secret>`, in the events and in each line of
-  `raw_lines` (the placeholder keeps a line valid JSON);
+  `raw_lines` (the placeholder keeps a line valid JSON); as in earlier
+  versions, `sk-` followed by 12 or more letters, digits, `_` or `-` is
+  replaced too, also inside a word (`task-management-service` arrives as
+  `ta<secret>`);
 - the client's injected reminder and hook blocks are removed from user and
   assistant text;
 - empty events are dropped.

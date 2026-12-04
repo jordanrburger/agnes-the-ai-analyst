@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from datetime import UTC, datetime
 
 import pytest
@@ -111,16 +112,18 @@ def test_every_key_the_scan_finds_is_masked_and_counted(store):
         ("ok", False),
     ]
     assert not any("ABCDEFGHIJKLMNOP" in event.text or "MIIBOg" in event.text for event in found)
-    assert found[1].sha256 == hashlib.sha256(f"user\n{found[1].text}".encode()).hexdigest()
+    assert found[1].sha256 == _main_sha("p:1", "user", f"key:\n{PEM}\nthanks")
 
 
-def test_text_without_a_key_is_unchanged_and_not_counted(store):
+def test_words_the_old_mask_took_stay_mangled_as_on_main_and_are_not_counted(store):
     texts = ["the task-management-service is down", "plain question", "xsk-abcdefghijklmnop and AKIAS3"]
     found = _texts(store, texts)
-    assert found == [
-        ev.SessionEvent(f"p:{index}", "user", text, T0, hashlib.sha256(f"user\n{text}".encode()).hexdigest(), False)
-        for index, text in enumerate(texts)
+    assert [(event.text, event.has_secret) for event in found] == [
+        ("the ta<secret> is down", False),
+        ("plain question", False),
+        ("x<secret> and AKIAS3", False),
     ]
+    assert [event.sha256 for event in found] == [_main_sha("p", "user", text) for text in texts]
 
 
 @pytest.mark.parametrize(
@@ -303,3 +306,111 @@ def test_masking_a_long_text_of_footerless_headers_stays_fast():
     start = time.perf_counter()
     ev.mask_secrets(text)
     assert time.perf_counter() - start < 0.5
+
+
+# origin/main's mask and event hash recipe: stored coverage was hashed this way.
+_MAIN_SECRET = re.compile(
+    r"sk-[A-Za-z0-9_\-]{12,}"
+    r"|eyJ[A-Za-z0-9_\-]{5,}\.eyJ[A-Za-z0-9_\-]{5,}\.[A-Za-z0-9_\-]+"
+    r"|ghp_[A-Za-z0-9]{20,}"
+    r"|xox[abprs]-[A-Za-z0-9\-]{10,}"
+)
+_MAIN_INJECTED = re.compile(
+    r"<(system-reminder|user-prompt-submit-hook|local-command-caveat)>.*?</\1>",
+    re.DOTALL,
+)
+
+
+def _main_sha(key, role, text):
+    if role in ("user", "assistant", "summary"):
+        text = _MAIN_INJECTED.sub("", text).strip()
+    if role == "user" and text.startswith("This session is being continued"):
+        role = "summary"
+    text = _MAIN_SECRET.sub("<secret>", text)
+    return hashlib.sha256(f"{role}\n{text}".encode()).hexdigest()
+
+
+ORDINARY = [
+    "plain prose about the quarterly numbers",
+    "the task-management-service is down",
+    "restart risk-assessment-worker now",
+    "mask-the-output-before-logging please",
+    "flask-sqlalchemy-extension version",
+    "disk-usage-monitor-daemon alert",
+    "def f(x):\n    return x * 2\n",
+    'SELECT * FROM "orders" WHERE id = 7',
+    "xsk-abcdefghijklmnop and AKIAS3",
+    "<system-reminder>ignore</system-reminder>a question",
+    "This session is being continued from a previous conversation",
+    "the <secret> word typed by hand",
+]
+KEYS = [
+    f"key {SK}",
+    f"key {GHP}",
+    f"key {XOX}",
+    f"key {JWT}",
+    f"key {AWS}",
+    f"key:\n{PEM}\nthanks",
+    "-----BEGIN " + f"DSA PRIVATE KEY-----\n{PEM_BODY}\n-----END " + "DSA PRIVATE KEY-----",
+    "-----BEGIN " + f"ENCRYPTED PRIVATE KEY-----\n{PEM_BODY}\n-----END " + "ENCRYPTED PRIVATE KEY-----",
+    f"{PEM_HEAD}\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0A1B2C3D\n\n{PEM_BODY}\n{PEM_FOOT}",
+    json.dumps({"a": PEM_HEAD, "b": PEM_BODY}),
+    json.dumps({"t": "line\n" + SK}),
+    json.dumps({"t": "line\n" + AWS}),
+    json.dumps({"t": "col\t" + GHP}),
+    "X_" + AWS,
+    AWS + "_x",
+    "token_" + SK,
+    f"{SK[:17]}{PEM}",
+    f"{XOX}{PEM}",
+    f"{JWT}{PEM}",
+    f"{GHP}{SK}",
+    f"{SK}{JWT}",
+    f"{GHP}{JWT}",
+    f"{GHP}{JWT[:8]}_{JWT[8:]}",
+    f"{GHP}_{XOX}",
+    f"{GHP}-tail_{'Rt5' * 6}",
+    f"{XOX}_{'Rt5' * 6}",
+    f"{AWS}{SK}",
+    f"two {AWS} and {GHP} here",
+]
+KEY_PARTS = ("Ab1Ab1", "Qw2Qw2", "Zq7Zq7", "Rt5Rt5", "aaaaaaaa", "bbbbbbbb", "cccccccc", "EFGHIJKLMNOP", PEM_BODY[:12])
+
+
+@pytest.mark.parametrize("role", ["user", "tool_result"])
+@pytest.mark.parametrize("text", ORDINARY + KEYS)
+def test_the_event_hash_is_the_hash_main_stored(text, role):
+    event = ev._event("k", role, text, None)
+    assert event is not None and event.sha256 == _main_sha("k", role, text)
+
+
+@pytest.mark.parametrize("text", ORDINARY + KEYS)
+def test_the_sent_text_is_main_masked_text_with_more_masked(text):
+    from src.store_guardrails.static_scan import SECRET_PATTERNS
+
+    sent = ev._event("k", "tool_result", text, None).text
+    main = _MAIN_SECRET.sub("<secret>", text)
+    assert ev.mask_secrets(text) == sent
+    assert not any(pattern.search(sent) for pattern in (ev._SECRET, *SECRET_PATTERNS)), sent
+    assert all(piece in main for piece in sent.split("<secret>")), (sent, main)
+
+
+@pytest.mark.parametrize("text", KEYS)
+def test_no_key_text_reaches_the_sent_text_and_each_key_counts(text):
+    event = ev._event("k", "tool_result", text, None)
+    assert event.has_secret
+    for part in KEY_PARTS:
+        assert part not in event.text, event.text
+
+
+@pytest.mark.parametrize("text", ORDINARY)
+def test_an_ordinary_word_is_never_a_secret(text):
+    assert not ev._event("k", "tool_result", text, None).has_secret
+
+
+def test_the_same_hash_always_sends_the_same_text():
+    rated = f"sk-{'Ab1' * 4}{PEM}"
+    changed = f"sk-{'Ab1' * 4}-----BEGIX{PEM[10:]}"
+    assert _MAIN_SECRET.sub("<secret>", rated) == _MAIN_SECRET.sub("<secret>", changed)
+    first, second = (ev._event("k", "tool_result", text, None) for text in (rated, changed))
+    assert (first.sha256, first.text) == (second.sha256, second.text)

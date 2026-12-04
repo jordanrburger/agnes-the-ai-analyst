@@ -76,8 +76,12 @@ A session counts as ended once it has been quiet for `quiet_minutes`.
    whether it replaced one. The shapes are the built-in secret scan's (API
    keys, GitHub and Slack tokens, AWS access keys, whole private key blocks)
    plus JSON web tokens and shorter `sk-` and `ghp_` keys, so every key the
-   scan finds is masked and every masked key counts. That result becomes the
-   `secrets` category of the rating.
+   scan finds is masked and counts. That result becomes the `secrets` category
+   of the rating. The looser mask of earlier versions still runs first, so a
+   word such as `task-management-service` reads `ta<secret>` as before but does
+   not count. Each event's hash is taken over the text with only that earlier
+   mask, so hashes and stored checked parts are unchanged by the upgrade and no
+   session is rated again for it; the text sent and shown is masked more.
 2. It sends the whole session to the provider: the built-in provider cuts it
    into chunks of up to `seal_chars` characters and sends each chunk it has
    not rated before (same text, model and questions version) to the model
