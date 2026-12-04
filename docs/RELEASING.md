@@ -1771,7 +1771,21 @@ A `known_issues.yaml` entry is keyed by the node id relative to `tests/remote`:
 `intermittent: true` (only with a `match`) marks a defect that fails only some
 of the time on any build: a pass on qa-baseline then does not make its failure a `regression`, and
 a pass on the candidate does not ask to remove the entry.
-The list only shrinks: the fix PR removes its entry.
+An entry is added only for a confirmed defect (a reproduced sad-path
+hypothesis, or a defect a PR exposes but does not fix), and the fix PR removes it.
+
+#### Keeping the suite in step with the product
+
+A PR that changes behaviour a test here asserts (a route's status code,
+permission or payload, a CLI command or MCP tool, a page, a switch default, the
+meaning of a seeded fixture) updates that test in the same PR; find them with
+`grep -rn '<route path, command or switch>' tests/remote`. Otherwise the next
+daily run reports the intended change as a regression. An intended change never
+goes in `known_issues.yaml`; a defect the PR exposes but does not fix gets an
+entry naming its issue. `scripts/verify_syncmap.py` warns when the OpenAPI
+snapshot changes an operation whose path the suite mentions and no file under `tests/remote/`
+changed; a permission or default behind an unchanged contract is left to review
+(`CONTRIBUTING.md` sync-map).
 
 **Sad-path hypotheses.** A sad-path test asserts the intended behaviour for a defect the code
 predicts but no run has reproduced yet. Until a run confirms it, it carries
