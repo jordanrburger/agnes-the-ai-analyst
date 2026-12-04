@@ -413,6 +413,7 @@ def test_the_gate_finds_the_instance_where_the_launcher_put_it_and_never_another
     found = flow.sandbox_of(sandbox.root)
     assert (found.port, found.run_dir, flow.instance_is_up(found)) == (sandbox.port, launched, True)
     assert f"AGNES_VERIFY_PORT={sandbox.port} " in flow.targeted(found, "look.sh")
+    assert f"AGNES_VERIFY_PORT={sandbox.port} " in flow.setup_line(found, "scenario.sh use empty")
     (launched / "owner").write_text(str(tmp_path / "other-checkout"))
     found = flow.sandbox_of(sandbox.root)
     assert (found.port, flow.instance_is_up(found)) == (1, False)

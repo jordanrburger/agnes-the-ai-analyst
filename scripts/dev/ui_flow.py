@@ -260,10 +260,19 @@ def launched_sandbox(root: Path) -> Sandbox | None:
     return sandbox if instance_is_up(sandbox) else None
 
 
-def targeted(sandbox: Sandbox, command: str) -> str:
+def target_env(sandbox: Sandbox) -> str:
     if sandbox.port is None or sandbox.run_dir is None:
-        return command
-    return f"AGNES_VERIFY_PORT={sandbox.port} AGNES_VERIFY_RUN_DIR={shlex.quote(str(sandbox.run_dir))} {command}"
+        return ""
+    return f"AGNES_VERIFY_PORT={sandbox.port} AGNES_VERIFY_RUN_DIR={shlex.quote(str(sandbox.run_dir))}"
+
+
+def targeted(sandbox: Sandbox, command: str) -> str:
+    return " ".join(part for part in (target_env(sandbox), command) if part)
+
+
+def setup_line(sandbox: Sandbox, setup: str) -> str:
+    env = target_env(sandbox)
+    return f"\n  setup first: {setup}" + (f"\n  on the same instance: {env}" if env else "")
 
 
 def sandbox_of(root: Path) -> Sandbox:
@@ -1048,7 +1057,7 @@ def states_listing(root: Path) -> str:
         return f"no state inventory at {path or f'<run dir>/evidence/{mode}/<branch>/states.md'}"
     states, problems = parse_states(found[0])
     lines = [
-        f"{state.id}: {targeted(sandbox, state.command)}" + (f"\n  setup first: {state.setup}" if state.setup else "")
+        f"{state.id}: {targeted(sandbox, state.command)}" + (setup_line(sandbox, state.setup) if state.setup else "")
         for state in states
     ]
     return "\n".join([*lines, *(f"problem: {p}" for p in problems)])
