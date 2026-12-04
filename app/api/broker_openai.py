@@ -8,16 +8,20 @@ import re
 import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
+import anyio
 import httpx
+from anyio.to_process import run_sync as run_in_process
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 from starlette.requests import ClientDisconnect
 
-from app.api import broker_answer_cap
+from app.api import broker_answer_cap, broker_openai_body
 from app.api.broker_agent_policy import usage_accumulator
 from app.chat.copilot_policy import OPENAI_COMPLETIONS_WIRE, OPENAI_RESPONSES_WIRE
 from app.chat.turn_usage import add_turn_usage
@@ -32,10 +36,11 @@ COMPLETION_PATH = "/chat/completions"
 RESPONSES_PATH = "/responses"
 _EDGE_BYTES = 64 * 1024
 _EVENT_BYTES = 16 * 1024 * 1024
+_JSON_THREAD_BYTES = 64 * 1024
+_LARGE_REQUESTS = anyio.CapacityLimiter(2)
 _STOP_REASON = re.compile(r"[a-z][a-z0-9_]{0,63}")
 _RESPONSE_ENDS = frozenset({"response.completed", "response.incomplete", "response.failed"})
 _RESPONSE_EVENTS = frozenset(name.encode() for name in _RESPONSE_ENDS | {"error"})
-_UNSIGNED_THOUGHT = "skip_thought_signature_validator"
 
 
 def _stream_events(text: str) -> Iterator[dict[str, Any] | None]:
@@ -320,82 +325,57 @@ class ResponseStream(LineStream):
         return self.usage, self.summary, self.lost
 
 
-def _request_body(raw: bytes) -> tuple[dict[str, Any], str]:
-    try:
-        body = json.loads(raw)
-    except ValueError:
-        body = None
-    model = body.get("model") if isinstance(body, dict) else None
-    if not isinstance(body, dict) or not isinstance(model, str) or not model.strip():
-        raise HTTPException(status_code=400, detail={"code": "provider_body_invalid"})
-    return body, model
+def _invalid_body() -> HTTPException:
+    return HTTPException(status_code=400, detail={"code": "provider_body_invalid"})
 
 
-def prepare_body(raw: bytes) -> tuple[bytes, str]:
-    body, model = _request_body(raw)
-    changed = False
-    messages = body.get("messages")
-    for message in messages if isinstance(messages, list) else ():
-        if (
-            isinstance(message, dict)
-            and message.get("role") == "assistant"
-            and message.get("content") is None
-            and not (message.get("tool_calls") or message.get("function_call"))
-        ):
-            message["content"] = ""
-            changed = True
-    if body.get("stream") is True:
-        options = body.get("stream_options")
-        if not isinstance(options, dict) or options.get("include_usage") is not True:
-            body["stream_options"] = {**(options if isinstance(options, dict) else {}), "include_usage": True}
-            changed = True
-    return (json.dumps(body).encode() if changed else raw), model
+@dataclass(frozen=True)
+class _PreparedRequest:
+    raw: bytes
+    model: str
+    parsed: dict[str, Any] | Path
+
+    async def outbound(
+        self, wire: str, override_model: str | None, effort: str | None, vertex_model: str | None
+    ) -> bytes:
+        parsed = self.parsed
+        responses = wire == OPENAI_RESPONSES_WIRE
+        if isinstance(parsed, Path):
+            changed = await run_in_process(
+                broker_openai_body.rewrite_request_file,
+                parsed,
+                responses,
+                override_model,
+                effort,
+                vertex_model,
+                cancellable=True,
+            )
+            return await anyio.to_thread.run_sync(parsed.read_bytes) if changed else self.raw
+
+        def encode() -> bytes:
+            if broker_openai_body.rewrite_body(parsed, responses, override_model, effort, vertex_model):
+                return json.dumps(parsed).encode()
+            return self.raw
+
+        return await asyncio.to_thread(encode)
 
 
-def prepare_response_body(raw: bytes) -> tuple[bytes, str]:
-    body, model = _request_body(raw)
-    if body.get("store") is not False:
-        body["store"] = False
-        raw = json.dumps(body).encode()
-    return raw, model
-
-
-def vertex_body(raw: bytes, model: str) -> bytes:
-    body = json.loads(raw)
-    body["model"] = model
-    messages = body.get("messages")
-    for message in messages if isinstance(messages, list) and model.startswith("google/") else []:
-        calls = message.get("tool_calls") if isinstance(message, dict) else None
-        first = calls[0] if isinstance(calls, list) and calls else None
-        if not isinstance(first, dict):
-            continue
-        extra = first.get("extra_content")
-        extra = extra if isinstance(extra, dict) else {}
-        google = extra.get("google")
-        google = google if isinstance(google, dict) else {}
-        if not google.get("thought_signature"):
-            first["extra_content"] = {**extra, "google": {**google, "thought_signature": _UNSIGNED_THOUGHT}}
-    return json.dumps(body).encode()
-
-
-def tier_body(raw: bytes, policy: Any, wire: str) -> bytes:
-    body = json.loads(raw)
-    body["model"] = policy.model
-    effort = policy.reasoning_effort
-    if wire == OPENAI_RESPONSES_WIRE:
-        reasoning = body.get("reasoning")
-        reasoning = {**reasoning} if isinstance(reasoning, dict) else {}
-        reasoning.pop("effort", None)
-        if effort is not None:
-            reasoning["effort"] = effort
-        body.pop("reasoning", None)
-        if reasoning:
-            body["reasoning"] = reasoning
-    else:
-        body.pop("reasoning_effort", None)
-        if effort is not None:
-            body["reasoning_effort"] = effort
-    return json.dumps(body).encode()
+@asynccontextmanager
+async def _prepare_request(raw: bytes) -> AsyncIterator[_PreparedRequest]:
+    if len(raw) <= _JSON_THREAD_BYTES:
+        parsed = await asyncio.to_thread(broker_openai_body.read_body, raw)
+        if parsed is None:
+            raise _invalid_body()
+        body, model = parsed
+        yield _PreparedRequest(raw, model, body)
+        return
+    async with _LARGE_REQUESTS, anyio.TemporaryDirectory(prefix="agnes-broker-") as directory:
+        path = Path(directory) / "request.json"
+        await anyio.to_thread.run_sync(path.write_bytes, raw)
+        file_model = await run_in_process(broker_openai_body.request_file_model, path, cancellable=True)
+        if file_model is None:
+            raise _invalid_body()
+        yield _PreparedRequest(raw, file_model, path)
 
 
 _CAP_WIRES = {
@@ -407,16 +387,13 @@ _CAP_WIRES = {
 @dataclass(frozen=True)
 class _Wire:
     path: str
-    prepare: Callable[[bytes], tuple[bytes, str]]
     read: Callable[[bytes, str, Capture | None], tuple[dict[str, Any] | None, _otel.CompletionSummary]]
     stream: Callable[[str, Capture | None], CompletionStream | ResponseStream]
 
 
 _WIRES = {
-    OPENAI_COMPLETIONS_WIRE: _Wire(COMPLETION_PATH, prepare_body, read_completion, CompletionStream),
-    OPENAI_RESPONSES_WIRE: _Wire(
-        RESPONSES_PATH, prepare_response_body, read_response, lambda content_type, capture: ResponseStream(capture)
-    ),
+    OPENAI_COMPLETIONS_WIRE: _Wire(COMPLETION_PATH, read_completion, CompletionStream),
+    OPENAI_RESPONSES_WIRE: _Wire(RESPONSES_PATH, read_response, lambda content_type, capture: ResponseStream(capture)),
 }
 
 
@@ -457,63 +434,64 @@ async def forward(request: Request, row: dict[str, Any], wire: str) -> Response:
     except Exception:
         logger.warning("outside-content observer raised for a model request", exc_info=True)
     served = _WIRES[wire]
-    body, model = served.prepare(raw_body)
-    agent_row, caller_user_id = await asyncio.to_thread(broker._agent_and_caller_for_ticket, row, session)
-    pinned = agent_row.get("model") if agent_row is not None else None
-    provider = agent_row.get("model_provider") if agent_row is not None else None
-    allowed = (
-        pinned.strip()
-        if isinstance(pinned, str) and pinned.strip()
-        else await asyncio.to_thread(copilot_providers.default_model, session.surface)
-    )
-    tier, reason = request.headers.get(TIER_HEADER), request.headers.get(REASON_HEADER)
-    selected = None
-    if tier is not None or reason is not None:
-        try:
-            routing = await asyncio.to_thread(current_routing_policy)
-        except (TypeError, ValueError):
-            routing = None
-        if routing is None or allowed is not None or routing.wire != wire:
-            raise HTTPException(status_code=403, detail={"code": "copilot_routing_unavailable"})
-        if tier not in routing.tiers:
-            raise HTTPException(status_code=400, detail={"code": "copilot_routing_hint_invalid"})
-        allowed, selected = routing.tiers["light"].model, routing.tiers[tier]
-    retired = agent_row is not None and agent_row.get("deleted_at") is not None
-    model_error = "model_not_allowed" if retired or model != allowed else None
-    if agent_row is None and model_error:
-        raise HTTPException(status_code=403, detail={"code": model_error})
-    budget_headers, run_state = (
-        await broker._agent_policy_gate(
-            row, agent_row, session, getattr(request.app.state, "chat_config", None), model_error
+    async with _prepare_request(raw_body) as prepared:
+        model = prepared.model
+        agent_row, caller_user_id = await asyncio.to_thread(broker._agent_and_caller_for_ticket, row, session)
+        pinned = agent_row.get("model") if agent_row is not None else None
+        provider = agent_row.get("model_provider") if agent_row is not None else None
+        allowed = (
+            pinned.strip()
+            if isinstance(pinned, str) and pinned.strip()
+            else await asyncio.to_thread(copilot_providers.default_model, session.surface)
         )
-        if agent_row is not None
-        else ({}, None)
-    )
-    if selected is not None:
-        model = selected.model
-    try:
-        target = await asyncio.to_thread(copilot_providers.resolve, model, provider_name=provider)
-    except copilot_providers.ChatProviderUnavailable as exc:
-        logger.warning("broker: chat model provider unavailable (%s): %s", exc.code, exc)
-        raise HTTPException(
-            status_code=503,
-            detail={"code": exc.code, "message": "The provider of this model is not set up on this instance."},
-        ) from exc
-    if target.wire != wire:
-        raise HTTPException(status_code=403, detail={"code": "model_not_allowed"})
-    planned = None
-    chat_config = getattr(request.app.state, "chat_config", None)
-    if selected is not None:
-        row, agent_row, caller_user_id = await broker._routing_authority(request, raw_body, chat_config)
-        planned = await prepare_attempt_async(row, raw_body, tier or "", reason or "", agent_row, wire=wire)
-        await release_attempt(planned)
-        if planned.policy != selected:
-            raise HTTPException(status_code=403, detail={"code": "copilot_routing_authority_changed"})
-        body = tier_body(body, selected, wire)
-    elif target.reasoning_effort == "none":
-        body = tier_body(body, target, wire)
-    if target.kind == "vertex":
-        body = vertex_body(body, target.model)
+        tier, reason = request.headers.get(TIER_HEADER), request.headers.get(REASON_HEADER)
+        selected = None
+        if tier is not None or reason is not None:
+            try:
+                routing = await asyncio.to_thread(current_routing_policy)
+            except (TypeError, ValueError):
+                routing = None
+            if routing is None or allowed is not None or routing.wire != wire:
+                raise HTTPException(status_code=403, detail={"code": "copilot_routing_unavailable"})
+            if tier not in routing.tiers:
+                raise HTTPException(status_code=400, detail={"code": "copilot_routing_hint_invalid"})
+            allowed, selected = routing.tiers["light"].model, routing.tiers[tier]
+        retired = agent_row is not None and agent_row.get("deleted_at") is not None
+        model_error = "model_not_allowed" if retired or model != allowed else None
+        if agent_row is None and model_error:
+            raise HTTPException(status_code=403, detail={"code": model_error})
+        chat_config = getattr(request.app.state, "chat_config", None)
+        budget_headers, run_state = (
+            await broker._agent_policy_gate(row, agent_row, session, chat_config, model_error)
+            if agent_row is not None
+            else ({}, None)
+        )
+        if selected is not None:
+            model = selected.model
+        try:
+            target = await asyncio.to_thread(copilot_providers.resolve, model, provider_name=provider)
+        except copilot_providers.ChatProviderUnavailable as exc:
+            logger.warning("broker: chat model provider unavailable (%s): %s", exc.code, exc)
+            raise HTTPException(
+                status_code=503,
+                detail={"code": exc.code, "message": "The provider of this model is not set up on this instance."},
+            ) from exc
+        if target.wire != wire:
+            raise HTTPException(status_code=403, detail={"code": "model_not_allowed"})
+        planned = None
+        if selected is not None:
+            row, agent_row, caller_user_id = await broker._routing_authority(request, raw_body, chat_config)
+            planned = await prepare_attempt_async(row, raw_body, tier or "", reason or "", agent_row, wire=wire)
+            await release_attempt(planned)
+            if planned.policy != selected:
+                raise HTTPException(status_code=403, detail={"code": "copilot_routing_authority_changed"})
+        override = selected if selected is not None else target if target.reasoning_effort == "none" else None
+        body = await prepared.outbound(
+            wire,
+            override.model if override is not None else None,
+            override.reasoning_effort if override is not None else None,
+            target.model if target.kind == "vertex" else None,
+        )
     body = (await broker._capped_to_run_budget(row, body, run_state, model, _CAP_WIRES[wire], external_rates=True)).body
 
     def listed(usage: dict[str, Any] | None, summary: _otel.CompletionSummary | None = None) -> None:

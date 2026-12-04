@@ -73,6 +73,7 @@ from cli.error_render import (
     validation_errors_text,
 )
 from cli.lib.numbers import FiniteFloat
+from cli.lib.terminal_text import terminal_plain
 from cli.lib.upload_name import safe_upload_name
 from cli.query_hints import chat_session_not_found_hint
 from cli.session_handoff import announce_session
@@ -3264,26 +3265,30 @@ def chat_sessions_model(
     path = f"/api/chat/sessions/{encode_segment(chat_id)}/model"
     if provider and (not model or auto):
         raise typer.BadParameter("--provider requires a model and cannot be used with --auto.")
+
+    def label(model_id: str, provider_name: str | None = None) -> str:
+        name = f"{model_id} ({provider_name})" if provider_name else model_id
+        return terminal_plain(name).replace("\n", r"\n").replace("\t", r"\t")
+
+    def selected(body: dict) -> str:
+        conversation = terminal_plain(chat_id)
+        if not body.get("model"):
+            return f"{conversation} is on automatic."
+        return f"{conversation} runs on {label(body['model'], body.get('model_provider'))}."
+
     if auto or model:
         payload = {"model": None if auto else model}
         if provider:
             payload["model_provider"] = provider
-        _mutate(
-            as_json,
-            lambda: api_put_json(path, payload),
-            lambda body: f"{chat_id} runs on {body['model']}." if body.get("model") else f"{chat_id} is on automatic.",
-        )
+        _mutate(as_json, lambda: api_put_json(path, payload), selected)
         return
 
     def listed(body: dict) -> str:
         choices = body.get("choices")
         if choices is None:
-            rows = body.get("models") or []
+            rows = [label(model_id) for model_id in body.get("models") or []]
         else:
-            rows = [
-                f"{option['model']} ({option['provider']})" if option.get("provider") else option["model"]
-                for option in choices
-            ]
+            rows = [label(option["model"], option.get("provider")) for option in choices]
         return ("\n".join(rows) or "No model can be chosen on this instance.") + "\nsource: server"
 
     _mutate(as_json, lambda: api_get_json("/api/chat/models"), listed)

@@ -733,6 +733,28 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(co
             await _ready(child)
             if boundary == "current":
                 settings["chat"]["copilot"]["background_run_model"] = "claude-haiku-5-5"
+                settings["features"]["llm_model_routing_enabled"] = True
+                settings["ai"] = {
+                    "providers": {
+                        "gateway-b": {
+                            "provider": "openai_compat",
+                            "base_url": "https://gateway-b.example.test/v1",
+                            "models": ["qwen-chat"],
+                        }
+                    }
+                }
+                settings["chat"]["copilot"]["choice"] = {"models": ["qwen-chat"]}
+                publish_executing_turn(parent.id, None)
+                chosen = await client.put(
+                    "/api/chat/sessions/" + parent.id + "/model",
+                    json={"model": "qwen-chat", "model_provider": "gateway-b"},
+                    headers={"authorization": "Bearer " + jwt.create_access_token("route-owner", parent.user_email)},
+                )
+                assert chosen.status_code == 200 and chosen.json() == {
+                    "id": parent.id,
+                    "model": "qwen-chat",
+                    "model_provider": "gateway-b",
+                }, chosen.text
             selected = await asyncio.to_thread(copilot_runner_policy, "route-agent", surface="api", session_id=child.id)
             assert selected == {
                 "model": "claude-sonnet-5-5" if boundary in ("current", "routed") else "claude-opus-5-5",
@@ -800,6 +822,9 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(co
                     {"type": "adaptive"},
                 )
                 assert observed[0]["messages"] == _body()["messages"]
+                if boundary == "current":
+                    chat_session_repo().set_model(parent.id, None)
+                    publish_executing_turn(parent.id, "route-turn")
                 usage_accumulator.flush()
                 with engine.connect() as conn:
                     row = (

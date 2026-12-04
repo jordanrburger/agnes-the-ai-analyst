@@ -268,7 +268,9 @@ def hold_worker_root(binding: dict[str, Any], idle_timeout_ms: int = 60000) -> A
     try:
         current = claim.snapshot
         parent = chat_session_repo().get_session(current["parent_session_id"])
-        if not enabled() or not background_parent_allowed(parent, caller_user_id=current["actor_user_id"]):
+        if not enabled() or not background_parent_allowed(
+            parent, caller_user_id=current["actor_user_id"], check_chosen_provider=False
+        ):
             raise BackgroundRunRefused("background_unavailable")
         limits = current["limits"]
         if datetime.now(UTC) >= datetime.fromisoformat(limits["deadline_at"]):

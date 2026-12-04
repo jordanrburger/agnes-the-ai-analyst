@@ -88,7 +88,12 @@ def copilot_enabled(config: Any = None) -> bool:
 
 
 def background_parent_allowed(
-    session: Any, agent: dict | None = None, caller_user_id: str | None = None, *, config: Any = None
+    session: Any,
+    agent: dict | None = None,
+    caller_user_id: str | None = None,
+    *,
+    config: Any = None,
+    check_chosen_provider: bool = True,
 ) -> bool:
     from app.auth.access import has_resource_access
     from app.auth.run_identity import agent_run_block
@@ -117,7 +122,7 @@ def background_parent_allowed(
     agent = agent if agent is not None else agents_repo().get_by_id(session.agent_id, include_managed=True)
     user = users_repo().get_by_email_ci(session.user_email)
     pinned = agent.get("model") if agent else None
-    if not pinned and getattr(session, "model_provider", None) is not None:
+    if check_chosen_provider and not pinned and getattr(session, "model_provider", None) is not None:
         return False
     return bool(
         user
