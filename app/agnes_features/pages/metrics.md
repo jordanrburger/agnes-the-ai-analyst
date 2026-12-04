@@ -1,6 +1,6 @@
 # Metrics and business definitions
 
-**In Agnes:** Definitions
+**In {{ brand }}:** Definitions
 
 Your organization records once what "revenue", "churn" or "active customer" means, and agents are instructed to use that agreement.
 
@@ -14,10 +14,10 @@ a different date. An AI assistant that sees only table and column names
 writes a plausible calculation on the spot, and it is hard to tell from the
 agreed one.
 
-Agnes keeps **agreed definitions**: the metrics and business terms your
+{{ brand }} keeps **agreed definitions**: the metrics and business terms your
 organization has settled on, with the calculation, the caveats and the
 words people use for them. When a definition exists, every agent is
-instructed to look it up and use it before it writes a query, and Agnes
+instructed to look it up and use it before it writes a query, and {{ brand }}
 warns when a query appears to break a recorded rule. These are guides and
 warnings, not a lock: they make a different number less likely and easier
 to spot, but never stop a query.
@@ -76,7 +76,7 @@ for review.
 **Bring definitions from where they already live** · Available — An admin
 connects Keboola (metrics and glossary), Databricks (Unity Catalog metric
 views), Snowflake (semantic views), a git repository or a direct upload, and
-Agnes keeps them in sync on a schedule.
+{{ brand }} keeps them in sync on a schedule.
 
 **Know whether the layer is complete** · Available — Administrators see
 which data sources have definitions and which syncs failed.
@@ -121,8 +121,8 @@ flag this as a semantic-layer issue".
   models to data packages, and work the coverage, health and feedback
   queues. A muted health finding always records who, when and why.
 - **Imported definitions are edited at their source.** A model from
-  Keboola, Databricks, Snowflake or git cannot be edited inside Agnes,
-  because the next sync would undo the change; Agnes says where to change
+  Keboola, Databricks, Snowflake or git cannot be edited inside {{ brand }},
+  because the next sync would undo the change; {{ brand }} says where to change
   it.
 - **No switch.** Definitions are on for every instance. The **Sources** row
   needs web chat; the feedback queue, coverage tags and mutes need Postgres
@@ -277,7 +277,7 @@ Not available yet; designed only:
 
 - **Corrections from findings.** A design proposes that facts agents
   discover about specific tables and columns (a misleading column name, a
-  placeholder value) become verified edit proposals: Agnes checks the claim
+  placeholder value) become verified edit proposals: {{ brand }} checks the claim
   against the data before anyone reviews it, and applies an approved
   correction as an annotation that survives syncs from the source.
 
@@ -286,7 +286,7 @@ Not available yet; designed only:
 - User guide: [Metrics, definitions and the glossary](/documentation/metrics-and-definitions)
 - User guide: [Finding and adding data](/documentation/finding-data)
 - Related pages: [Company data and access](/features/company-data),
-  [Chat with Agnes](/features/ask-agnes),
+  [Chat with {{ brand }}](/features/ask-agnes),
   [Company knowledge](/features/company-knowledge),
   [Agents that work for you](/features/agents),
   [Connect your own tools](/features/your-tools),
