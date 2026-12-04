@@ -157,9 +157,10 @@ class WebJourneysPgRepository:
                 sa.text(
                     """
                     INSERT INTO web_events
-                      (id, user_id, visit_id, kind, path, route, name, detail, status, duration_ms)
+                      (id, recorded_at, user_id, visit_id, kind, path, route, name, detail, status, duration_ms)
                     VALUES
-                      (:id, :user_id, :visit_id, :kind, :path, :route, :name, :detail, :status, :duration_ms)
+                      (:id, clock_timestamp(), :user_id, :visit_id, :kind, :path, :route, :name, :detail, :status,
+                       :duration_ms)
                     """
                 ),
                 rows,

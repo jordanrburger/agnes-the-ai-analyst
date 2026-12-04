@@ -102,3 +102,76 @@ def test_prune_older_than(repo):
     since = datetime.now(UTC) - timedelta(days=365)
     total_n = sum(r["n"] for r in repo.summary(since))
     assert total_n == 1
+
+
+def _ev(kind, path="/chat", visit="visit0001", **extra):
+    return {"kind": kind, "path": path, "visit": visit, **extra}
+
+
+@pytest.mark.parametrize(
+    "path, route",
+    [
+        ("/", "/"),
+        ("/chat", "/chat"),
+        ("/chat?x=1#h", "/chat"),
+        ("/agents/42", "/agents/:id"),
+        ("/artifacts/3f2c9a10-1b2c-4d3e-8f90-123456789abc", "/artifacts/:id"),
+        ("/apps/detail/my-app", "/apps/detail/my-app"),
+        ("/s/abcDEF123456xyz", "/s/:id"),
+    ],
+)
+def test_route_of(path, route):
+    from src.repositories.web_journeys_pg import route_of
+
+    assert route_of(path) == route
+
+
+def test_events_summary_ranks_a_scripted_visit(repo):
+    since = datetime.now(UTC) - timedelta(days=1)
+    assert repo.record_events("u1", []) == 0
+    repo.record_events(
+        "u1",
+        [
+            _ev("pageview", "/chat", "visit0001"),
+            _ev("timing", "/chat", "visit0001", name="page_load", duration_ms=800.0),
+            _ev("timing", "/chat", "visit0001", name="page_time", duration_ms=5000.0),
+            _ev("pageview", "/agents/7", "visit0001"),
+            _ev("action", "/agents/7", "visit0001", name="click", detail="save"),
+            _ev("action", "/agents/7", "visit0001", name="rage_click", detail="save"),
+            _ev("error", "/agents/7", "visit0001", name="fetch", detail="GET /api/x", status=500),
+        ],
+    )
+    repo.record_events("u2", [_ev("pageview", "/chat", "visit0002")])
+    out = repo.events_summary(since, 20)
+    pages = {r["route"]: r for r in out["pages"]}
+    assert pages["/chat"]["views"] == 2 and pages["/chat"]["users"] == 2
+    assert pages["/chat"]["median_time_ms"] == 5000.0
+    assert pages["/agents/:id"]["views"] == 1
+    exits = {r["route"]: r["visits"] for r in out["exits"]}
+    assert exits == {"/agents/:id": 1, "/chat": 1}
+    assert out["errors"][0]["message"] == "GET /api/x" and out["errors"][0]["status"] == 500
+    assert out["actions"][0]["action"] == "rage_click"
+    assert out["load"][0]["route"] == "/chat" and out["load"][0]["p50_ms"] == 800.0
+
+
+def test_user_timeline_is_one_persons_rows_newest_first(repo):
+    since = datetime.now(UTC) - timedelta(days=1)
+    repo.record_events("u1", [_ev("pageview", "/a"), _ev("pageview", "/b"), _ev("pageview", "/c")])
+    repo.record_events("u2", [_ev("pageview", "/other")])
+    rows = repo.user_timeline("u1", since)
+    assert [r["path"] for r in rows] == ["/c", "/b", "/a"]
+    assert repo.user_timeline("nobody", since) == []
+
+
+def test_prune_older_than_removes_old_web_events(repo):
+    import sqlalchemy as sa
+
+    repo.record_events("u1", [_ev("pageview", "/old"), _ev("pageview", "/new")])
+    with repo._engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE web_events SET recorded_at = :ts WHERE path = '/old'"),
+            {"ts": datetime.now(UTC) - timedelta(days=100)},
+        )
+    assert repo.prune_older_than(90) == 1
+    rows = repo.user_timeline("u1", datetime.now(UTC) - timedelta(days=365))
+    assert [r["path"] for r in rows] == ["/new"]
