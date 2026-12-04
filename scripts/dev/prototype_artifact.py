@@ -53,6 +53,9 @@ from ui_flow import NOTES, PROTOTYPE, PUBLISHED_CONFIG_KEY, change_stamp, eviden
 from ui_flow import record as record_on_branch
 
 ROOT = Path(__file__).resolve().parents[2]
+SPA_BUILD = ROOT / "app" / "web" / "static" / "spa"
+BUILD_QUIET_SECONDS = 20
+BUILD_WAIT_SECONDS = 300
 WEB = ROOT / "web"
 VERIFY = ROOT / ".claude" / "skills" / "verify-agnes-app"
 WORLD = VERIFY / "demo" / "world.json"
@@ -183,6 +186,20 @@ def local_get(base: str, path: str) -> bytes:
 
 def local_json(base: str, path: str) -> Any:
     return json.loads(local_get(base, path))
+
+
+def newest_build_change() -> float:
+    return max((path.stat().st_mtime for path in SPA_BUILD.rglob("*") if path.is_file()), default=0.0)
+
+
+def wait_for_quiet_build() -> None:
+    deadline = time.time() + BUILD_WAIT_SECONDS
+    told = False
+    while time.time() - newest_build_change() < BUILD_QUIET_SECONDS and time.time() < deadline:
+        if not told:
+            print("prototype: waiting for the web build to finish before recording")
+            told = True
+        time.sleep(5)
 
 
 def guard_source(base: str) -> None:
@@ -398,6 +415,7 @@ def record(base: str, start: str, paths: list[str], depth: int, limit: int) -> R
     from playwright.sync_api import sync_playwright
 
     guard_source(base)
+    wait_for_quiet_build()
     recording = Recording(
         start=start,
         recorded_at=time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()),
