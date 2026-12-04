@@ -20,8 +20,14 @@
   (`agnes workflow readiness` prints it as `WARNING`, the API and MCP return
   `status: "warning"`). A client that treats every status other than `ok` as
   blocking should read `blocking_count` or `ready` instead.
+- **Switching a person step to "No answer, only a message" says what it
+  removed.** The step's panel names the answer fields, checks or escalation
+  that went with the answer, and Undo brings them back.
 
 ### Fixed
+- **The "Ask the designer" bar no longer covers a step's panel.** While a
+  step's panel is open in the workflow diagram, the bar and the designer
+  docked at the bottom end at the panel's left edge.
 - **The Answer field of a person step is no longer empty.** A step that waits
   for an answer shows *The person answers* in its panel; before, the field was
   blank until someone picked a value.

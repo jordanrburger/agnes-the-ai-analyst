@@ -1056,7 +1056,10 @@ as its placeholder (D98) and a read-only panel says *Never* in its place; the ra
 for a value the schema refuses, "Set whole hours from 1 to 720" (`_schema_issues`). A step with `answer: none`
 gets none of the three, and when choosing *No answer, only a message* removes answer fields, checks or an
 escalation, the panel shows a note naming what was removed until the step waits for an answer again or the note is
-dismissed (`useRemovedWithAnswer`).
+dismissed (`useRemovedWithAnswer`). So that these fields are never covered, the designer's bar and the designer
+docked at the bottom end at the left edge of an open step panel: the editor reports the width the panel covers
+(`useDesignerCover`) and `WorkflowDesigner` moves the dock's right edge by it; a panel that opens under the
+diagram and the designer docked on the right are unchanged.
 
 Answering is `POST /api/workflow-tasks/{id}/answer` in an interactive session by the assignee only (no owner,
 deputy, token or agent path; after an escalation, whoever `may_answer` allows): under the root-run lock the row must
