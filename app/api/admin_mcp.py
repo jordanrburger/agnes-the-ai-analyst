@@ -2103,7 +2103,7 @@ async def register_oauth_client(
     as_metadata: dict[str, Any] | None = None
     resource_meta: dict[str, Any] | None = None
     try:
-        async with build_oauth_http_client(allowed_private_hosts=mcp_oauth_allowed_private_hosts()) as http_client:
+        async with build_oauth_http_client(allowed_private_hosts=await asyncio.to_thread(mcp_oauth_allowed_private_hosts)) as http_client:
             resource_meta = await discover_protected_resource_metadata(src["url"], client=http_client)
             issuer = resolve_issuer(resource_meta)
             as_metadata = await discover_as_metadata(issuer, client=http_client)
@@ -2323,6 +2323,7 @@ async def set_oauth_client_config(
         raise HTTPException(status_code=404, detail="mcp_source_not_found")
     _require_oauth_source(src)
 
+    allowed_private_hosts = await asyncio.to_thread(mcp_oauth_allowed_private_hosts)
     for field, url in (
         ("authorization_endpoint", payload.authorization_endpoint),
         ("token_endpoint", payload.token_endpoint),
@@ -2331,7 +2332,7 @@ async def set_oauth_client_config(
         # `async def` handler, so calling it inline stalls the whole process's
         # event loop for the resolver timeout, twice per save. Same hazard —
         # and same remedy — as SSRFGuardAsyncTransport (Devin Review on #1124).
-        mode = private_networks_for(url, "refuse", mcp_oauth_allowed_private_hosts())
+        mode = private_networks_for(url, "refuse", allowed_private_hosts)
         ok, reason, _ip = await asyncio.to_thread(resolve_safe, url, https_only=True, private_networks=mode)
         if not ok:
             raise HTTPException(status_code=400, detail=f"{field} failed SSRF/https validation: {reason}")

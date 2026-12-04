@@ -167,15 +167,23 @@ class SSRFRejected(Exception):
         super().__init__(reason)
 
 
-def _pin_to_validated_ip(request: httpx.Request | httpx2.Request, ip: str) -> None:
-    original_host = request.url.host
-    original_authority = request.url.netloc.decode("ascii")
-    request.url = request.url.copy_with(host=ip)
-    request.headers["Host"] = original_authority
-    request.extensions = {
-        **request.extensions,
-        "sni_hostname": original_host,
-    }
+def _pin_to_validated_ip(request: httpx.Request | httpx2.Request, ip: str) -> httpx.Request | httpx2.Request:
+    """The request to put on the wire: the same request addressed to ``ip``,
+    with the original authority as ``Host`` and as the TLS SNI name.
+
+    The caller's request keeps its hostname URL, because httpx resolves a
+    relative redirect against it; rewriting it in place would make the next
+    hop name the pinned IP and lose the host's SSRF allowance.
+    """
+    headers = request.headers.copy()
+    headers["Host"] = request.url.netloc.decode("ascii")
+    return type(request)(
+        request.method,
+        request.url.copy_with(host=ip),
+        headers=headers,
+        stream=request.stream,
+        extensions={**request.extensions, "sni_hostname": request.url.host},
+    )
 
 
 class SSRFGuardTransport(httpx.HTTPTransport):
@@ -223,8 +231,7 @@ class SSRFGuardTransport(httpx.HTTPTransport):
         ok, reason, ip = self._resolve(str(request.url))
         if not ok:
             raise SSRFRejected(reason)
-        _pin_to_validated_ip(request, ip)
-        return super().handle_request(request)
+        return super().handle_request(_pin_to_validated_ip(request, ip))
 
 
 class SSRFGuardAsyncTransport(httpx.AsyncHTTPTransport):
@@ -266,8 +273,7 @@ class SSRFGuardAsyncTransport(httpx.AsyncHTTPTransport):
         ok, reason, ip = await asyncio.to_thread(self._resolve, str(request.url))
         if not ok:
             raise SSRFRejected(reason)
-        _pin_to_validated_ip(request, ip)
-        return await super().handle_async_request(request)
+        return await super().handle_async_request(_pin_to_validated_ip(request, ip))
 
 
 class SSRFGuardHttpx2AsyncTransport(httpx2.AsyncHTTPTransport):
@@ -298,8 +304,7 @@ class SSRFGuardHttpx2AsyncTransport(httpx2.AsyncHTTPTransport):
         ok, reason, ip = await asyncio.to_thread(self._resolve, str(request.url))
         if not ok:
             raise SSRFRejected(reason)
-        _pin_to_validated_ip(request, ip)
-        return await super().handle_async_request(request)
+        return await super().handle_async_request(_pin_to_validated_ip(request, ip))
 
 
 def build_client(

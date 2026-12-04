@@ -796,7 +796,7 @@ async def _refresh_oauth_token_with_lease(
             return row["access_token"]
 
         try:
-            async with build_oauth_http_client(allowed_private_hosts=mcp_oauth_allowed_private_hosts()) as http_client:
+            async with build_oauth_http_client(allowed_private_hosts=await asyncio.to_thread(mcp_oauth_allowed_private_hosts)) as http_client:
                 token_set = await refresh_access_token(
                     token_endpoint=client_row["token_endpoint"],
                     client_id=client_row["client_id"],

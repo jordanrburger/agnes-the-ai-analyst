@@ -181,7 +181,7 @@ def test_a_listed_host_reaches_a_private_address_and_a_redirect_to_an_unlisted_o
 
     async def _parent(self, request):
         target = redirect_to.get(request.headers["Host"])
-        if target:
+        if target and not request.url.path.startswith(target):
             return httpx.Response(302, headers={"Location": target}, request=request)
         return httpx.Response(200, request=request)
 
@@ -197,6 +197,8 @@ def test_a_listed_host_reaches_a_private_address_and_a_redirect_to_an_unlisted_o
         asyncio.run(_get("https://mcp.corp.example/.well-known/x", frozenset()))
     with pytest.raises(guard.SSRFRejected):
         asyncio.run(_get("https://evil.corp.example/", allowed))
+    redirect_to["mcp.corp.example"] = "/metadata"
+    assert asyncio.run(_get("https://mcp.corp.example/.well-known/x", allowed)) == 200
     redirect_to["mcp.corp.example"] = "https://other.corp.example/token"
     with pytest.raises(guard.SSRFRejected):
         asyncio.run(_get("https://mcp.corp.example/.well-known/x", allowed))
