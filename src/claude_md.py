@@ -6,7 +6,7 @@ at config/claude_md_template.txt.  When an override is saved, it replaces the
 default for every call to render_claude_md().
 
 Override content is a Jinja2 template (autoescape=False, StrictUndefined).
-Available placeholders: instance.{name,subtitle}, server.{url,hostname},
+Available placeholders: instance.{name,subtitle,brand}, server.{url,hostname},
 sync_interval, data_source.{type,source_types}, tables (list of
 {name,description,query_mode,source_type}), metrics.{count,categories},
 semantic_layer.has_models (True iff the calling user can read >=1 valid
@@ -42,6 +42,7 @@ import duckdb
 
 from app.instance_config import (
     get_data_source_type,
+    get_instance_brand_short,
     get_instance_name,
     get_instance_subtitle,
     get_sync_interval,
@@ -552,6 +553,7 @@ def build_claude_md_context(
         "instance": {
             "name": get_instance_name(),
             "subtitle": get_instance_subtitle(),
+            "brand": get_instance_brand_short(),
         },
         "server": {
             "url": server_url,
