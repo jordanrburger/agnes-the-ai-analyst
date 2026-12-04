@@ -171,6 +171,15 @@ def _answered_after_reply(messages: list[dict[str, Any]]) -> bool:
     return "user" in roles[roles.index("assistant") + 1 :]
 
 
+def _delegated_seconds(messages: list[dict[str, Any]]) -> float | None:
+    first = next(m for m in messages if m.get("role") == "assistant")
+    try:
+        started, ended = (datetime.fromisoformat(m["created_at"]) for m in (first, messages[-1]))
+        return (ended - started).total_seconds()
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
 def _session_messages(base_url: str, token: str, session_id: str) -> list[dict[str, Any]]:
     path = f"{base_url.rstrip('/')}/api/chat/sessions/{session_id}/messages"
     params: dict[str, Any] = {"limit": 500}
@@ -210,10 +219,9 @@ def await_handoff(
                 row["sources"] = messages[-1].get("sources")
                 row["tool_calls"] = _transcript_calls(messages)
                 row["usage"] = None
-                waited = round(time.monotonic() - started, 1)
-                if row.get("latency_s") is not None:
-                    row["latency_s"] = round(row["latency_s"] + waited, 1)
-                row["handoff"] = {"replied": True, "waited_s": waited}
+                delegated, asked_s = _delegated_seconds(messages), row.get("latency_s")
+                row["latency_s"] = None if delegated is None or asked_s is None else round(asked_s + delegated, 1)
+                row["handoff"] = {"replied": True, "waited_s": round(time.monotonic() - started, 1)}
                 return row
             seen = len(messages)
         sleep(HANDOFF_POLL_S)
