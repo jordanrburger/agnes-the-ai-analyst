@@ -228,6 +228,7 @@ function appJobControl(
 export const UNCHANGED = Symbol('unchanged')
 export const YAML_ONLY_HELP = 'Changed in the YAML only.'
 const OWNER = '~owner'
+const ANSWER_REQUIRED = 'required'
 const STARTER_LABEL = 'Whoever started the run'
 const NO_PROBLEMS: readonly string[] = []
 const BINDING_REF = /^\$bindings\.([a-z][a-z0-9_]*)$/
@@ -682,8 +683,14 @@ function answerControl(field: EditorField, body: Obj, ctx: ControlContext): Cont
     valueAt(body, field.key),
     ctx,
   )
+  const name = fieldName(field.key)
   return {
     ...control,
+    read: (source) => ({ [name]: textOf(valueAt(source, field.key)) || ANSWER_REQUIRED }),
+    write: (values) => {
+      const value = textValue(values[name])
+      return value === ANSWER_REQUIRED ? null : value
+    },
     also: (values, from) =>
       control.write?.(values, from) === 'none'
         ? ['output_schema', 'checks']
