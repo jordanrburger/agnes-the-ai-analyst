@@ -97,3 +97,32 @@ def test_builtin_event_split_over_chunks_is_covered_only_when_whole():
     assert rating.status == "ok"
     assert rating.covered_through_key == "k0"
     assert [chunk.index for chunk in rating.chunks] == [0, 1]
+
+
+def test_builtin_scores_with_the_decision_model_without_the_llm():
+    from dataclasses import replace
+    from unittest import mock
+
+    from src.decision_model import Answer, Settings
+    from src.session_sensitivity.builtin import chunk_cost_usd
+
+    config = replace(CONFIG, builtin_scorer="decision_model")
+
+    def ask(state, questions, deadline=None):
+        assert set(questions) == {"mnpi", "personal", "pii_high"}
+        personal = 0.9 if "zzprivate" in state else 0.1
+        return Answer({"mnpi": 0.0, "personal": personal, "pii_high": 0.0}, 10, 2, 5)
+
+    def no_llm():
+        raise AssertionError("the LLM is not asked")
+
+    with (
+        mock.patch("src.decision_model.settings", return_value=Settings("https://kev.test/a", "kev-latest", 5.0)),
+        mock.patch("src.decision_model.ask", side_effect=ask),
+    ):
+        rating = _rate(BuiltinProvider(config, extractor_factory=no_llm), _events("zzprivate" + "x" * 41, "y" * 50))
+    assert rating.status == "ok"
+    assert rating.versions["model"].startswith("decision_model/kev-latest@")
+    assert [c.details["scores"]["personal"] for c in rating.chunks] == [90.0, 10.0]
+    assert rating.categories["personal"].decision == "yes"
+    assert chunk_cost_usd(config) == 0.0

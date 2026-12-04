@@ -78,6 +78,10 @@ searchModels = softwareSystem "Search model server" "Embedding and re-ranking mo
     tags "Vendor" "AI"
 }
 
+decisionModel = softwareSystem "Decision model" "A self-hosted model server with Kev's /v1/systemone API, configured per instance (decision_model.url), that answers yes/no questions about a text with a probability: the Brain fast path and session sensitivity can score with it." {
+    tags "Vendor" "AI"
+}
+
 sensitivityProvider = softwareSystem "Sensitivity provider" "An organization-hosted sensitivity provider: an optional HTTPS service, configured per instance, that rates conversations for session sensitivity in place of the built-in provider." {
     tags "Vendor" "AI"
 }

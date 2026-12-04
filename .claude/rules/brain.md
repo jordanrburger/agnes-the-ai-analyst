@@ -122,7 +122,12 @@ Detail: [`docs/corporate-memory-v2.md`](../../docs/corporate-memory-v2.md),
    checks its signals at once. A change to message text, embeddings or the
    built-in model changes its scores: retrain each model's head with
    `scripts/train_fast_path_head.py`. A new built-in model needs its own head
-   (`tests/corporate_memory/test_fast_path.py` fails without one).
+   (`tests/corporate_memory/test_fast_path.py` fails without one). With
+   `brain_fast_path_scorer: decision_model` a self-hosted decision model
+   (`src/decision_model.py`, Kev's `/v1/systemone` API) scores instead, with
+   the questions and cutoffs of `fast_path_heads/<decision_model.model>.json`;
+   its state must match the training layout (`decision_state`). Session
+   sensitivity can use the same client (`session_sensitivity_scorer`).
 3. **Capture.** `src/corporate_memory/capture.py`, `personal_signal_pass.py`.
    Explicit capture skips the sweep: `explicit_capture.py`, MCP `remember`.
    Personal notes are written by `personal_capture.py` with a duplicate check

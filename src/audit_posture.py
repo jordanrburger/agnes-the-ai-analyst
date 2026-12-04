@@ -166,6 +166,8 @@ POSTURE: dict[str, str] = {
     "PUT /api/admin/registry/{table_id}": "update_table",
     "PUT /api/admin/session-analysis/sensitivity/provider-key": "sensitivity.provider_key.update",
     "DELETE /api/admin/session-analysis/sensitivity/provider-key": "sensitivity.provider_key.update",
+    "PUT /api/admin/decision-model/token": "decision_model.token.update",
+    "DELETE /api/admin/decision-model/token": "decision_model.token.update",
     "PUT /api/admin/ai/key": "ai.key.update",
     "DELETE /api/admin/ai/key": "ai.key.update",
     "PUT /api/admin/ai/providers/{name}/key": "ai.key.update",
@@ -2069,6 +2071,7 @@ READ_POSTURE: dict[str, str] = {
     # document content).
     "GET /api/admin/sharepoint/connections/{connection_id}/shard-plan": "sharepoint_connection.shard_plan_read",
     "GET /api/admin/session-analysis/sensitivity/provider-key": "sensitivity.provider_key.read",
+    "GET /api/admin/decision-model/token": "decision_model.token.read",
     "GET /api/admin/ai/key": "ai.key.read",
     "GET /api/admin/access-requests/webhook-secret": "access_requests.webhook_secret.read",
     "GET /api/admin/ai/providers/{name}/key": "ai.key.read",

@@ -1259,7 +1259,7 @@ A sign, found by session analysis in a conversation, that a person taught or cor
 _Avoid_: Signal (alone), lesson, insight
 
 **Fast Path**:
-The route that analyses a conversation at once, without the quiet period, when a classifier on the server scores one of the person's messages as a correction or a taught fact. Session analysis still decides whether there is a Memory Signal, and approval is unchanged. Behind the `brain_fast_path` switch.
+The route that analyses a conversation at once, without the quiet period, when a classifier on the server, or a Decision Model, scores one of the person's messages as a correction or a taught fact. Session analysis still decides whether there is a Memory Signal, and approval is unchanged. Behind the `brain_fast_path` switch.
 _Avoid_: Priority lane, express capture, fast capture
 
 **Approved Upstream**:
@@ -2990,6 +2990,10 @@ _Avoid_: secondary provider, extra provider, provider profile
 **LLM Gateway**:
 An Anthropic-compatible endpoint the instance's owner runs, such as a LiteLLM proxy, that chat sends its model calls to instead of Anthropic or Vertex (`chat.llm.provider: gateway`), with the gateway's own key, or a Named Provider that also speaks the Anthropic format, with that provider's key. Saving one whose host the instance does not already use is acknowledged as a new subprocessor for customer data.
 _Avoid_: dispatcher, chat proxy, LLM proxy
+
+**Decision Model**:
+A small self-hosted model that answers yes/no questions about a text with a probability, called over Kev's `/v1/systemone` API at the address the instance sets (`decision_model.url`). The Fast Path and session sensitivity can score with it instead of the embedding classifier or a Model Call; its calls cost no LLM spend.
+_Avoid_: classifier model, Kev (the name of one such model), judge
 
 ## CLI
 

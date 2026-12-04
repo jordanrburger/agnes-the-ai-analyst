@@ -20,6 +20,8 @@ DECISIONS = (PENDING, NORMAL, RESTRICT, ERASE)
 ACTIONS = (RESTRICT, ERASE, RECORD, OFF)
 PROVIDERS = ("builtin", "http")
 AGGREGATES = ("max", "share")
+LLM_SCORER = "llm"
+DECISION_MODEL_SCORER = "decision_model"
 _STRICTNESS = {PENDING: 0, NORMAL: 1, RESTRICT: 2, ERASE: 3}
 
 
@@ -83,6 +85,7 @@ class SensitivityConfig:
     concurrency: int = 8
     builtin_categories: Mapping[str, BuiltinCategory] = field(default_factory=lambda: dict(DEFAULT_BUILTIN_CATEGORIES))
     builtin_questions_version: int = 1
+    builtin_scorer: Literal["llm", "decision_model"] = "llm"
 
 
 def erase_delay(config: SensitivityConfig) -> timedelta:

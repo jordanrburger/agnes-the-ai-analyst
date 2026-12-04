@@ -3872,6 +3872,10 @@ _EXEMPT: dict[str, str] = {
         "model for the admin screen, deliberately never MCP-exposed, same "
         "reasoning as /api/admin/server-config/settings"
     ),
+    "/api/admin/decision-model/token": (
+        "the decision model's token presence/set/clear (write-only vault row), credential writes are never "
+        "MCP-exposed; the CLI reaches it through `agnes admin decision-model-key`"
+    ),
     "/api/admin/session-analysis/sensitivity/provider-key": (
         "the session sensitivity HTTP provider's token presence/set/clear (write-only vault row), "
         "credential writes are never MCP-exposed; the CLI reaches it through `agnes admin sensitivity-key`"
