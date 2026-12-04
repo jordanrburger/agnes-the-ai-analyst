@@ -257,7 +257,7 @@ class SessionClassificationPgRepository:
                     sa.insert(_HISTORY).values(
                         source=source,
                         thread_id=thread_id,
-                        user_id=previous["user_id"] if previous["status"] == "ok" else None,
+                        user_id=previous["user_id"],
                         rated_at=previous["rated_at"],
                         provider=previous["provider"],
                         status=previous["status"],
@@ -325,7 +325,7 @@ class SessionClassificationPgRepository:
             index_elements=["source", "thread_id"],
             set_={
                 "user_id": sa.case(
-                    (_TABLE.c.rated_at.is_not(None), sa.func.coalesce(_TABLE.c.user_id, stmt.excluded.user_id)),
+                    (_TABLE.c.rated_at.is_not(None), _TABLE.c.user_id),
                     else_=sa.func.coalesce(stmt.excluded.user_id, _TABLE.c.user_id),
                 ),
                 "provider": stmt.excluded.provider,
