@@ -342,7 +342,7 @@ To get changes onto one instance before the next week's release, pick one of:
 |---|---|---|
 | A. A pinned `main` build | A `rel-dev-trial-*` fleet manifest of one `main` build (`stable-YYYY.MM.N`), pinned on the instance with `release_channel = "none"` and no `follow_tag` (a set one overrides the pin); outside the fleet, the instance pins that build's image. No version, no tag. | Preferred when a patch would carry too many commits or migrations. |
 | B. `follow_tag` | The instance follows `daily`, `stable` or a `dev-*` tag (`release_channel = "none"`, `auto_upgrade = true`) and runs whatever that tag names. | Test and internal instances only: the instance pulls a build without waiting for its tests to pass. |
-| D. A patch | Cherry-picks on `release/YYYY.W`, cut with `release_cut.py --patch`; a migration whose parent is not the release's head is lifted on `main` first ([`migrations.md`](migrations.md#a-migration-a-patch-release-carries)). | A few fixes. |
+| D. A patch | Cherry-picks on `release/YYYY.W`, cut with `release_cut.py --patch`; a migration with a parent the release lacks is lifted on `main` first ([`migrations.md`](migrations.md#a-migration-a-patch-release-carries)). | A few fixes. |
 
 With A or B the instance has every migration of that build, so it cannot go
 back to the release line. It rejoins only on a release that carries every

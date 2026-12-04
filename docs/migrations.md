@@ -647,9 +647,10 @@ then re-stamps to `0184_source_user_credentials` or
 A patch release (`release_cut.py --patch` on `release/YYYY.W`, see
 [`RELEASING.md`](RELEASING.md#cutting-on-a-release-branch-release-branch-cutyml))
 is cut from the release tag, not from `main`. When the fix it carries adds an
-Alembic revision `F`, that revision names `F`'s parent on `main`, `P`, which
-the release branch does not have. `R` is the release's head
-(`alembic heads` in a checkout of the tag `vYYYY.W.P`). Neither obvious pick works:
+Alembic revision `F`, that revision names as parents `P` (one or several) the
+heads `main` had when it was written, and the release may lack them. `R` is the
+release's set of heads (`alembic heads` in a checkout of the tag `vYYYY.W.P`).
+Neither obvious pick works:
 
 - **Cherry-pick as it is.** The release tree no longer loads (`KeyError: '<P>'`),
   so the patch image does not start.
@@ -658,51 +659,64 @@ the release branch does not have. `R` is the release's head
   every revision between `R` and `P` as applied and skips them: the instance
   boots without an error, with those tables missing.
 
-When `P` is `R` (`F` is the first revision `main` added after the release), the
-pick needs no lift. Otherwise `F` is first **lifted** on `main`, in an ordinary
-pull request, and the patch then picks that file byte-identical to `main`, so
-every later release carries `F` exactly as the patched database has it. `C` is
-the revision whose `down_revision` is `F`:
+Several heads do not change this: the problem is a parent the release lacks,
+not the number of heads. When every `P` is in the release, the pick needs no
+lift. Otherwise `F` is first **lifted** on `main`, in an ordinary pull request,
+and the patch then picks that file byte-identical to `main`, so every later
+release carries `F` exactly as the patched database has it. `C` is every
+revision whose `down_revision` lists `F`:
 
-- `F`: `down_revision = "<R>"` (and `Revises: <R>` in its header).
-- `C`: `down_revision = ("<P>", "<F>")`. `C` keeps its body and becomes the
-  merge point of the two lines.
-- Only when `F` is `main`'s head, so there is no `C`: add an empty merge
-  revision `M` after it with `down_revision = ("<P>", "<F>")`, and its
-  `migrations/shipped/<M>` marker.
+- `F`: `down_revision` = the heads of `R` that `F` descends from on `main`
+  (`R'`; a tuple when there are several), and the same ids in its `Revises:`
+  line. A head of `R` that `F` does not descend from stays out.
+- Each `C`: `F`'s old parents `P` join `F` in its `down_revision`, except a `P`
+  that another parent of `C` already descends from.
+  `C` keeps its body and becomes the merge point of the two lines.
+- No `C` (`F` is a head on `main`): nothing more. `F` stays a head, an old
+  parent that no other revision follows becomes a head too, and the next
+  revision made with `new_migration.py` follows all of them. No empty merge
+  revision is needed.
 
 ```text
-before   R ─ … ─ P ─ F ─ C ─ … ─ head
-after    R ─ … ─ P ─ C ─ … ─ head
+before   R ─ … ─ P ─ F ─ C ─ … ─ heads
+after    R ─ … ─ P ─ C ─ … ─ heads
          └── F ──────┘
 release  R ─ F
 ```
 
-No revision id changes, so nothing goes into `migrations/renumbered/`.
-An existing record in `migrations/renumbered/` is the exception. Check every
-record whose `stamp` changes its meaning with the lift: a lone `F` no longer
-implies the revisions between `R` and `P`, so such a record keeps its `apply`
-entries, appends `C` and stamps `C`; with `M` instead of `C`, its entries must
-already bring both lines and it stamps `M`. A record that stamps a revision
-whose ancestry the lift does not change stays as it is.
+No revision id changes, so nothing goes into `migrations/renumbered/`, whose
+records name only legacy `NNNN_name` ids.
 
-After the lift, `F` and the revisions between `R` and `P` sit on two sibling
-lines, so they run in either order: the patched database runs `F` first, one
-already at `P` runs `F` after them. `F` must therefore commute with them: when
-`F` needs something one of them creates, or both touch the same table, column,
-index, constraint, default or rows (a backfill counts), treat the order as
-changing the result: proving otherwise takes more review than a patch is worth,
-so the fix waits for the next full release.
+After the lift, `F` and the revisions between `R` and `P` sit on sibling lines,
+so they run in either order: the patched database runs `F` first, one already
+at `P` runs `F` after them. The same holds for each head of `R` that `F` does
+not descend from. `F` must therefore commute with all of them: when `F` needs
+something one of them creates, or both touch the same table, column, index,
+constraint, default or rows (a backfill counts), treat the order as changing
+the result: proving otherwise takes more review than a patch is worth, so the
+fix waits for the next full release. `tests/db_pg/test_alembic_head_order.py`
+permutes only the tree's current heads, so it does not replace this reading.
 
-A database that a `main` build migrated to exactly `F` (its build had `F` as the
+A database that a `main` build migrated to exactly `F` (its build had `F` as a
 head) really holds both lines, but the lifted chain reads a lone `F` as missing
-everything between `R` and `P`. Before the lifted `main` reaches it, restamp it
-to `(P, F)` with the application stopped, in one transaction:
-`BEGIN; DELETE FROM alembic_version; INSERT INTO alembic_version VALUES ('<P>'), ('<F>'); COMMIT;`.
-Never restamp a database the patch migrated: it is also at `F` but lacks those
-revisions. A database at any other revision upgrades without help.
+everything between `R` and `P`. Before the lifted `main` reaches it, add the
+missing `P` rows with the application stopped, in one transaction, keeping
+every row it has:
+`BEGIN; INSERT INTO alembic_version VALUES ('<P>'); COMMIT;` (one row per `P`
+the table does not hold). Never restamp a database the patch migrated: it is
+also at `F` but lacks those revisions. A database at any other revision
+upgrades without help.
 
-A build from before a lift names `F` with its old parents, so the lifted file gives the same id a different ancestry. To roll back from inside the image to such a build whose head is `F` itself, or a revision before `C`, pass both lines as the target, repeating `--target-rev` for `P` and for `F` (for the `0708_drop_data_app_signals` lift: `--target-rev 0707_chat_message_copied_from --target-rev 0708_drop_data_app_signals`), and check the dry run reverts only the empty merge. A lone `F` makes the helper revert everything on the main line that the release does not have. When the build's head is `C` or later, its own head id is enough, because `C` descends from both lines.
+A build from before a lift names `F` with its old parents, so the lifted file
+gives the same id a different ancestry. To roll back from inside the image to
+such a build whose heads include `F` itself or a revision before `C`, pass
+every line as the target, repeating `--target-rev` for each `P` and for `F` (for
+the `0708_drop_data_app_signals` lift:
+`--target-rev 0707_chat_message_copied_from --target-rev 0708_drop_data_app_signals`),
+and check the dry run reverts nothing the build has. A lone `F` makes the
+helper revert everything on the main line that the release does not have. When
+the build's heads are `C` or later, its own head ids are enough, because `C`
+descends from both lines.
 
 The full procedure, with the commands for the pick and its checks, is the fleet's
 [hotfix reference](https://github.com/keboola/agnes-fleet/blob/main/.claude/skills/agnes-release/references/hotfix.md#a-patch-that-carries-a-migration).
