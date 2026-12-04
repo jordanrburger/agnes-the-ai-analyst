@@ -4814,6 +4814,21 @@ MCP-exposed).
 
 - /api/admin/ai/providers/{name}/key
 
+### `/api/admin/decision-model/token` — the decision model's token
+
+The bearer token Agnes sends to the decision model at `decision_model.url` (a server with Kev's
+`/v1/systemone` API, used by the Brain fast path and session sensitivity when their scorer switch says
+`decision_model`): admin-only, write-only vault secret `decision_model/token` (writes need a super admin
+while super admin mode is on). `GET` → `{set, configured, check}` (presence only; `configured` says whether
+`decision_model.url` and `.model` are set; `?check=true` makes one test call and returns `{ok, ms}` or
+`{ok: false, error, detail}`), `PUT {value}` → `204` (`422` empty, `409 vault_key_not_configured` or
+`vault_key_invalid`), `DELETE` → `204`. Read on every call. The value is never returned or audited
+(`decision_model.token.update`, `decision_model.token.read`). CLI: `agnes admin decision-model-key
+status [--check]|set|clear` (`set` reads the token from a hidden prompt or one line of stdin, never argv);
+no MCP tool (vault writes are never MCP-exposed).
+
+- /api/admin/decision-model/token
+
 ### `/api/admin/session-analysis/sensitivity/provider-key` — the sensitivity HTTP provider's token
 
 The bearer token Agnes sends to the session sensitivity HTTP provider

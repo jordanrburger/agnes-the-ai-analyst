@@ -2395,6 +2395,29 @@ def _apply_search_model_choice(sections: dict[str, dict[str, Any]], current: Any
     return sections
 
 
+def _validate_decision_model_section(sections: dict[str, dict[str, Any]]) -> None:
+    section = sections.get("decision_model")
+    if not isinstance(section, dict):
+        return
+    from src.orchestrator_security import is_llm_base_url_host_allowed
+
+    url = section.get("url")
+    if isinstance(url, str) and url.strip() and not is_llm_base_url_host_allowed(url):
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "llm_base_url_host_not_allowed",
+                "field": "decision_model.url",
+                "env_var": "AGNES_LLM_BASE_URL_HOST_ALLOWLIST",
+                "message": (
+                    "decision_model.url names a host that is not allowlisted. The decision model token is sent "
+                    "there as a bearer token, so the host must be listed in AGNES_LLM_BASE_URL_HOST_ALLOWLIST "
+                    "(comma-separated host[:port]) on the deployment."
+                ),
+            },
+        )
+
+
 def _validate_search_section(sections: dict[str, dict[str, Any]]) -> None:
     section = sections.get("search")
     if not isinstance(section, dict):
@@ -2554,6 +2577,7 @@ def _bounded_number_rules() -> dict[tuple[str, ...], _BoundedNumberRule]:
         BRAIN_SCORE_TIMEOUT_BOUNDS,
         BRAIN_SCORE_WEIGHT_DEFAULTS,
         COMPANY_DECISIONS_BOUNDS,
+        DECISION_MODEL_TIMEOUT_BOUNDS,
         GUARDRAILS_REVIEW_MAX_BYTES_BOUNDS,
         MEMORY_CHECK_BUDGET_BOUNDS,
         MEMORY_CHECK_MARGIN_BOUNDS,
@@ -2659,6 +2683,7 @@ def _bounded_number_rules() -> dict[tuple[str, ...], _BoundedNumberRule]:
         ("fast_path_catch_target", MEMORY_FAST_PATH_CATCH_TARGET_BOUNDS),
     ):
         rules[("corporate_memory_v2", key)] = (float, flo, fhi)
+    rules[("decision_model", "timeout_s")] = (float, DECISION_MODEL_TIMEOUT_BOUNDS[1], DECISION_MODEL_TIMEOUT_BOUNDS[2])
     rules[("brain_score", "default_budget_usd")] = (float, BRAIN_SCORE_BUDGET_BOUNDS[1], BRAIN_SCORE_BUDGET_BOUNDS[2])
     rules[("brain_score", "parallel_attempts")] = (int, BRAIN_SCORE_PARALLEL_BOUNDS[1], BRAIN_SCORE_PARALLEL_BOUNDS[2])
     rules[("brain_score", "attempt_timeout_s")] = (int, BRAIN_SCORE_TIMEOUT_BOUNDS[1], BRAIN_SCORE_TIMEOUT_BOUNDS[2])
@@ -5961,6 +5986,7 @@ def _apply_extraction_env_locks(fields: dict[str, Any]) -> None:
 # being merged into the YAML root.
 _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "document_sources",
+    "decision_model",
     "instance_mirror",
     "instance",
     "brain_score",
@@ -6386,6 +6412,7 @@ def _danger_fields_touched(current: dict, sections: dict[str, dict[str, Any]]) -
 # `get_value`/`load_instance_config()` fresh sees the new value immediately).
 _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "document_sources": "live",
+    "decision_model": "live",
     # --- live: every consumer found reads the section fresh per call/run;
     # no module-level or app.state object caches the pre-save value past
     # the `reset_cache()` every save triggers.
@@ -8258,6 +8285,34 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Most days ahead an agent may pause its own task with task_wait, and longest a task may wait. Read on every call."
             ),
+        },
+    },
+    "decision_model": {
+        "url": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "Base address of a decision model server that speaks Kev's /v1/systemone API, for example "
+                "https://kev.internal:8000/kev-agnes. A decision model answers yes or no questions about a text with "
+                "a probability; the Brain fast path and session sensitivity can use it instead of the embedding "
+                "classifier or an LLM (switches brain_fast_path_scorer and session_sensitivity_scorer). Sent to it: "
+                "the person's message and the answer before it, and pieces of rated sessions. Its host must be in the "
+                "deployment's AGNES_LLM_BASE_URL_HOST_ALLOWLIST. The bearer token is saved with `agnes admin "
+                "decision-model-key set`. Read on every call."
+            ),
+        },
+        "model": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "Model name the server serves, for example kev-latest. The fast path needs cutoffs shipped for this "
+                "name; without them it records every message as skipped (no_head). Read on every call."
+            ),
+        },
+        "timeout_s": {
+            "kind": "float",
+            "default": 30.0,
+            "hint": "Seconds one call may take, 1 to 300. A call that fails is tried again up to three times. Read on every call.",
         },
     },
     "search": {
@@ -17232,6 +17287,7 @@ def update_server_config(
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
     _validate_search_section(sections)
+    _validate_decision_model_section(sections)
     _validate_certified_queries_section(sections)
     query_rows = (sections.get("query") or {}).get("max_rows")
     if query_rows is not None and (type(query_rows) is not int or query_rows < 1):

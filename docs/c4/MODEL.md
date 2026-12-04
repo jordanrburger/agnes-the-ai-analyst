@@ -38,6 +38,7 @@ Source-available, self-hosted AI harness: governed data access, agent profiles w
   - → `openaiCompat` OpenAI-compatible endpoint — Sends prompts to a configured base URL
   - → `searchModels` Search model server — Embeds artifact sections and search queries; re-ranks search results
   - → `sensitivityProvider` Sensitivity provider — Sends conversations to be rated for sensitivity
+  - → `decisionModel` Decision model — Asks yes/no questions about messages and session pieces
   - → `geminiApi` Google Gemini API — Sends prompts with the AI key
   - → `openaiApi` OpenAI API — Sends prompts with the AI key
   - → `llmDispatcher` LLM dispatcher — Optionally forwards model calls
@@ -3299,6 +3300,7 @@ Corporate memory capture and review: the signal pass over analysed conversations
   - → `appState` App state — memory_signals with their claim leases, improvement proposals, memory_items and detection runs [SQL]
   - → `apiSemanticEngine` Semantic layer engine — Applies an approved semantic finding as a semantic annotation [in-process]
   - → `apiDecisions` Company decisions API — Opens a decision request for a contradiction whose author does not own the contradicted knowledge, and closes it when the proposal is decided in memory review [in-process]
+  - → `decisionModel` Decision model — Fast path: each new message of a person and the answer before it, to score as a correction [HTTPS]
 - Used by:
   - ← `apiKnowledgeApi` Corporate memory and knowledge API — Proposal review, item retirement, problem reports queued for the improvement agent, moving a semantic proposal to memory and answering an open knowledge question, which queues a direct-only corporate-memory-improve run [in-process]
   - ← `apiDecisions` Company decisions API — Deciding a memory-conflict request applies or rejects its proposal in the same transaction [in-process]
@@ -3335,6 +3337,7 @@ Conversation facet extraction (deterministic facets, one structured LLM call wit
   - → `wkLlmClient` LLM extraction client — Facet extraction, Conversation Topic naming, skill drafting and route comparison [in-process]
   - → `webhookReceivers` Webhook receivers — Conversation export as NDJSON batches to an allowlisted endpoint [HTTPS]
   - → `sensitivityProvider` Sensitivity provider — Conversations to rate, with secrets masked, under the bearer token from the vault [HTTPS]
+  - → `decisionModel` Decision model — Session pieces to rate for sensitivity, with secrets masked, under the bearer token from the vault [HTTPS]
   - → `appState` App state — Chat sessions and messages, facets, topics and export watermarks [SQL]
   - → `apiSessionTelemetry` Session telemetry and search — Conversation export records, client-session projection and usage events [in-process]
   - → `wkMemoryCapture` Corporate memory capture — session-facets captures memory signals [in-process]
@@ -4555,6 +4558,7 @@ The cloud computer a Grok Bot works on. It reads skills only from its own skill 
 - **OpenAI API** — `openaiApi`: OpenAI models the in-process LLM runtime reaches with the AI key. Linked to: `agnes`, `apiBroker`, `wkLlmClient`.
 - **OpenAI-compatible endpoint** — `openaiCompat`: LiteLLM, OpenRouter, vLLM or a self-hosted detector: any endpoint the LLM client or anonymization reaches by base URL. Linked to: `agnes`, `apiBroker`, `wkAnonymize`, `wkLlmClient`.
 - **Search model server** — `searchModels`: Embedding and re-ranking models, typically vLLM on the instance's own network, that artifact search reaches by the URLs, or the named providers, in the search settings. Linked to: `agnes`, `apiSearchModelClient`.
+- **Decision model** — `decisionModel`: A self-hosted model server with Kev's /v1/systemone API, configured per instance (decision_model.url), that answers yes/no questions about a text with a probability: the Brain fast path and session sensitivity can score with it. Linked to: `agnes`, `wkMemoryCapture`, `wkSessionAnalysis`.
 - **Sensitivity provider** — `sensitivityProvider`: An organization-hosted sensitivity provider: an optional HTTPS service, configured per instance, that rates conversations for session sensitivity in place of the built-in provider. Linked to: `agnes`, `wkSessionAnalysis`.
 - **LLM dispatcher** — `llmDispatcher`: Deprecated optional proxy the broker forwards /v1/messages to instead of Anthropic (LLM_DISPATCHER_URL); the LLM gateway replaces it. Linked to: `agnes`, `apiBroker`.
 - **LLM gateway** — `llmGateway`: An Anthropic-compatible endpoint the instance's owner runs, such as a LiteLLM proxy, that chat sends its model calls to when chat.llm.provider is gateway. Linked to: `agnes`, `apiBroker`, `gwChatManager`, `wkPersonalAgent`.

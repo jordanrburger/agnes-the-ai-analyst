@@ -2511,6 +2511,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/decision-model/token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["decision_model_token_status_api_admin_decision_model_token_get"];
+        put: operations["set_decision_model_token_api_admin_decision_model_token_put"];
+        post?: never;
+        delete: operations["remove_decision_model_token_api_admin_decision_model_token_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/design-systems/examples": {
         parameters: {
             query?: never;
@@ -39183,6 +39199,16 @@ export interface components {
             statement: string;
             title: string;
         };
+        DecisionModelTokenBody: {
+            value: string;
+        };
+        DecisionModelTokenStatus: {
+            check?: {
+                [key: string]: unknown;
+            } | null;
+            configured: boolean;
+            set: boolean;
+        };
         DecisionOfferEnvelope: {
             offer?: components["schemas"]["DecisionOfferOut"] | null;
             sent_to?: components["schemas"]["SentTo"] | null;
@@ -66673,6 +66699,131 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["DbStateResponse"];
                 };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decision_model_token_status_api_admin_decision_model_token_get: {
+        parameters: {
+            query?: {
+                check?: boolean;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionModelTokenStatus"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_decision_model_token_api_admin_decision_model_token_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecisionModelTokenBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_decision_model_token_api_admin_decision_model_token_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             401: {
                 headers: {

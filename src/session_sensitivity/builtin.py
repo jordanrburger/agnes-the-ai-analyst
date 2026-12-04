@@ -20,7 +20,7 @@ from src.session_sensitivity.contract import (
     run_plan,
 )
 from src.session_sensitivity.events import SessionEvent
-from src.session_sensitivity.policy import BuiltinCategory, SensitivityConfig
+from src.session_sensitivity.policy import DECISION_MODEL_SCORER, BuiltinCategory, SensitivityConfig
 
 logger = logging.getLogger(__name__)
 
@@ -136,6 +136,9 @@ def _configured_model() -> str:
 def chunk_cost_usd(config: SensitivityConfig) -> float:
     from src.llm_pricing import call_cost_usd
 
+    if config.builtin_scorer == DECISION_MODEL_SCORER:
+        return 0.0
+
     prompt_chars = (
         len(SYSTEM_PROMPT)
         + config.seal_chars
@@ -147,6 +150,15 @@ def chunk_cost_usd(config: SensitivityConfig) -> float:
         input_tokens=math.ceil(prompt_chars / CHARS_PER_TOKEN),
         output_tokens=MAX_RESPONSE_TOKENS,
     )
+
+
+def decision_model_scores(
+    categories: Mapping[str, BuiltinCategory], text: str, *, deadline: float | None = None
+) -> dict[str, float]:
+    from src.decision_model import ask
+
+    answer = ask(text, {name: category.question for name, category in categories.items()}, deadline=deadline)
+    return {name: round(answer.probabilities[name] * 100.0, 1) for name in categories}
 
 
 class AnswerCache(Protocol):
@@ -309,11 +321,28 @@ class BuiltinProvider:
             scores[name] = round(min(max(float(probability), 0.0), 1.0) * 100.0, 1)
         return scores
 
-    def _plan(self, content_id: str, events: list[SessionEvent], previous: list[ChunkRecord]) -> RatingPlan:
+    def _ask_decision_model(self, content_id: str, text: str) -> dict[str, float]:
+        from src.observability.llm_context import llm_context
+
+        with llm_context(workload="session_analysis", purpose="sensitivity", subject_id=content_id):
+            return decision_model_scores(self._config.builtin_categories, text, deadline=self._deadline)
+
+    def _asker(self) -> tuple[Callable[[str, str], dict[str, float]], str]:
+        if self._config.builtin_scorer == DECISION_MODEL_SCORER:
+            from src.decision_model import configured_model, model_label
+
+            configured = configured_model()
+            if not configured:
+                raise ValueError("no decision model is configured")
+            return self._ask_decision_model, model_label(configured)
         from src.session_analysis.llm_model import extractor_model
 
         extractor = self._extractor_factory()
         model = extractor_model(extractor) or _configured_model() or "unknown"
+        return functools.partial(self._ask, extractor), model
+
+    def _plan(self, content_id: str, events: list[SessionEvent], previous: list[ChunkRecord]) -> RatingPlan:
+        asker, model = self._asker()
         cache = self._cached(previous, model)
         layout = [
             (hashlib.sha256(text.encode()).hexdigest(), len(text), complete, text)
@@ -326,7 +355,7 @@ class BuiltinProvider:
             if digest in cache or digest in asked:
                 continue
             asked[digest] = len(tasks)
-            tasks.append(functools.partial(self._ask, extractor, content_id, text))
+            tasks.append(functools.partial(asker, content_id, text))
 
         def finish(results: list[Any]) -> Rating:
             answers = dict(cache)

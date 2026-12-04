@@ -259,6 +259,8 @@ wkMemoryChecks -> appState "memory_checks, check evaluations and runs, the llm_c
 wkSessionAnalysis -> wkLlmClient "Facet extraction, Conversation Topic naming, skill drafting and route comparison" "in-process"
 wkSessionAnalysis -> webhookReceivers "Conversation export as NDJSON batches to an allowlisted endpoint" "HTTPS"
 wkSessionAnalysis -> sensitivityProvider "Conversations to rate, with secrets masked, under the bearer token from the vault" "HTTPS"
+wkSessionAnalysis -> decisionModel "Session pieces to rate for sensitivity, with secrets masked, under the bearer token from the vault" "HTTPS"
+wkMemoryCapture -> decisionModel "Fast path: each new message of a person and the answer before it, to score as a correction" "HTTPS"
 wkSessionAnalysis -> appState "Chat sessions and messages, facets, topics and export watermarks" "SQL"
 wkCapabilityEvidence -> appState "capabilities and capability_evidence; reads help_records, artifact_reads, agent_questions, delegations, memory items, certification requests, chat_message_feedback and session_topic_assignments; writes capability_evidence Inbox items to notifications_inbox" "SQL"
 wkSessionAnalysis -> apiSessionTelemetry "Conversation export records, client-session projection and usage events" "in-process"

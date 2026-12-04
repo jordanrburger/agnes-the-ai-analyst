@@ -1,0 +1,29 @@
+{
+ "model": "kev-latest",
+ "scorer": "decision_model",
+ "version": "kev-agnes-v1-t4-2026-12-04",
+ "questions": {
+  "any": "Does the person's message correct something the assistant said or used about the organization or its data, or teach, in the person's own words, a fact, definition, rule or source of truth about the organization or its data that the assistant did not have?",
+  "corrected": "Does the person's message say that something the assistant said or used about the organization or its data was wrong, and say what is right?",
+  "taught": "Does the person's message, in their own words, state a fact, definition, rule or source of truth about their organization or its data that the assistant did not have?"
+ },
+ "question": "any",
+ "cutoffs": {
+  "0.50": 0.5931,
+  "0.60": 0.4918,
+  "0.70": 0.4134,
+  "0.75": 0.3904,
+  "0.80": 0.3341,
+  "0.85": 0.2722,
+  "0.90": 0.2541,
+  "0.95": 0.2063,
+  "0.97": 0.1273,
+  "0.99": 0.1127
+ },
+ "measured_on": {
+  "windows": 2607,
+  "positive_windows": 126,
+  "conversations": 308,
+  "positive_conversations": 52
+ }
+}
