@@ -55720,6 +55720,7 @@ export interface components {
             kind: string;
             label: string;
             mutating: boolean;
+            run_names: string[];
             source: string;
         };
         ToolApprovalsRequest: {
