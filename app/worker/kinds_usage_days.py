@@ -5,7 +5,7 @@ import time
 from datetime import UTC, datetime, timedelta
 
 from src.repositories import usage_days_repo, use_pg
-from src.repositories.usage_days_pg import FAMILIES
+from src.repositories.usage_days_pg import FAMILIES, split_coverage
 
 BUDGET_SECONDS = 20.0
 CHECK_DAYS = (7,)
@@ -45,10 +45,14 @@ def run_usage_days_check(payload: dict) -> dict:
             checked[family] = "not_ready"
             continue
         differences = repo.compare(family, days=CHECK_DAYS, until=datetime.now(UTC).date() - timedelta(days=1))
-        if differences:
+        real, coverage = split_coverage(differences)
+        if real:
             repo.mark_incomplete(family)
             logger.warning("usage_days: %s differs from today's reads, rebuilding: %s", family, differences)
             checked[family] = differences
+        elif coverage:
+            logger.warning("usage_days: %s not checked tonight, %s", family, coverage)
+            checked[family] = "pending"
         else:
             checked[family] = "equal"
     return checked

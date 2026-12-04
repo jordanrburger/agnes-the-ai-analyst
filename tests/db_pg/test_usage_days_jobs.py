@@ -123,3 +123,28 @@ def test_jobs_are_registered_and_scheduled(monkeypatch):
         assert rows[kind][1] == cadence
         assert rows[kind][5] == _ENQUEUE_BODIES[kind] == {"kind": kind, "idempotency_key": kind}
         assert JOB_POSTURE[kind] == "job.run"
+
+
+def test_check_job_changes_nothing_when_only_coverage_is_missing(pg_engine_with_schema, days):
+    _seed(pg_engine_with_schema)
+    job.run_usage_days_apply({})
+    for _ in range(3):
+        job.run_usage_days_build({})
+    started = datetime.now(UTC) - timedelta(days=3)
+    UsagePgRepository(pg_engine_with_schema).upsert_summary(
+        {
+            "session_file": "u1/late.jsonl",
+            "session_id": "late",
+            "username": "u1",
+            "user_id": "u1",
+            "started_at": started,
+            "ended_at": started,
+            "user_messages": 1,
+            "primary_model": "claude-sonnet-5",
+            "input_tokens": 5,
+        },
+        processor_version=13,
+    )
+    checked = job.run_usage_days_check({})
+    assert checked["activity"] == checked["sessions"] == "pending" and checked["events"] == "equal"
+    assert all(days.ready(family) for family in FAMILIES)

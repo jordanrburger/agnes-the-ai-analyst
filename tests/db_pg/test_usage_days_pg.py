@@ -776,3 +776,42 @@ def test_unattributed_counts_survive_a_username_equal_to_a_user_id(engine):
     assert series == usage_repo().adoption_sessions_series(day)
     assert (series[day]["unattributed_prompts"], series[day]["unattributed_tokens"]) == (5, 1_010)
     assert usage_days_repo().compare("sessions", days=(1,)) == []
+
+
+def _settled_people(engine, people: int) -> None:
+    started = datetime.now(UTC) - timedelta(days=3)
+    for n in range(people):
+        usage_repo().upsert_summary(_summary(f"q{n}/old.jsonl", f"q{n}", started, started), processor_version=13)
+    _drain()
+    _run_backfill()
+
+
+def test_a_session_starting_today_does_not_reach_settled_days(engine):
+    _wipe(engine)
+    _settled_people(engine, 3)
+    repo = usage_days_repo()
+    yesterday = datetime.now(UTC).date() - timedelta(days=1)
+    now = datetime.now(UTC)
+    usage_repo().upsert_summary(_summary("q1/new.jsonl", "q1", now, now), processor_version=13)
+    assert repo.compare("activity", days=(7,), until=yesterday) == []
+    real, coverage = days_module.split_coverage(repo.compare("activity"))
+    assert real == [] and coverage
+    older = now - timedelta(days=3)
+    usage_repo().upsert_summary(_summary("q2/late.jsonl", "q2", older, older), processor_version=13)
+    real, coverage = days_module.split_coverage(repo.compare("activity", days=(7,), until=yesterday))
+    assert real == [] and coverage
+
+
+def test_the_build_keeps_a_family_in_compare_while_only_coverage_is_missing(engine):
+    _wipe(engine)
+    _settled_people(engine, 3)
+    _set_state(engine, "activity", False, "compare")
+    older = datetime.now(UTC) - timedelta(days=3)
+    usage_repo().upsert_summary(_summary("q1/late.jsonl", "q1", older, older), processor_version=13)
+    repo = usage_days_repo()
+    assert repo.backfill_step(20.0) == {"compared": {"activity": "pending"}}
+    with engine.connect() as conn:
+        assert days_module.UsageDaysPgRepository._state(conn, "activity") == (False, "compare")
+    _drain()
+    assert repo.backfill_step(20.0) == {"compared": {"activity": "complete"}}
+    assert repo.ready("activity")

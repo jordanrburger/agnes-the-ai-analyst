@@ -494,9 +494,14 @@ class UsageDaysPgRepository:
                 if self._state(conn, family) != (False, _COMPARE):
                     compared[family] = "moved"
                     continue
-                if differences:
+                real, coverage = split_coverage(differences)
+                if real:
                     logger.warning("usage_days: the %s fill differs from today's reads: %s", family, differences)
                     self._set_state(conn, family, False, failed_today)
+                elif coverage:
+                    logger.info("usage_days: %s not compared yet, %s", family, coverage)
+                    compared[family] = "pending"
+                    continue
                 else:
                     self._set_state(conn, family, True, None)
             compared[family] = differences or "complete"
@@ -763,15 +768,33 @@ class UsageDaysPgRepository:
     def _compare_activity(self, conn: Connection, today_path: UsagePgRepository, w: _Window) -> list[str]:
         keys = sorted({m[1] for m in w.marks if m[0] == "session" and m[1]})
         files, _started = self._resolve(conn, keys)
+        window = self._window(w.since, w.until)
+        started_before = "" if w.until is None else " AND started_at < :until_end"
         touched = {
             r[0]
             for r in conn.execute(
                 sa.text(
-                    "SELECT user_id FROM usage_activity_rows WHERE session = ANY(CAST(:s AS text[])) "
-                    "UNION SELECT user_id FROM usage_session_summary "
-                    "WHERE session_file = ANY(CAST(:s AS text[])) AND user_id IS NOT NULL"
+                    f"""
+                    SELECT user_id FROM usage_activity_rows
+                    WHERE session = ANY(CAST(:s AS text[])) AND day >= :since_day
+                      AND (day <= :upper OR day = CAST((started_at AT TIME ZONE 'UTC') AS DATE)){started_before}
+                    UNION
+                    SELECT user_id FROM usage_session_summary
+                    WHERE session_file = ANY(CAST(:s AS text[])) AND user_id IS NOT NULL{started_before}
+                      AND CAST((GREATEST(started_at, COALESCE(ended_at, started_at)) AT TIME ZONE 'UTC') AS DATE)
+                          >= :since_day
+                    UNION
+                    SELECT user_id FROM (
+                        SELECT user_id, {_TURN_KEY} AS turn_key FROM usage_session_summary
+                        WHERE session_file = ANY(CAST(:s AS text[])) AND user_id IS NOT NULL{started_before}
+                    ) s
+                    WHERE EXISTS (
+                        SELECT 1 FROM usage_turn_days t
+                        WHERE t.session_file = s.turn_key AND t.day >= :since_day AND t.day <= :upper
+                    )
+                    """
                 ),
-                {"s": sorted(set(files) | set(keys))},
+                {**window, "s": sorted(set(files) | set(keys))},
             ).fetchall()
         }
         ctes, params = today_path._active_session_days(w.since, until=w.until)
@@ -892,6 +915,11 @@ class UsageDaysPgRepository:
                 {"distinct_skills": self._adoption_kpis(conn, w.since)["distinct_skills"]},
             )
         return out
+
+
+def split_coverage(differences: Sequence[str]) -> tuple[list[str], list[str]]:
+    coverage = [d for d in differences if d.startswith(TOO_MUCH_PENDING)]
+    return [d for d in differences if not d.startswith(TOO_MUCH_PENDING)], coverage
 
 
 def _keyed(rows: list[dict], pending: set) -> dict:
