@@ -34,6 +34,8 @@ import {
   spCredentials,
   SP_SEARCH_MODES,
   checkSpCertificateOnly,
+  SP_IDS_HALF,
+  SP_IDS_REQUIRED,
   SP_NAME_MISSING,
   SP_NAME_TAKEN,
   checkSpForm,
@@ -92,14 +94,16 @@ function IdentityFields({
   form,
   set,
   optional = false,
+  error = null,
 }: {
   form: SpForm
   set: (key: 'tenantId' | 'clientId') => (value: string) => void
   optional?: boolean
+  error?: string | null
 }) {
   return (
     <>
-      <FormGroup>
+      <FormGroup state={error && !form.tenantId.trim() ? 'error' : 'default'}>
         <Label htmlFor="sp-tenant">{optional ? 'Tenant ID (optional)' : 'Tenant ID'}</Label>
         <TextInput
           id="sp-tenant"
@@ -116,7 +120,7 @@ function IdentityFields({
             : 'The Entra tenant this app registration belongs to.'}
         </FormGroup.Help>
       </FormGroup>
-      <FormGroup>
+      <FormGroup state={error && !form.clientId.trim() ? 'error' : 'default'}>
         <Label htmlFor="sp-client">
           {optional ? 'Client (application) ID (optional)' : 'Client (application) ID'}
         </Label>
@@ -129,6 +133,7 @@ function IdentityFields({
           spellCheck={false}
           required={!optional}
         />
+        {error && <FormGroup.Error role="alert">{error}</FormGroup.Error>}
       </FormGroup>
     </>
   )
@@ -138,6 +143,7 @@ function ConnectBody({
   form,
   onForm,
   nameError,
+  identityError,
   existing,
   needsIdentity,
   chosen,
@@ -149,6 +155,7 @@ function ConnectBody({
   form: SpForm
   onForm: (form: SpForm) => void
   nameError: string | null
+  identityError: string | null
   existing: { id: string; name: string }[]
   needsIdentity: boolean
   chosen: string
@@ -183,7 +190,7 @@ function ConnectBody({
             This connection has no tenant ID or client ID yet. Enter them to continue; the stored
             credential is kept.
           </Note>
-          <IdentityFields form={form} set={set} />
+          <IdentityFields form={form} set={set} error={identityError} />
         </>
       )}
       {chosen === NEW_CONNECTION && (
@@ -208,7 +215,12 @@ function ConnectBody({
               )
             )}
           </FormGroup>
-          <IdentityFields form={form} set={set} optional={form.credential === 'generate'} />
+          <IdentityFields
+            form={form}
+            set={set}
+            optional={form.credential === 'generate'}
+            error={identityError}
+          />
           <FormGroup>
             <Label htmlFor="sp-credential">Credential</Label>
             <Select
@@ -433,6 +445,7 @@ export function SharePointPanel({
   const [createdId, setCreatedId] = useState<string | null>(null)
   const [certificate, setCertificate] = useState<SpGeneratedCertificate | null>(null)
   const [nameError, setNameError] = useState<string | null>(null)
+  const [identityError, setIdentityError] = useState<string | null>(null)
   const writes = useRef<Promise<unknown>>(Promise.resolve())
   const drives = useRef(new Map<string, string>())
   const [siteUrl, setSiteUrl] = useState('')
@@ -460,6 +473,7 @@ export function SharePointPanel({
       setCreatedId(null)
       setCertificate(null)
       setNameError(null)
+      setIdentityError(null)
       drives.current = new Map()
       setSiteUrl('')
       setSiteError(null)
@@ -521,7 +535,7 @@ export function SharePointPanel({
     if (chosen !== NEW_CONNECTION) {
       if (needsIdentity) {
         const invalid = checkSpIdentity(form)
-        if (invalid) return invalid
+        if (invalid) return atField(invalid)
         try {
           await completeSpIdentity(client, chosen, form)
         } catch (error) {
@@ -545,7 +559,16 @@ export function SharePointPanel({
     return saveNew(checkSpCertificateOnly(form), () => undefined)
   }
 
-  const atNameField = (message: string | null): string | null => {
+  const atField = (message: string | null): string | null => {
+    if (message === SP_IDS_REQUIRED || message === SP_IDS_HALF) {
+      setIdentityError(
+        message === SP_IDS_REQUIRED && form.credential === 'generate'
+          ? 'Fill in both IDs to connect, or leave them empty and choose Generate certificate only.'
+          : message,
+      )
+      document.getElementById(form.tenantId.trim() ? 'sp-client' : 'sp-tenant')?.focus()
+      return 'Fix the tenant and client ID above.'
+    }
     if (message !== SP_NAME_MISSING && message !== SP_NAME_TAKEN) return message
     setNameError(message)
     document.getElementById('sp-name')?.focus()
@@ -560,8 +583,9 @@ export function SharePointPanel({
       return 'This connection already exists with a different credential. Use that credential again, or delete the connection under Data sources and connect again.'
     if (form.credential === 'env' && (!serverCredentialsSettled || envUnavailable))
       return 'The server certificate is not available right now. Pick it again or use another credential.'
-    if (invalid) return atNameField(invalid)
+    if (invalid) return atField(invalid)
     setNameError(null)
+    setIdentityError(null)
     try {
       const saved = createdId
         ? { id: createdId, certificate: await storeSpCredential(client, createdId, form) }
@@ -577,7 +601,7 @@ export function SharePointPanel({
           setCredentialPending(true)
           setPendingCredential(form.credential)
         }
-        return atNameField(error.message)
+        return atField(error.message)
       }
       return detailOf(error)
     } finally {
@@ -886,9 +910,12 @@ export function SharePointPanel({
         form={form}
         onForm={(next) => {
           if (next.name !== form.name) setNameError(null)
+          if (next.tenantId !== form.tenantId || next.clientId !== form.clientId)
+            setIdentityError(null)
           setForm(next)
         }}
         nameError={nameError}
+        identityError={identityError}
         existing={existing}
         needsIdentity={needsIdentity}
         chosen={chosen}

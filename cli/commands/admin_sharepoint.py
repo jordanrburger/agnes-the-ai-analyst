@@ -876,8 +876,7 @@ def certificate_generate(
 
     Writes only the public certificate (.cer) for the client's IT to upload to
     the Entra app registration. Works before the tenant and client IDs are
-    known. CLI counterpart to
-    ``POST /api/admin/sharepoint/connections/{connection_id}/certificate``.
+    known.
     """
     if (
         replace
@@ -910,6 +909,29 @@ def certificate_generate(
     typer.echo("Send the .cer to the client's IT to upload under the app registration's Certificates & secrets.")
     if body.get("replaced"):
         typer.echo("The previous credential is gone: the connection works again once the new certificate is uploaded.")
+
+
+@certificate_app.command("download")
+def certificate_download(
+    connection_id: str = typer.Argument(..., help="SharePoint source_connections id"),
+    out: Optional[Path] = typer.Option(None, "--out", help="Where to write the public certificate (.cer)"),
+):
+    """Write the connection's current public certificate (.cer) again.
+
+    Only the public certificate; the private key never leaves the server.
+    """
+    resp = api_get(f"/api/admin/sharepoint/connections/{connection_id}/certificate")
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    cert = body.get("certificate") or {}
+    if not cert.get("certificate_pem"):
+        typer.echo(f"No certificate to download: {body.get('reason') or 'none stored'}.", err=True)
+        raise typer.Exit(1)
+    target = out or Path(f"agnes-sharepoint-{connection_id}.cer")
+    target.write_text(cert["certificate_pem"])
+    typer.echo(f"Wrote the public certificate to {target}")
+    typer.echo(f"Thumbprint: {cert.get('thumbprint_sha1_hex')}  (expires {cert.get('not_after')})")
 
 
 @collections_app.command("consolidate")

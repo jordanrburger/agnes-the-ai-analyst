@@ -949,6 +949,7 @@ sharepoint`.
 
 ```bash
 agnes admin sharepoint certificate generate <connection-id>  # make the key pair on the server, write only the .cer
+agnes admin sharepoint certificate download <connection-id>  # write the current .cer again
 agnes admin sharepoint extract <connection-id>               # run a crawl now
 agnes admin sharepoint scope list <connection-id>            # the confirmed scopes and their filters
 agnes admin sharepoint completeness <connection-id>          # documents in SharePoint vs indexed, per scope

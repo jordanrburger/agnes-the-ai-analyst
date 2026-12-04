@@ -4927,9 +4927,9 @@ _EXEMPT: dict[str, str] = {
         "option only where it works — admin-only wizard primitive, no analyst CLI/MCP analogue"
     ),
     "/api/admin/sharepoint/connections/{connection_id}/certificate": (
-        "GET is the source card's certificate metadata; POST generates the connection's "
-        "key pair into the vault (CLI `agnes admin sharepoint certificate generate`) — "
-        "a credential write, never MCP-exposed, no analyst analogue"
+        "GET is the certificate metadata and public .cer (CLI `agnes admin sharepoint certificate "
+        "download`); POST generates the connection's key pair into the vault (CLI `... certificate "
+        "generate`) — a credential write, never MCP-exposed, no analyst analogue"
     ),
     # Extraction enqueue wiring (TCRD-226) — admin/scheduler job-trigger
     # endpoints, same exemption class as run-corporate-memory/

@@ -74,11 +74,12 @@ export function downloadCertificate(filename: string, pem: string): void {
 export const SP_NAME_MISSING =
   'Name the connection, so you can find it again when the tenant and client IDs come back.'
 export const SP_NAME_TAKEN = 'A connection with this name already exists. Pick another name.'
+export const SP_IDS_HALF = 'Fill in both the tenant ID and the client ID, or leave both empty.'
+export const SP_IDS_REQUIRED = 'Tenant ID and Client ID are both required.'
 
 export function checkSpCertificateOnly(form: SpForm): string | null {
   if (!form.name.trim()) return SP_NAME_MISSING
-  if (Boolean(form.tenantId.trim()) !== Boolean(form.clientId.trim()))
-    return 'Fill in both the tenant ID and the client ID, or leave both empty.'
+  if (Boolean(form.tenantId.trim()) !== Boolean(form.clientId.trim())) return SP_IDS_HALF
   return null
 }
 
@@ -214,9 +215,7 @@ export const hasSpIdentity = (row: SourceConnection | undefined): boolean => {
 }
 
 export function checkSpIdentity(form: Pick<SpForm, 'tenantId' | 'clientId'>): string | null {
-  return form.tenantId.trim() && form.clientId.trim()
-    ? null
-    : 'Tenant ID and Client ID are both required.'
+  return form.tenantId.trim() && form.clientId.trim() ? null : SP_IDS_REQUIRED
 }
 
 export async function completeSpIdentity(
