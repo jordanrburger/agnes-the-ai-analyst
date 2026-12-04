@@ -195,6 +195,14 @@ export interface AgentAccess {
   tabs: AgentAccessTab[]
   actions?: AgentAccessAction[]
   ui_targets?: unknown[]
+  trust?: AgentAccessTrust | null
+}
+
+export interface AgentAccessTrust {
+  tabs: string[]
+  month_parameter?: string
+  details_tab?: string
+  sources_tab?: string
 }
 
 export type AgentAccessSync = Partial<AgentAccess>

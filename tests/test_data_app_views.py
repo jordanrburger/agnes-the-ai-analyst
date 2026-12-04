@@ -861,6 +861,7 @@ class TestAgentAccessRoutes:
             "ui_targets",
             "allowed_agents",
             "append_agents",
+            "trust",
         }
 
     def test_the_write_list_is_separate_from_the_read_list(self, api, monkeypatch):

@@ -7827,6 +7827,19 @@
             "title": "Tabs",
             "type": "array"
           },
+          "trust": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The pages the app's data check covers (`tabs`), the parameter that carries the month on screen and the pages that explain a failure; null when the app declares no check.",
+            "title": "Trust"
+          },
           "ui_targets": {
             "items": {
               "additionalProperties": true,
@@ -13876,6 +13889,163 @@
           "name"
         ],
         "title": "AppProgressOwnerOut",
+        "type": "object"
+      },
+      "AppTrustEntityOut": {
+        "description": "A company whose data for the month hasn't arrived, by the app's code and its name.",
+        "properties": {
+          "entity": {
+            "title": "Entity",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "entity",
+          "label"
+        ],
+        "title": "AppTrustEntityOut",
+        "type": "object"
+      },
+      "AppTrustOut": {
+        "description": "Whether the data behind a month's numbers can be trusted on one page, from the app's declared check.",
+        "properties": {
+          "app": {
+            "title": "App",
+            "type": "string"
+          },
+          "applies": {
+            "description": "False when the page isn't one the app's check covers; nothing else is set then.",
+            "title": "Applies",
+            "type": "boolean"
+          },
+          "details_tab": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Details Tab"
+          },
+          "failed_count": {
+            "default": 0,
+            "title": "Failed Count",
+            "type": "integer"
+          },
+          "freshness_measured": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Freshness Measured"
+          },
+          "missing": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/AppTrustEntityOut"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "no_data": {
+            "default": false,
+            "title": "No Data",
+            "type": "boolean"
+          },
+          "period": {
+            "title": "Period",
+            "type": "string"
+          },
+          "reasons": {
+            "description": "Up to three failed checks as plain sentences.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
+          },
+          "sources_tab": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sources Tab"
+          },
+          "stale_tables": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/AppTrustTableOut"
+            },
+            "title": "Stale Tables",
+            "type": "array"
+          },
+          "verdict": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ok",
+                  "stale",
+                  "blocked"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verdict"
+          }
+        },
+        "required": [
+          "app",
+          "period",
+          "applies"
+        ],
+        "title": "AppTrustOut",
+        "type": "object"
+      },
+      "AppTrustTableOut": {
+        "description": "A key table the app imported too long ago, by the app's own key and a readable name.",
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "last_import": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Import"
+          }
+        },
+        "required": [
+          "key",
+          "label"
+        ],
+        "title": "AppTrustTableOut",
         "type": "object"
       },
       "AppliedPurchaseFilters": {
@@ -283032,6 +283202,107 @@
           }
         },
         "summary": "Trash Data App",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/trust": {
+      "get": {
+        "description": "Whether the data behind ``period``'s numbers can be trusted, from the app's own check.\n\nThe app declares which read action answers this in ``trust`` in ``agnes-config/views.json``;\nit runs as the person asking. The app page shows an Old data bar or a Not ready stop from it.",
+        "operationId": "read_data_app_trust_api_data_apps__slug__trust_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The month as YYYY-MM; the month being closed when omitted.",
+            "in": "query",
+            "name": "period",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The month as YYYY-MM; the month being closed when omitted.",
+              "title": "Period"
+            }
+          },
+          {
+            "description": "The page on screen; a page the check doesn't cover isn't asked about.",
+            "in": "query",
+            "name": "tab",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page on screen; a page the check doesn't cover isn't asked about.",
+              "title": "Tab"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppTrustOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Data App Trust",
         "tags": [
           "data-apps"
         ]
