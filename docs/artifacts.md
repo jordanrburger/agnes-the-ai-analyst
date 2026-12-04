@@ -11707,7 +11707,7 @@ binary archive.
 
 ## Connecting Confluence for a knowledge import
 
-An admin connects Confluence Cloud from the Artifacts page (New, Import knowledge) while
+An admin connects Confluence Cloud from the Artifacts page (the header's ⋯ menu, Import knowledge) while
 `confluence_import` is on. The connection and a read-only inventory exist so far (see
 "The Confluence inventory" below): no page content is read and nothing is imported. One import is open per instance, kept in
 `knowledge_imports` (one row, a partial unique index on the open ones). Its states are

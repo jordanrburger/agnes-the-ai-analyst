@@ -1582,8 +1582,8 @@ visible anywhere, not even to its owner.
 
 ## Connecting Confluence for a knowledge import
 
-Where your administrator has turned on the Confluence import, an admin sees **Import knowledge**
-as a button next to **New** on the [Artifacts](/artifacts) page. It opens a panel that connects
+Where your administrator has turned on the Confluence import, an admin finds **Import knowledge**
+in the **⋯** menu of the [Artifacts](/artifacts) page header. It opens a panel that connects
 Confluence Cloud, shows what it holds and imports one Space, in four steps: **Connect**,
 **Inventory**, **Report** and **Import**.
 
