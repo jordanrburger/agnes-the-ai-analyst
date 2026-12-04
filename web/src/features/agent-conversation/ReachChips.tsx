@@ -19,10 +19,12 @@ export function ReachChips({
   owner,
   connectionMarks = false,
   lead,
+  note,
   onConnect,
   onRemove,
 }: {
   lead?: string
+  note?: string
   onConnect?: (sourceId: string, fixHref: string) => void
   onRemove?: (target: RemovalTarget) => void
   groups: ReturnType<typeof reachGroups>
@@ -117,6 +119,7 @@ export function ReachChips({
           {`${pluralize(missing, 'attached item')} no longer available`}
         </span>
       ) : null}
+      {note ? <span className="agent-panel-about__state">{note}</span> : null}
     </div>
   )
 }

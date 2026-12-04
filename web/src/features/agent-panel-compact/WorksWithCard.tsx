@@ -58,11 +58,19 @@ export function WorksWithCard({
   const [removing, setRemoving] = useState<RemovalTarget | null>(null)
   const [confirming, setConfirming] = useState(false)
   const remove = useMutation({
-    mutationFn: async (sourceId: string) => onRemoveConnection?.(sourceId),
+    mutationFn: async (target: RemovalTarget) => {
+      await onRemoveConnection?.(target.id)
+      return target.name
+    },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: connectionCardsKey })
     },
-    meta: { success: 'Connection removed from this agent.' },
+    meta: {
+      success: (name: unknown) =>
+        typeof name === 'string' && name
+          ? `${name} removed from this agent.`
+          : 'Connection removed from this agent.',
+    },
   })
   const recipient = isRecipient(agent)
   const owner = agent.ownership.owner_name || 'its owner'
@@ -70,6 +78,8 @@ export function WorksWithCard({
   const everywhere = areas.length > 0 && areas.every((a) => a.open_ended)
   const groups = withoutCollectionTables(reachGroups(areas, everywhere))
   const missing = reach.data?.missing ?? 0
+  const allConnections =
+    Boolean(onRemoveConnection) && areas.some((a) => a.area === 'connections' && a.open_ended)
   const addItems = [
     ...(onAddData ? [{ label: 'Data or files…', onSelect: onAddData }] : []),
     ...(onAddSkill ? [{ label: 'Skill or plugin…', onSelect: onAddSkill }] : []),
@@ -124,6 +134,11 @@ export function WorksWithCard({
           recipient={recipient}
           owner={owner}
           connectionMarks={connectionMarks}
+          note={
+            allConnections
+              ? 'It uses every connection you can reach, so there is none to remove here.'
+              : undefined
+          }
           onConnect={onConnect}
           onRemove={
             onRemoveConnection
@@ -146,7 +161,7 @@ export function WorksWithCard({
         body={
           removing?.deleted
             ? 'An admin deleted it, so the agent already can’t use it. Removing it only takes it off this list.'
-            : 'The agent can no longer use its tools. An open conversation with it changes at your next message.'
+            : 'The agent can no longer use its tools. An open conversation with the agent loses them at your next message.'
         }
         confirmLabel="Remove"
         busyLabel="Removing…"
@@ -155,7 +170,7 @@ export function WorksWithCard({
           if (!remove.isPending) setConfirming(false)
         }}
         onConfirm={() => {
-          if (removing) remove.mutate(removing.id, { onSettled: () => setConfirming(false) })
+          if (removing) remove.mutate(removing, { onSettled: () => setConfirming(false) })
         }}
       />
     </PanelCard>
