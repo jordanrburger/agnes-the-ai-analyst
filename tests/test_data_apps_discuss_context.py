@@ -244,3 +244,24 @@ def test_context_says_whether_agent_access_is_on(monkeypatch, on, phrase):
     monkeypatch.setattr("app.instance_config.get_agent_data_app_access_enabled", lambda: on)
 
     assert phrase in render_profile_context("data-app-discuss", {"data_app_slug": "my-app"}, OWNER)
+
+
+@pytest.mark.parametrize("profile, access_on, hidden", [
+    ("data-app-discuss", True, False),
+    ("data-app-discuss", False, True),
+    ("data-app-ask", True, False),
+    ("workflow-designer", True, True),
+])
+def test_agent_ask_is_listed_to_discuss_only_while_agent_access_is_on(monkeypatch, profile, access_on, hidden):
+    from types import SimpleNamespace
+
+    from app.chat import artifact_delegation_guard as guard
+
+    monkeypatch.setattr("app.instance_config.get_agent_data_app_access_enabled", lambda: access_on)
+    monkeypatch.setattr(
+        "src.repositories.chat_session_repo",
+        lambda: SimpleNamespace(get_session=lambda sid: SimpleNamespace(profile=profile)),
+    )
+    monkeypatch.setattr("app.auth.jwt.verify_token", lambda token: {"chat_session_id": "s1"})
+
+    assert guard.token_is_chat_session_without_agent_ask("Bearer t") is hidden
