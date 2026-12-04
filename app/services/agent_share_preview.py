@@ -374,6 +374,7 @@ class _Lookups:
         self.plugins: dict[str, dict[str, Any]] = {}
         self.store: dict[str, dict[str, Any]] = {}
         self.sources: dict[str, dict[str, Any]] = {}
+        self.sources_read = False
 
     @staticmethod
     def _safe(label: str, fn):
@@ -411,8 +412,9 @@ class _Lookups:
             rows = self._safe("plugins", lambda: marketplace_plugins_repo().list_all()) or []
             self.plugins = {f"{r.get('marketplace_id')}/{r.get('name')}": r for r in rows}
         if "connection" in types:
-            rows = self._safe("connections", lambda: mcp_sources_repo().list_all()) or []
-            self.sources = {str(r["id"]): r for r in rows}
+            rows = self._safe("connections", lambda: mcp_sources_repo().list_all())
+            self.sources_read = rows is not None
+            self.sources = {str(r["id"]): r for r in rows or []}
 
 
 def _short(text: Any) -> str | None:
@@ -831,7 +833,7 @@ def build_share_preview(
                 "catalog_slug": catalog_slug,
                 "has_icon": bool(catalog_slug) and (_CATALOG_ICON_DIR / f"{catalog_slug}.svg").is_file(),
                 "display_name": service_name,
-                "deleted": item_type == "connection" and item_id not in lk.sources,
+                "deleted": item_type == "connection" and lk.sources_read and item_id not in lk.sources,
             }
         )
 

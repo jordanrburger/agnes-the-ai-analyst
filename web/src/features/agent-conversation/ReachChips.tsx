@@ -37,19 +37,28 @@ export function ReachChips({
       {lead ? <span className="agent-panel-about__state">{lead}</span> : null}
       {groups.length > 0 ? (
         <ul className="agent-detail__chips">
-          {groups.flatMap((g) => [
-            ...(onRemove && g.key === 'connections' ? g.items : g.items.slice(0, CHIPS)).map(
-              (item) => {
+          {groups.flatMap((g) => {
+            const removeFrom = g.key === 'connections' && !g.areaOpen ? onRemove : undefined
+            return [
+              ...(removeFrom ? g.items : g.items.slice(0, CHIPS)).map((item) => {
                 const trouble = itemTrouble(item, actsAs)
                 const chip = reachChip(item, actsAs, connectionMarks)
                 const sourceId = item.type === 'connection' ? item.id : null
                 const fixHref = chip.fixHref
-                const removable = Boolean(onRemove && sourceId && !g.areaOpen)
+                const remove =
+                  removeFrom && sourceId
+                    ? () =>
+                        removeFrom({
+                          id: sourceId,
+                          name: chip.name,
+                          deleted: Boolean(item.deleted),
+                        })
+                    : undefined
                 return (
                   <li
                     key={`${item.type}:${item.id ?? item.name}`}
                     className={
-                      removable
+                      remove
                         ? 'agent-panel-about__line agent-panel-about__line--removable'
                         : 'agent-panel-about__line'
                     }
@@ -67,45 +76,34 @@ export function ReachChips({
                     {trouble ? (
                       <span className="agent-panel-about__trouble">· {trouble}</span>
                     ) : null}
-                    {removable && onRemove && sourceId ? (
+                    {remove ? (
                       <OverflowMenu
                         label={`More for ${chip.name}`}
                         variant="invisible"
                         size="icon-xs"
-                        items={[
-                          {
-                            label: 'Remove…',
-                            danger: true,
-                            onSelect: () =>
-                              onRemove({
-                                id: sourceId,
-                                name: chip.name,
-                                deleted: Boolean(item.deleted),
-                              }),
-                          },
-                        ]}
+                        items={[{ label: 'Remove…', danger: true, onSelect: remove }]}
                       />
                     ) : null}
                   </li>
                 )
-              },
-            ),
-            ...g.hidden.map((h) => (
-              <li key={`hidden:${g.key}:${h.type}`}>
-                <ResourceChip
-                  size="sm"
-                  kind={hiddenKind(h.type, g.key)}
-                  name={h.label}
-                  state="pending"
-                  stateLabel={
-                    recipient
-                      ? `Shared with ${owner}, not with you. Ask ${owner} or an admin for access.`
-                      : 'Not shared with you. Ask an admin for access.'
-                  }
-                />
-              </li>
-            )),
-          ])}
+              }),
+              ...g.hidden.map((h) => (
+                <li key={`hidden:${g.key}:${h.type}`}>
+                  <ResourceChip
+                    size="sm"
+                    kind={hiddenKind(h.type, g.key)}
+                    name={h.label}
+                    state="pending"
+                    stateLabel={
+                      recipient
+                        ? `Shared with ${owner}, not with you. Ask ${owner} or an admin for access.`
+                        : 'Not shared with you. Ask an admin for access.'
+                    }
+                  />
+                </li>
+              )),
+            ]
+          })}
         </ul>
       ) : null}
       {missing > 0 ? (

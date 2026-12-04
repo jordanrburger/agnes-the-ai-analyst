@@ -5,7 +5,8 @@ import type { AgentReach, AgentsListApi } from '../agents-list/api'
 import { reachGroups } from '../agents-list/AgentDetail'
 import { isRecipient, type AgentIndexRow } from '../agents-list/model'
 import { ReachChips, type RemovalTarget } from '../agent-conversation/ReachChips'
-import { agentDetailKey, agentReachKey, agentReachQuery } from '../agents-list/agentQueries'
+import { agentReachQuery } from '../agents-list/agentQueries'
+import { connectionCardsKey } from '../chat-connections/api'
 import { CardFailed } from './CardFailed'
 import { reconnectCount } from './model'
 import { PanelCard } from './PanelCard'
@@ -59,9 +60,7 @@ export function WorksWithCard({
   const remove = useMutation({
     mutationFn: async (sourceId: string) => onRemoveConnection?.(sourceId),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: agentReachKey(agent.id) })
-      void queryClient.invalidateQueries({ queryKey: agentDetailKey(agent.id) })
-      void queryClient.invalidateQueries({ queryKey: ['chat-connection-card'] })
+      void queryClient.invalidateQueries({ queryKey: connectionCardsKey })
     },
     meta: { success: 'Connection removed from this agent.' },
   })
