@@ -331,7 +331,7 @@ def test_the_rc_workflows_are_scanned():
     assert {name.split(":")[0] for name, _ in _rc_run_scripts()} == {*NAMES, BROWSERS}
 
 
-def test_the_regression_pulls_the_image_the_browser_workflow_publishes():
+def test_the_regression_and_the_browser_workflow_name_the_same_repository():
     assert _workflow(NAME)["env"]["RC_BROWSER_REPOSITORY"] == _workflow(BROWSERS)["env"]["RC_BROWSER_REPOSITORY"]
 
 

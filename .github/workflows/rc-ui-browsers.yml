@@ -5,50 +5,52 @@ on:
     branches: [main]
     paths:
       - uv.lock
-      - tests/remote/Dockerfile.browsers
       - scripts/rc/browser_image.py
+      - scripts/rc/browser_smoke.py
+      - scripts/rc/browser_smoke.sh
       - .github/workflows/rc-ui-browsers.yml
   pull_request:
     paths:
       - uv.lock
-      - tests/remote/Dockerfile.browsers
       - scripts/rc/browser_image.py
+      - scripts/rc/browser_smoke.py
+      - scripts/rc/browser_smoke.sh
       - .github/workflows/rc-ui-browsers.yml
   workflow_dispatch:
     inputs:
       ref:
-        description: The commit whose uv.lock names the Playwright version to build for
+        description: The commit whose uv.lock names the Playwright version to publish the image for
         required: true
         type: string
 
 permissions:
   contents: read
 
-concurrency:
-  group: rc-ui-browsers-${{ github.event_name }}-${{ inputs.ref || github.ref }}
-  cancel-in-progress: false
-
 env:
   RC_BROWSER_REPOSITORY: ghcr.io/keboola/agnes-rc-ui-browsers
   RC_BROWSER_PACKAGE: agnes-rc-ui-browsers
-  RC_BROWSER_PLATFORM: linux/amd64
+  RC_BROWSER_SOURCE: mcr.microsoft.com/playwright/python:v{version}-noble
+  RC_BROWSER_PYTHON: "3.13"
 
 jobs:
-  image:
-    name: Build and publish the browser image
+  name:
+    name: Name the browser image
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 10
     permissions:
       contents: read
-      packages: write
+    outputs:
+      image: ${{ steps.name.outputs.image }}
+      source: ${{ steps.name.outputs.source }}
+      version: ${{ steps.name.outputs.version }}
     steps:
-      - name: Check out the recipe
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check out the scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
 
-      - name: Check out the lock to build for
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check out the lock to publish for
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.ref || github.sha }}
           path: source
@@ -56,66 +58,90 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
-      - name: Name the image
+      - name: Name the image and its source
         id: name
         run: |
           set -euo pipefail
-          python3 scripts/rc/browser_image.py --repository "${RC_BROWSER_REPOSITORY}" \
-            --lock source/uv.lock --dockerfile tests/remote/Dockerfile.browsers --github-output "${GITHUB_OUTPUT}"
+          python3 scripts/rc/browser_image.py --repository "${RC_BROWSER_REPOSITORY}" --source "${RC_BROWSER_SOURCE}" \
+            --lock source/uv.lock --github-output "${GITHUB_OUTPUT}"
 
-      - name: Log in to the registry
+  check:
+    name: Check the source image
+    needs: name
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e
+
+      - name: Check that the browsers start in the source image
+        env:
+          SOURCE: ${{ needs.name.outputs.source }}
+          PLAYWRIGHT_VERSION: ${{ needs.name.outputs.version }}
+        run: scripts/rc/browser_smoke.sh "${SOURCE}"
+
+  publish:
+    name: Publish the browser image
+    needs: name
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    concurrency:
+      group: rc-ui-browsers-${{ needs.name.outputs.image }}
+      cancel-in-progress: false
+    steps:
+      - name: Check out the scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e
+
+      - name: Copy the source image unless it is published
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: printf '%s' "${GH_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
-
-      - name: Look for the image
-        id: existing
-        env:
-          IMAGE: ${{ steps.name.outputs.image }}
+          IMAGE: ${{ needs.name.outputs.image }}
+          SOURCE: ${{ needs.name.outputs.source }}
+          PLAYWRIGHT_VERSION: ${{ needs.name.outputs.version }}
         run: |
           set -euo pipefail
-          if docker manifest inspect "${IMAGE}" > /dev/null 2>&1; then
-            echo "found=true" >> "${GITHUB_OUTPUT}"
-            echo "${IMAGE} is already published"
-          else
-            echo "found=false" >> "${GITHUB_OUTPUT}"
-          fi
-
-      - name: Build the image
-        if: steps.existing.outputs.found == 'false'
-        env:
-          IMAGE: ${{ steps.name.outputs.image }}
-          PLAYWRIGHT_VERSION: ${{ steps.name.outputs.version }}
-        run: |
-          set -euo pipefail
-          docker build --platform "${RC_BROWSER_PLATFORM}" --file tests/remote/Dockerfile.browsers \
-            --build-arg PLAYWRIGHT_VERSION="${PLAYWRIGHT_VERSION}" --tag "${IMAGE}" tests/remote
-
-      - name: Check that the browsers start
-        if: steps.existing.outputs.found == 'false'
-        env:
-          IMAGE: ${{ steps.name.outputs.image }}
-          PLAYWRIGHT_VERSION: ${{ steps.name.outputs.version }}
-        run: |
-          set -euo pipefail
-          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e PLAYWRIGHT_VERSION \
-            -v "${GITHUB_WORKSPACE}/scripts/rc/browser_smoke.py:/smoke.py:ro" "${IMAGE}" \
-            sh -c 'python -m venv /tmp/venv && /tmp/venv/bin/pip install -q "playwright==${PLAYWRIGHT_VERSION}" && /tmp/venv/bin/python /smoke.py'
-
-      - name: Publish the image
-        if: steps.existing.outputs.found == 'false' && github.event_name != 'pull_request'
-        env:
-          IMAGE: ${{ steps.name.outputs.image }}
-        run: docker push "${IMAGE}"
-
-      - name: Refuse a package that is not private
-        if: github.event_name != 'pull_request'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          visibility="$(gh api "/orgs/${GITHUB_REPOSITORY_OWNER}/packages/container/${RC_BROWSER_PACKAGE}" --jq .visibility)"
-          if [ "${visibility}" != "private" ]; then
-            echo "::error::the package ${RC_BROWSER_PACKAGE} is ${visibility}; it must be private"
+          DOCKER_CONFIG="$(mktemp -d)"
+          export DOCKER_CONFIG
+          trap 'rm -rf "${DOCKER_CONFIG}"' EXIT
+          printf '%s' "${GH_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
+          visibility="$(gh api "/orgs/${GITHUB_REPOSITORY_OWNER}/packages/container/${RC_BROWSER_PACKAGE}" --jq .visibility 2>/dev/null || echo absent)"
+          if [ "${visibility}" != "private" ] && [ "${visibility}" != "absent" ]; then
+            echo "::error::the package ${RC_BROWSER_PACKAGE} is ${visibility}; make it private before publishing"
             exit 1
           fi
+          if docker manifest inspect "${IMAGE}" > /dev/null 2>&1; then
+            echo "${IMAGE} is already published"
+            exit 0
+          fi
+          digest="$(docker buildx imagetools inspect "${SOURCE}" --format '{{json .Manifest}}' | jq -r .digest)"
+          docker pull --platform linux/amd64 "${SOURCE%:*}@${digest}"
+          scripts/rc/browser_smoke.sh "${SOURCE%:*}@${digest}"
+          docker buildx imagetools create --tag "${IMAGE}" "${SOURCE%:*}@${digest}"
+          published="$(docker buildx imagetools inspect "${IMAGE}" --format '{{json .Manifest}}' | jq -r .digest)"
+          if [ "${published}" != "${digest}" ]; then
+            echo "::error::${IMAGE} resolves to ${published}, not the source digest ${digest}"
+            exit 1
+          fi
+          visibility="$(gh api "/orgs/${GITHUB_REPOSITORY_OWNER}/packages/container/${RC_BROWSER_PACKAGE}" --jq .visibility)"
+          if [ "${visibility}" != "private" ]; then
+            echo "::error::the package ${RC_BROWSER_PACKAGE} was created ${visibility}; make it private"
+            exit 1
+          fi
+          echo "${IMAGE} published from ${SOURCE} (${digest})"

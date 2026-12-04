@@ -311,8 +311,9 @@ for `scripts/verify_syncmap.py`.
 ## 8. Container images come from our private registries
 
 **Rule.** Every image a component, instance, CI job, test harness or
-development environment pulls comes from `agnes-upstream`, `agnes-releases` or
-another private Keboola Artifact Registry repository, and a bumped version
+development environment pulls comes from `agnes-upstream`, `agnes-releases`,
+another private Keboola Artifact Registry repository or a private GitHub
+package listed in `docs/container-images.md`, and a bumped version
 becomes available there without a person copying it (preferred: the
 keboola/agnes-fleet release and platform manifests). A public image is allowed
 only on a branch before the merge; a manual copy needs the approval of the

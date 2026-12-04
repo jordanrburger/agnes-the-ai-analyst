@@ -2,13 +2,11 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import sys
 import tomllib
 from pathlib import Path
 
 PACKAGE = "playwright"
-DIGEST_LENGTH = 12
 
 
 def locked_version(lock: Path, package: str = PACKAGE) -> str:
@@ -19,24 +17,22 @@ def locked_version(lock: Path, package: str = PACKAGE) -> str:
     return versions.pop()
 
 
-def image_reference(repository: str, lock: Path, dockerfile: Path) -> str:
-    version = locked_version(lock)
-    recipe = hashlib.sha256(dockerfile.read_bytes()).hexdigest()[:DIGEST_LENGTH]
-    return f"{repository}:{PACKAGE}-{version}-{recipe}"
-
-
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Name the browser image the UI shard of the RC regression runs in.")
+    parser = argparse.ArgumentParser(
+        description="Name the browser image the UI shard of the RC regression runs in, and the image it copies."
+    )
     parser.add_argument("--repository", required=True)
+    parser.add_argument("--source", default="", help="Source image with {version} in place of the Playwright version")
     parser.add_argument("--lock", type=Path, required=True)
-    parser.add_argument("--dockerfile", type=Path, required=True)
     parser.add_argument("--github-output", type=Path)
     args = parser.parse_args(argv)
-    reference = image_reference(args.repository, args.lock, args.dockerfile)
-    print(reference)
+    version = locked_version(args.lock)
+    image = f"{args.repository}:{PACKAGE}-{version}"
+    source = args.source.format(version=version)
+    print(image)
     if args.github_output:
         with args.github_output.open("a") as output:
-            output.write(f"image={reference}\nversion={locked_version(args.lock)}\n")
+            output.write(f"image={image}\nsource={source}\nversion={version}\n")
     return 0
 
 

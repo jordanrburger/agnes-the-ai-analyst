@@ -44,6 +44,7 @@ env:
   RC_PURGE_TIMEOUT_MINUTES: "10"
   RC_BROWSER_REPOSITORY: ghcr.io/keboola/agnes-rc-ui-browsers
   RC_BROWSER_PULL_TIMEOUT_MINUTES: "10"
+  RC_BROWSER_PYTHON: "3.13"
   RC_LLM: "1"
   RC_VOLUME: heavy
   RC_UI_BROWSERS: chromium,firefox,webkit
@@ -542,11 +543,13 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          image="$(python3 scripts/rc/browser_image.py --repository "${RC_BROWSER_REPOSITORY}" \
-            --lock candidate/uv.lock --dockerfile tests/remote/Dockerfile.browsers)"
+          image="$(python3 scripts/rc/browser_image.py --repository "${RC_BROWSER_REPOSITORY}" --lock candidate/uv.lock)"
+          DOCKER_CONFIG="$(mktemp -d)"
+          export DOCKER_CONFIG
+          trap 'rm -rf "${DOCKER_CONFIG}"' EXIT
           printf '%s' "${GH_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
           if ! docker pull --quiet "${image}"; then
-            echo "::error::the browser image ${image} is not published; run the workflow rc-ui-browsers.yml with ref ${CANDIDATE_COMMIT}"
+            echo "::error::could not pull the browser image ${image}; if it is not published, run the workflow rc-ui-browsers.yml with ref ${CANDIDATE_COMMIT}"
             exit 1
           fi
           echo "image=${image}" >> "${GITHUB_OUTPUT}"
@@ -899,11 +902,13 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          image="$(python3 scripts/rc/browser_image.py --repository "${RC_BROWSER_REPOSITORY}" \
-            --lock candidate/uv.lock --dockerfile tests/remote/Dockerfile.browsers)"
+          image="$(python3 scripts/rc/browser_image.py --repository "${RC_BROWSER_REPOSITORY}" --lock candidate/uv.lock)"
+          DOCKER_CONFIG="$(mktemp -d)"
+          export DOCKER_CONFIG
+          trap 'rm -rf "${DOCKER_CONFIG}"' EXIT
           printf '%s' "${GH_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
           if ! docker pull --quiet "${image}"; then
-            echo "::error::the browser image ${image} is not published; run the workflow rc-ui-browsers.yml with ref ${CANDIDATE_COMMIT}"
+            echo "::error::could not pull the browser image ${image}; if it is not published, run the workflow rc-ui-browsers.yml with ref ${CANDIDATE_COMMIT}"
             exit 1
           fi
           echo "image=${image}" >> "${GITHUB_OUTPUT}"
@@ -1167,11 +1172,13 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          image="$(python3 scripts/rc/browser_image.py --repository "${RC_BROWSER_REPOSITORY}" \
-            --lock candidate/uv.lock --dockerfile tests/remote/Dockerfile.browsers)"
+          image="$(python3 scripts/rc/browser_image.py --repository "${RC_BROWSER_REPOSITORY}" --lock candidate/uv.lock)"
+          DOCKER_CONFIG="$(mktemp -d)"
+          export DOCKER_CONFIG
+          trap 'rm -rf "${DOCKER_CONFIG}"' EXIT
           printf '%s' "${GH_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
           if ! docker pull --quiet "${image}"; then
-            echo "::error::the browser image ${image} is not published; run the workflow rc-ui-browsers.yml with ref ${CANDIDATE_COMMIT}"
+            echo "::error::could not pull the browser image ${image}; if it is not published, run the workflow rc-ui-browsers.yml with ref ${CANDIDATE_COMMIT}"
             exit 1
           fi
           echo "image=${image}" >> "${GITHUB_OUTPUT}"
