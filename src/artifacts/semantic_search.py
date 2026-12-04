@@ -95,7 +95,6 @@ class _Ranking:
     fused: list[str]
     by_id: dict[str, Any]
     reranked: bool
-    stats: dict[str, float]
 
 
 _WORD_THREADS = threading.BoundedSemaphore(2)
@@ -250,6 +249,30 @@ def _cached_scores(reranker: RerankerConfig, query: str, documents: list[str], d
         scores[i] = score
         _SCORES.set(keys[i], score)
     return scores
+
+
+def _current_sections(by_id: dict[str, Any], rows: dict[str, Any]) -> dict[str, Any]:
+    from src.repositories import artifact_pages_repo
+
+    found = {artifact_id: by_id.get(artifact_id) or {} for artifact_id in rows}
+    pages = artifact_pages_repo().get_many(
+        [s["page_id"] for c in found.values() for s in c.get("sections") or [] if s.get("page_id")]
+    )
+
+    def current(artifact_id: str, section: dict[str, Any]) -> bool:
+        if not section.get("page_id"):
+            return found[artifact_id].get("version_number") == rows[artifact_id].get("head_version")
+        page = pages.get(section["page_id"]) or {}
+        return (
+            page.get("artifact_id") == artifact_id
+            and page.get("trashed_at") is None
+            and page.get("head_version") == section.get("page_version")
+        )
+
+    return {
+        artifact_id: {**c, "sections": [s for s in c.get("sections") or [] if current(artifact_id, s)]}
+        for artifact_id, c in found.items()
+    }
 
 
 def _rerank_document(title: str, sections: list[dict[str, Any]], fallback: str, cap: int) -> str:
@@ -508,7 +531,6 @@ def _rank(
         fused=fused,
         by_id={artifact_id: by_id[artifact_id] for artifact_id in fused if artifact_id in by_id},
         reranked=reordered is not None,
-        stats=dict(outcome.stats),
     )
 
 
@@ -543,16 +565,16 @@ def _semantic(
         sorted((k, sorted(v) if isinstance(v, (set, frozenset, list, tuple)) else v) for k, v in list_kwargs.items()),
     )
     ranking = _RANKINGS.get(key) if offset else None
+    cached = ranking is not None
+    keep = False
     if ranking is None:
+        _RANKINGS.invalidate(key)
         ranking = _rank(
             repo, uid, query=query, config=config, list_kwargs=list_kwargs, deadline=deadline, outcome=outcome
         )
-        if outcome.partial or len(ranking.fused) <= limit:
-            _RANKINGS.invalidate(key)
-        else:
-            _RANKINGS.set(key, ranking)
+        keep = not outcome.partial and len(ranking.fused) > limit and (ranking.reranked or reranker_config() is None)
     else:
-        outcome.stats.update(ranking.stats)
+        outcome.stats.update(dimensions=config.dimensions, candidates=len(ranking.fused))
     by_id = ranking.by_id
     page_ids = ranking.fused[offset : offset + limit]
     outcome.mode = SEMANTIC
@@ -572,6 +594,10 @@ def _semantic(
             )
         found_rows = {row["id"]: row for row in rows}
         readable = [artifact_id for artifact_id in page_ids if artifact_id in found_rows]
+        if keep:
+            _RANKINGS.set(key, ranking)
+        if cached:
+            by_id = _current_sections(by_id, found_rows)
         with _timed(outcome, "section_rerank"):
             chosen = _section_reranked(query, readable[:SECTION_RERANK_RESULTS], by_id, deadline, outcome)
     best_sections: dict[str, dict[str, Any]] = {}
