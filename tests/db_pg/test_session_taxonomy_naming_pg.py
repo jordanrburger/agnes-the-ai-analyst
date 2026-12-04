@@ -62,12 +62,11 @@ def world(pg_engine_at_head, monkeypatch, tmp_path):
 
     db_pg.dispose()
 
-    def configure(features=None, **taxonomy):
+    def configure(**taxonomy):
         (static / "instance.yaml").write_text(
             yaml.safe_dump(
                 {
                     "instance": {"name": "Test"},
-                    "features": features or {},
                     "session_analysis": {"enabled": True, "taxonomy": taxonomy},
                 }
             )
@@ -301,10 +300,6 @@ def test_a_topic_whose_members_moved_is_renamed_and_one_that_still_fits_is_not(w
     naming.calls.clear()
 
     run_id = _seed(embedded=True, run_id="run-2", groups=groups(moved), members=6)
-    off = run_name({"run_id": run_id}, extractor_factory=lambda policy: naming)
-    assert off["calls"] == 0 and naming.calls == []
-
-    world(features={"session_topic_name_fit_check": True})
     on = run_name({"run_id": run_id}, extractor_factory=lambda policy: naming)
     assert on["name_fit_checked"] == 2 and len(naming.calls) == 2
 
@@ -334,7 +329,6 @@ def test_a_collision_on_a_name_check_keeps_the_name_and_spends_one_call(world, p
     _age_names(pg_engine_at_head)
     with pg_engine_at_head.begin() as conn:
         conn.execute(sa.text("UPDATE session_taxonomy_nodes SET description = 'Forecasts.' WHERE level = 'topic'"))
-    world(features={"session_topic_name_fit_check": True})
     llm.calls.clear()
 
     moved = {1: ("late invoices", _vec(0.9, 0.1)), 2: ("late invoices", _vec(0.1, 0.9))}

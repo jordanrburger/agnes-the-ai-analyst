@@ -222,8 +222,9 @@ picks a copy: its candidate query adds `own_sql`/`own_clause` (or
 `src/instance_mirror/gate.py`. A new worker of that kind starts with the same
 gate.
 
-Switches: `session_analysis`, `corporate_memory_v2` and
-`personal_memory_capture` start off, so an instance without them has no loop.
+Switches: `session_analysis` and `corporate_memory_v2` start on, as kill
+switches; `personal_memory_capture` starts off. An instance with either kill
+switch off has no loop.
 Full list: `app/switches.py`. Name the
 switches your change needs in the PR.
 

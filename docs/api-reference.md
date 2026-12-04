@@ -2815,15 +2815,13 @@ it: `{route, reason, decided_by, decided_at, model, problem}`, where `route` is
 `skill` (a skill proposal was drafted, its id in `proposal_id`), `memory` (the
 failures are not procedural) or `held` (a draft was refused, `problem`
 `incomplete_draft`, `copies_conversation` or `unusable_output`), and `decided_by` is `rule` when
-the sampled failure types alone decided it, with no LLM call. While the
-`agent_instruction_proposals` switch is on the list also holds agent
-findings (`kind` `agent_low_success`, `level` `agent`): `agent_id` and
+the sampled failure types alone decided it, with no LLM call. The list
+also holds agent findings (`kind` `agent_low_success`, `level` `agent`): `agent_id` and
 `agent_name` set, `node_id` null, and a `qualification`
 `{qualifies, rules: {across_topics, not_explained, many_people, editable},
 waiting_on, instructions, not_editable_reason, checked_at}` for an
 Instruction Proposal; `agent_id=` narrows to one agent, and `level=agent`
-to agent findings. While it is off they are left out of the list and
-`counts`, and dismissing one answers `404`. Because
+to agent findings. Because
 `evidence` names other people's conversations, the read is audited as
 `session_analysis.finding.list_view`; the MCP tool
 `admin_session_taxonomy` (`findings=true`) carries only node, kind, status
@@ -2892,8 +2890,6 @@ Conversations count by when they started; probe and test traffic and Correct
 Refusals are left out. Not gated by a switch. CLI: `agnes admin
 session-analysis history --range`. MCP: `admin_session_analysis_history`.
 
-Snapshots need the `session_analysis_snapshots` switch; while it is off,
-every snapshot route answers `404 session_analysis_snapshots_disabled`.
 `POST /api/admin/session-analysis/snapshots` `{label?, as_of?}` saves a
 snapshot (`201`): adoption (`conversations`, `people`, `succeeded`,
 `success_rate`, `small_sample`) since the launch date up to the end of
@@ -12955,8 +12951,8 @@ MCP surface. `GET /api/me/profile` reports the caller's Google Chat state in
 
 Whether Agnes may offer the caller open knowledge questions colleagues raised,
 under a finished web chat answer. Session token or user PAT, own value only.
-Behind the rollout switch `memory_question_offers` (and `corporate_memory_v2`):
-while either is off both methods answer `404 {"error": "question_offers_disabled"}`.
+Needs `corporate_memory_v2` on and agent profiles: while either is off both
+methods answer `404 {"error": "question_offers_disabled"}`.
 Postgres-only.
 
 `GET /api/me/preferences/question-offers` → `200 {"question_offers": true | false}`
@@ -13219,7 +13215,7 @@ access token.
   their Owner digest (`{data: [{kind, item_id, title, people, since, url,
   passed_on, reason}], has_more, next_cursor}`, the whole list, passed-on
   items first). Only the caller's own items;
-  `404 not_found` while `memory_business_owner_routing` is off.
+  `404 not_found` while `corporate_memory_v2` is off.
 - /api/memory/question-asks
 - /api/memory/question-asks/{ask_id}
 - /api/memory/question-asks/{ask_id}/answer
@@ -13246,7 +13242,7 @@ access token.
   holds the proposals passed to them, and it is never approved automatically
   while it waits. `403 not_a_curator`, `409 already_passed`,
   `409 proposal_decided`; `404 not_found` while
-  `memory_business_owner_routing` is off. Audited as
+  `corporate_memory_v2` is off. Audited as
   `memory.proposal_passed_to_owners`.
 - /api/memory/proposals/{proposal_id}/cosign
   `PUT {domain_id}`: a curator of one domain of a proposal that no one
@@ -13364,9 +13360,8 @@ whole group as `decided` too. Answer and dismissal return the group
 (`OpenQuestionOut`); all three answer `404 question_not_found` for an unknown
 id, and an answer is refused with `422 empty_answer` when blank and `409
 question_decided` when the group is already closed (reopen it first).
-While deciding in place is on (`memory_question_decide`, off by default; every
-route below answers `404 not_found` while it is off), the single question
-also carries `askers`: `{named, others}`, where `named` lists each person the
+Every route below answers `404 not_found` while `corporate_memory_v2` is off.
+The single question also carries `askers`: `{named, others}`, where `named` lists each person the
 viewer may see as `{user_id, name, times, first_asked_at, last_asked_at}`,
 most times first, and `others` counts the people not named because a signal
 of theirs is personal or meant for a team the viewer is not in.
@@ -13430,7 +13425,7 @@ exist. All of these need an admin's own credential and are audited as
 `memory.open_question_domain_set`. Postgres-only: the typed `501` on the
 DuckDB app-state backend.
 
-While curator routing is on (`memory_curator_routing`), the open-questions
+The open-questions
 list sorts by distinct people, then conversations, then the longest waiting,
 and each group carries three more fields: `domain_suggested` (`true` when no
 admin set `domain` and it was suggested, first from the domains of the open
@@ -13444,8 +13439,7 @@ the open source gaps asked in the same conversations or worded alike).
 alike wordings, most people first, followed by the open groups close in
 meaning. A suggested domain is shown to admins only:
 `GET /api/memory/curated-questions` lists a group only once an admin set or
-confirmed its domain, or, while question asks are on (`memory_question_routing`),
-once its suggested domain clears the confidence bar (`domain_confident`: it
+confirmed its domain, or once its suggested domain clears the confidence bar (`domain_confident`: it
 comes from source gaps asked in the same conversations, or the wording covers
 at least `corporate_memory_v2.question_domain_coverage` (default 0.75) of a
 domain's words and scores `question_domain_margin` (default 1.5) times the
@@ -13468,7 +13462,7 @@ the first of those candidates who may still be asked: at most three asks per
 person in seven days across inbox and chat, never a question they asked, said
 Not me to or were asked this week. The person gets a `memory_question_ask`
 inbox item. Inbox asks pass the same sensitivity screen as chat offers. An
-ask nobody settles expires after seven days, and while asks are on the admins'
+ask nobody settles expires after seven days, and the admins'
 rolled-up open-questions count leaves out the questions currently asked and
 the look-alikes shown under them. A look-alike shown under a waiting ask is
 not asked to that person separately. `GET
@@ -13482,10 +13476,10 @@ records that the caller is not the one to answer and asks the next candidate.
 `POST .../dismissal` (`{"note"}`) dismisses the question for everyone. Only
 the person asked can read or settle an ask (`404 ask_not_found`); a settled one
 answers `409 ask_settled`. Every route is `404 not_found` while
-`memory_question_routing` is off. Audited as `memory.question_ask_answered`,
+`corporate_memory_v2` is off. Audited as `memory.question_ask_answered`,
 `memory.question_ask_passed` and `memory.question_ask_dismissed`.
 
-While business-owner routing is on (`memory_business_owner_routing`), the ask
+The ask
 order is metric owner, the domain's curators, people who taught on the topic,
 the domain's Decision Owners (`reason: decision_owner`), then admins.
 `GET .../{ask_id}` adds `can_ask_decision_owners`, and
@@ -13495,9 +13489,9 @@ a Decision Request (origin `open_question`, the reason as `context`, with
 `passed_by` and `passed_at` set, or joins the one already open) that lists
 first in the Decision Owners' routed requests, settles the ask as `escalated`
 and returns `decision_request_id`; nobody else is asked the question while
-that request is open. `403 not_a_curator`; `404 not_found` while business-owner
-routing or company decisions are off. Audited as
-`memory.question_ask_passed_to_owners`. The same switch sends each owner an
+that request is open. `403 not_a_curator`; `404 not_found` while corporate memory
+or company decisions are off. Audited as
+`memory.question_ask_passed_to_owners`. Each owner also gets an
 Owner digest notification (`memory_owner_digest`) every
 `corporate_memory_v2.owner_digest_days` days (default 7).
 
@@ -13583,8 +13577,7 @@ DuckDB app-state backend.
 
 `GET /api/memory/use-report` (`days`, 1-90, default 30) says whether approved
 memory items are used when they apply, admin only, over the window's
-conversations that session analysis analysed. `404 not_found` while the
-`memory_use_report` switch is off. `items` lists every active organisation
+conversations that session analysis analysed. `items` lists every active organisation
 item, most loaded first, with `loaded` (conversations it was delivered into),
 `retrieved` (returned by a search or cited), `searched` and `cited` (chat
 only: cited means a memory claim in an answer's sources, searched means

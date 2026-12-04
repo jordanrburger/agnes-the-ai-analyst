@@ -19,16 +19,7 @@ TOKENS = "coalesce(input_tokens,0)+coalesce(output_tokens,0)+coalesce(cache_read
 
 
 @pytest.fixture
-def env(pg_factories, tmp_path, monkeypatch):  # noqa: F811
-    import app.switches
-
-    real = app.switches.switch_value
-    on = {
-        "session_projection_incremental",
-        "session_projection_merged_incremental",
-        "session_projection_reattribution",
-    }
-    monkeypatch.setattr(app.switches, "switch_value", lambda name: True if name in on else real(name))
+def env(pg_factories, tmp_path):  # noqa: F811
     return pg_factories, tmp_path
 
 

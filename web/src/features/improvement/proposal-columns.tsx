@@ -75,7 +75,6 @@ export function waitingColumns(
   domains: Domain[],
   linkFor: (row: ProposalSummary) => string,
   showTopic = false,
-  showHint = false,
 ): Column<ProposalSummary>[] {
   const columns: Column<ProposalSummary>[] = [
     titleColumn(showTarget, linkFor),
@@ -104,7 +103,7 @@ export function waitingColumns(
                 />
               </span>
             )}
-            {showHint && !personReach(row) && <AudienceHintNote proposal={row} />}
+            {!personReach(row) && <AudienceHintNote proposal={row} />}
           </span>
         ),
     },

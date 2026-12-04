@@ -2263,12 +2263,12 @@ These are estimates from one measured instance of about 370,000 files. Watch the
   an estimate of the analysis cost. The page header shows how many sessions are waiting
   to be analyzed. Beside the success rate, **model opinion only** says how many
   verdicts rest on the model's reading alone, with no feedback, outcome or
-  recorded error behind them. With the `brain_use_metric` switch on, the
+  recorded error behind them. The
   Overview tab also shows **Brain definitions**: of the conversations where a
   metric, glossary entry or organisation memory item from the Brain applied,
   the share where the answer used it without a problem, the task succeeded and
   the person did not react negatively (**Used and accepted**), split by kind.
-  Only conversations analysed while the switch is on count. A failed conversation in
+  Only conversations analysed with this check count. A failed conversation in
   which the assistant rightly withheld what was asked (someone's private
   information, a credential, or something your rules forbid) is a **Correct
   Refusal**: it leaves the success and failure rates, the Analyzed tile says how
@@ -2472,9 +2472,7 @@ conversations in a week never read as a swing. Since launch starts on the
 same range sets the trend column of the Conversation Taxonomy.
 
 To keep a record of how adoption grew, for example at launch, after two months
-and after three, turn on **Save session analysis snapshots** under Session
-analysis in [Instance settings](/admin/server-config). **Snapshots** then
-appears below Success over time:
+and after three, use **Snapshots** below Success over time:
 
 - **Take snapshot** saves, as of now or of a day you pick, how many
   conversations there were and how many people had them, and the success rate,

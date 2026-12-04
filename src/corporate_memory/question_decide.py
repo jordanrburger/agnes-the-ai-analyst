@@ -22,7 +22,6 @@ from src.repositories.memory_open_questions_pg import QUESTION_ANSWERED, QUESTIO
 
 logger = logging.getLogger(__name__)
 
-SWITCH = "memory_question_decide"
 Target = Literal["memory", "decision", "metric"]
 TARGET_MEMORY: Target = "memory"
 TARGET_DECISION: Target = "decision"
@@ -67,7 +66,7 @@ def decisions_on() -> bool:
 def decide_on() -> bool:
     from app.switches import switch_value
 
-    return bool(switch_value("corporate_memory_v2")) and bool(switch_value(SWITCH))
+    return bool(switch_value("corporate_memory_v2"))
 
 
 @dataclass(frozen=True)

@@ -205,7 +205,6 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "unsaved_changes_guard": SweptFlag(("features", "unsaved_changes_guard")),
     "admin_apps_status_marks": SweptFlag(("features", "admin_apps_status_marks")),
-    "learned_check_results": SweptFlag(("features", "learned_check_results")),
     "better_search": SweptFlag(("features", "better_search")),
     "bge_m3_default": SweptFlag(("features", "bge_m3_default")),
     "keboola_gpu_search": SweptFlag(("features", "keboola_gpu_search")),
@@ -516,10 +515,6 @@ SWEEP: dict[str, SweptFlag] = {
             ),
         ),
     ),
-    "memory_check_backfill": SweptFlag(("features", "memory_check_backfill"), inert_while_off=("corporate_memory_v2",)),
-    "memory_check_measured_estimate": SweptFlag(
-        ("features", "memory_check_measured_estimate"), inert_while_off=("corporate_memory_v2",)
-    ),
     "keboola_precision_notice": SweptFlag(("features", "keboola_precision_notice")),
     "native_table_definition_push": SweptFlag(("features", "native_table_definition_push")),
     "agent_chat_setup": SweptFlag(("features", "agent_chat_setup")),
@@ -543,9 +538,6 @@ SWEEP: dict[str, SweptFlag] = {
     "brain_fast_path": SweptFlag(
         ("features", "brain_fast_path"), inert_while_off=("session_analysis", "corporate_memory_v2")
     ),
-    "memory_team_hint_scope": SweptFlag(
-        ("features", "memory_team_hint_scope"), inert_while_off=("corporate_memory_v2",)
-    ),
     "brain_autopilot": SweptFlag(("features", "brain_autopilot"), inert_while_off=("corporate_memory_v2",)),
     "brain_learned_page": SweptFlag(
         ("features", "brain_learned_page"),
@@ -565,23 +557,6 @@ SWEEP: dict[str, SweptFlag] = {
         surface_needs_on=("knowledge",),
     ),
     "memory_use_judge": SweptFlag(("corporate_memory_v2", "use_judge"), inert_while_off=("corporate_memory_v2",)),
-    "memory_use_report": SweptFlag(("corporate_memory_v2", "use_report"), inert_while_off=("corporate_memory_v2",)),
-    "memory_question_routing": SweptFlag(
-        ("corporate_memory_v2", "question_routing"), inert_while_off=("corporate_memory_v2",)
-    ),
-    "memory_business_owner_routing": SweptFlag(
-        ("corporate_memory_v2", "business_owner_routing"), inert_while_off=("corporate_memory_v2",)
-    ),
-    "memory_curator_routing": SweptFlag(
-        ("corporate_memory_v2", "curator_routing"), inert_while_off=("corporate_memory_v2",)
-    ),
-    "memory_gap_merge_complete_linkage": SweptFlag(
-        ("corporate_memory_v2", "gap_merge_complete_linkage"),
-        inert_while_off=("corporate_memory_v2", "memory_curator_routing"),
-    ),
-    "memory_question_offers": SweptFlag(
-        ("corporate_memory_v2", "question_offers"), inert_while_off=("corporate_memory_v2",)
-    ),
     "memory_decision_offers": SweptFlag(
         ("corporate_memory_v2", "decision_offers"),
         (StatusProbe("analyst_a", "/api/decision-offers", (404,), (200, 501), off_code="decision_offers_disabled"),),
@@ -592,17 +567,8 @@ SWEEP: dict[str, SweptFlag] = {
         ("corporate_memory_v2", "decision_offers_claude_code"),
         inert_while_off=("corporate_memory_v2", "company_decisions", "memory_decision_offers"),
     ),
-    "memory_question_decide": SweptFlag(
-        ("corporate_memory_v2", "question_decide"), inert_while_off=("corporate_memory_v2",)
-    ),
-    "memory_settle_unproven": SweptFlag(
-        ("corporate_memory_v2", "settle_unproven"), inert_while_off=("corporate_memory_v2",)
-    ),
     "memory_trust_upstream_approval": SweptFlag(
         ("corporate_memory_v2", "trust_upstream_approval"), inert_while_off=("corporate_memory_v2",)
-    ),
-    "session_topic_name_fit_check": SweptFlag(
-        ("features", "session_topic_name_fit_check"), inert_while_off=("session_analysis",)
     ),
     "personal_memory_capture": SweptFlag(
         ("features", "personal_memory_capture"),
@@ -671,17 +637,6 @@ SWEEP: dict[str, SweptFlag] = {
         ("session_analysis", "skill_proposals", "apply"),
         inert_while_off=("session_analysis", "session_analysis_skill_proposals"),
     ),
-    "agent_instruction_proposals": SweptFlag(
-        ("features", "agent_instruction_proposals"),
-        inert_while_off=("session_analysis",),
-    ),
-    "session_projection_incremental": SweptFlag(("features", "session_projection_incremental")),
-    "session_projection_reattribution": SweptFlag(
-        ("features", "session_projection_reattribution"), inert_while_off=("session_projection_incremental",)
-    ),
-    "session_projection_merged_incremental": SweptFlag(
-        ("features", "session_projection_merged_incremental"), inert_while_off=("session_projection_incremental",)
-    ),
     "session_analysis_hierarchy": SweptFlag(
         ("session_analysis", "hierarchy", "enabled"),
         (
@@ -702,19 +657,6 @@ SWEEP: dict[str, SweptFlag] = {
         ),
     ),
     "session_sensitivity": SweptFlag(("session_analysis", "sensitivity", "enabled")),
-    "brain_use_metric": SweptFlag(("session_analysis", "brain_use", "enabled")),
-    "session_analysis_snapshots": SweptFlag(
-        ("session_analysis", "snapshots", "enabled"),
-        (
-            StatusProbe(
-                "admin",
-                "/api/admin/session-analysis/snapshots",
-                (404,),
-                (200,),
-                off_code="session_analysis_snapshots_disabled",
-            ),
-        ),
-    ),
     "telemetry_session_download": SweptFlag(("features", "telemetry_session_download")),
     "open_counts": SweptFlag(("features", "open_counts")),
     "graph_source_anchors": SweptFlag(("graph", "source_anchors")),

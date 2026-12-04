@@ -368,7 +368,6 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Open artifacts in the in-app viewer (a slim bar, the page on a full canvas, Comments and Details beside it, a settings sheet) and offer the web editor's entry from it. Off: an artifact opens on the classic detail page. See [`feature-flags.md`](feature-flags.md) | — | `features.artifact_viewer` | `false` | `get_artifact_viewer_enabled()` |
 | Ask before a dialog or side panel with typed input is dismissed (Escape, a click outside, its close button) or the browser tab closes. Off: they close at once. See [`feature-flags.md`](feature-flags.md) | — | `features.unsaved_changes_guard` | `false` | `get_unsaved_changes_guard_enabled()` |
 | Show an app's state in Admin → Apps with the shared status marks; a running app stays unmarked. Off: the coloured state badges. See [`feature-flags.md`](feature-flags.md) | — | `features.admin_apps_status_marks` | `false` | `get_admin_apps_status_marks_enabled()` |
-| Show each waiting proposal's check result on Brain › Learned and offer Approve there only on verified ones; Review stops leading with Approve on failed or unchecked proposals. Off: one-click Approve on every waiting proposal. See [`feature-flags.md`](feature-flags.md) | — | `features.learned_check_results` | `false` | `get_learned_check_results_enabled()` |
 | Let people edit their watch channels: Edit on My watches, and a new receiver URL for a URL channel through the API, CLI and MCP (the channel keeps its id, watches and signing secret). Off: no Edit, and a new URL answers `409 watch_channel_edit_disabled`. See [`feature-flags.md`](feature-flags.md) | — | `features.watch_channel_edit` | `false` | `get_watch_channel_edit_enabled()` |
 | Show the Agents page as one flat list: Agnes first with her own conversation, then your agents by their newest message or finished run, with a last-message preview, an unread dot and mark as unread, rename and delete in a row menu. Off: the grouped list with views and filters. See [`feature-flags.md`](feature-flags.md) | — | `features.simple_agents_list` | `true` (since 2026-12-02) | `get_simple_agents_list_enabled()` |
 | Expose the Agnes features pages — what Agnes can do and what is new, reached from the Help menu — and their API (`/api/agnes-features*`). **Off by default.** Off: the pages and the API answer 404 and the Help menu keeps pointing at the documentation and the changelog | — | `features.agnes_features` | `false` | `get_agnes_features_enabled()` |
@@ -952,9 +951,9 @@ the two corpora, incremental caching, the reconciliation rules, and cost.
 
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|
-| Facet-extraction config block (`None` = off) | `session_analysis.enabled` | `false` | `get_session_analysis_config()` |
+| Facet-extraction config block (`None` = off) | `session_analysis.enabled` | `true` | `get_session_analysis_config()` |
 
-Off by default. Setting `enabled: true` turns it on; `model` (blank = the
+On by default; `enabled: false` turns it off, for an instance with no model provider or a tight budget. `model` (blank = the
 instance's own `ai.model`, which may be a frontier model — one call per
 conversation, so pinning a small model here is the cost control) pins a
 specific model; `corpora`
@@ -1040,7 +1039,7 @@ uses `session_analysis.model`, then the `ai:` block's model);
 which a named Conversation Topic is asked whether its name still fits;
 `max_name_fit_checks_per_run` (default `5`, clamped `0`-`100`), `name_fit_below` (default `0.75`, clamped
 `0.0`-`1.0`) and `name_fit_recheck_days` (default `14`, clamped `1`-`365`), which bound the check of names against
-member labels and summaries when the `session_topic_name_fit_check` switch is on;
+member labels and summaries;
 `max_naming_calls_per_run` (default `200`, clamped `0`-`10000`);
 `max_new_categories_per_run` (default `3`, clamped `0`-`100`) and
 `max_new_themes_per_run` (default `1`, clamped `0`-`50`), which do not limit
@@ -1052,11 +1051,11 @@ embedding above which naming waits. See
 
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|
-| Recurring-failure issue reports (`None` = off) | `session_analysis.enabled` | `false` | `get_session_analysis_failure_issues_config()` |
-| Topic Findings (`None` = off) | `session_analysis.enabled` | `false` | `get_session_analysis_findings_config()` |
+| Recurring-failure issue reports (`None` = off) | `session_analysis.enabled` | `true` | `get_session_analysis_failure_issues_config()` |
+| Topic Findings (`None` = off) | `session_analysis.enabled` | `true` | `get_session_analysis_findings_config()` |
 | Skill proposals from Topic Findings | `session_analysis.skill_proposals.enabled` | `false` | `switch_value("session_analysis_skill_proposals")` |
 | Skill checks and apply | `session_analysis.skill_proposals.apply` | `false` | `switch_value("session_analysis_skill_apply")` |
-| Agent findings (`None` = off) | `features.agent_instruction_proposals`, thresholds under `session_analysis.findings.agent` | `false` | `get_agent_findings_config()` |
+| Agent findings (`None` = off) | `session_analysis.enabled`, thresholds under `session_analysis.findings.agent` | `true` | `get_agent_findings_config()` |
 
 Also needs `session_analysis.enabled` and Postgres. `min_conversations`
 (default `3`, clamped `1`-`10000`) and `min_users` (default `2`, clamped
@@ -1079,7 +1078,7 @@ each run: `window_days` (default `30`, clamped `1`-`365`);
 `teaching_min_users` (default `3`, clamped `1`-`10000`). See
 [`session-analysis.md`](session-analysis.md#topic-findings).
 
-Agent findings (the `agent_instruction_proposals` switch, `features.agent_instruction_proposals`) reuse
+Agent findings reuse
 `window_days` and read their own keys under `session_analysis.findings.agent`, on each run:
 `gap_points` (default `15`, clamped `1`-`100`), `min_conversations` (default `20`, clamped `1`-`100000`),
 `min_users` (default `3`, clamped `3`-`10000`), `min_behavioral_share` (default `0.6`, clamped `0`-`1`),
@@ -1092,7 +1091,7 @@ share are privacy floors: a setting can make them stricter, never looser. See
 
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|
-| Memory config block (`None` = off) | `corporate_memory_v2.enabled` | `false` | `get_memory_config()` |
+| Memory config block (`None` = off) | `corporate_memory_v2.enabled` | `true` | `get_memory_config()` |
 | Model for the signal pass, improvement agent and check drafting | `corporate_memory_v2.model` | blank: `claude-haiku-5-5` on Anthropic/Vertex (falls back to the session analysis model when the provider lacks it); the session analysis model on `openai_compat` | `src/corporate_memory/llm_client.py::build_memory_extractor()`, every run |
 | Model that writes Brain Pages and checks each sentence against its memory | `corporate_memory_v2.brain_pages_model` | blank: the `standard` tier model (`ai.tiers.standard`, Sonnet) | `src/corporate_memory/llm_client.py::build_brain_pages_extractor()`, every run |
 | Who applies a proposal | `corporate_memory_v2.approval_policy` | `review` | `get_memory_config()` |
@@ -1114,15 +1113,14 @@ share are privacy floors: a setting can make them stricter, never looser. See
 | How often each memory item's checks are re-run (`0` = only when requested) | `corporate_memory_v2.recheck_interval_days` | `14` (clamped `0`-`365`) | `get_memory_config()` |
 | Days without use or a passing re-check before an item is proposed for retirement (`0` = never) | `corporate_memory_v2.stale_after_days` | `90` (clamped `0`-`3650`) | `get_memory_config()` |
 | Apply an upstream-approved note without a person | `corporate_memory_v2.trust_upstream_approval` | `false` | `get_memory_config()` |
-| Under `approval_policy: auto`, settle proposals whose checks show no gain | `corporate_memory_v2.settle_unproven` | `false` | `get_memory_config()` |
 
-Off by default. Setting `enabled: true` has session analysis record what
+On by default; it is a kill switch that stops the memory loop's spend. With `enabled: true` session analysis records what
 users teach or correct, where the written-down description of the data is
 wrong or silent, and what knowledge is missing, as memory signals, listed at
 `GET /api/memory/signals`. Adds one LLM call per lesson found, not per
 conversation. Needs `session_analysis` on as well. Postgres-only. Live —
 read on every call via the `corporate_memory_v2` switch, so a save needs no
-restart. While it is off (the default), or on the DuckDB backend, no
+restart. While it is off, or on the DuckDB backend, no
 corporate memory is delivered to anyone: the memory bundle and `agnes pull`'s
 domain bundles are empty. See [`corporate-memory-v2.md`](corporate-memory-v2.md).
 `check_daily_budget_usd: 0` runs no memory checks, and every proposal then

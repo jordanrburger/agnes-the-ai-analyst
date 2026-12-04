@@ -683,13 +683,13 @@ function effectFacts(proposal: Proposal) {
   ]
 }
 
-function reachFacts(proposal: Proposal, domains: Domain[], showHint: boolean) {
+function reachFacts(proposal: Proposal, domains: Domain[]) {
   if (proposal.skill) return [{ label: 'Reaches', value: 'Not applied yet' }]
   return [
     {
       label: 'Reaches',
       value:
-        showHint && reachNote(proposal) && !personReach(proposal) ? (
+        reachNote(proposal) && !personReach(proposal) ? (
           <span className="tw:flex tw:flex-col tw:items-end tw:gap-1">
             <ReachCell shared={proposal.shared_with} domains={domains} />
             <AudienceHintNote proposal={proposal} />
@@ -725,7 +725,7 @@ function showsCheck(proposal: Proposal, skillApply: boolean): boolean {
 export function proposalAside(
   proposal: Proposal,
   domains: Domain[],
-  { skillApply = false, showHint = false }: { skillApply?: boolean; showHint?: boolean } = {},
+  { skillApply = false }: { skillApply?: boolean } = {},
 ): DetailSection[] {
   const agnes = agnesDecision(proposal)
   return [
@@ -735,7 +735,7 @@ export function proposalAside(
       body: (
         <FactList
           facts={[
-            ...reachFacts(proposal, domains, showHint),
+            ...reachFacts(proposal, domains),
             { label: 'Why', value: proposal.effects?.reason ?? whyText(proposal) },
             ...heldFacts(proposal),
             ...(agnes?.reason

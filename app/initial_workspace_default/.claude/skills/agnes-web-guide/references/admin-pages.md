@@ -147,7 +147,7 @@ who receives it:
     Categories a daily check found with low success, recurring missing
     knowledge or repeated teaching, open ones apart from closed ones. Dismiss
     one from its row; a finding closes itself once its condition stays clear
-    for a full window. With `agent_instruction_proposals` also on, it lists
+    for a full window. It also lists
     named agents with low success on the same Topics too, each with whether it
     qualifies for an Instruction Proposal. `agnes admin session-analysis
     findings list|dismiss` does the same from the CLI.
@@ -291,7 +291,7 @@ anyone to one without checking `/admin/server-config` first. Each is one flag
   previews there, each with a reason. Shown while Artifacts is on.
 - `/admin/session-analysis` — conversation facet analysis: task categories,
   why conversations failed, sentiment, and success rate across both the
-  chat and analyst corpora. Off by default (`session_analysis.enabled`).
+  chat and analyst corpora. On by default; an admin can turn it off (`session_analysis.enabled`).
 
 ## API documentation (sidebar footer)
 
