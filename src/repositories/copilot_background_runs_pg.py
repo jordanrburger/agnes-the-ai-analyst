@@ -19,16 +19,28 @@ BUDGET_EXHAUSTED_NOTE = (
     "The background task ran out of its spending limit for one run, so it did not finish. "
     "The run budget for this conversation is used up, so raise it in the agent's settings before trying again."
 )
-_UPDATABLE_RUN = (
-    " FROM copilot_background_runs b JOIN jobs j ON j.id=b.job_id "
-    "JOIN agent_runs r ON r.id=b.run_id AND r.job_id=b.job_id AND r.agent_id=b.agent_id "
-    "AND r.owner_user_id=b.actor_user_id "
-    "JOIN chat_sessions p ON p.id=b.parent_session_id AND p.agent_id=b.agent_id "
-    "JOIN agents a ON a.id=b.agent_id AND a.owner_user_id=b.actor_user_id AND a.deleted_at IS NULL "
-    "JOIN users u ON u.id=b.actor_user_id AND lower(u.email)=lower(p.user_email) AND u.active=TRUE "
-    "WHERE b.parent_session_id=:parent AND b.parent_executor_kind='native' AND b.stop_requested_at IS NULL "
-    "AND j.status IN ('queued','running') AND r.status IN ('queued','running') AND r.cancel_requested_at IS NULL"
-)
+
+
+def _updatable_run_query(*, for_update: bool = False) -> sa.TextClause:
+    projection = "b.*" if for_update else "1"
+    lock = " FOR UPDATE OF b" if for_update else ""
+    authority = " AND a.id=:agent AND u.id=:actor" if for_update else ""
+    return sa.text(
+        "SELECT updatable.* FROM chat_sessions p "
+        "JOIN agents a ON a.id=p.agent_id AND a.deleted_at IS NULL "
+        "JOIN users u ON u.id=a.owner_user_id AND lower(u.email)=lower(p.user_email) AND u.active=TRUE "
+        "CROSS JOIN LATERAL ("
+        "SELECT r.id,r.job_id,r.agent_id FROM agent_runs r "
+        "WHERE r.owner_user_id=u.id "
+        "AND r.status IN ('queued','running') AND r.cancel_requested_at IS NULL OFFSET 0"
+        ") r CROSS JOIN LATERAL ("
+        f"SELECT {projection} FROM copilot_background_runs b JOIN jobs j ON j.id=b.job_id "
+        "WHERE r.agent_id=a.id AND b.job_id=r.job_id AND b.run_id=r.id "
+        "AND b.parent_session_id=p.id AND b.agent_id=a.id AND b.actor_user_id=u.id "
+        "AND b.parent_executor_kind='native' AND b.stop_requested_at IS NULL AND j.status IN ('queued','running') "
+        f"LIMIT 1{lock}"
+        f") updatable WHERE p.id=:parent{authority} LIMIT 1"
+    )
 
 
 class BackgroundRunRefused(RuntimeError):
@@ -336,10 +348,7 @@ class CopilotBackgroundRunsPgRepository:
 
     def has_updatable_run(self, parent_session_id: str) -> bool:
         with self._engine.connect() as conn:
-            return (
-                conn.execute(sa.text("SELECT 1" + _UPDATABLE_RUN + " LIMIT 1"), {"parent": parent_session_id}).first()
-                is not None
-            )
+            return conn.execute(_updatable_run_query(), {"parent": parent_session_id}).first() is not None
 
     def get_for_session(self, session_id: str) -> dict[str, Any] | None:
         row = self._one(
@@ -568,11 +577,7 @@ class CopilotBackgroundRunsPgRepository:
             _parent_on(conn, authority, admission=True)
             row = (
                 conn.execute(
-                    sa.text(
-                        "SELECT b.*"
-                        + _UPDATABLE_RUN
-                        + " AND b.agent_id=:agent AND b.actor_user_id=:actor FOR UPDATE OF b"
-                    ),
+                    _updatable_run_query(for_update=True),
                     {
                         "parent": authority["parent_session_id"],
                         "agent": authority["agent_id"],
