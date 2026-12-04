@@ -12,6 +12,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { ApiError } from '../../api/errors'
 import {
+  ConfirmAction,
   CopyValue,
   DialogShell,
   FactList,
@@ -24,7 +25,8 @@ import { useFormSections } from '../../patterns/FormPage'
 import { formatTimestamp } from '../../patterns/timeFormat'
 import { toast } from '../../patterns/toast'
 import type { AdminDataSourcesClient } from './api'
-import { PEM_ACCEPT, pemCheck } from './sharepoint'
+import { PEM_ACCEPT, pemCheck, type SpGeneratedCertificate } from './sharepoint'
+import { CertificateNote, downloadCertificateAction } from './SpCertificate'
 import { VAULT_MISSING, configOf } from './SourceActions'
 import {
   PROVIDERS,
@@ -120,10 +122,21 @@ export function SharePointSettings({ source, client, connection }: Props) {
         ) : (
           <StateView
             state="empty"
-            message="No credential stored yet. Use Update… to add a certificate or client secret."
+            message="No credential stored yet. Use Update… to generate or upload a certificate, or add a client secret."
           />
         )}
-        {cert?.thumbprint_x5t && <CopyValue label="Thumbprint" value={cert.thumbprint_x5t} />}
+        {cert?.thumbprint_x5t && (
+          <CopyValue label="Thumbprint" value={cert.thumbprint_sha1_hex ?? cert.thumbprint_x5t} />
+        )}
+        {cert?.certificate_pem && (
+          <ButtonInline
+            onClick={
+              downloadCertificateAction(`agnes-sharepoint-${id}.cer`, cert.certificate_pem).onClick
+            }
+          >
+            Download certificate
+          </ButtonInline>
+        )}
       </SidePanelSection>
 
       {connection ? (
@@ -299,6 +312,7 @@ export function SharePointSettings({ source, client, connection }: Props) {
           client={client}
           connectionId={id}
           secret={secret}
+          stored={Boolean(connection?.has_secret)}
           onClose={() => setDialog(null)}
           onSaved={() => void refresh()}
         />
@@ -324,19 +338,79 @@ function CredentialDialog({
   client,
   connectionId,
   secret,
+  stored,
   onClose,
   onSaved,
 }: {
   client: AdminDataSourcesClient
   connectionId: string
   secret: boolean
+  stored: boolean
   onClose: () => void
   onSaved: () => void
 }) {
   const [value, setValue] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [confirming, setConfirming] = useState(false)
+  const [generated, setGenerated] = useState<SpGeneratedCertificate | null>(null)
   const check = secret ? null : pemCheck(value)
+  const generate = () => {
+    setBusy(true)
+    setError(null)
+    client
+      .spGenerateCertificate(connectionId, stored)
+      .then((certificate) => {
+        setGenerated(certificate)
+        toast.success(
+          certificate.replaced
+            ? 'New certificate created and stored.'
+            : 'Certificate created and stored.',
+        )
+        onSaved()
+      })
+      .catch((e: unknown) =>
+        setError(
+          e instanceof ApiError && message(e, '').startsWith('vault_key_not_configured')
+            ? VAULT_MISSING
+            : `Failed: ${message(e, 'unknown error')}`,
+        ),
+      )
+      .finally(() => {
+        setBusy(false)
+        setConfirming(false)
+      })
+  }
+  if (generated)
+    return (
+      <DialogShell
+        open
+        title="Send the new certificate to IT"
+        onDismiss={onClose}
+        actions={
+          <Button type="button" variant="primary" onClick={onClose}>
+            Done
+          </Button>
+        }
+      >
+        <CertificateNote certificate={generated} />
+      </DialogShell>
+    )
+  if (confirming)
+    return (
+      <ConfirmAction
+        open
+        title="Replace this connection's certificate?"
+        body="The stored certificate and its private key are deleted. The connection stops reading SharePoint until the client's IT uploads the new certificate to the app registration."
+        confirmLabel="Generate and replace"
+        busyLabel="Generating…"
+        busy={busy}
+        tone="danger"
+        error={error ?? undefined}
+        onCancel={() => setConfirming(false)}
+        onConfirm={generate}
+      />
+    )
   const save = () => {
     if (!value.trim()) {
       setError(secret ? 'Paste the client secret first.' : 'Paste a certificate first.')
@@ -375,6 +449,16 @@ function CredentialDialog({
           <Button type="button" variant="invisible" onClick={onClose}>
             Cancel
           </Button>
+          {!secret && (
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={busy}
+              onClick={() => (stored ? setConfirming(true) : generate())}
+            >
+              Generate new certificate
+            </Button>
+          )}
           <Button type="button" variant="primary" disabled={busy} onClick={save}>
             {busy ? 'Saving…' : secret ? 'Save secret' : 'Save certificate'}
           </Button>

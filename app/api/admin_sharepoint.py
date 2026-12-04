@@ -62,14 +62,6 @@ Surface:
                                                                 own captured principal list. PG-only
                                                                 (typed ``501`` on a DuckDB-backed
                                                                 instance).
-  GET    /api/admin/sharepoint/connections/{id}/certificate  — read-only certificate metadata
-                                                                (thumbprint, subject/issuer, expiry)
-                                                                derived at request time from the
-                                                                connection's already-stored PEM.
-                                                                Never the private key. ``certificate:
-                                                                null`` (plus ``reason``) when no
-                                                                certificate is configured or it
-                                                                cannot be parsed — never a 500.
   POST   /api/admin/sharepoint/connections/{id}/extract       — one-off admin trigger for the
                                                                 existing ``corpus-extraction`` job
                                                                 kind (TCRD-226). Refuses BEFORE
@@ -210,7 +202,6 @@ from connectors.sharepoint.acl_sync import ACL_SYNC_SENTINEL, acl_snapshot_kind,
 from connectors.sharepoint.graph_client import (
     SharePointGraphError,
     build_folder_matcher,
-    certificate_metadata,
     get_app_token,
     get_item_by_path,
     get_site_by_path,
@@ -3928,38 +3919,6 @@ def _merge_split_connections(connection_id: str, body: SplitMergeBody, user: dic
         "siblings": per_sibling,
         **consolidation_summary,
     }
-
-
-@router.get("/connections/{connection_id}/certificate")
-async def certificate(
-    connection_id: str,
-    _user: dict = Depends(require_admin),
-):
-    """Read-only certificate metadata for the connection's already-stored
-    PEM — thumbprint (the ``x5t`` value the client actually presents, plus
-    the conventional uppercase-hex fingerprint), subject/issuer, validity
-    window, and a derived ``ok``/``expiring_soon``/``expired`` status. Two
-    real failure modes this closes: a registered certificate that does not
-    match what the connection actually presents (opaque provider auth
-    error), and a certificate expiring silently (crawl/sync fails with no
-    warning).
-
-    Never the private key — only :func:`connectors.sharepoint.graph_client.
-    certificate_metadata`'s CERTIFICATE-block parse reaches the response.
-    No certificate configured, or a certificate that fails to resolve or
-    parse, is a typed absence (``certificate: null`` plus ``reason``) —
-    never a 500.
-    """
-    row = _sharepoint_connection_or_404(connection_id)
-    try:
-        settings = resolve_sharepoint_settings(row)
-    except SharePointSettingsError as exc:
-        return {"certificate": None, "reason": f"sharepoint_cert_unresolved: {exc}"}
-    if settings.auth_method == "client_secret":
-        # No certificate exists to describe — a typed absence, same shape as
-        # the unresolved/unparseable cases, never an error.
-        return {"certificate": None, "reason": "client_secret_auth"}
-    return certificate_metadata(settings.private_key)
 
 
 @router.post("/connections/{connection_id}/webhook")

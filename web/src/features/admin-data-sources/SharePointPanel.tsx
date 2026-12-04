@@ -33,6 +33,9 @@ import {
   EMPTY_SP_FORM,
   spCredentials,
   SP_SEARCH_MODES,
+  checkSpCertificateOnly,
+  SP_NAME_MISSING,
+  SP_NAME_TAKEN,
   checkSpForm,
   connectSharePoint,
   crawlFilterText,
@@ -53,11 +56,13 @@ import {
   treeErrorText,
   type SpCredential,
   type SpForm,
+  type SpGeneratedCertificate,
   type ParentScopeProposal,
   type SpLevel,
   type SpSearchMode,
 } from './sharepoint'
 import { ConnectionSaveError } from './snowflake'
+import { CertificateNote, certificateItem } from './SpCertificate'
 import { DocumentPreparationHelp } from './DocumentSourceFields'
 import {
   LEGACY_GPU_PREPARATION,
@@ -86,14 +91,16 @@ const detailOf = (error: unknown) => (error instanceof Error ? error.message : S
 function IdentityFields({
   form,
   set,
+  optional = false,
 }: {
   form: SpForm
   set: (key: 'tenantId' | 'clientId') => (value: string) => void
+  optional?: boolean
 }) {
   return (
     <>
       <FormGroup>
-        <Label htmlFor="sp-tenant">Tenant ID</Label>
+        <Label htmlFor="sp-tenant">{optional ? 'Tenant ID (optional)' : 'Tenant ID'}</Label>
         <TextInput
           id="sp-tenant"
           value={form.tenantId}
@@ -101,12 +108,18 @@ function IdentityFields({
           placeholder="11111111-1111-1111-1111-111111111111"
           autoComplete="off"
           spellCheck={false}
-          required
+          required={!optional}
         />
-        <FormGroup.Help>The Entra tenant this app registration belongs to.</FormGroup.Help>
+        <FormGroup.Help>
+          {optional
+            ? "The Entra tenant this app registration belongs to. Leave both IDs empty if the client's IT has not created the app registration yet."
+            : 'The Entra tenant this app registration belongs to.'}
+        </FormGroup.Help>
       </FormGroup>
       <FormGroup>
-        <Label htmlFor="sp-client">Client (application) ID</Label>
+        <Label htmlFor="sp-client">
+          {optional ? 'Client (application) ID (optional)' : 'Client (application) ID'}
+        </Label>
         <TextInput
           id="sp-client"
           value={form.clientId}
@@ -114,7 +127,7 @@ function IdentityFields({
           placeholder="App registration client ID"
           autoComplete="off"
           spellCheck={false}
-          required
+          required={!optional}
         />
       </FormGroup>
     </>
@@ -124,6 +137,7 @@ function IdentityFields({
 function ConnectBody({
   form,
   onForm,
+  nameError,
   existing,
   needsIdentity,
   chosen,
@@ -134,6 +148,7 @@ function ConnectBody({
 }: {
   form: SpForm
   onForm: (form: SpForm) => void
+  nameError: string | null
   existing: { id: string; name: string }[]
   needsIdentity: boolean
   chosen: string
@@ -173,7 +188,7 @@ function ConnectBody({
       )}
       {chosen === NEW_CONNECTION && (
         <>
-          <FormGroup>
+          <FormGroup state={nameError ? 'error' : 'default'}>
             <Label htmlFor="sp-name">Connection name (optional)</Label>
             <TextInput
               id="sp-name"
@@ -182,8 +197,18 @@ function ConnectBody({
               placeholder="e.g. Corp SharePoint"
               autoComplete="off"
             />
+            {nameError ? (
+              <FormGroup.Error role="alert">{nameError}</FormGroup.Error>
+            ) : (
+              form.credential === 'generate' && (
+                <FormGroup.Help>
+                  Needed for Generate certificate only, so you can find the connection again when
+                  the IDs come back.
+                </FormGroup.Help>
+              )
+            )}
           </FormGroup>
-          <IdentityFields form={form} set={set} />
+          <IdentityFields form={form} set={set} optional={form.credential === 'generate'} />
           <FormGroup>
             <Label htmlFor="sp-credential">Credential</Label>
             <Select
@@ -205,6 +230,13 @@ function ConnectBody({
                 })
               }
             />
+            {form.credential === 'generate' && (
+              <FormGroup.Help>
+                The server creates the key pair and keeps the private key in its vault. You download
+                only the public certificate (.cer) for the client&apos;s IT. No IDs yet? Use
+                Generate certificate only and finish the connection later.
+              </FormGroup.Help>
+            )}
           </FormGroup>
           {serverCredentialsFailed && (
             <Note tone="warn" actions={[{ label: 'Try again', onClick: onRetryServerCredentials }]}>
@@ -399,6 +431,8 @@ export function SharePointPanel({
   const [credentialPending, setCredentialPending] = useState(false)
   const [pendingCredential, setPendingCredential] = useState<SpCredential | null>(null)
   const [createdId, setCreatedId] = useState<string | null>(null)
+  const [certificate, setCertificate] = useState<SpGeneratedCertificate | null>(null)
+  const [nameError, setNameError] = useState<string | null>(null)
   const writes = useRef<Promise<unknown>>(Promise.resolve())
   const drives = useRef(new Map<string, string>())
   const [siteUrl, setSiteUrl] = useState('')
@@ -424,6 +458,8 @@ export function SharePointPanel({
       setCredentialPending(false)
       setPendingCredential(null)
       setCreatedId(null)
+      setCertificate(null)
+      setNameError(null)
       drives.current = new Map()
       setSiteUrl('')
       setSiteError(null)
@@ -501,17 +537,38 @@ export function SharePointPanel({
       setConnectionId(createdId)
       return null
     }
+    return saveNew(checkSpForm(form), setConnectionId)
+  }
+
+  const generateOnly = async (): Promise<string | null> => {
+    if (createdId && !credentialPending) return null
+    return saveNew(checkSpCertificateOnly(form), () => undefined)
+  }
+
+  const atNameField = (message: string | null): string | null => {
+    if (message !== SP_NAME_MISSING && message !== SP_NAME_TAKEN) return message
+    setNameError(message)
+    document.getElementById('sp-name')?.focus()
+    return 'Fix the connection name above.'
+  }
+
+  const saveNew = async (
+    invalid: string | null,
+    onSaved: (id: string) => void,
+  ): Promise<string | null> => {
     if (createdId && pendingCredential && form.credential !== pendingCredential)
       return 'This connection already exists with a different credential. Use that credential again, or delete the connection under Data sources and connect again.'
     if (form.credential === 'env' && (!serverCredentialsSettled || envUnavailable))
       return 'The server certificate is not available right now. Pick it again or use another credential.'
-    const invalid = checkSpForm(form)
-    if (invalid) return invalid
+    if (invalid) return atNameField(invalid)
+    setNameError(null)
     try {
-      if (createdId) await storeSpCredential(client, createdId, form)
-      const id = createdId ?? (await connectSharePoint(client, form))
-      setCreatedId(id)
-      setConnectionId(id)
+      const saved = createdId
+        ? { id: createdId, certificate: await storeSpCredential(client, createdId, form) }
+        : await connectSharePoint(client, form)
+      if (saved.certificate) setCertificate(saved.certificate)
+      setCreatedId(saved.id)
+      onSaved(saved.id)
       setCredentialPending(false)
     } catch (error) {
       if (error instanceof ConnectionSaveError) {
@@ -520,7 +577,7 @@ export function SharePointPanel({
           setCredentialPending(true)
           setPendingCredential(form.credential)
         }
-        return error.message
+        return atNameField(error.message)
       }
       return detailOf(error)
     } finally {
@@ -827,7 +884,11 @@ export function SharePointPanel({
     ) : (
       <ConnectBody
         form={form}
-        onForm={setForm}
+        onForm={(next) => {
+          if (next.name !== form.name) setNameError(null)
+          setForm(next)
+        }}
+        nameError={nameError}
         existing={existing}
         needsIdentity={needsIdentity}
         chosen={chosen}
@@ -845,6 +906,10 @@ export function SharePointPanel({
     submitLabel: chosen === NEW_CONNECTION ? 'Connect' : 'Continue to scope',
     busyLabel: 'Connecting…',
     validate: connect,
+    alternative:
+      chosen === NEW_CONNECTION && form.credential === 'generate'
+        ? { label: 'Generate certificate only', busyLabel: 'Generating…', run: generateOnly }
+        : undefined,
   }
 
   const scopeStep: PanelStep = {
@@ -872,6 +937,7 @@ export function SharePointPanel({
                 'A site that defines a custom permission level without “Open Items” is not hidden either. SharePoint may report that level as read. The connection’s document-permissions panel lists such sites after the first walk.',
             },
             ...proposalItems,
+            ...(certificate ? [certificateItem(certificate)] : []),
           ]}
         />
         {scopes.isPending ? (
@@ -1062,7 +1128,9 @@ export function SharePointPanel({
       result={{
         label: 'Done',
         body:
-          shared !== null ? (
+          certificate && connectionId === null ? (
+            <CertificateNote certificate={certificate} identityLater />
+          ) : shared !== null ? (
             <Note tone="neutral">
               {`Sharing saved for ${pluralize(shared, 'scope')}. The next crawl indexes them into their collections.`}
             </Note>

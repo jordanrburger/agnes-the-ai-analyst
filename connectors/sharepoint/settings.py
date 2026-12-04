@@ -206,6 +206,13 @@ def server_certificate_envs() -> list[str]:
     return sorted(usable, key=lambda name: name != SHAREPOINT_CERT_PRIVATE_KEY_ENV)
 
 
+def stored_certificate_pem(connection: Dict[str, Any]) -> str:
+    config = connection.get("config") or {}
+    if str(config.get("auth_method") or "certificate").strip() == "client_secret":
+        return ""
+    return _vault_secret(connection.get("id") or "") or ""
+
+
 def resolve_sharepoint_settings(connection: Dict[str, Any]) -> SharePointSettings:
     """Resolve one SharePoint ``source_connections`` row into usable settings.
 

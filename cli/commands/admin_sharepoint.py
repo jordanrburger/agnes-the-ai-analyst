@@ -154,6 +154,8 @@ acl_app = typer.Typer(help="Configure ACL mirroring for SharePoint connections."
 graph_app = typer.Typer(help="Maintain the Claim Extraction ledger.")
 admin_sharepoint_app.add_typer(scope_app, name="scope", rich_help_panel=_SECTION_SETTINGS)
 admin_sharepoint_app.add_typer(connection_app, name="connection", rich_help_panel=_SECTION_SETTINGS)
+certificate_app = typer.Typer(help="Generate a SharePoint connection's certificate on the server.")
+admin_sharepoint_app.add_typer(certificate_app, name="certificate", rich_help_panel=_SECTION_SETTINGS)
 admin_sharepoint_app.add_typer(collections_app, name="collections", rich_help_panel=_SECTION_SETTINGS)
 admin_sharepoint_app.add_typer(acl_app, name="acl", rich_help_panel=_SECTION_PERMISSIONS)
 admin_sharepoint_app.add_typer(graph_app, name="facts", rich_help_panel=_SECTION_CRAWLS)
@@ -860,6 +862,54 @@ def connection_clone(
         typer.echo("Vault secret copied — the clone is ready to crawl.")
     else:
         typer.echo("No vault secret to copy (source resolves its certificate from an env var).")
+
+
+@certificate_app.command("generate")
+def certificate_generate(
+    connection_id: str = typer.Argument(..., help="SharePoint source_connections id"),
+    out: Optional[Path] = typer.Option(None, "--out", help="Where to write the public certificate (.cer)"),
+    replace: bool = typer.Option(False, "--replace", help="Replace the credential this connection already stores"),
+    yes: bool = typer.Option(False, "--yes", help="Replace without asking"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Generate the connection's certificate on the server; the key never leaves it.
+
+    Writes only the public certificate (.cer) for the client's IT to upload to
+    the Entra app registration. Works before the tenant and client IDs are
+    known. CLI counterpart to
+    ``POST /api/admin/sharepoint/connections/{connection_id}/certificate``.
+    """
+    if (
+        replace
+        and not yes
+        and not typer.confirm(
+            "Replace this connection's credential? It stops working until the client's IT uploads the new certificate.",
+            default=False,
+        )
+    ):
+        raise typer.Exit(1)
+    resp = api_post(
+        f"/api/admin/sharepoint/connections/{connection_id}/certificate",
+        json={"replace": replace},
+    )
+    if resp.status_code != 201:
+        hint = (
+            "Pass --replace to generate a new one; the client's IT must then upload the new certificate."
+            if resp.status_code == 409 and "credential_exists" in resp.text
+            else None
+        )
+        _fail(resp, hint)
+    body = resp.json()
+    target = out or Path(body.get("filename") or f"agnes-sharepoint-{connection_id}.cer")
+    target.write_text(body["certificate_pem"])
+    if as_json:
+        typer.echo(json.dumps({**body, "written_to": str(target)}, indent=2))
+        return
+    typer.echo(f"Wrote the public certificate to {target}")
+    typer.echo(f"Thumbprint: {body.get('thumbprint_sha1_hex')}  (expires {body.get('not_after')})")
+    typer.echo("Send the .cer to the client's IT to upload under the app registration's Certificates & secrets.")
+    if body.get("replaced"):
+        typer.echo("The previous credential is gone: the connection works again once the new certificate is uploaded.")
 
 
 @collections_app.command("consolidate")

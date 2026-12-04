@@ -87010,6 +87010,88 @@
         "title": "GcResponse",
         "type": "object"
       },
+      "GenerateCertificateBody": {
+        "properties": {
+          "replace": {
+            "default": false,
+            "title": "Replace",
+            "type": "boolean"
+          }
+        },
+        "title": "GenerateCertificateBody",
+        "type": "object"
+      },
+      "GeneratedCertificate": {
+        "properties": {
+          "certificate_pem": {
+            "title": "Certificate Pem",
+            "type": "string"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "not_after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Not After"
+          },
+          "replaced": {
+            "title": "Replaced",
+            "type": "boolean"
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subject"
+          },
+          "thumbprint_sha1_hex": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thumbprint Sha1 Hex"
+          },
+          "thumbprint_x5t": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thumbprint X5T"
+          }
+        },
+        "required": [
+          "certificate_pem",
+          "filename",
+          "thumbprint_sha1_hex",
+          "thumbprint_x5t",
+          "subject",
+          "not_after",
+          "replaced"
+        ],
+        "title": "GeneratedCertificate",
+        "type": "object"
+      },
       "GoneExtraction": {
         "properties": {
           "row": {
@@ -167626,6 +167708,17 @@
             ],
             "title": "Auth Method"
           },
+          "certificate_pem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Certificate Pem"
+          },
           "env_name": {
             "anyOf": [
               {
@@ -199839,7 +199932,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.49.8"
+    "version": "2026.49.9"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -241388,7 +241481,7 @@
     },
     "/api/admin/sharepoint/connections/{connection_id}/certificate": {
       "get": {
-        "description": "Read-only certificate metadata for the connection's already-stored\nPEM \u2014 thumbprint (the ``x5t`` value the client actually presents, plus\nthe conventional uppercase-hex fingerprint), subject/issuer, validity\nwindow, and a derived ``ok``/``expiring_soon``/``expired`` status. Two\nreal failure modes this closes: a registered certificate that does not\nmatch what the connection actually presents (opaque provider auth\nerror), and a certificate expiring silently (crawl/sync fails with no\nwarning).\n\nNever the private key \u2014 only :func:`connectors.sharepoint.graph_client.\ncertificate_metadata`'s CERTIFICATE-block parse reaches the response.\nNo certificate configured, or a certificate that fails to resolve or\nparse, is a typed absence (``certificate: null`` plus ``reason``) \u2014\nnever a 500.",
+        "description": "Certificate metadata for the connection's stored PEM: thumbprints, subject,\nissuer, validity and the public certificate. Never the private key; a missing\nor unreadable certificate is ``certificate: null`` with a ``reason``.",
         "operationId": "certificate_api_admin_sharepoint_connections__connection_id__certificate_get",
         "parameters": [
           {
@@ -241421,7 +241514,11 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Certificate Api Admin Sharepoint Connections  Connection Id  Certificate Get",
+                  "type": "object"
+                }
               }
             },
             "description": "Successful Response"
@@ -241444,6 +241541,86 @@
           }
         },
         "summary": "Certificate",
+        "tags": [
+          "admin"
+        ]
+      },
+      "post": {
+        "description": "Generate the connection's certificate and private key on the server.\n\nThe key is stored write-only in the connection's vault slot; the response\ncarries only the public certificate to upload to the Entra app\nregistration. Works before the tenant and client IDs are known.",
+        "operationId": "generate_connection_certificate_api_admin_sharepoint_connections__connection_id__certificate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/GenerateCertificateBody"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GeneratedCertificate"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Generate Connection Certificate",
         "tags": [
           "admin"
         ]

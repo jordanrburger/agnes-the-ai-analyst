@@ -915,7 +915,7 @@ class TestCertificateMetadata:
         result = gc.certificate_metadata(PEM)
         serialized = json.dumps(result)
         assert "PRIVATE KEY" not in serialized
-        assert "BEGIN CERTIFICATE" not in serialized  # no raw PEM at all — only derived fields
+        assert result["certificate"]["certificate_pem"].count("-----BEGIN") == 1
 
 
 class TestGetAppTokenClientSecret:

@@ -122,6 +122,7 @@ def _call_route(seeded_app, method, path, kwargs, cid, token=None):
         pytest.param("POST", "{base}/{cid}/subtree-sweep", {}, id="subtree_sweep"),
         pytest.param("POST", "{base}/{cid}/facts-extract", {}, id="facts_extract"),
         pytest.param("GET", "{base}/{cid}/certificate", {}, id="certificate"),
+        pytest.param("POST", "{base}/{cid}/certificate", {}, id="certificate_generate"),
         pytest.param("POST", "{base}/{cid}/webhook", {}, id="webhook"),
         pytest.param("POST", "{base}/{cid}/extract", {}, id="extract"),
         pytest.param("POST", "{base}/{cid}/extraction/retry-empty", {}, id="retry_empty"),
@@ -154,6 +155,7 @@ def test_route_requires_auth(seeded_app, method, path, kwargs):
         pytest.param("POST", "{base}/{cid}/subtree-sweep", {}, id="subtree_sweep"),
         pytest.param("POST", "{base}/{cid}/facts-extract", {}, id="facts_extract"),
         pytest.param("GET", "{base}/{cid}/certificate", {}, id="certificate"),
+        pytest.param("POST", "{base}/{cid}/certificate", {}, id="certificate_generate"),
         pytest.param("POST", "{base}/{cid}/webhook", {}, id="webhook"),
         pytest.param("POST", "{base}/{cid}/extract", {}, id="extract"),
         pytest.param("POST", "{base}/{cid}/extraction/retry-empty", {}, id="retry_empty"),
@@ -2521,7 +2523,6 @@ class TestCertificateMetadata:
         r = c.get(f"{BASE}/{conn_id}/certificate", headers=_auth(seeded_app["admin_token"]))
         assert r.status_code == 200, r.text
         assert "PRIVATE KEY" not in r.text
-        assert "BEGIN CERTIFICATE" not in r.text
 
     def test_no_certificate_configured_is_a_clean_200_not_a_500(self, seeded_app, monkeypatch):
         monkeypatch.delenv("SHAREPOINT_CERT_PRIVATE_KEY", raising=False)
@@ -2544,6 +2545,67 @@ class TestCertificateMetadata:
         body = r.json()
         assert body["certificate"] is None
         assert body["reason"].startswith("certificate_unparseable")
+
+
+class TestGenerateCertificate:
+    @pytest.fixture(autouse=True)
+    def _vault(self, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        yield
+        _reset_ephemeral_key_for_tests()
+
+    def test_stores_the_key_and_returns_only_the_public_certificate(self, seeded_app):
+        from connectors.sharepoint.graph_client import validate_certificate_material
+        from src.repositories import connection_secrets_repo
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        created = c.post(
+            "/api/admin/source-connections",
+            json={"name": "cert-generate-conn", "source_type": "sharepoint", "config": {}},
+            headers=_auth(token),
+        )
+        assert created.status_code == 201, created.text
+        conn_id = created.json()["id"]
+        r = c.post(f"{BASE}/{conn_id}/certificate", headers=_auth(token))
+        assert r.status_code == 201, r.text
+        assert "PRIVATE KEY" not in r.text
+        body = r.json()
+        stored = connection_secrets_repo().get(conn_id)
+        assert validate_certificate_material(stored) is None
+        assert stored.startswith(body["certificate_pem"])
+        assert len(body["thumbprint_sha1_hex"]) == 40
+        assert body["replaced"] is False
+
+        meta = c.get(f"{BASE}/{conn_id}/certificate", headers=_auth(token)).json()
+        assert meta["certificate"]["thumbprint_sha1_hex"] == body["thumbprint_sha1_hex"]
+
+    def test_replacing_a_stored_credential_needs_replace(self, seeded_app):
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn_id = _create_connection(c, token, name="cert-generate-replace-conn")
+        first = c.post(f"{BASE}/{conn_id}/certificate", headers=_auth(token)).json()
+        refused = c.post(f"{BASE}/{conn_id}/certificate", headers=_auth(token))
+        assert refused.status_code == 409, refused.text
+        assert refused.json()["detail"]["error"] == "credential_exists"
+        second = c.post(f"{BASE}/{conn_id}/certificate", json={"replace": True}, headers=_auth(token))
+        assert second.status_code == 201, second.text
+        assert second.json()["replaced"] is True
+        assert second.json()["thumbprint_sha1_hex"] != first["thumbprint_sha1_hex"]
+
+    def test_client_secret_connection_is_refused(self, seeded_app):
+        from src.repositories import source_connections_repo
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn_id = _create_connection(c, token, name="cert-generate-secret-conn")
+        row = source_connections_repo().get(conn_id)
+        source_connections_repo().update(conn_id, config={**row["config"], "auth_method": "client_secret"})
+        r = c.post(f"{BASE}/{conn_id}/certificate", headers=_auth(token))
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["error"] == "client_secret_auth"
 
 
 class TestWebhookSecretRotation:
@@ -3848,7 +3910,7 @@ class TestExtractionRunDue:
         assert first.json()["dispatched"] == [conn_id]
 
         second = c.post(self.RUN_DUE, headers=_auth(seeded_app["admin_token"]))
-        assert second.status_code == 200, second.text
+        assert second.status_code == 201, second.text
         assert second.json()["dispatched"] == []
 
     def test_ignores_non_sharepoint_connections(self, seeded_app, monkeypatch):
@@ -5053,7 +5115,7 @@ class TestAclSiteGroupMap:
             json={"mapping": {"Owners": [group_b]}},
             headers=_auth(token),
         )
-        assert second.status_code == 200, second.text
+        assert second.status_code == 201, second.text
 
         from src.repositories import source_connections_repo
 

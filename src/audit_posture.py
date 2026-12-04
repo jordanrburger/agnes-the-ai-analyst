@@ -383,6 +383,9 @@ POSTURE: dict[str, str] = {
     # (Re)generates the Graph change-notification receiver's shared secret.
     # Handler writes its own row (log_safe), same as scope_confirm above.
     "POST /api/admin/sharepoint/connections/{connection_id}/webhook": "sharepoint_connection.webhook_secret_rotate",
+    "POST /api/admin/sharepoint/connections/{connection_id}/certificate": (
+        "sharepoint_connection.certificate_generate"
+    ),
     "DELETE /api/admin/sharepoint/connections/{connection_id}/webhook/secret": (
         "sharepoint_connection.webhook_secret_delete"
     ),

@@ -31,6 +31,7 @@ import { syncApi } from '../sync/api'
 import { semanticSourcesApi } from '../semantic-sources/api'
 import type { draftSettings } from './documentSources'
 import type { Confirmations } from './snowflake'
+import type { SpGeneratedCertificate } from './sharepoint'
 import type { CrawlConfigPatch, FactsConfigPatch } from './spSettings'
 import type { ConsolidateBody, SplitApplyBody, splitPlanQuery } from './spLegacy'
 import {
@@ -572,6 +573,13 @@ export function adminDataSourcesApi(api: ApiClient) {
       const reason = typeof raw?.reason === 'string' ? raw.reason : null
       return { ok: raw?.certificate != null || reason === 'client_secret_auth', reason }
     },
+    spGenerateCertificate: (id: string, replace: boolean): Promise<SpGeneratedCertificate> =>
+      unwrap(
+        api.POST('/api/admin/sharepoint/connections/{connection_id}/certificate', {
+          params: { path: { connection_id: id } },
+          body: { replace },
+        }),
+      ),
     spAclSnapshot: async (id: string, scopes: boolean): Promise<AclSnapshot> =>
       aclSnapshotFrom(
         await unwrap(

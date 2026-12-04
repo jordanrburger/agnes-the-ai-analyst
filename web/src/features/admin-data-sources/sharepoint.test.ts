@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/errors'
 import {
   EMPTY_SP_FORM,
+  checkSpCertificateOnly,
   completeSpIdentity,
   connectSharePoint,
   hasSpIdentity,
@@ -42,9 +43,11 @@ describe('sharepoint', () => {
         calls.push(`secret ${kind}`)
         throw new Error('vault down')
       }),
+      spGenerateCertificate: vi.fn(),
     }
     const form = {
       ...EMPTY_SP_FORM,
+      credential: 'upload' as const,
       tenantId: 't1',
       clientId: 'c1',
       pem: `${PEM_CERT}\n${PEM_KEY}`,
@@ -53,6 +56,28 @@ describe('sharepoint', () => {
     expect(calls).toEqual(['post SharePoint (t1) t1', 'secret storage'])
     expect(failure).toBeInstanceOf(ConnectionSaveError)
     expect((failure as ConnectionSaveError).connectionId).toBe('sp1')
+  })
+
+  it('generates the certificate on the server instead of storing a pasted secret', async () => {
+    const certificate = {
+      certificate_pem: PEM_CERT,
+      filename: 'sp1.cer',
+      thumbprint_sha1_hex: 'AB',
+      thumbprint_x5t: 'qw',
+      subject: 'CN=x',
+      not_after: null,
+      replaced: false,
+    }
+    const client: SpConnectClient = {
+      createSharePointConnection: vi.fn(async () => ({ id: 'sp1' }) as SourceConnection),
+      storeSecret: vi.fn(),
+      spGenerateCertificate: vi.fn(async () => certificate),
+    }
+    const saved = await connectSharePoint(client, { ...EMPTY_SP_FORM, name: 'Corp' })
+    expect(saved).toEqual({ id: 'sp1', certificate })
+    expect(client.spGenerateCertificate).toHaveBeenCalledWith('sp1', false)
+    expect(client.storeSecret).not.toHaveBeenCalled()
+    expect(checkSpCertificateOnly(EMPTY_SP_FORM)).not.toBeNull()
   })
 
   it('completes a connection that has no tenant and client ID from its current row', async () => {

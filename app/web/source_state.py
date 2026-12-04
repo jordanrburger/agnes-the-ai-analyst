@@ -859,6 +859,17 @@ def sharepoint_pipeline_cell(
             exc_info=True,
         )
         cell["certificate"] = {"origin": None, "env_name": None, "set_at": None, "error": str(e)}
+        try:
+            from connectors.sharepoint.graph_client import certificate_metadata
+            from connectors.sharepoint.settings import stored_certificate_pem
+
+            stored = certificate_metadata(stored_certificate_pem(conn)).get("certificate")
+            if stored:
+                cell["certificate"].update(
+                    {key: value for key, value in stored.items() if key != "status"}, origin="vault", error=None
+                )
+        except Exception:
+            logger.debug("source card: no stored sharepoint certificate for %s", conn.get("id"), exc_info=True)
 
     matched_group_ids: set[str] = set()
     collections_no_group = 0

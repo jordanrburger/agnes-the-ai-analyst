@@ -3977,6 +3977,21 @@ connection presents (opaque provider auth error), and a certificate
 expiring silently. Never returns the private key. No certificate configured
 or an unparseable one is a typed absence — `{"certificate": null, "reason":
 "..."}` — not an error status.
+The metadata also carries `certificate_pem`, the public certificate only, so
+it can be downloaded again. Before the tenant and client IDs are filled in, it
+describes the certificate stored in the connection's vault slot.
+
+`POST …/certificate` has Agnes generate the connection's credential: an RSA
+2048 key and a self-signed certificate valid for two years. The certificate
+and key are stored write-only in the connection's vault slot; the response is
+`{"certificate_pem", "filename", "thumbprint_sha1_hex", "thumbprint_x5t",
+"subject", "not_after", "replaced"}`, never the private key. Upload
+`certificate_pem` as a `.cer` to the Entra app registration. It works before
+the tenant and client IDs are known. A connection that already stores a
+credential answers `409 credential_exists` unless the body is
+`{"replace": true}`; a client-secret connection answers `409
+client_secret_auth`. CLI: `agnes admin sharepoint certificate generate
+<connection-id>`.
 
 **Extraction enqueue wiring (TCRD-226).** `POST …/extract` is a one-off
 admin trigger for the existing `corpus-extraction` job kind

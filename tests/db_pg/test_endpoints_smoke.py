@@ -3194,6 +3194,31 @@ class TestSyncSmoke:
         )
         assert r.status_code == 404
 
+    def test_sharepoint_certificate_generate(self, seeded_app_both, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+        monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "true")
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            c = seeded_app_both["client"]
+            created = c.post(
+                "/api/admin/source-connections",
+                json={"name": "smoke-cert", "source_type": "sharepoint", "config": {}},
+                headers=_admin_headers(seeded_app_both),
+            )
+            assert created.status_code == 201, created.text
+            path = f"/api/admin/sharepoint/connections/{created.json()['id']}/certificate"
+            assert c.post(path, headers=_analyst_headers(seeded_app_both)).status_code == 403
+            r = c.post(path, headers=_admin_headers(seeded_app_both))
+            assert r.status_code == 201, r.text
+            assert "PRIVATE KEY" not in r.text
+            assert c.get(path, headers=_admin_headers(seeded_app_both)).json()["certificate"] is not None
+        finally:
+            _reset_ephemeral_key_for_tests()
+
     def test_sync_settings(self, seeded_app_both):
         r = seeded_app_both["client"].get("/api/sync/settings", headers=_admin_headers(seeded_app_both))
         assert r.status_code == 200

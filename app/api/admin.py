@@ -28070,6 +28070,7 @@ class SourceCertificate(BaseModel):
     expires_in_days: int | None = None
     status: str | None = None
     metadata_reason: str | None = None
+    certificate_pem: str | None = None
 
 
 class RejectionDoc(BaseModel):

@@ -7480,7 +7480,7 @@ export interface paths {
         };
         get: operations["certificate_api_admin_sharepoint_connections__connection_id__certificate_get"];
         put?: never;
-        post?: never;
+        post: operations["generate_connection_certificate_api_admin_sharepoint_connections__connection_id__certificate_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -41957,6 +41957,18 @@ export interface components {
             tables_kept: number;
             trash: boolean;
         };
+        GenerateCertificateBody: {
+            replace: boolean;
+        };
+        GeneratedCertificate: {
+            certificate_pem: string;
+            filename: string;
+            not_after: string | null;
+            replaced: boolean;
+            subject: string | null;
+            thumbprint_sha1_hex: string | null;
+            thumbprint_x5t: string | null;
+        };
         GoneExtraction: {
             row: components["schemas"]["FacetRow"];
             state: "gone";
@@ -54174,6 +54186,7 @@ export interface components {
         };
         SourceCertificate: {
             auth_method?: string | null;
+            certificate_pem?: string | null;
             env_name?: string | null;
             error?: string | null;
             expires_in_days?: number | null;
@@ -84434,7 +84447,56 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    generate_connection_certificate_api_admin_sharepoint_connections__connection_id__certificate_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["GenerateCertificateBody"] | null;
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GeneratedCertificate"];
                 };
             };
             401: {

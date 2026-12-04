@@ -48,7 +48,13 @@ into collections → (optional) facts extraction into the knowledge graph
   average) spreadsheets used to hit.
 - **An Entra app registration** for the tenant: certificate (default) or
   client secret, with admin consent granted. This is the one step Agnes
-  cannot do for you.
+  cannot do for you. Agnes makes the certificate itself: the wizard's
+  **Generate certificate** (or `agnes admin sharepoint certificate generate
+  <connection-id>`, `POST /api/admin/sharepoint/connections/{id}/certificate`)
+  creates an RSA 2048 key and a two-year self-signed certificate, stores both
+  write-only in the connection's vault slot and hands out only the public
+  `.cer` for IT to upload. It works before the tenant and client IDs exist,
+  so no one runs openssl or holds a private key outside the server.
 - Nothing to prepare for the anonymization key: it provisions itself from
   the server vault on first use ([`anonymization.md`](anonymization.md) →
   *The key: nothing to configure*).
@@ -64,7 +70,7 @@ ACL mirroring together — there are no other flags to find
 ## 2. Connect the tenant
 
 `/admin/data-sources` → add SharePoint → the connect wizard: tenant id,
-client id, certificate or client secret, then pick scopes (sites / document
+client id, a generated or uploaded certificate or a client secret, then pick scopes (sites / document
 libraries / folders). Per scope, two decisions that matter later:
 
 - **anonymize** — this scope's documents are pseudonymized BEFORE anything

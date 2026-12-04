@@ -1,3 +1,4 @@
+import type { components } from '../../api/schema'
 import { ApiError } from '../../api/errors'
 import { formatAbsolute } from '../../patterns/timeFormat'
 import { readBootstrap } from '../../bootstrap'
@@ -14,9 +15,10 @@ import type {
 } from './types'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 
-export type SpCredential = 'upload' | 'env' | 'secret'
+export type SpCredential = 'generate' | 'upload' | 'env' | 'secret'
 
 const SP_CREDENTIALS: readonly { value: SpCredential; label: string }[] = [
+  { value: 'generate', label: 'Generate certificate' },
   { value: 'upload', label: 'Upload certificate' },
   { value: 'env', label: 'Server certificate' },
   { value: 'secret', label: 'Client secret' },
@@ -50,10 +52,34 @@ export const EMPTY_SP_FORM: SpForm = {
   name: '',
   tenantId: '',
   clientId: '',
-  credential: 'upload',
+  credential: 'generate',
   pem: '',
   envName: '',
   secret: '',
+}
+
+export type SpGeneratedCertificate = components['schemas']['GeneratedCertificate']
+
+export function downloadCertificate(filename: string, pem: string): void {
+  const url = URL.createObjectURL(new Blob([pem], { type: 'application/x-x509-ca-cert' }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+export const SP_NAME_MISSING =
+  'Name the connection, so you can find it again when the tenant and client IDs come back.'
+export const SP_NAME_TAKEN = 'A connection with this name already exists. Pick another name.'
+
+export function checkSpCertificateOnly(form: SpForm): string | null {
+  if (!form.name.trim()) return SP_NAME_MISSING
+  if (Boolean(form.tenantId.trim()) !== Boolean(form.clientId.trim()))
+    return 'Fill in both the tenant ID and the client ID, or leave both empty.'
+  return null
 }
 
 export const PEM_ACCEPT = {
@@ -112,6 +138,12 @@ export interface SpConnectClient {
     value: string,
     kind: 'storage' | 'master' | 'passphrase',
   ) => Promise<void>
+  spGenerateCertificate: (id: string, replace: boolean) => Promise<SpGeneratedCertificate>
+}
+
+export interface SpConnected {
+  id: string
+  certificate: SpGeneratedCertificate | null
 }
 
 const detailOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
@@ -131,31 +163,42 @@ function withSpCredential(
   return rest
 }
 
-export async function connectSharePoint(client: SpConnectClient, form: SpForm): Promise<string> {
+export async function connectSharePoint(
+  client: SpConnectClient,
+  form: SpForm,
+): Promise<SpConnected> {
   const tenant = form.tenantId.trim()
-  const config = withSpCredential({ tenant_id: tenant, client_id: form.clientId.trim() }, form)
+  const identity = Object.fromEntries(
+    Object.entries({ tenant_id: tenant, client_id: form.clientId.trim() }).filter(([, v]) => v),
+  )
+  const config = withSpCredential(identity, form)
   let id: string
   try {
     id = (
       await client.createSharePointConnection(form.name.trim() || `SharePoint (${tenant})`, config)
     ).id
   } catch (error) {
-    throw new ConnectionSaveError(`Could not save the connection: ${detailOf(error)}`)
+    throw new ConnectionSaveError(
+      detailOf(error).includes('connection_name_exists')
+        ? SP_NAME_TAKEN
+        : `Could not save the connection: ${detailOf(error)}`,
+    )
   }
-  await storeSpCredential(client, id, form)
-  return id
+  return { id, certificate: await storeSpCredential(client, id, form) }
 }
 
 export async function storeSpCredential(
-  client: Pick<SpConnectClient, 'storeSecret'>,
+  client: Pick<SpConnectClient, 'storeSecret' | 'spGenerateCertificate'>,
   id: string,
   form: SpForm,
-): Promise<void> {
+): Promise<SpGeneratedCertificate | null> {
   const value =
     form.credential === 'upload' ? form.pem.trim() : form.credential === 'secret' ? form.secret : ''
-  if (!value.trim()) return
+  if (form.credential !== 'generate' && !value.trim()) return null
   try {
+    if (form.credential === 'generate') return await client.spGenerateCertificate(id, false)
     await client.storeSecret(id, value, 'storage')
+    return null
   } catch (error) {
     throw new ConnectionSaveError(
       `The connection was saved, but its credential was not (${detailOf(error)}). Fix it and continue again.`,

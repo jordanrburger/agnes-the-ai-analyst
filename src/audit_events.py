@@ -3893,6 +3893,11 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "An admin read a SharePoint connection's certificate metadata (never the private key).",
     ),
+    "sharepoint_connection.certificate_generate": AuditEvent(
+        "sharepoint_connection.certificate_generate",
+        "mutation",
+        "An admin had Agnes generate a SharePoint connection's certificate and key; the key stays in the vault.",
+    ),
     "sharepoint_connection.changes_read": AuditEvent(
         "sharepoint_connection.changes_read",
         "read",

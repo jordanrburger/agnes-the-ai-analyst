@@ -29,7 +29,7 @@ import time
 import unicodedata
 import uuid
 from collections import deque
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import quote, urlsplit
 
@@ -38,7 +38,13 @@ import jwt as pyjwt
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import rsa
-from cryptography.hazmat.primitives.serialization import load_pem_private_key
+from cryptography.hazmat.primitives.serialization import (
+    Encoding,
+    NoEncryption,
+    PrivateFormat,
+    load_pem_private_key,
+)
+from cryptography.x509.oid import NameOID
 
 from connectors.sharepoint.drive_paths import (
     DRIVE_ROOT_PREFIX_RE,
@@ -273,9 +279,49 @@ def certificate_metadata(private_key_pem: str) -> Dict[str, Any]:
             "not_after": not_after.isoformat(),
             "expires_in_days": expires_in_days,
             "status": status,
+            "certificate_pem": cert_pem,
         },
         "reason": None,
     }
+
+
+GENERATED_CERTIFICATE_DAYS = 730
+
+
+def generate_certificate(common_name: str, *, valid_days: int = GENERATED_CERTIFICATE_DAYS) -> Tuple[str, str]:
+    """Return ``(combined_pem, certificate_pem)``: a new RSA 2048 key with a
+    self-signed certificate. Only ``combined_pem`` holds the private key."""
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)])
+    now = datetime.now(timezone.utc)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(private_key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(minutes=5))
+        .not_valid_after(now + timedelta(days=valid_days))
+        .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+        .add_extension(
+            x509.KeyUsage(
+                digital_signature=True,
+                content_commitment=False,
+                key_encipherment=False,
+                data_encipherment=False,
+                key_agreement=False,
+                key_cert_sign=False,
+                crl_sign=False,
+                encipher_only=False,
+                decipher_only=False,
+            ),
+            critical=True,
+        )
+        .sign(private_key, hashes.SHA256())
+    )
+    certificate_pem = cert.public_bytes(Encoding.PEM).decode()
+    key_pem = private_key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()).decode()
+    return certificate_pem + key_pem, certificate_pem
 
 
 async def get_app_token(

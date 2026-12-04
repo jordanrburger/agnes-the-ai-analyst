@@ -34,12 +34,19 @@ permission there.
 
 Your tenant's IT does these steps; {{ brand }} cannot do them for you.
 
-1. **An app registration in Microsoft Entra** for {{ brand }}, with a
-   **certificate**. You need the tenant ID, the client (application) ID, and
-   the certificate with its private key as PEM (the private key exported
-   unencrypted, PKCS#8). A client secret is enough for indexing content, but
-   the *Document* read model needs a certificate, and a secret expires, so
-   ask for a certificate from the start.
+1. **An app registration in Microsoft Entra** for {{ brand }}, with the
+   certificate {{ brand }} gives you. Generate it first (see
+   [Connect step by step](#connect-step-by-step), **Generate certificate**):
+   {{ brand }} keeps the private key and you download only the public
+   certificate, a `.cer` file. Send that file to IT and ask them to upload it
+   under the app registration's **Certificates & secrets**, then to send you
+   back the tenant ID and the client (application) ID. The thumbprint
+   {{ brand }} shows is the one Entra shows after the upload. Do not make the
+   certificate yourself or ask IT for a private key. If the client insists on
+   their own certificate, **Upload certificate** takes it with its private key
+   as PEM (unencrypted, PKCS#8). A client secret is enough for indexing
+   content, but the *Document* read model needs a certificate, and a secret
+   expires, so use a certificate from the start.
 2. **Read access to the sites you connect.** The recommended setup is
    Microsoft Graph `Sites.Selected` and SharePoint `Sites.Selected`, with the
    site role `read` granted on every site you connect (one grant serves
@@ -185,12 +192,25 @@ change travels, and what hides a document, is in
    ask whoever runs the server.
 2. **Connect.** On [Data sources](/admin/data-sources) choose **Add
    source**, then **SharePoint** and **Continue**. If **Connection method**
-   appears, choose **Connect a SharePoint tenant**. Fill in **Tenant ID** and
-   **Client (application) ID**, choose **Upload certificate** under
-   **Credential** and paste or upload the certificate and its private key.
-   **Server certificate** is listed only when the server's operator has
-   provided a certificate in its environment; otherwise upload yours.
-   Choose **Connect**.
+   appears, choose **Connect a SharePoint tenant**. Under **Credential**,
+   keep **Generate certificate**: {{ brand }} creates the key pair, keeps the
+   private key in its vault and offers the public certificate as **Download
+   certificate**.
+   - **No IDs from IT yet:** name the connection and choose **Generate
+     certificate only**. Download the `.cer` and send it to IT. When they send
+     back the IDs, open **Connect SharePoint** again, pick the connection under
+     **Continue an existing connection** and enter them.
+   - **IDs already known:** fill in **Tenant ID** and **Client (application)
+     ID** and choose **Connect**. Download the certificate from the next step.
+     The folder tree loads once IT has uploaded it and granted consent.
+
+   **Upload certificate** is for a client who brings their own certificate and
+   private key. **Server certificate** is listed only when the server's
+   operator has provided a certificate in its environment. To replace a
+   generated certificate, open the connection, choose **Update…** under
+   **Credential** and **Generate new certificate**; the connection stops working
+   until IT uploads the new one. **Download certificate** there gets the
+   current one again.
 3. **Scope.** If the app has `Sites.Selected`, add each granted site under
    **Add a site by URL** first. Then tick the sites, libraries or folders to
    index. Each scope you tick in the connect flow becomes its own
@@ -928,6 +948,7 @@ Find a connection's ID with `agnes admin connection list --source-type
 sharepoint`.
 
 ```bash
+agnes admin sharepoint certificate generate <connection-id>  # make the key pair on the server, write only the .cer
 agnes admin sharepoint extract <connection-id>               # run a crawl now
 agnes admin sharepoint scope list <connection-id>            # the confirmed scopes and their filters
 agnes admin sharepoint completeness <connection-id>          # documents in SharePoint vs indexed, per scope
