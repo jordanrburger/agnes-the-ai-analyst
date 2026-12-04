@@ -14,7 +14,10 @@ import { PageSkeleton, type PageSkeletonProps } from './patterns/PageSkeleton'
 
 type RouteKind = (typeof routeKinds)[string]
 
-const SKELETON: Record<Exclude<RouteKind, 'agents' | 'artifact'> | 'home-classic', PageSkeletonProps> = {
+const SKELETON: Record<
+  Exclude<RouteKind, 'agents' | 'artifact'> | 'home-classic',
+  PageSkeletonProps
+> = {
   page: { kind: 'page' },
   index: { kind: 'index' },
   detail: { kind: 'detail' },
@@ -64,7 +67,7 @@ function homeFocus(): boolean {
 
 function artifactViewer(): boolean {
   try {
-    return readBootstrap().artifacts?.viewer === true
+    return readBootstrap().switches?.artifact_viewer === true
   } catch {
     return servedKind === 'viewer'
   }
