@@ -60,7 +60,6 @@ from src.corporate_memory.knowledge_scope import (
     author_scope,
     load_knowledge_groups,
     outside_team_reason,
-    team_hint_scope_on,
     team_scope,
     team_scope_reason,
 )
@@ -332,7 +331,7 @@ class _Run:
         self.defined_terms = loaded_terms or frozenset()
         self.definitions_unreadable = loaded_terms is None
         self.knowledge_groups = None if self.autopilot else load_knowledge_groups()
-        self.team_hint_scope = not self.autopilot and self.knowledge_groups is None and team_hint_scope_on()
+        self.team_hint_scope = not self.autopilot and self.knowledge_groups is None
         self.judging = Judging(
             extractor=extractor,
             neighbours=lambda query: [c for c, _ in self.index.rank(query) if c.kind == "item"],

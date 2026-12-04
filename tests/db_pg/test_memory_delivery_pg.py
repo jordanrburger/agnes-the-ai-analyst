@@ -224,6 +224,7 @@ def test_domain_views_list_and_count_only_what_the_caller_receives(world, monkey
     open_item = world("Payroll closes on day three.", domains=["md_finance"])
     world("Sales targets are set quarterly.", domains=["md_finance"], audience=_group("Sales"))
     fin1 = {"id": "fin1", "email": "fin1@example.com"}
+    monkeypatch.setattr(delivery, "get_memory_config", lambda: None)
     assert counts_by_domain() == {}
     assert domain_detail_payload("md_finance", fin1)["items"] == []
 

@@ -1469,12 +1469,10 @@ export function OrgChartControls({
   chip,
   onExpandAll,
   onCollapseAll,
-  display,
 }: {
   chip?: ReactNode
   onExpandAll: () => void
   onCollapseAll: () => void
-  display?: ReactNode
 }) {
   return (
     <div className="org-chart__controls">
@@ -1485,7 +1483,6 @@ export function OrgChartControls({
       <Button variant="secondary" size="small" onClick={onCollapseAll}>
         Collapse all
       </Button>
-      {display}
     </div>
   )
 }
@@ -1693,10 +1690,12 @@ export function OrgChartTeam({
   const above = trail.slice(0, -1)
   return (
     <section className="org-team" aria-label={label} aria-busy={busy || undefined}>
-      <div className="org-chart__bar">
-        <div className="org-chart__bar-group">{controls}</div>
-        {summary && <div className="org-team__summary">{summary}</div>}
-      </div>
+      {(controls || summary) && (
+        <div className="org-chart__bar">
+          <div className="org-chart__bar-group">{controls}</div>
+          {summary && <div className="org-team__summary">{summary}</div>}
+        </div>
+      )}
       {above.length > 0 && (
         <nav className="org-chart__crumbs org-team__trail" aria-label="Reporting line">
           <ol>

@@ -923,6 +923,7 @@ def test_artifacts_page_data_reads_the_instance_settings(
         "viewer": False,
         "metric_governance": False,
         "status_enabled": True,
+        "brain_available": True,
     }
     response = TestClient(shared_app).get("/api/page-data/artifacts")
     assert response.status_code == 200
@@ -970,12 +971,10 @@ def test_home_page_data_tells_home_which_features_it_can_show(monkeypatch: pytes
 
     monkeypatch.setattr(spa, "_artifacts_available", lambda: False)
     monkeypatch.setattr(spa, "get_agent_profiles_enabled", lambda: True)
-    monkeypatch.setattr(spa, "_home_guided_add_enabled", lambda: False)
     monkeypatch.setattr(spa, "_home_focus_enabled", lambda *_: False)
     assert page_data.home_page_data(PLAIN_USER) == {
         "artifacts": False,
         "agents": True,
-        "guided_add": False,
         "monitored_indicators": False,
         "focus": False,
     }
@@ -1333,6 +1332,62 @@ _BOOTSTRAP_SCRIPT = re.compile(r'<script id="agnes-bootstrap" type="application/
 def _bootstrap(response) -> dict | None:
     match = _BOOTSTRAP_SCRIPT.search(response.text)
     return json.loads(match.group(1)) if match else None
+
+
+def test_admin_waiting_badges_are_resolved_where_the_rail_displays_them(seeded_app, monkeypatch) -> None:
+    import app.api.admin_dashboard as dashboard_api
+    from app.services import admin_dashboard
+    from app.web.admin_signals import Signal, ZONE_NEEDS_YOU
+
+    item = "/admin/agents/requests"
+    signals = [
+        admin_dashboard.ResolvedSignal(
+            "agent_share_requests", "Agent shares to approve", ZONE_NEEDS_YOU, "action", Signal(2, item, "")
+        )
+    ]
+    calls = []
+
+    def resolve():
+        calls.append(True)
+        return signals
+
+    monkeypatch.setattr(admin_dashboard, "resolve_waiting_decisions", resolve)
+    monkeypatch.setattr(dashboard_api, "resolve_needs_you", lambda: signals)
+    monkeypatch.setattr("app.instance_config.get_home_dashboard_enabled", lambda request=None: True)
+    client = seeded_app["client"]
+    admin = {"authorization": f"Bearer {seeded_app['admin_token']}", "accept": "text/html"}
+    member = {"authorization": f"Bearer {seeded_app['analyst_token']}", "accept": "text/html"}
+
+    for path in ("/dashboard", "/agents", "/inbox", "/admin/data-packages/new"):
+        response = client.get(path, headers=admin, follow_redirects=False)
+        assert response.status_code == 200
+        boot = _bootstrap(response)
+        assert boot is not None
+        nav = boot["nav"]["admin"]
+        assert nav["attention_pending"] is True
+        assert nav["attention"] == nav["hints"] == {}
+        assert "document_nav;dur=" in response.headers["Server-Timing"]
+        assert "document_shell_cpu;dur=" in response.headers["Server-Timing"]
+    assert calls == []
+
+    overview = client.get("/api/admin/dashboard/overview", headers=admin).json()["rail_waiting"]
+    assert overview["attention"]["/admin/agents"] == 2
+    for path in ("/admin", "/inbox?from=admin", "/admin/data-packages/new?from=admin"):
+        response = client.get(path, headers=admin, follow_redirects=False)
+        assert response.status_code == 200
+        boot = _bootstrap(response)
+        assert boot is not None
+        nav = boot["nav"]["admin"]
+        assert nav["attention_pending"] is False
+        assert {k: nav[k] for k in ("attention", "hints")} == overview
+    assert len(calls) == 3
+
+    assert client.get("/api/admin/dashboard/overview", headers=member).status_code == 403
+    response = client.get("/dashboard", headers=member, follow_redirects=False)
+    boot = _bootstrap(response)
+    assert boot is not None
+    assert boot["nav"]["admin"] is None
+    assert "Server-Timing" not in response.headers
 
 
 class TestFlippedAdminChatOnTheRealApp:

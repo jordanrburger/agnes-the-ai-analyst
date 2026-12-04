@@ -130,13 +130,21 @@ class ChatSessionRow(BaseModel):
     unattended: bool
     answered: bool | None = None
     model: str | None = None
+    model_provider: str | None = None
     agent_model: str | None = None
+
+
+class ChatModelChoiceOption(BaseModel):
+    model: str
+    provider: str | None = None
+    provider_label: str | None = None
 
 
 class ChatModelChoices(BaseModel):
     """``GET /api/chat/models``: the models a person may choose for a conversation."""
 
     models: list[str]
+    choices: list[ChatModelChoiceOption]
     cache_seconds: int
 
 
@@ -145,6 +153,7 @@ class SessionModelResponse(BaseModel):
 
     id: str
     model: str | None = None
+    model_provider: str | None = None
 
 
 class ChatSessionsPage(BaseModel):
@@ -384,15 +393,41 @@ class PrepareStarted(BaseModel):
     started: bool
 
 
+class WithoutPluginsSet(BaseModel):
+    """The conversation continues without plugins until its plugin check can run again."""
+
+    without_plugins: bool
+
+
 class SessionRuntimeUnavailableDetail(BaseModel):
-    error: Literal["session_runtime_unavailable", "session_plugins_changed", "session_awaiting_import"]
+    error: Literal[
+        "session_runtime_unavailable",
+        "session_plugins_changed",
+        "session_plugins_unverifiable",
+        "session_awaiting_import",
+        "agent_deleted",
+    ]
     message: str
+    cause: str | None = None
+    fixed_by: str | None = None
+    actions: list[str] | None = None
 
 
 class SessionRuntimeUnavailableError(BaseModel):
-    """The conversation's runtime cannot start now; ``session_plugins_changed`` means its plugins could not be matched to the caller's current plugin access, ``session_awaiting_import`` that it predates a chat runtime change and its files are not imported yet."""
+    """The conversation's runtime cannot start now; ``session_plugins_changed`` means its plugins could not be matched to the caller's current plugin access, ``session_plugins_unverifiable`` that they cannot be checked now (``cause`` says why, ``fixed_by`` who can fix it, ``actions`` lists what the user can do: ``retry``, and ``continue_without_plugins`` unless the agent is paused), ``session_awaiting_import`` that it predates a chat runtime change and its files are not imported yet. ``agent_deleted`` means the conversation's agent was deleted; the conversation stays readable."""
 
     detail: SessionRuntimeUnavailableDetail
+
+
+class AgentPausedDetail(BaseModel):
+    kind: Literal["agent_owner_deactivated", "agent_deleted"]
+    message: str
+
+
+class AgentPausedError(BaseModel):
+    """The conversation's agent cannot answer: ``agent_owner_deactivated`` means it is paused because its owner's account is deactivated (an admin can reactivate the owner or move the agent to a new owner), ``agent_deleted`` that it was deleted."""
+
+    detail: AgentPausedDetail
 
 
 class MessageTextPart(_StoredRecord):

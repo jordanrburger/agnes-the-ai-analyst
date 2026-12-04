@@ -2624,7 +2624,15 @@ def test_a_refused_session_gets_no_cached_viewer_rows(svc, repos, bq_passthrough
     )
 
     with pytest.raises(SourceAccessRefusal) as exc:
-        read_query(pub, "sessions", level="read", viewer=VIEWER, live=live, http_request=_in_session("sess_pat"))
+        read_query(
+            pub,
+            "sessions",
+            level="read",
+            policy="legacy_snapshot",
+            viewer=VIEWER,
+            live=live,
+            http_request=_in_session("sess_pat"),
+        )
     assert exc.value.reason == "principal_unresolvable"
 
     assert cache.values == cache_before
@@ -2697,7 +2705,15 @@ def test_a_person_still_gets_the_cached_viewer_rows(svc, repos, bq_passthrough, 
     live.refresh_viewer(pub, viewer=VIEWER)
     runs_before = len(runner.calls)
 
-    out = read_query(pub, "sessions", level="read", viewer=VIEWER, live=live, http_request=request_factory())
+    out = read_query(
+        pub,
+        "sessions",
+        level="read",
+        policy="legacy_snapshot",
+        viewer=VIEWER,
+        live=live,
+        http_request=request_factory(),
+    )
 
     assert out["rows"] == [[1]]
     assert len(runner.calls) == runs_before
@@ -2711,7 +2727,15 @@ def test_an_artifact_without_bigquery_is_not_session_checked(svc, repos, bq_pass
     pub = _artifact(svc, repos, mode="viewer")
     live.refresh_viewer(pub, viewer=VIEWER)
 
-    out = read_query(pub, "revenue", level="read", viewer=VIEWER, live=live, http_request=_in_session("sess_pat"))
+    out = read_query(
+        pub,
+        "revenue",
+        level="read",
+        policy="legacy_snapshot",
+        viewer=VIEWER,
+        live=live,
+        http_request=_in_session("sess_pat"),
+    )
     assert out["rows"] == [[1]]
 
 
@@ -2770,7 +2794,7 @@ def test_a_service_mode_shared_snapshot_is_refused_once_passthrough_is_on(svc, r
         live.snapshot(pub, "sessions")
     assert exc.value.reason == "passthrough_path_unsupported"
     with pytest.raises(SourceAccessRefusal):
-        read_query(pub, "sessions", level="read", viewer=None, live=live)
+        read_query(pub, "sessions", level="read", policy="legacy_snapshot", viewer=None, live=live)
 
 
 def test_a_shared_snapshot_over_a_materialized_bigquery_table_is_refused_in_passthrough(svc, repos, live, monkeypatch):
@@ -3825,17 +3849,6 @@ def test_w8_a_cancelled_open_stops_waiting_for_a_query_slot(svc, repos, live, ru
     holder.join(30)
     assert time.monotonic() - started < 10
     assert outs == [[]] and runner.calls == []
-
-
-def test_w9_a_certified_query_with_inputs_is_left_to_the_refresh(svc, repos, live, runner, monkeypatch):
-    from src.artifacts import certified_entries
-
-    pub = _artifact(svc, repos, mode="viewer")
-    monkeypatch.setattr(certified_entries, "reads_inputs", lambda query: query.name == "revenue")
-    lines = {line["name"]: line for line in _direct(live, pub)}
-    assert lines["revenue"]["error"]["code"] == "direct_unsupported"
-    assert lines["regions"]["rows"] == [[1]]
-    assert [call["sql"] for call in runner.calls] == ["SELECT 2 AS n FROM orders"]
 
 
 def test_w10_a_direct_open_keeps_nothing_on_the_server(svc, repos, live, runner, store, cache):

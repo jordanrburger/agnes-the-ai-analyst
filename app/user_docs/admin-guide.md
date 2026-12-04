@@ -728,7 +728,12 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   **Set up sign-in**. The button opens the source to change, or another
   source at the same address that already signs in with OAuth but still
   needs its **Member Access**. People who are not admins, and admins who
-  paused Admin mode, don't see this.
+  paused Admin mode, don't see this. Changing a source to sign people in
+  with OAuth removes any credential an agent had of its own for it: from
+  then on each agent uses its owner's sign-in, so the owner connects once
+  under Settings › Connections. Changing a source's URL, or changing it
+  from OAuth back to a token, also removes agents' own credentials for it,
+  like every other stored credential: the agent's owner sets a new one.
 
   Each source shows its **Last check** on [MCP sources](/admin/mcp-sources),
   on its own page and in `agnes admin mcp source list` / `show`: whether the
@@ -1277,8 +1282,24 @@ its feature is switched on.
 **Search model**, under **Integrations → Advanced settings → Artifact search** in
 [Instance settings](/admin/server-config), picks the model that lets search rank
 by meaning. **BGE-small** and **BGE-M3** are built into {{ brand }} and run on your
-server. **Keboola GPU** is a model service from Keboola: the text of documents and
-artifacts is sent to it.
+server. **Keboola GPU** is a model service run by Keboola.
+
+What is sent to a model server, whether it is Keboola GPU or an address you enter
+yourself:
+
+- **Embedding model address:** the text of documents and artifacts, search
+  queries and, with a bge-m3 model, the Brain's open knowledge questions, source
+  gaps and the memory items compared with them.
+- **Re-ranking model address:** search queries and the text found for them.
+
+Instead of typing an address, you can pick an **Embedding model provider** and a
+**Re-ranking model provider** from the **Other compatible service** providers on the **AI**
+page, so a model server is entered once. {{ brand }} then calls the provider's
+address with the provider's own key, never the search key, and sends no key when
+none is saved. The server receives the same as above. A typed address wins over
+the picked provider, and you still choose the model name. A provider that only
+search uses needs no models listed, and {{ brand }} refuses to remove or retype a
+provider while search uses it.
 
 **Keboola GPU** is greyed out until whoever runs your server switches it on and
 enters the service's details. The line under it says which of the two is missing,
@@ -1293,8 +1314,7 @@ When you choose it and save, {{ brand }} fills in these settings for you:
   sets them, otherwise the defaults
 
 They replace what you had there. Your built-in model stays as it was, and notes,
-company memory and session analysis keep using it, so their text stays on your
-server.
+session analysis and company memory search keep using it.
 
 The one thing left for you is the access key. This page has no field for it. A
 super admin stores it from the command line:
@@ -1312,6 +1332,32 @@ If the service's setup changes on the server, the page no longer shows
 **Keboola GPU** as selected, while {{ brand }} still calls what it filled in.
 Choose **Keboola GPU** again to take the new details, or choose a built-in model
 to stop.
+
+### Decision model
+
+A decision model is a small model your organization runs on its own GPU that
+answers yes or no questions about a text with a probability. {{ brand }} can use
+one for two jobs, each chosen on its own in Admin › Server config:
+
+- **What scores messages for the fast path**: the decision model instead of the
+  built-in embedding classifier decides which messages look like a correction,
+  so those conversations are analysed at once.
+- **What scores sessions** (session sensitivity, built-in rater): the decision
+  model instead of the AI model rates each piece of a session. It costs nothing
+  in AI spend. Its probabilities differ from the AI model's, so set each
+  category's threshold for it when you switch.
+
+Set **Decision model address** (a server with Kev's `/v1/systemone` API, for
+example Kev's own `kev.serve`) and **Decision model name**. A super admin stores
+the access key from the command line with `agnes admin decision-model-key set`
+and checks it with `agnes admin decision-model-key status --check`. The server's
+host must be on the deployment's model host allowlist. Messages and session
+pieces are sent to it.
+
+When the decision model cannot be reached, the fast path skips those messages
+and says why in [Loop health](/admin/improvement/health); the conversation is
+still analysed after it goes quiet. Sessions it could not rate stay unread by
+others and are tried again.
 
 ### Daily AI budget per person
 
@@ -1389,7 +1435,8 @@ Under the list, the area says which model does what:
   and checks. It does not change chat.
 - **Model for chat** depends on the chat engine of your instance. On the
   Copilot engine it is a picker whose first option is **Automatic**:
-  {{ brand }} picks the light, standard or heavy tier for each message. The
+  {{ brand }} picks the light, standard or heavy tier for each message. All
+  three tiers are Claude Opus 5.5 until you set them to other models. The
   other options are models of your other providers; picking one runs every
   conversation on that one model. An agent set to its own model keeps it. On the
   other engines it is one line that says which model chat runs on, if
@@ -1399,8 +1446,11 @@ On the Copilot engine the rest of chat's model settings are in the **Chat
 models** group under **Advanced settings**: the model for agent runs, the
 three models **Automatic** picks from (for simple messages, harder work and
 the hardest work), the reasoning efforts and **Models people can choose**.
-They moved there from **Server & operations**. Every picker offers only the models chat can run
-now. A model that needs a switch that is off shows greyed out with the switch
+Every picker offers the models chat can run now. To offer the same model
+from multiple gateways, first add it to **Models people can choose** and
+then add the second gateway. People can choose a provider for the model
+in each conversation. Use a unique model ID for a fixed default, agent
+model or server route. A model that needs a switch that is off shows greyed out with the switch
 to turn on, and a saved model that no provider serves any more stays shown as
 the current value until you pick another. The area's summary at the top names
 what {{ brand }}'s own work runs on and what chat runs on.
@@ -1482,9 +1532,9 @@ ignored:
   an agent on the Copilot chat engine can also run on a model from an OpenAI
   or OpenAI-compatible named provider, or on a model that is not Claude from a
   Google Cloud (Vertex) one, which needs no key: set that model as the agent's
-  model. The
-  provider's optional `reasoning_effort` setting (`low`, `medium` or `high`)
-  is sent with those calls; leave it out for a model that takes none. To run
+  model. Set the provider's **Reasoning effort** to **Off** to request that a
+  model that supports it disable reasoning, for example Qwen behind LiteLLM.
+  **Automatic** leaves the provider's reasoning effort unset. To run
   every conversation that has no model of its own on such a model, enter it as
   **Copilot conversation model** (chats with people) and **Copilot work
   model** (agent runs without a person) in the **Chat** group. Those
@@ -1568,7 +1618,13 @@ can be compared.
 
 The graph can be built from the documents of any Collection, not only from a
 SharePoint connection. Turn on **Extract facts from documents** and the knowledge
-graph in **Server configuration**, save an ontology, then run
+graph in **Server configuration** and save an ontology. From then on every 10
+minutes runs start for Collections shared with a group that have new or
+changed documents, including all documents already there when you turn it on.
+No further run is started while two Collection runs are waiting or running.
+Private Collections (such as a chat upload nobody shared), Collections that a
+SharePoint connection feeds and managed document Collections are left out. To
+start a run yourself, use
 `agnes admin graph collection extract <collection-id>`. Only documents that are
 new or changed since the last run are read, a plain upload counts as a document,
 and the daily spend cap still applies. A Collection that a SharePoint connection
@@ -2207,12 +2263,12 @@ These are estimates from one measured instance of about 370,000 files. Watch the
   an estimate of the analysis cost. The page header shows how many sessions are waiting
   to be analyzed. Beside the success rate, **model opinion only** says how many
   verdicts rest on the model's reading alone, with no feedback, outcome or
-  recorded error behind them. With the `brain_use_metric` switch on, the
+  recorded error behind them. The
   Overview tab also shows **Brain definitions**: of the conversations where a
   metric, glossary entry or organisation memory item from the Brain applied,
   the share where the answer used it without a problem, the task succeeded and
   the person did not react negatively (**Used and accepted**), split by kind.
-  Only conversations analysed while the switch is on count. A failed conversation in
+  Only conversations analysed with this check count. A failed conversation in
   which the assistant rightly withheld what was asked (someone's private
   information, a credential, or something your rules forbid) is a **Correct
   Refusal**: it leaves the success and failure rates, the Analyzed tile says how
@@ -2416,9 +2472,7 @@ conversations in a week never read as a swing. Since launch starts on the
 same range sets the trend column of the Conversation Taxonomy.
 
 To keep a record of how adoption grew, for example at launch, after two months
-and after three, turn on **Save session analysis snapshots** under Session
-analysis in [Instance settings](/admin/server-config). **Snapshots** then
-appears below Success over time:
+and after three, use **Snapshots** below Success over time:
 
 - **Take snapshot** saves, as of now or of a day you pick, how many
   conversations there were and how many people had them, and the success rate,

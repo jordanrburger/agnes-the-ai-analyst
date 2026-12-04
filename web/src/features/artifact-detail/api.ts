@@ -109,6 +109,8 @@ export const KEYS = {
   shareGroups: ['artifact-detail', 'share-groups'] as const,
   codeReview: (id: string) => ['artifact-detail', id, 'code-review'] as const,
   watches: (id: string) => ['artifact-detail', id, 'watches'] as const,
+  spaces: (id: string) => ['artifact-detail', id, 'spaces'] as const,
+  spaceMembers: (id: string) => ['artifact-detail', id, 'space-members'] as const,
 }
 
 export const artifactDetailApi = (api: ApiClient) => ({
@@ -514,6 +516,17 @@ export const artifactDetailApi = (api: ApiClient) => ({
   ) =>
     unwrap(
       api.PATCH('/api/artifacts/{artifact_id}/comments/{thread_id}', {
+        params: { path: { artifact_id: id, thread_id: threadId } },
+        body,
+      }),
+    ),
+  reactToComment: (
+    id: string,
+    threadId: string,
+    body: { comment_id: string; reaction: 'up' | 'down' | 'heart' | null },
+  ): Promise<CommentThread> =>
+    unwrap(
+      api.PUT('/api/artifacts/{artifact_id}/comments/{thread_id}/reactions', {
         params: { path: { artifact_id: id, thread_id: threadId } },
         body,
       }),

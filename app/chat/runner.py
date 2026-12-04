@@ -473,6 +473,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "artifact_watch_channel_list",
         "artifact_watch_list",
         "artifact_webhook_list",
+        "brain_overview",
         "brain_score_compare",
         "brain_score_run_show",
         "brain_score_sets_list",
@@ -3125,6 +3126,8 @@ def _agnes_mcp_servers() -> dict:
         # ``user`` home the manager seeds into the runner process).
         "HOME": os.environ.get("HOME", "/home/user"),
     }
+    if os.environ.get("AGNES_HARNESS") == "copilot":
+        env["AGNES_HARNESS"] = "copilot"
     if _action_mode_active():
         env[_ACTION_MODE_ENV] = "1"
         if os.environ.get(_STEP_WEB_HOSTS_ENV, "").strip():

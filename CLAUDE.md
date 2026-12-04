@@ -45,7 +45,7 @@ structure (a type, a guard in CI) before it becomes another rule —
    A new repository is `src/repositories/<name>_pg.py`, a schema change is an
    Alembic revision, an existing DuckDB↔Postgres pair changes on both sides in
    the same PR, and repositories are reached through their `*_repo()` factory —
-   registry and schema ratchets, `tests/test_backend_split_guard.py` · [`docs/migrations.md`](docs/migrations.md#adding-a-pg-only-feature-post-a3).
+   registry and schema ratchets, `tests/test_backend_split_guard.py` · [`docs/migrations.md`](docs/migrations.md).
 5. **Configuration is changed live.** A new setting is an `instance.yaml` key
    and a new secret a vault row, both read on every call, so an admin changes
    them without a restart; no new environment variable —
@@ -61,9 +61,9 @@ structure (a type, a guard in CI) before it becomes another rule —
    posture, so access and audit coverage are decided per route — `tests/test_route_auth_guard.py`,
    `tests/test_audit_catalog.py`, `tests/test_audit_route_posture.py`, `tests/test_audit_read_posture.py` ·
    [`agnes-rbac`](.claude/skills/agnes-rbac/SKILL.md), [`audit.md`](.claude/skills/agnes-conventions/references/audit.md).
-8. **Coupled surfaces change together** (DuckDB↔Postgres pairs, REST × CLI ×
-   MCP, docs, smoke), per the sync-map, because a half-changed surface ships a
-   silent gap — `scripts/verify_syncmap.py` plus review · [`CONTRIBUTING.md`](CONTRIBUTING.md#sync-map).
+8. **Coupled surfaces change together** (DuckDB↔PG pairs, REST × CLI × MCP,
+   docs, smoke, `tests/remote`), per the sync-map, since a half-changed surface
+   ships a gap — `scripts/verify_syncmap.py` plus review · [`CONTRIBUTING.md`](CONTRIBUTING.md#sync-map).
 9. **Nothing customer-specific in shipped files.** Everything `.dockerignore`
    keeps reaches every customer, including this file — review by
    `agnes-reviewer-rules` · [`CONTRIBUTING.md`](CONTRIBUTING.md#shipped-content).
@@ -119,7 +119,7 @@ structure (a type, a guard in CI) before it becomes another rule —
 | `connectors/**`, the `extract.duckdb` contract, a new data source | [`agnes-connectors`](.claude/skills/agnes-connectors/SKILL.md), [`connector.md`](.claude/skills/agnes-conventions/references/connector.md), [`docs/architecture.md`](docs/architecture.md#extractduckdb-contract). `connectors/jira/file_lock.py` is stable infrastructure: leave it alone. A SharePoint test tenant: [`sharepoint-test-tenant`](.claude/skills/sharepoint-test-tenant/SKILL.md) (explicit only). |
 | `src/orchestrator.py`, `src/db.py`, `_remote_attach`, `sync_state` | [`agnes-orchestrator`](.claude/skills/agnes-orchestrator/SKILL.md), [`docs/architecture.md`](docs/architecture.md#syncorchestrator), [`_remote_attach` gate](docs/architecture.md#_remote_attach-table-optional), [`remote-table-support.md`](.claude/rules/remote-table-support.md) |
 | Remote query routing (`src/remote_engines.py`, `app/api/query.py`, `connectors/databricks/remote.py`) | [`docs/architecture.md`](docs/architecture.md#remote-query-engines), [`docs/admin/query-modes.md`](docs/admin/query-modes.md) |
-| `src/repositories/**`, `src/db_pg.py`, `migrations/**` | [`repo-parity.md`](.claude/skills/agnes-conventions/references/repo-parity.md), [`migration.md`](.claude/skills/agnes-conventions/references/migration.md), [`docs/migrations.md`](docs/migrations.md) |
+| `src/repositories/**`, `src/db_pg.py`, `migrations/**` (also cherry-picks, side branches) | [`repo-parity.md`](.claude/skills/agnes-conventions/references/repo-parity.md), [`migration.md`](.claude/skills/agnes-conventions/references/migration.md), [`docs/migrations.md`](docs/migrations.md) |
 | `app/api/**`, `app/auth/**`, a new `ResourceType` | [`agnes-rbac`](.claude/skills/agnes-rbac/SKILL.md), [`endpoint-rbac.md`](.claude/skills/agnes-conventions/references/endpoint-rbac.md), [`audit.md`](.claude/skills/agnes-conventions/references/audit.md), [`docs/RBAC.md`](docs/RBAC.md) |
 | Row-level table policies | [`docs/table-access-policies.md`](docs/table-access-policies.md) |
 | A setting, secret or feature switch | [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md#adding-a-configuration-value-or-secret), [`docs/feature-flags.md`](docs/feature-flags.md) |

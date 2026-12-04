@@ -4,6 +4,7 @@ import { useId, useState, type ReactNode } from 'react'
 import { GroupHeading, ListRow, ListSearch, Note, StateView } from '../../patterns'
 import { matchesAllTerms, QUICK_FILTER_THRESHOLD } from '../../patterns/quickFilter'
 import { DialogShell } from '../../patterns/DialogShell'
+import { useBrand } from '../../brand'
 import { isNetworkError, type EditorApi, type PageItem } from './api'
 import { creationWarning, draftKey, liveSubpages, type SwitchResult } from './pages'
 import { MovePageDialog } from './MovePageDialog'
@@ -48,6 +49,7 @@ export function PageNavigator({
   onMovingChange?: (page: PageItem | null) => void
 }) {
   const template = useRouteContext({ from: '__root__' }).bootstrap.artifacts?.edit_prompt
+  const brand = useBrand()
   const titleId = useId()
   const [creating, setCreating] = useState(false)
   const [title, setTitle] = useState('')
@@ -139,7 +141,11 @@ export function PageNavigator({
                 key={page.id}
                 title={page.title}
                 sub={
-                  !markdown ? 'HTML page, edited with Agnes' : marked(page.id) ? 'Draft' : undefined
+                  !markdown
+                    ? `HTML page, edited with ${brand.full}`
+                    : marked(page.id)
+                      ? 'Draft'
+                      : undefined
                 }
                 muted={!markdown}
                 selected={currentPageId === page.id}
@@ -182,7 +188,7 @@ export function PageNavigator({
           tone="warn"
           action={
             askHref
-              ? { label: 'Edit with Agnes', onClick: () => window.location.assign(askHref) }
+              ? { label: `Edit with ${brand.full}`, onClick: () => window.location.assign(askHref) }
               : undefined
           }
         >

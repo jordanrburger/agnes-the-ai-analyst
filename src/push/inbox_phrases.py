@@ -58,6 +58,7 @@ PHRASES: dict[str, Phrase] = {
     "artifact_public_link_admin_off": Phrase(ARTIFACTS, "A public link was turned off"),
     "artifact_code_review": Phrase(ARTIFACTS, "Needs a review"),
     "workflow_task": Phrase(WORKFLOWS, "Needs your answer"),
+    "workflow_message": Phrase(WORKFLOWS, "A message for you"),
     "workflow_approval": Phrase(WORKFLOWS, "Needs your approval"),
     "workflow_approval_denied": Phrase(WORKFLOWS, "An approval was denied"),
     "workflow_consent_request": Phrase(WORKFLOWS, "Asks for your consent"),

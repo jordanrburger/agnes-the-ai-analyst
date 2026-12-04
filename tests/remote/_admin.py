@@ -47,6 +47,10 @@ def feature_flags(admin: RemoteClient) -> dict[str, dict[str, Any]]:
     return {str(row.get("name")): row for row in rows if isinstance(row, dict)}
 
 
+def agent_chat_setup_on(admin: RemoteClient) -> bool:
+    return (feature_flags(admin).get("agent_chat_setup") or {}).get("effective") is True
+
+
 def known_field(admin: RemoteClient, section: str, field: str) -> dict[str, Any]:
     fields = (server_config(admin).get("known_fields") or {}).get(section) or {}
     entry = fields.get(field)

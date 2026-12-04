@@ -13,6 +13,7 @@ from app.api.workflows_authority import WorkflowCheckOut, _viewer
 from app.artifacts import access as pub_access
 from app.artifacts.access import human_id, require_artifact_level
 from app.auth.dependencies import get_current_user, require_person_credential
+from app.instance_config import get_instance_brand_short, with_brand
 from src.audit_helpers import log_safe
 from src.workflows import reconcile as reconcile_rules
 from src.workflows.engine import console
@@ -569,11 +570,12 @@ _FAILURE_BY_CODE = {
     "not_authorized": "The owner no longer had the access it needs.",
     "workflow_paused": "The workflow was paused.",
     "feature_disabled": "Workflows were switched off.",
-    "job_link_irreconcilable": "Agnes lost track of the job it started.",
+    "job_link_irreconcilable": "{brand} lost track of the job it started.",
     "job_stop_unconfirmed": "A job it started could not be confirmed stopped.",
     "step_network_unavailable": "A network a step needs was not reachable.",
-    "ticks_lost": "Agnes stopped while working on it three times in a row.",
+    "ticks_lost": "{brand} stopped while working on it three times in a row.",
     "blocked_too_long": "It stayed blocked for too long.",
+    "activation_replaced": "Another version was activated, or the workflow was deactivated, while it was open.",
     "not_sent": "An email or an update to a connected tool did not go out after 4 tries.",
     "nested_version_moved": "The nested workflow it runs now has another active version.",
     "step_budget_reached": "It reached its budget.",
@@ -587,14 +589,14 @@ def failure_reason(run: dict) -> str | None:
         return None
     code = run.get("error_code")
     if code in _FAILURE_BY_CODE:
-        return _FAILURE_BY_CODE[code]
+        return with_brand(_FAILURE_BY_CODE[code])
     error = run.get("error") or ""
     if "approval denied" in error:
         return "An approval was refused."
     if "approval expired" in error:
         return "An approval ran out."
     if error.startswith("the engine could not process"):
-        return "Agnes could not process the run."
+        return f"{get_instance_brand_short()} could not process the run."
     return "A step failed."
 
 

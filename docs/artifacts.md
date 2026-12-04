@@ -705,6 +705,23 @@ Mark as final records that the current published version has completed a creatio
 
 An owner webhook can explicitly subscribe to `final` while this feature is enabled. A committed Draft-to-Final transition queues an existing signed `artifact.changed` delivery with `kinds: ["final"]`, `status: "final"` and the `version_number` captured at that transition. Re-saving Final or publishing a later update does not repeat the phase-completion event. Existing `version` subscriptions can observe later updates. Defaults are unchanged, and ordinary reader watches do not subscribe to this event. Deliveries use the existing best-effort enqueue and retry pipeline; consumers must deduplicate by event identity and fetch the specified version rather than assume the head is unchanged. No Library or external catalog publisher is installed by enabling the feature.
 
+#### Brain Artifacts
+
+A Final artifact can be added to the Brain as a Brain Artifact: listed on its Brain's page and ranked first in artifact search, with its description. Nothing is pushed into sessions, and no facts are extracted from it. Needs `brain_pages` and corporate memory (`brain.available()`); otherwise Final behaves as before.
+
+State lives in four `artifacts` columns from revision `261203_artifact_brain`: `brain_state` (`added`, `declined` or null; a check constraint), `brain_changed_at`, `brain_changed_by` (a user id, or `backfill`) and `brain_domain_id`. The partial index `ix_artifacts_brain_added` covers `brain_state = 'added'`.
+
+- Final adds through `ArtifactsService._write_settings` (`brain` and `brain_description` in the settings body, `agnes artifact settings --status final [--no-brain] [--description]`, MCP `brain`); there is no second write path. The CLI and agents add unless told not to; the web window asks first.
+- A description edited in the window replaces the head version's summary. An artifact without a summary cannot be added by the backfill.
+- Moving to Draft or trash clears the state. Removing by hand sets `declined`, so the backfill skips it; adding again by hand is allowed.
+- Only the owner or an admin adds. Removing is also open to a Domain Owner of its domain. An editor's add returns HTTP 200 with `result: "owner_only"` and the Final transition still applies. Re-sending Final to an artifact already Final changes nothing.
+- The domain is chosen after commit by word matching of title and summary against the domain profiles; the owner does not choose it.
+- `PUT /api/artifacts/{id}/brain` with `{added, description?}` adds or removes (`BrainOut`: `state`, `result`, `domain_label`, `listed_on_brain_page`, `description`, `message`). Detail and list rows carry `brain_state`, `brain_domain_label`, `can_add_to_brain`; detail also `can_remove_from_brain` (owner, admin with private-content reach, or a Domain Owner of the artifact's domain) and `brain_available`, which the web bootstrap sends as `artifacts.brain_available`.
+- `in_brain` on `GET /api/artifacts`, MCP `artifact_list` and `agnes artifact list --in-brain|--not-in-brain` filters; Brain Artifacts rank above equal matches.
+- `POST /api/admin/brain-artifacts/backfill` (`{limit 1..100, dry_run}`, admin only; `agnes admin brain-artifacts backfill`) adds Final artifacts that have a summary and no Brain decision, oldest first, and reports `added`, `skipped_no_description` and `remaining`.
+- Audit events `artifact.brain.add` and `artifact.brain.remove`.
+- The Brain page lists a Brain Artifact in a "Brain Artifacts" group only when everyone who reads that Brain can open it (`src/brain_pages/brain_artifacts.py`). The Brain identity cannot itself read an artifact shared with Everyone or with a domain's groups, so `Spaces.curate` and `Spaces.curation` (`brain_admission` in `src/artifacts/spaces.py`) accept such a member into a Brain Space only when the actor is the Brain identity, the Space has origin `brain` and belongs to that audience, and `covers()` holds again at write time; every other actor, Space and member keeps the read check, and readers still see each member locked or hidden by their own level.
+
 **Removing is always allowed; adding is limited.** A group the caller cannot
 share into — one an Admin or a previous owner added, that the owner is not a
 member of — is *foreign*. The owner may always take it away: its row on the
@@ -950,8 +967,9 @@ entries get that run-time check, as before. Any server configuration save in any
 turning the switch off and on included, empties the kept query sets.
 
 **Direct open of a per-reader report.** With `artifact_live_direct` on, the
-manifest of a `viewer` report whose queries read no MCP fetches and no
-certified inputs carries `direct: true`, and the helper opens it with one
+manifest of a `viewer` report whose queries read no MCP fetches carries
+`direct: true` (a report whose certified inputs sit next to passthrough
+BigQuery tables is left out too), and the helper opens it with one
 request, `POST /p/{share}/data/query` with `{queries: [names], generation}`,
 instead of a snapshot read per query, a progressive refresh and its polling.
 The route takes the data token (`_DATA`, never the anonymous public-snapshot
@@ -986,8 +1004,75 @@ ends; an answer nobody takes for the query timeout stops it the same way. The an
 (`X-Accel-Buffering: no`): one line per query in the order they finish,
 `{name, generation, columns, rows, row_count, truncated, refreshed_at, ms}` or
 `{name, generation, error: {code, status, message}}`, then
-`{done: true, generation}`. A query over MCP fetches or with certified inputs
-answers `direct_unsupported` and the helper reads it through a refresh. With the
+`{done: true, generation}`. A line of a verified-metric or certified entry also
+carries `verification`, before `rows`, with the same fields and values the
+snapshot of a refresh carries for that reader and query (status, reason, kind,
+attribution, check health, missing columns, `data_as_of`, `expires_at`,
+`checked_at`, `data_mode: viewer`), except that `result_id` is `null`; a plain
+sql line carries none, so its bytes are unchanged.
+
+**The label of a direct line.** The chip comes from the same evaluator a
+refresh's snapshot uses (`verified_metrics.evaluate`, `certified_entries.evaluate`):
+the evidence is built during the run instead of being read from a stored
+result. Before the query runs the core reads the source versions, after it the
+invalid-time count of a metric whose time column is cast and the versions
+again, and it keeps the run's row scope, so a changed source, a remote or
+unknown table, invalid time values, rows narrowed by access policies
+(`verified_narrowed`) and stale data (`data_too_old`, from the data's age and
+the approval's `max_age_s` or the certified 26 hours) give the labels a
+refresh gives; a certified entry with inputs keeps its input fetch time and
+missing columns. Only the requirement of a stored result is replaced, by a
+successful result of this request: the approval, the metric definition, the
+certification and its lock, the check health and the governance setting are
+read again when the label is evaluated, outside the request's caches, so a
+revocation during the run is never covered by what the run captured. A label
+that withholds rows (a revoked approval or certification, a changed
+definition) turns the line into a `metric_lapsed` or `certified_query_lapsed`
+error line without rows, with the lapse in `reason`. The helper takes a direct
+line's missing input columns into the freshness it reports, so the status bar
+names them as it does after a refresh. The label is taken from the line actually sent: a
+line refused for its size carries none. A query over MCP fetches, or one with certified
+inputs asked with reader filters or parameters, answers `direct_unsupported` and
+the helper reads it through a refresh.
+
+A certified query entry with MCP inputs runs in the same request. Inside the
+query slot it already holds, the core makes the checks a refresh makes before
+it fetches (the certification and its lapses, the inputs switch, a person's
+own sign-in, each input's admission and the tables and remote rule with the
+input names left out), fetches the inputs as the reader bound to the entry's
+parameters, and passes them to the query as relations. An identical input call
+of two queries of one request goes out once (the refresh's run-level sharing,
+keyed by source, credential, tool, arguments and reader); nothing is shared
+with another request or reader. At the last moment, after the query ran, its
+label was evaluated and its line was encoded, the certification, the reader's
+admission and the binding (reader, certification, definition, parameters,
+inputs switch, connection and tool revisions) are checked again without any
+cache, together with the checks a refresh makes before serving such a result:
+the reader's access to the tables and their policy revisions
+(`access_changed`) and the report's share generation, data mode and head
+version (`report_changed`); a change refuses the line instead of sending its
+rows. Eligibility is checked again when the query runs, so a hand-made request
+that names such a query on a report the manifest does not offer directly (MCP
+fetches, passthrough BigQuery) gets `direct_unsupported` for it.
+A refused input refuses only its own line, with the refresh's reason as the
+code (`input_needs_connection`, `input_forbidden`, `input_failed`,
+`binding_changed`, ...; a lapse answers `certified_query_lapsed` with the lapse
+in `reason`), and the other queries still answer. A refusal a refresh shows
+as a notice (a connection to make, no access, the source unavailable, the
+daily limit) also carries the refresh's `refusal` object, with the source id
+and connect link for a missing or rejected connection, which the helper puts
+on that query in its freshness so the status bar offers the same reconnect
+link. A reader who leaves while the inputs are fetched starts no SQL for that
+query once the fetch returns; the view-as and
+person-session rules still refuse the whole request. Nothing is written for
+the reader: no `artcert:` entry, row key or lease. The difference to a refresh
+is that a transient input failure answers its failure instead of carrying
+earlier rows forward, because there are no earlier rows on the server. Its
+line carries the verification a refresh shows for it, missing input columns
+included. With the switch off, a report with certified inputs refreshes
+exactly as before.
+
+With the
 switch off, or for a report that is not per-reader, the route answers
 `404 direct_unavailable`. The helper keeps the results in page memory for the
 rest of the visit, ignores lines of another generation, falls back to the
@@ -1024,9 +1109,10 @@ serving it, table access and access policies first (`access_denied`), then a
 metric whose approval lapsed (`metric_lapsed`) or whose owner removed that
 filter dimension meanwhile (`filter_not_allowed`); each gives an error line and
 no rows. Its line adds `item` (its position in `queries`) and
-`filters`, the echo `/runs` returns (`{filters, time_range}` or `{params}`); it
-carries no verification, evidence or SQL, and the components draw no
-verification chip for it. Nothing is stored: no filtered cache entry, no run
+`filters`, the echo `/runs` returns (`{filters, time_range}` or `{params}`),
+and a metric variant's line carries the `verification` `/runs` returns for the
+same filters (with `result_id` `null`), so the components draw the chip they
+draw for a `/runs` result; it carries no evidence or SQL. Nothing is stored: no filtered cache entry, no run
 key, no result record. Each variant that runs charges one unit of the reader's
 own daily count of direct filtered runs (`max_refreshes_per_day` per reader and
 artifact, kept apart from the count of direct opens, so filtering can never use
@@ -1076,10 +1162,11 @@ lives in one module, `src/artifacts/compute.py` (`ArtifactCompute`); the
 reader host's `POST /p/{share}/data/query` is a transport over it that keeps
 only the host scope, the data token, the 64 KiB body read, the mapping of the
 core's refusals to HTTP and the NDJSON stream with its disconnect check. A
-caller hands the core a `ComputeContext`, which only two constructors build:
+caller hands the core a `ComputeContext`, which only three constructors build:
 `ComputeContext.for_reader` takes the `DataContext` a verified data token
-produced (any other object is refused) with its HTTP request, and
-`ComputeContext.in_process` takes an artifact, a user and an explicit origin,
+produced (any other object is refused) with its HTTP request,
+`ComputeContext.for_agent` takes an authenticated main-origin agent read (see
+below), and `ComputeContext.in_process` takes an artifact, a user and an explicit origin,
 either `SessionOrigin` with the id of a chat session or `PersonOrigin`, which
 `PersonOrigin.for_user` gives only to a plain signed-in person, never to an
 agent, channel or data-app principal or a co-session reader. The core trusts
@@ -1110,10 +1197,11 @@ unchanged and carries, for in-process callers only, when it was computed, its
 admission, queue, buffer, slot and run times, its definition (artifact,
 rendered version, query, variant run key, a hash of the SQL that actually ran,
 the certified query or approved metric id it ran) and a verification label
-(`verified`, `unverified` or `lapsed` with a reason) taken from that run's own
-resolution and from the line actually sent: a line refused for its size or
-failing to encode is never labelled verified, and a definition that cannot be
-built leaves the line unchanged with an `unverified` label. Only the
+(the status and reason of the line's `verification`, `sql_entry` for a plain
+sql line, the lapse of a certification that moved while it ran) taken from the
+line actually sent: a line refused for its size or failing to encode is
+`unverified` with reason `refused`, and a definition that cannot be built
+leaves the line unchanged with an `unverified` label. Only the
 `interactive` lane runs; the `background` lane is refused until a later change
 adds it. `tests/test_artifact_compute_guard.py` keeps it the only path: it
 reads every production module and fails on any reference, under any import
@@ -1122,11 +1210,142 @@ form, receiver or `getattr` literal, `self` in a class other than
 not derive from `LiveDataService`, to `_run`, `_resolve_executable`,
 `_viewer_entry` or `runner.run` outside the existing legacy call sites, to the
 core's private steps, or to `ComputeContext`, `ComputeRun`, the origins,
-`compute` or `compute_one` outside the reader host transport. The same guard
+`compute`, `compute_one` or `for_agent` outside the reader host transport and the agent read in `agent_access`. The same guard
 requires every service built for a consumer that can reach a reader's cached
 results to name that consumer; `agnes_artifact_viewer_ledger_accesses_total`
 then counts each read and write of a per-reader cache key by consumer, the
 measure that later changes bring to zero ([observability](observability.md)).
+
+**Agent reads through the core.** With `artifact_live_direct` on, the agent
+surfaces read a `viewer`-mode report through the core instead of the kept
+per-reader result: `GET /api/artifacts/{id}/data/{name}` (CLI `agnes artifact
+query`, MCP `artifact_query`, and the chat tools that call them through MCP)
+and `POST /api/artifacts/{id}/data/{name}/runs` (filters and parameters).
+`src/artifacts/agent_access.py::read_query` takes an explicit read policy:
+the REST route passes `fresh_when_enabled` with `HttpOrigin(request)`, while
+Home pins pass `legacy_snapshot` and keep the kept result
+until their own migration (Home reads each artifact pin through its own route,
+`GET /api/me/home/pins/{pin_id}/value`, and each Add a number preview through
+`GET /api/me/home/candidates/{artifact_id}/{name}/value`, never through the
+agent data route, so loading Home or browsing the gallery spends no opens and
+never meets the admission cap); `purpose="agent"` is
+attribution only, and a fresh read without a stated origin is refused (no
+person origin is ever derived from a missing request or an agent's owner).
+The stated origin also drives a read that falls back to the kept-result path:
+its request (`HttpOrigin`) or chat session (`SessionOrigin`) is what the
+person-session rule checks there.
+
+**Chat grounding through the core.** With the switch on, a Pick or Region in a
+chat session on a report the core can compute
+(`agent_access.py::chat_query`, the same eligibility as the agent read) computes
+each selected query once with `compute_one(..., purpose="chat")` and
+`ComputeContext.in_process(..., origin=SessionOrigin(session_id), level=level)`
+(the stated level makes a certified-input query's delivery re-check the version
+the reader is served, `as_seen_at` at that level, as `for_agent` does), after the
+existing target, level, audience-parity and bound-version hold checks, and only
+when the viewer is the conversation's only reader (`audience.readers_of` of the
+viewer and the session's readers, agent owners included, is exactly the viewer;
+otherwise `audience_exceeded`). A failed eligibility check answers `unavailable`,
+never the kept result. The same
+answer feeds the grounding rows and the picked cell's verdict (`number_trace.locate`
+then `answer`); the ledger is never read on this path, and a refusal or failed
+computation drops the query and refuses the cell instead of falling back to a kept
+result. The cell is placed only by its key or a single row (a frame result id is
+ignored, and an unkeyed cell recorded at a row other than the first stays
+`ambiguous`, `row_not_bound`), and a query readers can filter or run with their own
+values stays `ambiguous` (`variant_not_bound`), because the binding carries no
+filters, and so does a cell on a page of another version than the one computed
+(`version_not_served`). `purpose="chat"` asks both holds read-only, so a frame message requests no
+security review. The block says the rows were freshly computed for this reader at
+the computation time, and a mismatch reads as the current data differing from the
+page. `GET /p/{share}/numbers` without a result id lists no kept numbers on such a
+report and explains that the report computes the reader's numbers on open.
+The route builds its context with `ComputeContext.for_agent`, which takes the
+artifact as `as_seen_at` resolved it once (the served version, so the hold,
+the manifest and the run name the same version), the actual head separately
+(for the current version's review), the caller's resolved level and the
+request, and refuses an agent, co-session, channel or data-app
+principal; `read_query` refuses those with `403 principal_not_supported`
+before anything runs, and the public-link parity check
+(`_require_reader_data_parity`, rotated share ids included) runs before it in
+the route. The core then applies the hold, view-as, the person-session rule
+of the request (a chat session carried through the MCP self-call included),
+admission and the charge exactly as for the reader host.
+
+Only a report the core can compute takes the fresh path, the same predicate
+that offers the direct open (`certified_input_live.direct_eligible`): a
+report with MCP tool fetches, or with certified inputs over passthrough
+BigQuery, keeps the kept-result path for agents until a later change, and its
+ledger accesses count under the `agent_unsupported` consumer instead of
+`agent_access`. Plain SQL over passthrough BigQuery is computed on read, as the
+reader host's direct open computes it. The core re-checks every line's table
+access and access policies after the run, outside the refresh auth cache, for
+base queries as for variants, so access revoked while a query runs sends no
+rows on either surface. Before delivering a certified-input line the core
+re-reads the artifact and compares the version the caller is entitled to now
+(`ComputeContext.entitled`: the reader version on the reader host, `as_seen_at`
+for an agent) and its share generation and data mode with what ran, so an
+approved version behind a pending head delivers and a served version that
+moves during the run is refused (`report_changed`). The plain SQL path checks
+the cancel event right before the runner, so a caller who left before the SQL
+started never runs it; a statement already running in the engine is not
+interrupted. The fresh answer has the `ArtifactQueryResult` shape:
+rows, columns, `row_count` and `truncated` from the line; `verification` the
+core's projection for the line (`ComputeMeta.projection`: the transient
+evaluation on a certified or metric line, else the projection of the line's
+label, `sql_entry`, `refused` or the lapse it carried), forwarded unchanged and
+omitted when the core has none; `refreshed_at` the computation time of a
+success and null on a failure; `as_of` the certified or approved `data_as_of`
+where known, else the computation time; `run_date` the UTC date the core
+resolved the query's parameters and relative dates with (`ComputeMeta.run_date`,
+the one timestamp the core passes to resolution, metric relative dates included);
+timing from this attempt; `error_connection` from the refused connection; no
+`stale_seconds`, `due`, `stale`, `attempt` or `verification_detail`. Errors: admission busy is `429
+direct_open_busy`, a spent daily allowance `429 direct_open_quota_exhausted`
+(or `filtered_runs_quota_exhausted` for runs) with its reset hint, no query
+slot in time `503 query_slots_busy`, a caller who leaves `409
+compute_cancelled`, a held version `409`, a row cap `422 row_cap_exceeded`
+and a byte cap `413 result_too_large`; an executed query that fails answers
+`200` with `error` and no rows. One fresh read is one open on the caller's
+daily count for the report, shared with the reader host; there are no free
+repeat reads, and a retry after a lost response computes and charges again.
+A fresh filtered run is planned and refused exactly as before (`403
+filter_not_allowed`, `422 ...`), then computed through the core and answered
+`200` with `status` `ready` or `failed` (string `error`, `error_code`) and its
+effective `filters` (the core's echo of the filters or parameters, on a failed
+run too once they resolved) and `computed_at` (the attempt's time on a failed
+run); it keeps nothing, so it has no
+`result_url`, `expires_at` or `result_id`, and its `run_key` is the variant's
+key with a `fresh-` prefix, which `GET .../runs/{run_key}` answers with `404
+run_not_found` without reading the filtered-run store; genuine earlier runs
+stay readable there. It costs one variant of the caller's daily count, the
+identity's hourly count and, as before, the artifact-wide hourly count
+(`max_filtered_runs_per_hour`), which is given back, in the hour it was
+charged in, whenever the core never invoked the query runner for it
+(`ComputeMeta.executed` false: admission, quota, no query slot, a refusal
+while planning, tables that could not be resolved, a remote-table refusal, a
+caller who left before the query started); a run whose query ran keeps its charge even when its answer is lost afterwards (`ComputeCancelled.executed`). The route plans the run once
+to answer refusals as before; when the core's own plan refuses what the first
+plan allowed (a filter revoked in between), the run answers that refusal as the
+same HTTP error, not as a failed run. The core writes the run's single
+`artifact.data.filtered_run` audit row (`surface: agent_api`) and counts it as
+the request's row, so the route's fallback row is not written twice. The
+route runs the read and the response model in the thread pool, watches the
+request's receive channel and sets the core's cancel event when the caller
+disconnects (behind the app's middleware too) or the request task is
+cancelled. It never waits for the watcher to stop: behind the app's
+`BaseHTTPMiddleware` layers the watcher's receive runs inside a task group
+that can swallow its cancellation, so waiting for it would hold the request
+forever; the watcher ends on its own once the answer is sent. `GET /api/artifacts/{id}/data` answers such a report with
+`computed_on_read: true`, `can_refresh: false` and only the query definitions
+(names, descriptions, parameters, SQL for editors, no refresh times, counts or
+attempts), and `GET .../live-data-status` gives the person in their own
+browser `scope: personal`, `reason: computed_on_read` and each query by name
+with `state: computed_on_read` and nothing else; neither reads a kept result.
+The browser viewer's `GET .../data-status` still answers from the kept result
+until the viewer itself moves.
+`/data/refresh` stays shared-only. With the switch off every one of these
+answers exactly as before.
 
 **Two modes, two different products:**
 
@@ -1165,7 +1384,8 @@ measure that later changes bring to zero ([observability](observability.md)).
   keeps its last rows for up to two cadences. The per-reader
   entry, its result records and the ledger live as long as the longest-lived
   result they hold. Opening the report or a failed refresh never moves that
-  deadline. A read through REST, the CLI (`agnes artifact query`) or MCP
+  deadline. With `artifact_live_direct` off, or for a report the core cannot
+  compute yet, a read through REST, the CLI (`agnes artifact query`) or MCP
   (`artifact_query`) runs the queries only on a miss; otherwise it answers
   from the kept result with `as_of` and `due` (older than one cadence or
   from an earlier UTC day), and opening the report in the browser refreshes
@@ -3958,7 +4178,15 @@ outdated copy. With `search.reranker.*` set, the best `top_n` are
 re-ranked on their title and best section, plus the second-best section only when both
 together fit in `search.reranker.passage_chars` (default 1,200 characters, also the cap of
 each passage), all of them from artifacts the caller may read. Only the returned page is
-then fetched in full. Paging covers at most 200 results. Each row may carry `best_section {heading,
+then fetched in full. Paging covers at most 200 results. A next page (`offset` above 0) of the
+same query, filters and caller normally reuses the order the previous page computed, for up to two
+minutes, without embedding, candidate search or artifact re-ranking. The last eight such orders
+are kept per process, and none from a search whose ranking answered `partial` or whose configured
+re-ranker did not reorder it. A passage kept with an order is used only while the index still holds
+the same text for it and the artifact's home version, or the Page and its version, are current; the rows are read again under the
+caller's access, so one that is no longer readable drops out, and an artifact published in the
+meantime appears on the next new search. Re-ranker scores are kept per process for ten minutes by
+query and passage, so a repeated search does not send the same passages again. Each row may carry `best_section {heading,
 snippet, page_id, page_title}` (only when the section belongs to the head version the row
 shows; `page_id` and `page_title` are null for the home document, and a Page hit links to
 `/artifacts/<id>/pages/<page_id>`); such a row's
@@ -5868,6 +6096,25 @@ comment <id> --thread T --body B`, MCP `artifact_comment_reply`. The web
 panel and the review page render bodies without HTML parsing, because a
 comment is another person's text.
 
+Reactions: `PUT /api/artifacts/{id}/comments/{thread_id}/reactions`
+`{comment_id, reaction}` sets the caller's one Reaction (`up`, `down`,
+`heart`, or `null` to take it back) on the thread's opening comment or a
+reply, through `ArtifactsService.react`: the reply authority
+(`_require_comment_authority`, a visible thread, not in the trash), never on
+their own comment. Taking back one's own existing Reaction needs only a visible
+thread, so it stays possible after commenting closes or on a comment that
+became one's own through an account merge. Only a person in their own browser
+session reacts (`interactive_self`): a personal access token, an agent PAT, a
+brokered chat credential, a guest or an admin's view-as gets `403`. Every
+thread and reply the main-origin API returns carries
+`reactions: {counts, names, mine}`; agent-facing paths fence the names as
+untrusted text. Stored in `artifact_comment_reactions` (primary key
+`(target_id, user_id)`, indexes on the thread and the reply, cascading from
+both, a CHECK on the value set). No notification, no webhook event, no CLI or
+MCP write, and the ZIP export does not carry them (the file holds only names,
+so the import could not give a Reaction back to an account); the review page on
+the reader host does not show them yet.
+
 **Links work everywhere.** Every `agnes artifact …` command and every
 single-artifact `artifact_*` MCP tool accepts an artifact id, a share id, a
 reader link (`https://<reader host>/p/<share_id>[/…]`) or the detail-page URL
@@ -5893,8 +6140,9 @@ the existence non-leak holds.
 
 **Audit.** `artifact.comment.create` (thread id, kind, version, size —
 never the body, quote or title), `artifact.comment.reply`,
-`artifact.comment.status` (thread id, new status, version) and
-`artifact.comment.delete`. Reading comments is `artifact.read`; the
+`artifact.comment.status` (thread id, new status, version),
+`artifact.comment.delete` and `artifact.comment.react` (thread id, comment
+id, the Reaction). Reading comments is `artifact.read`; the
 reader-host list is `exempt:noise`. Rows written before 0130 under
 `artifact.comment.resolve` and `artifact.feedback.*` are kept and
 classified as their successors through `LEGACY_ALIASES`.
@@ -9124,7 +9372,9 @@ the docked pane in `/chat`; where they say "the page", read the docked pane.
   — the reader's displayed snapshot (their viewer cache, or the shared
   stored snapshot), under the reader's level and the same public-link
   audience parity as `GET /api/artifacts/{ref}/data/{name}` — never the
-  frame's numbers and NEVER a fresh run: a `viewer` cache miss answers
+  frame's numbers and NEVER a fresh run (except on a report that computes on
+  read with `artifact_live_direct` on, see *Chat grounding through the core*):
+  a `viewer` cache miss answers
   "no result" instead of executing the queries, and the viewer security
   hold is asked about the BOUND version the reader is looking at (ART-3 is
   per version, never the head's) and read-only (`read_query(...,
@@ -10649,6 +10899,12 @@ in `src/artifacts/viewer_authors.py`.
   resolves. Rotation issues new words, retires the old ones and moves the share
   id, `share_generation` and `password_epoch` in one transaction, so the old
   readable link dies with the old reader link. *Check:* `tests/db_pg/test_artifact_link_words_pg.py`.
+- **ART-10 — Brain state changes only through the service.** `brain_state` is
+  written only by `ArtifactsService._write_settings` and `set_brain`, which
+  hold the owner-or-admin rule for adding, clear the state when the artifact
+  leaves Final or goes to the trash, and mark a manual remove `declined` so the
+  backfill leaves it. A new surface calls the service, never the repository.
+  *Check:* `tests/db_pg/test_artifacts_brain_pg.py`.
 
 ## Security model
 

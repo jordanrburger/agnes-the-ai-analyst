@@ -617,8 +617,26 @@ def _echo_run(detail: dict, as_json: bool) -> int:
         typer.echo(line)
     for line in _grid_lines(detail):
         typer.echo(line)
+    for line in _story_result_lines(detail.get("story")):
+        typer.echo(line)
     typer.echo("source: server")
     return code
+
+
+def _story_result_lines(story: dict | None) -> list[str]:
+    if not story:
+        return []
+    line = f"Story: {story['checks_ok']} of {story['checks_total']} checks right"
+    if story.get("first_failed_step"):
+        line += f", first failed step: {_plain(story['first_failed_step'])}"
+    if story.get("not_checked"):
+        line += f", {story['not_checked']} not checked yet"
+    lines = [line]
+    for step in story.get("steps") or []:
+        for check in step.get("checks") or []:
+            if check.get("ok") is False:
+                lines.append(f"  step {step['position'] + 1}: {_plain(json.dumps(check['check']))} not met")
+    return lines
 
 
 def _get_run(run_id: str) -> dict:
@@ -707,6 +725,11 @@ def run_set(
         )
         for line in _blocked_lines(plan["blocked_personas"]):
             typer.echo(line)
+        if plan.get("story"):
+            typer.echo(
+                f"It first plays the set's story: {plan['story']['chats']} chats, "
+                f"estimated {_usd(plan['story']['estimate_usd'])} of the total."
+            )
         typer.echo("Run it with --yes")
         typer.echo("source: server")
         return
@@ -765,6 +788,8 @@ def _attempt_lines(attempt: dict) -> list[str]:
     for key, title in (("expected_text", "Expected"), ("answer", "Answer")):
         if attempt.get(key) is not None:
             lines.append(f"{title}: {_block(attempt[key])}")
+    if attempt.get("error_message"):
+        lines.append(f"Error message: {_block(attempt['error_message'])}")
     if attempt.get("leaked"):
         lines.append("Leaked: " + ", ".join(_plain(x) for x in attempt["leaked"]))
     if attempt.get("drift"):

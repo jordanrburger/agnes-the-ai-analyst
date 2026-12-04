@@ -46,7 +46,15 @@ def redirect(target: str) -> Response:
     return _hardened(RedirectResponse(url=target, status_code=302))
 
 
-def open_target(user: dict[str, Any] | None, artifact: dict[str, Any] | None, host: str, share: str, place: Any) -> str:
+def open_target(
+    user: dict[str, Any] | None,
+    artifact: dict[str, Any] | None,
+    host: str,
+    share: str,
+    place: Any,
+    *,
+    latest: bool = False,
+) -> str:
     from app.artifacts import viewer_links
     from app.artifacts.access import effective_level
     from app.instance_config import artifacts_origin, get_artifact_viewer_enabled
@@ -59,7 +67,15 @@ def open_target(user: dict[str, Any] | None, artifact: dict[str, Any] | None, ho
         and effective_level(user, artifact) is not None
     ):
         return viewer_links.viewer_url("", str(artifact["id"]), place, full_page=artifact.get("open_as") == "full_page")
+    if latest:
+        return reader_target(artifacts_origin(host), share, place)
     return viewer_links.reader_url(artifacts_origin(host), share, place)
+
+
+def reader_target(reader_origin: str, share: str, place: Any) -> str:
+    from app.artifacts import viewer_links
+
+    return viewer_links.reader_url(reader_origin, share, place) + "&latest=1"
 
 
 def _generic_tags(readable_url: str, origin: str) -> list[tuple[str, str]]:

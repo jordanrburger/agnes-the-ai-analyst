@@ -17,6 +17,25 @@ export interface IndexOrdering<T> {
   compare?: (a: T, b: T) => number
 }
 
+/**
+ * The ordering names every list shares (see "Ordering a list" in the
+ * patterns README). A list's Display menu starts with its own default, then
+ * offers these in this order, then its own extras. Each one has one direction:
+ * names A–Z, dates newest first. A list never offers the reverse.
+ */
+export const ORDER_LABELS = {
+  name: 'Name',
+  edited: 'Last edited',
+  /** Last edited, for conversations: nobody edits a chat, it gets new messages. */
+  activity: 'Last activity',
+  created: 'Created',
+  /** Created, for lists of things people add rather than make (Library). */
+  added: 'Added',
+} as const
+
+/** Shared names in the order a Display menu lists them. */
+export const SHARED_ORDER: readonly string[] = Object.values(ORDER_LABELS)
+
 export interface IndexDisplay<T> {
   layout?: DisplayLayoutChoice
   grouping?: { items: readonly IndexGrouping<T>[]; value: string; onChange: (id: string) => void }

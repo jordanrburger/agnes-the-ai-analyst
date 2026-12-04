@@ -31,7 +31,6 @@ export function AskComposer({
 }) {
   const next = useLookNext()
   const [draft, setDraft] = useState('')
-  const [focused, setFocused] = useState(false)
   const input = useRef<HTMLTextAreaElement | null>(null)
   const shell = useRef<HTMLDivElement | null>(null)
   useToastClearance(shell)
@@ -55,7 +54,7 @@ export function AskComposer({
         <ChatStarterChips items={ideas.map((idea) => ({ id: idea, label: idea }))} onPick={send} />
       )}
       {above}
-      <AiBeam active={busy} ready={!busy && (focused || draft.length > 0)} radius={26}>
+      <AiBeam active={busy} radius={26}>
         <PromptInput
           sendIcon={next ? 'arrow-up' : undefined}
           value={draft}
@@ -64,7 +63,6 @@ export function AskComposer({
           onAbort={thread.stop}
           variant="inline"
           shellClassName={composerShellClass}
-          onFocusChange={setFocused}
           textareaRef={input}
           status={busy ? 'streaming' : 'ready'}
           allowSendWhileBusy={queue}

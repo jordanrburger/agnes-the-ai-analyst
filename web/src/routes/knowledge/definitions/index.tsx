@@ -47,6 +47,7 @@ import {
 import { knowledgeHeader } from '../../../features/knowledge/tabs'
 import { useFolded } from '../../../features/knowledge/useFolded'
 import { useValidatedSearch } from '../../../useValidatedSearch'
+import { useBrand } from '../../../brand'
 
 interface DefinitionsSearch {
   q?: string
@@ -100,6 +101,7 @@ const columnsFor = (
 ]
 
 function KnowledgeDefinitionsRoute() {
+  const brand = useBrand()
   const { api, bootstrap } = Route.useRouteContext()
   const search = useValidatedSearch(Route)
   const navigate = Route.useNavigate()
@@ -233,7 +235,7 @@ function KnowledgeDefinitionsRoute() {
                   { label: 'Open', onSelect: () => select(row.key) },
                   { label: 'Open full page', href: row.href },
                   {
-                    label: 'Ask Agnes about it',
+                    label: `Ask ${brand.full} about it`,
                     onSelect: () => askAboutDefinition(row.definition!),
                   },
                   {

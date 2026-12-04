@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import { DeckGoneError, type DeckPreview } from './api'
 import { FILE_PREVIEW, filesUrl, type DeckRef, type DeckTarget } from './events'
 import { pluralize } from '../patterns/pluralize'
+import { useBrand } from '../brand'
 
 /** Below this width the pane is already a full-screen sheet (chat.css). */
 export const SMALL_SCREEN_QUERY = '(max-width: 768px)'
@@ -149,6 +150,7 @@ export function DeckPreviewPane({
   onSwitch,
   active = true,
 }: Props) {
+  const brand = useBrand()
   const [current, setCurrent] = useState(0)
   // Expanded = the pane covers the whole browser viewport, so a slide is read
   // at the size of the screen instead of the side column's. Full screen (the
@@ -181,7 +183,7 @@ export function DeckPreviewPane({
   } | null = gone
     ? {
         title: 'This deck is no longer in the chat',
-        text: 'The file was removed from the session. Ask Agnes to create it again.',
+        text: `The file was removed from the session. Ask ${brand.full} to create it again.`,
         download: false,
         retry: false,
         showText: false,
@@ -197,14 +199,14 @@ export function DeckPreviewPane({
       : failed
         ? {
             title: "Couldn't show the slides",
-            text: `${deck.reason ?? "Agnes couldn't read this file."} ${
+            text: `${deck.reason ?? `${brand.full} couldn't read this file.`} ${
               deck.can_retry
                 ? 'Try again, or download it and open it in PowerPoint.'
                 : deck.status === 'too_large'
                   ? 'Download it to open it in PowerPoint.'
                   : deck.text_preview
                     ? 'You can read the slide text here, or download it and open it in PowerPoint.'
-                    : 'Download it to check it in PowerPoint, or ask Agnes to save it again.'
+                    : `Download it to check it in PowerPoint, or ask ${brand.full} to save it again.`
             }`,
             download: true,
             retry: !!deck.can_retry,

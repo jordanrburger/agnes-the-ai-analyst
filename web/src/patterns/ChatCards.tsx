@@ -1,17 +1,34 @@
 import { ButtonInline } from '@keboola/design'
-import { ChevronDown, ChevronRight } from '@keboola/design/icons'
-import { type ReactNode, useState } from 'react'
+import { ChevronDown, ChevronRight, XIcon } from '@keboola/design/icons'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { AgentAvatar, type AgentAvatarState } from './AgentAvatar'
 import { AppLink } from './AppLink'
+import { IconButton } from './IconButton'
 import './ChatCards.css'
 
-export function ChatFold({ summary, children }: { summary: ReactNode; children: ReactNode }) {
+export function ChatFold({
+  summary,
+  children,
+  focusOnMount = false,
+}: {
+  summary: ReactNode
+  children: ReactNode
+  focusOnMount?: boolean
+}) {
   const [open, setOpen] = useState(false)
+  const toggle = useRef<HTMLButtonElement>(null)
+  const focusFirst = useRef(focusOnMount)
+  useEffect(() => {
+    if (!focusFirst.current) return
+    focusFirst.current = false
+    toggle.current?.focus()
+  }, [])
   const Chevron = open ? ChevronDown : ChevronRight
   return (
     <div className="tw:flex tw:flex-col tw:gap-2" data-chat-fold>
       <div className="tw:flex tw:justify-center">
         <ButtonInline
+          ref={toggle}
           color="muted"
           variant="link-reverse"
           className="chat-fold__toggle"
@@ -50,11 +67,15 @@ export function ChatCardHead({
   title,
   sub,
   status,
+  onDismiss,
+  dismissLabel = 'Dismiss',
 }: {
   mark?: ReactNode
   title: ReactNode
   sub?: ReactNode
   status?: ReactNode
+  onDismiss?: () => void
+  dismissLabel?: string
 }) {
   return (
     <div className="chat-card__head">
@@ -64,6 +85,11 @@ export function ChatCardHead({
         {sub != null && <span className="chat-card__sub">{sub}</span>}
       </span>
       {status}
+      {onDismiss && (
+        <IconButton label={dismissLabel} variant="invisible" size="icon-sm" onClick={onDismiss}>
+          <XIcon aria-hidden size={16} />
+        </IconButton>
+      )}
     </div>
   )
 }

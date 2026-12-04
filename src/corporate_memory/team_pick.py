@@ -10,7 +10,6 @@ from src.corporate_memory.knowledge_scope import (
     TEAM_HINT_GROUP_KEY,
     load_knowledge_groups,
     several_groups_reason,
-    team_hint_scope_on,
 )
 from src.corporate_memory.policy import SCOPE_HELD_KEY
 from src.corporate_memory.scope import ALL, MemoryReader
@@ -106,7 +105,7 @@ def _domain_name(domain_id: str) -> str:
 def pick_team(proposal_id: str) -> bool:
     from src.repositories import improvement_proposals_repo, memory_items_repo
 
-    if not team_hint_scope_on() or load_knowledge_groups() is not None:
+    if load_knowledge_groups() is not None:
         return False
     proposals = improvement_proposals_repo()
     proposal = proposals.get(proposal_id, reader=MemoryReader.organisation())

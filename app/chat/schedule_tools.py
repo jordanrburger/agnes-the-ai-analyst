@@ -69,6 +69,13 @@ def _bare(name: str) -> str:
     return text
 
 
+def _server(name: str) -> str | None:
+    text = name.strip()
+    if text.startswith("mcp__") and text.count("__") >= 2:
+        return text.split("__", 2)[1]
+    return None
+
+
 def needs_apps(names: list[str]) -> bool:
     return any(isinstance(name, str) and _bare(name) == APP_APPEND_TOOL for name in names)
 
@@ -198,6 +205,12 @@ def _check_apps(agent_id: str, owner_user_id: str, apps: list[str], result: Sche
 def check_schedule_tools(
     agent: dict[str, Any], owner_user_id: str, names: list[str], apps: list[str] | None = None
 ) -> ScheduleTools:
+    from app.chat.tool_approvals import (
+        AGNES_MCP_SERVER,
+        agnes_passthrough_matches,
+        agnes_passthrough_names,
+        stdio_tool_name,
+    )
     from src.agent_tool_preflight import resolve_agent_toolset
 
     wanted = [name for name in dict.fromkeys(n.strip() for n in names if isinstance(n, str)) if name]
@@ -213,11 +226,15 @@ def check_schedule_tools(
     used: set[str] = set()
     for requested in wanted:
         bare = _bare(requested)
+        ambiguous = False
         if "." in bare:
             rows = [t for t in toolset.tools if bare == f"{t.source_name}.{t.name}"]
         else:
             rows = [t for t in toolset.tools if bare == t.name]
-        if len(rows) > 1:
+            if not rows and _server(requested) in (None, AGNES_MCP_SERVER) and not stdio_tool_name(bare):
+                rows = [t for t in toolset.tools if bare in agnes_passthrough_names(t.source_name, t.name)]
+                ambiguous = bool(rows) and len(agnes_passthrough_matches(bare)) > 1
+        if len(rows) > 1 or ambiguous:
             result.blockers.append(_blocker(requested, None, "approval_ambiguous", AMBIGUOUS))
         elif rows:
             used.add(rows[0].source_id)

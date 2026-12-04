@@ -127,6 +127,7 @@ def test_write_validate_save_list_and_read_a_workflow(state_backend, seeded_app_
     assert [row["artifact_id"] for row in listed] == [wf["artifact_id"]]
     assert listed[0]["active_version"] is None and listed[0]["latest_version"] == 1
     assert listed[0]["owner_email"]
+    assert listed[0]["created_at"], "the list carries the creation date so it can be ordered by it"
     assert c.get("/api/workflows", headers=tok).json()["truncated"] is False
     second = c.post("/api/workflows", json={"yaml": _yaml()}, headers=tok)
     assert second.status_code == 201, second.text

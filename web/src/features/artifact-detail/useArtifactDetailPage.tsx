@@ -1,6 +1,6 @@
 import { Button, Collapsible } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useNavigate, useRouterState } from '@tanstack/react-router'
+import { useNavigate, useRouter, useRouterState } from '@tanstack/react-router'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import {
@@ -54,6 +54,7 @@ import { LabelsSection } from './LabelsSection'
 import {
   accessMeta,
   atLeast,
+  isTrashed,
   spacePath,
   spaceManageHref,
   spaceReaderHref,
@@ -64,7 +65,15 @@ import {
   shareLinks,
   topicHref,
 } from './model'
-import { MIN_LINK_PASSWORD_LENGTH, serverMessage } from './access'
+import {
+  MIN_LINK_PASSWORD_LENGTH,
+  changedRules,
+  rulesOf,
+  rulesSummary,
+  serverMessage,
+} from './access'
+import { useParentSpacesQuery, useSpaceMembersQuery } from './spaceQueries'
+import { spaceSummary } from './spaceSummary'
 import { ReachCard } from './ReachCard'
 import { useRecordOpen } from './recentlyOpened'
 import { SharingEditor } from './SharingEditor'
@@ -75,6 +84,7 @@ import { ShareLinks } from './ShareLinks'
 import { artifactStatusFact, validUntilDate } from './settings'
 import { useFocusOnHash } from './useFocusOnHash'
 import { useSettingsSections } from './useSettingsSections'
+import { detailTarget } from '../artifact-brain/types'
 import { SummarySection } from './SummarySection'
 import { TextPromptDialog } from './TextPromptDialog'
 import { TransferSection } from './TransferSection'
@@ -288,6 +298,18 @@ export function useArtifactDetailPage(
     },
   })
   const contextPending = navigationEnabled && requestedPath.length > 0 && ancestors.isPending
+  const spacesShown =
+    page.data !== undefined &&
+    Boolean(page.data.context.knowledge_spaces_enabled) &&
+    !isTrashed(page.data.artifact) &&
+    !contextPending
+  const isSpace = Boolean(page.data?.context.is_space)
+  const parentSpaces = useParentSpacesQuery(client, artifactId, spacesShown)
+  const spaceMembers = useSpaceMembersQuery(client, artifactId, spacesShown && isSpace)
+  const spacesMeta =
+    spacesShown && parentSpaces.data && (!isSpace || spaceMembers.data)
+      ? spaceSummary(parentSpaces.data, isSpace ? (spaceMembers.data ?? null) : null)
+      : undefined
   const activeAncestors = navigationEnabled ? (ancestors.data ?? []) : []
   const activePath = activeAncestors.map((parent) => parent.share_id!)
   const viewHints = spaceViewHints({ ...search })
@@ -341,6 +363,7 @@ export function useArtifactDetailPage(
     enabled: inlineSharing,
   })
   const settings = useSettingsSections(
+    api,
     client,
     artifactId,
     redesigned,
@@ -348,6 +371,23 @@ export function useArtifactDetailPage(
     agentProfiles,
     statusOn,
   )
+  const router = useRouter()
+  const markAsked = useRef(new URLSearchParams(window.location.search).get('mark') === 'final')
+  const openMarkFinal = settings.openMarkFinal
+  useEffect(() => {
+    if (!markAsked.current || !page.data) return
+    markAsked.current = false
+    const params = new URLSearchParams(window.location.search)
+    params.delete('mark')
+    const query = params.toString()
+    router.history.replace(
+      `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`,
+    )
+    const { artifact, context } = page.data
+    const can = abilities(artifact, context)
+    if (artifact.status !== 'draft' || !can.manage || can.trashed) return
+    openMarkFinal([detailTarget(artifact.id, artifact)])
+  }, [page.data, router, openMarkFinal])
   const [confirm, setConfirm] = useState<ConfirmKind | null>(null)
   const [prompt, setPrompt] = useState<Prompt>(null)
   const [compare, setCompare] = useState<[number, number] | null>(null)
@@ -1114,6 +1154,7 @@ export function useArtifactDetailPage(
               {
                 id: 'pd-space',
                 title: 'Spaces',
+                meta: spacesMeta,
                 collapsible:
                   context.settings_redesign_enabled && !context.is_space
                     ? ('closed' as const)
@@ -1337,6 +1378,7 @@ export function useArtifactDetailPage(
               {
                 id: 'pd-comment-settings',
                 title: 'Collaboration permissions',
+                meta: rulesSummary(rulesOf(artifact)),
                 collapsible: 'closed' as const,
                 body: (
                   <CommentRules
@@ -1523,10 +1565,14 @@ export function useArtifactDetailPage(
       if (!context.settings_redesign_enabled) return sections
       const select = (...ids: string[]) =>
         ids.flatMap((id) => sections.filter((section) => section.id === id))
+      const rulesChanged =
+        select('pd-comment-settings').length > 0 ? changedRules(rulesOf(artifact)) : []
       const sharingSection = select('pd-access').map((section) => ({
         ...section,
         title: 'Sharing',
-        meta: inlineSharing ? sharing.savedSummary : context.reach.who.text,
+        meta: [inlineSharing ? sharing.savedSummary : context.reach.who.text, ...rulesChanged]
+          .filter(Boolean)
+          .join(' · '),
         body: (
           <div className="tw:flex tw:flex-col tw:gap-6">
             {section.body}
@@ -1647,6 +1693,7 @@ export function useArtifactDetailPage(
         ) : (
           settings.guard
         )}
+        {settings.markFinalDialog}
         {confirm && (
           <ConfirmAction
             open

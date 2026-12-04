@@ -2,11 +2,12 @@ import { Button } from '@keboola/design'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useMemo, useRef } from 'react'
+import { useBrand } from '../../brand'
 import type { IndexPageBase, IndexPageSingle } from '../../patterns'
 import { matchesAllTerms } from '../../patterns/quickFilter'
 import { peopleApi, peopleKey, searchAll, SEARCH_EVERY_BOUND, unitsKey } from './api'
 import {
-  ACCOUNTS_ONLY,
+  accountsOnly,
   AccountsOnlyNote,
   PEOPLE_SUBTITLE,
   emptyMessage,
@@ -84,12 +85,14 @@ export function usePeopleListPage({
   enabled: boolean
   layer: GroupsLayer
 }): IndexPageBase & IndexPageSingle<PeopleSearchRow> {
+  const brand = useBrand()
   const navigate = useNavigate()
   const searchRef = useRef<HTMLInputElement | null>(null)
   const go = (next: PeopleSearch) =>
     void navigate({ href: peopleHref(next, 'list'), replace: true, resetScroll: false })
   const lit = effectiveHighlights(search, isAdmin)
   const mine = useMineUnit(email, enabled && search.who === 'mine')
+  const noUnitOfMine = search.who === 'mine' && mine.none === true
   const scope = listScope(search, { isAdmin, mine })
   const outside = search.who === 'unit' && search.unit === NOT_IN_DIRECTORY_PARAM
   const withGroups = scope.clients.includes('groups')
@@ -244,16 +247,17 @@ export function usePeopleListPage({
     header: {
       title: 'People',
       menu: [{ label: 'Groups', href: GROUPS_PATH }],
-      subtitle: directoryEmpty && !isAdmin && !nobody ? ACCOUNTS_ONLY : PEOPLE_SUBTITLE,
+      subtitle: directoryEmpty && !isAdmin && !nobody ? accountsOnly(brand.full) : PEOPLE_SUBTITLE,
       count: nobody ? undefined : 'auto',
     },
     tabs: nobody ? (
-      <PeopleTabs active="list" search={search} />
+      <PeopleTabs view="list" search={search} isAdmin={isAdmin} noUnitOfMine={noUnitOfMine} />
     ) : (
       <PeopleToolbar
         view="list"
         search={search}
         isAdmin={isAdmin}
+        noUnitOfMine={noUnitOfMine}
         layer={layer}
         searchRef={searchRef}
         onFindPerson={(picked) =>
@@ -275,7 +279,7 @@ export function usePeopleListPage({
       onChange: (q) => go({ ...search, q: q || undefined }),
       onClear: () => go({ ...search, ...DISPLAY_DEFAULTS, q: undefined }),
       server: true,
-      drawn: { inputRef: searchRef, filtered: !noUnit && displayChanged(search, isAdmin, false) },
+      drawn: { inputRef: searchRef, filtered: !noUnit && displayChanged(search, isAdmin, 'list') },
     },
     query: {
       data: shown,

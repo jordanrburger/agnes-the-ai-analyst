@@ -346,6 +346,18 @@ class NotificationsInboxPgRepository:
             )
             return _signalled(int(result.rowcount or 0), CLOSED)
 
+    def show_open_by(self, kind: str, event_key: str, at: datetime) -> int:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE notifications SET visible_after = CAST(:at AS timestamptz) "
+                    "WHERE kind = :kind AND event_key = :ek AND resolved_at IS NULL "
+                    "AND visible_after > CAST(:at AS timestamptz)"
+                ),
+                {"kind": kind, "ek": event_key, "at": at},
+            )
+        return int(result.rowcount or 0)
+
     def open_target_pairs(
         self, kind: str, target_type: str, *, target_id: str | None = None, target_prefix: str | None = None
     ) -> list[tuple[str, str]]:

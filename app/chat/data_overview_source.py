@@ -13,6 +13,10 @@ from app.chat.data_overview import (
     OverviewModel,
     OverviewTable,
 )
+from connectors.internal.claude_enterprise_notes import (
+    schema_with_claude_enterprise_notes,
+    with_claude_enterprise_notes,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +48,9 @@ def _columns_for(conn: Any, user: dict, table_id: str) -> list[dict]:
     from app.api.v2_schema import build_schema
     from connectors.bigquery.access import get_bq_access
 
-    return build_schema(conn, user, table_id, bq=get_bq_access())["columns"]
+    return schema_with_claude_enterprise_notes(build_schema(conn, user, table_id, bq=get_bq_access()), user, conn)[
+        "columns"
+    ]
 
 
 def _schema_withheld(row: dict) -> bool:
@@ -165,13 +171,12 @@ def _models(user: dict, conn: Any) -> tuple[OverviewModel, ...]:
 def gather_overview_inputs(user: dict, conn: Any, *, as_of: datetime) -> OverviewInputs | None:
     allowed = _accessible_table_ids(user, conn)
     allowed_set = None if allowed is None else set(allowed)
-    reachable = (
-        {}
+    readable = (
+        []
         if allowed_set == set()
-        else {
-            str(r["id"]): r for r in _registry_rows() if r.get("id") and (allowed_set is None or r["id"] in allowed_set)
-        }
+        else [r for r in _registry_rows() if r.get("id") and (allowed_set is None or r["id"] in allowed_set)]
     )
+    reachable = {str(r["id"]): r for r in with_claude_enterprise_notes(readable)}
     models = _models(user, conn)
     metrics = _metrics(user, conn)
     if not reachable:

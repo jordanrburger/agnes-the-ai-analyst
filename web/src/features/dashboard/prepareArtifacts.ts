@@ -5,9 +5,6 @@ import type { ApiClient } from '../../api/client'
 import { currentIdentity } from '../../api/identityChange'
 import { prepareArtifactSettings } from '../../pageData'
 
-const QUIET_WAIT_MS = 10_000
-const SETTLE_MS = 300
-
 export function usePrepareArtifacts(
   api: ApiClient,
   enabled: boolean,
@@ -18,18 +15,36 @@ export function usePrepareArtifacts(
   useEffect(() => {
     if (!enabled) return
     let active = true
-    let cancel = () => {}
-    const prepare = () => {
+    let prepared: {
+      identity: string
+      settings: ReturnType<typeof prepareArtifactSettings>
+      firstPage: boolean
+    } | null = null
+    const prepare = (event: Event) => {
+      const link =
+        event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[href]') : null
+      if (
+        !link ||
+        link.origin !== window.location.origin ||
+        link.pathname !== '/artifacts' ||
+        (link.target && link.target !== '_self') ||
+        link.hasAttribute('download')
+      )
+        return
       const identity = currentIdentity()
       if (!identity || document.visibilityState !== 'visible') return
       const connection = (navigator as Navigator & { connection?: { saveData?: boolean } })
         .connection
       if (connection?.saveData) return
-
       const route = router.routesById['/artifacts/']
       if (!route) return
-      void router.loadRouteChunk(route)?.catch(() => {})
-      const settings = prepareArtifactSettings(api, identity)
+      if (prepared?.identity !== identity) {
+        void router.loadRouteChunk(route)?.catch(() => {})
+        prepared = { identity, settings: prepareArtifactSettings(api, identity), firstPage: false }
+      }
+      if (prepared.firstPage || (link.search && link.search !== '?view=all')) return
+      prepared.firstPage = true
+      const { settings } = prepared
       void import('../artifacts-filters/firstPage')
         .then(async ({ prepareArtifactsFirstPage }) => {
           const artifacts =
@@ -41,61 +56,12 @@ export function usePrepareArtifacts(
         })
         .catch(() => {})
     }
-
-    let deadline = 0
-    let stopWatching = () => {}
-    const whenIdle = () => {
-      const run = () => {
-        if (!active) return
-        if (queryClient.isFetching() > 0 && Date.now() < deadline) whenQuiet()
-        else prepare()
-      }
-      if ('requestIdleCallback' in window) {
-        const idle = window.requestIdleCallback(run)
-        cancel = () => window.cancelIdleCallback(idle)
-      } else {
-        const timer = setTimeout(run, 0)
-        cancel = () => clearTimeout(timer)
-      }
-    }
-    const whenQuiet = () => {
-      let pause: ReturnType<typeof setTimeout> | undefined
-      const settle = () => {
-        if (!active) return
-        clearTimeout(pause)
-        if (queryClient.isFetching() > 0) return
-        pause = setTimeout(() => {
-          stopWatching()
-          whenIdle()
-        }, SETTLE_MS)
-      }
-      const latest = setTimeout(
-        () => {
-          stopWatching()
-          if (active) whenIdle()
-        },
-        Math.max(0, deadline - Date.now()),
-      )
-      const unsubscribe = queryClient.getQueryCache().subscribe(settle)
-      stopWatching = () => {
-        unsubscribe()
-        clearTimeout(pause)
-        clearTimeout(latest)
-      }
-      settle()
-    }
-
-    let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => {
-        deadline = Date.now() + QUIET_WAIT_MS
-        whenQuiet()
-      })
-    })
+    document.addEventListener('pointerover', prepare)
+    document.addEventListener('focusin', prepare)
     return () => {
       active = false
-      cancelAnimationFrame(frame)
-      stopWatching()
-      cancel()
+      document.removeEventListener('pointerover', prepare)
+      document.removeEventListener('focusin', prepare)
     }
   }, [api, enabled, queryClient, router, spaceReaderEnabled])
 }

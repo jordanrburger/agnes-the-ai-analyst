@@ -5,6 +5,7 @@ import UserNotifications
 @MainActor
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
   let model = AppModel()
+  private(set) lazy var approvals = ApprovalActionHandler.live(model: model)
 
   override init() {
     super.init()
@@ -51,12 +52,16 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     withCompletionHandler completionHandler: @escaping () -> Void
   ) {
     let content = response.notification.request.content
+    let identifier = response.notification.request.identifier
     let deliveredAt = response.notification.date
     let action = PushAction(identifier: response.actionIdentifier)
     let payload = PushPayload(userInfo: content.userInfo)
     onMain {
       guard let action, let payload else { return completionHandler() }
-      if action == .remind {
+      if let decision = action.decision {
+        self.approvals.respond(
+          payload, decision: decision, identifier: identifier, content: content, completion: completionHandler)
+      } else if action == .remind {
         Task { @MainActor in
           await self.model.remind(payload, content: content, deliveredAt: deliveredAt)
           completionHandler()

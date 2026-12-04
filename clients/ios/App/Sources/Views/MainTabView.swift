@@ -30,28 +30,21 @@ struct MainTabView: View {
   var body: some View {
     @Bindable var app = app
     TabView(selection: $app.tab) {
-      NeedsYouView(session: session, revision: revision)
-        .tabItem { Label(PhoneText.needsYouTitle, systemImage: "bell.badge") }
+      HomeTab(session: session, revision: revision, appsAvailable: apps == .on, loader: loader)
+        .tabItem { Label(PhoneText.homeTitle, systemImage: "house") }
         .badge(app.needsYou.count)
-        .tag(MainTab.needsYou)
+        .tag(MainTab.home)
       AgentListView(session: session)
-        .tabItem { Label(PhoneText.agentsTitle, systemImage: "bubble.left.and.bubble.right") }
-        .tag(MainTab.agents)
+        .tabItem { Label(PhoneText.teamTitle, systemImage: "person.2") }
+        .tag(MainTab.team)
       if artifacts == .on {
         ArtifactListView(session: session, loader: loader)
           .tabItem { Label(PhoneText.artifactsTitle, systemImage: "doc.text") }
           .tag(MainTab.artifacts)
       }
-      if apps == .on {
-        AppListView(session: session, loader: loader)
-          .tabItem { Label(PhoneText.appsTitle, systemImage: "square.grid.2x2") }
-          .tag(MainTab.apps)
-      }
-      MoreView(session: session)
-        .tabItem { Label(PhoneText.moreTitle, systemImage: "ellipsis.circle") }
-        .tag(MainTab.more)
     }
     .tint(Paper.action)
+    .environment(\.composerAccessory, ComposerAccessory { text in AnyView(DictationButton(text: text)) })
     .overlay(alignment: .top) {
       if let notice = app.notice {
         Text(notice)
@@ -68,16 +61,6 @@ struct MainTabView: View {
       }
     }
     .animation(.easeOut(duration: 0.2), value: app.notice)
-    .alert(
-      PhoneText.deviceCheckTitle,
-      isPresented: Binding(get: { app.blockedTap != nil }, set: { if !$0 { app.dismissBlockedTap() } }),
-      presenting: app.blockedTap
-    ) { tap in
-      Button(PhoneText.tryAgain) { Task { await app.retryBlockedTap(tap) } }
-      Button(PhoneText.cancel, role: .cancel) {}
-    } message: { _ in
-      Text(PhoneText.deviceCheckRefused)
-    }
     .sheet(isPresented: .constant(app.push.explainerVisible)) {
       PushExplainerView()
         .interactiveDismissDisabled()

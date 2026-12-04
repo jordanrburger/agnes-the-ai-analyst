@@ -2,6 +2,7 @@ import type { ApiClient } from '../../api/client'
 import { registerApi } from './registerApi'
 import { ApiError, rawDetail, unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
+import { currentBrand } from '../../brand'
 import type { TablePackage } from './editForm'
 import { pluralize } from '../../patterns/pluralize'
 
@@ -35,22 +36,24 @@ export function widenRefusal(error: unknown): WidenRefusal | null {
   }
 }
 
-const REFUSAL_TEXT: Record<string, string> = {
+const refusalTexts = (brandName: string): Record<string, string> => ({
   passthrough_blocked_by_materialized:
     'Passthrough cannot apply while these BigQuery tables are materialized (a saved server-side copy).',
   passthrough_blocked_by_ducklake_file_catalog:
     'Passthrough is not available while the DuckLake analytics catalog is a DuckDB file.',
-  local_copy_forbidden:
-    'This BigQuery table reads as each person, so Agnes cannot keep a synced copy of it.',
+  local_copy_forbidden: `This BigQuery table reads as each person, so ${brandName} cannot keep a synced copy of it.`,
   enforcement_change_in_progress: 'Another change to BigQuery access is being saved right now.',
-}
+})
 
 export function updateErrorText(error: unknown): string {
   if (error instanceof ApiError) {
     const detail = error.detail as
       | { reason?: unknown; tables?: unknown; hint?: unknown }
       | undefined
-    const text = typeof detail?.reason === 'string' ? REFUSAL_TEXT[detail.reason] : undefined
+    const text =
+      typeof detail?.reason === 'string'
+        ? refusalTexts(currentBrand().full)[detail.reason]
+        : undefined
     if (text) {
       const tables: unknown[] = Array.isArray(detail?.tables) ? detail.tables : []
       return [

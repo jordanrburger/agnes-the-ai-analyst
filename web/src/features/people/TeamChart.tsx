@@ -3,7 +3,7 @@ import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-quer
 import type { ReactNode } from 'react'
 import { humanError } from '../../api/errorMessages'
 import { ApiError } from '../../api/errors'
-import { Segmented, StateView } from '../../patterns'
+import { StateView } from '../../patterns'
 import { pluralize } from '../../patterns/pluralize'
 import {
   OrgChartReserve,
@@ -13,35 +13,10 @@ import {
 } from '../../patterns/OrgChart'
 import { linesKey, reportingLines, type LinesQuery } from './api'
 import { agentHref, linesName, type LinesNode } from './model'
-import { chartFromHref } from './peopleView'
+import { TOP_FOCUS, chartFromHref } from './peopleView'
 import { Mark, chartCounts, chartNote, chartSub } from './orgChartNodes'
 import { emptyAdminAction } from './PeopleIndex'
 import { teamLinesOf } from './teamLines'
-
-export type ChartShape = 'team' | 'tree'
-
-export function ChartShapeSwitch({
-  shape,
-  onShape,
-}: {
-  shape: ChartShape
-  onShape: (shape: ChartShape) => void
-}) {
-  return (
-    <Segmented
-      type="single"
-      size="small"
-      aria-label="Chart shape"
-      value={shape}
-      onValueChange={(value) => {
-        if (value === 'team' || value === 'tree') onShape(value)
-      }}
-    >
-      <Segmented.Item value="team">Team</Segmented.Item>
-      <Segmented.Item value="tree">Whole tree</Segmented.Item>
-    </Segmented>
-  )
-}
 
 const emailOf = (id: string): string => id.replace(/^person:/, '')
 
@@ -83,8 +58,6 @@ export function TeamChart({
   includeAgents,
   viewer,
   selected,
-  shape,
-  onShape,
   onFocus,
   onOpenPerson,
   onOpenAgent,
@@ -95,17 +68,22 @@ export function TeamChart({
   includeAgents: boolean
   viewer: string | undefined
   selected?: string
-  shape: ChartShape
-  onShape: (shape: ChartShape) => void
   onFocus: (email: string | undefined) => void
   onOpenPerson: (email: string) => void
   onOpenAgent: (id: string) => void
 }) {
   const client = useQueryClient()
-  const query = teamQuery(focus, includeAgents)
+  const asked = focus === TOP_FOCUS ? undefined : focus
+  const own = focus === undefined ? viewer : undefined
+  const query = teamQuery(asked ?? own, includeAgents)
   const answer = useQuery({
-    queryKey: linesKey(query),
-    queryFn: () => reportingLines(query),
+    queryKey: own ? [...linesKey(query), 'or-top'] : linesKey(query),
+    queryFn: async () => {
+      const found = await reportingLines(query)
+      return !own || found.focus_id || found.directory_empty
+        ? found
+        : reportingLines(teamQuery(undefined, includeAgents))
+    },
     placeholderData: keepPreviousData,
   })
   const prefetch = (id: string) => {
@@ -120,12 +98,12 @@ export function TeamChart({
   const framed = (content: ReactNode) => <OrgChartReserve>{content}</OrgChartReserve>
   if (answer.isPending) return framed(<StateView state="loading" message="Loading the org chart" />)
   if (answer.isError && !answer.data) {
-    if (notFound(answer.error) && focus)
+    if (notFound(answer.error) && asked)
       return framed(
         <StateView
           state="nothing_found"
-          message={`${focus} is not in the reporting lines. Find them in People, or start from the top.`}
-          action={<Button onClick={() => onFocus(undefined)}>Back to the top</Button>}
+          message={`${asked} is not in the reporting lines. Find them in People, or start from the top.`}
+          action={<Button onClick={() => onFocus(TOP_FOCUS)}>Back to the top</Button>}
         />,
       )
     return framed(
@@ -154,6 +132,8 @@ export function TeamChart({
     )
   const viewerIn = Boolean(viewer && !data.viewer_outside_directory)
   const youAreFocus = Boolean(viewer && team.focus.email?.toLowerCase() === viewer.toLowerCase())
+  const toMine = viewerIn && !youAreFocus
+  const toTop = Boolean(data.focus_id) && (team.trail.length > 1 || team.topPeers)
   const focusName = linesName(team.focus)
   const reportsWord = pluralize(team.reports.length, 'direct report', 'direct reports')
   return framed(
@@ -190,19 +170,20 @@ export function TeamChart({
           : undefined
       }
       controls={
-        <>
-          <ChartShapeSwitch shape={shape} onShape={onShape} />
-          {viewerIn && !youAreFocus && viewer && (
-            <Button variant="invisible" size="small" onClick={() => onFocus(viewer)}>
-              Show my team
-            </Button>
-          )}
-          {focus && (
-            <Button variant="invisible" size="small" onClick={() => onFocus(undefined)}>
-              Back to the top
-            </Button>
-          )}
-        </>
+        toMine || toTop ? (
+          <>
+            {toMine && (
+              <Button variant="invisible" size="small" onClick={() => onFocus(undefined)}>
+                Show my team
+              </Button>
+            )}
+            {toTop && (
+              <Button variant="invisible" size="small" onClick={() => onFocus(TOP_FOCUS)}>
+                Back to the top
+              </Button>
+            )}
+          </>
+        ) : undefined
       }
       onFocus={(id) => {
         if (id.startsWith('person:')) onFocus(emailOf(id))

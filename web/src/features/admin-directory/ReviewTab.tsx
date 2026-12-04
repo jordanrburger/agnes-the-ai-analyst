@@ -28,6 +28,7 @@ import { DirectoryPersonPicker } from './DirectoryPersonPicker'
 import { StackedName } from './StackedName'
 import { useUrlParam } from './useUrlParam'
 import { LinkRecordDialog, PersonDialog } from './IdentityDialogs'
+import { useBrand } from '../../brand'
 import {
   departed,
   departedKey,
@@ -697,6 +698,7 @@ export function CorrectionReports({ children }: { children: ReactNode }) {
 }
 
 export function PersonLookupSection({ api }: { api: ApiClient }) {
+  const brand = useBrand()
   const pickerId = useId()
   const [opened, setOpened] = useUrlParam('person')
   const [picked, setPicked] = useState<PersonOption | null>(null)
@@ -705,7 +707,7 @@ export function PersonLookupSection({ api }: { api: ApiClient }) {
       <SectionCard
         id="person-lookup"
         title="Look up a person"
-        description="Open any person to add an alias or link an Agnes account, whether or not they are in a list here."
+        description={`Open any person to add an alias or link an ${brand.full} account, whether or not they are in a list here.`}
       >
         <DirectoryPersonPicker
           id={pickerId}

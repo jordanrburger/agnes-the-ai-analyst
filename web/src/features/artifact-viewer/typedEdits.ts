@@ -3,6 +3,7 @@ import type { ApiClient } from '../../api/client'
 import { humanError } from '../../api/errorMessages'
 import { ApiError } from '../../api/errors'
 import { toast } from '../../patterns/toast'
+import { currentBrand } from '../../brand'
 import { SAME_TEXT, workingCopyApi, type WorkingCopy } from '../agnes-panel/workingCopy'
 import { errorCode } from '../chat/api'
 import {
@@ -17,13 +18,14 @@ import {
   type PubEditBegin,
 } from './bridge'
 
-export const AMBIGUOUS = 'This text appears more than once. Ask Agnes to change it.'
+export const ambiguousText = () =>
+  `This text appears more than once. Ask ${currentBrand().full} to change it.`
 export const OUTDATED = 'This text changed in the meantime. Showing the latest page.'
 export const STALE = 'A newer version was published. Your change wasn’t saved.'
-export const ASK_AGNES = 'Ask Agnes to change this text.'
+export const askBrandText = () => `Ask ${currentBrand().full} to change this text.`
 const CLICK_AGAIN = 'Click the text again to edit it.'
 const OWN_EDITS = 'You changed the page after this. Undo that first.'
-const AGNES_EDITS = 'Agnes changed the page after this. Undo that first.'
+const brandEditsText = () => `${currentBrand().full} changed the page after this. Undo that first.`
 const NOTHING_TO_UNDO = 'Nothing to undo here.'
 export const REPLACED = 'Those unpublished changes were discarded, so there is nothing to undo.'
 const OUTLINE_PAGE = 500
@@ -165,7 +167,7 @@ export function useTypedEdits(options: TypedEditsOptions): TypedEdits {
         if (!outline.next_cursor) break
         cursor = outline.next_cursor
       }
-      throw new Refused(ASK_AGNES)
+      throw new Refused(askBrandText())
     },
     [api, artifactId],
   )
@@ -177,8 +179,8 @@ export function useTypedEdits(options: TypedEditsOptions): TypedEdits {
       if (base === null) throw new Refused(STALE)
       const found = await exactMatches(edit.old, base)
       if (found.kind !== kind) throw new Refused(OUTDATED)
-      if (!found.ids.length) throw new Refused(ASK_AGNES)
-      if (found.ids.length !== edit.count) throw new Refused(AMBIGUOUS)
+      if (!found.ids.length) throw new Refused(askBrandText())
+      if (found.ids.length !== edit.count) throw new Refused(ambiguousText())
       const cut = found.cut[edit.occurrence - 1] === true
       const op: EditOp =
         kind === 'html' && !cut
@@ -187,8 +189,8 @@ export function useTypedEdits(options: TypedEditsOptions): TypedEdits {
       try {
         return await submit(op, base)
       } catch (error) {
-        if (errorCode(error) === 'text_ambiguous') throw new Refused(AMBIGUOUS)
-        if (cut && errorCode(error) === 'text_not_found') throw new Refused(ASK_AGNES)
+        if (errorCode(error) === 'text_ambiguous') throw new Refused(ambiguousText())
+        if (cut && errorCode(error) === 'text_not_found') throw new Refused(askBrandText())
         throw error
       }
     },
@@ -240,7 +242,7 @@ export function useTypedEdits(options: TypedEditsOptions): TypedEdits {
           return null
         }
         const agnes = !!fresh?.revisions.some((r) => r.revision > revision && !!r.turn_id)
-        toast.error(agnes ? AGNES_EDITS : OWN_EDITS, { id: TOAST_PROBLEM })
+        toast.error(agnes ? brandEditsText() : OWN_EDITS, { id: TOAST_PROBLEM })
         return null
       }
     },
@@ -291,7 +293,7 @@ export function useTypedEdits(options: TypedEditsOptions): TypedEdits {
               revision = (await submit({ op: 'replace_text', old: edit.new, new: edit.old }, base))
                 .working_copy_revision
             } catch (error) {
-              if (errorCode(error) === 'text_ambiguous') throw new Refused(AMBIGUOUS)
+              if (errorCode(error) === 'text_ambiguous') throw new Refused(ambiguousText())
               throw error
             }
           }
@@ -348,7 +350,7 @@ export function useTypedEdits(options: TypedEditsOptions): TypedEdits {
             try {
               applied = await submit({ op: 'replace_text', old: edit.old, new: edit.new }, base)
             } catch (error) {
-              if (errorCode(error) === 'text_ambiguous') throw new Refused(AMBIGUOUS)
+              if (errorCode(error) === 'text_ambiguous') throw new Refused(ambiguousText())
               throw error
             }
           } else applied = await apply(edit)

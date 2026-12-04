@@ -1,7 +1,7 @@
 import { Badge, Button, Command, Popover, Tooltip } from '@keboola/design'
-import { ChevronDown } from '@keboola/design/icons'
 import { useState } from 'react'
 import { ConfirmAction, QUICK_FILTER_THRESHOLD, matchesAllTerms } from '../../patterns'
+import type { ModelOption } from './api'
 import {
   AUTOMATIC_HINT,
   AUTOMATIC_LABEL,
@@ -16,6 +16,9 @@ import {
   SWITCH_LABEL,
   lockedTitle,
   modelLabel,
+  modelOptionKey,
+  providerLabel,
+  sameModel,
   switchTitle,
 } from './modelChoice'
 import { PickerRow } from './PickerRow'
@@ -39,12 +42,17 @@ export const ModelPicker = ({ choice, busy }: { choice: ModelChoice; busy: boole
         ? SAVING_REASON
         : undefined
   const filterable = choice.models.length + 1 > QUICK_FILTER_THRESHOLD
-  const shown = choice.models.filter((model) => matchesAllTerms(model, query))
+  const shown = choice.models.filter((option) =>
+    matchesAllTerms([option.model, option.provider ?? '', option.provider_label ?? ''], query),
+  )
   const automatic = matchesAllTerms(AUTOMATIC_LABEL, query)
-  const pick = (model: string | null) => {
+  const label = modelLabel(choice.current)
+  const model = choice.current?.model ?? AUTOMATIC_LABEL
+  const provider = choice.current ? providerLabel(choice.current) : null
+  const pick = (option: ModelOption | null) => {
     setOpen(false)
     setQuery('')
-    choice.pick(model)
+    choice.pick(option)
   }
   return (
     <>
@@ -59,19 +67,26 @@ export const ModelPicker = ({ choice, busy }: { choice: ModelChoice; busy: boole
           <Button
             variant="invisible"
             size="small"
+            aria-label={label}
             aria-haspopup="listbox"
             title={PICKER_TITLE}
             disabled={blocked !== undefined}
             disabledReason={blocked}
           >
-            <span className="tw:max-w-40 tw:truncate" title={modelLabel(choice.current)}>
-              {modelLabel(choice.current)}
+            <span className="tw:flex tw:max-w-40 tw:gap-1" title={label}>
+              <span className="tw:truncate" title={model}>
+                {model}
+              </span>
+              {provider && (
+                <span className="tw:w-20 tw:shrink-0 tw:truncate" title={provider}>
+                  · {provider}
+                </span>
+              )}
             </span>
-            <ChevronDown aria-hidden size={16} />
           </Button>
         </Popover.Trigger>
         <Popover.Content align="end" side="top" collisionPadding={16} className="tw:w-72 tw:p-0">
-          <Command loop shouldFilter={false}>
+          <Command loop shouldFilter={false} compact>
             <Command.Content>
               {filterable && (
                 <Command.Input
@@ -97,15 +112,19 @@ export const ModelPicker = ({ choice, busy }: { choice: ModelChoice; busy: boole
                     onPick={() => pick(null)}
                   />
                 )}
-                {shown.map((model) => (
-                  <PickerRow
-                    key={model}
-                    value={`model:${model}`}
-                    label={model}
-                    current={choice.current === model}
-                    onPick={() => pick(model)}
-                  />
-                ))}
+                {shown.map((option) => {
+                  const key = modelOptionKey(option)
+                  return (
+                    <PickerRow
+                      key={key}
+                      value={key}
+                      label={option.model}
+                      hint={providerLabel(option) ?? undefined}
+                      current={sameModel(choice.current, option)}
+                      onPick={() => pick(option)}
+                    />
+                  )
+                })}
               </Command.List>
             </Command.Content>
           </Command>
@@ -113,7 +132,7 @@ export const ModelPicker = ({ choice, busy }: { choice: ModelChoice; busy: boole
       </Popover>
       <ConfirmAction
         open={choice.asking !== null}
-        title={switchTitle(choice.asking?.model ?? null)}
+        title={switchTitle(choice.asking?.option ?? null)}
         body={SWITCH_BODY}
         confirmLabel={SWITCH_LABEL}
         cancelLabel={KEEP_LABEL}

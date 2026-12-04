@@ -73,7 +73,6 @@ MAX_RECHECK_CHECKS = 20
 MAX_STALE_PROPOSALS_PER_TICK = 10
 RECHECK_ACTOR = "memory-recheck"
 BACKFILL_ACTOR = "memory-check-backfill"
-BACKFILL_SWITCH = "memory_check_backfill"
 CHECKS_NOT_DRAFTED = "checks_not_drafted"
 MAX_BACKFILL_PER_TICK = 1
 MAX_BACKFILL_PAGE = 20
@@ -436,12 +435,6 @@ def _recheck_item(
         checks.release_evaluation(evaluation["id"], owner=owner)
 
 
-def backfill_on() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value(BACKFILL_SWITCH))
-
-
 def _backfill_candidate(domain_ids: frozenset[str]) -> dict | None:
     items = memory_items_repo()
     after: tuple[datetime, str] | None = None
@@ -518,7 +511,7 @@ def _store_backfill(item: Mapping, drafted: Sequence, config: Mapping) -> int:
 
 
 def _backfill(config: Mapping, *, extractor, catalog: Catalog | None, deadline: float, budget: CheckBudget, stats: dict) -> None:
-    if extractor is None or catalog is None or not backfill_on():
+    if extractor is None or catalog is None:
         return
     for _ in range(MAX_BACKFILL_PER_TICK):
         if not _room_for_an_attempt(deadline) or budget.spent() or not budget.has_room():

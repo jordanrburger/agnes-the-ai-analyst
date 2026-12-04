@@ -17,6 +17,7 @@ import {
 import { ApiError } from '../../api/errors'
 import { StateView, type ViewState } from '../../patterns/StateView'
 import type { StatusTone } from '../../patterns/statusWords'
+import { useBrand } from '../../brand'
 
 import type { AdminGroup, AdminUser } from '../admin-users/types'
 import { LOG_PAGE_SIZE } from './api'
@@ -450,6 +451,7 @@ const tableColumns: Column<TableAccess>[] = [
 
 function EffectiveAccessBody({ access }: { access: Loaded<EffectiveAccess> }) {
   const data = access.data
+  const brand = useBrand()
   return (
     <>
       <p>Every resource those groups actually carry, and which group brings each one.</p>
@@ -472,7 +474,7 @@ function EffectiveAccessBody({ access }: { access: Loaded<EffectiveAccess> }) {
         }}
       />
       <p>
-        <strong>What Agnes shows in each table</strong>
+        <strong>What {brand.full} shows in each table</strong>
       </p>
       <IndexBody
         columns={tableColumns}

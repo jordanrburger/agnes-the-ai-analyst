@@ -105,8 +105,8 @@ def test_run_idempotency_reservation_and_slot_claims(repo):
     )
     repo.create_slots(run["id"], [(q["id"], p["id"], 0), (q["id"], p["id"], 1)])
     repo.create_slots(run["id"], [(q["id"], p["id"], 0)])
-    assert [repo.claim_next_slot(run["id"], p["id"])["repeat_index"] for _ in range(2)] == [0, 1]
-    assert repo.claim_next_slot(run["id"], p["id"]) is None
+    assert [repo.claim_next_slot(run["id"])["repeat_index"] for _ in range(2)] == [0, 1]
+    assert repo.claim_next_slot(run["id"]) is None
 
 
 def test_an_account_merge_archives_the_merged_accounts_people(repo):

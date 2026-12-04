@@ -530,6 +530,7 @@ END_DETAIL_LOCAL_CAUSES = frozenset(
         "max_turns",
         "model_policy_violation",
         "follow_up_merged",
+        "awaiting_approval",
     }
 )
 END_DETAIL_RESULT_SUBTYPES = frozenset(

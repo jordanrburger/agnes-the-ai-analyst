@@ -119,6 +119,7 @@ class Responder:
 class Rubric:
     responders: tuple[Responder, ...] = ()
     coordinators_group_id: str | None = None
+    coordinators_description: str | None = None
     enabled: bool = False
     enabled_at: datetime | None = None
 
@@ -193,6 +194,15 @@ def _text(raw: Mapping[str, Any], key: str, limit: int, *, where: str) -> str:
     return value.strip()
 
 
+def _coordinators_description(raw: Mapping[str, Any]) -> str | None:
+    value = raw.get("coordinators_description")
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None
+    if not isinstance(value, str):
+        raise RubricError("invalid_rubric", "coordinators: `coordinators_description` must be text or null")
+    return _text(raw, "coordinators_description", MAX_DESCRIPTION_CHARS, where="coordinators")
+
+
 def parse_responders(raw: Any) -> tuple[Responder, ...]:
     if not isinstance(raw, list):
         raise RubricError("invalid_rubric", "`responders` must be a list")
@@ -245,6 +255,7 @@ def rubric_from_row(row: Mapping[str, Any] | None) -> Rubric:
     return Rubric(
         responders=parse_responders(row.get("responders") or []),
         coordinators_group_id=row.get("coordinators_group_id"),
+        coordinators_description=row.get("coordinators_description") or None,
         enabled=bool(row.get("enabled")),
         enabled_at=row.get("enabled_at"),
     )
@@ -310,8 +321,9 @@ def active_member_count(group_id: str | None) -> int:
     )
 
 
-def validate_rubric(raw: Mapping[str, Any]) -> tuple[tuple[Responder, ...], str | None]:
+def validate_rubric(raw: Mapping[str, Any]) -> Rubric:
     responders = parse_responders(raw.get("responders", []))
+    description = _coordinators_description(raw)
     coordinators = raw.get("coordinators_group_id")
     if coordinators is not None and (not isinstance(coordinators, str) or not coordinators):
         raise RubricError("invalid_rubric", "`coordinators_group_id` must be a group id or null")
@@ -326,7 +338,12 @@ def validate_rubric(raw: Mapping[str, Any]) -> tuple[tuple[Responder, ...], str 
             "coordinators_empty",
             "the coordinators group has no active members, so reports nobody else takes would reach nobody",
         )
-    return responders, coordinators
+    return Rubric(
+        responders=responders,
+        coordinators_group_id=coordinators,
+        coordinators_description=description,
+        enabled=bool(raw.get("enabled")),
+    )
 
 
 def gate_holds_unassigned(created_at: datetime) -> bool:
@@ -454,9 +471,10 @@ def triage_extractor() -> Any:
         return _extractor_cache[1]
 
 
-def _system(responders: tuple[Responder, ...]) -> str:
+def _system(responders: tuple[Responder, ...], coordinators_description: str | None) -> str:
     lines = [f"- `{r.id}`: {r.name}. Takes: {r.description}" for r in responders]
-    lines.append(f"- `{DEFAULT_RESPONDER_ID}`: the coordinators. Takes every report no other responder clearly takes.")
+    default = f"- `{DEFAULT_RESPONDER_ID}`: the coordinators. Takes every report no other responder clearly takes."
+    lines.append(f"{default} Also takes: {coordinators_description}" if coordinators_description else default)
     return TRIAGE_SYSTEM + "\n".join(lines)
 
 
@@ -504,7 +522,7 @@ def classify(report: Mapping[str, Any], rubric: Rubric, *, offer_tracker: bool =
             TRIAGE_MAX_TOKENS,
             _schema(ids),
             "issue_triage",
-            _system(responders),
+            _system(responders, rubric.coordinators_description),
             timeout_s=TRIAGE_TIMEOUT_S,
             max_attempts=1,
         )

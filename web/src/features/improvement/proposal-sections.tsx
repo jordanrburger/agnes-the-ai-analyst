@@ -50,6 +50,7 @@ import { SemanticEditChange } from './SemanticEditChange'
 import type { Domain, Item, Proposal, ProposalTopicFinding, SkillProposal } from './types'
 import { decidedByText, viewerNextStep } from './who-decides'
 import { pluralWord } from '../../patterns/pluralize'
+import { currentBrand } from '../../brand'
 
 const REEVALUABLE = ['unverified', 'verified']
 
@@ -494,8 +495,8 @@ function skillApplied(skill: SkillProposal): DetailSection | null {
       body: (
         <>
           <Note tone="neutral">
-            Agnes cannot change a curated marketplace. Give the drafted skill above to its
-            maintainers to apply.
+            {currentBrand().full} cannot change a curated marketplace. Give the drafted skill above
+            to its maintainers to apply.
           </Note>
           <FactList
             facts={[
@@ -682,13 +683,13 @@ function effectFacts(proposal: Proposal) {
   ]
 }
 
-function reachFacts(proposal: Proposal, domains: Domain[], showHint: boolean) {
+function reachFacts(proposal: Proposal, domains: Domain[]) {
   if (proposal.skill) return [{ label: 'Reaches', value: 'Not applied yet' }]
   return [
     {
       label: 'Reaches',
       value:
-        showHint && reachNote(proposal) && !personReach(proposal) ? (
+        reachNote(proposal) && !personReach(proposal) ? (
           <span className="tw:flex tw:flex-col tw:items-end tw:gap-1">
             <ReachCell shared={proposal.shared_with} domains={domains} />
             <AudienceHintNote proposal={proposal} />
@@ -724,7 +725,7 @@ function showsCheck(proposal: Proposal, skillApply: boolean): boolean {
 export function proposalAside(
   proposal: Proposal,
   domains: Domain[],
-  { skillApply = false, showHint = false }: { skillApply?: boolean; showHint?: boolean } = {},
+  { skillApply = false }: { skillApply?: boolean } = {},
 ): DetailSection[] {
   const agnes = agnesDecision(proposal)
   return [
@@ -734,10 +735,12 @@ export function proposalAside(
       body: (
         <FactList
           facts={[
-            ...reachFacts(proposal, domains, showHint),
+            ...reachFacts(proposal, domains),
             { label: 'Why', value: proposal.effects?.reason ?? whyText(proposal) },
             ...heldFacts(proposal),
-            ...(agnes?.reason ? [{ label: "Agnes's reason", value: agnes.reason }] : []),
+            ...(agnes?.reason
+              ? [{ label: `${currentBrand().full}'s reason`, value: agnes.reason }]
+              : []),
             ...(showsCheck(proposal, skillApply)
               ? [{ label: 'Check', value: <CheckMark proposal={proposal} /> }]
               : []),

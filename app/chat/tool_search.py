@@ -117,7 +117,14 @@ TOOL_GROUPS: tuple[ToolGroup, ...] = (
             "my_share",
         ),
         names=frozenset(
-            {"brain_page", "record_help", "past_conversations_search", "shared_with_me", "cant_answer_reports_list"}
+            {
+                "brain_overview",
+                "brain_page",
+                "record_help",
+                "past_conversations_search",
+                "shared_with_me",
+                "cant_answer_reports_list",
+            }
         ),
     ),
     ToolGroup(
@@ -227,6 +234,7 @@ TOOL_GROUPS: tuple[ToolGroup, ...] = (
                 "activity",
                 "chat_suggestions",
                 "chat_upload_file",
+                "chat_continue_without_plugins",
             }
         ),
     ),

@@ -26,9 +26,9 @@ def _patch_config(monkeypatch, block):
     monkeypatch.setattr(ic, "get_value", _get_value)
 
 
-def test_memory_is_off_without_configuration(monkeypatch):
+def test_memory_is_on_without_configuration(monkeypatch):
     _patch_config(monkeypatch, {})
-    assert get_memory_config() is None
+    assert get_memory_config() is not None
 
 
 def test_memory_is_off_when_disabled(monkeypatch):
@@ -54,7 +54,6 @@ def test_memory_is_on_when_enabled(monkeypatch):
         "min_distinct_users": 2,
         "auto_audience_hints": ("org-wide",),
         "trust_upstream_approval": False,
-        "settle_unproven": False,
         **MEMORY_DEFAULTS,
     }
 
@@ -135,5 +134,6 @@ def test_the_switch_is_live_and_has_no_environment_variable():
     assert trust.env_var == ""
     assert trust.effect == "live"
     assert trust.default is False
-    assert switch.default is False
+    assert switch.default is True
+    assert switch.purpose == "kill"
     assert switch.editable is True

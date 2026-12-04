@@ -59,6 +59,7 @@ import {
   versionOf,
 } from './runs'
 import type { NextSchedule, WorkflowRun, WorkflowShow } from './types'
+import { useBrand } from '../../brand'
 
 function scheduleValue(schedule: NextSchedule) {
   const note = scheduleNote(schedule)
@@ -89,6 +90,7 @@ export function RunsTab({
   isOwner: boolean
   canStartRuns: boolean
 }) {
+  const brand = useBrand()
   const client = useMemo(() => workflowsApi(api), [api])
   const queryClient = useQueryClient()
   const id = show.artifact_id
@@ -319,7 +321,7 @@ export function RunsTab({
       title="Runs"
       description={
         show.instance
-          ? 'Live runs act as Agnes and may only start the granted job.'
+          ? `Live runs act as ${brand.full} and may only start the granted job.`
           : 'Live runs act with the owner’s authority.'
       }
       actions={

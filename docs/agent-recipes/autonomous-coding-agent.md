@@ -188,7 +188,10 @@ agnes agent approvals set coder \
 ```
 
 `tool:<id>` approves one tool, `source:<id>` every tool of one source,
-`agnes:<name>` one Agnes MCP tool. An approval only skips the question; tool
+`agnes:<name>` one Agnes MCP tool. A run may name a connected tool
+`<source>.<tool>` or `<source>_<tool>`; a `tool:<id>` approval covers both,
+unless the underscore name fits two tools (source `a_b` with tool `c`, and
+source `a` with tool `b_c`), which then approves neither. An approval only skips the question; tool
 grants, `allow_mutating` and the agent's scope still apply. Plan approvals and
 clarifying questions are never auto-approved.
 

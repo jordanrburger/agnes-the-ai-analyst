@@ -1,4 +1,5 @@
 import { formatTimestamp } from '../../patterns'
+import { currentBrand } from '../../brand'
 import type { SharePrincipal, ShareRead, ShareStop } from './api'
 
 export function principalName(principal: SharePrincipal): string {
@@ -28,12 +29,13 @@ export function stopText(stop: ShareStop, principals: SharePrincipal[]): string 
         },
       )
     : 'everyone'
+  const brandOnly = `in ${currentBrand().full} only`
   const vault: Record<ShareStop['write_back'], string> = {
     pending: 'being written to your vault',
     written: 'written to your vault',
-    not_mirrored: 'in Agnes only',
-    not_requested: 'in Agnes only',
-    skipped: 'in Agnes only',
+    not_mirrored: brandOnly,
+    not_requested: brandOnly,
+    skipped: brandOnly,
   }
   return `Stopped for ${who} (${vault[stop.write_back]})`
 }

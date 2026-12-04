@@ -53,6 +53,7 @@ _PUB_COLS_BASE = (
     "presentation, open_as, expiry_reminder_days, expiry_remind_editors, expiry_reminder_agent_id, expiry_revision, "
     "chat_enabled, chat_agent_id, chat_suggested_questions, live_cursors, cover_key, cover_sha256, cover_updated_at, "
     "original_created_at, original_updated_at, last_edited_at, origin, imported_from, content_kind, link_words, "
+    "brain_state, brain_changed_at, brain_changed_by, brain_domain_id, "
     "created_at, updated_at"
 )
 
@@ -157,6 +158,7 @@ _PUB_COLS_P = ", ".join(f"p.{c.strip()}" for c in _PUB_COLS_BASE.split(",")) + f
 #: sorts last rather than leaking its rank.
 _LIST_SORT_KEYS = ("updated", "created", "title", "opens", "relevance", "spaces_first")
 _BRAIN_ORIGIN = "brain"
+_BRAIN_ADDED = "COALESCE(p.brain_state = 'added', FALSE)"
 _IS_SPACE = "EXISTS (SELECT 1 FROM artifact_spaces sp WHERE sp.artifact_id = p.id)"
 
 
@@ -167,7 +169,7 @@ def _list_sort(sort: str) -> str:
         "created": f"{original_dates.created_sql()} DESC",
         "title": "lower(p.title) ASC",
         "opens": f"opens_total DESC NULLS LAST, {updated} DESC",
-        "relevance": f"search_rank DESC, {updated} DESC",
+        "relevance": f"search_rank DESC, {_BRAIN_ADDED} DESC, {updated} DESC",
         "spaces_first": f"{_IS_SPACE} DESC, {updated} DESC",
     }[sort]
 
@@ -282,7 +284,7 @@ _FOLD_TABLE = str.maketrans(_ACCENTED, _UNACCENTED)
 
 
 def _folded(column: str) -> str:
-    return f"translate({column}, :acc, :unacc)"
+    return f"(CASE WHEN {column} ~ ('[' || :acc || ']') THEN translate({column}, :acc, :unacc) ELSE {column} END)"
 
 
 #: Ordering for "the strongest level these groups give me".
@@ -1504,6 +1506,7 @@ class ArtifactsPgRepository:
         origin: str | None = None,
         brain_ids: Collection[str] = (),
         with_brain: bool = False,
+        in_brain: bool | None = None,
     ) -> tuple[list[dict[str, Any]], int]:
         """One page of the artifacts list, fully decorated, in ONE query.
 
@@ -1574,6 +1577,7 @@ class ArtifactsPgRepository:
             origin=origin,
             brain_ids=brain_ids,
             with_brain=with_brain,
+            in_brain=in_brain,
         )
         params["limit"] = max(1, min(int(limit), 1000))
         params["offset"] = max(0, int(offset))
@@ -1744,7 +1748,7 @@ class ArtifactsPgRepository:
              WHERE {where}
              ORDER BY COALESCE(ts_rank(si.tsv, {_search_tsquery("qraw")}), 0)
                       + CASE WHEN {_folded("p.title")} ILIKE :q ESCAPE '\\' THEN {_TITLE_MATCH_RANK} ELSE 0 END DESC,
-                      {original_dates.content_updated_sql()} DESC, p.id
+                      {_BRAIN_ADDED} DESC, {original_dates.content_updated_sql()} DESC, p.id
              LIMIT :limit
         """
         params["limit"] = max(1, min(int(limit), 1000))
@@ -2342,6 +2346,7 @@ class ArtifactsPgRepository:
         origin: str | None = None,
         brain_ids: Collection[str] = (),
         with_brain: bool = False,
+        in_brain: bool | None = None,
     ) -> tuple[str, dict[str, Any], bool]:
         """The list's visibility predicate plus its structured filters.
 
@@ -2449,6 +2454,8 @@ class ArtifactsPgRepository:
             params["origin"] = origin
         elif not with_brain:
             where += f" AND p.origin <> '{_BRAIN_ORIGIN}'"
+        if in_brain is not None:
+            where += f" AND {_BRAIN_ADDED}" if in_brain else f" AND NOT {_BRAIN_ADDED}"
         if made_by_agents:
             where += " AND p.owner_user_id = :uid AND p.created_by_agent_id IS NOT NULL"
         if report:
@@ -2841,6 +2848,81 @@ class ArtifactsPgRepository:
         conn.execute(statement, {**params, "__id": artifact_id})
         if "status" in fields:
             self.sync_metric_usage(conn, artifact_id)
+
+    def set_brain_in(
+        self, conn: Connection, artifact_id: str, *, state: str | None, by: str | None, domain_id: str | None
+    ) -> None:
+        conn.execute(
+            sa.text(
+                "UPDATE artifacts SET brain_state = :state, brain_changed_by = :by, brain_domain_id = :domain_id, "
+                "brain_changed_at = now() WHERE id = :id"
+            ),
+            {"state": state, "by": by, "domain_id": domain_id, "id": artifact_id},
+        )
+
+    def list_brain_added(self) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT id, title, brain_domain_id, brain_changed_at, visibility, instance_audience "
+                    "FROM artifacts WHERE trashed_at IS NULL AND status = 'final' AND brain_state = 'added' "
+                    "ORDER BY brain_changed_at DESC, id"
+                )
+            ).mappings().all()
+        return [dict(r) for r in rows]
+
+    def brain_backfill_candidates(
+        self, limit: int, skipped_limit: int = 50
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int, int]:
+        base = (
+            "FROM artifacts a WHERE a.status = 'final' AND a.trashed_at IS NULL AND a.brain_state IS NULL "
+            "AND a.import_state IS NULL"
+        )
+        summary = (
+            "(SELECT v.summary FROM artifact_versions v WHERE v.artifact_id = a.id AND v.number = a.head_version)"
+        )
+        with self._engine.connect() as conn:
+            with_summary = conn.execute(
+                sa.text(
+                    f"SELECT a.id, a.title, {summary} AS head_summary {base} AND {summary} IS NOT NULL "
+                    "ORDER BY a.updated_at, a.id LIMIT :limit"
+                ),
+                {"limit": max(0, int(limit))},
+            ).mappings().all()
+            without = conn.execute(
+                sa.text(
+                    f"SELECT a.id, a.title {base} AND {summary} IS NULL ORDER BY a.updated_at, a.id LIMIT :skipped"
+                ),
+                {"skipped": max(0, int(skipped_limit))},
+            ).mappings().all()
+            without_total = conn.execute(sa.text(f"SELECT count(*) {base} AND {summary} IS NULL")).scalar_one()
+            total = conn.execute(sa.text(f"SELECT count(*) {base} AND {summary} IS NOT NULL")).scalar_one()
+        return (
+            [dict(r) for r in with_summary],
+            [dict(r) for r in without],
+            max(0, int(total) - len(with_summary)),
+            int(without_total),
+        )
+
+    def brain_added_ids(self, artifact_ids: Collection[str]) -> set[str]:
+        if not artifact_ids:
+            return set()
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT id FROM artifacts WHERE brain_state = 'added' AND id = ANY(:ids)"),
+                {"ids": list(artifact_ids)},
+            ).all()
+        return {str(r[0]) for r in rows}
+
+    def brain_description(self, artifact_id: str) -> str | None:
+        with self._engine.connect() as conn:
+            return conn.execute(
+                sa.text(
+                    "SELECT v.summary FROM artifacts a JOIN artifact_versions v "
+                    "ON v.artifact_id = a.id AND v.number = a.head_version WHERE a.id = :id"
+                ),
+                {"id": artifact_id},
+            ).scalar_one_or_none()
 
     def replace_cover(
         self, artifact_id: str, *, cover_key: str | None, cover_sha256: str | None

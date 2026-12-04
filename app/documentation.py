@@ -159,20 +159,8 @@ def _gate_agent_chat_setup() -> bool:
     return enabled() and _gate_agent_profiles() and _gate_agent_conversations()
 
 
-def _gate_quick_choices() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("quick_choices"))
-
-
 def _gate_approval_levels() -> bool:
     from app.chat.approval_level import enabled
-
-    return enabled()
-
-
-def _gate_chat_artifact_sharing() -> bool:
-    from app.chat.share_request import enabled
 
     return enabled()
 
@@ -535,8 +523,6 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "voice_calls": _gate_voice_calls,
     "agent_chat_setup": _gate_agent_chat_setup,
     "approval_levels": _gate_approval_levels,
-    "chat_artifact_sharing": _gate_chat_artifact_sharing,
-    "quick_choices": _gate_quick_choices,
     "push_notifications": _gate_push_notifications,
     "semantic_annotations": _gate_semantic_annotations,
     "company_decisions": _gate_company_decisions,
@@ -675,6 +661,7 @@ GATED_PATHS: dict[str, str] = {
     "/me/issues?scope=assigned": "responder_queues",
     "/admin/issues": "issue_reports",
     "/admin/issues/triage": "issue_triage",
+    "/admin/issues/connectors": "issue_reports",
     "/news": "news",
     "/features": "agnes_features",
     "/features/whats-new": "agnes_features",

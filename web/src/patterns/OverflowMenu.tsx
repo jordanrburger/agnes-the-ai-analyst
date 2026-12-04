@@ -48,7 +48,7 @@ export interface OverflowMenuProps {
 }
 
 function described(items: readonly OverflowMenuItem[], base?: string): string | undefined {
-  const width = items.some((item) => item.description) ? 'pattern-menu--described' : undefined
+  const width = items.some((item) => lineOf(item)) ? 'pattern-menu--described' : undefined
   return [base, width].filter(Boolean).join(' ') || undefined
 }
 
@@ -407,6 +407,7 @@ export function OverflowMenu({
         align={align}
         side={side}
         className={described(safe)}
+        collisionPadding={described(safe) ? 16 : undefined}
         data-row-activate-ignore
         onCloseAutoFocus={(event) => {
           if (keepFocus.current || openDialogShown()) event.preventDefault()

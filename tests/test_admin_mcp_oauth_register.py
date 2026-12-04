@@ -1102,12 +1102,10 @@ def test_a_failed_purge_leaves_the_source_pointing_at_the_old_host(seeded_app, m
     )
     per_user_secrets_repo().upsert(sid, "admin1", "tok-for-h1")
 
-    from app.api import admin_mcp
-
     def _boom():
         raise RuntimeError("vault backend went away mid-purge")
 
-    monkeypatch.setattr(admin_mcp, "shared_secrets_repo", _boom)
+    monkeypatch.setattr("src.repositories.shared_secrets_repo", _boom)
 
     with pytest.raises(RuntimeError):
         seeded_app["client"].put(

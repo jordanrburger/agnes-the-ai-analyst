@@ -1,6 +1,7 @@
 import { allStepNames, humanize, isObj, scheduleText, type StepTitles } from './present'
 import { pluralize } from '../../patterns/pluralize'
 import type { Definition } from './types'
+import { currentBrand } from '../../brand'
 
 const STEP_VERBS: Record<string, string> = {
   added: 'New step',
@@ -66,7 +67,7 @@ export function activationHeadline({
   target: Definition | null | undefined
 }): string {
   const subject = returning ? 'Newer versions stay saved. This earlier version' : 'This version'
-  const who = instance ? 'as Agnes' : 'with your rights'
+  const who = instance ? `as ${currentBrand().full}` : 'with your rights'
   const what = target
     ? `: ${pluralize(allStepNames(target).length, 'step')}, ${listed(startPhrases(target, instance))}`
     : ''

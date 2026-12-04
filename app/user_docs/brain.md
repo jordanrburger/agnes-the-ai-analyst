@@ -8,6 +8,18 @@ requires: knowledge
 
 **Brain** is one place for what {{ brand }} knows about your business: the definitions of your metrics and terms, the [company decisions](/documentation/company-decisions) people recorded, and what agents learned and people reviewed. Open it from [Brain](/knowledge) in the menu. It opens on Needs review when something waits on you, and on Topics otherwise.
 
+## Your Brain
+
+When an admin turns on the `brain_home` switch, Brain opens on **Your Brain**: one page that shows what your Brain holds. It has three parts:
+
+- **A search.** Ask what {{ brand }} knows; it opens All facts with your words and searches company memory, metrics, terms, data and documents. Your own notes are not searched there; find them in **My memory**.
+- **Your Brain, part by part.** Every Brain page, on a map of four parts: **Conversations**, **Learning** (What the Brain learned, Needs review), **Your Brain** (Map, My memory, Company memory, Semantic layer, the data you can query, your skills and documents) and **Answers**. A card shows one number where there is one to count, such as the facts that reach you, your notes or the metrics you may read. Data packages and skills link to the Library and the Marketplace.
+- **Waiting for you.** Up to three things on Needs review, with a link to the rest.
+
+Everything is counted only from what you may read. The Brain menu then shows a count only on **Needs review**. Admins also get **Admin › Brain**, with the Brain's health and the same map with the admin pages under each part, and Brain Score in the menu.
+
+Agents and scripts read the same overview: `agnes brain overview` (`--json` for the full answer) and the MCP tool `brain_overview`. Admins signed in or on a token that is not limited to their stack also get totals across all people and the latest Brain Score, and admins who may read transcripts also get how many conversations were analysed.
+
 ## Topics
 
 A **topic** is one business idea, such as ARR or Churn. Its page gathers the agreed definition, the decisions that apply, what was learned, ready answers and the data behind it, and shows where two items disagree. Topics are grouped by **subject**, such as Finance or Sales. You only see the items you may read.
@@ -22,7 +34,7 @@ When sources disagree, agents follow decisions first, then definitions, then wha
 
 ## Proposals and their checks
 
-When an admin turns on **Show check results on Brain › Company memory**, each proposal waiting on the Company memory page shows what its checks found, in the same words as Review: **Verified**, **No clear gain**, **Failed**, **Queued**, **Checking** or **Couldn't check** with the reason. You can approve a verified proposal right there. A proposal whose checks did not pass or have not run yet offers **Open in Review**, where you can edit and re-check it, and **Reject**; if you can't open Review, you can still reject it. **Needs review** then counts every proposal waiting on you, once each, so its count matches the Company memory page.
+Each proposal waiting on the Company memory page shows what its checks found, in the same words as Review: **Verified**, **No clear gain**, **Failed**, **Queued**, **Checking** or **Couldn't check** with the reason. You can approve a verified proposal right there. A proposal whose checks did not pass or have not run yet offers **Open in Review**, where you can edit and re-check it, and **Reject**; if you can't open Review, you can still reject it. **Needs review** counts every proposal waiting on you, once each, so its count matches the Company memory page.
 
 With the setting on, an item in use reads **Verified** when its checks passed, and **Applied without checks** when it was approved before its checks passed or could run.
 
@@ -41,6 +53,8 @@ Each learned item says who it applies to: the whole company or one group. With *
 ## Brain pages
 
 {{ brand }} can also write what it knows as pages you read like a colleague's notes. Open **Brain** in the menu, then **Brain pages** in its side menu, and you land in Artifacts, filtered to Brain. A **Brain** is the company as a whole or one memory domain that has been shared with groups. You see one **Brain Space** for each Brain you may read: **Brain · Company** holds what reaches everyone, and a space such as **Brain · Finance** holds what reaches the people who receive the Finance domain. A fact meant for two domains shows on a page in both. Losing access to a domain closes its pages at once. Each space lists its pages grouped by topic area. A page is about one subject, such as MRR. It starts with a short "In short", then explains the subject in plain sentences. Tables, data sources, skills and artifacts it mentions are links when {{ brand }} finds them. Where two people say different things, the page says so and who said what. A page is written in the language its items are written in, from at least three items (or fewer when one is a whole procedure). Facts on a subject with fewer items show on the **General** page of their Brain until the subject has three, and then move to a page of their own. The page owner is **Agnes Brain**, and Brain pages are listed only under the Brain menu and in search under the **Brain** group, not among your other artifacts. They are plain Markdown pages. Nobody edits a page by hand, admins included; a comment is the way to change it.
+
+**Brain Artifacts.** A Final artifact its owner or an admin added to the Brain (see **Mark as final** in the artifacts help) is listed on the Brain page of its domain, in a **Brain Artifacts** group, only when everyone who may read that Brain can open it. Search finds Brain Artifacts first, with the description the owner gave. Nothing about them is pushed into conversations. An admin adds existing Final artifacts in batches with `agnes admin brain-artifacts backfill` (`--limit`, `--dry-run`); artifacts without a description are listed and left out.
 
 **See where a sentence comes from.** A small dot in the margin sits next to each sentence. Click it to open a card with who said it and when. Their own words show only to Domain Owners of the item's domain and admins, and the link to the conversation opens only for people who may read it. The card shows only what a session of yours would receive.
 

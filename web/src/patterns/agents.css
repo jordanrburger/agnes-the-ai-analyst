@@ -1395,6 +1395,7 @@ body:has(#agent-panel-asks-before[aria-expanded='true'])
 }
 
 .run-card__body--clamped {
+  position: relative;
   max-height: 240px;
   overflow: hidden;
   mask-image: linear-gradient(to bottom, black 160px, transparent 100%);

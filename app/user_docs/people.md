@@ -25,21 +25,30 @@ Everywhere People names a person it uses one name: the name on their Agnes
 account, else the name the directory has for them (an import, the identity
 provider or an admin's correction), else their email.
 
-## Org chart and List
+## Team, Whole tree and List
 
-One page, two tabs under the title **People**: **Org chart** and **List**. The
-Org chart opens first on **My unit**, Agnes remembers the last tab you used in this
-browser, and a phone always opens the List. Switching tabs keeps your choices, the unit and the
-person you were looking at, but not the words you typed in the search.
+One page, three tabs under the title **People**: **Team**, **Whole tree** and
+**List**. Team and Whole tree are the two shapes of the Org chart; the List is
+the same people as a table. People opens first on **Team**, on your own team,
+while **Whole tree** and **List** open on the whole company. Agnes remembers whether you last used the Org chart or the List in this
+browser (the Org chart opens as Team), and a phone always opens the List.
+Switching tabs keeps your choices, the unit and the person you were looking
+at, but not the words you typed in the search. **Team** shows one team at a
+time, so it does not show a Highlight, a unit picked under Who or
+**Start chart here**; it keeps them, and they are back when you pick
+**Whole tree** or **List**. A whole tree you started from a person opens from
+that person again, whichever team you looked at on Team.
 An old link such as `/people/units`, `/people?view=units&unit=…`, a focus-view
 link or one that names a view (`group=leads`) lands in the right tab with the
 same choice made.
 
-Both tabs share one toolbar under the tab switch, in the same place on both, so
+The tabs share one toolbar under the tab switch, in the same place on each, so
 the page does not move when you change tab. It has one search, **Find a person,
 unit or group**, and one **Display** button. The button says what is applied,
 such as **Display · My unit · Groups**, and a dot marks it when that is not the
-default. Display holds, from the top:
+default. Display offers only what the open tab can show: on **Team** that is
+**Include agents** alone, and the button reads **Display**. On **Whole tree**
+and **List** it holds, from the top:
 
 - **Who** picks whose cards or rows to show: **Whole company**, **My unit**, or
   **A unit…**, which shows a field where you type to find the unit (the unit and
@@ -55,19 +64,20 @@ default. Display holds, from the top:
   them, and **Display** names what is lit ("Leads, Agents, Away"). Each switch
   turns off on its own; with none on, nothing is highlighted. With **Groups**
   on, the groups to colour open right under its switch (see [Groups](#groups)).
-- **Levels shown**, on the Org chart only, sets how many levels open (2 to 5, 3
-  by default).
-- **Reset to default** goes back to **My unit**, no highlight, agents included
-  and 3 levels.
+- **Levels shown**, on Whole tree while Who is **Whole company** and nothing is
+  lit, sets how many levels open (2 to 5, 3 by default). A unit or a highlight
+  opens the way to its people by itself, so the choice is not offered then.
+- **Reset to default** puts back what the tab offers: **Whole company**, no
+  highlight, agents included and 3 levels.
 
 On the List, Who narrows the rows and a Highlight keeps only the people it
 picks and adds a column that says why: the groups, how many questions agents
 asked, the gap, until when someone is away, or what needs fixing. With several
 lit, the List keeps everyone any of them picks, adds each one's column and a
-**Lit for** column naming which ones picked the row; on the Org chart, a lit
+**Lit for** column naming which ones picked the row; on the Whole tree, a lit
 card carries a small label for each highlight it matches. The Groups and Needs fixing lists are
 built from the groups and the reporting lines, so they show only the person,
-the reason and the unit. On the Org chart, a Highlight opens the
+the reason and the unit. On the Whole tree, a Highlight opens the
 way to them. On the Org chart the search lists matching people, units and
 groups as you type; on the List it lists units and groups and your words narrow
 the rows. Use the arrow keys and Enter to pick one. Picking a unit sets Who,
@@ -79,22 +89,26 @@ the address, so a copied link opens the same chart or list.
 
 ### The Org chart
 
-The Org chart opens as **Team**: three rows, never wider than one team. At the
-top of the company it shows the person at the top and everyone who reports to
-them. Click a card and that person moves to the middle: their manager above
-them, them, and the people who report to them below, wrapped into rows. Click
-the manager's card, or a name in the line of names above the chart, to go back
-up; **Show my team** puts you in the middle and **Back to the top** returns to
-the top. The person in the middle carries their agents as small chips inside
+The Org chart has two tabs, **Team** and **Whole tree**, and opens as
+**Team**: three rows, never wider than one team. It opens on your own team:
+your manager above you, you in the middle and the people who report to you
+below, wrapped into rows. Click a card and that person moves to the middle
+with their manager and their reports. Click the manager's card, or a name in
+the line of names above the chart, to go back up. **Back to the top** shows the
+person at the top of the company and everyone who reports to them, and
+**Show my team** brings you back. Back to the top is offered whenever it shows
+more than you see: not when you are the only person at the top yourself. If the reporting lines do not hold you, Team
+opens at the top. The person in the middle carries their agents as small chips inside
 their card and **Details** opens their panel; the cards below count their
 reports and agents; when a person has more agents than fit there, **+N more**
 opens their branch in the whole tree. People at the top of the company with no
 manager in the directory are listed under **Also at the top**. Agents whose
 accountable person is not in the directory
 have no place in the chart, so they wait in **Agents with no owner** beside it.
-A Highlight, a unit picked under Who and **Start chart here** open the whole
-tree instead, and **Whole tree** above the chart switches to it by hand.
-**Levels shown** in Display applies to the whole tree only.
+Picking a unit or a group in the search, **Start chart here** and a link that
+names a highlight or a unit open the whole tree, and the **Whole tree** tab
+becomes the selected one. Display never changes the tab: on **Whole tree** you
+stay there while you change Who or turn highlights on and off.
 
 #### The whole tree
 
@@ -237,8 +251,8 @@ from a unit also says which unit it follows, "Sales and below" or "Sales only",
 and links to that unit in the List; see [Admin guide: people, groups and
 access](/documentation/admin-access). **Groups** in the **⋯** menu of People opens the list of every
 group you may see, with a search box and a member count; the groups are also
-reached from the chips. **Groups** under **Light up** in **Display** colours groups on both tabs. On
-the Org chart each person's card shows a dot per coloured group they belong to
+reached from the chips. **Groups** under **Light up** in **Display** colours groups on the Whole tree and the List. On
+the Whole tree each person's card shows a dot per coloured group they belong to
 (up to four, then **+N**; hover a dot for the group's name), each colour always
 in the same place on the card, and cards outside every coloured group fade.
 Cards carry no unit colour, so a colour on a card always
@@ -248,8 +262,8 @@ its own switch with its colour and member count (with more than six, a search
 box filters them), and **Add a group…** adds one with a search. A group in a
 link that you can no longer see shows as **A group you can’t see**; switch it
 off to stop colouring it. A slim key under
-the toolbar, on both tabs, names each coloured group with its colour and member
-count; on the Org chart, hover a group in it (or move to it with Tab) to light up
+the toolbar, on the Whole tree and the List, names each coloured group with its colour and member
+count; on the Whole tree, hover a group in it (or move to it with Tab) to light up
 only its members. A group you switch off stays in Display, and the other groups
 keep their colours. At most eight groups are coloured at once:
 **Add a group…** says so when eight are on, and a ninth picked in the search

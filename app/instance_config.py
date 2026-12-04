@@ -10,11 +10,13 @@ import re
 import threading
 import time
 from dataclasses import dataclass, field
+from html import escape as html_escape
 from typing import Any, Final
 from urllib.parse import unquote_to_bytes
 
 from config.loader import InstanceConfigNotFoundError
 from src.corporate_memory.allocation import RulesBudget
+from src.decision_model import Settings as DecisionModelSettings
 from src.overlay_merge import REVIEWED_MANIFESTS_PATH
 from src.scheduler import parse_duration_minutes
 from src.session_analysis.agent_findings import (
@@ -24,6 +26,8 @@ from src.session_analysis.agent_findings import (
     AgentFindingThresholds,
 )
 from src.session_analysis.naming import NamingPolicy
+from src.session_analysis.taxonomy import DEFAULT_MATCH_THRESHOLD, DEFAULT_RETIRE_AFTER_COLD_REFITS, MatchPolicy
+from src.session_analysis.topic_findings import FindingThresholds
 from src.session_sensitivity.policy import ACTIONS as SENSITIVITY_ACTIONS
 from src.session_sensitivity.policy import AGGREGATES as SENSITIVITY_AGGREGATES
 from src.session_sensitivity.policy import DEFAULT_ACTIONS as SENSITIVITY_DEFAULT_ACTIONS
@@ -31,8 +35,6 @@ from src.session_sensitivity.policy import DEFAULT_BUILTIN_CATEGORIES as SENSITI
 from src.session_sensitivity.policy import ERASE as SENSITIVITY_ERASE
 from src.session_sensitivity.policy import RESTRICT as SENSITIVITY_RESTRICT
 from src.session_sensitivity.policy import BuiltinCategory, SensitivityConfig
-from src.session_analysis.taxonomy import DEFAULT_MATCH_THRESHOLD, DEFAULT_RETIRE_AFTER_COLD_REFITS, MatchPolicy
-from src.session_analysis.topic_findings import FindingThresholds
 
 logger = logging.getLogger(__name__)
 
@@ -1363,22 +1365,10 @@ def get_unsaved_changes_guard_enabled() -> bool:
     return bool(switch_value("unsaved_changes_guard"))
 
 
-def get_learned_check_results_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("learned_check_results"))
-
-
 def get_admin_apps_status_marks_enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("admin_apps_status_marks"))
-
-
-def get_agent_first_prompts_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("agent_first_prompts"))
 
 
 def get_simple_agents_list_enabled() -> bool:
@@ -2204,6 +2194,31 @@ def get_instance_brand_short() -> str:
         raw = get_value("instance", "brand_short", default="")
     value = (raw or "").strip()
     return value or get_instance_brand()
+
+
+BRAND_PLACEHOLDER = "{brand}"
+_ARTICLE_BEFORE_BRAND = re.compile(r"\b([Aa])n? \{brand\}")
+
+
+def with_brand(text: str, *, html: bool = False) -> str:
+    if BRAND_PLACEHOLDER not in text:
+        return text
+    brand = html_escape(get_instance_brand_short()) if html else get_instance_brand_short()
+    article = "n" if brand[:1].lower() in "aeiou" else ""
+    text = _ARTICLE_BEFORE_BRAND.sub(lambda m: f"{m.group(1)}{article} {BRAND_PLACEHOLDER}", text)
+    return text.replace(BRAND_PLACEHOLDER, brand)
+
+
+def with_brand_deep(value: Any) -> Any:
+    if isinstance(value, str):
+        return with_brand(value)
+    if isinstance(value, dict):
+        return {key: with_brand_deep(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [with_brand_deep(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(with_brand_deep(item) for item in value)
+    return value
 
 
 def get_instance_logo_svg() -> str:
@@ -4456,7 +4471,9 @@ def get_session_analysis_config() -> dict | None:
     a scheduler tick, and a typo in ``instance.yaml`` should degrade the
     feature, not take the tick down with it.
     """
-    if not feature_enabled("session_analysis", "enabled", env_var="AGNES_SESSION_ANALYSIS_ENABLED", default=False):
+    from app.switches import switch_value
+
+    if not switch_value("session_analysis"):
         return None
 
     model = str(get_value("session_analysis", "model", default="") or "").strip()
@@ -4607,6 +4624,7 @@ def get_session_sensitivity_config() -> SensitivityConfig | None:
         concurrency=_sensitivity_int("concurrency"),
         builtin_categories=_sensitivity_builtin_categories(),
         builtin_questions_version=_sensitivity_int("builtin", "questions_version"),
+        builtin_scorer=("decision_model" if switch_value("session_sensitivity_scorer") == "decision_model" else "llm"),
     )
 
 
@@ -4643,7 +4661,7 @@ def _clamped_float(raw: object, *, default: float, lo: float, hi: float) -> floa
 
 
 BRAIN_SCORE_BUDGET_BOUNDS = (15.0, 0.0, 1000.0)
-BRAIN_SCORE_PARALLEL_BOUNDS = (2, 1, 4)
+BRAIN_SCORE_PARALLEL_BOUNDS = (8, 1, 25)
 BRAIN_SCORE_TIMEOUT_BOUNDS = (600, 60, 3600)
 BRAIN_SCORE_WEIGHT_DEFAULTS: dict[str, float] = {"trusted": 1.0, "sourced": 0.75, "improvised": 0.5, "wrong": 0.0}
 
@@ -4682,6 +4700,24 @@ def get_brain_score_settings() -> BrainScoreSettings:
             default=timeout,
             lo=timeout_lo,
             hi=timeout_hi,
+        ),
+    )
+
+
+DECISION_MODEL_TIMEOUT_BOUNDS = (30.0, 1.0, 300.0)
+
+
+def get_decision_model_config() -> DecisionModelSettings | None:
+    url = str(get_value("decision_model", "url", default="") or "").strip()
+    model = str(get_value("decision_model", "model", default="") or "").strip()
+    if not url or not model:
+        return None
+    default, lo, hi = DECISION_MODEL_TIMEOUT_BOUNDS
+    return DecisionModelSettings(
+        url=url,
+        model=model,
+        timeout_s=_clamped_float(
+            get_value("decision_model", "timeout_s", default=default), default=default, lo=lo, hi=hi
         ),
     )
 
@@ -4756,7 +4792,7 @@ def memory_keep_quoted_min_chars() -> int:
 def get_memory_config() -> dict | None:
     from app.switches import switch_value
 
-    if not feature_enabled("corporate_memory_v2", "enabled", default=False):
+    if not switch_value("corporate_memory_v2"):
         return None
     policy = get_value("corporate_memory_v2", "approval_policy", default="review")
     default, lo, hi = MEMORY_MIN_DISTINCT_USERS_BOUNDS
@@ -4773,7 +4809,6 @@ def get_memory_config() -> dict | None:
         **_memory_check_config(),
         **_memory_recheck_config(),
         "trust_upstream_approval": bool(switch_value("memory_trust_upstream_approval")),
-        "settle_unproven": bool(switch_value("memory_settle_unproven")),
     }
 
 
@@ -5001,10 +5036,6 @@ AGENT_FINDINGS_FLOAT_BOUNDS: dict[str, tuple[float, float]] = {
 def get_agent_findings_config() -> AgentFindingThresholds | None:
     findings = get_session_analysis_findings_config()
     if findings is None:
-        return None
-    from app.switches import switch_value
-
-    if not switch_value("agent_instruction_proposals"):
         return None
     defaults = AgentFindingThresholds()
     ints = {

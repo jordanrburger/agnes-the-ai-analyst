@@ -3,6 +3,7 @@
 Stashed on app.state.slack_bot_user_id so the mention loop-guard and
 _strip_bot_mention can recognise (and ignore) the bot's own posts.
 """
+
 from __future__ import annotations
 
 import logging

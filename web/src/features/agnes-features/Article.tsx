@@ -19,6 +19,7 @@ import {
   StatusChip,
 } from './editorial'
 import type { FeaturePage } from './types'
+import { useBrand } from '../../brand'
 
 interface BlockGroup {
   key: string
@@ -112,10 +113,11 @@ function PagerLink({
 }
 
 function Pager({ page }: { page: FeaturePage }) {
+  const brand = useBrand()
   if (!page.previous && !page.next) return null
   return (
     <nav
-      aria-label="More Agnes features"
+      aria-label={`More ${brand.full} features`}
       className="tw:flex tw:flex-wrap tw:justify-between tw:gap-4"
     >
       {page.previous ? (
@@ -173,6 +175,7 @@ function Frame({
 }
 
 export function Article({ page }: { page: FeaturePage }) {
+  const brand = useBrand()
   const narrow = useNarrow('(max-width: 1023px)')
   const { header } = page
   const { groups, anchor } = useMemo(() => {
@@ -196,7 +199,11 @@ export function Article({ page }: { page: FeaturePage }) {
             All features
           </AppLink>
           <Hero
-            eyebrow={header.location ? `Agnes features · ${header.location}` : 'Agnes features'}
+            eyebrow={
+              header.location
+                ? `${brand.full} features · ${header.location}`
+                : `${brand.full} features`
+            }
             title={header.title}
             lead={header.outcome ? plainText(header.outcome) : undefined}
             meta={chip ? <StatusChip chip={chip} /> : undefined}

@@ -47,6 +47,8 @@ from app.api.chat_models import (
     PrepareStarted,
     SessionModelResponse,
     SessionRuntimeUnavailableError,
+    AgentPausedError,
+    WithoutPluginsSet,
     StatusStreamTicket,
 )
 from app.api.chat_uploads import attach_uploads_to_new_chat, uploads_for_new_chat
@@ -103,6 +105,7 @@ from app.chat.manager import (
     Delivery,
     SessionNotFound,
     SessionRuntimeUnavailable,
+    session_refusal_detail,
     UserMessageClaimBusy,
     UserMessagePersistedButUndelivered,
     content_refusal,
@@ -143,6 +146,7 @@ from app.chat.skills_catalog import (
 )
 from app.chat.sources import verdict as sources_verdict
 from app.chat.steering_state import history_parts as _steering_history_parts
+from app.chat.presentation import parse as presentation_parse
 from app.chat.turn_context import read_turn
 from app.chat.types import ConversationHead, Surface
 from app.chat.user_memory import chat_user_memory_available
@@ -178,7 +182,7 @@ from src.repositories import (
 from src.repositories.agent_conversations_pg import AGENT_POST_KEY_PREFIX
 from src.request_memo import request_memo_scope
 from src.session_purge import PurgeReport, purge_chat_sessions
-from src.sharepoint_access.scope import read_scope_for_request
+from src.sharepoint_access.scope import ReadScope, read_scope_for_request
 from src.source_access import session_audience
 from src.source_access.session_origin import origin_for_request
 from src.voice.instructions import InstructionAccessDenied, InstructionsUnavailable
@@ -413,6 +417,7 @@ class CreateSessionBody(BaseModel):
     agent_slug: str | None = None
     memory_off: bool = False
     model: str | None = Field(default=None, max_length=128)
+    model_provider: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_-]{0,31}$")
     attach_upload_ids: list[str] = Field(default_factory=list, max_length=8)
     #: A draft SKILL to make invokable in this session only — what backs the
     #: /skills builder's Preview. The skills catalog reports what is on disk
@@ -704,10 +709,12 @@ async def create_session(
         agent_slug = await asyncio.to_thread(_routed_ask_agent, body.profile_context, user)
     agent_id = await asyncio.to_thread(_resolve_agent_id, agent_slug, user)
     wanted = body.model.strip() if body.model else ""
-    chosen = (
-        await asyncio.to_thread(_checked_model_choice, wanted, agent_id=agent_id, surface=body.surface)
-        if wanted
-        else None
+    chosen = await asyncio.to_thread(
+        _checked_model_choice,
+        wanted or None,
+        model_provider=body.model_provider,
+        agent_id=agent_id,
+        surface=body.surface,
     )
     carried = uploads_for_new_chat(user, body.attach_upload_ids)
     try:
@@ -731,12 +738,14 @@ async def create_session(
     except InstructionsUnavailable as exc:
         raise HTTPException(status_code=503, detail={"kind": exc.code, "hint": exc.message}) from exc
     if chosen is not None:
-        await asyncio.to_thread(_get_repo(request).set_model, s.id, chosen)
+        await asyncio.to_thread(lambda: _get_repo(request).set_model(s.id, chosen, model_provider=body.model_provider))
     attached = attach_uploads_to_new_chat(user["email"], carried, s.id) if carried else []
     ticket = _issue_ticket_for(request, s.id, user)
     audit_params: dict[str, Any] = {"surface": body.surface}
     if chosen is not None:
         audit_params["model"] = chosen
+        if body.model_provider is not None:
+            audit_params["model_provider"] = body.model_provider
     if action_run is not None:
         audit_params.update(
             {
@@ -1430,7 +1439,7 @@ def _project_sessions(
 
     unattended = unattended_session_ids(s.id for s in rows)
     display = resolve_agent_display(user_id, (s.agent_id for s in rows))
-    offered = frozenset(copilot_choice.models())
+    offered = frozenset(option.model for option in copilot_choice.choices()) if copilot_choice.enabled() else None
     statuses = read_session_statuses([s.id for s in rows])
     return [
         _session_row(s, agent_label_cache, subject_of, status=statuses.get(s.id))
@@ -1440,22 +1449,32 @@ def _project_sessions(
     ]
 
 
-def _model_fields(s: Any, display: dict[str, AgentDisplay], offered: frozenset[str]) -> dict:
+def _model_fields(s: Any, display: dict[str, AgentDisplay], offered: frozenset[str] | None) -> dict:
     from app.chat import copilot_choice
 
     shown = display.get(s.agent_id) if s.agent_id else None
     fixed = shown.model if shown is not None and not shown.deleted else None
+    model = None if fixed or offered is None else copilot_choice.chosen_model(s, offered=offered)
     return {
-        "model": None if fixed else copilot_choice.chosen_model(s, offered=offered),
+        "model": model,
+        "model_provider": getattr(s, "model_provider", None) if model is not None else None,
         "agent_model": fixed,
     }
 
 
-def _checked_model_choice(model: str, *, agent_id: str | None, surface: str) -> str:
+def _checked_model_choice(
+    model: str | None, *, model_provider: str | None, agent_id: str | None, surface: str
+) -> str | None:
     from app.chat import copilot_choice
     from src.repositories import agents_repo
 
-    offered = copilot_choice.models()
+    if model is None:
+        if model_provider is not None:
+            raise HTTPException(
+                status_code=422, detail={"kind": "model_not_allowed", "hint": "Choose a model from this provider."}
+            )
+        return None
+    offered = copilot_choice.choices()
     agent = agents_repo().get_by_id(agent_id, include_managed=True) if agent_id else None
     if not offered or agent is None or agent.get("deleted_at") is not None or surface != Surface.WEB.value:
         raise HTTPException(
@@ -1470,10 +1489,15 @@ def _checked_model_choice(model: str, *, agent_id: str | None, surface: str) -> 
             status_code=409,
             detail={"kind": "model_choice_locked", "hint": f"This agent always runs on {agent['model']}."},
         )
-    if model not in offered:
+    allowed = (
+        copilot_choice.ModelChoice(model, model_provider) in offered
+        if model_provider is not None
+        else model in copilot_choice.models()
+    )
+    if not allowed:
         raise HTTPException(
             status_code=422,
-            detail={"kind": "model_not_allowed", "hint": "Choose one of: " + ", ".join(offered)},
+            detail={"kind": "model_not_allowed", "hint": "Choose a model and provider offered in chat."},
         )
     return model
 
@@ -2418,11 +2442,19 @@ def list_model_choices(user: dict = Depends(require_chat_access)):
     """The models a person may choose for a conversation, and how long a provider keeps a conversation cached."""
     from app.chat import copilot_choice
 
-    return {"models": copilot_choice.models(), "cache_seconds": copilot_choice.CACHE_SECONDS}
+    return {
+        "models": copilot_choice.models(),
+        "choices": [
+            {"model": option.model, "provider": option.provider, "provider_label": option.provider or "Claude"}
+            for option in copilot_choice.choices()
+        ],
+        "cache_seconds": copilot_choice.CACHE_SECONDS,
+    }
 
 
 class SessionModelBody(BaseModel):
     model: str | None = Field(default=None, max_length=128)
+    model_provider: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_-]{0,31}$")
 
 
 @router.put("/sessions/{chat_id}/model", response_model=SessionModelResponse)
@@ -2441,15 +2473,16 @@ def set_session_model(
     if s is None or s.user_email != user["email"]:
         raise HTTPException(404)
     model = body.model.strip() if body.model and body.model.strip() else None
-    if model is not None:
-        model = _checked_model_choice(model, agent_id=s.agent_id, surface=s.surface.value)
+    model = _checked_model_choice(
+        model, model_provider=body.model_provider, agent_id=s.agent_id, surface=s.surface.value
+    )
     if read_executing_turn(chat_id) is not None:
         raise HTTPException(
             status_code=409,
             detail={"kind": "turn_in_progress", "hint": "Wait for the reply to finish, then change the model."},
         )
-    repo.set_model(chat_id, model)
-    return {"id": chat_id, "model": model}
+    repo.set_model(chat_id, model, model_provider=body.model_provider)
+    return {"id": chat_id, "model": model, "model_provider": body.model_provider}
 
 
 class FollowUpSuggestion(BaseModel):
@@ -2585,9 +2618,7 @@ def submit_feedback(
     if not repo.has_turn(chat_id, body.turn_id):
         raise HTTPException(404, detail="turn not found in this session")
     comment = (body.comment or "").strip() or None
-    from app.switches import switch_value
-
-    reasons = body.reasons if switch_value("quick_choices") else []
+    reasons = body.reasons
     row = feedback_repo.upsert(
         session_id=chat_id,
         turn_id=body.turn_id,
@@ -3843,13 +3874,64 @@ async def prepare_session(
     try:
         started = await mgr.prepare_session(chat_id, user["email"])
     except SessionRuntimeUnavailable as exc:
-        raise HTTPException(status_code=409, detail={"error": exc.code, "message": str(exc)}) from exc
+        raise HTTPException(
+            status_code=409, detail={"error": exc.code, "message": str(exc), **session_refusal_detail(exc)}
+        ) from exc
     if started:
         # Only the branch that actually spends something is audited: the
         # deduped calls are the common case (one per focus) and would bury the
         # log in rows describing work nobody did.
         log_safe(user_id=user["id"], action="chat.session.prepare", resource=f"session:{chat_id}")
     return {"started": started}
+
+
+@router.post(
+    "/sessions/{chat_id}/continue-without-plugins",
+    response_model=WithoutPluginsSet,
+    responses={409: {"model": AgentPausedError}},
+)
+async def continue_session_without_plugins(
+    chat_id: str,
+    request: Request,
+    user: dict = Depends(require_chat_access),
+):
+    """Let a conversation whose plugins cannot be checked continue without plugins.
+
+    The answer to a ``session_plugins_unverifiable`` refusal: the next sandbox
+    of this conversation starts with no plugins, and stays that way until its
+    plugin check can run again, when the plugins come back on the next
+    sandbox. Only the conversation's own user can choose it; the choice only
+    takes plugins away. Reconnect or send the message again afterwards.
+    A conversation whose agent is paused because its owner's account is
+    deactivated answers 409 ``agent_owner_deactivated``: without plugins its
+    next turn is still refused, so only a retry after the fix helps. A
+    conversation whose agent was deleted answers 409 ``agent_deleted``.
+    """
+    from app.auth.run_identity import OWNER_DEACTIVATED
+    from app.chat.workdir import continue_without_plugins
+
+    _reject_restricted_principal(user, "continue a conversation without plugins")
+    await asyncio.to_thread(_require_own_session, request, chat_id, user["email"])
+    if await asyncio.to_thread(_session_agent_deleted, request, chat_id):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "kind": "agent_deleted",
+                "message": "This conversation's agent was deleted. Its history remains readable; "
+                "start a new conversation to keep working.",
+            },
+        )
+    if await asyncio.to_thread(_session_agent_owner_block, request, chat_id, user["email"]) == OWNER_DEACTIVATED:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "kind": OWNER_DEACTIVATED,
+                "message": "This agent is paused: its owner's account is deactivated. An admin can reactivate "
+                "the owner's account or move the agent to a new owner.",
+            },
+        )
+    await asyncio.to_thread(continue_without_plugins, request.app.state.chat_data_dir, chat_id)
+    return {"without_plugins": True}
 
 
 def _message_sources(
@@ -3863,6 +3945,7 @@ def _message_sources(
     subject_ref: str | None = None,
     record_resolver: RecordClaimResolver | None = None,
     brain_resolver: BrainSourceResolver | None = None,
+    read_scope: Callable[[], ReadScope] | None = None,
 ) -> dict:
     """The verdict for one assistant message, with a `document:` claim's
     ``url`` resolved for THIS reader (see app/chat/document_links.py) — the
@@ -3885,7 +3968,7 @@ def _message_sources(
     attach_card(sources, m.content or "", getattr(m, "created_at", None))
     attach_cant_help(sources, m.content or "")
     if any(c.get("kind") == "document" for c in sources.get("claims", [])):
-        attach_document_urls(sources, user, read_scope_for_request(user))
+        attach_document_urls(sources, user, read_scope() if read_scope is not None else read_scope_for_request(user))
     attach_record_sources(
         sources,
         user,
@@ -4064,6 +4147,7 @@ def _message_row(
     subject_ref: str | None = None,
     record_resolver: RecordClaimResolver | None = None,
     brain_resolver: BrainSourceResolver | None = None,
+    read_scope: Callable[[], ReadScope] | None = None,
 ) -> dict:
     return {
         "id": m.id,
@@ -4109,6 +4193,7 @@ def _message_row(
                     subject_ref,
                     record_resolver,
                     brain_resolver,
+                    read_scope,
                 )
             }
             if m.role == "assistant"
@@ -4217,6 +4302,7 @@ def _message_rows(
     artifact_cache = ArtifactResolver(user)
     record_resolver = RecordClaimResolver(user, getattr(rows[0], "session_id", None) if rows else None)
     brain_resolver = BrainSourceResolver(user)
+    read_scope = functools.cache(lambda: read_scope_for_request(user))
     for earlier in seed_messages or []:
         brain_resolver.note(earlier)
     out: list[dict] = []
@@ -4238,6 +4324,7 @@ def _message_rows(
                 subject_ref,
                 record_resolver,
                 brain_resolver,
+                read_scope,
             )
         )
         if m.role == "user" and m.id in instruction_events:
@@ -4608,7 +4695,13 @@ WS_CLOSE_SANDBOX_START_FAILED = 4513
 
 async def _close_session_runtime_unavailable(ws: WebSocket, chat_id: str, exc: SessionRuntimeUnavailable) -> None:
     try:
-        frame = {"type": "error", "kind": exc.code, "message": str(exc), "persisted": exc.persisted}
+        frame = {
+            "type": "error",
+            "kind": exc.code,
+            "message": str(exc),
+            "persisted": exc.persisted,
+            **session_refusal_detail(exc),
+        }
         if exc.client_msg_id:
             frame["client_msg_id"] = exc.client_msg_id
         if exc.persisted_message_id:
@@ -4937,6 +5030,24 @@ def _session_agent_block(repo: Any, chat_id: str, sender_email: str) -> tuple[st
         return None, None
 
 
+def _session_agent_owner_block(request: Request, chat_id: str, user_email: str) -> str | None:
+    return _session_agent_block(_get_repo(request), chat_id, user_email)[0]
+
+
+def _session_agent_deleted(request: Request, chat_id: str) -> bool:
+    repo = _get_repo(request)
+    try:
+        session = repo.get_session(chat_id) if repo is not None else None
+        agent_id = getattr(session, "agent_id", None) if session is not None else None
+        if not agent_id:
+            return False
+        agent = agents_repo().get_by_id(str(agent_id), include_managed=True)
+    except Exception:
+        logger.warning("chat: could not check whether the agent of %s was deleted", chat_id, exc_info=True)
+        return False
+    return agent is None or agent.get("deleted_at") is not None
+
+
 _PAUSE_RECHECK_S = 30.0
 
 
@@ -5070,6 +5181,7 @@ async def _submit_with_selection(
     client_msg_id: str | None,
     raw_artifacts: Any,
     budget: _RefusalBudget | None,
+    presentation: str | None = None,
 ) -> None:
     from app.chat.artifact_selection_images import SelectionImageStaging
 
@@ -5091,7 +5203,14 @@ async def _submit_with_selection(
         if composed is None:
             return
         await _deliver_user_msg(
-            ws, mgr, chat_id, composed, sender_email=user_email, client_msg_id=client_msg_id, outcome=outcome
+            ws,
+            mgr,
+            chat_id,
+            composed,
+            sender_email=user_email,
+            client_msg_id=client_msg_id,
+            outcome=outcome,
+            presentation=presentation,
         )
     finally:
         if staging is not None:
@@ -5148,6 +5267,7 @@ async def _deliver_user_msg(
     sender_email: str,
     client_msg_id: str | None,
     outcome: dict[str, bool] | None = None,
+    presentation: str | None = None,
 ) -> None:
     """Hand one ``user_msg`` frame to the manager and answer its fate on the
     SAME socket — used by the owner's ``ws_stream``. Up to 30 s of ``SessionNotFound`` retries while a sandbox boots;
@@ -5171,7 +5291,11 @@ async def _deliver_user_msg(
         attempts_left -= 1
         try:
             message_id = await mgr.send_user_message(
-                chat_id, text, sender_email=sender_email, client_msg_id=client_msg_id
+                chat_id,
+                text,
+                sender_email=sender_email,
+                client_msg_id=client_msg_id,
+                **({"presentation": presentation} if presentation is not None else {}),
             )
         except SessionNotFound:
             waiting_on = "runner"
@@ -5406,11 +5530,7 @@ async def _deliver_user_msg(
 
 
 def _approval_change(frame: dict) -> str:
-    from app.switches import switch_value
-
     change = frame.get("change")
-    if not switch_value("quick_choices"):
-        return ""
     return change if isinstance(change, str) else ""
 
 
@@ -5873,6 +5993,7 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                         client_msg_id=client_msg_id,
                         raw_artifacts=frame.get("artifacts"),
                         budget=refusal_budget,
+                        presentation=presentation_parse(frame.get("presentation")),
                     )
                 elif kind == "steer":
                     await _steer_on_socket(ws, mgr, chat_id_v, user_email, frame)

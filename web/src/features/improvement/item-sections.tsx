@@ -27,6 +27,7 @@ import { RetiredBy } from './RetiredBy'
 import { StatementBody } from './StatementBody'
 import { CONFLICTS_PATH, ITEMS_PATH, proposalPath } from './paths'
 import type { Domain, ItemDetail, Proposal, Revision, Usage, UsageResponse } from './types'
+import { currentBrand } from '../../brand'
 
 function failingNote(item: ItemDetail) {
   if (!item.failing_proposal_id || item.status !== 'active') return null
@@ -233,9 +234,10 @@ function originFacts(origin: ItemOrigin | undefined) {
   if (origin.failed) return [{ label: 'Decided by', value: 'Could not load who decided it.' }]
   const decision = origin.proposal ? agnesDecision(origin.proposal) : null
   if (!origin.proposal || !decision) return []
+  const brand = currentBrand().full
   return [
-    { label: 'Decided by', value: origin.proposal.decided_by_name ?? 'Agnes' },
-    ...(decision.reason ? [{ label: "Agnes's reason", value: decision.reason }] : []),
+    { label: 'Decided by', value: origin.proposal.decided_by_name ?? brand },
+    ...(decision.reason ? [{ label: `${brand}'s reason`, value: decision.reason }] : []),
   ]
 }
 

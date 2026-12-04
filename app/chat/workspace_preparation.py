@@ -20,7 +20,11 @@ class WorkspacePreparation:
         lock = self._locks.setdefault(user.casefold(), asyncio.Lock())
 
         async def prepare() -> Any:
+            from app.chat.early_admission import mark_startup
+
+            mark_startup("workspace_lock_wait")
             async with lock:
+                mark_startup("workspace_lock_acquired")
                 if self._closed:
                     raise RuntimeError("Workspace preparation is closed")
                 return await critical_thread(operation) if offload else operation()

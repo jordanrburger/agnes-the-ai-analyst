@@ -190,7 +190,7 @@ class TestItFailsCleanWithoutPostgres:
         assert body["outcomes"] == {
             "available": False,
             "reason": "requires_postgres",
-            "extraction_enabled": False,
+            "extraction_enabled": True,
         }
         assert next(r for r in body["rows"] if r["session_file"] == "u-5/plain.jsonl")["outcome"] is None
 
@@ -209,7 +209,7 @@ class TestItFailsCleanWithoutPostgres:
         assert resp.json()["error"] == "requires_postgres_backend"
 
     @pytest.mark.pg_only
-    def test_the_response_says_whether_extraction_is_on(self, seeded_app_both):
+    def test_the_response_says_whether_extraction_is_on(self, seeded_app_both, monkeypatch):
         """Stored outcomes stay readable with the feature off, but they stop
         updating — the page has to be able to say so."""
         c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
@@ -217,7 +217,10 @@ class TestItFailsCleanWithoutPostgres:
 
         outcomes = _body(c, token)["outcomes"]
         assert outcomes["available"] is True
-        # Off by default in tests; the flag mirrors `session_analysis.enabled`.
+        assert outcomes["extraction_enabled"] is True
+        monkeypatch.setenv("AGNES_SESSION_ANALYSIS_ENABLED", "false")
+        outcomes = _body(c, token)["outcomes"]
+        assert outcomes["available"] is True
         assert outcomes["extraction_enabled"] is False
 
 

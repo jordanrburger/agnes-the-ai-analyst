@@ -13,6 +13,8 @@ import { AGENT_ACCESS_QUERY_KEY } from '../data-app-detail/keys'
 import { ROOT_TAB } from '../data-app-view/model'
 import { quickSearchKeys } from '../quick-search/api'
 import { appMenuApi } from './api'
+import { useBrand } from '../../brand'
+import { useAppMenuList } from './useAppMenuList'
 import { APP_MENU_KEY, APP_MENU_LABEL_MAX, APP_MENU_MAX_ITEMS, moveItem, sectionOf } from './model'
 
 interface Page {
@@ -132,6 +134,7 @@ export function AppMenuSettings({
   visibility: AppVisibility
   form: FormSections
 }) {
+  const brand = useBrand()
   const queryClient = useQueryClient()
   const client = useMemo(() => appMenuApi(api), [api])
   const access = useQuery({
@@ -139,11 +142,7 @@ export function AppMenuSettings({
     queryFn: () => dataAppDetailApi(api).agentAccess(slug),
     retry: false,
   })
-  const menu = useQuery({
-    queryKey: APP_MENU_KEY,
-    queryFn: () => client.list(),
-    retry: false,
-  })
+  const menu = useAppMenuList(api)
   if (access.isError || menu.isError)
     return (
       <StateView
@@ -186,8 +185,8 @@ export function AppMenuSettings({
         <>
           <p>{audience(visibility)}</p>
           <p>
-            While it&apos;s on, the app hides its own sidebar inside Agnes. Pins people made of
-            these pages are hidden while the section lists them, and come back if you remove it.
+            While it&apos;s on, the app hides its own sidebar inside {brand.full}. Pins people made
+            of these pages are hidden while the section lists them, and come back if you remove it.
           </p>
         </>
       ),

@@ -99,7 +99,7 @@ import { dataAppsApi } from '../data-apps-index/api'
 import { dataAppDetailApi } from '../data-app-detail/api'
 import {
   LINK_APP_HINT,
-  NEW_APP_HINT,
+  newAppHint,
   NewAppDialog,
   type NewAppKind,
 } from '../data-apps-index/NewAppDialog'
@@ -156,6 +156,8 @@ import {
   type SavedView,
 } from './Views'
 import { APP_ONLY_FACETS, PAGE_ONLY_FACETS, rowFacets } from './rowFacets'
+import { rowTarget } from '../artifact-brain/types'
+import { useMarkFinal } from '../artifact-brain/useMarkFinal'
 import { artifactStatusOn } from '../artifact-detail/settings'
 import {
   AskSearchField,
@@ -199,6 +201,7 @@ import {
 } from './state'
 import { ALL_ARTIFACTS_HREF } from './rememberedPlace'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
+import { useBrand } from '../../brand'
 
 const NARROW_QUERY = '(max-width: 760px)'
 const COMPACT_TABLE_MAX = 1100
@@ -355,6 +358,7 @@ export interface ArtifactSettings {
   viewer?: boolean
   metric_governance?: boolean
   confluence_import_enabled?: boolean
+  brain_available?: boolean
 }
 
 const SEEN_OWNERS = new Map<string, Set<string>>()
@@ -375,6 +379,7 @@ export function ArtifactsFiltersPage({
   appsInAgnes = false,
   onSearch,
 }: ArtifactsFiltersPageProps) {
+  const brand = useBrand()
   const reportsOn = instanceSettings?.metric_governance === true
   const statusOn = artifactStatusOn(instanceSettings)
   const staleReport = !reportsOn && splitValues(routedSearch.kind).includes(REPORT)
@@ -1160,6 +1165,26 @@ export function ArtifactsFiltersPage({
       return refresh()
     },
   })
+  const finalSkipped = useRef(0)
+  const markFinal = useMarkFinal(client, {
+    note: () => {
+      const n = finalSkipped.current
+      return n > 0
+        ? `${pluralize(n, 'artifact')} left as ${pluralWord(n, 'it was', 'they were')}: already done, or you cannot change ${pluralWord(n, 'it', 'them')}`
+        : undefined
+    },
+    onDone: (ids) => {
+      const done = new Set(ids)
+      setChecked((prev) => new Set([...prev].filter((id) => !done.has(id))))
+      refresh()
+    },
+  })
+  const finalTarget = (row: ArtifactRowData) =>
+    rowTarget(row, {
+      userId: me,
+      isAdmin,
+      available: instanceSettings?.brain_available === true,
+    })
   const setStatus = useMutation({
     mutationFn: ({ row, status }: { row: ArtifactRowData; status: 'final' | 'draft' }) =>
       api.patch(row.id, { status }),
@@ -1260,7 +1285,7 @@ export function ArtifactsFiltersPage({
     }) => {
       const eligible = targets.filter((row) => bulkEligible(action, row))
       const run = (row: ArtifactRowData): Promise<unknown> => {
-        if (action === 'final' || action === 'draft') return api.patch(row.id, { status: action })
+        if (action === 'draft') return api.patch(row.id, { status: action })
         if (action === 'watch') return api.watch(row.id)
         if (action === 'tag' && row.app)
           return appsClient.setLabels(row.app.slug, { add: [tag ?? ''] })
@@ -1370,6 +1395,12 @@ export function ArtifactsFiltersPage({
   const anyEditable = checkedRows.some((row) => row.capabilities?.edit === true)
   const statusEditable = statusOn && anyEditable
   const runBulk = (action: BulkAction, tag?: string) => {
+    if (action === 'final') {
+      const eligible = checkedRows.filter((row) => bulkEligible('final', row))
+      finalSkipped.current = checkedRows.length - eligible.length
+      if (eligible.length > 0) markFinal.open(eligible.map(finalTarget))
+      return
+    }
     if (!bulk.isPending && checkedRows.length > 0)
       bulk.mutate({ action, targets: checkedRows, tag })
   }
@@ -1415,6 +1446,7 @@ export function ArtifactsFiltersPage({
             patch({ topic: joinValues(next) })
           },
     unpublished,
+    cardDate: sortOf(search) === 'created' ? 'created' : 'edited',
     searchMode: searchMode !== null,
     pageLinks: searchMode !== null && instanceSettings?.space_reader_enabled === true,
     show: (property) =>
@@ -1440,6 +1472,7 @@ export function ArtifactsFiltersPage({
     },
     onCopyLink: copyLink,
     onSetStatus: (row, status) => {
+      if (status === 'final') return markFinal.open([finalTarget(row)])
       if (!setStatus.isPending) setStatus.mutate({ row, status })
     },
     onTrash: (row) => {
@@ -1665,7 +1698,7 @@ export function ArtifactsFiltersPage({
         {canChat && (
           <Button type="button" variant="invisible" size="small" onClick={() => askAgnes(term)}>
             <Sparkles aria-hidden size={14} />
-            Ask Agnes
+            Ask {brand.full}
           </Button>
         )}
       </>
@@ -2442,7 +2475,7 @@ export function ArtifactsFiltersPage({
                   {
                     label: 'New app',
                     onClick: () => setCreatingApp('hosted' as const),
-                    hint: NEW_APP_HINT,
+                    hint: newAppHint(brand.full),
                   },
                   {
                     label: 'Link an app',
@@ -2804,6 +2837,7 @@ export function ArtifactsFiltersPage({
             {renderDrawer(true)}
           </SidePanel>
         )}
+        {markFinal.element}
         {watchTarget && (
           <WatchChannelDialog
             open={watchDialogOpen}

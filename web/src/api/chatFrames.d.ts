@@ -82,8 +82,10 @@ export interface components {
             attended?: boolean | null;
             command: string;
             command_cut?: boolean | null;
+            decidable?: boolean | null;
             durable?: boolean | null;
             id?: string | null;
+            owner_check?: boolean | null;
             parked?: boolean | null;
             plan?: string | null;
             preview?: {
@@ -241,9 +243,12 @@ export interface components {
             type: "done";
         };
         ErrorFrame: {
+            actions?: string[] | null;
             auto_respawn?: boolean | null;
             card_state?: string | null;
+            cause?: string | null;
             client_msg_id?: string | null;
+            fixed_by?: string | null;
             id?: string | null;
             kind: string;
             max_chars?: number | null;

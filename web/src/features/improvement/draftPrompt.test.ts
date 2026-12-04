@@ -85,7 +85,7 @@ describe('draftAnswerPrompt', () => {
   it('quotes the question and links back to it', () => {
     const prompt = draftAnswerPrompt(question(), LINK)
     expect(prompt).toContain('Question: "Do trainee hours count toward utilization?"')
-    expect(prompt).toContain(`The question in Agnes: ${LINK}`)
+    expect(prompt).toContain(`The question in the app: ${LINK}`)
   })
 
   it('treats a prompt injection as a quoted string on one line', () => {
@@ -195,7 +195,7 @@ describe('draftAnswerPrompt', () => {
     const prompt = draftAnswerPrompt(question({ subject, wordings }), LINK)
     expect(encodeURIComponent(prompt).length).toBeLessThanOrEqual(6000)
     expect(prompt).toContain('Question: "')
-    expect(prompt).toContain(`The question in Agnes: ${LINK}`)
+    expect(prompt).toContain(`The question in the app: ${LINK}`)
   })
 
   it('round-trips through URL encoding unchanged', () => {

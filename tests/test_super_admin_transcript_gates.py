@@ -66,6 +66,10 @@ def _call(client, method: str, path_template: str, headers: dict):
     return client.request(method, _concrete(path_template), headers=headers, **kwargs)
 
 
+def _refused_for_transcripts(response) -> bool:
+    return response.status_code == 403 and response.json().get("detail") == _TRANSCRIPT_ACCESS_REQUIRED
+
+
 def _bearer(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
@@ -101,7 +105,7 @@ def test_transcript_routes_refuse_admin_without_the_right(seeded_app, super_admi
     client, headers = seeded_app["client"], _bearer(seeded_app["admin_token"])
 
     before = _call(client, method, path, headers)
-    assert before.status_code != 403, before.text
+    assert not _refused_for_transcripts(before), before.text
 
     super_admin_on(["root@test.com"])
     refused = _call(client, method, path, headers)
@@ -115,7 +119,7 @@ def test_admin_holding_the_right_passes_every_transcript_route(seeded_app, super
     client, headers = seeded_app["client"], _bearer(seeded_app["admin_token"])
     for method, path in TRANSCRIPT_ROUTES:
         response = _call(client, method, path, headers)
-        assert response.status_code != 403, f"{method} {path}: {response.text}"
+        assert not _refused_for_transcripts(response), f"{method} {path}: {response.text}"
 
 
 def test_non_admin_holder_reads_but_cannot_act(seeded_app, super_admin_on):

@@ -58,7 +58,7 @@ import { viewerApi, VIEWER_KEYS, type ArtifactView, type VersionRow } from './ap
 import { NoticeSlot, bannerItems } from './banners'
 import { useVersionBannerShut } from './versionBannerShut'
 import { CommentComposer, CommentsBody, commentsQuery, useComments } from './CommentsPanel'
-import { CompareView } from './VersionsPanel'
+import { CompareView, versionLink } from './VersionsPanel'
 import { SHEET_TARGETS, SettingsSheet } from './settings/SettingsSheet'
 import { DecisionsBody } from './DecisionsPanel'
 import {
@@ -125,6 +125,10 @@ import {
   withVersion,
   withoutArrival,
 } from './arrival'
+import { BrainArtifactMark } from '../artifact-brain/BrainArtifactMark'
+import { useRemoveFromBrain } from '../artifact-brain/useRemoveFromBrain'
+import { detailTarget } from '../artifact-brain/types'
+import { useMarkFinal } from '../artifact-brain/useMarkFinal'
 import { useArtifactSave } from './settings/autosave'
 import { ApiError } from '../../api/errors'
 import {
@@ -237,6 +241,17 @@ const VIEW_TARGETS: Record<string, string> = {
 
 function viewTarget(): string | null {
   return VIEW_TARGETS[new URLSearchParams(window.location.search).get('view') ?? ''] ?? null
+}
+
+function markParam(): boolean {
+  return new URLSearchParams(window.location.search).get('mark') === 'final'
+}
+
+function withoutMark(): string {
+  const params = new URLSearchParams(window.location.search)
+  params.delete('mark')
+  const query = params.toString()
+  return `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`
 }
 
 function withoutEdit(): string {
@@ -758,6 +773,18 @@ export function useArtifactViewer(
   }
   const reopenToEdit = () => setSettings('lifecycle')
   const saveStatus = useArtifactSave(api, id, 'Status saved.')
+  const markFinal = useMarkFinal(api)
+  const markFinalOpen = markFinal.open
+  const removeFromBrain = useRemoveFromBrain(api, id, data?.can_add_to_brain === true)
+  const [markAsked] = useState(markParam)
+  const markHandled = useRef(false)
+  useEffect(() => {
+    if (!markAsked || markHandled.current || !data) return
+    markHandled.current = true
+    router.history.replace(withoutMark())
+    if (data.status !== 'draft' || !at(data.viewer?.level, 'manage')) return
+    markFinalOpen([detailTarget(id, data)])
+  }, [markAsked, data, id, router, markFinalOpen])
   const [editAsked] = useState(editParam)
   const editHandled = useRef(false)
   useEffect(() => {
@@ -849,7 +876,6 @@ export function useArtifactViewer(
     else void copyTitledLink(text, title, { copied: `${what} copied` })
   }
 
-  const showingRow = versionRows?.find((v) => v.number === showing)
   const [agnesPassage, setAgnesPassage] = useState<AgnesPassage | null>(null)
   const clearAgnesPassage = useCallback(() => setAgnesPassage(null), [])
   const agnesOn =
@@ -1346,6 +1372,7 @@ export function useArtifactViewer(
     api,
     id: enabled && afterFirst ? id : '',
     imagesEnabled: !!pageFlags?.knowledge_spaces_enabled,
+    trashed,
     pages: pageTitles,
     allPages: flagsPending
       ? undefined
@@ -1999,6 +2026,15 @@ export function useArtifactViewer(
       return `${pageUrl(a, viewedPage.id)}${search.page_version && pageVersion ? `/v/${pageVersion}` : ''}`
     return showing !== null && head !== null && showing !== head ? `${base}/v/${showing}` : base
   }
+  const shareLinkVersion = (() => {
+    const reader = versions.data?.readerVersion ?? head
+    if (onPage || showing === null || reader === null || showing === reader || !data?.url)
+      return null
+    const newest = versionRows?.length ? Math.max(...versionRows.map((v) => v.number)) : reader
+    const awaitingReview = versions.data?.readerVersion != null && showing > reader
+    const url = awaitingReview ? null : versionLink(data.url, showing)
+    return { showing, current: reader, currentIsNewest: newest <= reader, url }
+  })()
   const newTabHref = () => {
     const params = new URLSearchParams(window.location.search)
     params.delete('edit')
@@ -2383,6 +2419,10 @@ export function useArtifactViewer(
               }}
               onCompare={(from, to) => setComparing({ from, to })}
               onAll={() => setSettings('pd-versions')}
+              onCopyLink={(n) => {
+                const link = versionLink(data?.url ?? null, n)
+                if (link) void copyText(link, { copied: `Link to v${n} copied` })
+              }}
             />
           )}
           <Marks
@@ -2393,6 +2433,11 @@ export function useArtifactViewer(
             instanceName={bootstrap.instance.name}
             designFallback={designFallback}
             space={!!pageFlags?.is_space}
+            brain={
+              a.brain_state === 'added' ? (
+                <BrainArtifactMark domainLabel={a.brain_domain_label} />
+              ) : undefined
+            }
             data={
               <DataMark
                 state={live.state}
@@ -2405,9 +2450,11 @@ export function useArtifactViewer(
               statusOn && at(a.viewer?.level, 'manage') && !trashed
                 ? {
                     setStatus: (next) =>
-                      void saveStatus({ status: next }).catch((e: unknown) =>
-                        toast.error(humanError(e)),
-                      ),
+                      next === 'final'
+                        ? markFinalOpen([detailTarget(id, a)])
+                        : void saveStatus({ status: next }).catch((e: unknown) =>
+                            toast.error(humanError(e)),
+                          ),
                     openReviewDate: () => setSettings('lifecycle'),
                     validUntil: a.expires_at ? validUntilDate(a.expires_at) : null,
                   }
@@ -2536,6 +2583,10 @@ export function useArtifactViewer(
                 }
             : undefined,
           shownUrl: shownUrl(a),
+          versionLink:
+            !onPage && showing !== null && head !== null && showing !== head
+              ? { number: showing, href: versionLink(a.url ?? null, showing) }
+              : null,
           newTabHref: standalone() ? undefined : newTabHref(),
           presentUrl: onPage && viewedPage ? pageUrl(a, viewedPage.id) : a.url,
           printUrl: a.url ? `${shownUrl(a)}?reader=once` : null,
@@ -2593,10 +2644,7 @@ export function useArtifactViewer(
                           }
                         : {
                             label: 'Mark as final',
-                            onSelect: () =>
-                              void saveStatus({ status: 'final' }).catch((e: unknown) =>
-                                toast.error(humanError(e)),
-                              ),
+                            onSelect: () => markFinalOpen([detailTarget(id, a)]),
                           },
                       { label: 'Set a review date…', onSelect: () => setSettings('lifecycle') },
                     ],
@@ -2606,6 +2654,10 @@ export function useArtifactViewer(
                     disabled: true,
                     disabledReason: 'You need Editor access to change the status.',
                   }
+              : undefined,
+          removeFromBrain:
+            a.brain_state === 'added' && a.can_remove_from_brain === true && !trashed
+              ? () => void removeFromBrain()
               : undefined,
           rotate: () => setDialog({ kind: 'confirm', action: 'rotate' }),
           setPassword: () => setDialog({ kind: 'password' }),
@@ -2636,7 +2688,7 @@ export function useArtifactViewer(
                 trashed: trashed,
                 showing: onPage ? head : showing,
                 head: head,
-                showingNote: onPage ? undefined : showingRow?.note,
+                newest: versionRows?.length ? Math.max(...versionRows.map((v) => v.number)) : null,
                 onBackToCurrent: () => pick(null),
                 versionShut: versionBanner.shut,
                 onDismissVersion: versionBanner.dismiss,
@@ -2882,6 +2934,7 @@ export function useArtifactViewer(
   const overlays = data ? (
     <>
       {wcTools.dialogs}
+      {markFinal.element}
       {preparedNumbers.dialog}
       <EmbedPlayerDialog player={player} />
       {navConfirm && (
@@ -2990,6 +3043,7 @@ export function useArtifactViewer(
                   you: !!bootstrap.user.id && data.owner_user_id === bootstrap.user.id,
                 },
                 linkTitle: data.title || 'Untitled artifact',
+                linkVersion: shareLinkVersion,
               }}
               extraDirty={shareExtraDirty}
               ownership={ownership}

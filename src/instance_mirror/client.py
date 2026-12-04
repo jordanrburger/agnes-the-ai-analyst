@@ -63,11 +63,22 @@ class SourceClient:
     def manifest(self) -> dict[str, Any]:
         return self._get("/manifest")
 
-    def rows(self, entity: str, after_at: str | None, after_key: str | None, limit: int) -> dict[str, Any]:
-        return self._get("/rows", {"entity": entity, "after_at": after_at, "after_key": after_key, "limit": limit})
+    def rows(
+        self, entity: str, after_at: str | None, after_key: str | None, limit: int, since: str | None = None
+    ) -> dict[str, Any]:
+        return self._get(
+            "/rows",
+            {"entity": entity, "after_at": after_at, "after_key": after_key, "limit": limit, "since": since},
+        )
 
     def children(
-        self, entity: str, child: str, root_ids: Sequence[str], after: Sequence[str] | None, limit: int
+        self,
+        entity: str,
+        child: str,
+        root_ids: Sequence[str],
+        after: Sequence[str] | None,
+        limit: int,
+        since: str | None = None,
     ) -> dict[str, Any]:
         return self._get(
             "/children",
@@ -77,14 +88,15 @@ class SourceClient:
                 "roots": json.dumps(list(root_ids), ensure_ascii=False),
                 "after": json.dumps(list(after)) if after else None,
                 "limit": limit,
+                "since": since,
             },
         )
 
-    def rows_by_ids(self, entity: str, ids: Sequence[str]) -> dict[str, Any]:
-        return self._get("/rows", {"entity": entity, "ids": json.dumps(list(ids), ensure_ascii=False)})
+    def rows_by_ids(self, entity: str, ids: Sequence[str], since: str | None = None) -> dict[str, Any]:
+        return self._get("/rows", {"entity": entity, "ids": json.dumps(list(ids), ensure_ascii=False), "since": since})
 
-    def eligible(self, entity: str, after: str | None, limit: int) -> dict[str, Any]:
-        return self._get("/eligible", {"entity": entity, "after": after, "limit": limit})
+    def eligible(self, entity: str, after: str | None, limit: int, since: str | None = None) -> dict[str, Any]:
+        return self._get("/eligible", {"entity": entity, "after": after, "limit": limit, "since": since})
 
     def eligible_children(self, entity: str, child: str, root_ids: Sequence[str]) -> dict[str, Any]:
         return self._get(

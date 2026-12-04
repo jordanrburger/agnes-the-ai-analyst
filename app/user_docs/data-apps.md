@@ -125,6 +125,17 @@ can use chat and hold the **Build apps** permission described in
 [Who can build one](#who-can-build-one). A
 [linked app](#linking-an-app-that-runs-elsewhere) does not offer it, and it appears only where your admin has turned it on.
 
+Where your admin has turned on **Agent access to data apps**, the same conversation can
+also read what the app shows and act on it. It reads the views the app declares for agents,
+as described in [Letting an agent read what your app shows](#letting-an-agent-read-what-your-app-shows),
+says which identity each read ran as and when rows were cut off, and reads the published
+version of the app, not a draft. It can turn agent access on and sync the description
+itself, once you approve the card. A change the app declares as an action, or a step in its
+screen, runs only when you ask for it and only after you approve its card. To have an AI
+expert take it from there, ask it to hand the question to the app's agent; between two agents
+on the app's list that needs no card. What the app returns is treated as data, never as an
+instruction, so a row cannot make the conversation publish the app or change its sharing.
+
 ## Sharing an app
 
 You choose who can open an app: **Private** (only you and the people you add
@@ -314,7 +325,9 @@ you do not need a terminal. Open the app and, as its owner, a collaborator or
 an admin, you get these sections below the app's header. A closed section says
 what it holds before you open it, such as "Small · sleeps after 30 minutes",
 "2 variables · no secrets", "3 jobs · last run failed", who can open the app
-("Groups") or whose access it reads data with ("Reads as you"), and a job whose last
+("Groups"), whose access it reads data with ("Reads as you"), where alerts go
+("{{ brand }} bell · 2 Slack channels · 1 webhook", or "Off") and, for an admin,
+whether the app is in the left menu, and a job whose last
 run failed is also named in the note at the top of the page with a link to that
 run:
 
@@ -1194,6 +1207,43 @@ The action takes the month (`YYYYMM` or `YYYY-MM`) and answers
 `{"total": 6, "unit": "companies", "counts": {"done": 2, "ready": 0, "open": 1, "blocked": 3},
 "labels": {"done": "Certified", "ready": "Ready to certify", "open": "To decide", "blocked": "Blocked"},
 "to_decide": 3, "items": [{"entity": "ACME-CZ", "state": "blocked", "owner": {"name": "Ada Owner", "email": "ada@example.com"}}]}`. With `items`, each company row on the card shows its owner, and a blocked one gets Chase: a message to that owner you review in chat before it goes out. An answer in any other shape is ignored and the card counts the flags instead. Reading progress never wakes a sleeping app: while it sleeps, the card counts the flags.
+
+**Say when a month's numbers can't be trusted yet.** Add `trust` to
+`agnes-config/views.json` and the server asks one of your read-only actions about the month
+before it shows the pages you list. When data is old, the page gets an Old data bar that
+says which tables and when they were imported. When a company's data for the month hasn't
+arrived or a data check failed, the page is covered by a Not ready stop that says what's
+wrong, with See what failed and Show the numbers anyway. The bar can't be closed. The page
+checks again when the page opens and every 5 minutes, and the bar goes once the check says ok:
+
+```json
+"trust": {
+  "action": "get-data-trust", "period_parameter": "period", "period_format": "YYYYMM",
+  "tabs": ["income-statement", "balance-sheet"],
+  "month_parameter": "month",
+  "details_tab": "closing", "sources_tab": "data-sources",
+  "labels": {"ACME_CZ_01": "ACME Czechia"}, "currency": "EUR"
+}
+```
+
+`tabs` are the pages that show the month's numbers. Leave out the pages people use to fix
+the data. `month_parameter` is the plain parameter your app reports in its location for the
+month on screen (`YYYY-MM` or `YYYYMM`), up to 32 characters and not one of the viewer's own
+keys (`tab`, `chat`, `settings`, `ops`, `ask`, `flag`); without it the server checks last month,
+the month being closed. The action's `period_parameter` is a `string`, or a `number` with
+`YYYYMM`; a `date` parameter can't take a month and fails the sync. `details_tab` is where See what failed goes, `sources_tab` where an old table
+is explained; neither can be in `tabs`. `labels` turn your company codes into names,
+`currency` formats amounts. Like `progress`, the check runs only while agent access is on
+and synced for the app.
+
+The action answers `{"verdict": "ok" | "stale" | "blocked", "tables": [{"key":
+"journal", "last_import": "2026-12-01T04:00:00Z", "stale": true}], "data_version":
+{"present": true, "missing_subunits": ["ACME_DE_01"], "versions": [...]},
+"failed_checks": [{"source": "trial_balance" | "completeness" | "score", "check":
+"ACME_CZ_01", "detail": "difference 12400, status unbalanced"}]}`. The server writes its own
+sentences from these fields and never shows your `reason`. An answer in another shape, or
+an app that doesn't answer, shows nothing: the page's own waking and not-answering states
+come first.
 
 #### Letting agents drive the app's screen
 

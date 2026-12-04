@@ -33,7 +33,12 @@ const ME = {
 
 const requested: URL[] = []
 
-const lines: { match: boolean } = { match: false }
+const lines: { match: boolean; outside: boolean; roots: number; peer: 'person' | 'agent' } = {
+  match: false,
+  outside: false,
+  roots: 0,
+  peer: 'person',
+}
 
 const MEMBER = (email: string, name: string) => ({
   email,
@@ -76,6 +81,9 @@ beforeEach(() => {
   localStorage.clear()
   requested.length = 0
   lines.match = false
+  lines.outside = false
+  lines.roots = 0
+  lines.peer = 'person'
   search.body = SEARCH
   me.body = ME
   me.fails = false
@@ -111,6 +119,87 @@ beforeEach(() => {
     if (url.pathname === '/api/directory/groups')
       return json({ data: [], has_more: false, next_cursor: null, total: 0 })
     if (url.pathname === '/api/directory/people') return json(search.body)
+    if (
+      url.pathname === '/api/directory/reporting-lines' &&
+      lines.outside &&
+      url.searchParams.has('focus')
+    )
+      return json({
+        nodes: [
+          {
+            id: 'person:ceo@example.com',
+            kind: 'person',
+            name: 'Cleo',
+            email: 'ceo@example.com',
+            parent_id: null,
+            root_reason: 'no_manager',
+            level: 0,
+            children_count: 1,
+            descendants_count: 1,
+            children_included: false,
+            status: 'active',
+          },
+        ],
+        root_ids: ['person:ceo@example.com'],
+        roots_total: 1,
+        focus_id: null,
+        total: 2,
+        outside_directory_count: 1,
+        directory_empty: false,
+        viewer_outside_directory: true,
+        highlight_total: 0,
+        highlight_revealed: 0,
+      })
+    const asked = url.searchParams.get('focus')
+    if (url.pathname === '/api/directory/reporting-lines' && lines.roots > 0 && asked)
+      return json({
+        nodes: [
+          {
+            id: `person:${asked}`,
+            kind: 'person',
+            name: asked,
+            email: asked,
+            parent_id: null,
+            root_reason: 'no_manager',
+            level: 0,
+            children_count: 0,
+            descendants_count: 0,
+            children_included: true,
+            status: 'active',
+          },
+          ...(lines.roots > 1
+            ? [
+                {
+                  id: lines.peer === 'agent' ? 'agent:a1' : 'person:cy@example.com',
+                  kind: lines.peer,
+                  name: 'Cy',
+                  email: lines.peer === 'agent' ? null : 'cy@example.com',
+                  parent_id: null,
+                  root_reason: 'no_manager',
+                  level: 0,
+                  children_count: 0,
+                  descendants_count: 0,
+                  children_included: true,
+                  status: 'active',
+                },
+              ]
+            : []),
+        ],
+        root_ids: [
+          `person:${asked}`,
+          ...(lines.roots > 1
+            ? [lines.peer === 'agent' ? 'agent:a1' : 'person:cy@example.com']
+            : []),
+        ],
+        roots_total: lines.roots,
+        focus_id: `person:${asked}`,
+        total: lines.roots,
+        outside_directory_count: 0,
+        directory_empty: false,
+        viewer_outside_directory: false,
+        highlight_total: 0,
+        highlight_revealed: 0,
+      })
     if (url.pathname === '/api/directory/reporting-lines')
       return json({
         nodes: [
@@ -170,22 +259,97 @@ function mount(url: string) {
 }
 
 describe('the People route', () => {
-  it('titles the page People, names the tabs Org chart and List and sends Units to the list', async () => {
+  it('titles the page People, names the tabs Team, Whole tree and List and sends Units to the list', async () => {
     mount('/people?view=units')
     expect(await screen.findByRole('heading', { level: 1, name: 'People' })).toBeInTheDocument()
-    expect(screen.getByText('Org chart')).toBeInTheDocument()
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
+      'Team',
+      'Whole tree',
+      'List',
+    ])
+    expect(screen.getByRole('tab', { name: 'List' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.queryByText('Reporting lines')).toBeNull()
     expect(screen.queryByRole('searchbox', { name: 'Find a unit' })).toBeNull()
+  })
+
+  it('selects the tab the address shows, and Team keeps what only the whole tree and the List show', async () => {
+    mount('/people?view=chart&hl=leads')
+    expect(await screen.findByRole('tab', { name: 'Whole tree' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
+    expect(screen.getByRole('tab', { name: 'Team' })).toHaveAttribute(
+      'href',
+      '/people?view=chart&hl=leads&shape=team',
+    )
+    expect(screen.getByRole('tab', { name: 'List' })).toHaveAttribute(
+      'href',
+      '/people?view=list&hl=leads',
+    )
+    expect(screen.queryByRole('radiogroup', { name: 'Chart shape' })).toBeNull()
+    cleanup()
+    mount('/people?view=chart&who=mine')
+    expect(await screen.findByRole('tab', { name: 'Team' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
+    expect(screen.getByRole('tab', { name: 'Whole tree' })).toHaveAttribute(
+      'href',
+      '/people?view=chart&who=mine&shape=tree',
+    )
+  })
+})
+
+describe('the Team tab', () => {
+  const teamCalls = () =>
+    requested
+      .filter((url) => url.pathname === '/api/directory/reporting-lines')
+      .map((url) => url.searchParams.get('focus'))
+
+  it('asks for the viewer’s own team, and for the top when the reporting lines do not hold the viewer', async () => {
+    mount('/people?view=chart')
+    await waitFor(() => expect(teamCalls()).toEqual(['ada@example.com']))
+    cleanup()
+    requested.length = 0
+    lines.outside = true
+    mount('/people?view=chart')
+    await waitFor(() => expect(teamCalls()).toEqual(['ada@example.com', null]))
+    expect(
+      requested
+        .filter((url) => url.pathname === '/api/directory/reporting-lines')
+        .map((url) => url.searchParams.get('depth')),
+    ).toEqual(['0', '1'])
+    await waitFor(() => expect(document.querySelector('.org-team')).not.toBeNull())
+    cleanup()
+    requested.length = 0
+    mount('/people?view=chart&focus=top')
+    await waitFor(() => expect(teamCalls()).toEqual([null]))
+  })
+
+  it('offers Back to the top on a person at the top only while the company has other people at the top', async () => {
+    lines.roots = 2
+    mount('/people?view=chart&focus=bo@example.com')
+    expect(await screen.findByRole('button', { name: 'Back to the top' })).toBeTruthy()
+    cleanup()
+    lines.peer = 'agent'
+    mount('/people?view=chart&focus=bo@example.com')
+    await waitFor(() => expect(document.querySelector('.org-team')).not.toBeNull())
+    expect(screen.queryByRole('button', { name: 'Back to the top' })).toBeNull()
+    cleanup()
+    lines.roots = 1
+    mount('/people?view=chart')
+    await waitFor(() => expect(document.querySelector('.org-team')).not.toBeNull())
+    expect(screen.queryByRole('button', { name: 'Back to the top' })).toBeNull()
   })
 })
 
 describe('the People toolbar', () => {
   it('shows one search and one Display that says what is applied', async () => {
-    mount('/people?view=chart&who=mine')
+    mount('/people?view=chart&shape=tree')
     expect(
       await screen.findByRole('combobox', { name: 'Find a person, unit or group' }),
     ).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Display · My unit' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Display · Whole company' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: /^(Who|Highlight)/ })).toBeNull()
     expect(screen.queryByRole('button', { name: 'My place' })).toBeNull()
   })
@@ -209,26 +373,57 @@ describe('the People toolbar', () => {
 
 describe('the People Display', () => {
   it('lights up several switches together, each turning off on its own, and has no Nothing', async () => {
-    mount('/people?view=chart&who=mine&hl=leads')
-    await userEvent.click(await screen.findByRole('button', { name: /^Display · My unit · Leads/ }))
+    mount('/people?view=chart&hl=leads')
+    await userEvent.click(
+      await screen.findByRole('button', { name: /^Display · Whole company · Leads/ }),
+    )
     const light = await screen.findByRole('group', { name: 'Light up' })
     expect(within(light).queryByText('Nothing')).toBeNull()
     expect(within(light).getByRole('switch', { name: /^Leads/ })).toBeChecked()
     await userEvent.click(within(light).getByRole('switch', { name: /^Away/ }))
     expect(
-      await screen.findByRole('button', { name: /^Display · My unit · Leads, Away/ }),
+      await screen.findByRole('button', { name: /^Display · Whole company · Leads, Away/ }),
     ).toBeTruthy()
     expect(within(light).getByRole('switch', { name: /^Leads/ })).toBeChecked()
     await userEvent.click(within(light).getByRole('switch', { name: /^Leads/ }))
-    expect(await screen.findByRole('button', { name: /^Display · My unit · Away/ })).toBeTruthy()
+    expect(
+      await screen.findByRole('button', { name: /^Display · Whole company · Away/ }),
+    ).toBeTruthy()
     await userEvent.click(within(light).getByRole('switch', { name: /^Away/ }))
-    expect(await screen.findByRole('button', { name: 'Display · My unit' })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'Display · Whole company' })).toBeTruthy()
     expect(within(light).queryAllByRole('switch', { checked: true })).toEqual([])
   })
 
+  it('offers on Team only what Team shows, and keeps a lit highlight for the other tabs', async () => {
+    mount('/people?view=chart&who=mine&hl=leads&shape=team')
+    expect(await screen.findByRole('tab', { name: 'Team' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Display' }))
+    const who = await screen.findByRole('group', { name: 'Who' })
+    expect(within(who).getByRole('switch', { name: 'Include agents' })).toBeChecked()
+    expect(within(who).queryByRole('radio')).toBeNull()
+    expect(screen.queryByRole('group', { name: 'Light up' })).toBeNull()
+    expect(screen.queryByRole('combobox', { name: 'Levels shown' })).toBeNull()
+    expect(screen.getByRole('tab', { name: 'Whole tree' })).toHaveAttribute(
+      'href',
+      '/people?view=chart&who=mine&hl=leads&shape=tree',
+    )
+  })
+
+  it('offers Levels shown on the whole tree only while nothing narrows or lights it', async () => {
+    mount('/people?view=chart&shape=tree')
+    await userEvent.click(await screen.findByRole('button', { name: /^Display · Whole company/ }))
+    expect(await screen.findByRole('combobox', { name: 'Levels shown' })).toBeTruthy()
+    await userEvent.click(screen.getByRole('radio', { name: 'My unit' }))
+    await waitFor(() => expect(screen.queryByRole('combobox', { name: 'Levels shown' })).toBeNull())
+    expect(screen.getByRole('tab', { name: 'Whole tree' })).toHaveAttribute('aria-selected', 'true')
+  })
+
   it('picks a unit by typing its name under Who', async () => {
-    mount('/people?view=chart&who=mine')
-    await userEvent.click(await screen.findByRole('button', { name: 'Display · My unit' }))
+    mount('/people?view=chart&shape=tree')
+    await userEvent.click(await screen.findByRole('button', { name: 'Display · Whole company' }))
     await userEvent.click(await screen.findByRole('radio', { name: 'A unit…' }))
     await userEvent.type(screen.getByRole('combobox', { name: 'Unit' }), 'sal')
     await userEvent.click(await screen.findByRole('option', { name: 'Sales' }))
@@ -450,7 +645,7 @@ describe('the search on the List', () => {
     mount('/people?view=list&q=zzz&hl=leads')
     expect(await screen.findByText('Nobody matches.')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Clear search and filters' }))
-    expect(await screen.findByRole('button', { name: 'Display · My unit' })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'Display · Whole company' })).toBeTruthy()
     expect(screen.getByRole('combobox', { name: 'Find a person, unit or group' })).toHaveValue('')
   })
 })

@@ -27,12 +27,15 @@ from scripts.verify_syncmap import (
     check_cli_click_imports,
     check_entity_scoped_authz,
     check_label_exemptions,
+    check_migration_reparented,
     check_openapi_spa_types,
     check_product_event_attrs,
     check_remote_attach,
+    check_remote_suite_contracts,
     check_resource_type_registry,
     check_scope_flags,
     parse_added_lines,
+    remote_suite_mentions,
     unreleased_bullets,
 )
 
@@ -594,6 +597,90 @@ def test_openapi_metadata_only_refresh_needs_no_regeneration():
     )
 
 
+def _agent_snapshot(field_type: str, *, title: str = "Agent", closed: bool = False) -> str:
+    agent = {"title": title, "type": "object", "properties": {"scope": {"type": field_type}}}
+    if closed:
+        agent["additionalProperties"] = False
+    body = {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/Agent"}}}}
+    operation = {"requestBody": body, "responses": {}}
+    plain = {"responses": {}}
+    return json.dumps(
+        {
+            "openapi": "3.1.0",
+            "paths": {
+                "/api/v1/agents": {"get": operation},
+                "/api/v1/agents/{agent_id}": {"get": plain},
+                "/api/v1/agents/{agent_id}/execution-profile": {"put": operation},
+                "/api/v1/jobs/{job_id}": {"get": operation},
+                "/api/v1/jobs/templates": {"get": plain},
+            },
+            "components": {"schemas": {"Agent": agent}},
+        }
+    )
+
+
+def _remote_sources() -> dict[str, str]:
+    return {
+        "tests/remote/test_content_agents.py": textwrap.dedent(
+            """
+            owner.put(f"/api/v1/agents/{agent['id']}/execution-profile", json={})
+            owner.get("/api/v1/jobs/0b7f6a52-5b0e-4f0e-9a51-0d6a1c3e9f10")
+            owner.get("/api/v1/jobs/templates")
+            """
+        )
+    }
+
+
+def test_changed_contract_the_remote_suite_mentions_warns_until_the_suite_moves():
+    changed = ["app/api/agents.py", "tests/snapshots/openapi.json"]
+    findings = check_remote_suite_contracts(
+        changed, _agent_snapshot("string"), _agent_snapshot("array"), _remote_sources
+    )
+    assert [f.severity for f in findings] == [WARN]
+    message = findings[0].message
+    assert "PUT /api/v1/agents/{agent_id}/execution-profile (tests/remote/test_content_agents.py)" in message
+    assert "GET /api/v1/jobs/{job_id} (tests/remote/test_content_agents.py)" in message
+    assert "GET /api/v1/agents " not in message
+    with_suite = [*changed, "tests/remote/test_content_agents.py"]
+    assert (
+        check_remote_suite_contracts(with_suite, _agent_snapshot("string"), _agent_snapshot("array"), _remote_sources)
+        == []
+    )
+    assert (
+        check_remote_suite_contracts(
+            changed, _agent_snapshot("string"), _agent_snapshot("string", title="Renamed"), _remote_sources
+        )
+        == []
+    )
+    closed = check_remote_suite_contracts(
+        changed, _agent_snapshot("string"), _agent_snapshot("string", closed=True), _remote_sources
+    )
+    assert [f.severity for f in closed] == [WARN]
+
+
+def test_remote_suite_mentions_match_each_path_to_its_best_template():
+    templates = {
+        "/api/v1/jobs/{job_id}",
+        "/api/v1/jobs/templates",
+        "/api/semantic-models/{slug}.yaml",
+        "/cli/wheel/{name}",
+        "/api/issues/mine",
+    }
+    sources = {
+        "tests/remote/a.py": 'get("/api/v1/jobs/0b7f6a52-5b0e-4f0e-9a51-0d6a1c3e9f10")',
+        "tests/remote/b.py": 'get("/api/v1/jobs/templates")',
+        "tests/remote/c.py": 'get("/api/semantic-models/no-extension")',
+        "tests/remote/d.py": 'get(f"{base_url}/cli/wheel/{name}")',
+        "tests/remote/e.py": 'ISSUES = "/api/issues"\nget(f"{ISSUES}/mine")',
+    }
+    assert remote_suite_mentions(sources, templates) == {
+        "/api/v1/jobs/{job_id}": ["tests/remote/a.py"],
+        "/api/v1/jobs/templates": ["tests/remote/b.py"],
+        "/cli/wheel/{name}": ["tests/remote/d.py"],
+        "/api/issues/mine": ["tests/remote/e.py"],
+    }
+
+
 def _bounded_snapshot(**bounds: object) -> str:
     param = {"name": "offset", "in": "query", "schema": {"type": "integer", "default": 0, **bounds}}
     return json.dumps({"openapi": "3.1.0", "paths": {"/api/thing": {"get": {"parameters": [param]}}}})
@@ -978,3 +1065,28 @@ def test_cli_click_import_ignores_typer_click_other_paths_and_untouched_lines():
     assert check_cli_click_imports({path: [(2, "import typer")]}, {path: legacy}) == []
     outside = "scripts/cli_help_lint.py"
     assert check_cli_click_imports(_added_for(legacy, outside), {outside: legacy}) == []
+
+
+def _revision(revision: str, down: str) -> str:
+    return f'revision: str = "{revision}"\ndown_revision: str | None = {down}\n'
+
+
+@pytest.mark.parametrize(
+    ("revision", "new_parents", "blocked"),
+    [
+        ("f", '"sibling"', True),
+        ("f", '("p", "sibling")', True),
+        ("f", '"r"', False),
+        ("c", '("p", "f")', False),
+        ("new_in_this_change", '"sibling"', False),
+    ],
+)
+def test_a_revision_on_the_base_never_gains_a_parent(revision, new_parents, blocked):
+    base = [
+        _revision(name, down)
+        for name, down in (("r", "None"), ("p", '"r"'), ("f", '"p"'), ("c", '"f"'), ("sibling", '"r"'))
+    ]
+    findings = check_migration_reparented(
+        base, {f"migrations/versions/{revision}.py": _revision(revision, new_parents)}
+    )
+    assert _rules(findings) == ({"migration-reparented"} if blocked else set())

@@ -15,6 +15,7 @@ import type {
   Viewer,
 } from './types'
 import { pluralWord } from '../../patterns/pluralize'
+import { currentBrand } from '../../brand'
 
 export type Obj = Record<string, unknown>
 
@@ -220,9 +221,11 @@ export function answeredBy(definition: Definition, body: Obj): string {
 }
 
 function whoAnswers(definition: Definition, body: Obj): string {
-  if (str(body.human) !== RUN_STARTER) return `${resolve(definition, body.human)}, as an Agnes user`
+  const brand = currentBrand().full
+  if (str(body.human) !== RUN_STARTER)
+    return `${resolve(definition, body.human)}, as an ${brand} user`
   const fallback = body.fallback === undefined ? 'the owner' : resolve(definition, body.fallback)
-  return `Whoever started the run, as an Agnes user; a run nobody started goes to ${fallback}`
+  return `Whoever started the run, as an ${brand} user; a run nobody started goes to ${fallback}`
 }
 
 export function clip(text: string, max: number): string {
@@ -500,7 +503,7 @@ function details(
     out.push({ label: 'Who answers', text: whoAnswers(definition, body) })
     out.push({
       label: 'Where',
-      text: 'In their Agnes Inbox under Needs you, not by email',
+      text: `In their ${currentBrand().full} Inbox under Needs you, not by email`,
     })
     const fields = answerFields(body.output_schema)
     if (fields) out.push({ label: 'Answer', text: fields })
@@ -779,11 +782,12 @@ function inStep(
 export const ORIGINS_LABEL = 'Where the values come from'
 export const ORIGINS_UNAVAILABLE = 'Not available. Check what is sent above before approving.'
 
-const ADDED_WORDS = new Map([
-  ['email_sender_binding', "set by Agnes from the workflow's email sender"],
-  ['connection_binding', "set by Agnes from the workflow's connection"],
-  ['agnes', 'added by Agnes when it prepared the action'],
-])
+const addedWords = (by: string | null | undefined): string => {
+  const brand = currentBrand().full
+  if (by === 'email_sender_binding') return `set by ${brand} from the workflow's email sender`
+  if (by === 'connection_binding') return `set by ${brand} from the workflow's connection`
+  return `added by ${brand} when it prepared the action`
+}
 
 function reworkText(path: readonly string[], plain = false): string {
   const [head, ...rest] = path
@@ -835,7 +839,7 @@ export function originText(source: OriginSource, plain = false, titles?: StepTit
     case 'rework':
       return reworkText(path, plain)
     case 'added':
-      return ADDED_WORDS.get(source.by ?? 'agnes') ?? ADDED_WORDS.get('agnes')!
+      return addedWords(source.by)
     case 'more_fields':
       return 'More fields are not listed'
     default:

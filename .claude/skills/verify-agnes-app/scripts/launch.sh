@@ -138,6 +138,8 @@ mkdir -p -m 700 "$(dirname "$RECORD")"
 owned_dir "$(dirname "$RECORD")"
 echo "$PORT" >"$RECORD.$$"
 mv -f "$RECORD.$$" "$RECORD"
+echo "$RUN_DIR" >"${RECORD%.port}.run.$$"
+mv -f "${RECORD%.port}.run.$$" "${RECORD%.port}.run"
 
 if own_orphan "$PORT"; then
   ORPHAN="$(listener_of "$PORT")"

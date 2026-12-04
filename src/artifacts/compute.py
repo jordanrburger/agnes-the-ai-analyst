@@ -13,9 +13,10 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
-from src.artifacts import certified_entries, error_text, refresh_timing, verified_metrics
+from src.artifacts import certified_entries, error_text, refresh_timing, result_records, verified_metrics
 from src.artifacts.errors import ArtifactError
 from src.artifacts.live_data import (
+    _LAPSE_TEXT,
     _VIEWER_QUERY_SLOTS,
     _EntryLapsed,
     _is_authorization_failure,
@@ -39,6 +40,9 @@ STALL_CHECK_S = 0.5
 _DIRECT_VARIANT_FIELDS = ("params", "filters", "time_range")
 _DIRECT_ROOM_RECHECK_S = 0.5
 _LAPSED_CODES = frozenset({"metric_lapsed", "certified_query_lapsed"})
+READER_HOST = "reader_host"
+IN_PROCESS = "in_process"
+AGENT_API = "agent_api"
 
 END = object()
 _ADMISSIONS: dict[str, str] = {}
@@ -94,11 +98,15 @@ class ComputeContext:
     claims: dict
     current_version: int | None
     origin: Origin
+    surface: str = READER_HOST
     _seal: object = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if self._seal is not _SEAL:
-            raise TypeError("build a ComputeContext with ComputeContext.for_reader or ComputeContext.in_process")
+            raise TypeError(
+                "build a ComputeContext with ComputeContext.for_reader, ComputeContext.for_agent "
+                "or ComputeContext.in_process"
+            )
         if not isinstance(self.origin, (HttpOrigin, SessionOrigin, PersonOrigin)):
             raise TypeError("a ComputeContext needs the origin of its caller")
 
@@ -115,21 +123,49 @@ class ComputeContext:
             claims=dict(data_context.claims or {}),
             current_version=data_context.current_version,
             origin=HttpOrigin(request),
+            surface=READER_HOST,
             _seal=_SEAL,
         )
 
     @classmethod
-    def in_process(cls, artifact: dict, user: Any, *, origin: SessionOrigin | PersonOrigin) -> ComputeContext:
+    def for_agent(
+        cls, served: dict, user: Any, *, level: str, request: Any, current_version: int | None = None
+    ) -> ComputeContext:
+        if not _plain_person(user):
+            raise ArtifactError(
+                "principal_not_supported",
+                403,
+                "this action needs a person's own credential, not an agent or shared-session one",
+            )
+        if not isinstance(level, str) or not level:
+            raise TypeError("an agent read states the access level its caller was resolved to")
+        version = served.get("head_version")
+        return cls(
+            artifact=served,
+            user=user,
+            level=level,
+            claims={"ver": version},
+            current_version=current_version if current_version is not None else version,
+            origin=HttpOrigin(request),
+            surface=AGENT_API,
+            _seal=_SEAL,
+        )
+
+    @classmethod
+    def in_process(
+        cls, artifact: dict, user: Any, *, origin: SessionOrigin | PersonOrigin, level: str | None = None
+    ) -> ComputeContext:
         if not isinstance(origin, (SessionOrigin, PersonOrigin)):
             raise TypeError("an in-process caller states a session or a person origin")
         version = artifact.get("head_version")
         return cls(
             artifact=artifact,
             user=user,
-            level=None,
+            level=level,
             claims={"ver": version},
             current_version=version,
             origin=origin,
+            surface=IN_PROCESS,
             _seal=_SEAL,
         )
 
@@ -138,6 +174,15 @@ class ComputeContext:
         from app.artifacts.access import human_id
 
         return human_id(self.user)
+
+    def entitled(self, row: dict) -> dict:
+        from src.artifacts.code_review import as_seen_at, reader_view
+
+        if self.surface == READER_HOST:
+            return reader_view(row)
+        if self.surface == AGENT_API or self.level is not None:
+            return as_seen_at(row, self.level)
+        return row
 
     @property
     def rendered_version(self) -> Any:
@@ -174,6 +219,12 @@ class ComputeAvailability:
             return True
 
 
+class ComputeCancelled(ArtifactError):
+    def __init__(self, *, executed: bool) -> None:
+        super().__init__("compute_cancelled", 409, "the computation stopped before it answered")
+        self.executed = executed
+
+
 @dataclass(frozen=True)
 class DirectItem:
     query: Any
@@ -190,7 +241,12 @@ class ComputeMeta:
     computed_at: str
     timing: dict[str, int]
     definition: dict[str, Any]
-    verification: dict[str, str]
+    verification: dict[str, str | None]
+    projection: dict[str, Any] | None = None
+    run_date: str | None = None
+    refused: bool = False
+    executed: bool | None = None
+    filters: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -210,6 +266,11 @@ class _Trace:
     sql: str | None = None
     resolution: Any = None
     timing: dict[str, int] = field(default_factory=dict)
+    verification: dict[str, str | None] | None = None
+    deliverable: Callable[[], dict[str, Any] | None] | None = None
+    run_date: str | None = None
+    executed: bool = False
+    filters: dict[str, Any] | None = None
 
 
 def admit(reader_id: str) -> str:
@@ -286,7 +347,7 @@ class ArtifactCompute:
         try:
             if not (isinstance(available, ComputeAvailability) and available.spend(context)):
                 self.refuse_unavailable(context)
-            items, admission = self._compute_admit(context, requests, generation)
+            items, admission = self._compute_admit(context, requests, generation, schedule=purpose != "chat")
         except Exception as exc:
             refresh_timing.admitted(timing, entered)
             refresh_timing.finish(timing, status="refused", error_type=refresh_timing.error_code(exc))
@@ -316,6 +377,7 @@ class ArtifactCompute:
         purpose: str,
         lane: str = "interactive",
         cancel: threading.Event | None = None,
+        available: ComputeAvailability | None = None,
     ) -> ComputeResult:
         lines: list[ComputeLine] = []
         runs: list[ComputeRun] = []
@@ -328,20 +390,31 @@ class ArtifactCompute:
                 return
             lines.append(item)
 
-        run = self.compute(context, [request], generation=0, purpose=purpose, lane=lane, emit=collect, cancel=cancel)
+        run = self.compute(
+            context,
+            [request],
+            generation=0,
+            purpose=purpose,
+            lane=lane,
+            emit=collect,
+            cancel=cancel,
+            available=available,
+        )
         runs.append(run)
         run.start()
         assert run.producer is not None
         run.producer.join()
         if not lines:
-            raise ArtifactError("compute_cancelled", 409, "the computation stopped before it answered")
+            raise ComputeCancelled(executed=run.executed.is_set())
         line = lines[0]
         return ComputeResult(answer=json.loads(line.wire), meta=line.meta)
 
-    def _compute_admit(self, context: ComputeContext, requests: Any, generation: Any) -> tuple[list[DirectItem], str]:
+    def _compute_admit(
+        self, context: ComputeContext, requests: Any, generation: Any, *, schedule: bool = True
+    ) -> tuple[list[DirectItem], str]:
         if isinstance(generation, bool) or not isinstance(generation, int) or not 0 <= generation <= 2**31:
             raise ArtifactError("invalid_body", 400, "generation must be a whole number")
-        hold = self._compute_hold(context)
+        hold = self._compute_hold(context) if schedule else self._compute_hold_read_only(context)
         if hold:
             from src.artifacts.code_review import hold_error
 
@@ -365,6 +438,12 @@ class ArtifactCompute:
 
         request_current_review(context.artifact, context.current_version)
         return viewer_hold(context.artifact, context.rendered_version)
+
+    @staticmethod
+    def _compute_hold_read_only(context: ComputeContext) -> dict | None:
+        from src.artifacts.code_review import viewer_hold
+
+        return viewer_hold(context.artifact, context.rendered_version, schedule=False)
 
     def _compute_session_rule(self, context: ComputeContext) -> None:
         origin = context.origin
@@ -470,28 +549,35 @@ class ArtifactCompute:
                     hint="try again next hour, or raise artifacts.limits.max_filtered_runs_per_identity_per_hour",
                 )
 
-    def _compute_executable(self, query: Any, plan: Any) -> tuple[str, Any, dict[str, Any] | None]:
+    def _compute_executable(self, query: Any, plan: Any, now: datetime) -> tuple[str, Any, dict[str, Any] | None, str]:
         live = self._live
         if plan is None:
-            sql, resolution = live._resolve_executable(query)
-            return sql, resolution, None
+            if query.parameters and query.metric is None and query.certified is None:
+                from src.artifacts import reader_params
+
+                return reader_params.bind_entry(query, day=now.date()).sql, None, None, now.date().isoformat()
+            sql, resolution = live._resolve_executable(query, now)
+            return sql, resolution, None, now.date().isoformat()
         if plan.kind == "params":
             live._assert_executable_sql(plan.sql)
-            return plan.sql, None, {"params": plan.param_echo}
+            return plan.sql, None, {"params": plan.param_echo}, str(plan.run_date or now.date().isoformat())
         try:
-            resolution = verified_metrics.resolve_for_run(plan.query, datetime.now(UTC), plan.empty_keys)
+            resolution = verified_metrics.resolve_for_run(plan.query, now, plan.empty_keys)
         except CompileError as exc:
             raise ArtifactError("invalid_filters", 422, exc.message) from exc
         if resolution.lapse is not None:
-            from src.artifacts.live_data import _LAPSE_TEXT
-
             raise ArtifactError("metric_lapsed", 409, _LAPSE_TEXT[resolution.lapse])
         compiled = resolution.compiled
         if compiled is None:
             raise ArtifactError("invalid_filters", 422, "this metric could not be computed with these filters")
         live._assert_executable_sql(compiled.sql)
         echo = compiled.params_echo
-        return compiled.sql, resolution, {"filters": echo.get("filters"), "time_range": echo.get("time_range")}
+        return (
+            compiled.sql,
+            resolution,
+            {"filters": echo.get("filters"), "time_range": echo.get("time_range")},
+            now.date().isoformat(),
+        )
 
     def _compute_entry(
         self,
@@ -502,20 +588,36 @@ class ArtifactCompute:
         http_request: Any = None,
         plan: Any = None,
         trace: _Trace | None = None,
+        proceed: Callable[[], bool] | None = None,
+        entitled: Callable[[dict], dict] | None = None,
     ) -> dict[str, Any]:
         live = self._live
-        if getattr(query, "over_fetches", False) or certified_entries.reads_inputs(query):
+        if getattr(query, "over_fetches", False):
             return {"error": _direct_error(_direct_unsupported())}
+        if certified_entries.reads_inputs(query):
+            from src.artifacts import certified_input_live
+
+            if plan is not None or not certified_input_live.direct_eligible(live, artifact, live.manifest(artifact)):
+                return {"error": _direct_error(_direct_unsupported())}
+            return self._compute_inputs_entry(
+                query,
+                artifact=artifact,
+                viewer=viewer,
+                http_request=http_request,
+                trace=trace,
+                proceed=proceed,
+                entitled=entitled,
+            )
         started = time.monotonic()
         begun = datetime.now(UTC)
         ran = plan.query if plan is not None else query
         with refresh_timing.entry():
             try:
-                sql, resolution, echo = self._compute_executable(query, plan)
+                sql, resolution, echo, run_date = self._compute_executable(query, plan, begun)
             except ArtifactError as exc:
                 return {"error": _direct_error(exc)}
             if trace is not None:
-                trace.sql, trace.resolution = sql, resolution
+                trace.sql, trace.resolution, trace.run_date, trace.filters = sql, resolution, run_date, echo
             try:
                 dependencies = live._dependencies(sql, viewer)
             except Exception:
@@ -525,8 +627,23 @@ class ArtifactCompute:
                 return {"error": _direct_error(_tables_unverified())}
             try:
                 live.assert_remote_at_run(artifact, ran, sql, dependencies["tables"])
+                before = live._read_versions(dependencies) if resolution is not None else None
+                if proceed is not None and not proceed():
+                    raise _ViewerQueryCancelled()
                 with refresh_timing.runner():
+                    if trace is not None:
+                        trace.executed = True
                     result = live._run(ran, viewer, http_request=http_request, sql=sql)
+                evidence = live._viewer_evidence(
+                    resolution,
+                    dependencies,
+                    before,
+                    viewer,
+                    result_records.execution_scope(result.row_scope),
+                    lambda check_sql: live._run(ran, viewer, http_request=http_request, sql=check_sql),
+                )
+            except _ViewerQueryCancelled:
+                raise
             except Exception as exc:
                 from src.source_access.refusals import refused_connection
 
@@ -543,22 +660,107 @@ class ArtifactCompute:
             if query.certified is not None and resolution is not None:
                 held = certified_entries.moved(query, resolution.certification)
                 if held is not None:
+                    if trace is not None:
+                        trace.verification = {"status": "lapsed", "reason": held.reason}
                     return {"error": _direct_error(_EntryLapsed(held.reason, held.message))}
-            if plan is not None:
-                withheld = self._compute_withheld(query, plan, viewer, {**dependencies, "computed_at": begun})
-                if withheld is not None:
-                    return {"error": _direct_error(withheld)}
-        return {
-            "columns": list(result.columns),
-            "rows": [list(row) for row in result.rows],
-            "row_count": len(result.rows),
-            "truncated": bool(result.truncated),
-            "refreshed_at": datetime.now(UTC).isoformat(),
-            "ms": int(round((time.monotonic() - started) * 1000)),
-            **({"filters": echo} if echo is not None else {}),
-        }
+            withheld = self._compute_withheld(query, plan, viewer, {**dependencies, "computed_at": begun})
+            if withheld is not None:
+                return {"error": _direct_error(withheld)}
+            entry = {
+                "columns": list(result.columns),
+                "rows": [list(row) for row in result.rows],
+                "row_count": len(result.rows),
+                "truncated": bool(result.truncated),
+                "refreshed_at": datetime.now(UTC).isoformat(),
+                "ms": int(round((time.monotonic() - started) * 1000)),
+                **({"filters": echo} if echo is not None else {}),
+            }
+            return _labelled(query, entry, _transient_verification(query, evidence, result), trace)
+
+    def _compute_inputs_entry(
+        self,
+        query: Any,
+        *,
+        artifact: dict,
+        viewer: dict,
+        http_request: Any,
+        trace: _Trace | None,
+        proceed: Callable[[], bool] | None,
+        entitled: Callable[[dict], dict] | None = None,
+    ) -> dict[str, Any]:
+        from src.artifacts import certified_input_live
+
+        live = self._live
+        started = time.monotonic()
+        begun = datetime.now(UTC)
+        with refresh_timing.entry():
+            try:
+                prepared = certified_input_live.direct_inputs(live, artifact, query, viewer, proceed)
+            except Exception:
+                log.warning("artifacts: the inputs of direct query %s could not be prepared", query.name, exc_info=True)
+                prepared = certified_input_live.unverifiable()
+            if not isinstance(prepared, certified_input_live.Direct):
+                return {"error": _input_error(prepared)}
+            if trace is not None:
+                trace.sql, trace.resolution = prepared.sql, prepared.resolution
+                trace.run_date = begun.date().isoformat()
+            if proceed is not None and not proceed():
+                raise _ViewerQueryCancelled()
+            try:
+                with refresh_timing.runner():
+                    if trace is not None:
+                        trace.executed = True
+                    result = live._run(
+                        query, viewer, http_request=http_request, sql=prepared.sql, inputs=prepared.fetched.relations
+                    )
+            except Exception as exc:
+                from src.source_access.refusals import refused_connection
+
+                log.warning(
+                    "artifacts: direct query %s of %s failed: %s", query.name, artifact["id"], error_text.raw_text(exc)
+                )
+                connection = refused_connection(exc)
+                return {
+                    "error": {
+                        **_direct_error(exc, live._error_text(exc)),
+                        **({"connection": connection} if connection else {}),
+                    }
+                }
+
+            def deliverable() -> dict[str, Any] | None:
+                try:
+                    failure = certified_input_live.direct_deliverable(
+                        live, artifact, query, prepared, viewer, begun, entitled=entitled
+                    )
+                except Exception:
+                    log.warning("artifacts: could not re-check direct query %s", query.name, exc_info=True)
+                    failure = certified_input_live.unverifiable()
+                return _input_error(failure) if failure is not None else None
+
+            if trace is not None:
+                trace.deliverable = deliverable
+            else:
+                refused = deliverable()
+                if refused is not None:
+                    return {"error": refused}
+            entry = {
+                "columns": list(result.columns),
+                "rows": [list(row) for row in result.rows],
+                "row_count": len(result.rows),
+                "truncated": bool(result.truncated),
+                "refreshed_at": datetime.now(UTC).isoformat(),
+                "ms": int(round((time.monotonic() - started) * 1000)),
+            }
+            return _labelled(query, entry, _input_verification(live, query, prepared, result, viewer), trace)
 
     def _compute_withheld(
+        self, query: Any, plan: Any, viewer: dict, dependencies: dict[str, Any]
+    ) -> ArtifactError | None:
+        from src.artifacts import fetch_live
+
+        return fetch_live.fresh(lambda: self._compute_recheck(query, plan, viewer, dependencies))
+
+    def _compute_recheck(
         self, query: Any, plan: Any, viewer: dict, dependencies: dict[str, Any]
     ) -> ArtifactError | None:
         live = self._live
@@ -566,7 +768,7 @@ class ArtifactCompute:
             denial = live._denial(query, viewer, dependencies, check_expiry=False)
             if denial is not None:
                 return ArtifactError("access_denied", 403, denial)
-            if plan.kind == "params":
+            if plan is None or plan.kind == "params":
                 return None
             from src.artifacts.filtered_runs import FilteredRuns
 
@@ -633,6 +835,7 @@ class ArtifactCompute:
         room: threading.Semaphore,
         stalled: Callable[[], bool] | None = None,
         outcomes: dict[int, str] | None = None,
+        executed: threading.Event | None = None,
         purpose: str = "open",
         lane: str = "interactive",
         admission_ms: int = 0,
@@ -683,10 +886,17 @@ class ArtifactCompute:
                                 http_request=http_request,
                                 plan=asked_for.plan,
                                 trace=trace,
+                                proceed=proceeding,
+                                entitled=context.entitled,
                             )
+                        except _ViewerQueryCancelled:
+                            raise
                         except Exception:
                             log.exception("artifacts: direct query %s failed unexpectedly", query.name)
                             entry = {"error": _direct_failed()}
+                        finally:
+                            if trace.executed and executed is not None:
+                                executed.set()
                         trace.timing.update(slot_ms=_ms(slotted - began), run_ms=_ms(time.monotonic() - slotted))
                 except _ViewerQueryCancelled:
                     return None
@@ -695,6 +905,12 @@ class ArtifactCompute:
                     refresh_timing.count("busy_count")
                     entry = {"error": {"code": "query_slots_busy", "status": 503, "message": str(exc)}}
                 line = lines(asked_for, entry)
+                if trace.deliverable is not None and _served(line, entry):
+                    refused = trace.deliverable()
+                    if refused is not None:
+                        trace.verification = None
+                        entry = {"error": refused}
+                        line = lines(asked_for, entry)
                 if outcomes is not None:
                     outcomes[position] = "ready" if _served(line, entry) else "failed"
                 return _projected(line, context, asked_for, entry, trace, purpose, lane)
@@ -702,8 +918,16 @@ class ArtifactCompute:
                 if line is None:
                     room.release()
 
+        def proceeding() -> bool:
+            return not cancelled.is_set()
+
         workers = max(1, min(len(items), per_reader))
-        with certified_entries.run_scope(), live.remote_gate_batch(), refresh_scope(viewer):
+        with (
+            certified_entries.run_scope(),
+            live.remote_gate_batch(),
+            refresh_scope(viewer),
+            _input_dispatch(items),
+        ):
             pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="artifact-direct-query")
             try:
                 queued = refresh_timing.clock()
@@ -763,6 +987,7 @@ class ComputeRun:
         self.stall_s = stall_s
         self.cancelled = cancel if cancel is not None else threading.Event()
         self.consumed = threading.Event()
+        self.executed = threading.Event()
         self.room = threading.Semaphore(buffered)
         self.status = "not_delivered"
         self.producer: threading.Thread | None = None
@@ -834,6 +1059,7 @@ class ComputeRun:
                     room=self.room,
                     stalled=self.stalled,
                     outcomes=outcomes,
+                    executed=self.executed,
                     purpose=self.purpose,
                     lane=self.lane,
                     admission_ms=self.admission_ms,
@@ -852,16 +1078,18 @@ class ComputeRun:
 
 
 def _audit_variants(context: ComputeContext, items: list[DirectItem], outcomes: dict[int, str]) -> None:
+    import contextlib
+
     from src.audit_context import without_write_tracking
     from src.audit_helpers import log_safe
 
     share_id = str(context.artifact.get("share_id") or "")
-    surface = "reader_host" if isinstance(context.origin, HttpOrigin) else "in_process"
+    surface = context.surface
     for position, query in enumerate(items):
         plan = getattr(query, "plan", None)
         if plan is None:
             continue
-        with without_write_tracking():
+        with contextlib.nullcontext() if surface == AGENT_API else without_write_tracking():
             log_safe(
                 user_id=context.user_id,
                 action="artifact.data.filtered_run",
@@ -958,6 +1186,7 @@ def _meta(
     context: ComputeContext, asked_for: DirectItem, entry: dict[str, Any], trace: _Trace, purpose: str, lane: str
 ) -> ComputeMeta:
     query, plan = asked_for.query, asked_for.plan
+    label = _verification(trace, entry)
     return ComputeMeta(
         purpose=purpose,
         lane=lane,
@@ -971,8 +1200,21 @@ def _meta(
             "sql_sha256": hashlib.sha256(trace.sql.encode("utf-8")).hexdigest() if trace.sql else None,
             "certified": _certified_ref(query, trace.resolution),
         },
-        verification=_verification(query, plan, trace, entry),
+        verification=label,
+        projection=_projection(query, entry, label),
+        run_date=trace.run_date if "error" not in entry else None,
+        refused=asked_for.refusal is not None,
+        executed=trace.executed,
+        filters=trace.filters,
     )
+
+
+def _projection(query: Any, entry: dict[str, Any], label: dict[str, str | None]) -> dict[str, Any]:
+    shown = entry.get("verification")
+    if isinstance(shown, dict) and "error" not in entry:
+        return dict(shown)
+    now = datetime.now(UTC)
+    return {**verified_metrics.labelled(query, str(label["status"]), label.get("reason"), now), "data_mode": "viewer"}
 
 
 def _certified_ref(query: Any, resolution: Any) -> dict[str, Any] | None:
@@ -991,19 +1233,109 @@ def _certified_ref(query: Any, resolution: Any) -> dict[str, Any] | None:
     return None
 
 
-def _verification(query: Any, plan: Any, trace: _Trace, entry: dict[str, Any]) -> dict[str, str]:
+def _verification(trace: _Trace, entry: dict[str, Any]) -> dict[str, str | None]:
     error = entry.get("error")
+    shown = trace.verification
     if isinstance(error, dict) and error.get("code") in _LAPSED_CODES:
-        return {"status": "lapsed", "reason": str(error["code"])}
+        if shown is not None and shown["status"] == "lapsed":
+            return dict(shown)
+        return {"status": "lapsed", "reason": str(error.get("reason") or error["code"])}
     if error is not None:
         return {"status": "unverified", "reason": "refused"}
+    if shown is not None:
+        return dict(shown)
+    return {"status": "unverified", "reason": "provenance_unknown"}
+
+
+def _labelled(query: Any, entry: dict[str, Any], verification: dict[str, Any], trace: _Trace | None) -> dict[str, Any]:
+    if trace is not None:
+        trace.verification = {"status": str(verification["status"]), "reason": verification.get("reason")}
+    if verified_metrics.withholds_rows(verification):
+        reason = str(verification["reason"])
+        message = _LAPSE_TEXT.get(reason, "this number lapsed, so no rows are shown")
+        if getattr(query, "certified", None) is not None:
+            return {"error": {**_direct_error(_EntryLapsed(reason, message)), "reason": reason}}
+        return {"error": {**_direct_error(ArtifactError("metric_lapsed", 409, message)), "reason": reason}}
     if getattr(query, "certified", None) is None and getattr(query, "metric", None) is None:
-        return {"status": "unverified", "reason": "not_certified"}
-    if plan is not None:
-        return {"status": "unverified", "reason": "reader_variant"}
-    if trace.resolution is None:
-        return {"status": "unverified", "reason": "not_computed"}
-    return {"status": "verified", "reason": "certified_definition"}
+        return entry
+    return {**entry, "verification": verification}
+
+
+def _transient_verification(query: Any, evidence: Any, result: Any) -> dict[str, Any]:
+    now = datetime.now(UTC)
+    row = {"evidence": evidence, "truncated": bool(result.truncated)}
+    try:
+        with certified_entries.run_scope():
+            current = None
+            if getattr(query, "certified", None) is None and getattr(query, "metric", None) is not None:
+                current = verified_metrics.load_current(query)
+            return verified_metrics.evaluate(
+                query, mode="viewer", row=row, has_object=True, now=now, loaded=current, transient=True
+            )
+    except Exception:
+        log.warning("artifacts: could not evaluate the verification of direct query %s", query.name, exc_info=True)
+        return {**verified_metrics.unavailable(query, now), "data_mode": "viewer"}
+
+
+def _input_dispatch(items: list[DirectItem]) -> Any:
+    import contextlib
+
+    from src.artifacts import run_dispatch
+
+    if not any(item.plan is None and certified_entries.reads_inputs(item.query) for item in items):
+        return contextlib.nullcontext()
+    return run_dispatch.shared_dispatch()
+
+
+def _input_verification(live: Any, query: Any, prepared: Any, result: Any, viewer: dict) -> dict[str, Any]:
+    from src.artifacts import certified_input_live
+
+    try:
+        with certified_entries.run_scope():
+            return certified_input_live.direct_verification(live, query, prepared, result, viewer)
+    except Exception:
+        log.warning("artifacts: could not evaluate the verification of direct query %s", query.name, exc_info=True)
+        return {**verified_metrics.unavailable(query, datetime.now(UTC)), "data_mode": "viewer"}
+
+
+_INPUT_STATUSES = {
+    "forbidden": 403,
+    "needs_connection": 403,
+    "changed": 409,
+    "lapsed": 409,
+    "invalid": 422,
+    "too_large": 413,
+    "budget_exhausted": 429,
+    "throttled": 429,
+    "unavailable": 503,
+    "busy": 503,
+    "deadline": 504,
+}
+
+
+def _input_error(failure: Any) -> dict[str, Any]:
+    from src.artifacts.certified_input_live import LAPSED
+    from src.artifacts.fetch_live import NEEDS_CONNECTION, REFUSAL_KINDS, refusal_of
+
+    status = _INPUT_STATUSES.get(failure.kind, 502)
+    if failure.kind == LAPSED:
+        return {
+            "code": "certified_query_lapsed",
+            "status": status,
+            "message": failure.message,
+            "reason": failure.reason,
+        }
+    return {
+        "code": failure.reason,
+        "status": status,
+        "message": failure.message,
+        **({"connection": failure.source} if failure.kind == NEEDS_CONNECTION and failure.source else {}),
+        **(
+            {"refusal": refusal_of(failure.kind, failure.source, failure.source_id)}
+            if failure.kind in REFUSAL_KINDS
+            else {}
+        ),
+    }
 
 
 def _ms(seconds: float) -> int:
@@ -1085,6 +1417,7 @@ __all__ = [
     "END",
     "ArtifactCompute",
     "ComputeAvailability",
+    "ComputeCancelled",
     "ComputeContext",
     "ComputeLine",
     "ComputeMeta",

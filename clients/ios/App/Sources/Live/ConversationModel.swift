@@ -23,9 +23,11 @@ final class ConversationModel {
   static let reconnectDelays: [UInt64] = [1, 2, 5, 10]
   static let pingInterval: UInt64 = 20
   static let historyPageSize = 50
+  static let presentation = "mobile"
 
   let sessionID: String
   let readTarget: AgentThreadTarget
+  let agentName: String?
 
   private(set) var items: [TranscriptItem] = []
   private(set) var connection: Connection = .idle {
@@ -54,6 +56,8 @@ final class ConversationModel {
   @ObservationIgnored private let onVisibilityChange: (String, Bool) -> Void
   @ObservationIgnored private let drafts: DraftStore?
   @ObservationIgnored private let pause: @Sendable (TimeInterval) async -> Void
+  @ObservationIgnored private let approvalGate: ApprovalGate
+  @ObservationIgnored private var checkingApprovals: Set<String> = []
   @ObservationIgnored private var draftOwner = 0
   @ObservationIgnored private var reducer = TranscriptReducer()
   @ObservationIgnored private var adapter = ChatFrameAdapter()
@@ -73,14 +77,18 @@ final class ConversationModel {
   @ObservationIgnored private var visible = false
   @ObservationIgnored private var newestVisible = false
   @ObservationIgnored private var snapshotSeq: Int?
+  private(set) var queuedMessage: String?
 
   init(
     sessionID: String, readTarget: AgentThreadTarget, api: any ConversationBackend,
     onUnauthorized: @escaping () -> Void, onRead: @escaping (String, Int) -> Void,
     onVisibilityChange: @escaping (String, Bool) -> Void = { _, _ in }, drafts: DraftStore? = nil,
-    pause: @escaping @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
+    pause: @escaping @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) },
+    agentName: String? = nil, approvalGate: ApprovalGate = .askOwner
   ) {
     self.pause = pause
+    self.agentName = agentName
+    self.approvalGate = approvalGate
     self.sessionID = sessionID
     self.readTarget = readTarget
     self.api = api
@@ -101,7 +109,7 @@ final class ConversationModel {
     drafts?.save(text.map { DraftStore.Entry(text: $0, unconfirmed: unconfirmed) }, for: sessionID, owner: draftOwner)
   }
 
-  static let readOnlyKinds: Set<String> = ["session_plugins_changed", "session_awaiting_import"]
+  static let readOnlyKinds: Set<String> = ["session_plugins_changed", "session_awaiting_import", "agent_deleted"]
 
   private var halted: Bool { readOnly != nil || stopped != nil }
 
@@ -164,6 +172,7 @@ final class ConversationModel {
   }
 
   func suspend() {
+    keepQueuedAsDraft()
     guard active else { return }
     active = false
     generation += 1
@@ -189,6 +198,31 @@ final class ConversationModel {
 
   func send() {
     send(text: draft, fromDraft: true)
+  }
+
+  func sendWhenReady(_ text: String) {
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return }
+    queuedMessage = trimmed
+    sendDraftIfReady()
+  }
+
+  private func sendDraftIfReady() {
+    guard let queued = queuedMessage else { return }
+    if readOnly != nil {
+      queuedMessage = nil
+      draft = Self.draft(draft, adding: queued)
+      return
+    }
+    guard connection == .connected, pending == nil, !turnRunning else { return }
+    queuedMessage = nil
+    send(text: queued, fromDraft: false)
+  }
+
+  private func keepQueuedAsDraft() {
+    guard let queued = queuedMessage else { return }
+    queuedMessage = nil
+    draft = Self.draft(draft, adding: queued)
   }
 
   private func send(text raw: String, fromDraft: Bool) {
@@ -222,6 +256,7 @@ final class ConversationModel {
     sendCount += 1
     return .object([
       "type": .string("user_msg"), "text": .string(text), "client_msg_id": .string(clientMsgID),
+      "presentation": .string(Self.presentation),
     ])
   }
 
@@ -231,6 +266,23 @@ final class ConversationModel {
   }
 
   func answerApproval(requestID: String, decision: ApprovalDecision) {
+    guard decision != .deny, let card = items.card(requestID: requestID), case .approval(let request) = card.kind,
+      request.ownerCheck
+    else { return sendApproval(requestID: requestID, decision: decision) }
+    guard card.phase.acceptsInput, checkingApprovals.insert(requestID).inserted else { return }
+    Task {
+      let outcome = await approvalGate.check(requestID)
+      checkingApprovals.remove(requestID)
+      guard items.card(requestID: requestID)?.phase.acceptsInput == true else { return }
+      switch outcome {
+      case .allowed: sendApproval(requestID: requestID, decision: decision)
+      case .refused: items.updateCard(requestID: requestID) { $0.notice = PhoneText.approveNotConfirmed }
+      case .noPasscode: items.updateCard(requestID: requestID) { $0.notice = PhoneText.approveNeedsPasscode }
+      }
+    }
+  }
+
+  private func sendApproval(requestID: String, decision: ApprovalDecision) {
     sendCardAnswer(
       requestID: requestID,
       frame: .object([
@@ -783,6 +835,11 @@ final class ConversationModel {
       return
     }
     _ = reducer.apply(event, opID: turnOpID, raw: raw, to: &items)
+    if let requestID = (raw["event"] ?? raw)["request_id"]?.stringValue,
+      let card = items.card(requestID: requestID), !card.phase.isOutstanding
+    {
+      approvalGate.settled(requestID)
+    }
     pairToolResult(event, raw: raw)
     if case .textEnd = event { attachAnswerExtras(raw) }
     if case .runFinished = event { finishTurn() }
@@ -830,6 +887,7 @@ final class ConversationModel {
           Task { await reconcileIfIdle() }
         }
       }
+      sendDraftIfReady()
     case .acknowledged(let clientMsgID, _, _):
       guard let pending, clientMsgID == nil || clientMsgID == pending.clientMsgID else { return }
       items.markPersisted(itemID: pending.itemID)
@@ -892,6 +950,7 @@ final class ConversationModel {
   private func halt(_ text: String, permanent: Bool) {
     guard !halted else { return }
     if permanent { readOnly = text } else { stopped = text }
+    keepQueuedAsDraft()
     notice = nil
     generation += 1
     reconnectTask?.cancel()
@@ -941,6 +1000,7 @@ final class ConversationModel {
     switch kind {
     case "session_plugins_changed": return PhoneText.sessionPluginsChanged
     case "session_awaiting_import": return PhoneText.sessionAwaitingImport
+    case "agent_deleted": return PhoneText.agentDeleted
     case "session_runtime_unavailable": return PhoneText.sessionRuntimeUnavailable
     default: return PhoneText.conversationRefused
     }

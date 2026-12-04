@@ -29,6 +29,7 @@ import { deliveryLine, testResultLine, type Line } from '../../artifact-watches/
 import { WatchChannelDialog, WebhookGuideDialog } from '../../artifacts-filters/WatchChannelDialog'
 import { eventWords, watchTarget } from './OtherSections'
 import { SwitchRow, useArtifactSave } from './autosave'
+import { useBrand } from '../../../brand'
 
 export function readsSummary(
   s: { total: number; unique_readers: number; anonymous: number; last_read_at?: string | null },
@@ -525,12 +526,13 @@ export function LinkRows({
   hasPassword: boolean
   isPublic: boolean
 }) {
+  const brand = useBrand()
   return (
     <SidePanelSection title="Link">
       <SettingGroup>
         <SettingRow
           label="New link"
-          description="The old link stops working. People with access still open it from Agnes."
+          description={`The old link stops working. People with access still open it from ${brand.full}.`}
           control={actionButton('Reset link…', actions.rotate)}
         />
         {(hasPassword || isPublic) && (

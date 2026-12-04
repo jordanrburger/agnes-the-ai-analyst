@@ -25,7 +25,7 @@ def test_respawn_records_the_tool_set_the_persistent_engine_sandbox_was_spawned_
 ):
     mgr, repo = spawn_env
     mgr._provider.sandbox_outlives_handle = outlives
-    monkeypatch.setattr("app.chat.manager._current_tool_fingerprint", lambda: "current")
+    monkeypatch.setattr("app.chat.manager._current_tool_fingerprint", lambda *_: "current")
 
     async def _run():
         handle = _fake_handle()

@@ -1,9 +1,9 @@
 """Shared test fixtures for E2E tests."""
 
+import atexit
 import contextlib as _contextlib
 import hashlib as _hashlib
 import logging
-import atexit
 import os
 import re as _re
 import shutil as _shutil
@@ -612,6 +612,15 @@ def chat_setup_off(monkeypatch):
     monkeypatch.setattr(switches, "switch_value", lambda name: False if name == SWITCH else real(name))
 
 
+_AGENT_SESSION_ENV = ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID")
+
+
+@pytest.fixture(autouse=True)
+def _no_inherited_agent_session(monkeypatch):
+    for name in _AGENT_SESSION_ENV:
+        monkeypatch.delenv(name, raising=False)
+
+
 @pytest.fixture(autouse=True)
 def _forget_which_embedding_model_was_loaded(monkeypatch):
     monkeypatch.setattr("src.ingest.embeddings._model_name", None)
@@ -746,6 +755,9 @@ def _reset_module_caches():
     Pre-existing flakiness; surfaced by issue #160 PR #168 shifting the
     test bucket distribution on xdist worker gw2.
     """
+    semantic_search = sys.modules.get("src.artifacts.semantic_search")
+    if semantic_search is not None:
+        semantic_search.clear_caches()
     try:
         import app.instance_config as _ic
 
@@ -1598,24 +1610,45 @@ def _deterministic_mcp_url_resolver(monkeypatch):
 
     import src.net.mcp_source_url as _m
 
-    _RESERVED_SUFFIXES = (
-        ".example",
-        ".invalid",
-        ".test",
-        ".example.com",
-        ".example.net",
-        ".example.org",
-    )
-
     def _resolver(host: str):
         h = (host or "").lower().rstrip(".")
         if h == "localhost" or h.endswith(".localhost"):
             return ["127.0.0.1"]
-        if h.endswith(_RESERVED_SUFFIXES):
+        if _is_reserved_name(h):
             raise _socket.gaierror(f"Name or service not known: {host}")
         return ["93.184.216.34"]
 
     monkeypatch.setattr(_m, "_default_resolver", _resolver)
+
+
+_RESERVED_SUFFIXES = (
+    ".example",
+    ".invalid",
+    ".test",
+    ".example.com",
+    ".example.net",
+    ".example.org",
+)
+
+
+def _is_reserved_name(host: str) -> bool:
+    return host.endswith(_RESERVED_SUFFIXES)
+
+
+@pytest.fixture(autouse=True)
+def _reserved_names_never_resolve(monkeypatch):
+    import socket as _socket
+
+    real_getaddrinfo = _socket.getaddrinfo
+
+    def _getaddrinfo(host, *args, **kwargs):
+        name = host.decode() if isinstance(host, bytes) else host
+        if isinstance(name, str) and _is_reserved_name(name.lower().rstrip(".")):
+            name.encode("idna")
+            raise _socket.gaierror(_socket.EAI_NONAME, f"Name or service not known: {name}")
+        return real_getaddrinfo(host, *args, **kwargs)
+
+    monkeypatch.setattr(_socket, "getaddrinfo", _getaddrinfo)
 
 
 # --------------------------------------------------------------------------

@@ -17,6 +17,7 @@ import { ReportDialog } from '../../features/received-memory/ReportDialog'
 import { humanError } from '../../api/errorMessages'
 import { useUrlSearchTerm } from '../../patterns/listState'
 import { useValidatedSearch } from '../../useValidatedSearch'
+import { useBrand } from '../../brand'
 
 const PATH = '/memory/items'
 const QUERY_KEY = ['memory', 'received'] as const
@@ -43,6 +44,7 @@ export const Route = createFileRoute('/memory/items')({
 })
 
 function ReceivedItemsRoute() {
+  const brand = useBrand()
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => receivedMemoryApi(api), [api])
   const queryClient = useQueryClient()
@@ -64,7 +66,7 @@ function ReceivedItemsRoute() {
       item.dismissed ? client.restore(item.id) : client.dismiss(item.id),
     onSuccess: (_result, item: ReceivedItem) => {
       toast(
-        item.dismissed ? 'Restored. Agnes uses it for you again.' : 'Dismissed for you.',
+        item.dismissed ? `Restored. ${brand.full} uses it for you again.` : 'Dismissed for you.',
         'success',
       )
       return queryClient.invalidateQueries({ queryKey: QUERY_KEY })
@@ -98,7 +100,7 @@ function ReceivedItemsRoute() {
           ? { href: '/settings/memory', label: 'My memory' }
           : undefined,
       }}
-      intro="These are the facts about your organisation that Agnes uses when it answers you."
+      intro={`These are the facts about your organisation that ${brand.full} uses when it answers you.`}
       views={
         <ViewTabs
           views={RECEIVED_VIEWS.map((v) => ({

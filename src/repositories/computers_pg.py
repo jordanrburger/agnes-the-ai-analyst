@@ -162,6 +162,13 @@ class ComputersPgRepository:
             raise KeyError(computer_id)
         return _row(r)
 
+    def any_started(self) -> bool:
+        with self._engine.connect() as conn:
+            r = conn.execute(
+                sa.text("SELECT 1 FROM computers WHERE last_used_at IS NOT NULL OR status = 'running' LIMIT 1")
+            ).first()
+        return r is not None
+
     def touch(self, computer_id: str) -> None:
         with self._engine.begin() as conn:
             conn.execute(

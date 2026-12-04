@@ -10,10 +10,8 @@ export interface StopEntry {
   state?: string
 }
 
-export const TURN_COPY: Readonly<Record<string, string>> = {
-  possibly_running: 'This answer may still be running',
-  uncertain: 'Cannot confirm whether this answer is still running',
-}
+export const STILL_WAITING_COPY =
+  'Still waiting for the agent. Your message is saved, and the answer will show up here.'
 
 export const TURN_OUTCOME_COPY: Readonly<Record<string, string>> = {
   interrupted: 'This answer was interrupted — ask again if you still need it',

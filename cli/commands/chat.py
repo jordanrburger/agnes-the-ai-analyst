@@ -73,6 +73,7 @@ from cli.error_render import (
     validation_errors_text,
 )
 from cli.lib.numbers import FiniteFloat
+from cli.lib.terminal_text import terminal_plain
 from cli.lib.upload_name import safe_upload_name
 from cli.query_hints import chat_session_not_found_hint
 from cli.session_handoff import announce_session
@@ -2051,6 +2052,14 @@ def _render_unknown_completion(result: TurnResult, session_id: str) -> None:
         typer.echo(f"Full traceback: {exc.logfile_path}", err=True)
 
 
+def _plugins_unverifiable_hint(session_id: str | None) -> str:
+    target = session_id or "<conversation id>"
+    return (
+        f"\n  To continue without plugins: agnes chat sessions continue-without-plugins {target}"
+        "\n  Then send your message again. To retry the check, just send it again."
+    )
+
+
 def _render_turn_error(result: TurnResult, *, session_id: str | None = None) -> None:
     if session_id is not None and _turn_outcome(result) is _TurnOutcome.UNKNOWN:
         _render_unknown_completion(result, session_id)
@@ -2063,6 +2072,13 @@ def _render_turn_error(result: TurnResult, *, session_id: str | None = None) -> 
                 "\n  A previous turn on this session is still running — "
                 "wait for it to finish before sending another message."
             )
+        if (
+            status == 409
+            and isinstance(detail, dict)
+            and detail.get("code") == "session_plugins_unverifiable"
+            and "continue_without_plugins" in (detail.get("actions") or [])
+        ):
+            msg += _plugins_unverifiable_hint(session_id)
         typer.echo(msg, err=True)
     elif result.cancelled:
         typer.echo("Cancelled.", err=True)
@@ -3200,6 +3216,24 @@ def chat_sessions_unpin(
     )
 
 
+@sessions_app.command("continue-without-plugins")
+def chat_sessions_continue_without_plugins(
+    chat_id: str = typer.Argument(..., help="Conversation id"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Continue a conversation whose plugins can't be checked, without plugins.
+
+    The answer to a `session_plugins_unverifiable` refusal. The conversation's
+    next sandbox starts with no plugins, until the plugin check works again;
+    then its plugins come back on their own. Send your message again afterwards.
+    """
+    _mutate(
+        as_json,
+        lambda: api_post_json(f"/api/chat/sessions/{encode_segment(chat_id)}/continue-without-plugins", {}),
+        lambda body: f"{chat_id} continues without plugins. Send your message again.",
+    )
+
+
 @sessions_app.command("rename")
 def chat_sessions_rename(
     chat_id: str = typer.Argument(..., help="Conversation id"),
@@ -3218,6 +3252,7 @@ def chat_sessions_rename(
 def chat_sessions_model(
     chat_id: str = typer.Argument(..., help="Conversation id"),
     model: str | None = typer.Argument(None, help="Model to hold the conversation to; leave out to list the choices"),
+    provider: str | None = typer.Option(None, "--provider", help="Named provider for this model"),
     auto: bool = typer.Option(False, "--auto", help="Clear the choice; the instance picks the model again"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
@@ -3228,20 +3263,35 @@ def chat_sessions_model(
     ends with `source: server`.
     """
     path = f"/api/chat/sessions/{encode_segment(chat_id)}/model"
+    if provider and (not model or auto):
+        raise typer.BadParameter("--provider requires a model and cannot be used with --auto.")
+
+    def label(model_id: str, provider_name: str | None = None) -> str:
+        name = f"{model_id} ({provider_name})" if provider_name else model_id
+        return terminal_plain(name).replace("\n", r"\n").replace("\t", r"\t")
+
+    def selected(body: dict) -> str:
+        conversation = terminal_plain(chat_id)
+        if not body.get("model"):
+            return f"{conversation} is on automatic."
+        return f"{conversation} runs on {label(body['model'], body.get('model_provider'))}."
+
     if auto or model:
-        _mutate(
-            as_json,
-            lambda: api_put_json(path, {"model": None if auto else model}),
-            lambda body: f"{chat_id} runs on {body['model']}." if body.get("model") else f"{chat_id} is on automatic.",
-        )
+        payload = {"model": None if auto else model}
+        if provider:
+            payload["model_provider"] = provider
+        _mutate(as_json, lambda: api_put_json(path, payload), selected)
         return
-    _mutate(
-        as_json,
-        lambda: api_get_json("/api/chat/models"),
-        lambda body: (
-            ("\n".join(body.get("models") or []) or "No model can be chosen on this instance.") + "\nsource: server"
-        ),
-    )
+
+    def listed(body: dict) -> str:
+        choices = body.get("choices")
+        if choices is None:
+            rows = [label(model_id) for model_id in body.get("models") or []]
+        else:
+            rows = [label(option["model"], option.get("provider")) for option in choices]
+        return ("\n".join(rows) or "No model can be chosen on this instance.") + "\nsource: server"
+
+    _mutate(as_json, lambda: api_get_json("/api/chat/models"), listed)
 
 
 @sessions_app.command("archive")

@@ -768,9 +768,10 @@ ai:
   provider's models that are not Claude run there too, on Vertex AI's
   OpenAI-compatible endpoint with the server's Google credentials and no
   key. A provider
-  takes one more setting for this, `reasoning_effort` (`low`, `medium` or
-  `high`, on those three kinds only), sent with every chat call for its models;
-  the server-side calls above ignore it. A provider with `verify_ssl: false`
+  takes one more setting for this, `reasoning_effort` (`none`, `low`, `medium`
+  or `high`, on those three kinds only), sent with every chat call for its models.
+  Set `none` to request that a supported model disable reasoning.
+  The server-side calls above ignore it. A provider with `verify_ssl: false`
   is refused for chat. `chat.copilot.conversation.model` and
   `chat.copilot.work.model` take such a model too, and every conversation
   with no pinned model then runs on it. The three automatic model tiers

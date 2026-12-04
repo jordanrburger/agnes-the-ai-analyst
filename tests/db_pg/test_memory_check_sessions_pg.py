@@ -269,12 +269,9 @@ def test_only_an_everyone_audience_is_checkable(world):
 
 
 def test_a_group_check_reads_as_that_group_and_never_as_the_organisation(world, monkeypatch):
-    from app import switches
     from src.corporate_memory.check_sessions import check_audience, not_checkable_reason, recheck_audience
     from src.repositories import user_groups_repo, users_repo
 
-    real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: name != "memory_team_hint_scope" and real(name))
     granted = frozenset({"md_company"})
     finance = world.add_group("Finance", ["fin1"], [])
     sales = world.add_group("Sales", ["sales1"], [])

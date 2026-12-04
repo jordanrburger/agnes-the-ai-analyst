@@ -3,7 +3,7 @@ import type { DayItem } from './dayModel'
 
 type InboxDay = Extract<DayItem, { kind: 'inbox' }>
 
-/** Flags one agent raised for the same report and month, one per company: shown together on Home. */
+/** Close flags for the same report and month, one per company and check: shown together on Home. */
 export type FlagGroup = {
   key: string
   /** "Month-end close · November 2026" */
@@ -38,8 +38,16 @@ const APP_VIEW = /^\/apps\/view\/([^/?#]+)/
 /** The app a link opens, from `/apps/view/<slug>?…`. */
 export function appOf(href: string | null | undefined): string | null {
   const match = APP_VIEW.exec(appPath(href) ?? '')
-  return match?.[1] ? decodeURIComponent(match[1]) : null
+  if (!match?.[1]) return null
+  try {
+    return decodeURIComponent(match[1])
+  } catch {
+    return null
+  }
 }
+
+const reportLink = (flag: AgentFlag) =>
+  appOf(flag.link) ? flag.link : (flag.action?.link ?? flag.link)
 
 // Params that scope a link to one company or line; the report itself opens without them.
 const SCOPE_PARAMS = ['entity', 'line', 'month', 'document', 'ask', 'focus', 'show', 'pick', 'flag']
@@ -47,7 +55,7 @@ const SCOPE_PARAMS = ['entity', 'line', 'month', 'document', 'ask', 'focus', 'sh
 function reportHref(flags: AgentFlag[]): string | null {
   const links = flags
     .map((flag) => {
-      const link = flag.action?.link ?? flag.link
+      const link = reportLink(flag)
       return appPath(link) ?? link
     })
     .filter((l): l is string => !!l)
@@ -68,14 +76,20 @@ const inSentence = (label: string) =>
     ? label.charAt(0).toLowerCase() + label.slice(1)
     : label
 
-function groupKey(flag: AgentFlag): string | null {
+function closeKey(flag: AgentFlag): string | null {
   if (!flag.report || !flag.period || flag.line || !(flag.entity ?? flag.entity_label)) return null
-  return `${flag.agent.id}|${flag.report}|${flag.period}`
+  return `${flag.report}|${flag.period}`
+}
+
+const flagApp = (flag: AgentFlag) => appOf(reportLink(flag))
+
+export function companyCount(flags: AgentFlag[]): number {
+  return new Set(flags.map((flag) => flag.entity ?? flag.entity_label).filter(Boolean)).size
 }
 
 /**
- * Waiting-on-you entries with an agent's per-company flags for one report and month folded into
- * a single group, placed where its most urgent flag would have been. A lone flag stays a row.
+ * Waiting-on-you entries with the per-company flags for one report and month folded into a single
+ * group, placed where its first flag would have been. One blocked company is a close card too.
  */
 export function groupWaiting(
   items: DayItem[],
@@ -85,6 +99,20 @@ export function groupWaiting(
     item.kind === 'inbox' && item.item.kind === 'agent_flag' && item.item.target_id
       ? flags?.get(item.item.target_id)
       : undefined
+  const appsByClose = new Map<string, Set<string>>()
+  for (const item of items) {
+    const flag = flagOf(item)
+    const close = flag ? closeKey(flag) : null
+    const app = flag && close ? flagApp(flag) : null
+    if (close && app) appsByClose.set(close, (appsByClose.get(close) ?? new Set()).add(app))
+  }
+  const groupKey = (flag: AgentFlag): string | null => {
+    const close = closeKey(flag)
+    if (!close) return null
+    const apps = appsByClose.get(close)
+    const app = flagApp(flag) ?? (apps?.size === 1 ? [...apps][0] : null)
+    return `${close}|${app ?? ''}`
+  }
   const members = new Map<string, InboxDay[]>()
   for (const item of items) {
     const flag = flagOf(item)
@@ -98,7 +126,7 @@ export function groupWaiting(
     const flag = flagOf(item)
     const key = flag ? groupKey(flag) : null
     const group = key ? members.get(key) : undefined
-    if (flag && item.kind === 'inbox' && (!key || !group || group.length < 2)) {
+    if (flag && item.kind === 'inbox' && (!key || !group)) {
       // Every other flag joins one From your agents card, placed where the first of them was.
       if (!agents) {
         agents = { items: [], flags: [] }
@@ -108,7 +136,7 @@ export function groupWaiting(
       agents.flags.push(flag)
       continue
     }
-    if (!key || !group || group.length < 2 || !flag) {
+    if (!key || !group || !flag) {
       entries.push({ kind: 'item', item })
       continue
     }
@@ -125,7 +153,7 @@ export function groupWaiting(
         agentName: flag.agent.name,
         items: group,
         flags: groupFlags,
-        blockers: groupFlags.filter((f) => f.blocks_close).length,
+        blockers: companyCount(groupFlags.filter((f) => f.blocks_close)),
         href: reportHref(groupFlags),
         hrefLabel: `Open the ${inSentence(report)}`,
         app: appOf(reportHref(groupFlags)),

@@ -7,6 +7,7 @@ from pydantic import BaseModel
 
 from app.auth.access import require_admin
 from app.auth.super_admin import require_super_admin
+from app.instance_config import with_brand
 from app.secrets_vault import VaultKeyNotConfiguredError
 from src.audit_helpers import log_safe
 from src.google_chat import secrets
@@ -15,15 +16,15 @@ from src.google_chat.sender import send_dm
 
 router = APIRouter(prefix="/api/admin/google-chat", tags=["admin-google-chat"])
 
-TEST_MESSAGE = "Agnes Google Chat test message"
+TEST_MESSAGE = "{brand} Google Chat test message"
 
 HINTS: dict[str, str] = {
     "sent": "The test message is in your Google Chat direct messages with the Agnes app.",
     "disabled": "Turn on the google_chat_notifications switch.",
     "not_configured": "Store the service account key first.",
     "opted_out": "You turned Google Chat messages off in your notification settings; turn them back on to test.",
-    "inactive": "Your Agnes account is not active.",
-    "not_in_directory": "Your Agnes email address is not a user in the Google Workspace directory.",
+    "inactive": "Your {brand} account is not active.",
+    "not_in_directory": "Your {brand} email address is not a user in the Google Workspace directory.",
     "inactive_in_workspace": "Your Google Workspace user is suspended or archived.",
     "identity_mismatch": "The Workspace user for this email address changed or does not carry that address. "
     "If the change is expected, run the test again with rebind for yourself, or forget the person's Google Chat "
@@ -133,7 +134,7 @@ def send_google_chat_test(
     """Send a test direct message to the calling admin in Google Chat and say what happened. `rebind` forgets your stored Google Chat binding first."""
     require_google_chat_enabled()
     rebind = bool(body and body.rebind)
-    result = send_dm(str(user["id"]), TEST_MESSAGE, rebind=rebind)
+    result = send_dm(str(user["id"]), with_brand(TEST_MESSAGE), rebind=rebind)
     log_safe(
         user_id=user["id"],
         action="google_chat.test",
@@ -143,7 +144,7 @@ def send_google_chat_test(
     return GoogleChatTestResult(
         status=result.status,
         reason=result.reason,
-        detail=HINTS.get(result.reason, ""),
+        detail=with_brand(HINTS.get(result.reason, "")),
     )
 
 
