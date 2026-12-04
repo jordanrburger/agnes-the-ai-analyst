@@ -16,6 +16,7 @@ from urllib.parse import unquote_to_bytes
 
 from config.loader import InstanceConfigNotFoundError
 from src.corporate_memory.allocation import RulesBudget
+from src.decision_model import Settings as DecisionModelSettings
 from src.overlay_merge import REVIEWED_MANIFESTS_PATH
 from src.scheduler import parse_duration_minutes
 from src.session_analysis.agent_findings import (
@@ -4627,6 +4628,7 @@ def get_session_sensitivity_config() -> SensitivityConfig | None:
         concurrency=_sensitivity_int("concurrency"),
         builtin_categories=_sensitivity_builtin_categories(),
         builtin_questions_version=_sensitivity_int("builtin", "questions_version"),
+        builtin_scorer=("decision_model" if switch_value("session_sensitivity_scorer") == "decision_model" else "llm"),
     )
 
 
@@ -4702,6 +4704,24 @@ def get_brain_score_settings() -> BrainScoreSettings:
             default=timeout,
             lo=timeout_lo,
             hi=timeout_hi,
+        ),
+    )
+
+
+DECISION_MODEL_TIMEOUT_BOUNDS = (30.0, 1.0, 300.0)
+
+
+def get_decision_model_config() -> DecisionModelSettings | None:
+    url = str(get_value("decision_model", "url", default="") or "").strip()
+    model = str(get_value("decision_model", "model", default="") or "").strip()
+    if not url or not model:
+        return None
+    default, lo, hi = DECISION_MODEL_TIMEOUT_BOUNDS
+    return DecisionModelSettings(
+        url=url,
+        model=model,
+        timeout_s=_clamped_float(
+            get_value("decision_model", "timeout_s", default=default), default=default, lo=lo, hi=hi
         ),
     )
 

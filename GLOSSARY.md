@@ -1125,6 +1125,14 @@ The one place, behind the `knowledge` switch, where people see what Agnes knows 
 The rail destination that gathers what Agnes knows about the business, grouped into Topics. It replaces Library and Decisions in the menu while the `knowledge` switch is on; its address stays `/knowledge`.
 _Avoid_: Knowledge (as the page name), knowledge base, Library (for the whole place)
 
+**Your Brain**:
+The overview a person's Brain opens on behind the `brain_home` switch: a search, every Brain page on the map of its Brain parts with a count where one exists, counted only from what that person may read, and what waits for them on Needs Review. Admins also see totals across all people. Agents read the same overview with `agnes brain overview` or the `brain_overview` MCP tool.
+_Avoid_: Brain dashboard, home page, Knowledge overview
+
+**Brain part**:
+One of the four columns of the Brain map, in order: Conversations, Learning, Your Brain and Answers. Every Brain page belongs to exactly one part; the Brain menu, the map on Your Brain and the admin map on Admin › Brain are built from one list of Brain pages.
+_Avoid_: section, area, Brain Space (a different thing)
+
 **Topic**:
 One business concept in Brain, such as ARR or Churn, with the definitions, Company Decisions, Memory Items, Certified Queries and data packages that belong to it. Topics are built once from everything in Brain, and each viewer gets only the items they may see.
 _Avoid_: Concept page, entry, Conversation Topic or Agent Topic (different things)
@@ -1251,7 +1259,7 @@ A sign, found by session analysis in a conversation, that a person taught or cor
 _Avoid_: Signal (alone), lesson, insight
 
 **Fast Path**:
-The route that analyses a conversation at once, without the quiet period, when a classifier on the server scores one of the person's messages as a correction or a taught fact. Session analysis still decides whether there is a Memory Signal, and approval is unchanged. Behind the `brain_fast_path` switch.
+The route that analyses a conversation at once, without the quiet period, when a classifier on the server, or a Decision Model, scores one of the person's messages as a correction or a taught fact. Session analysis still decides whether there is a Memory Signal, and approval is unchanged. Behind the `brain_fast_path` switch.
 _Avoid_: Priority lane, express capture, fast capture
 
 **Approved Upstream**:
@@ -2804,8 +2812,12 @@ A decision by a named person, or by an approver agent, on the exact content of o
 _Avoid_: Sign-off, confirmation
 
 **Workflow Task**:
-A question a human step of a Workflow asks one named person. Only that person answers it, in their own signed-in session, in the shape the step declares; the run goes on with the answer. It expires if unanswered and is closed by a cancel or a handover. It is not a Workflow Approval, which decides one outside action.
+A question a human step of a Workflow asks one named person. Only that person answers it, in their own signed-in session, in the shape the step declares; the run goes on with the answer. It expires if unanswered and is closed by a cancel or a handover. It is not a Workflow Approval, which decides one outside action, and not a Workflow Message, which asks for nothing.
 _Avoid_: To-do, assignment, ticket. The web app calls it a question: "Questions for you".
+
+**Workflow Message**:
+A text a human step of a Workflow sends one named person without asking for an answer (`answer: none`). The person gets it in their Inbox and reads it on a page of its own, which needs no access to the Workflow; the run goes on at once and later steps read nothing from it. It goes to the same person a Workflow Task of that step would go to, and a test run sends it to whoever started the test.
+_Avoid_: Notification (the Inbox item that announces it), alert, announcement, task.
 
 **Workflow Consent**:
 Permission a person gives one Workflow to use their own connection for named operations and outputs, or to lend one of their own agents to run or approve named steps; lending also agrees that the agent's instructions are copied into the Workflow's runs. The person asked is told in their inbox and gives or withdraws it on a page that needs no access to the Workflow. It is visible on the Workflow, expires and can be revoked by the person who gave it, and it ends at a handover unless succession was allowed.
@@ -2978,6 +2990,10 @@ _Avoid_: secondary provider, extra provider, provider profile
 **LLM Gateway**:
 An Anthropic-compatible endpoint the instance's owner runs, such as a LiteLLM proxy, that chat sends its model calls to instead of Anthropic or Vertex (`chat.llm.provider: gateway`), with the gateway's own key, or a Named Provider that also speaks the Anthropic format, with that provider's key. Saving one whose host the instance does not already use is acknowledged as a new subprocessor for customer data.
 _Avoid_: dispatcher, chat proxy, LLM proxy
+
+**Decision Model**:
+A small self-hosted model that answers yes/no questions about a text with a probability, called over Kev's `/v1/systemone` API at the address the instance sets (`decision_model.url`). The Fast Path and session sensitivity can score with it instead of the embedding classifier or a Model Call; its calls cost no LLM spend.
+_Avoid_: classifier model, Kev (the name of one such model), judge
 
 ## CLI
 

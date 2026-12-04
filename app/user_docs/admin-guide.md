@@ -1331,6 +1331,32 @@ If the service's setup changes on the server, the page no longer shows
 Choose **Keboola GPU** again to take the new details, or choose a built-in model
 to stop.
 
+### Decision model
+
+A decision model is a small model your organization runs on its own GPU that
+answers yes or no questions about a text with a probability. {{ brand }} can use
+one for two jobs, each chosen on its own in Admin › Server config:
+
+- **What scores messages for the fast path**: the decision model instead of the
+  built-in embedding classifier decides which messages look like a correction,
+  so those conversations are analysed at once.
+- **What scores sessions** (session sensitivity, built-in rater): the decision
+  model instead of the AI model rates each piece of a session. It costs nothing
+  in AI spend. Its probabilities differ from the AI model's, so set each
+  category's threshold for it when you switch.
+
+Set **Decision model address** (a server with Kev's `/v1/systemone` API, for
+example Kev's own `kev.serve`) and **Decision model name**. A super admin stores
+the access key from the command line with `agnes admin decision-model-key set`
+and checks it with `agnes admin decision-model-key status --check`. The server's
+host must be on the deployment's model host allowlist. Messages and session
+pieces are sent to it.
+
+When the decision model cannot be reached, the fast path skips those messages
+and says why in [Loop health](/admin/improvement/health); the conversation is
+still analysed after it goes quiet. Sessions it could not rate stay unread by
+others and are tried again.
+
 ### Daily AI budget per person
 
 **Daily AI budget per person**, under Costs in [Instance settings](/admin/server-config),
@@ -1418,8 +1444,11 @@ On the Copilot engine the rest of chat's model settings are in the **Chat
 models** group under **Advanced settings**: the model for agent runs, the
 three models **Automatic** picks from (for simple messages, harder work and
 the hardest work), the reasoning efforts and **Models people can choose**.
-They moved there from **Server & operations**. Every picker offers only the models chat can run
-now. A model that needs a switch that is off shows greyed out with the switch
+Every picker offers the models chat can run now. To offer the same model
+from multiple gateways, first add it to **Models people can choose** and
+then add the second gateway. People can choose a provider for the model
+in each conversation. Use a unique model ID for a fixed default, agent
+model or server route. A model that needs a switch that is off shows greyed out with the switch
 to turn on, and a saved model that no provider serves any more stays shown as
 the current value until you pick another. The area's summary at the top names
 what {{ brand }}'s own work runs on and what chat runs on.
@@ -1501,9 +1530,9 @@ ignored:
   an agent on the Copilot chat engine can also run on a model from an OpenAI
   or OpenAI-compatible named provider, or on a model that is not Claude from a
   Google Cloud (Vertex) one, which needs no key: set that model as the agent's
-  model. The
-  provider's optional `reasoning_effort` setting (`low`, `medium` or `high`)
-  is sent with those calls; leave it out for a model that takes none. To run
+  model. Set the provider's **Reasoning effort** to **Off** to request that a
+  model that supports it disable reasoning, for example Qwen behind LiteLLM.
+  **Automatic** leaves the provider's reasoning effort unset. To run
   every conversation that has no model of its own on such a model, enter it as
   **Copilot conversation model** (chats with people) and **Copilot work
   model** (agent runs without a person) in the **Chat** group. Those

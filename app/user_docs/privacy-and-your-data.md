@@ -117,8 +117,9 @@ If your administrator turns on sensitivity checks, {{ brand }} rates each of
 your Claude Code and Codex sessions, and each of your conversations in {{ brand }}
 (web chat, Slack or Teams messages, API conversations and agent runs), for
 confidential company information, for content unrelated to work, and for
-high-risk personal data. The rating is done either by the instance's own AI model
-or by a rating service your organization runs; your administrator chooses which.
+high-risk personal data. The rating is done by the instance's own AI model, by a
+small decision model your organization runs on its own servers, or by a rating
+service your organization runs; your administrator chooses which.
 
 What changes for you:
 

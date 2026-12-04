@@ -1770,7 +1770,31 @@ scoring 50 or more, threshold 30) and `pii_high` (highest chunk score, threshold
 90); question, threshold and aggregate are configurable per category under
 `builtin.categories`. Raising the version re-asks pieces of sessions that are
 rated from now on; to re-rate stored sessions, run a backfill for their date
-range. The HTTP provider posts the session to `http.url` under contract version
+range.
+
+**Decision model scorer.** With `builtin.scorer: decision_model` (switch
+`session_sensitivity_scorer`), the built-in provider asks the decision model in
+`decision_model.url` (Kev's `/v1/systemone` API, see
+[corporate-memory-v2.md → Decision model](corporate-memory-v2.md#decision-model))
+instead of the session-analysis model: one call per chunk, the chunk text as the
+state and each category's question as a yes/no question. The probability × 100
+is the chunk score, so aggregation, thresholds, actions and the answer cache
+work as with the model; the cache key is `decision_model/<model>@<address hash>`,
+so a session already rated keeps its rating and is rated again by the decision
+model only when it changes, and pointing `decision_model.url` at another server
+asks every piece again. A call costs nothing in LLM spend: it lands in the
+LLM call ledger at $0 (provider `decision_model`, purpose `sensitivity`), and the
+backfill estimate is $0. A failed call fails that session's round, which stays
+pending and is tried again on the next run, as with the model. The decision
+model's probabilities are not the model's: before switching, run
+`python -m scripts.eval.sensitivity_agreement --out <file>` in the app
+container. It scores the pieces of recently rated sessions (every one of a
+session that was rated yes, plus a sample of the others) with the decision model
+and writes the score pairs and, per category, how often the two agree on pieces
+and on sessions at the configured thresholds; it writes numbers only. Set each
+category's threshold from it in the same change that sets the scorer.
+
+The HTTP provider posts the session to `http.url` under contract version
 1 with the bearer token of the vault row
 `session_analysis/sensitivity/provider_token` (`agnes admin sensitivity-key
 status|set|clear`, `/api/admin/session-analysis/sensitivity/provider-key`); its

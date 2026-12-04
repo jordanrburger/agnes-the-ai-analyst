@@ -2511,6 +2511,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/decision-model/token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["decision_model_token_status_api_admin_decision_model_token_get"];
+        put: operations["set_decision_model_token_api_admin_decision_model_token_put"];
+        post?: never;
+        delete: operations["remove_decision_model_token_api_admin_decision_model_token_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/design-systems/examples": {
         parameters: {
             query?: never;
@@ -12183,6 +12199,22 @@ export interface paths {
             cookie?: never;
         };
         get: operations["read_page_api_brain_pages_read_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/brain/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["brain_overview_api_brain_overview_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -34518,6 +34550,65 @@ export interface components {
             result: "added" | "declined" | "removed" | "owner_only" | "unchanged";
             state?: ("added" | "declined") | null;
         };
+        BrainOverviewAdminOut: {
+            brain_score?: components["schemas"]["BrainOverviewScoreOut"] | null;
+            conversations_analysed?: number | null;
+            totals: components["schemas"]["BrainOverviewTotalsOut"];
+        };
+        BrainOverviewDomainOut: {
+            facts: number;
+            href: string;
+            metrics: number;
+            name: string;
+            slug: string;
+        };
+        BrainOverviewOut: {
+            admin?: components["schemas"]["BrainOverviewAdminOut"] | null;
+            domains: components["schemas"]["BrainOverviewDomainOut"][];
+            parts: components["schemas"]["BrainOverviewPartOut"][];
+            waiting: components["schemas"]["BrainOverviewWaitingOut"];
+        };
+        BrainOverviewPageOut: {
+            count?: number | null;
+            href: string;
+            id: string;
+            label: string;
+            noun?: string | null;
+            sub_pages?: components["schemas"]["BrainOverviewSubPageOut"][];
+        };
+        BrainOverviewPartOut: {
+            id: "conversations" | "learning" | "your_brain" | "answers";
+            label: string;
+            pages: components["schemas"]["BrainOverviewPageOut"][];
+        };
+        BrainOverviewScoreOut: {
+            change: number | null;
+            score: number | null;
+            set_id: string;
+            title: string;
+        };
+        BrainOverviewSubPageOut: {
+            count?: number | null;
+            href: string;
+            id: string;
+            label: string;
+            noun?: string | null;
+        };
+        BrainOverviewTotalsOut: {
+            brain_pages?: number | null;
+            domains?: number | null;
+            facts?: number | null;
+            proposals_waiting?: number | null;
+        };
+        BrainOverviewWaitingOut: {
+            conflicts: number;
+            count: number;
+            decisions: number;
+            definitions: number;
+            href: string;
+            learned: number;
+            questions: number;
+        };
         BrainPageEntryOut: {
             id: string;
             in_short: string[];
@@ -36038,12 +36129,19 @@ export interface components {
             tool_calls?: components["schemas"]["StoredToolCall"][] | null;
             turn_id?: string | null;
         };
+        ChatModelChoiceOption: {
+            model: string;
+            provider?: string | null;
+            provider_label?: string | null;
+        };
         ChatModelChoices: {
             cache_seconds: number;
+            choices: components["schemas"]["ChatModelChoiceOption"][];
             models: string[];
         };
         ChatModelOption: {
             blocked?: ("providers_off" | "runtime_off" | "listed_twice" | "provider_kind" | "chat_no_claude_provider") | null;
+            choice_available: boolean;
             claude: boolean;
             id: string;
             provider: string;
@@ -36149,6 +36247,7 @@ export interface components {
             memory_off: boolean;
             message_count?: number | null;
             model?: string | null;
+            model_provider?: string | null;
             paused: boolean;
             pinned: boolean;
             pinned_at?: string | null;
@@ -38021,6 +38120,7 @@ export interface components {
             attach_upload_ids?: string[];
             memory_off: boolean;
             model?: string | null;
+            model_provider?: string | null;
             preview_skill?: components["schemas"]["PreviewSkill"] | null;
             profile?: string | null;
             profile_context?: {
@@ -39146,6 +39246,16 @@ export interface components {
             source_thread_ids: string[];
             statement: string;
             title: string;
+        };
+        DecisionModelTokenBody: {
+            value: string;
+        };
+        DecisionModelTokenStatus: {
+            check?: {
+                [key: string]: unknown;
+            } | null;
+            configured: boolean;
+            set: boolean;
         };
         DecisionOfferEnvelope: {
             offer?: components["schemas"]["DecisionOfferOut"] | null;
@@ -53069,10 +53179,12 @@ export interface components {
         };
         SessionModelBody: {
             model?: string | null;
+            model_provider?: string | null;
         };
         SessionModelResponse: {
             id: string;
             model?: string | null;
+            model_provider?: string | null;
         };
         SessionOut: {
             agent: components["schemas"]["AgentOut"];
@@ -66665,6 +66777,131 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["DbStateResponse"];
                 };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decision_model_token_status_api_admin_decision_model_token_get: {
+        parameters: {
+            query?: {
+                check?: boolean;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionModelTokenStatus"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_decision_model_token_api_admin_decision_model_token_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecisionModelTokenBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_decision_model_token_api_admin_decision_model_token_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             401: {
                 headers: {
@@ -100839,6 +101076,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BrainPageReadOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    brain_overview_api_brain_overview_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrainOverviewOut"];
                 };
             };
             401: {

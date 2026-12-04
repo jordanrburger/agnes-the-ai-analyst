@@ -1474,6 +1474,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="session_sensitivity_scorer",
+        purpose="config",
+        config_keys=("session_analysis", "sensitivity", "builtin", "scorer"),
+        env_var="",
+        kind="select",
+        options=("llm", "decision_model"),
+        default="llm",
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "What scores each piece of a session for the built-in sensitivity provider. llm: one model call per "
+            "piece through the session analysis model. decision_model: one call per piece to the decision model "
+            "set in `decision_model` (a self-hosted Kev server), which answers each category's question with a "
+            "probability and costs no LLM spend. Its probabilities differ from the model's, so set each "
+            "category's threshold for it. A session already rated keeps its rating until it changes. Read on "
+            "every rating run."
+        ),
+    ),
+    Switch(
         name="session_analysis_clustering",
         purpose="kill",
         config_keys=("session_analysis", "clustering", "enabled"),
@@ -1701,6 +1721,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="brain_fast_path_scorer",
+        purpose="config",
+        config_keys=("features", "brain_fast_path_scorer"),
+        env_var="",
+        kind="select",
+        options=("embedding", "decision_model"),
+        default="embedding",
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "What scores each new message for the Brain fast path. embedding: the classifier on the built-in "
+            "embedding model. decision_model: the decision model set in `decision_model` (a self-hosted Kev "
+            "server trained on corrections), one call per message, with the cutoffs shipped for that model. "
+            "When the decision model fails, the message is recorded as skipped with the reason and the later "
+            "full analysis still reads the conversation. Read on every turn."
+        ),
+    ),
+    Switch(
         name="brain_autopilot",
         purpose="rollout",
         issue=8420,
@@ -1748,6 +1787,29 @@ SWITCHES: tuple[Switch, ...] = (
             "the autopilot refused. Each viewer sees only what their sessions would receive. Brain pages and Brain Spaces "
             "link to it from their menu. Needs `brain_pages` on. Off: the page and its API answer 404 and the menu "
             "item is gone. Read on every call."
+        ),
+    ),
+    Switch(
+        name="brain_home",
+        purpose="rollout",
+        issue=9146,
+        introduced="2026-12-03",
+        config_keys=("features", "brain_home"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Brain home: `/knowledge` opens on Your Brain, an overview of what each person's Brain holds within "
+            "their reach, with a search, the parts map (every Brain page under its part: Conversations, Learning, "
+            "Your Brain, Answers) and what waits for them. Turns on the new Brain menu (a count only on Needs "
+            "review), Admin › Brain (health tiles and the admin map), the reworked Needs review, My memory, Company "
+            "memory and domain pages, `GET /api/brain/overview`, `agnes brain overview` and the MCP tool "
+            "`brain_overview`. Needs `knowledge` on. Off: every Brain page behaves as before, `/knowledge` keeps "
+            "its redirect, Admin › Brain and the overview API answer 404 and the CLI and MCP tool say it is off. "
+            "Read on every call."
         ),
     ),
     Switch(

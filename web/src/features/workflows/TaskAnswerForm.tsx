@@ -238,6 +238,17 @@ function WaitLine({ task }: { task: WorkflowTask }) {
   )
 }
 
+export function TaskMessage({ task }: { task: WorkflowTask }) {
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-3">
+      <TaskQuestion task={task} />
+      <Note tone="neutral" heading="No answer is needed">
+        The workflow sent you this message and went on.
+      </Note>
+    </div>
+  )
+}
+
 export function TaskAnswerForm({
   task,
   onAnswer,

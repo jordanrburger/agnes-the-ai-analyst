@@ -1569,6 +1569,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "brain_score_sets_list": "List Brain Score Sets",
     "brain_score_run_show": "Show A Brain Score Run",
     "brain_score_compare": "Compare Two Brain Score Runs",
+    "brain_overview": "Show Your Brain Overview",
     "cant_answer_reports_list": "List My Can't-Answer Reports",
     "data_request_list": "List Data Requests",
     "data_request_get": "Get Data Request",

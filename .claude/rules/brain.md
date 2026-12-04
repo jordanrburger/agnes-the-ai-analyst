@@ -77,6 +77,14 @@ then documents.
   included, stays reachable from that side menu. A change that moves one keeps
   a path to it. `web/src/chrome/AppRail.test.tsx` and
   `web/src/routes/knowledge/knowledge.test.tsx` hold this.
+- **One list of Brain pages.** A new Brain page is added to the page registry,
+  `web/src/features/knowledge/brainPages.ts`, in the same PR: its part, its
+  menu group, who sees it and the routes it owns. With `brain_home` on, the
+  Brain menu, the parts map on Brain home and the map on Admin › Brain are
+  built from that list, so a page left out of it is missing from all three.
+  A page kept off the menu and map says why in `hidden`.
+  `web/src/features/knowledge/brainPages.test.ts` fails when a Brain route has
+  no page in the list or a shown page has no part.
 - **One word per thing.** A Brain screen calls each thing by its `GLOSSARY.md`
   term, the same on every screen and in the docs: Domain, Company memory,
   Semantic layer, Certified query, Domain Owner. To rename something, change
@@ -114,7 +122,12 @@ Detail: [`docs/corporate-memory-v2.md`](../../docs/corporate-memory-v2.md),
    checks its signals at once. A change to message text, embeddings or the
    built-in model changes its scores: retrain each model's head with
    `scripts/train_fast_path_head.py`. A new built-in model needs its own head
-   (`tests/corporate_memory/test_fast_path.py` fails without one).
+   (`tests/corporate_memory/test_fast_path.py` fails without one). With
+   `brain_fast_path_scorer: decision_model` a self-hosted decision model
+   (`src/decision_model.py`, Kev's `/v1/systemone` API) scores instead, with
+   the questions and cutoffs of `fast_path_heads/<decision_model.model>.json`;
+   its state must match the training layout (`decision_state`). Session
+   sensitivity can use the same client (`session_sensitivity_scorer`).
 3. **Capture.** `src/corporate_memory/capture.py`, `personal_signal_pass.py`.
    Explicit capture skips the sweep: `explicit_capture.py`, MCP `remember`.
    Personal notes are written by `personal_capture.py` with a duplicate check

@@ -10,6 +10,7 @@ from cli.commands.admin_agents import admin_agents_app
 from cli.commands.admin_access_requests import admin_access_requests_app
 from cli.commands.admin_ai_key import admin_ai_key_app
 from cli.commands.admin_sensitivity_key import admin_sensitivity_key_app
+from cli.commands.admin_decision_model_key import admin_decision_model_key_app
 from cli.commands.session_ratings import sensitivity_backfill
 from cli.commands.admin_analytics import analytics_app as admin_analytics_app
 from cli.commands.admin_artifact_guests import admin_artifact_guests_app
@@ -280,6 +281,12 @@ admin_app.add_typer(
     admin_sensitivity_key_app,
     name="sensitivity-key",
     help="Manage the session sensitivity provider's token, kept in the server's vault.",
+    rich_help_panel=_SECTION_AI,
+)
+admin_app.add_typer(
+    admin_decision_model_key_app,
+    name="decision-model-key",
+    help="Manage the decision model's token, kept in the server's vault.",
     rich_help_panel=_SECTION_AI,
 )
 admin_app.command(

@@ -922,8 +922,7 @@ def _validate_provider_block(name: Any, block: Any, *, runtime_on: bool) -> None
             raise _ai_routing_refusal(
                 "ai_provider_invalid",
                 f"{path}.reasoning_effort",
-                f"reasoning_effort is one of {', '.join(sorted(PROVIDER_EFFORTS))}; leave it out for a model that "
-                "takes no reasoning effort",
+                f"reasoning_effort is one of {', '.join(sorted(PROVIDER_EFFORTS))}. Leave it unset for the model default.",
             )
     if kind != "vertex" and "vertex" in block:
         raise _ai_routing_refusal("ai_provider_invalid", f"{path}.vertex", "vertex applies to a vertex provider only")
@@ -1094,6 +1093,8 @@ def _validate_directory_sources(before: dict, prospective: dict) -> None:
 
 
 def _validate_ai_providers(before: dict, prospective: dict) -> None:
+    from app.chat.copilot_choice import listed_models
+    from app.chat.copilot_providers import provider_choices
     from app.instance_config import coerce_flag_value
     from connectors.llm.providers import named_providers
     from connectors.llm.routing import CLAUDE_ONLY_WORKLOADS, fallback_targets, resolve_target, tier_of
@@ -1117,13 +1118,26 @@ def _validate_ai_providers(before: dict, prospective: dict) -> None:
         _validate_provider_block(name, current[name], runtime_on=runtime_on)
     _validate_chat_gateway_provider(prospective, only_when_in_use=True)
 
+    before_providers = named_providers(before_ai)
     providers = named_providers(after_ai)
     owners: dict[str, list[str]] = {}
     for provider in providers.values():
         for model in provider.models:
             owners.setdefault(model, []).append(provider.name)
+    existing_owners = {
+        (model, provider.name, provider.kind) for provider in before_providers.values() for model in provider.models
+    }
+    chat = prospective.get("chat")
+    chat = chat if isinstance(chat, dict) else {}
+    chat_settings = chat.get("copilot")
+    offered = set(listed_models(chat_settings if isinstance(chat_settings, dict) else {}))
+    choices = provider_choices(after_ai)
     for model, names in sorted(owners.items()):
         if len(names) < 2 or not changed.intersection(names):
+            continue
+        if all((model, name, providers[name].kind) in existing_owners for name in names):
+            continue
+        if model in offered and all((model, name) in choices for name in names):
             continue
         later = max(names)
         raise _ai_routing_refusal(
@@ -1133,6 +1147,14 @@ def _validate_ai_providers(before: dict, prospective: dict) -> None:
         )
 
     tier_config = {"tiers": after_ai.get("tiers") if isinstance(after_ai.get("tiers"), dict) else {}}
+    for tier, value in tier_config["tiers"].items():
+        model = value.strip() if isinstance(value, str) else ""
+        if len(owners.get(model, ())) > 1:
+            raise _ai_routing_refusal(
+                "ai_provider_model_duplicate",
+                f"ai.tiers.{tier}",
+                f"{model} is listed by multiple providers and needs a unique model id for server routing",
+            )
 
     def targets(kind: str, value: object) -> list[str]:
         if kind == "fallbacks":
@@ -1146,8 +1168,6 @@ def _validate_ai_providers(before: dict, prospective: dict) -> None:
         before_mapping = before_ai.get(kind) if isinstance(before_ai.get(kind), dict) else {}
         for key, value in mapping.items():
             workload = str(key).split("/")[0].strip()
-            if workload not in CLAUDE_ONLY_WORKLOADS:
-                continue
             for item in targets(kind, value):
                 model = resolve_target(item, tier_config)
                 names = owners.get(model, [])
@@ -1162,6 +1182,14 @@ def _validate_ai_providers(before: dict, prospective: dict) -> None:
                     field = f"ai.tiers.{tier}"
                 else:
                     continue
+                if workload not in CLAUDE_ONLY_WORKLOADS:
+                    if len(names) > 1:
+                        raise _ai_routing_refusal(
+                            "ai_provider_model_duplicate",
+                            field,
+                            f"{model} is listed by multiple providers and needs a unique model id for server routing",
+                        )
+                    continue
                 raise _ai_routing_refusal(
                     "ai_provider_claude_only_workload",
                     field,
@@ -1172,7 +1200,7 @@ def _validate_ai_providers(before: dict, prospective: dict) -> None:
     _refuse_unpinning_chat_models(before_ai, after_ai, prospective)
 
     released: dict[str, list[str]] = {}
-    for provider in named_providers(before_ai).values():
+    for provider in before_providers.values():
         for model in provider.models:
             if model not in owners:
                 released.setdefault(model, []).append(provider.name)
@@ -2367,6 +2395,29 @@ def _apply_search_model_choice(sections: dict[str, dict[str, Any]], current: Any
     return sections
 
 
+def _validate_decision_model_section(sections: dict[str, dict[str, Any]]) -> None:
+    section = sections.get("decision_model")
+    if not isinstance(section, dict):
+        return
+    from src.orchestrator_security import is_llm_base_url_host_allowed
+
+    url = section.get("url")
+    if isinstance(url, str) and url.strip() and not is_llm_base_url_host_allowed(url):
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "llm_base_url_host_not_allowed",
+                "field": "decision_model.url",
+                "env_var": "AGNES_LLM_BASE_URL_HOST_ALLOWLIST",
+                "message": (
+                    "decision_model.url names a host that is not allowlisted. The decision model token is sent "
+                    "there as a bearer token, so the host must be listed in AGNES_LLM_BASE_URL_HOST_ALLOWLIST "
+                    "(comma-separated host[:port]) on the deployment."
+                ),
+            },
+        )
+
+
 def _validate_search_section(sections: dict[str, dict[str, Any]]) -> None:
     section = sections.get("search")
     if not isinstance(section, dict):
@@ -2526,6 +2577,7 @@ def _bounded_number_rules() -> dict[tuple[str, ...], _BoundedNumberRule]:
         BRAIN_SCORE_TIMEOUT_BOUNDS,
         BRAIN_SCORE_WEIGHT_DEFAULTS,
         COMPANY_DECISIONS_BOUNDS,
+        DECISION_MODEL_TIMEOUT_BOUNDS,
         GUARDRAILS_REVIEW_MAX_BYTES_BOUNDS,
         MEMORY_CHECK_BUDGET_BOUNDS,
         MEMORY_CHECK_MARGIN_BOUNDS,
@@ -2631,6 +2683,7 @@ def _bounded_number_rules() -> dict[tuple[str, ...], _BoundedNumberRule]:
         ("fast_path_catch_target", MEMORY_FAST_PATH_CATCH_TARGET_BOUNDS),
     ):
         rules[("corporate_memory_v2", key)] = (float, flo, fhi)
+    rules[("decision_model", "timeout_s")] = (float, DECISION_MODEL_TIMEOUT_BOUNDS[1], DECISION_MODEL_TIMEOUT_BOUNDS[2])
     rules[("brain_score", "default_budget_usd")] = (float, BRAIN_SCORE_BUDGET_BOUNDS[1], BRAIN_SCORE_BUDGET_BOUNDS[2])
     rules[("brain_score", "parallel_attempts")] = (int, BRAIN_SCORE_PARALLEL_BOUNDS[1], BRAIN_SCORE_PARALLEL_BOUNDS[2])
     rules[("brain_score", "attempt_timeout_s")] = (int, BRAIN_SCORE_TIMEOUT_BOUNDS[1], BRAIN_SCORE_TIMEOUT_BOUNDS[2])
@@ -5235,7 +5288,7 @@ def _validate_copilot_activation(before: dict, prospective: dict) -> None:
         select_model_policy,
         select_routing_policy,
     )
-    from app.chat.copilot_providers import chat_model_block, provider_models
+    from app.chat.copilot_providers import chat_model_block, provider_choices, provider_models
     from app.instance_config import coerce_flag_value
     from app.switches import get_switch
     from connectors.llm.runtime import SWITCH as RUNTIME_SWITCH
@@ -5318,7 +5371,12 @@ def _validate_copilot_activation(before: dict, prospective: dict) -> None:
         offered = choice.get("models", []) if isinstance(choice, dict) else None
         if not isinstance(offered, list) or any(not isinstance(model, str) for model in offered):
             raise TypeError("chat.copilot.choice.models must be a list of model ids")
-        unknown = [model for model in listed_models(settings) if model not in SUPPORTED_MODELS and model not in served]
+        offered_models = set(listed_models(settings))
+        named_options = {
+            key: option for key, option in provider_choices(_ai_block(prospective)).items() if key[0] in offered_models
+        }
+        known_models = SUPPORTED_MODELS | {model for model, _ in named_options}
+        unknown = [model for model in listed_models(settings) if model not in known_models]
         if unknown:
             raise ValueError(
                 "chat.copilot.choice.models lists "
@@ -5326,7 +5384,7 @@ def _validate_copilot_activation(before: dict, prospective: dict) -> None:
                 + ", which is neither an enabled Claude 5.5 model nor a model a named provider serves to chat"
             )
         checked = list(wires.items()) + [
-            ("chat.copilot.choice.models", served[model].wire) for model in listed_models(settings) if model in served
+            ("chat.copilot.choice.models", option.wire) for option in named_options.values()
         ]
         for field, wire in checked:
             blocked = chat_model_block(
@@ -5928,6 +5986,7 @@ def _apply_extraction_env_locks(fields: dict[str, Any]) -> None:
 # being merged into the YAML root.
 _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "document_sources",
+    "decision_model",
     "instance_mirror",
     "instance",
     "brain_score",
@@ -6353,6 +6412,7 @@ def _danger_fields_touched(current: dict, sections: dict[str, dict[str, Any]]) -
 # `get_value`/`load_instance_config()` fresh sees the new value immediately).
 _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "document_sources": "live",
+    "decision_model": "live",
     # --- live: every consumer found reads the section fresh per call/run;
     # no module-level or app.state object caches the pre-save value past
     # the `reset_cache()` every save triggers.
@@ -8225,6 +8285,34 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Most days ahead an agent may pause its own task with task_wait, and longest a task may wait. Read on every call."
             ),
+        },
+    },
+    "decision_model": {
+        "url": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "Base address of a decision model server that speaks Kev's /v1/systemone API, for example "
+                "https://kev.internal:8000/kev-agnes. A decision model answers yes or no questions about a text with "
+                "a probability; the Brain fast path and session sensitivity can use it instead of the embedding "
+                "classifier or an LLM (switches brain_fast_path_scorer and session_sensitivity_scorer). Sent to it: "
+                "the person's message and the answer before it, and pieces of rated sessions. Its host must be in the "
+                "deployment's AGNES_LLM_BASE_URL_HOST_ALLOWLIST. The bearer token is saved with `agnes admin "
+                "decision-model-key set`. Read on every call."
+            ),
+        },
+        "model": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "Model name the server serves, for example kev-latest. The fast path needs cutoffs shipped for this "
+                "name; without them it records every message as skipped (no_head). Read on every call."
+            ),
+        },
+        "timeout_s": {
+            "kind": "float",
+            "default": 30.0,
+            "hint": "Seconds one call may take, 1 to 300. A call that fails is tried again up to three times. Read on every call.",
         },
     },
     "search": {
@@ -13697,6 +13785,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "pages on. OFF by default. Takes effect on the next page load."
             ),
         },
+        "brain_home": {
+            "kind": "bool",
+            "default": _flag_default("features", "brain_home", False),
+            "hint": (
+                "Brain home: Brain opens on Your Brain, an overview of what each person's Brain holds with the parts "
+                "map and what waits for them, plus the new Brain menu and Admin › Brain. Needs Brain (knowledge) "
+                "on. OFF by default. Takes effect on the next page load."
+            ),
+        },
         "agent_instruction_proposals": {
             "kind": "bool",
             "default": _flag_default("features", "agent_instruction_proposals", False),
@@ -17197,6 +17294,7 @@ def update_server_config(
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
     _validate_search_section(sections)
+    _validate_decision_model_section(sections)
     _validate_certified_queries_section(sections)
     query_rows = (sections.get("query") or {}).get("max_rows")
     if query_rows is not None and (type(query_rows) is not int or query_rows < 1):

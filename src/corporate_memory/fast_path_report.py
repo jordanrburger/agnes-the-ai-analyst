@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 from statistics import median
 from typing import Any
 
-from src.corporate_memory.fast_path import load_head
+from src.corporate_memory.fast_path import active_head
 
 LEARNING_KINDS = ("user_corrected", "user_taught")
 MATCH_OVERLAP = 0.6
@@ -210,9 +210,7 @@ def fast_path_report(*, days: int, now: datetime) -> dict[str, Any] | None:
     )
     job_ids = sorted({str(r["job_id"]) for r in decisions if r.get("job_id")})
     proposal_ids = sorted({str(p) for r in decisions for p in (r.get("proposal_ids") or [])})
-    from src.ingest.embeddings import builtin_model_name
-
-    head = load_head(builtin_model_name())
+    head = active_head()
     report = build(
         decisions,
         learning,

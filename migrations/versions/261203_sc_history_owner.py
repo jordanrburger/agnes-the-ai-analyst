@@ -13,7 +13,10 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "261203_sc_history_owner"
-down_revision: str | Sequence[str] | None = "261203_push_card_decide"
+down_revision: str | Sequence[str] | None = (
+    "261203_chat_model_provider",
+    "261203_wf_task_delivered",
+)
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

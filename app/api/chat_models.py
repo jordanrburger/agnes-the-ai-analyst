@@ -130,13 +130,21 @@ class ChatSessionRow(BaseModel):
     unattended: bool
     answered: bool | None = None
     model: str | None = None
+    model_provider: str | None = None
     agent_model: str | None = None
+
+
+class ChatModelChoiceOption(BaseModel):
+    model: str
+    provider: str | None = None
+    provider_label: str | None = None
 
 
 class ChatModelChoices(BaseModel):
     """``GET /api/chat/models``: the models a person may choose for a conversation."""
 
     models: list[str]
+    choices: list[ChatModelChoiceOption]
     cache_seconds: int
 
 
@@ -145,6 +153,7 @@ class SessionModelResponse(BaseModel):
 
     id: str
     model: str | None = None
+    model_provider: str | None = None
 
 
 class ChatSessionsPage(BaseModel):

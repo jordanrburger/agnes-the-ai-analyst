@@ -30,6 +30,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/admin/brain-score/sets": ("brain-score sets list", "brain_score_sets_list"),
     "/api/admin/brain-score/runs/{run_id}": ("brain-score runs show", "brain_score_run_show"),
     "/api/admin/brain-score/compare": ("brain-score compare", "brain_score_compare"),
+    "/api/brain/overview": ("brain overview", "brain_overview"),
     "/api/v1/monitoring/sets": ("monitoring sets list", "monitoring_sets"),
     "/api/v1/agent-flags": ("agent flag list", "flags_list"),
     "/api/v1/agent-flags/{flag_id}": ("agent flag show", "flag_get"),
@@ -3877,6 +3878,10 @@ _EXEMPT: dict[str, str] = {
         "just ran (write), both a formatted view of audit rows; a web-page "
         "model for the admin screen, deliberately never MCP-exposed, same "
         "reasoning as /api/admin/server-config/settings"
+    ),
+    "/api/admin/decision-model/token": (
+        "the decision model's token presence/set/clear (write-only vault row), credential writes are never "
+        "MCP-exposed; the CLI reaches it through `agnes admin decision-model-key`"
     ),
     "/api/admin/session-analysis/sensitivity/provider-key": (
         "the session sensitivity HTTP provider's token presence/set/clear (write-only vault row), "

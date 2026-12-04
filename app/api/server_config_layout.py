@@ -2439,6 +2439,14 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Built-in rates on this instance's own model; HTTP calls an outside rating service.",
     },
+    "session_analysis.sensitivity.builtin.scorer": {
+        "label": "What scores sessions",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "For the built-in rater: the session analysis model (one paid call per piece), or the decision "
+        "model set under Decision model (no LLM spend). Set each category's threshold for the decision model.",
+    },
     "session_analysis.sensitivity.http.url": {
         "label": "Rating service address",
         "area": "knowledge",
@@ -5367,6 +5375,37 @@ FIELDS: dict[str, _Field] = {
         "minutes. Approval rules do not change. Off by default.",
         "control": "toggle",
     },
+    "features.brain_fast_path_scorer": {
+        "label": "What scores messages for the fast path",
+        "area": "knowledge",
+        "group": "Company memory",
+        "tier": "advanced",
+        "help": "The embedding classifier built into {brand}, or the decision model set under Decision model, "
+        "trained on corrections.",
+    },
+    "decision_model.url": {
+        "label": "Decision model address",
+        "area": "knowledge",
+        "group": "Decision model",
+        "tier": "advanced",
+        "help": "Base address of a server with Kev's /v1/systemone API. Messages and session pieces are sent to it. "
+        "Its host must be on the LLM egress allowlist. Its token is saved with agnes admin decision-model-key set.",
+    },
+    "decision_model.model": {
+        "label": "Decision model name",
+        "area": "knowledge",
+        "group": "Decision model",
+        "tier": "advanced",
+        "help": "The model name the server serves, for example kev-latest.",
+    },
+    "decision_model.timeout_s": {
+        "label": "Decision model timeout (seconds)",
+        "area": "knowledge",
+        "group": "Decision model",
+        "tier": "advanced",
+        "help": "Seconds one call may take. 1 to 300.",
+        "hidden": "tuning",
+    },
     "features.brain_autopilot": {
         "label": "Brain autopilot",
         "area": "knowledge",
@@ -5385,6 +5424,16 @@ FIELDS: dict[str, _Field] = {
         "help": "A page in the Brain Space that shows what changed in company memory and why: facts learned, changed "
         "and removed, contradictions to settle, each with the reason it was decided. People who may retire memory can undo a "
         "fact there. Needs Brain pages. Off by default.",
+        "control": "toggle",
+    },
+    "features.brain_home": {
+        "label": "Brain home",
+        "area": "knowledge",
+        "group": "Company memory",
+        "tier": "advanced",
+        "help": "Brain opens on Your Brain: an overview of what each person's Brain holds, the parts map with every "
+        "Brain page, and what waits for them. Adds the new Brain menu and Admin › Brain. Needs Brain (knowledge) on. "
+        "Off by default.",
         "control": "toggle",
     },
     "features.memory_team_hint_scope": {
@@ -9165,7 +9214,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
         {"key": "features.agent_run_cancel", "values": [True]},
     ),
     (
-        ("corporate_memory_v2.fast_path_catch_target",),
+        ("corporate_memory_v2.fast_path_catch_target", "features.brain_fast_path_scorer"),
         {"key": "features.brain_fast_path", "values": [True]},
     ),
     (

@@ -87,6 +87,10 @@ class ReasonRequired(WorkflowError):
     code = "reason_required"
 
 
+class StepNotStored(WorkflowError):
+    code = "step_not_stored"
+
+
 class TaskClosed(WorkflowError):
     code = "task_closed"
 

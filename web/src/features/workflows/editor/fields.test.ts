@@ -96,6 +96,33 @@ describe('person step control', () => {
       control!.also!({ human: '$bindings.boss', fallback: '$bindings.boss' }, withFallback),
     ).toEqual([{ key: 'fallback', value: null }])
   })
+
+  it('drops the answer fields when a question becomes a message', () => {
+    const ANSWER: EditorField = {
+      key: 'answer',
+      label: 'Answer',
+      help: 'Whether the run waits for the person.',
+      control: 'select',
+      required: false,
+      options: [
+        { value: 'required', label: 'The person answers' },
+        { value: 'none', label: 'No answer, only a message' },
+      ],
+    }
+    const withAnswer = {
+      kinds: {
+        human: { label: 'Person step', fields: [HUMAN, ANSWER], structure: [], yaml_only: [] },
+      },
+    } as unknown as EditorCatalogue
+    const question = { human: '$bindings.boss', task: 'Fine?', output_schema: { ok: 'bool' } }
+    const answer = stepControls(withAnswer, 'human', question, CTX).find(
+      (control) => control.key === 'answer',
+    )
+    expect(answer!.also!({ answer: 'none' }, question)).toEqual([
+      { key: 'output_schema', value: null },
+    ])
+    expect(answer!.also!({ answer: 'required' }, question)).toEqual([])
+  })
 })
 
 describe('a service workflow’s app job', () => {
