@@ -913,6 +913,9 @@
 .agent-panel-about__trouble {
   color: var(--ds-text-muted);
 }
+.agent-panel-about__state--note {
+  font-size: var(--fs-13, 13px);
+}
 .agent-panel .activity-list[data-layout='compact'] .activity-row__main {
   flex-wrap: wrap;
   row-gap: 0;

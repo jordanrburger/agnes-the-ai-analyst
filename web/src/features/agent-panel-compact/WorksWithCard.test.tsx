@@ -52,7 +52,8 @@ function serve() {
 
 function renderCard(reach: AgentReach) {
   const panelApi = compactPanelApi(createApiClient('csrf', 'http://localhost'))
-  const client = { reach: () => Promise.resolve(reach) } as unknown as AgentsListApi
+  const read = vi.fn(() => Promise.resolve(reach))
+  const client = { reach: read } as unknown as AgentsListApi
   render(
     <QueryClientProvider client={new QueryClient()}>
       <WorksWithCard
@@ -62,6 +63,7 @@ function renderCard(reach: AgentReach) {
       />
     </QueryClientProvider>,
   )
+  return read
 }
 
 async function removeFromMenu(name: string) {
@@ -78,7 +80,7 @@ afterEach(() => vi.unstubAllGlobals())
 describe('WorksWithCard', () => {
   it('removes a connection from the agent after a confirmation', async () => {
     const writes = serve()
-    renderCard(
+    const read = renderCard(
       reachWith([
         { id: 'src_linear', name: 'Linear' },
         { id: 'src_slack', name: 'Slack' },
@@ -90,6 +92,7 @@ describe('WorksWithCard', () => {
     await waitFor(() =>
       expect(writes).toEqual(['DELETE /api/v1/chat-connections/src_linear/agent?agent=a1']),
     )
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2))
   })
 
   it('removes a connection an admin deleted', async () => {

@@ -119,7 +119,9 @@ export function ReachChips({
           {`${pluralize(missing, 'attached item')} no longer available`}
         </span>
       ) : null}
-      {note ? <span className="agent-panel-about__state">{note}</span> : null}
+      {note ? (
+        <span className="agent-panel-about__state agent-panel-about__state--note">{note}</span>
+      ) : null}
     </div>
   )
 }
