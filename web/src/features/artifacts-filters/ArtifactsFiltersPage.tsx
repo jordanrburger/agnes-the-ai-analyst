@@ -2372,48 +2372,50 @@ export function ArtifactsFiltersPage({
       </Button>
     ) : null
   const headerSecondary =
-    lookNext || !isLibrary
-      ? importButton
-        ? (
-            <>
-              {watchesButton}
-              {importButton}
-            </>
-          )
-        : watchesButton
-      : isAdmin && (
-          <DropdownMenu>
-            <DropdownMenu.Trigger asChild>
-              <Button type="button" variant="secondary" disabled={examplesBusy}>
-                {examplesBusy ? 'Adding…' : narrow ? 'Examples' : 'Add examples'}
-                <ChevronDown aria-hidden size={16} />
-              </Button>
-            </DropdownMenu.Trigger>
-            <DropdownMenu.Content align="end">
-              <DropdownMenu.Item
-                disabled={!offerStarters}
-                title={
-                  offerStarters
-                    ? 'Ready-made systems such as executive report, technical documentation and academic paper. Adding them leaves the design systems you created untouched.'
-                    : 'Every starter design system is already in your list.'
-                }
-                onSelect={() => importExamples.mutate()}
-              >
-                {offerStarters && missingExamples > 0
-                  ? `Add ${pluralize(missingExamples, 'starter design system')}`
-                  : offerStarters
-                    ? 'Add the starter design systems'
-                    : 'Starter design systems are added'}
-              </DropdownMenu.Item>
-              <DropdownMenu.Item
-                title="Publishes one example artifact per document type and a showcase of the writing styles. Examples someone changed are left alone."
-                onSelect={() => importWorkedExamples.mutate()}
-              >
-                Add worked examples
-              </DropdownMenu.Item>
-            </DropdownMenu.Content>
-          </DropdownMenu>
-        )
+    lookNext || !isLibrary ? (
+      importButton ? (
+        <>
+          {watchesButton}
+          {importButton}
+        </>
+      ) : (
+        watchesButton
+      )
+    ) : (
+      isAdmin && (
+        <DropdownMenu>
+          <DropdownMenu.Trigger asChild>
+            <Button type="button" variant="secondary" disabled={examplesBusy}>
+              {examplesBusy ? 'Adding…' : narrow ? 'Examples' : 'Add examples'}
+              <ChevronDown aria-hidden size={16} />
+            </Button>
+          </DropdownMenu.Trigger>
+          <DropdownMenu.Content align="end">
+            <DropdownMenu.Item
+              disabled={!offerStarters}
+              title={
+                offerStarters
+                  ? 'Ready-made systems such as executive report, technical documentation and academic paper. Adding them leaves the design systems you created untouched.'
+                  : 'Every starter design system is already in your list.'
+              }
+              onSelect={() => importExamples.mutate()}
+            >
+              {offerStarters && missingExamples > 0
+                ? `Add ${pluralize(missingExamples, 'starter design system')}`
+                : offerStarters
+                  ? 'Add the starter design systems'
+                  : 'Starter design systems are added'}
+            </DropdownMenu.Item>
+            <DropdownMenu.Item
+              title="Publishes one example artifact per document type and a showcase of the writing styles. Examples someone changed are left alone."
+              onSelect={() => importWorkedExamples.mutate()}
+            >
+              Add worked examples
+            </DropdownMenu.Item>
+          </DropdownMenu.Content>
+        </DropdownMenu>
+      )
+    )
 
   const exampleItems =
     lookNext && isAdmin && !examplesBusy
