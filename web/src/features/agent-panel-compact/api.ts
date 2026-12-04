@@ -66,8 +66,8 @@ export const accessModeOf = (row: unknown, mode: AccessMode): 'all' | 'selected'
   return value === 'all' || value === 'selected' ? value : null
 }
 
-const idsOf = (row: unknown, field: 'knowledge' | 'connections'): string[] => {
-  const value: unknown = row && typeof row === 'object' ? Reflect.get(row, field) : null
+const knowledgeOf = (row: unknown): string[] => {
+  const value: unknown = row && typeof row === 'object' ? Reflect.get(row, 'knowledge') : null
   return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []
 }
 
@@ -142,7 +142,7 @@ export function compactPanelApi(api: ApiClient) {
       memoryIds: ReadonlySet<string> = new Set(),
     ) => {
       const row = await agentRow(agentId)
-      const narrowed = narrowedByKnowledge(idsOf(row, 'knowledge'), knowledge, memoryIds)
+      const narrowed = narrowedByKnowledge(knowledgeOf(row), knowledge, memoryIds)
       return unwrap(
         api.PUT('/api/v1/agents/{agent_id}', {
           ...agentPath(agentId),
@@ -150,18 +150,12 @@ export function compactPanelApi(api: ApiClient) {
         }),
       )
     },
-    removeConnection: async (agentId: string, sourceId: string) => {
-      const row = await agentRow(agentId)
-      return unwrap(
-        api.PUT('/api/v1/agents/{agent_id}', {
-          ...agentPath(agentId),
-          body: {
-            connections: idsOf(row, 'connections').filter((id) => id !== sourceId),
-            ...heldAccess(row, ['connections_mode']),
-          },
+    removeConnection: (agentId: string, sourceId: string) =>
+      unwrap(
+        api.DELETE('/api/v1/chat-connections/{source_id}/agent', {
+          params: { path: { source_id: sourceId }, query: { agent: agentId } },
         }),
-      )
-    },
+      ),
     savePlugins: async (agentId: string, plugins: string[]) =>
       unwrap(
         api.PUT('/api/v1/agents/{agent_id}', {

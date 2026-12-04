@@ -336577,7 +336577,7 @@
     },
     "/api/v1/chat-connections/{source_id}/agent": {
       "delete": {
-        "description": "Undo of the PUT: the chat's agent stops using the connection. Owner only (`403 not_agent_owner`). Takes\n`?agent=` like the PUT.",
+        "description": "Undo of the PUT: the chat's agent stops using the connection. Owner only (`403 not_agent_owner`). Takes\n`?agent=` like the PUT. Removes only that connection, also one an admin deleted or no longer shares with the\nowner, and leaves the agent's other access as it is.",
         "operationId": "detach_chat_connection_api_v1_chat_connections__source_id__agent_delete",
         "parameters": [
           {

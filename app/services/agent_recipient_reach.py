@@ -270,7 +270,7 @@ def build_recipient_reach(
             if i.get("has_icon") and i.get("catalog_slug"):
                 out_item["logo"] = f"/static/icons/mcp/{quote(str(i['catalog_slug']), safe='')}.svg"
             acts = bool(i.get("acts_as_owner")) and not is_owner
-            if i.get("deleted"):
+            if i.get("deleted") and is_owner:
                 out_item["deleted"] = True
                 href = None
             elif acts:

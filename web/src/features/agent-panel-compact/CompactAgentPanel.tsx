@@ -279,7 +279,9 @@ export function CompactAgentPanel({
               onAdd={onAddConnection}
               onConnect={onConnectSource}
               onRemoveConnection={
-                canManage ? (sourceId) => panelApi.removeConnection(agent.id, sourceId) : undefined
+                canManage && connectionMarks
+                  ? (sourceId) => panelApi.removeConnection(agent.id, sourceId)
+                  : undefined
               }
               onAddData={canManage && !allData ? () => setAddingData(true) : undefined}
               onAddSkill={canManage && !allPlugins ? () => setAddingSkill(true) : undefined}

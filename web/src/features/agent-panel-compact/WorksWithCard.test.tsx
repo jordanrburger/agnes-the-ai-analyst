@@ -37,26 +37,17 @@ const reachWith = (items: { id: string; name: string; deleted?: boolean }[]): Ag
     acts_as_owner_hidden: 0,
   }) as unknown as AgentReach
 
-function serve(connections: string[]) {
-  const puts: unknown[] = []
+function serve() {
+  const writes: string[] = []
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: Request) => {
-      if (input.method === 'PUT') {
-        puts.push(await input.json())
-        return Response.json({ id: 'a1', connections: [] })
-      }
-      return Response.json({
-        id: 'a1',
-        connections,
-        plugins_mode: 'selected',
-        connections_mode: 'selected',
-        tables_mode: 'all',
-        memory_mode: 'all',
-      })
+      const url = new URL(input.url)
+      writes.push(`${input.method} ${url.pathname}${url.search}`)
+      return new Response(null, { status: 204 })
     }),
   )
-  return puts
+  return writes
 }
 
 function renderCard(reach: AgentReach) {
@@ -86,7 +77,7 @@ afterEach(() => vi.unstubAllGlobals())
 
 describe('WorksWithCard', () => {
   it('removes a connection from the agent after a confirmation', async () => {
-    const puts = serve(['src_linear', 'src_slack'])
+    const writes = serve()
     renderCard(
       reachWith([
         { id: 'src_linear', name: 'Linear' },
@@ -96,21 +87,19 @@ describe('WorksWithCard', () => {
 
     await removeFromMenu('Linear')
 
-    await waitFor(() => expect(puts).toHaveLength(1))
-    expect(puts[0]).toEqual({
-      connections: ['src_slack'],
-      plugins_mode: 'selected',
-      tables_mode: 'all',
-      memory_mode: 'all',
-    })
+    await waitFor(() =>
+      expect(writes).toEqual(['DELETE /api/v1/chat-connections/src_linear/agent?agent=a1']),
+    )
   })
 
   it('removes a connection an admin deleted', async () => {
-    const puts = serve(['gone-source'])
+    const writes = serve()
     renderCard(reachWith([{ id: 'gone-source', name: 'gone-source', deleted: true }]))
 
     await removeFromMenu('Deleted connection')
 
-    await waitFor(() => expect(puts).toEqual([expect.objectContaining({ connections: [] })]))
+    await waitFor(() =>
+      expect(writes).toEqual(['DELETE /api/v1/chat-connections/gone-source/agent?agent=a1']),
+    )
   })
 })

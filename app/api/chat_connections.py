@@ -215,12 +215,12 @@ def detach_chat_connection(
     user: dict = Depends(require_session_or_own_person_credential),
 ) -> Response:
     """Undo of the PUT: the chat's agent stops using the connection. Owner only (`403 not_agent_owner`). Takes
-    `?agent=` like the PUT."""
+    `?agent=` like the PUT. Removes only that connection, also one an admin deleted or no longer shares with the
+    owner, and leaves the agent's other access as it is."""
     _require_available()
     context = _target_context(session, agent, user)
     if not context.owns_agent:
         raise _err("not_agent_owner", 403)
-    _reachable_offer(context, source_id)
     offers.detach(context, source_id)
     return Response(status_code=204)
 
