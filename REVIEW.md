@@ -311,8 +311,9 @@ for `scripts/verify_syncmap.py`.
 ## 8. Container images come from our private registries
 
 **Rule.** Every image a component, instance, CI job, test harness or
-development environment pulls comes from `agnes-upstream`, `agnes-releases` or
-another private Keboola Artifact Registry repository, and a bumped version
+development environment pulls comes from `agnes-upstream`, `agnes-releases`,
+another private Keboola Artifact Registry repository or a private GitHub
+package listed in `docs/container-images.md`, and a bumped version
 becomes available there without a person copying it (preferred: the
 keboola/agnes-fleet release and platform manifests). A public image is allowed
 only on a branch before the merge; a manual copy needs the approval of the
@@ -322,11 +323,12 @@ details: [`docs/container-images.md`](docs/container-images.md).
 
 **Flag** an added or changed line that:
 
-- references an image on a public registry — `ghcr.io/...`, a bare Docker Hub
+- runs or pulls an image from a public registry — a public `ghcr.io/...` package (a private package counts only when `docs/container-images.md` lists it with its approval), a bare Docker Hub
   name (`postgres:16-alpine`, `redis:7-alpine`) or `docker.io/...`, `gcr.io/...`,
   `quay.io/...`, a public ACR — in a compose file, a Terraform variable
   default, a startup or host script, a `FROM` line, a workflow, or code that
-  pulls an image at runtime, including as a `${VAR:-default}` fallback;
+  pulls an image at runtime, including as a `${VAR:-default}` fallback (the
+  source a copy workflow mirrors into a private registry is not flagged);
 - adds or bumps a private image reference without the pull request
   description naming the mechanism that makes that version available in the
   registry (a fleet manifest, the app build, or a copy workflow with a check);
