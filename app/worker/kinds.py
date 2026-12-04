@@ -1819,7 +1819,6 @@ def _run_artifact_visits_close(payload: dict) -> dict:
 
 
 def _run_knowledge_import_sweep(payload: dict) -> dict:
-    """``knowledge-import-sweep`` — see ``src.knowledge_import.service.run_sweep``."""
     from src.knowledge_import.service import run_sweep
 
     return run_sweep()

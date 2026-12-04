@@ -482,7 +482,7 @@ _Avoid_: Source (a Source is a data connection), provenance, creator
 
 **Import Verification**:
 A read-only check of one imported Confluence Space: Agnes reads the Space in Confluence again and compares every page, version, file, comment and link with what the import stored. Its verdict is "Nothing lost" only when Confluence returned everything completely and nothing needs attention; it covers only what the connected account can see. The action is **Verify**; the downloadable list of every checked item is its **check results**. A check shown on a Space belongs to that Space's latest import.
-_Avoid_: audit, validation, reconciliation, evidence (a Claim's support in the Knowledge Graph)
+_Avoid_: audit, validation, reconciliation
 
 **Backlink**:
 A link to a Page of an Artifact from another Page, or the Home Page, of the same Artifact, seen from the Page it points to. It follows the revision readers see now, so a trashed or unpublished Page is not a source for readers.

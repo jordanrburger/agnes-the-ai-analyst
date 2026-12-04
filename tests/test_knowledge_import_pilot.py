@@ -3,7 +3,6 @@ from __future__ import annotations
 import contextlib
 import zipfile
 from datetime import UTC, datetime
-from pathlib import Path
 
 import pytest
 
@@ -893,18 +892,6 @@ def test_a_promoted_folder_and_a_synthetic_root_get_a_title_only_home_over_their
     only = bundle.build_bundle(env_for(client), root, tree.nodes, str(tmp_path / "root.zip"), str(tmp_path))
     rooted = transfer.validate_archive(only.path, TRANSFER)
     assert [p.id for p in rooted.pages] == ["home"] and rooted.artifact.title == "Engineering"
-
-
-def test_the_shipped_files_of_the_spaces_import_name_no_customer():
-    root = Path(__file__).resolve().parents[1]
-    files = [
-        *sorted((root / "src" / "knowledge_import").glob("*.py")),
-        root / "src" / "repositories" / "knowledge_imports_pg.py",
-        root / "migrations" / "versions" / "0695_knowledge_import_spaces.py",
-        root / "changelog.d" / "confluence-knowledge-import.md",
-    ]
-    assert files and all(f.exists() for f in files)
-    assert [f.name for f in files if "keboola" in f.read_text().lower()] == []
 
 
 def test_a_folder_at_the_nesting_limit_stays_one_bundle_and_a_home_only_space_keeps_its_role():

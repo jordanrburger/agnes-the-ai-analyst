@@ -884,15 +884,19 @@ def test_a_space_whose_fallback_was_interrupted_gets_it_in_the_next_slice(world,
 
 def test_small_artifacts_keep_importing_while_the_largest_one_runs_past_the_slice(world, monkeypatch):
     import threading
-    import time
 
     from src.knowledge_import import run
 
     world.cfg[("knowledge_import", "concurrency")] = 2
-    monkeypatch.setattr(run, "SLICE_SECONDS", 0.2)
+    clock = [0.0]
+    real_init = run.RunJob.__init__
+
+    def on_the_test_clock(self, **kwargs):
+        real_init(self, **{**kwargs, "monotonic": lambda: clock[0]})
+
+    monkeypatch.setattr(run.RunJob, "__init__", on_the_test_clock)
     import_id = _inventoried(world)
     folder_read = threading.Event()
-    never = threading.Event()
     slices = [0]
     first_read: dict[str, int] = {}
     held: list[bool] = []
@@ -904,9 +908,7 @@ def test_small_artifacts_keep_importing_while_the_largest_one_runs_past_the_slic
         if path == "/api/v2/pages/20/versions" and not held:
             held.append(folder_read.wait(timeout=30))
         elif path == "/api/v2/pages/10/versions":
-            past_old_cutoff = time.monotonic() + 2 * run.SLICE_SECONDS + 0.1
-            while time.monotonic() < past_old_cutoff:
-                never.wait(timeout=0.05)
+            clock[0] += 2 * run.SLICE_SECONDS + 1
         elif path == "/api/v2/pages/41/versions":
             folder_read.set()
 
