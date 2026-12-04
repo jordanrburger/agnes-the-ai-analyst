@@ -102,7 +102,9 @@ renews your access while the query runs.
   array field as `UNNEST(alias.field)`.
 - **Some stored results pause.** A shared artifact's data or a synced table
   built with the shared account from tables that now read as each person is
-  not shown until it is rebuilt.
+  not shown until it is rebuilt. A query whose run failed with no earlier
+  result shows its own error, such as a timeout, unless that run read tables
+  that now read as each person.
 - **Big queries are capped.** A query that would scan more than your
   organization's limit is stopped. Narrow it with a date range or a filter.
 - **What you saw stays in your history.** Answers in your chats keep the rows
