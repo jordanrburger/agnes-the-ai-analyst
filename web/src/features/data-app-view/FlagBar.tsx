@@ -54,7 +54,7 @@ export function FlagBar({
   // Decided in the app (which holds focus in its frame), the flag closes without a window focus
   // event, so look again every half minute while the bar is up.
   const flag = useAgentFlag(api, flagId, { refetchInterval: 30_000 }).data
-  const page = flag ? flagPageOn(flag, slug, tab, defaultTab) : null
+  const page = flag ? flagPageOn(flag, slug, tab, defaultTab, tab === null) : null
   // Only a flag about a whole report (no statement line) has an owner in the app's progress.
   const progress = useAppProgress(
     api,

@@ -81,7 +81,8 @@ describe('flags on an app page', () => {
     })
     const page = flagPageOn(moved, 'finance', 'closing')
     expect(askHref(moved, page?.href)).toMatch(/^\/apps\/view\/finance\?/)
-    expect(flagPageOn(moved, 'finance', null)?.slug).toBe('finance')
+    expect(flagPageOn(moved, 'finance', null, null, true)?.slug).toBe('finance')
+    expect(flagsOnPage([moved], 'finance', null, null, 'overview')).toEqual([])
   })
 
   it('shows nothing for a page no flag points at', () => {

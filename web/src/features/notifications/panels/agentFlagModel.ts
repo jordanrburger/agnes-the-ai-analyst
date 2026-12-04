@@ -161,12 +161,13 @@ export function flagPageOn(
   slug: string,
   tab: string | null,
   defaultTab: string | null = null,
+  anyTab = false,
 ): FlagPage | null {
   const here = [flag.action?.link, flag.link]
     .map((link) => pageOf(flag, link))
     .filter(
       (page): page is FlagPage =>
-        page !== null && page.slug === slug && (tab === null || (page.tab ?? defaultTab) === tab),
+        page !== null && page.slug === slug && (anyTab || (page.tab ?? defaultTab) === tab),
     )
   return here.find((page) => page.entity) ?? here[0] ?? null
 }
