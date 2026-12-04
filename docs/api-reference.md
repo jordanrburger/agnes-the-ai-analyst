@@ -14554,7 +14554,7 @@ set write-only through `PUT /api/knowledge-imports/confluence/client-secret`.
   "report"}`. `report` is built from the stored items at the end of each stage and is
   "visible to the connected account": `complete` (`null` while running), `incomplete_reasons`,
   `stages` (done, running, pending or not covered, with the reason and the count of refused
-  requests), `totals`, `spaces` (capped at 100, with page, attachment and restriction counts
+  requests), `totals`, `spaces` (capped at 2,000, with page, attachment and restriction counts
   and who has read access), `depth`, `age`, `files`, `authors` (counts only), `restrictions`
   (direct only), `review_groups`, `reconciliation`, `requests` and `notes`. `progress` carries
   `stage`, `done`, `not_covered`, `forbidden`, `requests`, `wait_until`, `capped` and
