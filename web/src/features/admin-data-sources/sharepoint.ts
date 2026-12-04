@@ -188,19 +188,20 @@ export async function connectSharePoint(
         : `Could not save the connection: ${detailOf(error)}`,
     )
   }
-  return { id, certificate: await storeSpCredential(client, id, form) }
+  return { id, certificate: await storeSpCredential(client, id, form, true) }
 }
 
 export async function storeSpCredential(
   client: Pick<SpConnectClient, 'storeSecret' | 'spGenerateCertificate'>,
   id: string,
   form: SpForm,
+  justCreated = false,
 ): Promise<SpGeneratedCertificate | null> {
   const value =
     form.credential === 'upload' ? form.pem.trim() : form.credential === 'secret' ? form.secret : ''
   if (form.credential !== 'generate' && !value.trim()) return null
   try {
-    if (form.credential === 'generate') return await client.spGenerateCertificate(id, true)
+    if (form.credential === 'generate') return await client.spGenerateCertificate(id, justCreated)
     await client.storeSecret(id, value, 'storage')
     return null
   } catch (error) {

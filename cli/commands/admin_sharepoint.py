@@ -884,6 +884,15 @@ def _refuse_existing(target: Path) -> None:
     raise typer.Exit(1)
 
 
+def _free_path(target: Path) -> Path:
+    candidate = target
+    number = 2
+    while candidate.exists():
+        candidate = target.with_name(f"{target.stem}-{number}{target.suffix}")
+        number += 1
+    return candidate
+
+
 def _write_cer(target: Path, pem: str, force: bool) -> None:
     try:
         with target.open("w" if force else "x", encoding="utf-8") as handle:
@@ -931,13 +940,8 @@ def certificate_generate(
         _fail(resp, sharepoint_connection_not_found_hint(connection_id) if resp.status_code == 404 else None)
     body = resp.json()
     target = _cer_target(out, body.get("filename"), connection_id)
-    if target.exists() and not force:
-        typer.echo(
-            "The certificate was generated, but the local file was not written. "
-            "Get it with `agnes admin sharepoint certificate download` and --out.",
-            err=True,
-        )
-        _refuse_existing(target)
+    if out is None and not force:
+        target = _free_path(target)
     _write_cer(target, body["certificate_pem"], force)
     if as_json:
         typer.echo(json.dumps({**body, "written_to": str(target)}, indent=2))
