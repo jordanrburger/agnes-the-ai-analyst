@@ -16,10 +16,11 @@ from __future__ import annotations
 import logging
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, Field
 
 from app.api.chat import _reject_restricted_principal, require_chat_access
+from app.auth.dependencies import get_current_user
 from app.auth.rate_limit import limiter as _rate_limiter
 from app.switches import switch_value
 from src.repositories import RequiresPostgresBackend, use_pg, web_journeys_repo
@@ -89,56 +90,64 @@ async def ingest_web_journeys(
     return
 
 
-ClientErrorKind = Literal["error", "rejection", "fetch"]
+_MAX_EVENTS_PER_REQUEST = 50
+_VISIT_PATTERN = r"^[A-Za-z0-9_-]+$"
 
-_MAX_ERRORS_PER_REQUEST = 20
-_MAX_TEXT = 300
+EventKind = Literal["pageview", "action", "error", "timing"]
 
 
-class ClientErrorIn(BaseModel):
+class WebEventIn(BaseModel):
     model_config = {"extra": "forbid"}
 
-    kind: ClientErrorKind
-    message: str = Field(max_length=_MAX_TEXT)
-    source: str | None = Field(default=None, max_length=_MAX_TEXT)
+    kind: EventKind
+    path: str = Field(max_length=300, pattern=r"^/")
+    visit: str = Field(min_length=8, max_length=40, pattern=_VISIT_PATTERN)
+    name: str | None = Field(default=None, max_length=120)
+    detail: str | None = Field(default=None, max_length=300)
     status: int | None = Field(default=None, ge=0, le=999)
-    path: str = Field(max_length=_MAX_TEXT)
+    duration_ms: float | None = Field(default=None, ge=0, le=3_600_000)
 
 
-class ClientErrorsIn(BaseModel):
+class WebEventsIn(BaseModel):
     model_config = {"extra": "forbid"}
 
-    errors: list[ClientErrorIn] = Field(min_length=1, max_length=_MAX_ERRORS_PER_REQUEST)
+    events: list[WebEventIn] = Field(min_length=1, max_length=_MAX_EVENTS_PER_REQUEST)
 
 
-@router.post("/client-errors", status_code=204)
-@_rate_limiter.limit("30/minute")
-async def ingest_client_errors(
+def _bare_path(path: str) -> str:
+    return path.split("?", 1)[0].split("#", 1)[0] or "/"
+
+
+@router.post("/web-events", status_code=204)
+@_rate_limiter.limit("60/minute")
+def ingest_web_events(
     request: Request,
-    body: ClientErrorsIn,
-    user: dict = Depends(require_chat_access),
-) -> None:
-    """Log browser errors and failed requests the page already collected.
+    body: WebEventsIn,
+    user: dict = Depends(get_current_user),
+) -> Response:
+    """Take the browser's pageviews, actions, errors and timings.
 
-    One ``event: client_error`` log record per entry, so the instance's log
-    pipeline (Cloud Logging, Datadog) answers "which errors do users hit"
-    without a new table. The record carries the page path (no query string),
-    the error kind, a truncated message, the script location and the HTTP
-    status of a failed request. It carries no user id, no session id and no
-    message content. A restricted principal is refused like every other
-    chat-adjacent write.
+    Every error also becomes an anonymous ``client_error`` log record. The
+    events themselves are stored with the caller's user id only on Postgres
+    with ``features.web_journey_metrics`` on; otherwise the answer carries
+    ``X-Agnes-Web-Events: errors-only`` so the page stops sending the rest.
     """
-    _reject_restricted_principal(user, "record browser errors")
-    for e in body.errors:
-        logger.warning(
-            "client_error",
-            extra={
-                "event": "client_error",
-                "client_error_kind": e.kind,
-                "client_error_message": e.message,
-                "client_error_source": e.source,
-                "client_error_status": e.status,
-                "client_error_path": e.path,
-            },
-        )
-    return
+    _reject_restricted_principal(user, "record browser activity")
+    events = [{**e.model_dump(), "path": _bare_path(e.path)} for e in body.events]
+    for e in events:
+        if e["kind"] == "error":
+            logger.warning(
+                "client_error",
+                extra={
+                    "event": "client_error",
+                    "client_error_kind": e["name"],
+                    "client_error_message": e["detail"],
+                    "client_error_source": None,
+                    "client_error_status": e["status"],
+                    "client_error_path": e["path"],
+                },
+            )
+    if use_pg() and switch_value("web_journey_metrics"):
+        web_journeys_repo().record_events(str(user["id"]), events)
+        return Response(status_code=204)
+    return Response(status_code=204, headers={"X-Agnes-Web-Events": "errors-only"})

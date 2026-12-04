@@ -4556,6 +4556,12 @@ _EXEMPT: dict[str, str] = {
         "telemetry web-journeys`. No MCP tool: an agent has no business "
         "reading every caller's page-load/first-token timings."
     ),
+    "/api/admin/telemetry/web-events": (
+        "admin-only read of browser activity telemetry (pages, errors, actions, "
+        "load times, one person's timeline), same reasoning as web-journeys above. "
+        "CLI surface `agnes admin telemetry web-events`. No MCP tool: an agent has "
+        "no business reading what a person did in the browser."
+    ),
     "/api/admin/processes/restart": (
         "admin-only request to restart Agnes's own processes (spec 2026-09-29). "
         "CLI surface `agnes admin process restart`. No MCP tool: an operator "
@@ -4585,12 +4591,12 @@ _EXEMPT: dict[str, str] = {
         "reason an agent has no browser to instrument. The admin-facing "
         "aggregate read is the triple-surface-classified sibling right above."
     ),
-    "/api/telemetry/client-errors": (
-        "the browser's automatic report of its own errors and failed requests "
-        "— an instrumentation POST fired by client_diag.js, never a user- or "
-        "agent-invoked action. No CLI surface (a terminal has no page to fail) "
-        "and no MCP tool (an agent has no browser). An admin reads the "
-        "records in the instance log."
+    "/api/telemetry/web-events": (
+        "the browser's automatic report of pageviews, actions, errors and timings "
+        "— browser instrumentation fired by client_diag.js, never a user- or "
+        "agent-invoked action. No CLI surface (a terminal has no page) and no MCP "
+        "tool (an agent has no browser). The admin read is the classified sibling "
+        "`/api/admin/telemetry/web-events`."
     ),
     "/api/admin/prompts/{kind}": _PROMPTS_REASON,
     "/api/admin/prompts/{kind}/source": _PROMPTS_REASON,

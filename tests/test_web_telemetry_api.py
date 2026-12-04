@@ -182,7 +182,13 @@ def test_rejects_a_restricted_principal(client: TestClient, fake_repo: _Recordin
     from app.auth.session_principal import AgentPrincipal
 
     async def _restricted(_user: dict = Depends(get_current_user)):
-        return AgentPrincipal(session_id="co_1", agent_id="agent-restricted", owner_user_id=str(TEST_USER["id"]), owner_email=str(TEST_USER["email"]), intersection={})
+        return AgentPrincipal(
+            session_id="co_1",
+            agent_id="agent-restricted",
+            owner_user_id=str(TEST_USER["id"]),
+            owner_email=str(TEST_USER["email"]),
+            intersection={},
+        )
 
     client.app.dependency_overrides[require_chat_access] = _restricted
     r = client.post(ENDPOINT, json={"samples": [_sample()]})
@@ -190,38 +196,68 @@ def test_rejects_a_restricted_principal(client: TestClient, fake_repo: _Recordin
     assert fake_repo.calls == []
 
 
-CLIENT_ERRORS = "/api/telemetry/client-errors"
+EVENTS = "/api/telemetry/web-events"
 
 
-def _client_error(**overrides) -> dict:
-    body = {"kind": "fetch", "message": "GET /api/x", "status": 500, "path": "/chat"}
+def _event(**overrides) -> dict:
+    body = {
+        "kind": "error",
+        "path": "/chat",
+        "visit": "abcdefgh12345678",
+        "name": "fetch",
+        "detail": "GET /api/x",
+        "status": 500,
+    }
     body.update(overrides)
     return body
 
 
-def test_client_errors_are_logged_without_identity(caplog):
+def test_errors_are_logged_without_identity_and_stop_the_rest_on_duckdb(caplog):
     import logging
 
     client = _client()
     with caplog.at_level(logging.WARNING, logger="app.api.web_telemetry"):
-        r = client.post(CLIENT_ERRORS, json={"errors": [_client_error()]})
+        r = client.post(EVENTS, json={"events": [_event(path="/chat?q=secret#x"), _event(kind="pageview", name=None)]})
     assert r.status_code == 204
-    rec = next(x for x in caplog.records if getattr(x, "event", "") == "client_error")
-    assert rec.client_error_kind == "fetch"
-    assert rec.client_error_status == 500
-    assert rec.client_error_path == "/chat"
+    assert r.headers["X-Agnes-Web-Events"] == "errors-only"
+    recs = [x for x in caplog.records if getattr(x, "event", "") == "client_error"]
+    assert len(recs) == 1
+    assert recs[0].client_error_kind == "fetch"
+    assert recs[0].client_error_status == 500
+    assert recs[0].client_error_path == "/chat"
     assert TEST_USER["email"] not in caplog.text
+    assert "abcdefgh12345678" not in caplog.text
 
 
 @pytest.mark.parametrize(
     "body",
     [
-        {"errors": []},
-        {"errors": [_client_error(kind="other")]},
-        {"errors": [_client_error(extra="x")]},
-        {"errors": [_client_error(message="x" * 301)]},
-        {"errors": [_client_error()] * 21},
+        {"events": []},
+        {"events": [_event(kind="other")]},
+        {"events": [_event(extra="x")]},
+        {"events": [_event(path="chat")]},
+        {"events": [_event(visit="short")]},
+        {"events": [_event(visit="bad visit id!")]},
+        {"events": [_event()] * 51},
     ],
 )
-def test_client_errors_reject_bad_bodies(body):
-    assert _client().post(CLIENT_ERRORS, json=body).status_code == 422
+def test_web_events_reject_bad_bodies(body):
+    assert _client().post(EVENTS, json=body).status_code == 422
+
+
+def test_web_events_refuse_a_restricted_principal():
+    from app.auth.session_principal import AgentPrincipal
+
+    client = _client()
+
+    async def _restricted():
+        return AgentPrincipal(
+            session_id="co_1",
+            agent_id="agent-restricted",
+            owner_user_id=str(TEST_USER["id"]),
+            owner_email=str(TEST_USER["email"]),
+            intersection={},
+        )
+
+    client.app.dependency_overrides[get_current_user] = _restricted
+    assert client.post(EVENTS, json={"events": [_event()]}).status_code == 403
