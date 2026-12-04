@@ -81,6 +81,7 @@ from app.chat.workdir import (
     user_uploads_dir,
 )
 from app.file_response import DisconnectAwareFileResponse
+from app.instance_config import with_brand
 from app.utils import get_data_dir
 from src import deck_preview
 from src.audit_helpers import log_safe
@@ -232,17 +233,17 @@ _DECK_FAILURES = {
     "timeout": _DeckFailure("Rendering the slides took too long.", can_retry=True, text_preview=True),
     "worker_crash": _DeckFailure("Rendering stopped before it finished.", can_retry=True, text_preview=True),
     "memory_kill": _DeckFailure("This deck is too big to show as slides.", text_preview=True),
-    "missing_dependency": _DeckFailure("Slide previews aren't set up on this Agnes instance.", text_preview=True),
+    "missing_dependency": _DeckFailure("Slide previews aren't set up on this {brand} instance.", text_preview=True),
     "empty_deck": _DeckFailure("This deck has no slides."),
     # LibreOffice made a PDF and only turning its pages into images failed: the
     # .pptx itself is usually fine, and the text preview reads it without
     # LibreOffice (python-pptx).
-    "pdfium_error": _DeckFailure("Agnes couldn't turn these slides into images.", text_preview=True),
-    "render_failed": _DeckFailure("Agnes couldn't turn these slides into images.", text_preview=True),
+    "pdfium_error": _DeckFailure("{brand} couldn't turn these slides into images.", text_preview=True),
+    "render_failed": _DeckFailure("{brand} couldn't turn these slides into images.", text_preview=True),
 }
 #: Everything else is LibreOffice refusing the file itself, which the text
 #: extractor would most likely refuse too.
-_DECK_FAILURE_DAMAGED = _DeckFailure("Agnes couldn't read this file. It may be damaged.")
+_DECK_FAILURE_DAMAGED = _DeckFailure("{brand} couldn't read this file. It may be damaged.")
 
 
 def _remember_deck_result(key: str, result: deck_preview.DeckRender) -> None:
@@ -289,7 +290,7 @@ def _deck_response(chat_id: str, rel: str, name: str, render: deck_preview.DeckR
             path=rel,
             name=name,
             key=render.key,
-            reason=failure.reason,
+            reason=with_brand(failure.reason),
             can_retry=failure.can_retry,
             text_preview=failure.text_preview,
         )

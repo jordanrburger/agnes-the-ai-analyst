@@ -323,11 +323,12 @@ details: [`docs/container-images.md`](docs/container-images.md).
 
 **Flag** an added or changed line that:
 
-- references an image on a public registry — `ghcr.io/...`, a bare Docker Hub
+- runs or pulls an image from a public registry — a public `ghcr.io/...` package (a private package counts only when `docs/container-images.md` lists it with its approval), a bare Docker Hub
   name (`postgres:16-alpine`, `redis:7-alpine`) or `docker.io/...`, `gcr.io/...`,
   `quay.io/...`, a public ACR — in a compose file, a Terraform variable
   default, a startup or host script, a `FROM` line, a workflow, or code that
-  pulls an image at runtime, including as a `${VAR:-default}` fallback;
+  pulls an image at runtime, including as a `${VAR:-default}` fallback (the
+  source a copy workflow mirrors into a private registry is not flagged);
 - adds or bumps a private image reference without the pull request
   description naming the mechanism that makes that version available in the
   registry (a fleet manifest, the app build, or a copy workflow with a check);
