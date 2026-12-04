@@ -85,7 +85,7 @@ ALLOWED_TRANSFORMATIONS: tuple[dict[str, str], ...] = (
     },
     {
         "name": "historical_version_link",
-        "rule": "A link to the content id of an old version of a page points to that page; Agnes links cannot "
+        "rule": "A link to the content id of an old version of a page points to that page; imported links cannot "
         "address a single version.",
     },
     {

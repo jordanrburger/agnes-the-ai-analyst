@@ -569,6 +569,8 @@ _OTHER_ADMIN = frozenset(
         "data-app-alert-deliver",
         "issue-answer-route",
         "issue-answer-timeout",
+        "knowledge-import-inventory",
+        "knowledge-import-run",
         "knowledge-repository-share-writeback",
         "memory-question-asks",
         "new-agent-cleanup",

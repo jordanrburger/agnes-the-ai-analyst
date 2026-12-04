@@ -137,7 +137,7 @@ function PlanView({
   return (
     <div className="tw:flex tw:flex-col tw:gap-4">
       <Note tone="neutral" heading={`Plan for ${run.result?.space?.name ?? 'this Space'}`}>
-        Nothing is imported yet. Check what Agnes will create, then confirm. {SPACE_ACCESS_NOTE}
+        Nothing is imported yet. Check what will be created, then confirm. {SPACE_ACCESS_NOTE}
       </Note>
       <FactStrip
         label="What will be created"
@@ -478,7 +478,7 @@ export function ImportStep({ api, open, runs }: ImportStepProps) {
   return (
     <div className="tw:flex tw:flex-col tw:gap-4">
       <Note tone="neutral">
-        Agnes copies one Space into artifacts, with all versions, comments and files. The Space
+        The import copies one Space into artifacts, with all versions, comments and files. The Space
         becomes a Space in Artifacts, and a page with many pages under it becomes a nested Space.
         You see the plan and confirm before anything is created. Only you can see the result. Pages
         with a restriction in Confluence, and the pages under them, are left out and listed.

@@ -231,7 +231,7 @@ def render_value(value: Any, ctx: Context, table: Table, r: int, c: int) -> Cell
     if not text and not blank(value):
         text = _raw(value)
     if kind == "pageLink" and not ctx.origin and not empty(value.get("value")):
-        table.lossy.append((r, c, "a link to a page that has no Agnes address"))
+        table.lossy.append((r, c, "a link to a page that has no address here"))
     return Cell(linked_text(text, ctx, table))
 
 
