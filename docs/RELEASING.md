@@ -1783,7 +1783,7 @@ meaning of a seeded fixture) updates that test in the same PR; find them with
 daily run reports the intended change as a regression. An intended change never
 goes in `known_issues.yaml`; a defect the PR exposes but does not fix gets an
 entry naming its issue. `scripts/verify_syncmap.py` warns when the OpenAPI
-snapshot changes an operation the suite calls and no file under `tests/remote/`
+snapshot changes an operation whose path the suite mentions and no file under `tests/remote/`
 changed; a permission or default behind an unchanged contract is left to review
 (`CONTRIBUTING.md` sync-map).
 

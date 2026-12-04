@@ -664,17 +664,20 @@ def test_remote_suite_mentions_match_each_path_to_its_best_template():
         "/api/v1/jobs/templates",
         "/api/semantic-models/{slug}.yaml",
         "/cli/wheel/{name}",
+        "/api/issues/mine",
     }
     sources = {
         "tests/remote/a.py": 'get("/api/v1/jobs/0b7f6a52-5b0e-4f0e-9a51-0d6a1c3e9f10")',
         "tests/remote/b.py": 'get("/api/v1/jobs/templates")',
         "tests/remote/c.py": 'get("/api/semantic-models/no-extension")',
         "tests/remote/d.py": 'get(f"{base_url}/cli/wheel/{name}")',
+        "tests/remote/e.py": 'ISSUES = "/api/issues"\nget(f"{ISSUES}/mine")',
     }
     assert remote_suite_mentions(sources, templates) == {
         "/api/v1/jobs/{job_id}": ["tests/remote/a.py"],
         "/api/v1/jobs/templates": ["tests/remote/b.py"],
         "/cli/wheel/{name}": ["tests/remote/d.py"],
+        "/api/issues/mine": ["tests/remote/e.py"],
     }
 
 

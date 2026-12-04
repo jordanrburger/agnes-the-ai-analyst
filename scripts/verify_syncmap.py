@@ -351,19 +351,36 @@ def remote_suite_sources() -> dict[str, str]:
     return sources
 
 
+def _formatted_part(part: ast.expr, constants: dict[str, str]) -> str:
+    if isinstance(part, ast.Constant) and isinstance(part.value, str):
+        return part.value
+    if (
+        isinstance(part, ast.FormattedValue)
+        and isinstance(part.value, ast.Name)
+        and part.value.id in constants
+        and part.format_spec is None
+    ):
+        return constants[part.value.id]
+    return "{}"
+
+
 def _string_paths(source: str) -> set[str]:
     try:
         tree = ast.parse(source)
     except (SyntaxError, ValueError, RecursionError):
         return set()
+    constants = {
+        target.id: node.value.value
+        for node in tree.body
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str)
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    }
     formatted_parts = {id(part) for node in ast.walk(tree) if isinstance(node, ast.JoinedStr) for part in node.values}
     found: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.JoinedStr):
-            text = "".join(
-                part.value if isinstance(part, ast.Constant) and isinstance(part.value, str) else "{}"
-                for part in node.values
-            )
+            text = "".join(_formatted_part(part, constants) for part in node.values)
         elif isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in formatted_parts:
             text = node.value
         else:
@@ -425,16 +442,20 @@ def remote_suite_mentions(sources: dict[str, str], templates: set[str]) -> dict[
     return {template: sorted(files) for template, files in mentions.items()}
 
 
-def _without_text(node: object) -> object:
+def _without_text(node: object, *, names: bool = False) -> object:
     if isinstance(node, list):
         return [_without_text(item) for item in node]
-    if isinstance(node, dict):
-        return {
-            key: value if key in VERBATIM_VALUE_KEYWORDS else _without_text(value)
-            for key, value in node.items()
-            if not (key in NON_TYPE_BEARING_TEXT_KEYWORDS and isinstance(value, str))
-        }
-    return node
+    if not isinstance(node, dict):
+        return node
+    if names:
+        return {key: _without_text(value) for key, value in node.items()}
+    return {
+        key: value
+        if key in VERBATIM_VALUE_KEYWORDS
+        else _without_text(value, names=key in NAME_MAP_KEYWORDS and isinstance(value, dict))
+        for key, value in node.items()
+        if not (key in NON_TYPE_BEARING_TEXT_KEYWORDS and isinstance(value, str))
+    }
 
 
 def _resolve_ref(document: dict, ref: str) -> object:
