@@ -901,7 +901,7 @@ def test_the_shipped_files_of_the_spaces_import_name_no_customer():
         *sorted((root / "src" / "knowledge_import").glob("*.py")),
         root / "src" / "repositories" / "knowledge_imports_pg.py",
         root / "migrations" / "versions" / "0695_knowledge_import_spaces.py",
-        root / "changelog.d" / "confluence-import-nested-spaces.md",
+        root / "changelog.d" / "confluence-knowledge-import.md",
     ]
     assert files and all(f.exists() for f in files)
     assert [f.name for f in files if "keboola" in f.read_text().lower()] == []

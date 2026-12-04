@@ -434,6 +434,10 @@ _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
         "Confluence storage to HTML conversion: html.escape(quote=True) attribute values, not a SQL identifier",
     ),
     (
+        r'src/knowledge_import/verify_source\.py:\d+:.*\{"cql": f\'space = "\{space_key\}"',
+        "Confluence CQL search filter sent to the Confluence API, not SQL: a Space key quoted as a CQL string",
+    ),
+    (
         r'app/instance_config\.py:\d+:BRAND_PLACEHOLDER = "\{brand\}"',
         "brand copy placeholder: the token with_brand replaces with the instance's product name in user-facing text, not a SQL identifier",
     ),

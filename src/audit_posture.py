@@ -3157,6 +3157,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/design-systems/{ref}": "exempt:ui_support",
     "GET /api/admin/design-systems/examples": "exempt:ui_support",
     # -- app.api.artifacts_reader (host) --------------------------------
+    "GET /_pub/p/confluence/{cloud_id}/{page_id}": "exempt:noise",
     "GET /_pub/p/{share_id}": "exempt:noise",
     "GET /_pub/p/{share_id}/pages": "exempt:noise",
     "GET /_pub/p/{share_id}/map": "artifact.read",
