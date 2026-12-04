@@ -1,5 +1,5 @@
 import { Button } from '@keboola/design'
-import { CalendarClock, OctagonAlert } from '@keboola/design/icons'
+import { CalendarClock } from '@keboola/design/icons'
 import { AppLink } from '../../patterns'
 import { StateView } from '../../patterns/StateView'
 import { TRUST_LINK_LABEL, type TrustLink, type TrustView } from './trustModel'
@@ -63,7 +63,7 @@ export function TrustStop({
     <StateView
       size="page"
       state="failed"
-      icon={failed ? <OctagonAlert aria-hidden /> : <CalendarClock aria-hidden />}
+      icon={failed ? undefined : <CalendarClock aria-hidden />}
       title={view.title}
       message={
         <span className="trust-stop">

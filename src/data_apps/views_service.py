@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import logging
@@ -554,6 +555,7 @@ def run_action(
     *,
     declaration: ViewsDeclaration,
     require_read_only: bool = False,
+    record_activity: bool = True,
 ) -> tuple[dict[str, Any], ActingIdentity]:
     from app.auth.data_app_viewer import VIEWER_HEADER, mint_viewer_assertion
 
@@ -597,7 +599,8 @@ def run_action(
         raise ViewAccessError("app_unreachable", 502) from exc
     except UnicodeError as exc:
         raise ViewAccessError("app_unreachable", 502) from exc
-    _record_app_activity(row)
+    if record_activity:
+        _record_app_activity(row)
     raw = b"".join(chunks)
     content = raw[:ACTION_BODY_MAX_BYTES]
     truncated = len(raw) > ACTION_BODY_MAX_BYTES
@@ -1009,7 +1012,7 @@ def read_trust(
     if tab is not None and tab not in trust.tabs:
         return {**base, "applies": False}, None
     value = f"{match.group(1)}{match.group(2)}" if trust.period_format == "YYYYMM" else period
-    result, identity = (runner or run_action)(
+    result, identity = (runner or functools.partial(run_action, record_activity=False))(
         row, trust.action, {trust.period_parameter: value}, caller, declaration=declaration, require_read_only=True
     )
     shaped = trust_shape(result.get("body"), trust) if result.get("ok") and not result.get("truncated") else None

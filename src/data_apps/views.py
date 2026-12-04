@@ -48,6 +48,8 @@ IDENTITY_FIELDS = ("email", "name", "id", "agent", "acting_as")
 
 _NAME = re.compile(r"[a-z][a-z0-9_-]{0,63}")
 _PARAM_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
+_LOCATION_KEY = re.compile(r"[a-z][a-z0-9_]{0,31}")
+VIEWER_KEYS = frozenset({"tab", "chat", "settings", "ops", "ask", "flag"})
 _TAB_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 _NUMERIC = re.compile(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?")
 _ENCODED_PATH_CHAR = re.compile(r"%(?:2e|2f|5c)", re.IGNORECASE)
@@ -835,6 +837,11 @@ def _parse_trust(
     needs = sorted(p.name for p in source.parameters if p.required and p.default is None and p.name != period)
     if period not in names or needs:
         raise _invalid("trust_parameter_mismatch", action=action, parameters=needs)
+    period_type = next(p.type for p in source.parameters if p.name == period)
+    if period_type == "date" or (period_type == "number" and period_format != "YYYYMM"):
+        raise _invalid(
+            "trust_parameter_mismatch", action=action, parameter=period, type=period_type, period_format=period_format
+        )
     tabs = raw.get("tabs", [])
     if not isinstance(tabs, list) or len(tabs) > MAX_TRUST_TABS or not all(isinstance(t, str) for t in tabs):
         raise _invalid("trust_invalid", field="tabs", max=MAX_TRUST_TABS)
@@ -850,8 +857,8 @@ def _parse_trust(
         if tab and tab in tabs:
             raise _invalid("trust_invalid", field="tabs", tab=tab, reason="details_tab and sources_tab stay uncovered")
     month = raw.get("month_parameter", "")
-    if not isinstance(month, str) or (month and not _PARAM_NAME.fullmatch(month)):
-        raise _invalid("trust_invalid", field="month_parameter")
+    if not isinstance(month, str) or (month and (not _LOCATION_KEY.fullmatch(month) or month in VIEWER_KEYS)):
+        raise _invalid("trust_invalid", field="month_parameter", reserved=sorted(VIEWER_KEYS), max_length=32)
     raw_labels = raw.get("labels", {})
     if not isinstance(raw_labels, dict) or len(raw_labels) > MAX_TRUST_LABELS:
         raise _invalid("trust_invalid", field="labels", max=MAX_TRUST_LABELS)

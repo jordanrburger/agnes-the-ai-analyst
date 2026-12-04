@@ -470,9 +470,9 @@ function DataAppViewRoute() {
   const defaultFlagTab = declared.find((tab) => tab.id !== ROOT_TAB)?.id ?? null
   const trustDecl = access.data?.trust ?? null
   const trustMonth = trustPeriod(trustDecl, urlPass)
-  const trustCovered = running && trustCovers(trustDecl, flagTab)
+  const trustCovered = running && app?.state === 'running' && trustCovers(trustDecl, flagTab)
   const trustQuery = useAppTrust(api, slug, flagTab, trustMonth, trustCovered)
-  const trust = trustQuery.data
+  const trust = trustCovered ? trustQuery.data : undefined
   const trustWaiting = trustCovered && trustQuery.isPending
   const [trustGraceOver, setTrustGraceOver] = useState(false)
   useEffect(() => {

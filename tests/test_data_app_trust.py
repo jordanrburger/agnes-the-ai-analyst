@@ -77,6 +77,8 @@ def test_an_app_declares_its_data_check_and_the_pages_it_covers():
         ({"currency": "Kč"}, "trust_invalid"),
         ({"labels": {"A": ""}}, "trust_invalid"),
         ({"extra": 1}, "trust_invalid"),
+        ({"month_parameter": "flag"}, "trust_invalid"),
+        ({"month_parameter": "m" * 33}, "trust_invalid"),
     ],
 )
 def test_a_check_agnes_cant_run_is_refused_when_the_app_syncs(change, code):

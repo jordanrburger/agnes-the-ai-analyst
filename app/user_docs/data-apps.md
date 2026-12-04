@@ -1228,8 +1228,10 @@ checks again when the page opens and every 5 minutes, and the bar goes once the 
 
 `tabs` are the pages that show the month's numbers. Leave out the pages people use to fix
 the data. `month_parameter` is the plain parameter your app reports in its location for the
-month on screen (`YYYY-MM` or `YYYYMM`); without it the server checks last month, the month
-being closed. `details_tab` is where See what failed goes, `sources_tab` where an old table
+month on screen (`YYYY-MM` or `YYYYMM`), up to 32 characters and not one of the viewer's own
+keys (`tab`, `chat`, `settings`, `ops`, `ask`, `flag`); without it the server checks last month,
+the month being closed. The action's `period_parameter` is a `string`, or a `number` with
+`YYYYMM`; a `date` parameter can't take a month and fails the sync. `details_tab` is where See what failed goes, `sources_tab` where an old table
 is explained; neither can be in `tabs`. `labels` turn your company codes into names,
 `currency` formats amounts. Like `progress`, the check runs only while agent access is on
 and synced for the app.
