@@ -58,6 +58,7 @@ from app.instance_config import (
     get_admin_apps_status_marks_enabled,
     get_agent_profiles_enabled,
     get_agnes_features_enabled,
+    get_artifact_viewer_enabled,
     get_artifacts_apps_merged_enabled,
     get_contribute_skill_enabled,
     get_agent_data_app_access_enabled,
@@ -1982,6 +1983,8 @@ def page_skeleton(path: str, user_id: str | None = None) -> Markup:
         kind = skeletons["routes"].get(_ROUTE_PARAM.sub(r"$\1", path), "page")
         if kind == "home" and not _home_focus_enabled(user_id):
             kind = "home-classic"
+        if kind == "artifact":
+            kind = "viewer" if get_artifact_viewer_enabled() else "detail"
         return Markup(skeletons["kinds"].get(kind) or skeletons["kinds"]["page"])
     except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError):
         return Markup("")

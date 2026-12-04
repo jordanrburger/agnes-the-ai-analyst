@@ -14,7 +14,7 @@ import { PageSkeleton, type PageSkeletonProps } from './patterns/PageSkeleton'
 
 type RouteKind = (typeof routeKinds)[string]
 
-const SKELETON: Record<Exclude<RouteKind, 'agents'> | 'home-classic', PageSkeletonProps> = {
+const SKELETON: Record<Exclude<RouteKind, 'agents' | 'artifact'> | 'home-classic', PageSkeletonProps> = {
   page: { kind: 'page' },
   index: { kind: 'index' },
   detail: { kind: 'detail' },
@@ -27,6 +27,7 @@ const SKELETON: Record<Exclude<RouteKind, 'agents'> | 'home-classic', PageSkelet
   inbox: { kind: 'page' },
   home: { kind: 'home' },
   'home-classic': { kind: 'home', classic: true },
+  viewer: { kind: 'viewer' },
 }
 
 const routePath = (fullPath: string) =>
@@ -37,6 +38,7 @@ const kindOf = (fullPath: string, pathname: string): RouteKind | undefined =>
 
 const skeletonFor = (kind: RouteKind | undefined, focus: boolean): PageSkeletonProps => {
   if (kind === 'home' && !focus) return SKELETON['home-classic']
+  if (kind === 'artifact') return artifactViewer() ? SKELETON.viewer : SKELETON.detail
   return kind && kind !== 'agents' ? SKELETON[kind] : SKELETON.page
 }
 
@@ -58,6 +60,14 @@ function homeFocus(): boolean {
     }
   }
   return focus
+}
+
+function artifactViewer(): boolean {
+  try {
+    return readBootstrap().artifacts?.viewer === true
+  } catch {
+    return servedKind === 'viewer'
+  }
 }
 
 export function RoutePending() {

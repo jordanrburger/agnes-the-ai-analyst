@@ -4,7 +4,15 @@ import { usePaneHost } from './PaneHost'
 import { rememberedShape } from './homeShape'
 import './patterns.css'
 
-export type PageSkeletonKind = 'page' | 'index' | 'detail' | 'form' | 'prose' | 'builder' | 'home'
+export type PageSkeletonKind =
+  | 'page'
+  | 'index'
+  | 'detail'
+  | 'form'
+  | 'prose'
+  | 'builder'
+  | 'home'
+  | 'viewer'
 
 export interface PageSkeletonProps {
   kind?: PageSkeletonKind
@@ -178,6 +186,24 @@ function HomeClassic() {
   )
 }
 
+function Viewer() {
+  return (
+    <div className="page-skeleton__viewer">
+      <div className="page-skeleton__viewer-bar">
+        <SkeletonShape size="icon" />
+        <span className="page-skeleton__viewer-name">
+          <SkeletonText width={100} />
+        </span>
+        <span className="page-skeleton__viewer-actions">
+          <SkeletonShape size="icon" />
+          <SkeletonShape size="icon" />
+        </span>
+      </div>
+      <div className="page-skeleton__viewer-canvas" />
+    </div>
+  )
+}
+
 function Body({
   kind,
   single,
@@ -188,6 +214,7 @@ function Body({
   classic: boolean
 }) {
   if (kind === 'home') return classic ? <HomeClassic /> : <Home />
+  if (kind === 'viewer') return <Viewer />
   if (kind === 'detail' && single)
     return (
       <div className="page-skeleton__main">
@@ -271,7 +298,7 @@ export function PageSkeleton({
       <div aria-hidden="true" className={nav ? 'page-skeleton__with-nav' : undefined}>
         {nav && <div className="page-skeleton__nav" />}
         <div className={nav ? 'page-skeleton__article' : undefined}>
-          {!host && kind !== 'home' && <Header />}
+          {!host && kind !== 'home' && kind !== 'viewer' && <Header />}
           <Body kind={kind} single={single} classic={classic} />
         </div>
       </div>

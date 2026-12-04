@@ -23,8 +23,12 @@ type Kind =
   | 'agents'
   | 'home'
   | 'home-classic'
+  | 'viewer'
+  | 'artifact'
 
-const KIND_SOURCES: Record<Kind, { module: string; component: string; props?: object }> = {
+type RenderedKind = Exclude<Kind, 'artifact'>
+
+const KIND_SOURCES: Record<RenderedKind, { module: string; component: string; props?: object }> = {
   page: { module: '/src/patterns/PageSkeleton.tsx', component: 'PageSkeleton' },
   index: {
     module: '/src/patterns/PageSkeleton.tsx',
@@ -74,6 +78,11 @@ const KIND_SOURCES: Record<Kind, { module: string; component: string; props?: ob
     component: 'PageSkeleton',
     props: { kind: 'home', classic: true },
   },
+  viewer: {
+    module: '/src/patterns/PageSkeleton.tsx',
+    component: 'PageSkeleton',
+    props: { kind: 'viewer' },
+  },
 }
 
 const ARCHETYPE_KINDS: Record<string, Kind> = {
@@ -83,7 +92,7 @@ const ARCHETYPE_KINDS: Record<string, Kind> = {
   FormPage: 'form',
   ProseView: 'prose',
   BuilderShell: 'builder',
-  ViewerPage: 'detail',
+  ViewerPage: 'viewer',
   SettingsOverview: 'settings',
   SettingsArea: 'settings',
 }
@@ -92,6 +101,10 @@ const BESPOKE_KINDS: Record<string, Kind> = {
   'routes/inbox': 'inbox',
   'routes/dashboard': 'home',
   'routes/agents/index': 'agents',
+}
+
+const SWITCHED_KINDS: Record<string, Kind> = {
+  'routes/artifacts/$artifact_id/index': 'artifact',
 }
 
 function routeFiles(routeTree: string): Map<string, string> {
@@ -120,7 +133,7 @@ function variantOf(kind: Kind, attributes: Set<string>): Kind {
 }
 
 function kindOf(root: string, file: string): Kind {
-  const bespoke = BESPOKE_KINDS[file]
+  const bespoke = BESPOKE_KINDS[file] ?? SWITCHED_KINDS[file]
   if (bespoke) return bespoke
   const source = readFileSync(routeSourcePath(root, file), 'utf8')
   const archetype = routeArchetype(source)
@@ -160,7 +173,7 @@ const SHAPE_SCRIPTS: Partial<
   },
 }
 
-async function render(server: ViteDevServer, kind: Kind): Promise<string> {
+async function render(server: ViteDevServer, kind: RenderedKind): Promise<string> {
   const source = KIND_SOURCES[kind]
   const module = await server.ssrLoadModule(source.module)
   const component = module[source.component] as ComponentType
@@ -191,8 +204,11 @@ export function pageSkeletonHtml(): Plugin {
         server: { middlewareMode: true, hmr: false, ws: false },
       })
       try {
-        const kinds: Partial<Record<Kind, string>> = {}
-        const used = new Set<Kind>(['page', ...Object.values(routes)])
+        const kinds: Partial<Record<RenderedKind, string>> = {}
+        const used = new Set<RenderedKind>(['page'])
+        for (const kind of Object.values(routes))
+          if (kind === 'artifact') used.add('viewer').add('detail')
+          else used.add(kind)
         if (used.has('home')) used.add('home-classic')
         for (const kind of used) kinds[kind] = await render(server, kind)
         this.emitFile({

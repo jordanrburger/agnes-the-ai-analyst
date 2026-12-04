@@ -5627,6 +5627,51 @@ button.resource-chip:active {
   padding: 16px 24px;
 }
 
+.page-skeleton[data-kind='viewer'],
+.container--app-screen .page-skeleton[data-kind='viewer']:not([data-in-pane]) {
+  min-height: 0;
+  padding: 0;
+}
+
+.page-skeleton__viewer {
+  display: flex;
+  flex-direction: column;
+  height: calc(100dvh - var(--app-header-height, 0px) - var(--viewer-page-offset, 0px));
+  margin-top: var(--viewer-page-offset, 0px);
+  background: var(--ds-surface);
+}
+
+body:has(.view-as-banner) .page-skeleton__viewer {
+  --viewer-page-offset: 45px;
+}
+
+.page-skeleton__viewer-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--record-bar-height);
+  padding: 0 var(--space-3) 0 var(--space-2);
+  border-bottom: 1px solid var(--ds-border);
+  background: var(--ds-surface);
+}
+
+.page-skeleton__viewer-name {
+  flex: 0 1 160px;
+  min-width: 0;
+}
+
+.page-skeleton__viewer-actions {
+  display: flex;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
+.page-skeleton__viewer-canvas {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
 .page-skeleton__header {
   margin-top: 8px;
   padding-bottom: 22px;

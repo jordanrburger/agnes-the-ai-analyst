@@ -1784,6 +1784,25 @@ def test_page_skeleton_matches_the_home_layout_in_use(
     assert str(spa.page_skeleton("/dashboard")) == expected
 
 
+@pytest.mark.parametrize(("viewer", "expected"), [(True, "viewer"), (False, "detail")])
+def test_page_skeleton_matches_the_artifact_page_in_use(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, viewer: bool, expected: str
+) -> None:
+    skeletons = tmp_path / "page-skeleton.json"
+    skeletons.write_text(
+        json.dumps(
+            {
+                "routes": {"/artifacts/$artifact_id": "artifact"},
+                "kinds": {"page": "page", "viewer": "viewer", "detail": "detail"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(spa, "PAGE_SKELETON_PATH", skeletons)
+    monkeypatch.setattr(spa, "get_artifact_viewer_enabled", lambda: viewer)
+    assert str(spa.page_skeleton("/artifacts/{artifact_id}")) == expected
+
+
 def test_builder_links_open_the_agent_chat(seeded_app) -> None:
     from src.repositories import agents_repo
 
