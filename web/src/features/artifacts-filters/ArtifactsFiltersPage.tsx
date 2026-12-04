@@ -2025,7 +2025,9 @@ export function ArtifactsFiltersPage({
     </AskSearchField>
   ) : null
   const importMenu: OverflowMenuItem[] =
-    importOn && !isLibrary ? [{ label: 'Import knowledge', onSelect: () => setImportOpen(true) }] : []
+    importOn && !isLibrary
+      ? [{ label: 'Import knowledge', onSelect: () => setImportOpen(true) }]
+      : []
   const headerMenu: OverflowMenuItem[] = [
     ...(headerSearch
       ? [{ label: 'My watches', onSelect: () => router?.history.push(WATCHES_PATH) }]
