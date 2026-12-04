@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+[ "${GITHUB_ACTIONS:-}" = true ] || { echo "run this only in GitHub Actions (rc-ui-browsers.yml)" >&2; exit 2; }
+
 action="$1"
 version="$2"
 [[ "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::not a release version: ${version}" >&2; exit 1; }
@@ -24,7 +26,7 @@ digest_of() {
   out="$(mktemp)"
   err="$(mktemp)"
   if docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' > "${out}" 2> "${err}"; then
-    digest="$(jq -er .digest "${out}")"
+    digest="$(jq -er .digest "${out}")" || return 1
     [[ "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "$1 has no valid digest: ${digest}" >&2; return 1; }
     echo "${digest}"
     return 0
@@ -42,9 +44,9 @@ visibility() {
   out="$(mktemp)"
   status="$(curl --silent --show-error --connect-timeout 10 --max-time 30 --output "${out}" --write-out '%{http_code}' \
     -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" \
-    "${GITHUB_API_URL}/orgs/${GITHUB_REPOSITORY_OWNER}/packages/container/${RC_BROWSER_PACKAGE}")"
+    "${GITHUB_API_URL}/orgs/${GITHUB_REPOSITORY_OWNER}/packages/container/${RC_BROWSER_PACKAGE}")" || return 1
   case "${status}" in
-    200) jq -er .visibility "${out}" ;;
+    200) jq -er .visibility "${out}" || return 1 ;;
     404) echo absent ;;
     *) echo "the package API answered ${status}" >&2; return 1 ;;
   esac
@@ -83,12 +85,14 @@ case "${action}" in
       fi
     fi
     copy "${RC_BROWSER_REPOSITORY}:staging-${version}" "${source%:*}@${digest}"
-    [ "$(visibility)" = private ] || { echo "::error::the package ${RC_BROWSER_PACKAGE} is not private"; exit 1; }
-    [ "$(digest_of "${RC_BROWSER_REPOSITORY}:staging-${version}")" = "${digest}" ] \
-      || { echo "::error::the staging copy has another digest"; exit 1; }
+    after="$(visibility)"
+    [ "${after}" = private ] || { echo "::error::the package ${RC_BROWSER_PACKAGE} is ${after}, not private"; exit 1; }
+    staged="$(digest_of "${RC_BROWSER_REPOSITORY}:staging-${version}")"
+    [ "${staged}" = "${digest}" ] || { echo "::error::the staging copy is ${staged}, not ${digest}"; exit 1; }
     "${here}/browser_smoke.sh" "${RC_BROWSER_REPOSITORY}@${digest}"
     copy "${image}" "${RC_BROWSER_REPOSITORY}@${digest}"
-    [ "$(digest_of "${image}")" = "${digest}" ] || { echo "::error::${image} has another digest after publishing"; exit 1; }
+    published="$(digest_of "${image}")"
+    [ "${published}" = "${digest}" ] || { echo "::error::${image} is ${published} after publishing, not ${digest}"; exit 1; }
     echo "${image} published from ${source} (${digest})"
     ;;
   *)
