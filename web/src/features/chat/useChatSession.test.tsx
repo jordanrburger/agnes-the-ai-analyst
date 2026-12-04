@@ -338,8 +338,10 @@ it('keeps waiting messages a tab stored before the upgrade, and forgets them on 
   expect(readPending('c1').map((s) => s.id)).toEqual(['old'])
   expect(sessionStorage.getItem('agnes-chat-pending:c1')).toBeNull()
   expect(readPending('c1').map((s) => s.id)).toEqual(['old'])
+  sessionStorage.setItem('agnes-chat-pending:c2', JSON.stringify([]))
   forgetPending()
   expect(readPending('c1')).toEqual([])
+  expect(sessionStorage.getItem('agnes-chat-pending:c2')).toBeNull()
   const now = Date.now()
   const plain = { id: 'a', text: 'Hi', afterMessageId: null, unsent: false, at: now, plain: true }
   expect(resumable(plain, now)).toBe(true)

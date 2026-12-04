@@ -48,11 +48,13 @@ export const readPending = (chatId: string): PendingSubmit[] => {
 }
 
 export const forgetPending = () => {
-  try {
-    for (const stored of Object.keys(localStorage))
-      if (stored.startsWith(PREFIX)) localStorage.removeItem(stored)
-  } catch {
-    return
+  for (const store of [localStorage, sessionStorage]) {
+    try {
+      for (const stored of Object.keys(store))
+        if (stored.startsWith(PREFIX)) store.removeItem(stored)
+    } catch {
+      continue
+    }
   }
 }
 
