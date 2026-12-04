@@ -327,7 +327,8 @@ def test_a_message_and_the_end_of_its_step_are_stored_together_or_not_at_all(svc
             {"r": root, "u": OTHER},
         ).one()
     assert refused.state == "failed" and (rows, told) == (0, 0)
-    assert _steps(root)["ask"]["state"] != "succeeded"
+    failed = _steps(root)["ask"]
+    assert failed["state"] == "failed" and failed["decision"]["error"] == human_tasks.MESSAGE_NOT_STORED
     again = _root(activation)
     assert _tick(again).state == "succeeded" and _task(again)["state"] == "delivered"
     with pg_engine.connect() as conn:

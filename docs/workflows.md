@@ -1010,9 +1010,10 @@ state `delivered` (migration `261203_wf_task_delivered` adds it to `ck_workflow_
 `workflow_message` Inbox item, which is not in "Needs you", and the step's end are written in that one transaction
 (`finish_step`), so no state exists in which the message is delivered and the step is still open, or the step is
 done and the person was not told. When that transaction fails, nothing is stored: a lost database connection is
-retried with the tick like any other (`RETRIED_BY_THE_SWEEP`), any other error fails the run with its reason. The
-live push to the person's open pages happens after the commit (`StepDone.after_commit`) and is best effort. The
-run never waits, no `task_waiting`
+retried with the tick like any other (`RETRIED_BY_THE_SWEEP`), any other database error fails the step with a fixed
+reason (`StepNotStored`), never the database's own text. The Inbox item's text, which names the workflow, is read
+before the transaction, so the hook uses only the transaction's own connection. The live push to the person's open
+pages happens after the commit (`StepDone.after_commit`) and is best effort. The run never waits, no `task_waiting`
 event is queued and the row is neither listed by `/api/workflow-tasks` nor answerable (`409`). The assignee still
 opens it with `GET /api/workflow-tasks/{id}` and `/workflow-tasks/<id>`, which shows the text and that no answer is
 needed. The migration's downgrade

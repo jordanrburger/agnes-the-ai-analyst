@@ -8,6 +8,8 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
+from sqlalchemy.exc import DBAPIError, InterfaceError, OperationalError
+
 from src.job_priority import PERSON_STARTED
 from src.workflows.actions.common import digest_of
 from src.workflows.approvals import (
@@ -29,7 +31,7 @@ from src.workflows.engine.executors import (
     StepWaiting,
     registry,
 )
-from src.workflows.errors import InvalidAnswer, NotEligible, TaskClosed
+from src.workflows.errors import InvalidAnswer, NotEligible, StepNotStored, TaskClosed
 from src.workflows.shorthand import ShorthandError, compile_shorthand
 from src.workflows.task_parts import parts_fit
 
@@ -38,6 +40,7 @@ logger = logging.getLogger(__name__)
 TASK_KIND = "workflow_task"
 TASK_TARGET = "workflow_task"
 MESSAGE_KIND = "workflow_message"
+MESSAGE_NOT_STORED = "the message could not be put in the person's Inbox"
 DEFAULT_ANSWER_SCHEMA: dict[str, Any] = {"answer": "string"}
 MAX_TASK_CHARS = 10_000
 TASK_CUT_RESERVE = 200
@@ -158,27 +161,35 @@ class HumanStepExecutor:
             return StepFailed(error="the task text holds a NUL character")
         parts = ctx.resolved.get("task_parts")
         whole = len(rendered_task(ctx)) <= MAX_TASK_CHARS
+        body = notice_text(ctx, ctx.step_name)
         sent: dict[str, Any] = {}
 
         def store(conn: Any) -> None:
-            row, _ = repo.open_in(
-                conn,
-                root_run_id=ctx.root_run_id,
-                run_id=ctx.run_id,
-                step_run_id=ctx.step_run_id,
-                step_name=ctx.step_name,
-                assignee_user_id=assignee,
-                authority_epoch=ctx.authority_epoch,
-                task=text,
-                task_parts=parts if whole and parts_fit(parts, MAX_TASK_CHARS) else None,
-                output_schema={},
-                schema_digest=digest_of({}),
-                expires_at=_now() + approval_ttl(),
-                delivered=True,
-            )
-            sent.update(notice_payload(ctx, row))
-            if not notify.store_in(conn, assignee, sent):
-                raise LookupError("the person this message is for is no longer in Agnes")
+            try:
+                row, _ = repo.open_in(
+                    conn,
+                    root_run_id=ctx.root_run_id,
+                    run_id=ctx.run_id,
+                    step_run_id=ctx.step_run_id,
+                    step_name=ctx.step_name,
+                    assignee_user_id=assignee,
+                    authority_epoch=ctx.authority_epoch,
+                    task=text,
+                    task_parts=parts if whole and parts_fit(parts, MAX_TASK_CHARS) else None,
+                    output_schema={},
+                    schema_digest=digest_of({}),
+                    expires_at=_now() + approval_ttl(),
+                    delivered=True,
+                )
+                sent.update(notice_payload(ctx, row, body))
+                stored = notify.store_in(conn, assignee, sent)
+            except (OperationalError, InterfaceError):
+                raise
+            except DBAPIError as exc:
+                logger.warning("the message of workflow step %s could not be stored", ctx.step_run_id, exc_info=True)
+                raise StepNotStored(MESSAGE_NOT_STORED) from exc
+            if not stored:
+                raise StepNotStored(MESSAGE_NOT_STORED)
 
         def tell() -> None:
             if sent:
@@ -256,18 +267,22 @@ class HumanStepExecutor:
         workflow_human_tasks_repo().cancel_for_step(ctx.root_run_id, ctx.step_run_id)
 
 
-def notice_payload(ctx: StepContext, task: Mapping[str, Any]) -> dict[str, Any]:
+def notice_text(ctx: StepContext, step_name: str) -> str:
     from src.workflows.approvals import notice_context
 
+    context = notice_context(getattr(ctx, "artifact_id", None), step_name)
+    return context or f"Step {humanise_step(str(step_name))}"
+
+
+def notice_payload(ctx: StepContext, task: Mapping[str, Any], body: str | None = None) -> dict[str, Any]:
     label = " (test run)" if ctx.mode == "test" else ""
-    context = notice_context(getattr(ctx, "artifact_id", None), task["step_name"])
     message = task["state"] == "delivered"
     return {
         "kind": MESSAGE_KIND if message else TASK_KIND,
         "title": f"A workflow sent you a message{label}"
         if message
         else f"A workflow step waits for your answer{label}",
-        "body": context or f"Step {humanise_step(str(task['step_name']))}",
+        "body": body if body is not None else notice_text(ctx, task["step_name"]),
         "url": f"/workflow-tasks/{task['id']}",
         "event_key": f"workflow-task:{task['id']}:{task['state']}",
         "target_type": TASK_TARGET,

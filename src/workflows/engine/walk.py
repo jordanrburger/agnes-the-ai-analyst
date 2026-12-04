@@ -69,6 +69,7 @@ from src.workflows.errors import (
     OutcomeUnknown,
     PayloadConflict,
     RunCancelled,
+    StepNotStored,
     WorkflowPaused,
 )
 from src.workflows.expressions import references_in
@@ -638,7 +639,11 @@ class Walk:
             "cost_usd": str(outcome.cost_usd) if outcome.cost_usd is not None else None,
             "unverified_checks": self.unverified_checks(body),
         }
-        if self.finish(sr, "succeeded", done_decision, output, outcome.in_txn) and outcome.after_commit is not None:
+        try:
+            finished = self.finish(sr, "succeeded", done_decision, output, outcome.in_txn)
+        except StepNotStored as exc:
+            return self.fail_step(sr, exc.message)
+        if finished and outcome.after_commit is not None:
             outcome.after_commit()
         self.record_step(scope, name, "succeeded", output)
         return S.DONE
