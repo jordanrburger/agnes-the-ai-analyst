@@ -1,7 +1,7 @@
 ---
 title: Selling to the Agent Wallet
 summary: What an x402 service has to do so a {{ brand }} agent can find it, pay it and use the answer. For Merchants. Experimental.
-section: Building with Agnes
+section: Building with {{ brand }}
 order: 42
 requires: wallet
 ---

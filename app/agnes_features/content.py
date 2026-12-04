@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import dataclasses
 import functools
 import json
 import logging
@@ -11,7 +12,7 @@ from pathlib import Path
 from typing import Literal
 
 from app.agnes_features.availability import CAPABILITY_KEYS
-from app.agnes_features.diagram import mermaid_source, parse_diagram, parse_fields
+from app.agnes_features.diagram import mermaid_source, mm_text, parse_diagram, parse_fields
 
 log = logging.getLogger(__name__)
 
@@ -48,7 +49,7 @@ _CAPABILITY_KEY_RE = r"(?:\s+\[([a-z0-9_]+)\])?"
 _CARD_RE = re.compile(r"^\*\*(.+?)\*\*\s+·\s+(" + _BADGE_RE + r")" + _CAPABILITY_KEY_RE + r"\s+—\s+(.*)$", re.DOTALL)
 _REQ_LABEL_RE = re.compile(r"\*\*Requires:\*\*\s*")
 _REQ_PARA_RE = re.compile(r"^\*\*Requires:\*\*")
-_IN_AGNES_RE = re.compile(r"^\*\*In Agnes:\*\*\s*(.*)$", re.DOTALL)
+_IN_PRODUCT_RE = re.compile(r"^\*\*In \{\{ brand \}\}:\*\*\s*(.*)$", re.DOTALL)
 _STATUS_RE = re.compile(r"^>\s*\*\*Status:\*\*\s*(.*?)" + _CAPABILITY_KEY_RE + r"\s*$", re.DOTALL)
 _HEADING_RE = re.compile(r"^(#{1,6})\s+(.*?)\s*$")
 _ID_SUFFIX_RE = re.compile(r"\s*\{#([\w-]+)\}\s*$")
@@ -56,6 +57,8 @@ _LIST_RE = re.compile(r"^\s{0,3}[-*+]\s+|^\s{0,3}\d+[.)]\s+")
 _DIVIDER_RE = re.compile(r"^\*?\s*Below: for builders\s*\*?$")
 _LINK_ONLY_RE = re.compile(r"^\[([^\]]+)\]\(([^)\s]+)\)$")
 _COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
+BRAND_PLACEHOLDER = "{{ brand }}"
+DEFAULT_BRAND = "Agnes"
 _SPECIAL_FENCES = ("diagram", "screenshot")
 
 
@@ -291,7 +294,7 @@ def _parse_hero(hero_lines: list[str], is_overview: bool) -> _Hero:
         if a < consumed:
             continue
         text = _joined(hero_lines, a, b)
-        m_in = _IN_AGNES_RE.match(text)
+        m_in = _IN_PRODUCT_RE.match(text)
         m_st = _STATUS_RE.match(text)
         if kind == "para" and m_in:
             hero.location = m_in.group(1).strip()
@@ -485,7 +488,7 @@ def parse_page(slug: str, pillar: str | None, raw: str, media: dict[tuple[str, i
         else:
             m = _ID_SUFFIX_RE.search(heading)
             title = _ID_SUFFIX_RE.sub("", heading)
-            base = m.group(1) if m else _slugify(title)
+            base = m.group(1) if m else _slugify(title.replace(BRAND_PLACEHOLDER, DEFAULT_BRAND))
             section_id, n = base, 2
             while section_id in used_ids:
                 section_id = f"{base}-{n}"
@@ -534,8 +537,43 @@ def _capability_keys(pages: dict[str, PageContent]) -> set[str]:
     return keys
 
 
+def _with_brand(value: object, brand: str) -> object:
+    if isinstance(value, str):
+        from app.instance_config import fix_brand_articles
+
+        return (
+            fix_brand_articles(value.replace(BRAND_PLACEHOLDER, brand), brand) if BRAND_PLACEHOLDER in value else value
+        )
+    if isinstance(value, tuple):
+        return tuple(_with_brand(v, brand) for v in value)
+    if isinstance(value, DiagramSpec):
+        return dataclasses.replace(
+            value,
+            title=value.title.replace(BRAND_PLACEHOLDER, brand),
+            mermaid=value.mermaid.replace(BRAND_PLACEHOLDER, mm_text(brand)),
+            caption=value.caption.replace(BRAND_PLACEHOLDER, brand),
+        )
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return dataclasses.replace(
+            value, **{f.name: _with_brand(getattr(value, f.name), brand) for f in dataclasses.fields(value)}
+        )
+    return value
+
+
+def _branded_page(page: PageContent, brand: str) -> PageContent:
+    branded = _with_brand(page, brand)
+    assert isinstance(branded, PageContent)
+    return branded
+
+
+def _brand() -> str:
+    from app.instance_config import get_instance_brand_short
+
+    return get_instance_brand_short()
+
+
 @functools.cache
-def load_pages() -> dict[str, PageContent]:
+def _raw_pages() -> dict[str, PageContent]:
     media = _load_media()
     pages: dict[str, PageContent] = {}
     for spec in CATALOG:
@@ -545,6 +583,15 @@ def load_pages() -> dict[str, PageContent]:
     if unknown:
         raise ValueError(f"agnes features: unknown capability key(s) in the pages: {', '.join(unknown)}")
     return pages
+
+
+@functools.lru_cache(maxsize=4)
+def _branded_pages(brand: str) -> dict[str, PageContent]:
+    return {slug: _branded_page(page, brand) for slug, page in _raw_pages().items()}
+
+
+def load_pages() -> dict[str, PageContent]:
+    return _branded_pages(_brand())
 
 
 def get_page(slug: str) -> PageContent | None:
@@ -572,7 +619,7 @@ def _split_link(link: str) -> tuple[str | None, str | None]:
 
 
 @functools.cache
-def load_news() -> NewsEdition:
+def _raw_news() -> NewsEdition:
     doc = json.loads(NEWS_PATH.read_text(encoding="utf-8"))
     entries = []
     for e in doc["entries"]:
@@ -604,6 +651,19 @@ def load_news() -> NewsEdition:
     )
 
 
+@functools.lru_cache(maxsize=4)
+def _branded_news(brand: str) -> NewsEdition:
+    branded = _with_brand(_raw_news(), brand)
+    assert isinstance(branded, NewsEdition)
+    return branded
+
+
+def load_news() -> NewsEdition:
+    return _branded_news(_brand())
+
+
 def clear_caches() -> None:
-    load_pages.cache_clear()
-    load_news.cache_clear()
+    _raw_pages.cache_clear()
+    _branded_pages.cache_clear()
+    _raw_news.cache_clear()
+    _branded_news.cache_clear()

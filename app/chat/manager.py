@@ -5365,7 +5365,7 @@ class ChatManager:
                 raise
             prepared_session = copy.deepcopy(session)
             session_dir = await self._run_workspace_preparation(
-                session, lambda: self._prepare_user_session_dir(prepared_session, designer_prof)
+                session, lambda: self._prepare_user_session_dir(prepared_session, designer_prof), threaded=True
             )
             live.session_dir = session_dir
             return session_dir
@@ -5377,7 +5377,7 @@ class ChatManager:
         )
         prepared_session = copy.deepcopy(session)
         session_dir = await self._run_workspace_preparation(
-            session, lambda: self._prepare_user_session_dir(prepared_session, prof)
+            session, lambda: self._prepare_user_session_dir(prepared_session, prof), threaded=True
         )
         live.session_dir = session_dir
         live.companion_fingerprint = resolution.pin_fingerprint
@@ -7405,7 +7405,7 @@ class ChatManager:
             elif session_dir is None:
                 prepared_session = copy.deepcopy(session)
                 session_dir = await self._run_workspace_preparation(
-                    session, lambda: self._prepare_user_session_dir(prepared_session)
+                    session, lambda: self._prepare_user_session_dir(prepared_session), threaded=True
                 )
         tool_fingerprint = await asyncio.to_thread(_current_tool_fingerprint, session.agent_id)
         try:
@@ -7588,7 +7588,7 @@ class ChatManager:
         else:
             prepared_session = copy.deepcopy(session)
             session_dir = await self._run_workspace_preparation(
-                session, lambda: self._prepare_user_session_dir(prepared_session, ensure=True)
+                session, lambda: self._prepare_user_session_dir(prepared_session, ensure=True), threaded=True
             )
         live = LiveSession(
             chat_id=chat_id,

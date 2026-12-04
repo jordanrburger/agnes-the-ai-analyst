@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import logging
 import os
 import re
@@ -1365,6 +1366,65 @@ def update_workspace_from_template(
     )
 
 
+BRAND_PLACEHOLDERS = ("{{ brand }}", "{{ instance.brand }}")
+HOOK_BRAND_LINE = re.compile(r'^BRAND = "[^"\n]*"$', re.MULTILINE)
+BRANDED_SUFFIXES = frozenset({".md", ".py"})
+
+
+FRONTMATTER = re.compile(r"\A---\n(.*?\n)---\n", re.DOTALL)
+FRONTMATTER_FIELD = re.compile(r"^(?P<key>[\w-]+): (?P<value>.*)$")
+
+
+def _fill_brand(text: str, brand: str) -> str:
+    from app.instance_config import fix_brand_articles
+
+    filled = text
+    for placeholder in BRAND_PLACEHOLDERS:
+        filled = filled.replace(placeholder, brand)
+    return fix_brand_articles(filled, brand)
+
+
+def _reads_back_as(value: str) -> bool:
+    import yaml
+
+    try:
+        return yaml.safe_load(f"field: {value}") == {"field": value}
+    except yaml.YAMLError:
+        return False
+
+
+def _brand_frontmatter_line(line: str, brand: str) -> str:
+    field = FRONTMATTER_FIELD.match(line)
+    if field is None or not any(placeholder in line for placeholder in BRAND_PLACEHOLDERS):
+        return _fill_brand(line, brand)
+    value = _fill_brand(field["value"], brand)
+    shown = value if _reads_back_as(value) else json.dumps(value, ensure_ascii=False)
+    return f"{field['key']}: {shown}"
+
+
+def _brand_frontmatter(text: str, brand: str) -> str:
+    header = FRONTMATTER.match(text)
+    if header is None:
+        return _fill_brand(text, brand)
+    lines = "\n".join(_brand_frontmatter_line(line, brand) for line in header[1].split("\n"))
+    return f"---\n{lines}---\n{_fill_brand(text[header.end() :], brand)}"
+
+
+def brand_template_text(text: str, brand: str) -> str:
+    return _brand_frontmatter(HOOK_BRAND_LINE.sub(lambda _m: f"BRAND = {json.dumps(brand)}", text), brand)
+
+
+def copy_branded_file(src: str | Path, dst: str | Path) -> None:
+    from app.instance_config import get_instance_brand_short
+
+    if Path(src).suffix not in BRANDED_SUFFIXES:
+        shutil.copy2(src, dst)
+        return
+    text = Path(src).read_text(encoding="utf-8")
+    Path(dst).write_text(brand_template_text(text, get_instance_brand_short()), encoding="utf-8")
+    shutil.copystat(src, dst)
+
+
 def initialize_default_workspace(
     workspace: Path,
     *,
@@ -1387,7 +1447,7 @@ def initialize_default_workspace(
         dst = workspace / rel
         (overwritten if dst.exists() else created).append(str(rel))
         dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, dst)
+        copy_branded_file(src, dst)
 
     write_sentinel(
         workspace,

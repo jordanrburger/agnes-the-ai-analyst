@@ -1,6 +1,6 @@
 ---
 title: "Admin guide: built-in jobs"
-summary: The jobs Agnes runs on its own schedule, where admins see their last runs, and which ones alert in the Inbox when they fail.
+summary: The jobs {{ brand }} runs on its own schedule, where admins see their last runs, and which ones alert in the Inbox when they fail.
 section: For admins
 order: 56
 audience: admin

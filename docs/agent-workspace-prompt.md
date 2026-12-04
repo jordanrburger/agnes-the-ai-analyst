@@ -74,6 +74,7 @@ PUT validation time, so the admin is notified immediately.
 |---|---|---|
 | `instance.name` | string | `instance.name` from `instance.yaml` |
 | `instance.subtitle` | string | `instance.subtitle` from `instance.yaml` |
+| `instance.brand` | string | The short product name (`get_instance_brand_short()`), `Agnes` by default |
 | `server.url` | string | The address the `agnes` CLI uses to reach the server. In a Docker chat sandbox it is the internal address (`AGNES_INTERNAL_URL`, e.g. `http://app:8000`), which no browser can open, so never link a person to it |
 | `server.hostname` | string | Host part of `server.url` only |
 | `server.public_url` | string | The instance's public URL (`PUBLIC_URL`, then `server.public_url` in `instance.yaml`, then `AGNES_BASE_URL` / `SERVER_URL`). Use it for every link shown to a person. Empty in a chat sandbox when none is set; a laptop render (`agnes init`) falls back to `server.url` |

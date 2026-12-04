@@ -1,7 +1,7 @@
 ---
 title: "Collaborative Sessions: one session, several people, each with their own harness"
 summary: Promote a conversation of yours into a session other people join, each lending a read-only part of their harness under their own guard rails.
-section: Building with Agnes
+section: Building with {{ brand }}
 order: 16
 requires: collaborative_sessions
 ---
@@ -104,4 +104,4 @@ Read and write in the main session or a member session with `agnes channel messa
 
 ## From your AI assistant
 
-An AI assistant connected to Agnes over MCP can only read for you: your sessions and the invitations waiting for you (`collaborative_sessions_list`), one session (`collaborative_session_get`), your guard rails in a session (`collaborative_session_guard_rails_get`) and the guard-rail questions asked of you (`collaborative_session_questions`). It reads as you, with your access. Promoting a conversation, inviting people, accepting or declining an invitation, changing your guard rails and answering a guard-rail question are yours to do, with `agnes collab …`: accepting with guard rails, and answering a question, is your approval, and an assistant never gives it for you.
+An AI assistant connected to {{ brand }} over MCP can only read for you: your sessions and the invitations waiting for you (`collaborative_sessions_list`), one session (`collaborative_session_get`), your guard rails in a session (`collaborative_session_guard_rails_get`) and the guard-rail questions asked of you (`collaborative_session_questions`). It reads as you, with your access. Promoting a conversation, inviting people, accepting or declining an invitation, changing your guard rails and answering a guard-rail question are yours to do, with `agnes collab …`: accepting with guard rails, and answering a question, is your approval, and an assistant never gives it for you.

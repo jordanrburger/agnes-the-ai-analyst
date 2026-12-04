@@ -1,6 +1,6 @@
-# Agnes
+# {{ brand }}
 
-**In Agnes:** the whole product
+**In {{ brand }}:** the whole product
 
 Checkable answers from company data, within the access you control.
 
@@ -15,10 +15,10 @@ Checkable answers from company data, within the access you control.
 Ask about your company's information and get answers you can check, hand recurring work to agents, and share results, all within the access your company controls.
 
 ```diagram
-title: Where Agnes sits
+title: Where {{ brand }} sits
 kind: context
-nodes: Company systems (Keboola, BigQuery, Databricks, Snowflake, Jira, SharePoint, MCP servers); Agnes (catalog, definitions, knowledge, skills, agents, artifacts, apps, access rules, audit); People; Their AI tools (web chat, Slack, Claude, ChatGPT, Cursor, Claude Code, Codex, CLI); AI model provider
-edges: Company systems -> Agnes: data and documents; Agnes -> AI model provider: requests, key added on the server; Agnes -> Their AI tools: only what each person is granted; People -> Their AI tools: questions and tasks
+nodes: Company systems (Keboola, BigQuery, Databricks, Snowflake, Jira, SharePoint, MCP servers); {{ brand }} (catalog, definitions, knowledge, skills, agents, artifacts, apps, access rules, audit); People; Their AI tools (web chat, Slack, Claude, ChatGPT, Cursor, Claude Code, Codex, CLI); AI model provider
+edges: Company systems -> {{ brand }}: data and documents; {{ brand }} -> AI model provider: requests, key added on the server; {{ brand }} -> Their AI tools: only what each person is granted; People -> Their AI tools: questions and tasks
 caption: An admin connects your systems once. Each person, and each AI tool they use, gets only what that person is granted.
 ```
 
@@ -26,9 +26,9 @@ caption: An admin connects your systems once. Each person, and each AI tool they
 
 ### Ask and find {#ask}
 
-- **[Chat with Agnes](/features/ask-agnes)** · Admin turns on [chat] — Ask in plain language in the web chat or Slack; attach files, get charts back.
+- **[Chat with {{ brand }}](/features/ask-agnes)** · Admin turns on [chat] — Ask in plain language in the web chat or Slack; attach files, get charts back.
 - **[Company data and access](/features/company-data)** · Available — Find the data you may use in the **Library**.
-- **[Metrics and business definitions](/features/metrics)** · Available — Agreed meanings of "revenue" or "churn"; agents are instructed to use them, and Agnes warns, without blocking, when a query seems to break one.
+- **[Metrics and business definitions](/features/metrics)** · Available — Agreed meanings of "revenue" or "churn"; agents are instructed to use them, and {{ brand }} warns, without blocking, when a query seems to break one.
 - **[Company knowledge](/features/company-knowledge)** · Available — Company rules every agent knows, and documents searchable by meaning.
 
 ### Automate {#automate}
@@ -38,24 +38,24 @@ caption: An admin connects your systems once. Each person, and each AI tool they
 ### Share and build {#share}
 
 - **[Publish and collaborate](/features/artifacts)** · Admin turns on [artifacts] — A document with one stable link, versions and passage comments.
-- **[Data apps](/features/data-apps)** · Admin turns on [data_apps] — Describe a dashboard, form or small tool; Agnes builds and hosts it.
+- **[Data apps](/features/data-apps)** · Admin turns on [data_apps] — Describe a dashboard, form or small tool; {{ brand }} builds and hosts it.
 - **[Skills and plugins](/features/skills-and-plugins)** · Available — Write down once how your team works; your agents follow it.
 
 ### Use it your way and stay in control {#control}
 
-- **[Connect your own tools](/features/your-tools)** · Available — Use Agnes from Claude, ChatGPT, Cursor, Claude Code, Codex or the terminal.
+- **[Connect your own tools](/features/your-tools)** · Available — Use {{ brand }} from Claude, ChatGPT, Cursor, Claude Code, Codex or the terminal.
 - **[Governance, privacy and cost](/features/governance)** · Available — Groups and grants, approvals, an audit log and cost per person.
 
 ### Experimental {#experimental}
 
 - **[Agents that can pay](/features/agent-wallet)** · Experimental [wallet] — An agent buys a paid data service within a budget a person set.
-- **[Call an agent](/features/ask-agnes)** · Experimental [voice_calls] — Talk to an agent by browser or phone. [Chat with Agnes](/features/ask-agnes)
+- **[Call an agent](/features/ask-agnes)** · Experimental [voice_calls] — Talk to an agent by browser or phone. [Chat with {{ brand }}](/features/ask-agnes)
 
 ### Help and getting started {#help}
 
 - **[Getting started](/documentation/getting-started)** · Available — A checklist of your first steps.
 - **[Documentation](/documentation)** · Available — The user guide at `/documentation`; the chat answers "how do I…?" from it.
-- **[What's new](/features/whats-new)** · Available — A timeline of what changed in Agnes, by feature area and period; the formal changelog of your version stays at `/whats-new`. Your admins' **News** page: Admin turns on.
+- **[What's new](/features/whats-new)** · Available — A timeline of what changed in {{ brand }}, by feature area and period; the formal changelog of your version stays at `/whats-new`. Your admins' **News** page: Admin turns on.
 - **[Report a problem](/features/governance)** · Admin turns on [issue_reports] — Report from the Help menu, follow it in **My reports**. **Requires:** Postgres app-state.
 
 
@@ -100,11 +100,11 @@ caption: One link, the current version, and comments on the exact passage.
 
 ## Who it is for {#who}
 
-Business users start with [Chat with Agnes](/features/ask-agnes), analysts with [Connect your own tools](/features/your-tools), admins with [Governance, privacy and cost](/features/governance), developers with the [technical deep dive](/features/technical).
+Business users start with [Chat with {{ brand }}](/features/ask-agnes), analysts with [Connect your own tools](/features/your-tools), admins with [Governance, privacy and cost](/features/governance), developers with the [technical deep dive](/features/technical).
 
 ## What's new, September–October 2026 {#new}
 
-Since September: Artifacts with live data (Admin turns on), agents started by signed webhooks (Admin turns on), a catalog of about 75 tool servers, a **Needs you** notification inbox and Codex support (Available), voice calls and agents that can pay (Experimental). Every change since 1 August, filterable by period and theme: [What's new in Agnes](/features/whats-new).
+Since September: Artifacts with live data (Admin turns on), agents started by signed webhooks (Admin turns on), a catalog of about 75 tool servers, a **Needs you** notification inbox and Codex support (Available), voice calls and agents that can pay (Experimental). Every change since 1 August, filterable by period and theme: [What's new in {{ brand }}](/features/whats-new).
 
 ## How to read the status {#status}
 

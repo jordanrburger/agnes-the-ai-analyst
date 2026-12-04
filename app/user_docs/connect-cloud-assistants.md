@@ -1,7 +1,7 @@
 ---
 title: Connecting Claude Desktop, Claude.ai, ChatGPT and Gemini Enterprise
 summary: Add {{ brand }} as a connector to an assistant that runs in its vendor's cloud.
-section: Using Agnes in your tools
+section: Using {{ brand }} in your tools
 order: 11
 requires: mcp_connector_ui
 ---

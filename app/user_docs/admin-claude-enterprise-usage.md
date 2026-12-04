@@ -112,7 +112,7 @@ user with no session telemetry ranks too. A person with seat data carries a
 "Claude Enterprise" badge, and a line under their tokens says how many of them
 are Claude Enterprise (seat) tokens. Team totals include it. Active days are the
 larger of the telemetry days and the seat days, so they are a lower bound for
-someone with both. Seat users without an Agnes account are not on the
+someone with both. Seat users without an {{ brand }} account are not on the
 leaderboard.
 
 With the row rule from the setup above, everyone sees only their own seat and
