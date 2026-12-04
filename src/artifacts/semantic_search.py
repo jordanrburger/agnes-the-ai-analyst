@@ -13,8 +13,10 @@ from typing import Any
 
 import sqlalchemy as sa
 
-from src.artifacts import search_mirror
+from src.artifacts import search_cache, search_mirror
 from src.artifacts.search_models import (
+    EmbeddingsConfig,
+    RerankerConfig,
     SearchModelError,
     SearchModelSkipped,
     deadline_ms,
@@ -80,6 +82,14 @@ class SearchOutcome:
     stages: dict[str, float] = field(default_factory=dict)
     stats: dict[str, float] = field(default_factory=dict)
     word_search: Future[list[dict[str, Any]]] | None = None
+
+
+@dataclass
+class _Ranking:
+    fused: list[str]
+    by_id: dict[str, Any]
+    reranked: bool
+    stats: dict[str, float]
 
 
 _WORD_THREADS = threading.BoundedSemaphore(2)
@@ -214,6 +224,18 @@ def _budget_ms(deadline: float) -> int:
     return remaining
 
 
+def _cached_scores(reranker: RerankerConfig, query: str, documents: list[str], deadline: float) -> list[float]:
+    keys = [search_cache.key(reranker, query, document) for document in documents]
+    scores = [search_cache.scores.get(key) for key in keys]
+    missing = [i for i, score in enumerate(scores) if score is None]
+    if missing:
+        found = rerank(reranker, query, [documents[i] for i in missing], deadline)
+        for i, score in zip(missing, found, strict=True):
+            scores[i] = score
+            search_cache.scores.put(keys[i], score)
+    return scores
+
+
 def _rerank_document(title: str, sections: list[dict[str, Any]], fallback: str, cap: int) -> str:
     passages = [s["text"][:cap] for s in sections[:2] if s.get("text")] or [fallback[:cap]]
     if len(passages) > 1 and len(passages[0]) + len(passages[1]) > cap:
@@ -246,7 +268,7 @@ def _reranked(
             _rerank_document(title, found.get("sections") or [], row.get("head_summary") or "", reranker.passage_chars)
         )
     try:
-        scores = rerank(reranker, query, documents, deadline - HYDRATION_RESERVE_MS / 1000)
+        scores = _cached_scores(reranker, query, documents, deadline - HYDRATION_RESERVE_MS / 1000)
     except SearchModelSkipped as exc:
         log.info("artifacts: re-ranking skipped: %s", exc)
         outcome.partial = True
@@ -304,7 +326,7 @@ def _section_reranked(
         return {}
     documents = [window["text"][: reranker.passage_chars] for window in windows]
     try:
-        scores = rerank(reranker, query, documents, deadline - HYDRATION_RESERVE_MS / 1000)
+        scores = _cached_scores(reranker, query, documents, deadline - HYDRATION_RESERVE_MS / 1000)
     except SearchModelSkipped as exc:
         log.info("artifacts: section re-ranking skipped: %s", exc)
         outcome.partial = True
@@ -369,33 +391,19 @@ def _addressed(artifacts: Any, actor: Any, hits: list[Any], deadline: float, out
     return projection.dropped | unverified(hits)
 
 
-def _semantic(
-    artifacts: Any,
-    actor: Any,
+def _rank(
+    repo: Any,
+    uid: str,
     *,
-    q: str,
-    limit: int,
-    offset: int,
-    list_kwargs: dict[str, Any],
+    query: str,
+    config: EmbeddingsConfig,
+    sections: Any,
+    filters: dict[str, Any],
     deadline: float,
     outcome: SearchOutcome,
-) -> None:
-    from app.artifacts.access import human_id
-    from src.artifacts.result_address import Hit
-    from src.repositories import artifact_search_sections_repo
+) -> _Ranking:
     from src.repositories.artifact_search_sections_pg import vector_literal
 
-    repo = artifacts.repo
-    uid = human_id(actor)
-    config = embeddings_config()
-    if config is None:
-        raise SearchModelError("embeddings are not configured")
-    sections = artifact_search_sections_repo()
-    if list_kwargs.get("status") == "trashed":
-        raise SearchModelError("semantic search covers live artifacts only")
-    filters = {k: v for k, v in list_kwargs.items() if k != "opens_for_all"}
-    filters["include_trashed"] = False
-    query = q.strip()
     with bounded_statements(_budget_ms(deadline)):
         with _timed(outcome, "setup"):
             in_database = sections.vector_enabled()
@@ -474,14 +482,74 @@ def _semantic(
             reordered = _reranked(query, fused, by_id, lexical, deadline, outcome)
         if reordered is not None:
             fused = reordered
-        page_ids = fused[offset : offset + limit]
+        outcome.stats["dimensions"] = config.dimensions
+        outcome.stats["candidates"] = len(fused)
+    return _Ranking(
+        fused=fused,
+        by_id={artifact_id: by_id[artifact_id] for artifact_id in fused if artifact_id in by_id},
+        reranked=reordered is not None,
+        stats=dict(outcome.stats),
+    )
+
+
+def _semantic(
+    artifacts: Any,
+    actor: Any,
+    *,
+    q: str,
+    limit: int,
+    offset: int,
+    list_kwargs: dict[str, Any],
+    deadline: float,
+    outcome: SearchOutcome,
+) -> None:
+    from app.artifacts.access import human_id
+    from src.artifacts.result_address import Hit
+    from src.repositories import artifact_search_sections_repo
+
+    repo = artifacts.repo
+    uid = human_id(actor)
+    config = embeddings_config()
+    if config is None:
+        raise SearchModelError("embeddings are not configured")
+    sections = artifact_search_sections_repo()
+    if list_kwargs.get("status") == "trashed":
+        raise SearchModelError("semantic search covers live artifacts only")
+    filters = {k: v for k, v in list_kwargs.items() if k != "opens_for_all"}
+    filters["include_trashed"] = False
+    query = q.strip()
+    key = search_cache.key(
+        uid,
+        query,
+        config,
+        reranker_config(),
+        _pages_enabled(),
+        sorted((k, sorted(v) if isinstance(v, (set, frozenset, list, tuple)) else v) for k, v in list_kwargs.items()),
+    )
+    ranking = search_cache.rankings.get(key) if offset else None
+    if ranking is None:
+        ranking = _rank(
+            repo,
+            uid,
+            query=query,
+            config=config,
+            sections=sections,
+            filters=filters,
+            deadline=deadline,
+            outcome=outcome,
+        )
+        if not outcome.partial:
+            search_cache.rankings.put(key, ranking)
+    else:
+        outcome.stats.update(ranking.stats)
+    by_id = ranking.by_id
+    page_ids = ranking.fused[offset : offset + limit]
+    with bounded_statements(_budget_ms(deadline)):
         with _timed(outcome, "section_rerank"):
             chosen = _section_reranked(query, page_ids[:SECTION_RERANK_RESULTS], by_id, deadline, outcome)
         outcome.mode = SEMANTIC
-        outcome.reranked = reordered is not None
-        outcome.total = len(fused)
-        outcome.stats["dimensions"] = config.dimensions
-        outcome.stats["candidates"] = len(fused)
+        outcome.reranked = ranking.reranked
+        outcome.total = len(ranking.fused)
         if not page_ids:
             return
         _budget_ms(deadline)

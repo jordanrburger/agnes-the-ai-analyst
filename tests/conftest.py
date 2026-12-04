@@ -755,6 +755,9 @@ def _reset_module_caches():
     Pre-existing flakiness; surfaced by issue #160 PR #168 shifting the
     test bucket distribution on xdist worker gw2.
     """
+    search_cache = sys.modules.get("src.artifacts.search_cache")
+    if search_cache is not None:
+        search_cache.clear()
     try:
         import app.instance_config as _ic
 

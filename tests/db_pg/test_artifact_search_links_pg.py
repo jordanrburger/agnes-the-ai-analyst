@@ -1146,6 +1146,56 @@ def test_the_conversion_is_pending_only_for_an_array_column_that_can_become_a_ve
     assert ArtifactSearchSectionsPgRepository(Engine()).vector_pending() is pending
 
 
+def test_a_next_page_and_a_repeated_search_reuse_work_but_never_access(
+    state_backend, seeded_app_both, array_sections, monkeypatch
+):
+    _skip_unless_pg(state_backend)
+    from src.artifacts import section_vectors, semantic_search
+    from src.artifacts.search_models import RerankerConfig
+
+    embedded: list[str] = []
+    reranked: list[str] = []
+    start = semantic_search.start_query_embedding
+
+    def embedding(cfg, query, deadline):
+        embedded.append(query)
+        return start(cfg, query, deadline)
+
+    def rerank(cfg, query, documents, deadline):
+        reranked.extend(documents)
+        return [float(len(documents) - i) for i in range(len(documents))]
+
+    reranker = RerankerConfig(url="", model="m", prompt_template="none", timeout_ms=300, top_n=20)
+    monkeypatch.setattr(semantic_search, "start_query_embedding", embedding)
+    monkeypatch.setattr(semantic_search, "reranker_config", lambda: reranker)
+    monkeypatch.setattr(semantic_search, "rerank", rerank)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    for title in ("One", "Two"):
+        assert run_index_job({"artifact_id": _create(c, me, title, "capybara")["id"]}) == {"status": "indexed"}
+    sections, config = array_sections
+    section_vectors.load(sections, config.fingerprint, config.dimensions)
+
+    def page(offset, headers=me):
+        body = c.get("/api/artifacts", params={"q": "capybara", "limit": 1, "offset": offset}, headers=headers).json()
+        assert body["search_mode"] == "semantic" and body["total"] >= 1, body
+        return [row["id"] for row in body["data"]]
+
+    first = page(0)
+    asked = len(reranked)
+    second = page(1)
+    assert len(second) == 1 and second != first
+    assert (len(embedded), len(reranked)) == (1, asked)
+
+    assert page(0) == first
+    assert (len(embedded), len(reranked)) == (2, asked)
+
+    assert c.delete(f"/api/artifacts/{second[0]}", headers=me).status_code == 204
+    assert page(1) == []
+
+    c.get("/api/artifacts", params={"q": "capybara", "offset": 1}, headers=_auth(seeded_app_both["admin_token"]))
+    assert len(embedded) == 3
+
+
 def test_a_reranked_search_reports_how_many_results_the_reranker_reread(monkeypatch):
     import time
 

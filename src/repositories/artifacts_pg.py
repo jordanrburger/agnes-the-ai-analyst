@@ -284,7 +284,7 @@ _FOLD_TABLE = str.maketrans(_ACCENTED, _UNACCENTED)
 
 
 def _folded(column: str) -> str:
-    return f"translate({column}, :acc, :unacc)"
+    return f"(CASE WHEN {column} ~ ('[' || :acc || ']') THEN translate({column}, :acc, :unacc) ELSE {column} END)"
 
 
 #: Ordering for "the strongest level these groups give me".
