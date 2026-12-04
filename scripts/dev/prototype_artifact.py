@@ -65,7 +65,8 @@ LIST_ROWS = (
     "#agnes-spa .split-view__column--list :is([role=option], .list-row__main, a[href], "
     "button:not([aria-expanded])):not(.list-pane-header *)"
 )
-LIST_VIEWS = "#agnes-spa .split-view__column--list [role=radio]"
+LIST_COLUMN = "#agnes-spa .split-view__column--list"
+LIST_VIEWS = f"{LIST_COLUMN} [role=radio]"
 MAX_ROWS = 48
 READ_METHODS = ("GET", "HEAD", "OPTIONS")
 PLACEHOLDER_TOKEN = "prototype"
@@ -323,7 +324,9 @@ def answer_body(context: Any, response: Any) -> bytes | None:
     if request.method not in READ_METHODS:
         return None
     try:
-        again = context.request.get(response.url, headers={"accept": request.headers.get("accept", "*/*")})
+        again = context.request.get(
+            response.url, headers={"accept": request.headers.get("accept", "*/*")}, timeout=15_000
+        )
         return again.body() if again.status == response.status else None
     except Exception:
         return None
@@ -334,9 +337,20 @@ def here(page: Any) -> str:
     return landed.path + (f"?{landed.query}" if landed.query else "")
 
 
+def wait_for_rows(page: Any) -> None:
+    if not page.locator(LIST_COLUMN).count():
+        return
+    try:
+        page.wait_for_selector(LIST_ROWS, state="attached", timeout=15_000)
+    except Exception:
+        return
+    settle(page)
+
+
 def show_list(page: Any, base: str, screen: str, view: int | None) -> None:
     page.goto(urljoin(base, screen), wait_until="load", timeout=60_000)
     settle(page)
+    wait_for_rows(page)
     if view is None:
         return
     try:
@@ -344,6 +358,7 @@ def show_list(page: Any, base: str, screen: str, view: int | None) -> None:
     except Exception:
         return
     settle(page)
+    wait_for_rows(page)
 
 
 def open_view_rows(page: Any, base: str, screen: str, view: int | None) -> list[str]:
@@ -372,7 +387,10 @@ def open_rows(page: Any, base: str, screen: str) -> list[str]:
     views = page.locator(LIST_VIEWS).count()
     opened: list[str] = []
     for view in range(views) if views else [None]:
-        opened += [d for d in open_view_rows(page, base, screen, view) if d not in opened]
+        try:
+            opened += [d for d in open_view_rows(page, base, screen, view) if d not in opened]
+        except Exception as error:
+            print(f"prototype: could not open every row of {screen}: {str(error).splitlines()[0]}")
     return opened
 
 
