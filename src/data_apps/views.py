@@ -848,7 +848,6 @@ def _parse_trust(
             raise _invalid("trust_tab_unknown", tab=tab)
     for tab in links:
         if tab and tab in tabs:
-            # The page that explains a failure can't itself be covered by the stop.
             raise _invalid("trust_invalid", field="tabs", tab=tab, reason="details_tab and sources_tab stay uncovered")
     month = raw.get("month_parameter", "")
     if not isinstance(month, str) or (month and not _PARAM_NAME.fullmatch(month)):

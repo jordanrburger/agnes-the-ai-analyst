@@ -24,10 +24,6 @@ function LinkButton({
   )
 }
 
-/**
- * The bar above an app page whose month data is old, or shown although it isn't ready. It can't be
- * closed: it goes once the app's check says the data is fine.
- */
 export function TrustBar({ view, hrefs }: { view: TrustView; hrefs: Hrefs }) {
   if (view.kind !== 'stale' && view.kind !== 'not_ready') return null
   const stale = view.kind === 'stale'
@@ -52,7 +48,6 @@ export function TrustBar({ view, hrefs }: { view: TrustView; hrefs: Hrefs }) {
   )
 }
 
-/** The stop that covers an app page whose month isn't ready, like the page's own "isn't answering" state. */
 export function TrustStop({
   view,
   hrefs,

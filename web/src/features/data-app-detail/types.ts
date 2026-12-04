@@ -195,7 +195,6 @@ export interface AgentAccess {
   tabs: AgentAccessTab[]
   actions?: AgentAccessAction[]
   ui_targets?: unknown[]
-  /** The pages the app's data check covers, the parameter carrying the month on screen and where to send people. */
   trust?: AgentAccessTrust | null
 }
 

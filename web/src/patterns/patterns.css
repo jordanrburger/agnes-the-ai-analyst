@@ -13164,7 +13164,6 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   gap: 4px;
 }
 
-/* An app page's data check (TrustBar): the tag then one line, in the flag bar's frame. */
 .trust-bar {
   align-items: center;
 }
@@ -13182,7 +13181,6 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   flex: none;
 }
 
-/* An app page under a data check: the frame keeps running beneath the cover while it shows. */
 .trust-host {
   position: relative;
   display: flex;
@@ -13209,7 +13207,6 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   background: var(--ds-surface);
 }
 
-/* The Not ready stop (TrustStop): the message, then what failed, read left to right. */
 .trust-stop {
   display: flex;
   flex-direction: column;

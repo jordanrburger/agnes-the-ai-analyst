@@ -882,7 +882,6 @@ TRUST_REASONS_MAX = 3
 TRUST_TEXT_MAX = 200
 TRUST_LIST_MAX = 200
 _CURRENCY_SYMBOLS = {"CZK": "Kč", "EUR": "€", "USD": "$", "GBP": "£"}
-# Plain digits, optional thousands commas and a decimal point; anything else (1.234,56) isn't guessed at.
 _TB_DETAIL = re.compile(r"difference\s+(-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?![\d.]|,\d)", re.IGNORECASE)
 _COMPLETENESS_DETAIL = re.compile(r"(\d+)\s+missing\s+of\s+(\d+)", re.IGNORECASE)
 
@@ -924,7 +923,6 @@ def _check_reason(check: Mapping[str, Any], trust: TrustDeclaration) -> str:
         if found:
             return f"{found.group(1)} of {found.group(2)} expected {what} are missing."
     label = _readable(name) if name else "A data check"
-    # A quality score carries the app's own description of the issue; any other kind is only named.
     if source == "score" and detail:
         return f"{label}: {detail}"
     return f"{label} check failed." if name else "A data check failed."

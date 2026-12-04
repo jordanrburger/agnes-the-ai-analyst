@@ -55,7 +55,6 @@ def test_an_app_declares_its_data_check_and_the_pages_it_covers():
     assert trust is not None
     assert trust.action == "get-data-trust" and trust.tabs == ("income",)
     assert trust.label("ACME_CZ_01") == "ACME Czechia" and trust.label("OTHER") == "OTHER"
-    # The page learns which pages, which parameter carries the month and where to send people; labels stay server-side.
     assert trust.public() == {
         "tabs": ["income"],
         "month_parameter": "month",
@@ -141,12 +140,12 @@ def test_failed_checks_become_plain_sentences_with_company_names_and_money():
         "14 of 220 expected invoices are missing.",
         "Bank feed: Bank import ran late",
     ]
-    assert "reason" not in shaped  # the app's agent-facing text is never passed on
+    assert "reason" not in shaped
     other = views_service.trust_shape(
         {"verdict": "blocked", "failed_checks": [{"source": "custom", "check": "fx_rates", "detail": "x 0.62 < 0.8"}]},
         _trust(),
     )
-    assert other is not None and other["reasons"] == ["Fx rates check failed."]  # only the app's own score text is shown
+    assert other is not None and other["reasons"] == ["Fx rates check failed."]
 
 
 def test_missing_books_name_the_companies():

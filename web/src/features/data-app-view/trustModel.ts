@@ -2,14 +2,11 @@ import { clock, shortDate, toDate } from '../../patterns/moment'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 import type { AppTrust } from './useAppTrust'
 
-/** Where a trust message sends the person: the app's page that explains the failure, or its data sources. */
 export type TrustLink = 'details' | 'sources'
 
 export type TrustView =
   | { kind: 'none' }
-  /** Old data: the numbers show, with one line on what's old. */
   | { kind: 'stale'; text: string; link: TrustLink | null }
-  /** Not ready: the page is covered until the person chooses to see the numbers anyway. */
   | {
       kind: 'stop'
       title: string
@@ -18,7 +15,6 @@ export type TrustView =
       more: number
       link: TrustLink | null
     }
-  /** Not ready, numbers shown on purpose: the bar stays above them. */
   | { kind: 'not_ready'; text: string; link: TrustLink | null }
 
 const MONTHS = [
@@ -36,7 +32,6 @@ const MONTHS = [
   'December',
 ]
 
-/** "November", or "November 2025" when it isn't this year. */
 export function monthWord(period: string, now: Date = new Date()): string {
   const match = /^(\d{4})-(\d{2})$/.exec(period)
   if (!match) return 'this month'
@@ -47,14 +42,12 @@ export function monthWord(period: string, now: Date = new Date()): string {
 const possessive = (month: string) => `${month}'s`
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 
-/** "A", "A and B", "A, B and C", "A, B and 3 more". */
 export function joinNames(names: string[]): string {
   if (names.length <= 1) return names[0] ?? ''
   if (names.length <= 3) return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
   return `${names.slice(0, 2).join(', ')} and ${names.length - 2} more`
 }
 
-// "Journal" reads "journal" mid-sentence; "VAT ledger" stays as it is.
 const lower = (label: string) =>
   /^[A-Z][a-z]/.test(label) ? label.charAt(0).toLowerCase() + label.slice(1) : label
 
@@ -90,10 +83,6 @@ function missingText(trust: AppTrust, month: string): string {
 
 const checks = (count: number) => pluralize(count, 'data check')
 
-/**
- * What the page shows for the app's answer, in the person's words. The app's own reason is written
- * for agents and never shown; the sentences come from its fields.
- */
 export function trustView(
   trust: AppTrust | null | undefined,
   { shownAnyway = false, now = new Date() }: { shownAnyway?: boolean; now?: Date } = {},
@@ -128,7 +117,6 @@ export function trustView(
     }
   }
   if (!missing && !trust.no_data) {
-    // Blocked without a reason the app named: say so plainly and send people to its close page.
     if (shownAnyway)
       return {
         kind: 'not_ready',
@@ -167,13 +155,11 @@ export function trustView(
   }
 }
 
-/** What kind of problem a Not ready month has, so choosing to see it anyway doesn't cover a different one later. */
 export function trustBlockKind(trust: AppTrust | null | undefined): string | null {
   if (!trust?.applies || trust.verdict !== 'blocked') return null
   return (trust.failed_count ?? 0) > 0 ? 'checks' : 'books'
 }
 
-/** The button that goes where a trust message sends the person. */
 export const TRUST_LINK_LABEL: Record<TrustLink, string> = {
   details: 'See what failed',
   sources: 'See data sources',
