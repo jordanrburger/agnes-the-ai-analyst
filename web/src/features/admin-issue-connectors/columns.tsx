@@ -50,7 +50,7 @@ function settingWords(row: IssueConnector): string {
   const words = [
     row.opens_threads && 'Opens threads',
     row.shares_people && 'Shares people',
-    row.answers_first && `Answers first, waits ${row.answer_timeout_minutes} min`,
+    row.answers_first && `Answers first, waits ${row.answer_timeout_minutes} min`,
   ].filter(Boolean)
   return words.length > 0 ? words.join(' · ') : 'Files reports only'
 }
@@ -128,10 +128,10 @@ export const connectorColumns = (activateHint: string): Column<IssueConnector>[]
   },
   {
     id: 'unacked',
-    header: 'Not yet posted',
+    header: 'Events not yet posted',
     headTitle: 'Events it has not posted yet',
     cell: (row) => formatNumber(row.unacked_events ?? 0),
     compact: 'hide',
-    col: { width: '128px' },
+    col: { width: '176px' },
   },
 ]
