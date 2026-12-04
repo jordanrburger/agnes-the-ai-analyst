@@ -19,7 +19,7 @@ const AGENT = {
   sharing: null,
 } as unknown as AgentIndexRow
 
-const reachWith = (items: { id: string; name: string }[]): AgentReach =>
+const reachWith = (items: { id: string; name: string; deleted?: boolean }[]): AgentReach =>
   ({
     agent_id: 'a1',
     owner_name: 'Dana',
@@ -105,11 +105,11 @@ describe('WorksWithCard', () => {
     })
   })
 
-  it('removes a deleted connection, which shows under its id', async () => {
+  it('removes a connection an admin deleted', async () => {
     const puts = serve(['gone-source'])
-    renderCard(reachWith([{ id: 'gone-source', name: 'gone-source' }]))
+    renderCard(reachWith([{ id: 'gone-source', name: 'gone-source', deleted: true }]))
 
-    await removeFromMenu('Gone source')
+    await removeFromMenu('Deleted connection')
 
     await waitFor(() => expect(puts).toEqual([expect.objectContaining({ connections: [] })]))
   })

@@ -831,6 +831,7 @@ def build_share_preview(
                 "catalog_slug": catalog_slug,
                 "has_icon": bool(catalog_slug) and (_CATALOG_ICON_DIR / f"{catalog_slug}.svg").is_file(),
                 "display_name": service_name,
+                "deleted": item_type == "connection" and item_id not in lk.sources,
             }
         )
 

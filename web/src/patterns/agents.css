@@ -2251,6 +2251,10 @@ body:has(#agent-panel-asks-before[aria-expanded='true'])
     min-height: 44px;
   }
 
+  .agent-panel-about__item {
+    gap: 8px;
+  }
+
   .agents-split__list .list-pane-header__actions,
   .agents-conversation .chat-thread-header__actions,
   .agents-skeleton .chat-thread-header__actions {

@@ -4,7 +4,7 @@ import { ConfirmAction, OverflowMenu, StateView } from '../../patterns'
 import type { AgentReach, AgentsListApi } from '../agents-list/api'
 import { reachGroups } from '../agents-list/AgentDetail'
 import { isRecipient, type AgentIndexRow } from '../agents-list/model'
-import { ReachChips } from '../agent-conversation/ReachChips'
+import { ReachChips, type RemovalTarget } from '../agent-conversation/ReachChips'
 import { agentDetailKey, agentReachKey, agentReachQuery } from '../agents-list/agentQueries'
 import { CardFailed } from './CardFailed'
 import { reconnectCount } from './model'
@@ -54,7 +54,8 @@ export function WorksWithCard({
     retry: false,
   })
   const queryClient = useQueryClient()
-  const [removing, setRemoving] = useState<{ id: string; name: string } | null>(null)
+  const [removing, setRemoving] = useState<RemovalTarget | null>(null)
+  const [confirming, setConfirming] = useState(false)
   const remove = useMutation({
     mutationFn: async (sourceId: string) => onRemoveConnection?.(sourceId),
     onSuccess: () => {
@@ -125,20 +126,37 @@ export function WorksWithCard({
           owner={owner}
           connectionMarks={connectionMarks}
           onConnect={onConnect}
-          onRemove={onRemoveConnection ? (id, name) => setRemoving({ id, name }) : undefined}
+          onRemove={
+            onRemoveConnection
+              ? (target) => {
+                  setRemoving(target)
+                  setConfirming(true)
+                }
+              : undefined
+          }
         />
       )}
       {extra}
       <ConfirmAction
-        open={removing !== null}
-        title={`Remove ${removing?.name ?? ''} from this agent?`}
-        body="The agent can no longer use its tools. An open conversation with it changes at your next message."
+        open={confirming}
+        title={
+          removing?.deleted
+            ? 'Remove the deleted connection from this agent?'
+            : `Remove ${removing?.name ?? ''} from this agent?`
+        }
+        body={
+          removing?.deleted
+            ? 'An admin deleted it, so the agent already can’t use it. Removing it only takes it off this list.'
+            : 'The agent can no longer use its tools. An open conversation with it changes at your next message.'
+        }
         confirmLabel="Remove"
+        busyLabel="Removing…"
         busy={remove.isPending}
-        onCancel={() => setRemoving(null)}
+        onCancel={() => {
+          if (!remove.isPending) setConfirming(false)
+        }}
         onConfirm={() => {
-          if (removing) remove.mutate(removing.id)
-          setRemoving(null)
+          if (removing) remove.mutate(removing.id, { onSettled: () => setConfirming(false) })
         }}
       />
     </PanelCard>

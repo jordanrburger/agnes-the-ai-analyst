@@ -213,6 +213,15 @@ export function reachChip(
         ? { src: item.logo, seed: item.id ?? item.name }
         : undefined,
   }
+  if (item.deleted)
+    return {
+      ...base,
+      name: 'Deleted connection',
+      logo: undefined,
+      href: undefined,
+      state: 'broken',
+      stateLabel: 'An admin deleted this connection, so the agent can’t use it.',
+    }
   if (item.state === 'expired')
     return {
       ...base,
