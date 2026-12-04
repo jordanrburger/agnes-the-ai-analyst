@@ -16,8 +16,8 @@ if TYPE_CHECKING:
     from app.chat.profiles import ChatProfile
 
 from app.chat.persistence import ChatRepository
-from app.instance_config import get_instance_brand_short
 from app.chat.types import validate_chat_session_id
+from app.instance_config import get_instance_brand_short
 from src.initial_workspace import (
     TemplateStatus,
     brand_template_text,

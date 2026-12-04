@@ -1366,14 +1366,18 @@ def update_workspace_from_template(
     )
 
 
-BRAND_PLACEHOLDER = "{{ brand }}"
+BRAND_PLACEHOLDERS = ("{{ brand }}", "{{ instance.brand }}")
 HOOK_BRAND_LINE = re.compile(r'^BRAND = "[^"\n]*"$', re.MULTILINE)
 BRANDED_SUFFIXES = frozenset({".md", ".py"})
 
 
 def brand_template_text(text: str, brand: str) -> str:
-    branded = text.replace(BRAND_PLACEHOLDER, brand)
-    return HOOK_BRAND_LINE.sub(lambda _m: f"BRAND = {json.dumps(brand)}", branded)
+    branded = text
+    for placeholder in BRAND_PLACEHOLDERS:
+        branded = branded.replace(placeholder, brand)
+    from app.instance_config import fix_brand_articles
+
+    return fix_brand_articles(HOOK_BRAND_LINE.sub(lambda _m: f"BRAND = {json.dumps(brand)}", branded), brand)
 
 
 def copy_branded_file(src: str | Path, dst: str | Path) -> None:

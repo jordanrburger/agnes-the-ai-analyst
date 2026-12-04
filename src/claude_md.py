@@ -41,6 +41,7 @@ from urllib.parse import urlparse
 import duckdb
 
 from app.instance_config import (
+    fix_brand_articles,
     get_data_source_type,
     get_instance_brand_short,
     get_instance_name,
@@ -640,9 +641,8 @@ def compute_default_claude_md(
     source = _load_default_template()
     env = make_prompt_env()
     template = env.from_string(source)
-    return template.render(
-        **build_claude_md_context(conn, user=user, server_url=server_url, is_sandbox=is_sandbox, has_cli=has_cli)
-    )
+    context = build_claude_md_context(conn, user=user, server_url=server_url, is_sandbox=is_sandbox, has_cli=has_cli)
+    return fix_brand_articles(template.render(**context), context["instance"]["brand"])
 
 
 #: The spelling convention (#2499). The shipped template carries it as one
@@ -846,19 +846,18 @@ def render_claude_md(
     source = content if content else _load_default_template()
     env = make_prompt_env()
     template = env.from_string(source)
-    rendered = template.render(
-        **build_claude_md_context(
-            conn,
-            user=user,
-            server_url=server_url,
-            is_sandbox=is_sandbox,
-            has_cli=has_cli,
-            data_overview=data_overview,
-            now=now,
-            graph_enabled=graph_enabled,
-            access_reader=access_reader,
-        )
+    context = build_claude_md_context(
+        conn,
+        user=user,
+        server_url=server_url,
+        is_sandbox=is_sandbox,
+        has_cli=has_cli,
+        data_overview=data_overview,
+        now=now,
+        graph_enabled=graph_enabled,
+        access_reader=access_reader,
     )
+    rendered = fix_brand_articles(template.render(**context), context["instance"]["brand"])
     # An override replaced the shipped template, and with it the spelling
     # rule the template carries; the rule is a platform convention, not part
     # of what an admin customizes — see WRITING_LOCALE_RULE. Same reasoning

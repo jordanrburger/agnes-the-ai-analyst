@@ -2209,6 +2209,12 @@ def with_brand(text: str, *, html: bool = False) -> str:
     return text.replace(BRAND_PLACEHOLDER, brand)
 
 
+def fix_brand_articles(text: str, brand: str) -> str:
+    article = "n" if brand[:1].lower() in "aeiou" else ""
+    pattern = re.compile(rf"\b([Aa])n? (?={re.escape(brand)}\b)")
+    return pattern.sub(lambda m: f"{m.group(1)}{article} ", text)
+
+
 def with_brand_deep(value: Any) -> Any:
     if isinstance(value, str):
         return with_brand(value)

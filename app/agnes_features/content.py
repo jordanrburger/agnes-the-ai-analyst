@@ -539,7 +539,11 @@ def _capability_keys(pages: dict[str, PageContent]) -> set[str]:
 
 def _with_brand(value: object, brand: str) -> object:
     if isinstance(value, str):
-        return value.replace(BRAND_PLACEHOLDER, brand)
+        from app.instance_config import fix_brand_articles
+
+        return (
+            fix_brand_articles(value.replace(BRAND_PLACEHOLDER, brand), brand) if BRAND_PLACEHOLDER in value else value
+        )
     if isinstance(value, tuple):
         return tuple(_with_brand(v, brand) for v in value)
     if isinstance(value, DiagramSpec):
