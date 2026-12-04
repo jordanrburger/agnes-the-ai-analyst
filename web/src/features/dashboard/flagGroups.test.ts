@@ -43,9 +43,9 @@ describe('groupWaiting', () => {
     expect(entryCount(entries)).toBe(3)
   })
 
-  it('puts a lone flag and findings about one statement line together under From your agents', () => {
+  it('puts findings about one statement line and flags without a company under From your agents', () => {
     const flags = new Map([
-      ['a', flag('a')],
+      ['a', flag('a', { entity: null, entity_label: null })],
       ['b', flag('b', { line: 'Net result', report: 'income_statement' })],
       ['c', flag('c', { line: 'Net result', report: 'income_statement' })],
     ])
@@ -54,6 +54,23 @@ describe('groupWaiting', () => {
     expect(entries.map((e) => e.kind)).toEqual(['item', 'agents'])
     expect(entries[1]?.kind === 'agents' ? entries[1].agents.items.length : 0).toBe(3)
     expect(entryCount(entries)).toBe(4)
+  })
+
+  it('makes a close card for one blocked company on its own', () => {
+    const flags = new Map([['a', flag('a', { blocks_close: true })]])
+    const entries = groupWaiting([row('a')], flags)
+    expect(entries.map((e) => e.kind)).toEqual(['group'])
+    expect(entries[0]?.kind === 'group' ? entries[0].group.blockers : 0).toBe(1)
+  })
+
+  it('makes one close card when two agents flag the same close', () => {
+    const flags = new Map([
+      ['a', flag('a', { blocks_close: true })],
+      ['b', flag('b', { agent: { id: 'review', name: 'Close review' } as AgentFlag['agent'] })],
+    ])
+    const entries = groupWaiting([row('a'), row('b')], flags)
+    expect(entries.map((e) => e.kind)).toEqual(['group'])
+    expect(entries[0]?.kind === 'group' ? entries[0].group.items.length : 0).toBe(2)
   })
 
   it('names the app the flags point into and the report and month for its progress', () => {

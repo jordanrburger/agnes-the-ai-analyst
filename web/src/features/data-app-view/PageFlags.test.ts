@@ -30,11 +30,25 @@ describe('flags on an app page', () => {
     }),
   ]
 
-  it('keeps only this app and page, blockers first, then the company on screen', () => {
+  it('keeps only this app and page, the company on screen first, then blockers', () => {
     expect(flagsOnPage(flags, 'finance', 'income-statement', 'A').map((f) => f.id)).toEqual([
-      'blocker',
       'a',
+      'blocker',
       'b',
+    ])
+  })
+
+  it('puts blockers, then decisions, then other flags', () => {
+    const page = '/apps/view/finance?tab=closing&entity=A'
+    const mixed = [
+      flag('flag', page),
+      flag('decide', page, { kind: 'action', report: 'close' }),
+      flag('blocks', page, { blocks_close: true }),
+    ]
+    expect(flagsOnPage(mixed, 'finance', 'closing', 'A').map((f) => f.id)).toEqual([
+      'blocks',
+      'decide',
+      'flag',
     ])
   })
 

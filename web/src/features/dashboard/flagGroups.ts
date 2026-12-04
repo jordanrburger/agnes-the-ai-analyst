@@ -3,7 +3,7 @@ import type { DayItem } from './dayModel'
 
 type InboxDay = Extract<DayItem, { kind: 'inbox' }>
 
-/** Flags one agent raised for the same report and month, one per company: shown together on Home. */
+/** Close flags for the same report and month, one per company and check: shown together on Home. */
 export type FlagGroup = {
   key: string
   /** "Month-end close · November 2026" */
@@ -68,14 +68,15 @@ const inSentence = (label: string) =>
     ? label.charAt(0).toLowerCase() + label.slice(1)
     : label
 
+// Keyed by report and month only: a second agent flagging the same close joins the same card.
 function groupKey(flag: AgentFlag): string | null {
   if (!flag.report || !flag.period || flag.line || !(flag.entity ?? flag.entity_label)) return null
-  return `${flag.agent.id}|${flag.report}|${flag.period}`
+  return `${flag.report}|${flag.period}`
 }
 
 /**
- * Waiting-on-you entries with an agent's per-company flags for one report and month folded into
- * a single group, placed where its most urgent flag would have been. A lone flag stays a row.
+ * Waiting-on-you entries with the per-company flags for one report and month folded into a single
+ * group, placed where its first flag would have been. One blocked company is a close card too.
  */
 export function groupWaiting(
   items: DayItem[],
@@ -98,7 +99,7 @@ export function groupWaiting(
     const flag = flagOf(item)
     const key = flag ? groupKey(flag) : null
     const group = key ? members.get(key) : undefined
-    if (flag && item.kind === 'inbox' && (!key || !group || group.length < 2)) {
+    if (flag && item.kind === 'inbox' && (!key || !group)) {
       // Every other flag joins one From your agents card, placed where the first of them was.
       if (!agents) {
         agents = { items: [], flags: [] }
@@ -108,7 +109,7 @@ export function groupWaiting(
       agents.flags.push(flag)
       continue
     }
-    if (!key || !group || group.length < 2 || !flag) {
+    if (!key || !group || !flag) {
       entries.push({ kind: 'item', item })
       continue
     }

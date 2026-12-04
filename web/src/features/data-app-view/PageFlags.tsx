@@ -17,7 +17,7 @@ import {
 } from '../notifications/panels/agentFlagModel'
 import { useOpenAgentFlags } from '../notifications/panels/useAgentFlag'
 
-/** The open agent flags that point at this page of this app, the company on screen and blockers first. */
+/** The open agent flags that point at this page of this app: the company on screen first, then blockers, decisions, the rest. */
 export function flagsOnPage(
   flags: Iterable<AgentFlag>,
   slug: string,
@@ -29,8 +29,12 @@ export function flagsOnPage(
     const page = flagPage(flag)
     return page !== null && page.slug === slug && (page.tab ?? defaultTab) === tab
   })
+  const urgency = (flag: AgentFlag) => {
+    const severity = flagSeverity(flag)
+    return severity === 'blocks' ? 0 : severity === 'decide' ? 1 : 2
+  }
   const rank = (flag: AgentFlag) =>
-    (flag.blocks_close ? 0 : 2) + (entity && flagPage(flag)?.entity === entity ? 0 : 1)
+    (entity && flagPage(flag)?.entity !== entity ? 3 : 0) + urgency(flag)
   return here.sort((a, b) => rank(a) - rank(b))
 }
 
