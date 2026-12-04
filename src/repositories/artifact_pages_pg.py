@@ -90,6 +90,73 @@ class ArtifactPagesPgRepository:
             )
             return {str(r[0]) for r in rows}
 
+    def sidebar_pages(
+        self, artifact_id: str, current_id: str | None, budget: int
+    ) -> tuple[builtins.list[dict[str, Any]], bool]:
+        if budget < 1:
+            raise ValueError("Invalid page tree budget")
+        cols = (
+            "p.id, p.artifact_id, p.title, p.position, p.head_version, p.parent_page_id, p.tree_position, "
+            "p.created_at, p.trashed_at"
+        )
+        live = (
+            "p.artifact_id = :a AND p.kind = 'page' AND p.head_version IS NOT NULL AND p.trashed_at IS NULL"
+        )
+        order = "(p.tree_position IS NULL), p.tree_position, p.position, p.created_at, p.id"
+        with self.engine.connect() as conn:
+            every = [
+                dict(r)
+                for r in conn.execute(
+                    sa.text(f"SELECT {cols} FROM artifact_pages p WHERE {live} ORDER BY {order} LIMIT :n"),
+                    {"a": artifact_id, "n": budget + 1},
+                ).mappings()
+            ]
+            if len(every) <= budget:
+                return every, False
+            chain: builtins.list[str] = []
+            if current_id:
+                chain = [
+                    r[0]
+                    for r in conn.execute(
+                        sa.text(
+                            "WITH RECURSIVE up AS (SELECT id, parent_page_id, 1 AS d FROM artifact_pages "
+                            "WHERE artifact_id = :a AND id = :c UNION ALL "
+                            "SELECT p.id, p.parent_page_id, up.d + 1 FROM artifact_pages p "
+                            "JOIN up ON p.id = up.parent_page_id AND p.artifact_id = :a WHERE up.d < 31) "
+                            "SELECT id FROM up"
+                        ),
+                        {"a": artifact_id, "c": current_id},
+                    )
+                ]
+            picked: dict[str, dict[str, Any]] = {}
+            if chain:
+                for r in conn.execute(
+                    sa.text(f"SELECT {cols} FROM artifact_pages p WHERE {live} AND p.id = ANY(:ids) ORDER BY {order}"),
+                    {"a": artifact_id, "ids": chain},
+                ).mappings():
+                    picked[r["id"]] = dict(r)
+            truncated = False
+            tiers: builtins.list[tuple[str, dict[str, Any]]] = []
+            if chain:
+                tiers.append(("p.parent_page_id = :t", {"t": chain[0]}))
+                tiers.append(("p.parent_page_id = ANY(:t)", {"t": chain}))
+            tiers.append(("p.parent_page_id IS NULL", {}))
+            for condition, extra in tiers:
+                room = max(0, budget - len(picked))
+                rows = conn.execute(
+                    sa.text(
+                        f"SELECT {cols} FROM artifact_pages p WHERE {live} AND {condition} "
+                        f"AND p.id <> ALL(:have) ORDER BY {order} LIMIT :n"
+                    ),
+                    {"a": artifact_id, "have": builtins.list(picked), "n": room + 1, **extra},
+                ).mappings()
+                fetched = [dict(r) for r in rows]
+                if len(fetched) > room:
+                    truncated = True
+                for r in fetched[:room]:
+                    picked[r["id"]] = r
+            return builtins.list(picked.values()), truncated
+
     def navigation_pages(
         self, artifact_id: str, *, limit: int = 50, offset: int = 0, tree: bool = False
     ) -> tuple[builtins.list[dict[str, Any]], bool]:

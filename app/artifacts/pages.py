@@ -916,6 +916,90 @@ def space_reader_script_tag(
     return header + '<script src="/_static/space-reader.js"' + attrs + "></script>"
 
 
+def confluence_page_missing(original_url: str | None) -> str:
+    link = (
+        f'<p><a class="btn btn-wide" href="{html.escape(original_url, quote=True)}">Open the original page</a></p>'
+        if original_url
+        else ""
+    )
+    return _page(
+        "Page not imported",
+        _CONTROLS_CSS + _UNLOCK_CSS,
+        f"""<div class="gate">
+<div class="rule">not imported</div>
+<div class="card">
+<h1>This page is not available here</h1>
+<p>It was not imported into Agnes, or you do not have access to it.</p>
+{link}
+</div>
+</div>""",
+    )
+
+
+_PAGE_TREE_CSS = """
+.pubtree { position: fixed; z-index: 20; left: 0; top: 0; bottom: 0; box-sizing: border-box; width: 17rem; overflow: auto; padding: .75rem .5rem; background: var(--pubspace-panel, #ffffff); color: var(--pubspace-ink, #1a2a3d); border-right: 1px solid var(--pubspace-line, #d8e0ea); font: 500 .8125rem/1.4 system-ui, sans-serif; }
+.pubtree > summary { display: none; }
+.pubtree ul { list-style: none; margin: 0; padding: 0 0 0 .9rem; }
+.pubtree > ul { padding-left: 0; }
+.pubtree summary { cursor: pointer; }
+.pubtree a { display: inline-block; min-height: 28px; box-sizing: border-box; padding: .2rem .25rem; color: inherit; text-decoration: none; overflow-wrap: anywhere; }
+.pubtree a:hover { text-decoration: underline; }
+.pubtree a[aria-current="page"] { font-weight: 700; text-decoration: underline; }
+.pubtree a:focus-visible, .pubtree summary:focus-visible { outline: 3px solid var(--pubspace-focus, #315bcc); outline-offset: 2px; }
+.pubtree-more { margin: .5rem .25rem 0; }
+html:has(.pubtree) body { margin-left: 17rem; }
+@media (max-width: 999px) {
+  html:has(.pubtree) body { margin-left: 0; }
+  .pubtree { top: auto; bottom: .75rem; left: .75rem; width: auto; max-width: calc(100vw - 1.5rem); max-height: 70vh; padding: 0; border: 1px solid var(--pubspace-line, #d8e0ea); border-radius: 8px; }
+  .pubtree > summary { display: block; padding: .6rem .9rem; min-height: 44px; box-sizing: border-box; font-weight: 600; }
+  .pubtree[open] > ul, .pubtree[open] > .pubtree-more { padding: 0 .75rem .75rem; }
+}
+html.agnes-presenting .pubtree { display: none; }
+@media print { .pubtree { display: none; } html:has(.pubtree) body { margin-left: 0; } }
+@media (prefers-color-scheme: dark) {
+  .pubtree { background: var(--pubspace-panel-dark, #121a24); color: var(--pubspace-ink-dark, #e5ecf5); border-color: var(--pubspace-line-dark, #4a5a6e); }
+}
+"""
+
+
+def page_tree_sidebar(nodes: list[dict], current: str | None, *, more_url: str | None = None) -> str:
+    by_id = {node["id"]: node for node in nodes}
+    children: dict[str | None, list[dict]] = {}
+    for node in nodes:
+        children.setdefault(node["parent"], []).append(node)
+    expanded: set[str] = set()
+    cursor = current if current in by_id else None
+    while cursor is not None and cursor not in expanded:
+        expanded.add(cursor)
+        cursor = by_id[cursor]["parent"]
+    full = more_url is None
+
+    def link(node: dict) -> str:
+        mark = ' aria-current="page"' if node["id"] == current else ""
+        return f'<a href="{html.escape(node["url"], quote=True)}"{mark}>{html.escape(node["title"])}</a>'
+
+    def render(node: dict) -> str:
+        kids = children.get(node["id"], [])
+        if not kids or not (full or node["id"] in expanded):
+            return f"<li>{link(node)}</li>"
+        opened = " open" if node["id"] in expanded else ""
+        inner = "".join(render(kid) for kid in kids)
+        return f"<li><details{opened}><summary>{link(node)}</summary><ul>{inner}</ul></details></li>"
+
+    items = "".join(render(root) for root in children.get(None, []))
+    more = (
+        f'<p class="pubtree-more"><a href="{html.escape(more_url, quote=True)}">More pages</a></p>' if more_url else ""
+    )
+    return (
+        f"<style>{_PAGE_TREE_CSS}</style>"
+        '<details class="pubtree" data-agnes-chrome="" open>'
+        "<summary>Pages</summary>"
+        f'<ul aria-label="Pages">{items}</ul>{more}</details>'
+        "<script>(function(){var t=document.querySelector('.pubtree');"
+        "if(t&&window.matchMedia&&window.matchMedia('(max-width: 999px)').matches){t.open=false;}})();</script>"
+    )
+
+
 def reader_document_list(
     title: str,
     items: list[dict],
