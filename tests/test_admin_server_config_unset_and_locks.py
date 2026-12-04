@@ -125,6 +125,22 @@ def test_a_retired_feature_switch_left_in_the_overlay_is_ignored_hidden_and_clea
     assert key not in (_overlay().get("features") or {})
 
 
+@pytest.mark.parametrize("parent", ["snapshots", "brain_use"])
+def test_a_retired_leaf_under_a_retired_object_is_hidden_refused_and_clearable(seeded_app, parent):
+    path = Path(os.environ["DATA_DIR"]) / "state" / "instance.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump({"session_analysis": {"enabled": True, parent: {"enabled": True}}}))
+    assert parent not in _get(seeded_app)["sections"].get("session_analysis", {})
+    exported = seeded_app["client"].get("/api/admin/server-config/overlay", headers=_auth(seeded_app)).json()
+    assert exported["hidden_retired_keys"] == [f"session_analysis.{parent}.enabled"]
+    assert exported["hidden_unknown_keys"] == []
+    refused = _post(seeded_app, {"session_analysis": {parent: {"enabled": True}}})
+    assert refused.status_code == 422 and refused.json()["detail"]["error"] == "retired_key"
+    cleared = _post(seeded_app, {"session_analysis": {parent: {"enabled": None}}})
+    assert cleared.status_code == 200, cleared.text
+    assert parent not in (_overlay().get("session_analysis") or {})
+
+
 def test_retired_key_does_not_block_its_siblings(seeded_app):
     response = _post(seeded_app, {"data_source": {"keboola": {"stack_url": "https://connection.keboola.com"}}})
     assert response.status_code == 200, response.text

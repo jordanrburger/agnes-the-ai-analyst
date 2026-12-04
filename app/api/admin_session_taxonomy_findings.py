@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.auth.access import require_admin
+from app.auth.super_admin import reads_transcript_derived
 from app.instance_config import get_session_analysis_clustering_config, get_session_analysis_findings_config
 from app.switches import switch_value
 from src.audit_helpers import log_safe
@@ -163,11 +164,13 @@ def list_findings(
     Topics, records at most one open agent finding per agent, and keeps its
     `qualification` for an Instruction Proposal current. A finding resolves itself once its condition has stayed
     clear for a full window; it never changes anything by itself. `evidence`
-    names sample conversations by key, so this read is audited. Answers
-    `404` while session analysis is off.
+    names sample conversations by key, so this read is audited. Agent findings
+    are left out for a caller without Transcript access. Answers `404` while
+    session analysis is off.
     """
     repo = session_topic_findings_repo()
     require_findings_on()
+    agents = reads_transcript_derived(_user)
     skills = skill_proposals_on()
     rows = repo.findings(
         statuses=tuple(status) if status else None,
@@ -175,12 +178,12 @@ def list_findings(
         level=level,
         node_id=node_id,
         agent_id=agent_id,
-        include_agents=True,
+        include_agents=agents,
         limit=limit,
     )
     return {
         "availability": availability(),
-        "counts": repo.counts(include_agents=True),
+        "counts": repo.counts(include_agents=agents),
         "findings": [_finding(r, skills=skills) for r in rows],
     }
 
@@ -191,12 +194,13 @@ def dismiss_finding(finding_id: str, user: dict = Depends(require_admin)) -> dic
 
     It stops flagging its node or agent. The same node or agent and kind are
     flagged again only after the condition has stayed clear for a full window
-    and then returns.
+    and then returns. An agent finding answers `404` to a caller without
+    Transcript access.
     """
     repo = session_topic_findings_repo()
     require_findings_on()
     current = repo.get(finding_id)
-    if current is None:
+    if current is None or (current.get("agent_id") and not reads_transcript_derived(user)):
         raise HTTPException(status_code=404, detail={"code": "not_found", "message": f"no finding {finding_id}"})
     try:
         row = repo.dismiss(finding_id, user_id=user["id"], now=datetime.now(UTC))

@@ -10,6 +10,7 @@ from app.auth.access import require_admin
 from app.auth.dependencies import require_person_credential
 from app.auth.super_admin import require_transcript_access
 from app.services.admin_queue_notify import refreshes_admin_queue
+from app.switches import switch_value
 from src.audit_helpers import log_safe
 from src.corporate_memory.source_gap_routing import (
     RoutedGap,
@@ -113,6 +114,11 @@ def _out(gap: RoutedGap, names: dict[str, str] | None = None) -> SourceGapOut:
     )
 
 
+def _require_on() -> None:
+    if not switch_value("corporate_memory_v2"):
+        raise HTTPException(status_code=404, detail={"error": "not_found"})
+
+
 def _error(exc: SourceGapError) -> HTTPException:
     return HTTPException(status_code=exc.status, detail={"error": exc.code})
 
@@ -133,8 +139,9 @@ def list_memory_source_gaps(
     open gap, `suggested_merges` names the other open gaps worded alike, then those close in meaning (a stored
     bge-m3 embedding at cosine 0.75 or more), for an admin to merge. Resolve a gap
     that needs a fix (`gap_kind=fix`) with `PATCH /api/memory/proposals/{id}` `decision=approve`, and dismiss
-    any gap with `decision=reject`. Admin only.
+    any gap with `decision=reject`. Admin only; `404 not_found` while company memory (`corporate_memory_v2`) is off.
     """
+    _require_on()
     try:
         gaps = list_source_gaps(status)
     except SourceGapError as exc:
@@ -154,8 +161,9 @@ def set_memory_source_gap_domain(
     """Set the domain of an open source gap, or clear it with `null`, so the gap reaches that domain's curators.
 
     Admin only. `422 unknown_domain` for a domain that does not exist, `404 gap_not_found` for an unknown gap,
-    `409 gap_not_open` for a gap that was resolved, dismissed or merged.
+    `409 gap_not_open` for a gap that was resolved, dismissed or merged; `404 not_found` while company memory (`corporate_memory_v2`) is off.
     """
+    _require_on()
     try:
         gap = set_source_gap_domain(gap_id, domain_id=body.domain_id)
     except SourceGapError as exc:
@@ -191,8 +199,9 @@ def confirm_memory_source_gap_domains(
 
     A gap with no domain takes the one suggested for it (`domain_suggested`); others are left as they are.
     `confirmed` counts the gaps that took their suggestion. Admin only. `404 gap_not_found` when none of the ids is
-    an open gap.
+    an open gap; `404 not_found` while company memory (`corporate_memory_v2`) is off.
     """
+    _require_on()
     try:
         confirmed = confirm_suggested_gap_domains(body.gap_ids)
     except SourceGapError as exc:
@@ -219,8 +228,10 @@ def merge_memory_source_gaps(
     The gap backed by the most people keeps its id and wording and takes the conversations of the others, so its
     people and conversation counts cover them all; the others close as merged into it. A kept gap with no domain
     takes the first domain the others name. Admin only. `422 nothing_to_merge` when the ids name fewer than two
-    gaps, `404 gap_not_found` for an unknown id, `409 gap_not_open` for a gap that is no longer open.
+    gaps, `404 gap_not_found` for an unknown id, `409 gap_not_open` for a gap that is no longer open;
+    `404 not_found` while company memory (`corporate_memory_v2`) is off.
     """
+    _require_on()
     try:
         gap = merge_source_gaps(body.gap_ids, actor_id=user["id"])
     except SourceGapError as exc:

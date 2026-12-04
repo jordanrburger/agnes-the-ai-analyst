@@ -238092,7 +238092,7 @@
     },
     "/api/admin/session-analysis/taxonomy/findings": {
       "get": {
-        "description": "Topic Findings, newest first: Conversation Topics and Categories with low success, recurring missing knowledge or repeated teaching, and agents with low success.\n\nA daily job evaluates every active Topic and Category over a trailing\nwindow and records at most one open finding per node and kind. It also\nevaluates every named agent against the rest of the instance on the same\nTopics, records at most one open agent finding per agent, and keeps its\n`qualification` for an Instruction Proposal current. A finding resolves itself once its condition has stayed\nclear for a full window; it never changes anything by itself. `evidence`\nnames sample conversations by key, so this read is audited. Answers\n`404` while session analysis is off.",
+        "description": "Topic Findings, newest first: Conversation Topics and Categories with low success, recurring missing knowledge or repeated teaching, and agents with low success.\n\nA daily job evaluates every active Topic and Category over a trailing\nwindow and records at most one open finding per node and kind. It also\nevaluates every named agent against the rest of the instance on the same\nTopics, records at most one open agent finding per agent, and keeps its\n`qualification` for an Instruction Proposal current. A finding resolves itself once its condition has stayed\nclear for a full window; it never changes anything by itself. `evidence`\nnames sample conversations by key, so this read is audited. Agent findings\nare left out for a caller without Transcript access. Answers `404` while\nsession analysis is off.",
         "operationId": "list_findings_api_admin_session_analysis_taxonomy_findings_get",
         "parameters": [
           {
@@ -238275,7 +238275,7 @@
     },
     "/api/admin/session-analysis/taxonomy/findings/{finding_id}/dismiss": {
       "post": {
-        "description": "Dismiss an open or acted-on finding.\n\nIt stops flagging its node or agent. The same node or agent and kind are\nflagged again only after the condition has stayed clear for a full window\nand then returns.",
+        "description": "Dismiss an open or acted-on finding.\n\nIt stops flagging its node or agent. The same node or agent and kind are\nflagged again only after the condition has stayed clear for a full window\nand then returns. An agent finding answers `404` to a caller without\nTranscript access.",
         "operationId": "dismiss_finding_api_admin_session_analysis_taxonomy_findings__finding_id__dismiss_post",
         "parameters": [
           {
@@ -307890,7 +307890,7 @@
     },
     "/api/memory/open-questions/domain-confirmations": {
       "post": {
-        "description": "Confirm the suggested domain of each listed open knowledge question's group, so its curators see it.\n\nA group with no domain set takes the domain suggested for it (`domain_suggested`); a group that already has a\ndomain or has no suggestion is left as it is. `confirmed` counts the groups that took their suggestion. Admin\nonly. `404 question_not_found` when none of the ids is known.",
+        "description": "Confirm the suggested domain of each listed open knowledge question's group, so its curators see it.\n\nA group with no domain set takes the domain suggested for it (`domain_suggested`); a group that already has a\ndomain or has no suggestion is left as it is. `confirmed` counts the groups that took their suggestion. Admin\nonly. `404 question_not_found` when none of the ids is known; `404 not_found` while company memory\n(`corporate_memory_v2`) is off.",
         "operationId": "confirm_memory_open_question_domains_api_memory_open_questions_domain_confirmations_post",
         "parameters": [
           {
@@ -310524,7 +310524,7 @@
     },
     "/api/memory/source-gaps": {
       "get": {
-        "description": "Source gaps found in conversations, with their status, domain and the open questions they answer.\n\n`status` picks open (waiting), resolved (fixed at the source) or dismissed gaps. Gaps sort by distinct people,\nthen conversations, then the longest waiting. `domain` is the domain an admin or the improvement run set, or,\nwhen none is set, one suggested from the wording of the domain and its knowledge (`domain_suggested`); a suggested domain\nis shown to admins only and reaches no curator until an admin confirms it.\n`linked_questions` names the open knowledge questions asked in the same conversations or worded alike. On an\nopen gap, `suggested_merges` names the other open gaps worded alike, then those close in meaning (a stored\nbge-m3 embedding at cosine 0.75 or more), for an admin to merge. Resolve a gap\nthat needs a fix (`gap_kind=fix`) with `PATCH /api/memory/proposals/{id}` `decision=approve`, and dismiss\nany gap with `decision=reject`. Admin only.",
+        "description": "Source gaps found in conversations, with their status, domain and the open questions they answer.\n\n`status` picks open (waiting), resolved (fixed at the source) or dismissed gaps. Gaps sort by distinct people,\nthen conversations, then the longest waiting. `domain` is the domain an admin or the improvement run set, or,\nwhen none is set, one suggested from the wording of the domain and its knowledge (`domain_suggested`); a suggested domain\nis shown to admins only and reaches no curator until an admin confirms it.\n`linked_questions` names the open knowledge questions asked in the same conversations or worded alike. On an\nopen gap, `suggested_merges` names the other open gaps worded alike, then those close in meaning (a stored\nbge-m3 embedding at cosine 0.75 or more), for an admin to merge. Resolve a gap\nthat needs a fix (`gap_kind=fix`) with `PATCH /api/memory/proposals/{id}` `decision=approve`, and dismiss\nany gap with `decision=reject`. Admin only; `404 not_found` while company memory (`corporate_memory_v2`) is off.",
         "operationId": "list_memory_source_gaps_api_memory_source_gaps_get",
         "parameters": [
           {
@@ -310595,7 +310595,7 @@
     },
     "/api/memory/source-gaps/domain-confirmations": {
       "post": {
-        "description": "Confirm the suggested domain of each listed open source gap, so it is stored as the gap's domain.\n\nA gap with no domain takes the one suggested for it (`domain_suggested`); others are left as they are.\n`confirmed` counts the gaps that took their suggestion. Admin only. `404 gap_not_found` when none of the ids is\nan open gap.",
+        "description": "Confirm the suggested domain of each listed open source gap, so it is stored as the gap's domain.\n\nA gap with no domain takes the one suggested for it (`domain_suggested`); others are left as they are.\n`confirmed` counts the gaps that took their suggestion. Admin only. `404 gap_not_found` when none of the ids is\nan open gap; `404 not_found` while company memory (`corporate_memory_v2`) is off.",
         "operationId": "confirm_memory_source_gap_domains_api_memory_source_gaps_domain_confirmations_post",
         "parameters": [
           {
@@ -310661,7 +310661,7 @@
     },
     "/api/memory/source-gaps/merge": {
       "post": {
-        "description": "Merge open source gaps that describe the same gap into one, keeping every count.\n\nThe gap backed by the most people keeps its id and wording and takes the conversations of the others, so its\npeople and conversation counts cover them all; the others close as merged into it. A kept gap with no domain\ntakes the first domain the others name. Admin only. `422 nothing_to_merge` when the ids name fewer than two\ngaps, `404 gap_not_found` for an unknown id, `409 gap_not_open` for a gap that is no longer open.",
+        "description": "Merge open source gaps that describe the same gap into one, keeping every count.\n\nThe gap backed by the most people keeps its id and wording and takes the conversations of the others, so its\npeople and conversation counts cover them all; the others close as merged into it. A kept gap with no domain\ntakes the first domain the others name. Admin only. `422 nothing_to_merge` when the ids name fewer than two\ngaps, `404 gap_not_found` for an unknown id, `409 gap_not_open` for a gap that is no longer open;\n`404 not_found` while company memory (`corporate_memory_v2`) is off.",
         "operationId": "merge_memory_source_gaps_api_memory_source_gaps_merge_post",
         "parameters": [
           {
@@ -310727,7 +310727,7 @@
     },
     "/api/memory/source-gaps/{gap_id}/domain": {
       "put": {
-        "description": "Set the domain of an open source gap, or clear it with `null`, so the gap reaches that domain's curators.\n\nAdmin only. `422 unknown_domain` for a domain that does not exist, `404 gap_not_found` for an unknown gap,\n`409 gap_not_open` for a gap that was resolved, dismissed or merged.",
+        "description": "Set the domain of an open source gap, or clear it with `null`, so the gap reaches that domain's curators.\n\nAdmin only. `422 unknown_domain` for a domain that does not exist, `404 gap_not_found` for an unknown gap,\n`409 gap_not_open` for a gap that was resolved, dismissed or merged; `404 not_found` while company memory (`corporate_memory_v2`) is off.",
         "operationId": "set_memory_source_gap_domain_api_memory_source_gaps__gap_id__domain_put",
         "parameters": [
           {
@@ -310802,7 +310802,7 @@
     },
     "/api/memory/use-report": {
       "get": {
-        "description": "Whether approved memory items are used when they apply, over the last `days` days of conversations session analysis has analysed: per active organisation item, the conversations it was loaded into, searched for and cited in, the context it cost, and candidate misses, conversations it could have reached where it was neither loaded nor cited and whose Topic or task summary matches it. Candidates are not confirmed. Searched and cited are told apart only in chat; analyst conversations report `retrieved_unsplit`. Counts and item titles only. Without transcript access the searched, cited and candidate counts are null. Admin only.",
+        "description": "Whether approved memory items are used when they apply, over the last `days` days of conversations session analysis has analysed: per active organisation item, the conversations it was loaded into, searched for and cited in, the context it cost, and candidate misses, conversations it could have reached where it was neither loaded nor cited and whose Topic or task summary matches it. Candidates are not confirmed. Searched and cited are told apart only in chat; analyst conversations report `retrieved_unsplit`. Counts and item titles only. Without transcript access the searched, cited and candidate counts are null. `404` while company memory (`corporate_memory_v2`) is off. Admin only.",
         "operationId": "memory_use_report_api_memory_use_report_get",
         "parameters": [
           {

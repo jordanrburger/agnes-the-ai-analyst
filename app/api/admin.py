@@ -3158,6 +3158,20 @@ def _stored_config_issues(sections: dict[str, Any]) -> list[StoredConfigIssue]:
     return sorted(issues, key=lambda issue: issue.path)
 
 
+def _retired_leaves(path: tuple[str, ...], value: Any) -> list[tuple[str, ...]]:
+    if path in _RETIRED_CONFIG_KEYS:
+        return [path]
+    if not isinstance(value, dict) or not value:
+        return []
+    leaves: list[tuple[str, ...]] = []
+    for key, child in value.items():
+        found = _retired_leaves((*path, str(key)), child)
+        if not found:
+            return []
+        leaves.extend(found)
+    return leaves
+
+
 def _split_config_patch(sections: dict[str, dict[str, Any]]) -> tuple[dict[str, dict[str, Any]], list[tuple[str, ...]]]:
     removals: list[tuple[str, ...]] = []
     for section, patch in sections.items():
@@ -3169,6 +3183,8 @@ def _split_config_patch(sections: dict[str, dict[str, Any]]) -> tuple[dict[str, 
             parent = _config_path_parent(sections, path)
             if parent is not None and parent[path[-1]] is None:
                 removals.append(path)
+            elif parent is not None and (retired := _retired_leaves(path, parent[path[-1]])):
+                removals.extend(retired)
             elif section not in _CUSTOM_CONFIG_VALIDATORS:
                 names, _ = unknown.setdefault(path[:-1], ([], schema))
                 names.append(path[-1] if len(path) == 2 else ".".join(path))
@@ -16852,6 +16868,12 @@ def _hide_retired_keys(sections: dict[str, Any]) -> list[str]:
         if isinstance(node, dict) and path[-1] in node:
             node.pop(path[-1])
             hidden.append(".".join(path))
+            for depth in range(len(path) - 1, 1, -1):
+                parent: Any = sections.get(path[0])
+                for key in path[1 : depth - 1]:
+                    parent = parent.get(key) if isinstance(parent, dict) else None
+                if isinstance(parent, dict) and parent.get(path[depth - 1]) == {}:
+                    parent.pop(path[depth - 1])
     return sorted(hidden)
 
 

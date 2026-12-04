@@ -11,6 +11,7 @@ from app.auth.access import require_admin
 from app.auth.dependencies import require_person_credential
 from app.auth.super_admin import can_read_transcripts, require_transcript_access
 from app.services.admin_queue_notify import refreshes_admin_queue
+from app.switches import switch_value
 from src.audit_helpers import log_safe
 from src.corporate_memory.curation import curated_domain_ids, explicit_curated_domain_ids
 from src.corporate_memory.open_questions import (
@@ -589,8 +590,11 @@ def confirm_memory_open_question_domains(
 
     A group with no domain set takes the domain suggested for it (`domain_suggested`); a group that already has a
     domain or has no suggestion is left as it is. `confirmed` counts the groups that took their suggestion. Admin
-    only. `404 question_not_found` when none of the ids is known.
+    only. `404 question_not_found` when none of the ids is known; `404 not_found` while company memory
+    (`corporate_memory_v2`) is off.
     """
+    if not switch_value("corporate_memory_v2"):
+        raise HTTPException(status_code=404, detail={"error": "not_found"})
     try:
         confirmed = confirm_suggested_domains(body.question_ids, actor_id=user["id"])
     except OpenQuestionError as exc:

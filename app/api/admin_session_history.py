@@ -186,6 +186,20 @@ def get_history(
     }
 
 
+def require_snapshots(user: dict = Depends(require_transcript_access)) -> dict:
+    from app.switches import switch_value
+
+    if not switch_value("session_analysis"):
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "code": "session_analysis_disabled",
+                "message": "session analysis snapshots need session analysis on",
+            },
+        )
+    return user
+
+
 def _snapshot(snapshot_id: str) -> dict[str, Any]:
     row = session_analysis_snapshots_repo().get(snapshot_id)
     if row is None:
@@ -197,7 +211,7 @@ def _summary(row: dict[str, Any]) -> dict[str, Any]:
     return {key: row[key] for key in ("id", "label", "taken_at", "as_of", "since", "backdated")}
 
 
-@router.get("/snapshots", response_model=SessionAnalysisSnapshotList, dependencies=[Depends(require_transcript_access)])
+@router.get("/snapshots", response_model=SessionAnalysisSnapshotList, dependencies=[Depends(require_snapshots)])
 def list_snapshots(
     limit: int = Query(default=100, ge=1, le=200),
     offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
@@ -215,7 +229,7 @@ def _as_of_refused(message: str) -> HTTPException:
 def create_snapshot(
     body: SessionAnalysisSnapshotCreate = Body(default_factory=SessionAnalysisSnapshotCreate),
     user: dict = Depends(require_admin),
-    _gate: dict = Depends(require_transcript_access),
+    _gate: dict = Depends(require_snapshots),
 ) -> dict:
     """Save a dated snapshot of adoption and success by Conversation Theme.
 
@@ -267,7 +281,9 @@ def create_snapshot(
     return row
 
 
-@router.get("/snapshots/compare", response_model=SessionAnalysisSnapshotComparison, dependencies=[Depends(require_transcript_access)])
+@router.get(
+    "/snapshots/compare", response_model=SessionAnalysisSnapshotComparison, dependencies=[Depends(require_snapshots)]
+)
 def compare_snapshots(
     before: str = Query(description="The earlier snapshot's id."),
     after: str = Query(description="The later snapshot's id."),
@@ -282,7 +298,9 @@ def compare_snapshots(
     return {"before": _summary(a), "after": _summary(b), **history.compare_payloads(a["payload"], b["payload"])}
 
 
-@router.get("/snapshots/{snapshot_id}", response_model=SessionAnalysisSnapshot, dependencies=[Depends(require_transcript_access)])
+@router.get(
+    "/snapshots/{snapshot_id}", response_model=SessionAnalysisSnapshot, dependencies=[Depends(require_snapshots)]
+)
 def get_snapshot(snapshot_id: str) -> dict:
     """One snapshot with its counts."""
     return _snapshot(snapshot_id)
@@ -291,7 +309,7 @@ def get_snapshot(snapshot_id: str) -> dict:
 @router.get(
     "/snapshots/{snapshot_id}/download",
     response_class=PlainTextResponse,
-    dependencies=[Depends(require_transcript_access)],
+    dependencies=[Depends(require_snapshots)],
     responses={200: {"content": {"text/markdown": {}, "text/csv": {}}}},
 )
 def export_snapshot(

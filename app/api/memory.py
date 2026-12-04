@@ -733,10 +733,13 @@ def memory_use_report(
     days: int = Query(30, ge=1, le=90),
     _user: dict = Depends(require_admin),
 ) -> UseReportOut:
-    """Whether approved memory items are used when they apply, over the last `days` days of conversations session analysis has analysed: per active organisation item, the conversations it was loaded into, searched for and cited in, the context it cost, and candidate misses, conversations it could have reached where it was neither loaded nor cited and whose Topic or task summary matches it. Candidates are not confirmed. Searched and cited are told apart only in chat; analyst conversations report `retrieved_unsplit`. Counts and item titles only. Without transcript access the searched, cited and candidate counts are null. Admin only."""
+    """Whether approved memory items are used when they apply, over the last `days` days of conversations session analysis has analysed: per active organisation item, the conversations it was loaded into, searched for and cited in, the context it cost, and candidate misses, conversations it could have reached where it was neither loaded nor cited and whose Topic or task summary matches it. Candidates are not confirmed. Searched and cited are told apart only in chat; analyst conversations report `retrieved_unsplit`. Counts and item titles only. Without transcript access the searched, cited and candidate counts are null. `404` while company memory (`corporate_memory_v2`) is off. Admin only."""
     from app.auth.super_admin import reads_transcript_derived
+    from app.switches import switch_value
     from src.corporate_memory.use_report import compute_use_report
 
+    if not switch_value("corporate_memory_v2"):
+        raise HTTPException(status_code=404, detail={"error": "not_found"})
     body = compute_use_report(days, datetime.now(UTC), transcripts=reads_transcript_derived(_user))
     return UseReportOut(**body)
 
