@@ -2110,6 +2110,10 @@ class ReachItem(BaseModel):
         default=None,
         description="Connections that run with the owner's login only: the sentence to show about it, whose account it uses, or that it fails on the owner's side.",
     )
+    deleted: bool | None = Field(
+        default=None,
+        description="Connections only: an admin deleted the connection, so the agent cannot use it until it is removed from the agent.",
+    )
 
 
 class ReachHidden(BaseModel):

@@ -6,8 +6,10 @@ export type ConnectionCard = components['schemas']['ConnectionCard']
 
 export type ConnectionOffer = components['schemas']['ConnectionOffer']
 
+export const connectionCardsKey = ['chat-connection-card'] as const
+
 export const connectionCardKey = (sessionId: string, target: string) =>
-  ['chat-connection-card', sessionId, target] as const
+  [...connectionCardsKey, sessionId, target] as const
 
 export function chatConnectionsApi(api: ApiClient) {
   const target = (sourceId: string, sessionId: string) => ({

@@ -349,7 +349,7 @@ export function ViewerPage<T>({
       page.querySelector<HTMLElement>('.record-bar__panel')?.focus()
     }
   }, [panel])
-  if (query.isPending) return <PageSkeleton kind="detail" label={loading} />
+  if (query.isPending) return <PageSkeleton kind="viewer" label={loading} />
   if (query.isError) {
     if (isNotFound(query.error)) return <>{notFound}</>
     return failed !== undefined ? <>{failed}</> : null
