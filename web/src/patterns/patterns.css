@@ -4931,6 +4931,7 @@ button.resource-chip:active {
 }
 
 .read-more__body[data-open='false'] {
+  position: relative;
   max-height: calc(var(--read-more-lines) * 1.6em);
   overflow: hidden;
 }
