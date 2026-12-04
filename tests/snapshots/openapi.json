@@ -13573,6 +13573,17 @@
             "title": "Label",
             "type": "string"
           },
+          "last_value": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactQueryResult"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a number already on Home: its last stored result, never a fresh read of the app."
+          },
           "metric": {
             "title": "Metric",
             "type": "string"

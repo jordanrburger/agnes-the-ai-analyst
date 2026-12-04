@@ -31505,6 +31505,7 @@ export interface components {
             description: string;
             history: boolean;
             label: string;
+            last_value?: components["schemas"]["ArtifactQueryResult"] | null;
             metric: string;
             pinned: boolean;
             unit?: string | null;

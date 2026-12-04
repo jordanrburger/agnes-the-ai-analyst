@@ -302,3 +302,33 @@ def test_a_metric_declares_whether_it_has_history():
     with pytest.raises(ViewsError) as raised:
         parse_views_file(_manifest(shape="chart", action="read"))
     assert raised.value.code == "metric_invalid"
+
+
+def test_an_app_number_already_on_home_carries_its_last_value_without_asking_the_app(monkeypatch):
+    from app.api import home_pins
+
+    def metric(name: str) -> MetricDeclaration:
+        return MetricDeclaration(name=name, label=name, description="d")
+
+    monkeypatch.setattr(
+        apps,
+        "offered",
+        lambda user: [
+            apps.Candidate("finance", "Finance", metric("on_home")),
+            apps.Candidate("finance", "Finance", metric("off_home")),
+        ],
+    )
+    asked: list[bool] = []
+
+    def last(user, row, *, run, force=False):
+        asked.append(run)
+        return None
+
+    monkeypatch.setattr(home_pins, "_app_row_value", last)
+    pins = [{"id": "p1", "kind": "app", "artifact_id": "finance", "query_name": "on_home"}]
+    offered = home_pins._app_candidates(object(), pins)
+    assert [(c.metric, c.pinned, c.last_value) for c in offered] == [
+        ("on_home", True, None),
+        ("off_home", False, None),
+    ]
+    assert asked == [False]
