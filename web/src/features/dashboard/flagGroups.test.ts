@@ -96,6 +96,34 @@ describe('groupWaiting', () => {
     ])
   })
 
+  it('files a blocker under the app that shows it, not the app its button opens', () => {
+    const flags = new Map([
+      [
+        'a',
+        flag('a', {
+          blocks_close: true,
+          action: { label: 'Fix', link: '/apps/view/entries?entity=CO-a' },
+        } as Partial<AgentFlag>),
+      ],
+      ['b', flag('b')],
+    ])
+    const entries = groupWaiting([row('a'), row('b')], flags)
+    const groups = entries.flatMap((e) => (e.kind === 'group' ? [e.group] : []))
+    expect(groups.map((g) => [g.app, g.items.length, g.href])).toEqual([
+      ['fin', 2, '/apps/view/fin?tab=closing'],
+    ])
+  })
+
+  it('shows a flag with a broken app link instead of failing', () => {
+    const flags = new Map([
+      ['a', flag('a', { line: 'Net result', link: '/apps/view/%E0%A4%A?x=1' })],
+      ['b', flag('b', { link: '/apps/view/%E0%A4%A?entity=CO-b' })],
+    ])
+    const entries = groupWaiting([row('a'), row('b')], flags)
+    expect(entries.map((e) => e.kind)).toEqual(['agents', 'group'])
+    expect(entries[1]?.kind === 'group' ? entries[1].group.app : 'x').toBeNull()
+  })
+
   it('names the app the flags point into and the report and month for its progress', () => {
     const flags = new Map([
       ['a', flag('a')],

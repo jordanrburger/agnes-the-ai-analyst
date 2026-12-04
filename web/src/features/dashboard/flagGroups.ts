@@ -38,8 +38,16 @@ const APP_VIEW = /^\/apps\/view\/([^/?#]+)/
 /** The app a link opens, from `/apps/view/<slug>?…`. */
 export function appOf(href: string | null | undefined): string | null {
   const match = APP_VIEW.exec(appPath(href) ?? '')
-  return match?.[1] ? decodeURIComponent(match[1]) : null
+  if (!match?.[1]) return null
+  try {
+    return decodeURIComponent(match[1])
+  } catch {
+    return null
+  }
 }
+
+const reportLink = (flag: AgentFlag) =>
+  appOf(flag.link) ? flag.link : (flag.action?.link ?? flag.link)
 
 // Params that scope a link to one company or line; the report itself opens without them.
 const SCOPE_PARAMS = ['entity', 'line', 'month', 'document', 'ask', 'focus', 'show', 'pick', 'flag']
@@ -47,7 +55,7 @@ const SCOPE_PARAMS = ['entity', 'line', 'month', 'document', 'ask', 'focus', 'sh
 function reportHref(flags: AgentFlag[]): string | null {
   const links = flags
     .map((flag) => {
-      const link = flag.action?.link ?? flag.link
+      const link = reportLink(flag)
       return appPath(link) ?? link
     })
     .filter((l): l is string => !!l)
@@ -73,7 +81,7 @@ function closeKey(flag: AgentFlag): string | null {
   return `${flag.report}|${flag.period}`
 }
 
-const flagApp = (flag: AgentFlag) => appOf(flag.action?.link ?? flag.link)
+const flagApp = (flag: AgentFlag) => appOf(reportLink(flag))
 
 export function companyCount(flags: AgentFlag[]): number {
   return new Set(flags.map((flag) => flag.entity ?? flag.entity_label).filter(Boolean)).size
@@ -95,7 +103,7 @@ export function groupWaiting(
   for (const item of items) {
     const flag = flagOf(item)
     const close = flag ? closeKey(flag) : null
-    const app = flag ? flagApp(flag) : null
+    const app = flag && close ? flagApp(flag) : null
     if (close && app) appsByClose.set(close, (appsByClose.get(close) ?? new Set()).add(app))
   }
   const groupKey = (flag: AgentFlag): string | null => {
