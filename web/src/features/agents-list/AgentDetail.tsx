@@ -164,6 +164,12 @@ export function hiddenKind(type: string, group: ReachGroupKey): ResourceKind {
   return ITEM_KIND[type] ?? GROUP_KIND[group]
 }
 
+const REACH_AREAS: readonly ReachArea['area'][] = ['data', 'skills', 'connections', 'memory']
+
+export function reachesEverything(areas: readonly ReachArea[]): boolean {
+  return REACH_AREAS.every((name) => areas.some((a) => a.area === name && a.open_ended))
+}
+
 export function reachGroups(areas: ReachArea[], everywhere: boolean): ReachGroup[] {
   const groups = new Map<ReachGroupKey, ReachGroup>()
   for (const area of areas) {
@@ -505,7 +511,7 @@ export function AgentDetail({
       return next
     })
   const areas = reach.data?.areas ?? []
-  const everywhere = areas.length > 0 && areas.every((a) => a.open_ended)
+  const everywhere = reachesEverything(areas)
   const reachOwner =
     (reach.data?.owner_name ?? agent.ownership.owner_name ?? '').split(' ')[0] || null
   const actsAs = recipient && !paused ? (reachOwner ?? ownerFirst) : null

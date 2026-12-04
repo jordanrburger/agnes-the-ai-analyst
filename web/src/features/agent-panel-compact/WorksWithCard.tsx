@@ -2,7 +2,7 @@ import { ButtonInline } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ConfirmAction, OverflowMenu, StateView } from '../../patterns'
 import type { AgentReach, AgentsListApi } from '../agents-list/api'
-import { reachGroups } from '../agents-list/AgentDetail'
+import { reachesEverything, reachGroups } from '../agents-list/AgentDetail'
 import { isRecipient, type AgentIndexRow } from '../agents-list/model'
 import { ReachChips, type RemovalTarget } from '../agent-conversation/ReachChips'
 import { agentDetailKey, agentReachKey, agentReachQuery } from '../agents-list/agentQueries'
@@ -77,7 +77,7 @@ export function WorksWithCard({
   const recipient = isRecipient(agent)
   const owner = agent.ownership.owner_name || 'its owner'
   const areas = reach.data?.areas ?? []
-  const everywhere = areas.length > 0 && areas.every((a) => a.open_ended)
+  const everywhere = reachesEverything(areas)
   const groups = withoutCollectionTables(reachGroups(areas, everywhere))
   const missing = reach.data?.missing ?? 0
   const allConnections =
@@ -163,7 +163,7 @@ export function WorksWithCard({
         body={
           removing?.deleted
             ? 'An admin deleted it, so the agent already can’t use it. Removing it only takes it off this list.'
-            : 'The agent can no longer use its tools. An open conversation with the agent loses them at your next message.'
+            : `The agent can no longer use the tools of ${removing?.name ?? 'this connection'}. An open conversation with the agent loses them at your next message.`
         }
         confirmLabel="Remove"
         busyLabel="Removing…"
