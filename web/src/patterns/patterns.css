@@ -5920,12 +5920,11 @@ button.resource-chip:active {
   display: flex;
   gap: 16px;
   height: 79px;
-  padding: 0 16px;
+  padding: 14px 16px 0;
 }
 
 .page-skeleton__home-item + .page-skeleton__home-item {
   border-top: 1px solid var(--ds-border);
-  padding-top: 8px;
 }
 
 .page-skeleton__home-mark {
@@ -5983,8 +5982,29 @@ button.resource-chip:active {
     display: none;
   }
 
+  .page-skeleton__home:not(.page-skeleton__home--classic)
+    > :is(.page-skeleton__home-head, .page-skeleton__home-ask, .page-skeleton__home-chips) {
+    margin-inline: 16px;
+  }
+
+  .page-skeleton__home-title-row {
+    height: 71px;
+  }
+
+  .page-skeleton__home:not(.page-skeleton__home--classic) .page-skeleton__title {
+    height: 71px;
+  }
+
+  .page-skeleton__home:not(.page-skeleton__home--classic) .page-skeleton__title > [data-skeleton] {
+    height: 62px;
+  }
+
+  .page-skeleton__home-chip {
+    width: 100%;
+  }
+
   .page-skeleton__customize {
-    display: none;
+    width: 24px;
   }
 }
 
@@ -6006,7 +6026,9 @@ button.resource-chip:active {
 
 .page-skeleton__home--classic .page-skeleton__home-ask {
   width: min(760px, 100%);
+  height: 64px;
   margin: 52px auto 0;
+  border-radius: 32px;
 }
 
 .page-skeleton__home-prompts {
