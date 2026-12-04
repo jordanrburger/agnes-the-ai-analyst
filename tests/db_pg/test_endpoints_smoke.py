@@ -1850,6 +1850,7 @@ class TestMemoryQuestionAsksSmoke:
 
         c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
         base = "/api/memory/question-asks"
+        monkeypatch.setattr("app.api.memory_question_asks.asks_on", lambda: False)
         assert c.get(base, headers=h).status_code == 404
         monkeypatch.setattr(question_routing, "asks_on", lambda: True)
         monkeypatch.setattr("app.api.memory_question_asks.asks_on", lambda: True)
@@ -1873,6 +1874,7 @@ class TestMemoryOwnerDigestSmoke:
         from src.corporate_memory import question_routing
 
         c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        monkeypatch.setattr(question_routing, "owners_on", lambda: False)
         assert c.get("/api/memory/owner-digest", headers=h).status_code == 404
         monkeypatch.setattr(question_routing, "owners_on", lambda: True)
         response = c.get("/api/memory/owner-digest", headers=h)
@@ -7162,13 +7164,13 @@ class TestSessionAnalysisSmoke:
             return
         assert r.status_code == 200, r.text
         body = r.json()
-        # Off by default; the scheduler follows a config save within a minute (#2855).
-        assert body["enabled"] is False
+        assert body["enabled"] is True
         assert "scheduler_requires_restart" not in body
 
-    def test_run_is_refused_while_the_feature_is_off(self, seeded_app_both):
+    def test_run_is_refused_while_the_feature_is_off(self, seeded_app_both, monkeypatch):
         """A run costs money per conversation; it must not start when off."""
         env = seeded_app_both
+        monkeypatch.setenv("AGNES_SESSION_ANALYSIS_ENABLED", "false")
         r = env["client"].post("/api/admin/session-analysis/run?corpus=both", headers=self._headers(env))
         if env["backend"] == "duckdb":
             assert r.status_code in (409, 501), r.text
@@ -7198,30 +7200,33 @@ class TestSessionAnalysisSmoke:
         # No facet row stored for this thread — 404, not a 500.
         assert r.status_code == 404, r.text
 
-    def test_reextract_is_refused_while_the_feature_is_off(self, seeded_app_both):
+    def test_reextract_is_refused_while_the_feature_is_off(self, seeded_app_both, monkeypatch):
         """The disabled check runs before any repository read, so both
         backends answer the same way here — unlike the rest of this page."""
         env = seeded_app_both
+        monkeypatch.setenv("AGNES_SESSION_ANALYSIS_ENABLED", "false")
         r = env["client"].post(
             "/api/admin/session-analysis/facets/chat/does-not-exist/reextract",
             headers=self._headers(env),
         )
         assert r.status_code == 409, r.text
 
-    def test_capture_is_refused_while_session_analysis_is_off(self, seeded_app_both):
+    def test_capture_is_refused_while_session_analysis_is_off(self, seeded_app_both, monkeypatch):
         env = seeded_app_both
+        monkeypatch.setenv("AGNES_SESSION_ANALYSIS_ENABLED", "false")
         r = env["client"].post(
             "/api/admin/session-analysis/facets/chat/does-not-exist/capture",
             headers=self._headers(env),
         )
         assert r.status_code == 409, r.text
 
-    def test_topics_reports_unavailable_identically_on_both_backends(self, seeded_app_both):
+    def test_topics_reports_unavailable_identically_on_both_backends(self, seeded_app_both, monkeypatch):
         """Clustering off closes the gate before session_topics_repo() (PG-only)
         is ever resolved, so DuckDB and Postgres answer identically here —
         unlike the summary/facets/status/run routes above, which reach a
         PG-only repo unconditionally and so split 501-vs-200."""
         env = seeded_app_both
+        monkeypatch.setenv("AGNES_SESSION_ANALYSIS_CLUSTERING_ENABLED", "false")
         r = env["client"].get("/api/admin/session-analysis/topics", headers=self._headers(env))
         assert r.status_code == 200, r.text
         body = r.json()
