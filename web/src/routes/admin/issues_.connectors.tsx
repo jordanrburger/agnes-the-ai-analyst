@@ -165,8 +165,7 @@ function AdminIssueConnectorsRoute() {
               'Create one to carry issue reports to a chat or ticketing tool. Its token is shown once.',
           },
           nothingFound: 'No Issue Connector matches this search.',
-          failed:
-            'Couldn’t load the Issue Connectors. Try again; if it keeps failing, the server log says why.',
+          failed: 'Couldn’t load the Issue Connectors. Try again in a moment.',
         },
       }}
     >
