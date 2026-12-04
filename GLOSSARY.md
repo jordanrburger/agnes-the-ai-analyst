@@ -2117,7 +2117,7 @@ The duplicate account left after an Account merge. It owns nothing, stays deacti
 _Avoid_: Linked account, old account, deleted account
 
 **Reporting Lines**:
-Who reports to whom across the company, read from each person's manager in the Directory and drawn as one tree from the top down, with each agent under the person accountable for it. Nobody reports to an agent. The People tab that draws them is named **Org chart**: the drawing is the org chart, what it shows is Reporting Lines. The Org chart opens as **Team** (one person's manager, the person and their direct reports, three rows deep) and switches to **Whole tree** (every level on one canvas). An agent whose accountable person is not in the Directory has no place in the Reporting Lines and is listed apart, under **Agents with no owner**.
+Who reports to whom across the company, read from each person's manager in the Directory and drawn as one tree from the top down, with each agent under the person accountable for it. Nobody reports to an agent. People draws them as the **Org chart**: the drawing is the org chart, what it shows is Reporting Lines. The Org chart is two People tabs, **Team** (one person's manager, the person and their direct reports, three rows deep), which opens first, and **Whole tree** (every level on one canvas). An agent whose accountable person is not in the Directory has no place in the Reporting Lines and is listed apart, under **Agents with no owner**.
 _Avoid_: hierarchy, chain of command; org chart for the relationships themselves
 
 **Needs fixing**:
@@ -2153,12 +2153,12 @@ What People shows from a person's Absences: a small Away mark on their card in t
 _Avoid_: out of office, OOO, unavailable, on leave, Absent
 
 **Highlight**:
-The People Display choice, under **Light up**, that lights up the cards on the Org chart, or keeps the rows on the List, that answer one question: Leads, Agents, Groups, Agent questions, Coverage gaps, Away or, for an admin with admin rights active, Needs fixing. One switch each, and any number can be on at once: a card or row matching any lit one lights up once, labelled with the ones it matches; with none on there is no highlight. It marks and filters; it grants nothing. **Who** above it in Display picks whose cards or rows are shown (the whole company, the reader's unit or a unit they pick).
+The People Display choice, under **Light up**, that lights up the cards on the Whole tree, or keeps the rows on the List, that answer one question: Leads, Agents, Groups, Agent questions, Coverage gaps, Away or, for an admin with admin rights active, Needs fixing. One switch each, and any number can be on at once: a card or row matching any lit one lights up once, labelled with the ones it matches; with none on there is no highlight. It marks and filters; it grants nothing. **Who** above it in Display picks whose cards or rows are shown (the whole company, the reader's unit or a unit they pick).
 _Avoid_: view, lens, filter (for the Highlight itself)
 
 **People**:
 The section of Agnes where everyone signed in finds who is who: the Directory's people and units, each person's Job Description, the agents under each person and how many people they helped. It shows what the Directory and the agents already know and grants nothing.
-_Avoid_: org chart for the whole section (it is one tab of it), employee directory, team page, staff list
+_Avoid_: org chart for the whole section (it is the Team and Whole tree tabs of it), employee directory, team page, staff list
 
 **Job Description**:
 What one person declares they own and should be contacted about, with the topics they do not handle, written by that person and readable by everyone signed in. An agent has no Job Description: what it answers for is its Responsibilities. It is declared, not inferred; what others have confirmed a person does well is a Capability.

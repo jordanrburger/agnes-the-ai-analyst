@@ -9,6 +9,7 @@ export interface TeamLines {
   strays: readonly LinesNode[]
   others: readonly LinesNode[]
   othersMore: number
+  topPeers: boolean
 }
 
 const byName = (a: LinesNode, b: LinesNode): number => {
@@ -59,5 +60,6 @@ export function teamLinesOf(answer: LinesAnswer | undefined): TeamLines | undefi
       ? []
       : roots.filter((node) => node.kind === 'person' && node.id !== focus.id),
     othersMore: answer.focus_id ? 0 : Math.max(0, answer.roots_total - answer.root_ids.length),
+    topPeers: roots.some((node) => node.kind === 'person' && node.id !== focus.id),
   }
 }

@@ -155,6 +155,7 @@ function DisplayMenuBody({
         aria-label="Display"
         collisionPadding={16}
         className={sections ? 'tw:w-96 tw:p-4' : 'tw:w-80 tw:p-4'}
+        style={sections ? { maxWidth: 'calc(100vw - 2rem)' } : undefined}
         onCloseAutoFocus={focus.onCloseAutoFocus}
       >
         <div className="tw:flex tw:flex-col tw:gap-4">
