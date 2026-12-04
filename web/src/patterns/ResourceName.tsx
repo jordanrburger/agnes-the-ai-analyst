@@ -24,7 +24,6 @@ export interface ResourceNameProps {
   linkProps?: Omit<AnchorHTMLAttributes<HTMLAnchorElement>, 'href' | 'className'> & {
     [data: `data-${string}`]: string | undefined
   }
-  /** Lines a card title may wrap to before it is cut (default 2); a row title is one line. */
   titleLines?: number
   /** Lines the second line may wrap to before it is cut (row 1, card 2 by default). */
   metaLines?: number
@@ -93,6 +92,8 @@ export function ResourceName({
         card && 'resource-name--card',
         nested && 'resource-name--nested',
         flags && 'resource-name--flags',
+        !card && titleLines && 'resource-name--title-lines',
+        !card && metaLines && 'resource-name--meta-lines',
         card && pinDetail && 'resource-name--pin-detail',
       ]
         .filter(Boolean)

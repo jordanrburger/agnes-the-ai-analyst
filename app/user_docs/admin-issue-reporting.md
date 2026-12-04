@@ -100,20 +100,31 @@ with conversation links skips triage (see [Setting up triage](#setting-up-triage
 
 ## Issue Connectors
 
-Create a connector with `agnes admin issue connector create --name <name>` and
-give the token it prints to whoever runs it. Name the email domains whose
-posters should be recognised as users with `--domain`; with none, everyone
-posts as an external reporter. Through a connector, admins act only as
+Create an Issue Connector on [Issue Connectors](/admin/issues/connectors) with
+**New Issue Connector** and give the token it shows once to whoever runs it.
+**Rotate token** there replaces it and stops the old one. Name the email
+domains whose posters should be recognised as users; with none, everyone
+posts as an external reporter. Through an Issue Connector, admins act only as
 members of their responder groups.
+The list marks an Issue Connector that is on, not paused and has an active
+service account **Feed stalled** when it has not read its feed for 15 minutes
+(it reads it every minute), or has not read it at all within 15 minutes of
+being created.
 
-Add `--opens-threads` to have the connector open a thread for each report
-filed in {{ brand }}; the report form then says it is also posted there. Add
-`--shares-people` to tell it the names and email
+**Most reports a minute** and **Most comments a minute** in **Edit** cap what
+an Issue Connector may send; over the reports cap twice in a short time, its
+filing pauses until an admin chooses **Resume filing** on its row.
+**Resync…** has it read its feed over from the start and catch up each
+report's thread.
+
+**Open a thread for each report filed here** has it open a thread for each
+report filed in {{ brand }}; the report form then says it is also posted
+there. **Share people with this Issue Connector** tells it the names and email
 addresses of the people in the team that holds each report and the reporter's
-email. With triage on,
-`agnes admin issue connector update <name> --answers-first` has that connector
-answer each report before it reaches its responder, and
-`--answer-timeout <minutes>` sets how long a report waits for it.
+email. With triage on, **Answer each report first** has that Issue Connector
+answer each report before it reaches its responder, and the minutes beside it
+set how long a report waits for it. Change these with **Edit** on its row, or
+with `agnes admin issue connector update <name>`.
 
 ## Setting up triage
 
