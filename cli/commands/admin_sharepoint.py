@@ -892,7 +892,7 @@ def certificate_generate(
         json={"replace": replace},
     )
     if resp.status_code != 201:
-        _fail(resp)
+        _fail(resp, sharepoint_connection_not_found_hint(connection_id) if resp.status_code == 404 else None)
     body = resp.json()
     target = out or Path(body.get("filename") or f"agnes-sharepoint-{connection_id}.cer")
     target.write_text(body["certificate_pem"])
@@ -918,7 +918,7 @@ def certificate_download(
     """
     resp = api_get(f"/api/admin/sharepoint/connections/{connection_id}/certificate")
     if resp.status_code != 200:
-        _fail(resp)
+        _fail(resp, sharepoint_connection_not_found_hint(connection_id) if resp.status_code == 404 else None)
     body = resp.json()
     cert = body.get("certificate") or {}
     if not cert.get("certificate_pem"):

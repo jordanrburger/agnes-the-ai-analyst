@@ -508,10 +508,15 @@ def _a_linked_object_id(tenant_id: str) -> str | None:
 
 
 def _connection_and_settings(connection_id: str) -> tuple[dict[str, Any], Any]:
-    from connectors.sharepoint.settings import resolve_sharepoint_settings
+    from connectors.sharepoint.settings import SharePointSettingsError, resolve_sharepoint_settings
 
     row = _sharepoint_connection_or_404(connection_id)
-    return row, resolve_sharepoint_settings(row)
+    try:
+        return row, resolve_sharepoint_settings(row)
+    except SharePointSettingsError as exc:
+        raise HTTPException(
+            status_code=409, detail={"error": "sharepoint_cert_unresolved", "message": str(exc)}
+        ) from exc
 
 
 def _enqueue_walks(connection_id: str, drives: list[str]) -> list[dict[str, Any]]:

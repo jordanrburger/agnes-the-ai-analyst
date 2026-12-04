@@ -102,6 +102,12 @@ export function SharePointSettings({ source, client, connection }: Props) {
           </Button>
         }
       >
+        {cert?.status === 'awaiting_ids' && (
+          <Note tone="neutral">
+            Waiting for the tenant ID and client ID from the client&apos;s IT. When they arrive,
+            enter them under Add source → SharePoint → Continue an existing connection.
+          </Note>
+        )}
         {rows.length > 0 ? (
           <FactList
             layout="properties"
@@ -482,7 +488,11 @@ function CredentialDialog({
             spellCheck={false}
           />
         )}
-        <FormGroup.Help>Stored write-only in the server vault.</FormGroup.Help>
+        <FormGroup.Help>
+          {secret
+            ? 'Stored write-only in the server vault.'
+            : `The certificate followed by its unencrypted (PKCS#8) private key, stored write-only in the server vault.${stored ? ' Saving replaces the stored certificate; the connection stops reading SharePoint until the app registration has the matching one.' : ''}`}
+        </FormGroup.Help>
       </FormGroup>
       {!secret && (
         <FileUpload

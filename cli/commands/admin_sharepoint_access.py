@@ -23,6 +23,8 @@ def _body_or_exit(resp: Any, ok: tuple[int, ...] = (200, 202)) -> dict[str, Any]
             detail = resp.json().get("detail", resp.text)
         except ValueError:
             detail = resp.text
+        if isinstance(detail, dict):
+            detail = detail.get("message") or detail.get("error") or detail
         typer.echo(f"Error {resp.status_code}: {detail}", err=True)
         raise typer.Exit(1)
     body: dict[str, Any] = resp.json()

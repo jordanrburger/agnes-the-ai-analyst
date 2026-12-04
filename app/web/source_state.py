@@ -853,10 +853,13 @@ def sharepoint_pipeline_cell(
                 cert_cell["metadata_reason"] = meta["reason"]
         cell["certificate"] = cert_cell
     except Exception as e:
-        logger.warning(
+        from connectors.sharepoint.settings import SharePointSettingsError
+
+        logger.log(
+            logging.DEBUG if isinstance(e, SharePointSettingsError) else logging.WARNING,
             "source card: sharepoint certificate row for connection %s failed to resolve",
             conn.get("id"),
-            exc_info=True,
+            exc_info=not isinstance(e, SharePointSettingsError),
         )
         cell["certificate"] = {"origin": None, "env_name": None, "set_at": None, "error": str(e)}
         try:
