@@ -1,3 +1,5 @@
 ### Changed
 
-- The admin Adoption read is faster on large instances: once every recorded turn has per-day rows, it no longer looks up each session's turns one by one, and it resolves a model's price once per request instead of once per row.
+- **The admin Adoption pages and the usage report read about twice as fast on a large instance.** A background job
+  fills in per-day turn rows that were never rolled up; once every file has them, the read stops looking up each
+  session's turns one by one. A model's price is resolved once per request instead of once per row.

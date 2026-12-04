@@ -427,6 +427,15 @@ class UsageTurnsPgRepository:
                 {"p": _TURN_ROLLUP_MARKER, "now": datetime.now(UTC)},
             )
 
+    def roll_up_files(self, session_files: Sequence[str], *, batch_size: int = 500) -> int:
+        files = [f for f in dict.fromkeys(session_files) if f]
+        for start in range(0, len(files), batch_size):
+            batch = files[start : start + batch_size]
+            with self._engine.begin() as conn:
+                refresh_long_prompt_flags_in(conn, batch)
+                refresh_turn_days_in(conn, batch)
+        return len(files)
+
     def turn_files_without_rollup(self, after: str, limit: int) -> tuple[list[str], str | None]:
         with self._engine.connect() as conn:
             rows = conn.execute(_TURN_FILES_WITHOUT_ROLLUP_SLICE_SQL, {"after": after, "limit": limit}).all()

@@ -93,17 +93,21 @@ def test_result_is_unchanged_with_the_marker(repos):
     assert _key(usage.activity_token_groups(SINCE)) == _key(before)
 
 
-def test_check_job_marks_complete_only_when_every_turn_file_is_rolled_up(repos, pg_engine_with_schema):
+def test_check_job_rolls_up_missing_files_then_marks_complete(repos, pg_engine_with_schema):
     usage, turns = repos
     _seed(usage, turns)
+    before = usage.activity_token_groups(SINCE)
     with pg_engine_with_schema.begin() as conn:
         conn.execute(sa.text("DELETE FROM usage_turn_days WHERE session_file = 'u1/with-turns.jsonl'"))
-    result = job.run_usage_turn_days_check({})
-    assert result["complete"] is False
-    assert not turns.turn_rollup_complete()
-    turns.rebuild_turn_days()
-    assert job.run_usage_turn_days_check({}) == {"complete": True}
+    assert job.run_usage_turn_days_check({}) == {"complete": True, "rolled_up": 1}
     assert turns.turn_rollup_complete()
+    with pg_engine_with_schema.connect() as conn:
+        rows = conn.execute(
+            sa.text("SELECT count(*) FROM usage_turn_days WHERE session_file = 'u1/with-turns.jsonl'")
+        ).scalar_one()
+    assert rows == 1
+    assert _key(usage.activity_token_groups(SINCE)) == _key(before)
+    assert job.run_usage_turn_days_check({}) == {"complete": True}
 
 
 def test_price_is_resolved_once_per_model(monkeypatch):

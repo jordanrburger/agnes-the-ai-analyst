@@ -54,15 +54,16 @@ def run_usage_turn_days_check(payload: dict) -> dict:
     if complete:
         return {"complete": True}
     deadline = time.monotonic() + BUDGET_SECONDS
+    rolled_up = 0
     while True:
         missing, last = repo.turn_files_without_rollup(after, SLICE)
         if missing:
-            logger.warning("usage_turns file %s has no usage_turn_days rows; rollup not complete", missing[0])
-            return {"complete": False, "first_unrolled": missing[0]}
+            rolled_up += repo.roll_up_files(missing)
+            logger.info("usage_turn_days: rolled up %d session files that had no per-day rows", len(missing))
         if last is None:
             repo.mark_turn_rollup_complete()
-            return {"complete": True}
+            return {"complete": True, "rolled_up": rolled_up}
         after = last
         _save_cursor(engine, after)
         if time.monotonic() >= deadline:
-            return {"complete": False, "cursor": after}
+            return {"complete": False, "cursor": after, "rolled_up": rolled_up}
