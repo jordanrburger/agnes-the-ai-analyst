@@ -7,7 +7,7 @@ import type { TurnStatus } from './api'
 import { EMPTY_TAKEN } from './attachments'
 import { createJourneys } from './journeys'
 import type { HistoryMessage } from './model'
-import { readPending, writePending } from './pendingSubmits'
+import { forgetPending, readPending, resumable, writePending } from './pendingSubmits'
 import { CLOSE, type OpenSocket, type SocketHandlers } from './stream'
 import { STILL_WAITING_COPY } from './turnStatus'
 import { useChatSession } from './useChatSession'
@@ -305,7 +305,14 @@ it('settles a lost terminal answer while preserving the queued follow-up and its
 
 it('sends a message that was still waiting when the page reloaded, by itself', async () => {
   writePending('c1', [
-    { id: 'held', text: 'Sent while offline', afterMessageId: null, unsent: false, at: Date.now() },
+    {
+      id: 'held',
+      text: 'Sent while offline',
+      afterMessageId: null,
+      unsent: false,
+      at: Date.now(),
+      plain: true,
+    },
   ])
   const t = preparationSetup({ enabled: false, initialChatId: 'c1' })
   try {
@@ -318,6 +325,60 @@ it('sends a message that was still waiting when the page reloaded, by itself', a
       }),
     )
     expect(t.result.current.state.items.filter((item) => item.kind === 'notice')).toEqual([])
+  } finally {
+    t.cleanup()
+  }
+})
+
+it('keeps waiting messages a tab stored before the upgrade, and forgets them on log out', () => {
+  sessionStorage.setItem(
+    'agnes-chat-pending:c1',
+    JSON.stringify([{ id: 'old', text: 'Kept', afterMessageId: null, unsent: true }]),
+  )
+  expect(readPending('c1').map((s) => s.id)).toEqual(['old'])
+  expect(sessionStorage.getItem('agnes-chat-pending:c1')).toBeNull()
+  expect(readPending('c1').map((s) => s.id)).toEqual(['old'])
+  forgetPending()
+  expect(readPending('c1')).toEqual([])
+  const now = Date.now()
+  const plain = { id: 'a', text: 'Hi', afterMessageId: null, unsent: false, at: now, plain: true }
+  expect(resumable(plain, now)).toBe(true)
+  expect(resumable({ ...plain, plain: false }, now)).toBe(false)
+  expect(resumable({ ...plain, unsent: true }, now)).toBe(false)
+  expect(resumable({ ...plain, at: now - 25 * 60 * 60 * 1000 }, now)).toBe(false)
+})
+
+it('does not send a resumed message that another tab stopped', async () => {
+  const held = {
+    id: 'held',
+    text: 'Sent while offline',
+    afterMessageId: null,
+    unsent: false,
+    at: Date.now(),
+    plain: true,
+  }
+  writePending('c1', [held])
+  const t = preparationSetup({ enabled: false, initialChatId: 'c1' })
+  try {
+    await waitFor(() => expect(t.sockets).toHaveLength(1))
+    await waitFor(() =>
+      expect(
+        t.result.current.state.items.some(
+          (item) => item.kind === 'message' && item.message.clientMsgId === 'held',
+        ),
+      ).toBe(true),
+    )
+    act(() => {
+      window.dispatchEvent(
+        new StorageEvent('storage', {
+          key: 'agnes-chat-pending:c1',
+          newValue: JSON.stringify([{ ...held, unsent: true }]),
+        }),
+      )
+    })
+    t.frame(0, { type: 'admission_ready', protocol: 1 })
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)))
+    expect(t.sockets[0]!.sent.filter((f) => f.type === 'user_msg')).toEqual([])
   } finally {
     t.cleanup()
   }

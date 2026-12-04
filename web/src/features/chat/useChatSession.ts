@@ -11,6 +11,7 @@ import { artifactLabel } from './artifactPick'
 import {
   composeText,
   EMPTY_TAKEN,
+  isEmptyTaken,
   needsCarry,
   matchUpload,
   settleUploads,
@@ -57,6 +58,8 @@ import {
   type TranscriptState,
 } from './model'
 import {
+  parsePending,
+  pendingKey,
   readPending,
   resumable,
   settleAgainstRows,
@@ -199,6 +202,7 @@ const ADMIN_CHANGE_REFUSED_COPY: Readonly<Record<number, string>> = {
 
 const HISTORY_RETRY_MS = 3000
 const BUSY_RETRY_MS = 2000
+const RESTORE_RETRY_MS = 10_000
 const PREWARM_GAP_MS = 20_000
 const PREPARATION_TTL_MS = 50_000
 const TURN_STATE_DEFER_MS = 2000
@@ -448,6 +452,7 @@ export const useChatSession = ({
   const answerWait = useRef<{ timer: ReturnType<typeof setTimeout> | null } | null>(null)
   const resendRef = useRef<(clientMsgId: string) => string>(() => '')
   const resumeQueue = useRef(new Set<string>())
+  const restoreRef = useRef<(id: string) => Promise<void>>(async () => {})
   const mounted = useRef(true)
   const historyRequest = useRef(0)
   const opening = useRef<string | null>(null)
@@ -756,9 +761,10 @@ export const useChatSession = ({
         }
       } catch (error: unknown) {
         if (errorStatus(error) === 401) expire(stored.map((s) => s.text))
+        else defer(id, () => void restoreRef.current(id), RESTORE_RETRY_MS)
       }
     },
-    [expire, notice],
+    [expire, notice, defer],
   )
 
   const retryHistory = useCallback(
@@ -1569,6 +1575,7 @@ export const useChatSession = ({
           afterMessageId: lastPersistedId(live.current.state),
           unsent: false,
           at: Date.now(),
+          plain: isEmptyTaken(extras) && isEmptyContext(context),
         },
       ])
       await stream.send(clientMsgId, text, extras.artifacts, {
@@ -1660,7 +1667,31 @@ export const useChatSession = ({
   useEffect(() => {
     sendRef.current = send
     resendRef.current = resend
+    restoreRef.current = restorePending
   })
+
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      const id = live.current.chatId
+      if (!id || event.key !== pendingKey(id)) return
+      const stored = new Map(parsePending(event.newValue).map((s) => [s.id, s]))
+      const stopped: string[] = []
+      let settled = false
+      for (const item of live.current.state.items) {
+        const clientMsgId = item.kind === 'message' ? item.message.clientMsgId : undefined
+        if (!clientMsgId || !stream.isQueued(clientMsgId)) continue
+        const entry = stored.get(clientMsgId)
+        if (entry && !entry.unsent) continue
+        if (!stream.drop(clientMsgId)) continue
+        if (entry) stopped.push(clientMsgId)
+        else settled = true
+      }
+      if (stopped.length > 0) dispatch({ type: 'undelivered', clientMsgIds: stopped })
+      if (settled) void handlers.current.reconcile(id)
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
+  }, [stream])
 
   useEffect(() => {
     const queue = resumeQueue.current

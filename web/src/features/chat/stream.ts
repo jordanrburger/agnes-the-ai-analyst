@@ -1346,12 +1346,19 @@ export const createChatStream = (deps: StreamDeps) => {
     nudgeWaiting()
   }
 
+  const drop = (clientMsgId: string) => {
+    if (!waiting.has(clientMsgId) || !pending.delete(clientMsgId)) return false
+    nudgeWaiting()
+    return true
+  }
+
   return {
     open,
     preconnect,
     send,
     stop,
     close,
+    drop,
     wake,
     noteStops,
     noteAccepted,
