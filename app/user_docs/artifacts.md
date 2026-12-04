@@ -1839,7 +1839,8 @@ the data. On a report where each reader sees their own data and that opens
 all its numbers in one request (your admin's faster live-data opening), a
 filtered number shows the same verification chip it would show otherwise, even
 though it is computed for you at once and not kept; *Check numbers* stays
-hidden on such a report. From the command line use `agnes artifact query <id> <name>
+hidden on such a report, and a saved link to it explains that the report
+computes your numbers when you open it instead of showing older ones. From the command line use `agnes artifact query <id> <name>
 --filter region=EMEA --from 2026-01-01 --to 2026-04-01`.
 
 **A date range readers pick.** When your admin has turned on reader
@@ -2029,7 +2030,16 @@ report components also say which result, row and column each number comes
 from. When you **Pick** such a number, {{ brand }} reads that cell again
 itself, as you, and says whether the number on screen matches it
 (*verified*) or not (*mismatch*); a number whose source it cannot read for
-you stays unverified. In your own markup, add the column with
+you stays unverified. On a report that opens all its numbers in one request,
+{{ brand }} computes that query again for you when you ask, in a conversation
+only you can read, and says when:
+*mismatch* then means the current data differs from the page, which may be
+because the data changed since the page loaded. Such a number is checked
+only by its key or when the query returns a single row, and a number from a
+query readers can filter or run with their own values, or one on a page of an
+older version, stays unverified. If
+the computation fails, the answer says so and never falls back to older
+numbers. In your own markup, add the column with
 `Agnes.bind(element, name, key, {field: "revenue", key_field: "region"})`.
 An agent checking a report can do the same for every number on the page with
 a render that asks for a trace.
@@ -2534,12 +2544,13 @@ live data, who opened it and notifications; each change applies as soon as
 you make it, with no Save button.
 
 Under every comment and every reply you can give a Reaction: thumbs up, thumbs
-down or a heart. Reactions someone has given show with their count; the others
-appear when you point at the comment or move to it with the keyboard (on a
-touch screen they always show). You give one Reaction per comment; click it
-again to take it back, or click another to switch. Rest the pointer on a count
+down or a heart. All three always show under every comment and reply: a
+Reaction nobody gave is a faint grey icon, and once someone gives it, it turns
+amber (the thumbs) or red (the heart) with its count, and yours is also shown
+pressed. You give one Reaction per comment; click it again to take it back, or
+click another to switch. Rest the pointer on a count
 to see who reacted. Anyone who may reply can react, on open and resolved
-comments alike, but never to their own comment, where the counts only show.
+comments alike, but never to their own comment, where they only show.
 Nobody is notified of a Reaction, and deleting a comment removes its Reactions.
 You can always take back a Reaction you gave, even after comments close. Only
 you, in your own browser, can react: a token, the command line or an assistant

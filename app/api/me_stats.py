@@ -205,6 +205,7 @@ class ActivityClaudeAccounts(BaseModel):
     other_account: int
     no_account: int
     unknown: int
+    organizations: int | None = None
 
 
 class ActivityStrip(BaseModel):
@@ -236,6 +237,7 @@ class LeaderboardRow(BaseModel):
     is_me: bool
     enterprise: bool = False
     seat_tokens: int | None = None
+    claude_organizations: int | None = None
 
 
 class LeaderboardTeam(BaseModel):
@@ -254,6 +256,7 @@ class ActivityLeaderboard(BaseModel):
     top_count: int | None = None
     teams: list[LeaderboardTeam]
     with_seat: bool = False
+    with_organizations: bool = False
 
 
 class SkillUsageRow(BaseModel):

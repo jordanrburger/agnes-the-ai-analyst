@@ -46,7 +46,7 @@ import {
   type DaySource,
 } from './dayModel'
 import { canPrepare, meetingFact, nextToPrepare, taskFact } from './rowFacts'
-import { useOpenDayItem } from './DayPanel'
+import { useOpenDayItem } from './DayPanelProvider'
 import { useMonitoringHome } from './MonitoringHome'
 import { FactBadge } from './FactBadge'
 import { IssueStage } from './IssueStage'

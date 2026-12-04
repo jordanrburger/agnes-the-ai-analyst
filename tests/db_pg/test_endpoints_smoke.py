@@ -335,12 +335,7 @@ class TestPackageAccessRequestsSmoke:
         pat = c.post("/auth/tokens", json={"name": "cli"}, headers=a)
         assert pat.status_code in (200, 201), pat.text
         token_headers = {"Authorization": f"Bearer {pat.json()['token']}"}
-        from app import switches
-
-        real = switches.switch_value
-        monkeypatch.setattr(switches, "switch_value", lambda name: name != "agent_surface_parity" and real(name))
-        assert c.post(url, json={"tables": [table_id]}, headers=token_headers).status_code == 403
-        again = c.post(url, json={"tables": [table_id]}, headers=a).json()
+        again = c.post(url, json={"tables": [table_id]}, headers=token_headers).json()
         assert again["created"] is False and again["request"]["id"] == body["request"]["id"]
         assert self._detail(c, seeded_app_both)["tables"][0]["access_request"]["status"] == "opened"
         bad = {"access_requests": {"url_template": "http://tickets.example.org/{table}"}}

@@ -354,7 +354,6 @@ def test_the_owner_reviews_proposals_from_a_terminal_but_only_a_full_token_confi
     from tests.helpers.auth import mint_mcp_oauth_token
 
     world = settings_world
-    world.flags["agent_surface_parity"] = True
     run = _scheduled(world)
     first = _chat(world, run, "post", PATH, json={"patch": {"instructions": "Chase late invoices."}}).json()
     second = _chat(world, _scheduled(world), "post", PATH, json={"patch": {"tone": "formal"}}).json()
@@ -390,15 +389,6 @@ def test_the_owner_reviews_proposals_from_a_terminal_but_only_a_full_token_confi
     widening_undo = world.client.post(f"{PATH}/{lowered['id']}/undo", headers=full)
     assert widening_undo.status_code == 403, widening_undo.text
     assert world.client.post(f"{PATH}/{first['id']}/undo", headers=full).json()["status"] == "undone"
-
-
-def test_without_the_parity_switch_a_personal_token_cannot_confirm(settings_world):
-    world = settings_world
-    world.flags["agent_surface_parity"] = False
-    proposed = _chat(world, _scheduled(world), "post", PATH, json={"patch": {"tone": "formal"}}).json()
-
-    assert world.client.post(f"{PATH}/{proposed['id']}/confirm", headers=_person_token(world, "all")).status_code == 403
-    assert world.client.get(PATH, headers=_auth(world.owner)).status_code == 404
 
 
 def test_a_shared_agents_turn_only_proposes_a_change_to_the_persons_own_agent(settings_world):
@@ -655,7 +645,6 @@ def test_turning_a_routine_off_applies_at_once_and_only_the_browser_confirms_a_n
         world, _live_turn(world), "post", PATH, json={"patch": {"schedules": [{**SCHEDULE, "enabled": False}]}}
     )
     assert paused.json()["status"] == "applied", paused.text
-    world.flags["agent_surface_parity"] = True
     later = {**SCHEDULE, "schedule_local": "daily 10:00"}
     proposed = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"schedules": [later]}}).json()
     assert proposed["status"] == "pending"
@@ -670,7 +659,6 @@ def test_an_instant_share_from_chat_needs_the_persons_own_agent(settings_world):
     from tests.db_pg.test_agent_schedule_proposals_pg import GRANTEE
 
     world = settings_world
-    world.flags["chat_artifact_sharing"] = True
     tool, args = "mcp__agnes__artifact_share", {"artifact_id": "a1", "users": ["pavel@example.com"]}
     own = _live_turn(world)
     shared = _live_turn(world, email=GRANTEE, user_id="grantee1")

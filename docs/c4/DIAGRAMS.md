@@ -2064,7 +2064,7 @@ flowchart LR
   e_gwChatApi -->|"Checks the workflow designer chat's workflow and the person's Editor level…"| e_apiWorkflows
   e_gwArtifactChat -->|"Reads the published version to ground a selection [in-process]"| e_apiArtifactsService
   e_gwArtifactChat -->|"Previews comment and publish payloads [in-process]"| e_apiArtifacts
-  e_gwArtifactChat -->|"Reads the selected queries' results to ground a selection [in-process]"| e_apiArtifactsLiveData
+  e_gwArtifactChat -->|"Reads the selected queries' results to ground a selection; computes them fresh…"| e_apiArtifactsLiveData
   e_gwArtifactChat -->|"Checks the reader's role on the artifact [in-process]"| e_apiArtifacts
   e_gwContributedChannels -->|"Grants and removes members' editor access to the session artifact [in-process]"| e_apiArtifactsSharing
   e_wkRuntime -->|"artifacts-refresh under a per-artifact lease [in-process]"| e_apiArtifactsLiveData
@@ -3033,7 +3033,7 @@ flowchart LR
   e_gwArtifactChat -->|"Reads the published version to ground a selection [in-process]"| e_apiArtifactsService
   e_gwArtifactChat -->|"Previews comment and publish payloads [in-process]"| e_apiArtifacts
   e_gwArtifactChat -->|"Writes selection images into the user's uploads directory [File]"| e_stateDisk
-  e_gwArtifactChat -->|"Reads the selected queries' results to ground a selection [in-process]"| e_apiArtifactsLiveData
+  e_gwArtifactChat -->|"Reads the selected queries' results to ground a selection; computes them fresh…"| e_apiArtifactsLiveData
   e_gwArtifactChat -->|"Checks the reader's role on the artifact [in-process]"| e_apiArtifacts
   e_gwArtifacts -->|"Reads output files from the sandbox [in-process]"| e_gwProvider
   e_gwArtifacts -->|"Uploads harvested files [S3]"| e_objectStore

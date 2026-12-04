@@ -43,6 +43,10 @@ EXCLUDED_FROM_SWEEP = {
         "its routes are admin-only and sit behind the people and directory switches too, which the sweep's personas "
         "do not hold; covered by tests/db_pg/test_unit_groups_pg.py"
     ),
+    "activity_leaderboard_organizations": (
+        "only adds a column inside the leaderboard, which shows only while activity_leaderboard is on too, and the "
+        "sweep turns one switch at a time; the count is covered by tests/db_pg/test_usage_projection_writes_pg.py"
+    ),
     "collections_rerank": "gates a call to the search re-ranker inside Collections search and has no page or route to probe; covered by tests/test_ingest_retrieval.py",
     "search_index_mirror": "gates a background copy into the search index and has no page or route to probe; covered by tests/test_search_index_mirror_switch.py",
     "data_app_autoscaling": "gates a background agent that has no page or route to probe yet",
@@ -519,12 +523,10 @@ SWEEP: dict[str, SweptFlag] = {
     "keboola_precision_notice": SweptFlag(("features", "keboola_precision_notice")),
     "native_table_definition_push": SweptFlag(("features", "native_table_definition_push")),
     "agent_chat_setup": SweptFlag(("features", "agent_chat_setup")),
-    "chat_artifact_sharing": SweptFlag(("features", "chat_artifact_sharing")),
     "approval_levels": SweptFlag(
         ("features", "approval_levels"),
         (StatusProbe("admin", "/api/me/preferences/approval-level", (404,), (200,)),),
     ),
-    "agent_surface_parity": SweptFlag(("features", "agent_surface_parity")),
     "semantic_drafter_access": SweptFlag(
         ("features", "semantic_drafter_access"),
         (StatusProbe("admin", "/api/admin/semantic-coverage/drafter-access", (404,), (200,)),),
@@ -622,7 +624,6 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "data_request_source_hints": SweptFlag(("features", "data_request_source_hints")),
     "table_retirement": SweptFlag(("features", "table_retirement")),
-    "answer_card": SweptFlag(("features", "answer_card")),
     "chat_views": SweptFlag(("features", "chat_views")),
     "simple_agents_list": SweptFlag(("features", "simple_agents_list")),
     "quiet_telemetry": SweptFlag(

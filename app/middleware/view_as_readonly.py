@@ -56,6 +56,8 @@ from __future__ import annotations
 
 import json
 
+from anyio import to_thread
+
 from starlette.requests import HTTPConnection
 
 from app.auth.view_as import (
@@ -66,20 +68,20 @@ from app.auth.view_as import (
     stash_on_scope,
     verify_ticket,
 )
+from app.instance_config import with_brand
 
 #: The only methods a view-as session may use. Everything else is refused.
 _READ_METHODS = frozenset({"GET", "HEAD"})
 
 #: Typed refusal — ``error`` is the machine-readable code clients branch on
 #: (the ``requires_postgres_backend`` shape), ``detail`` the human sentence.
-_REFUSED_BODY = json.dumps(
-    {
-        "error": "view_as_read_only",
-        "detail": (
-            "This browser session is viewing Agnes as another user. View-as is read-only — exit it to make changes."
-        ),
-    }
-).encode()
+_REFUSED_DETAIL = (
+    "This browser session is viewing {brand} as another user. View-as is read-only — exit it to make changes."
+)
+
+
+def _refused_body() -> bytes:
+    return json.dumps({"error": "view_as_read_only", "detail": with_brand(_REFUSED_DETAIL)}).encode()
 
 
 #: Cheapest possible "is this even a view-as request?" test, so the ~100% of
@@ -190,20 +192,21 @@ class ViewAsReadOnlyMiddleware:
 
     @staticmethod
     async def _refuse(send) -> None:
+        body = await to_thread.run_sync(_refused_body)
         await send(
             {
                 "type": "http.response.start",
                 "status": 403,
                 "headers": [
                     (b"content-type", b"application/json"),
-                    (b"content-length", str(len(_REFUSED_BODY)).encode()),
+                    (b"content-length", str(len(body)).encode()),
                     # Never cache a refusal: the same URL succeeds the moment
                     # the viewer exits the mode.
                     (b"cache-control", b"no-store"),
                 ],
             }
         )
-        await send({"type": "http.response.body", "body": _REFUSED_BODY})
+        await send({"type": "http.response.body", "body": body})
 
     @staticmethod
     async def _refuse_websocket(send) -> None:

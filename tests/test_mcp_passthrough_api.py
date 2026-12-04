@@ -877,7 +877,9 @@ def test_slack_post_requires_one_approval_for_the_same_call_across_transports(
     assert rest_call(with_optional_null).json()["text"] == "sent"
     with pytest.raises(ToolError, match="fresh approval"):
         asyncio.run(mcp.call_tool("lookup", arguments))
-    assert upstream.await_count == 2
+    approve("mcp__agnes__slack-approval_lookup")
+    assert rest_call(with_optional_null).json()["text"] == "sent"
+    assert upstream.await_count == 3
     for call in upstream.await_args_list:
         assert call.args[1] == tool_name
         assert call.kwargs["arguments"] == arguments

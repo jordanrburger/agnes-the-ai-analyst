@@ -3550,6 +3550,17 @@
             "title": "No Account",
             "type": "integer"
           },
+          "organizations": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Organizations"
+          },
           "other_account": {
             "title": "Other Account",
             "type": "integer"
@@ -3701,6 +3712,11 @@
               }
             ],
             "title": "Top Count"
+          },
+          "with_organizations": {
+            "default": false,
+            "title": "With Organizations",
+            "type": "boolean"
           },
           "with_seat": {
             "default": false,
@@ -60311,6 +60327,16 @@
             "title": "Needs You",
             "type": "array"
           },
+          "rail_waiting": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RailWaiting"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "server_resources": {
             "default": false,
             "title": "Server Resources",
@@ -100060,6 +100086,17 @@
             "title": "Active Days",
             "type": "integer"
           },
+          "claude_organizations": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Claude Organizations"
+          },
           "display_name": {
             "title": "Display Name",
             "type": "string"
@@ -137353,6 +137390,30 @@
         "title": "RailTopicOut",
         "type": "object"
       },
+      "RailWaiting": {
+        "properties": {
+          "attention": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Attention",
+            "type": "object"
+          },
+          "hints": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Hints",
+            "type": "object"
+          }
+        },
+        "required": [
+          "attention",
+          "hints"
+        ],
+        "title": "RailWaiting",
+        "type": "object"
+      },
       "RateRequest": {
         "properties": {
           "vote": {
@@ -156178,6 +156239,18 @@
             "default": false,
             "title": "Interactive",
             "type": "boolean"
+          },
+          "presentation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional presentation hint for this message only. \"mobile\" asks for a short answer that fits a phone screen; other values are ignored. Never changes the session's surface or authority.",
+            "title": "Presentation"
           },
           "response_format": {
             "anyOf": [
@@ -178150,6 +178223,14 @@
           "mutating": {
             "title": "Mutating",
             "type": "boolean"
+          },
+          "run_names": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Run Names",
+            "type": "array"
           },
           "source": {
             "title": "Source",
@@ -282757,7 +282838,7 @@
     },
     "/api/data-packages/{slug}/access-requests": {
       "post": {
-        "description": "Ask the operator's own approval process for access to restricted tables of a data package.\n\n`tables` are table ids of the package that are restricted for the caller; an empty list asks for the\npackage itself and is accepted only for a package that is not shared with the caller. The reason is plain\ntext of at most 500 characters. A destination of `url` answers the address to open (`409\naccess_request_destination_invalid` when the URL template is not a valid https address); a destination of\n`webhook` delivers the request signed, and answers `502 access_request_delivery_failed` when the receiver\ncannot be reached after three attempts. The request only reaches the operator; it never grants access.\nOnly a browser session can file it. A person's CLI login token or personal token is accepted only while the\n`agent_surface_parity` switch is on (it is on by default), and a chat sandbox's credential is refused.\nOne open request per reader, package and table: tables that already have a pending or opened request are\nnot filed again, and `requests` lists every request that covers the submission (the new one first) with\n`created` true when a new one was filed. A declined request does not block a new one. Answers `404\naccess_requests_off` while the switch is off or no destination is set up.",
+        "description": "Ask the operator's own approval process for access to restricted tables of a data package.\n\n`tables` are table ids of the package that are restricted for the caller; an empty list asks for the\npackage itself and is accepted only for a package that is not shared with the caller. The reason is plain\ntext of at most 500 characters. A destination of `url` answers the address to open (`409\naccess_request_destination_invalid` when the URL template is not a valid https address); a destination of\n`webhook` delivers the request signed, and answers `502 access_request_delivery_failed` when the receiver\ncannot be reached after three attempts. The request only reaches the operator; it never grants access.\nA browser session, a person's CLI login token or their personal token can file it; a chat sandbox's\ncredential is refused.\nOne open request per reader, package and table: tables that already have a pending or opened request are\nnot filed again, and `requests` lists every request that covers the submission (the new one first) with\n`created` true when a new one was filed. A declined request does not block a new one. Answers `404\naccess_requests_off` while the switch is off or no destination is set up.",
         "operationId": "create_access_request_api_data_packages__slug__access_requests_post",
         "parameters": [
           {
@@ -303323,7 +303404,7 @@
     },
     "/api/me/preferences/approval-level": {
       "get": {
-        "description": "Your default approval level for every agent you use. `ask` until you choose otherwise. `limit` is the highest level the instance admin allows (`features.approval_level_limit`) and `effective` your level held to it. With `agent_surface_parity` on, also readable with the CLI login token and your Claude connector; never from an agent run.",
+        "description": "Your default approval level for every agent you use. `ask` until you choose otherwise. `limit` is the highest level the instance admin allows (`features.approval_level_limit`) and `effective` your level held to it. Also readable with the CLI login token and your Claude connector; never from an agent run.",
         "operationId": "get_approval_level_api_me_preferences_approval_level_get",
         "parameters": [
           {
@@ -303377,7 +303458,7 @@
         ]
       },
       "put": {
-        "description": "Choose your default approval level. Only you, signed in, can change it: never an agent or a token. A level above the instance limit is refused (`400 approval_level_above_instance_limit`). With `agent_surface_parity` on, also with your own full-surface personal token (`agnes agent approval-level set`); never with the CLI login token, a Claude connector or an agent run.",
+        "description": "Choose your default approval level. Only you can change it, signed in or with your own full-surface personal token (`agnes agent approval-level set`); never with the CLI login token, a Claude connector or an agent run. A level above the instance limit is refused (`400 approval_level_above_instance_limit`).",
         "operationId": "set_approval_level_api_me_preferences_approval_level_put",
         "parameters": [
           {
@@ -303443,7 +303524,7 @@
     },
     "/api/me/preferences/approval-level/agents/{agent_id}": {
       "get": {
-        "description": "Your approval level for one agent you own or that is shared with you. With `agent_surface_parity` on, also readable with the CLI login token and your Claude connector.",
+        "description": "Your approval level for one agent you own or that is shared with you. Also readable with the CLI login token and your Claude connector.",
         "operationId": "get_agent_approval_level_api_me_preferences_approval_level_agents__agent_id__get",
         "parameters": [
           {
@@ -303506,7 +303587,7 @@
         ]
       },
       "put": {
-        "description": "Set your approval level for one agent, or null to use your default. It applies to you only, also on an agent shared with you. A level above the instance limit is refused (`400 approval_level_above_instance_limit`). With `agent_surface_parity` on, also with your own full-surface personal token; never with the CLI login token, a Claude connector or an agent run.",
+        "description": "Set your approval level for one agent, or null to use your default. It applies to you only, also on an agent shared with you. A level above the instance limit is refused (`400 approval_level_above_instance_limit`). Also with your own full-surface personal token; never with the CLI login token, a Claude connector or an agent run.",
         "operationId": "set_agent_approval_level_api_me_preferences_approval_level_agents__agent_id__put",
         "parameters": [
           {
@@ -323360,7 +323441,7 @@
     },
     "/api/v1/agent-settings-changes": {
       "get": {
-        "description": "Settings changes made from chat to the caller's own agents, newest first: what changed, and whether it was applied, waits for the owner (`pending`), was declined, undone, `expired` or `failed`. Narrow to one agent with `agent_id` and to one `status`; page with `cursor` from `next_cursor`. With `agent_surface_parity` on, also readable with the CLI login token and the person's Claude connector; never from an agent run. Behind `agent_surface_parity` (`404 agent_surface_parity_disabled`).",
+        "description": "Settings changes made from chat to the caller's own agents, newest first: what changed, and whether it was applied, waits for the owner (`pending`), was declined, undone, `expired` or `failed`. Narrow to one agent with `agent_id` and to one `status`; page with `cursor` from `next_cursor`. Also readable with the CLI login token and the person's Claude connector; never from an agent run.",
         "operationId": "list_settings_changes_api_v1_agent_settings_changes_get",
         "parameters": [
           {
@@ -323703,7 +323784,7 @@
     },
     "/api/v1/agent-settings-changes/{change_id}": {
       "get": {
-        "description": "One settings change made from chat to an agent the caller owns: what changed (before and after), whether it was applied, is waiting for the owner (`pending`), was declined, undone or `expired`. Anyone but the owner gets `404 change_not_found`. With `agent_surface_parity` on, also readable with the CLI login token and the person's Claude connector.",
+        "description": "One settings change made from chat to an agent the caller owns: what changed (before and after), whether it was applied, is waiting for the owner (`pending`), was declined, undone or `expired`. Anyone but the owner gets `404 change_not_found`. Also readable with the CLI login token and the person's Claude connector.",
         "operationId": "get_settings_change_api_v1_agent_settings_changes__change_id__get",
         "parameters": [
           {
@@ -323768,7 +323849,7 @@
     },
     "/api/v1/agent-settings-changes/{change_id}/confirm": {
       "post": {
-        "description": "Apply a proposed settings change, from the owner's own browser session, or with `agent_surface_parity` on from their own full-surface personal token (`agnes agent settings-change confirm`); never a CLI login token, a Claude connector or an agent run. A change of the agent's schedules is confirmed only from the browser (`403 schedule_needs_browser`). `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired, `400 approval_level_above_instance_limit` (with `limit`; the proposal stays pending) when it sets a `my_approval_level` above the instance limit. The agent's place is checked again as it is applied: a parent that would now make a cycle, a backup since deactivated or a unit since removed is refused with the code the proposal would have got (`400 agent_parent_invalid`, `agent_backup_invalid`, `agent_unit_unknown`, `agent_unit_outside_owner_unit` when the owner's own unit changed since, \u2026), nothing is applied and the proposal stays pending. `revealed` carries what the owner sees once: a new trigger's address and secret, the link to a copy.",
+        "description": "Apply a proposed settings change, from the owner's own browser session, or from their own full-surface personal token (`agnes agent settings-change confirm`); never a CLI login token, a Claude connector or an agent run. A change of the agent's schedules is confirmed only from the browser (`403 schedule_needs_browser`). `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired, `400 approval_level_above_instance_limit` (with `limit`; the proposal stays pending) when it sets a `my_approval_level` above the instance limit. The agent's place is checked again as it is applied: a parent that would now make a cycle, a backup since deactivated or a unit since removed is refused with the code the proposal would have got (`400 agent_parent_invalid`, `agent_backup_invalid`, `agent_unit_unknown`, `agent_unit_outside_owner_unit` when the owner's own unit changed since, \u2026), nothing is applied and the proposal stays pending. `revealed` carries what the owner sees once: a new trigger's address and secret, the link to a copy.",
         "operationId": "confirm_settings_change_api_v1_agent_settings_changes__change_id__confirm_post",
         "parameters": [
           {
@@ -323833,7 +323914,7 @@
     },
     "/api/v1/agent-settings-changes/{change_id}/decline": {
       "post": {
-        "description": "Decline a proposed settings change; nothing changes. Only the owner's own browser session, or with `agent_surface_parity` on also their CLI login token or Claude connector; never an agent run. `409 change_not_pending` once it was decided or expired.",
+        "description": "Decline a proposed settings change; nothing changes. Only the owner's own browser session, their CLI login token or Claude connector; never an agent run. `409 change_not_pending` once it was decided or expired.",
         "operationId": "decline_settings_change_api_v1_agent_settings_changes__change_id__decline_post",
         "parameters": [
           {
@@ -323898,7 +323979,7 @@
     },
     "/api/v1/agent-settings-changes/{change_id}/undo": {
       "post": {
-        "description": "Undo an applied settings change from the owner's browser, or with `agent_surface_parity` on from their own full-surface personal token (`agnes agent settings-change undo`): the changed fields return to their values before it. `409 changed_since` when one of them was changed again afterwards, `409 change_not_applied` for a change that is pending, declined or already undone, `409 change_not_undoable` for a copy, a template or a delete. A change of the agent's schedules is undone only from the browser (`403 schedule_needs_browser`).",
+        "description": "Undo an applied settings change from the owner's browser, or from their own full-surface personal token (`agnes agent settings-change undo`): the changed fields return to their values before it. `409 changed_since` when one of them was changed again afterwards, `409 change_not_applied` for a change that is pending, declined or already undone, `409 change_not_undoable` for a copy, a template or a delete. A change of the agent's schedules is undone only from the browser (`403 schedule_needs_browser`).",
         "operationId": "undo_settings_change_api_v1_agent_settings_changes__change_id__undo_post",
         "parameters": [
           {
@@ -335296,7 +335377,7 @@
     },
     "/api/v1/chat-connections": {
       "get": {
-        "description": "Every registered connection for the person of a chat, with its state for them and whether the chat's agent uses it.\n\n`state`: `connected` (usable now), `sign_in_needed` (the person may use it but has not signed in), `no_access`\n(registered, not shared with a group the person is in) or `requested` (an access request is waiting for an\nadmin). A chat acts without the person's admin rights, so the state is the same for an admin as for anyone\nelse, whoever asks.\n`attached` is true when the chat's agent already uses it. Called by the `connections_list` tool with the chat\nsession's credential, or from the browser with `?session=<conversation id>`. Behind the `agent_chat_setup`\nswitch (`404 agent_chat_setup_disabled`). With `agent_surface_parity` on, `?agent=<agent id>` lists them for one\nagent the person may use, with the person's own credential (CLI login token, personal token, Claude connector).",
+        "description": "Every registered connection for the person of a chat, with its state for them and whether the chat's agent uses it.\n\n`state`: `connected` (usable now), `sign_in_needed` (the person may use it but has not signed in), `no_access`\n(registered, not shared with a group the person is in) or `requested` (an access request is waiting for an\nadmin). A chat acts without the person's admin rights, so the state is the same for an admin as for anyone\nelse, whoever asks.\n`attached` is true when the chat's agent already uses it. Called by the `connections_list` tool with the chat\nsession's credential, or from the browser with `?session=<conversation id>`. Behind the `agent_chat_setup`\nswitch (`404 agent_chat_setup_disabled`). `?agent=<agent id>` lists them for one\nagent the person may use, with the person's own credential (CLI login token, personal token, Claude connector).",
         "operationId": "list_chat_connections_api_v1_chat_connections_get",
         "parameters": [
           {
@@ -335564,7 +335645,7 @@
         ]
       },
       "put": {
-        "description": "Let the chat's agent use a connection the person can use, at once. The person's click on the card in their\nown browser; only the agent's owner (`403 not_agent_owner`), only a connection they may use (`403 not_granted`).\nUndo with DELETE on the same path. With `agent_surface_parity` on, `?agent=<agent id>` instead of `?session=`\nattaches it to one agent, also with the person's CLI login token or personal token (`agnes agent connection\nattach`); never a Claude connector or an agent run.",
+        "description": "Let the chat's agent use a connection the person can use, at once. The person's click on the card in their\nown browser; only the agent's owner (`403 not_agent_owner`), only a connection they may use (`403 not_granted`).\nUndo with DELETE on the same path. `?agent=<agent id>` instead of `?session=`\nattaches it to one agent, also with the person's CLI login token or personal token (`agnes agent connection\nattach`); never a Claude connector or an agent run.",
         "operationId": "attach_chat_connection_api_v1_chat_connections__source_id__agent_put",
         "parameters": [
           {
@@ -339368,7 +339449,7 @@
     },
     "/api/v1/connection-access-requests": {
       "post": {
-        "description": "Ask the admins for access to a registered connection the person may not use yet. Every admin gets an Inbox\nitem to approve or decline; a repeat while one is pending returns it (`200`, `created: false`).\n`409 already_granted` when the person can already use it in a chat (admin rights do not count there). With `agent_surface_parity` on, also with the\nperson's CLI login token or personal token (`agnes agent connection request-access`).",
+        "description": "Ask the admins for access to a registered connection the person may not use yet. Every admin gets an Inbox\nitem to approve or decline; a repeat while one is pending returns it (`200`, `created: false`).\n`409 already_granted` when the person can already use it in a chat (admin rights do not count there). Also with the\nperson's CLI login token or personal token (`agnes agent connection request-access`).",
         "operationId": "create_connection_access_request_api_v1_connection_access_requests_post",
         "parameters": [
           {

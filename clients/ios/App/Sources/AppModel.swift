@@ -27,11 +27,9 @@ protocol ConversationLookup: Sendable {
 extension AgnesAPI: ConversationLookup {}
 
 enum MainTab: Hashable {
-  case needsYou
-  case agents
+  case home
+  case team
   case artifacts
-  case apps
-  case more
 }
 
 enum NoticeKind: Equatable, Sendable {
@@ -67,7 +65,6 @@ final class AppModel {
   private(set) var signInError: String?
   private(set) var notice: String?
   private(set) var noticeKind: NoticeKind?
-  private(set) var blockedTap: PendingTap?
   private(set) var needsYouRequests = 0
   private(set) var visibleSessionID: String?
   private(set) var restored = false
@@ -85,9 +82,13 @@ final class AppModel {
   }
   var path: [ScreenRoute] = []
   @ObservationIgnored private(set) var drafts = DraftStore()
-  var tab: MainTab = .needsYou {
-    didSet { if oldValue == .needsYou, tab != .needsYou { needsYou.clearSeenMarks() } }
+  var tab: MainTab = .home {
+    didSet { if oldValue == .home, tab != .home { needsYou.clearSeenMarks() } }
   }
+  var needsYouOpen = false {
+    didSet { if oldValue, !needsYouOpen { needsYou.clearSeenMarks() } }
+  }
+  @ObservationIgnored private var openingMessages: [String: String] = [:]
   private(set) var shownCounts: [String: Int] = [:]
   var typedInstance: String
   var addingServer = false {
@@ -102,6 +103,7 @@ final class AppModel {
   let offline: OfflineLibrary
   let reconciler: NotificationReconciler
   let links: UniversalLinks
+  let homeCache: HomeCache
 
   typealias Teardown = @Sendable (AuthSession, PushBinding?) async -> TeardownResult
 
@@ -148,7 +150,7 @@ final class AppModel {
     deviceCheck: (any DeviceOwnerChecking)? = nil, pushInbox: ((AgnesAPI) -> any PushInboxBackend)? = nil,
     dismissSheets: (@MainActor () -> Void)? = nil, conversationLookup: ((AgnesAPI) -> any ConversationLookup)? = nil,
     commentDrafts: CommentDraftStore? = nil, offline: OfflineLibrary? = nil, defaults: UserDefaults = .standard,
-    servers: ServerWatch? = nil, links: UniversalLinks? = nil,
+    servers: ServerWatch? = nil, links: UniversalLinks? = nil, homeCache: HomeCache? = nil,
     webSignIn: (@MainActor (URL, String) async throws -> URL)? = nil
   ) {
     if let webSignIn {
@@ -158,6 +160,7 @@ final class AppModel {
       self.webSignIn = { try await session.run(url: $0, callbackScheme: $1) }
     }
     self.links = links ?? UniversalLinks()
+    self.homeCache = homeCache ?? HomeCache()
     self.servers = servers ?? ServerWatch()
     let push = push ?? PushRegistrar.live()
     self.push = push
@@ -241,7 +244,10 @@ final class AppModel {
       }
     }
     accounts = live
-    if store.answered { offline.sweep(keeping: live) }
+    if store.answered {
+      offline.sweep(keeping: live)
+      self.homeCache.sweep(keeping: live)
+    }
     for account in live {
       push.begin(account)
       beginOffline(account)
@@ -403,6 +409,7 @@ final class AppModel {
     readerHosts[account.origin] = nil
     readerOrigins[account.origin] = nil
     accounts = AccountStore.ordered(accounts + [account])
+    homeCache.sweep(keeping: accounts)
     links.signedIn()
     addingServer = false
     commentDrafts.purge(origin: account.origin, keeping: account.session)
@@ -443,7 +450,9 @@ final class AppModel {
     path = []
     drafts = DraftStore()
     openings.clear()
-    tab = .needsYou
+    openingMessages = [:]
+    tab = .home
+    needsYouOpen = false
     needsYou = NeedsYouModel()
   }
 
@@ -458,7 +467,6 @@ final class AppModel {
   private func showSignedOut(notice: String?) {
     resetSelectedState()
     pendingTap = nil
-    blockedTap = nil
     tapSerial += 1
     store.select(nil)
     phase = .signedOut(notice: notice)
@@ -475,6 +483,7 @@ final class AppModel {
     readerHosts[account.origin] = nil
     readerOrigins[account.origin] = nil
     accounts.removeAll { $0.origin == account.origin }
+    homeCache.sweep(keeping: accounts)
     store.remove(origin: account.origin)
     if !accounts.isEmpty { reconciler.tray.setBadge(iconBadge) }
     countApplied[account.origin] = nil
@@ -485,7 +494,6 @@ final class AppModel {
 
   private func leave(_ binding: PushBinding) {
     if pendingTap?.payload.registrationID == binding.id { pendingTap = nil }
-    if blockedTap?.payload.registrationID == binding.id { blockedTap = nil }
     Task { [reconciler] in await reconciler.dropReminders(where: { $0.issued(under: binding) }) }
   }
 
@@ -729,13 +737,13 @@ final class AppModel {
     guard isCurrent(account) else { return }
     if session?.origin != account.origin { show(account) }
     path = [.artifact(route)]
-    tab = .agents
+    tab = .team
   }
 
   func showLinkedArtifact(_ route: ArtifactRoute, in account: Account) {
     guard session?.origin == account.origin else { return showArtifact(route, in: account) }
     path.append(.artifact(route))
-    tab = .agents
+    tab = .team
   }
 
   var switchLosesText: Bool {
@@ -750,13 +758,22 @@ final class AppModel {
   func forgetPendingTap() {
     tapSerial += 1
     pendingTap = nil
-    blockedTap = nil
   }
 
   func open(_ route: AgentRoute) {
     guard session != nil else { return }
     path = [.agent(route)]
-    tab = .agents
+    tab = .team
+  }
+
+  func open(_ route: AgentRoute, firstMessage: String) {
+    guard session != nil, let sessionID = route.threadID else { return }
+    openingMessages[sessionID] = firstMessage
+    open(route)
+  }
+
+  func takeFirstMessage(for sessionID: String) -> String? {
+    openingMessages.removeValue(forKey: sessionID)
   }
 
   func restore() async {
@@ -963,7 +980,7 @@ final class AppModel {
   }
 
   var needsYouOnScreen: Bool {
-    session != nil && sceneActive && tab == .needsYou && needsYouListShowing && !push.explainerVisible
+    session != nil && sceneActive && tab == .home && needsYouListShowing && !push.explainerVisible
   }
 
   func setNeedsYouListShowing(_ showing: Bool, revision: Int? = nil) {
@@ -1091,20 +1108,10 @@ final class AppModel {
     await handleTap(tap)
   }
 
-  func dismissBlockedTap() {
-    blockedTap = nil
-  }
-
-  func retryBlockedTap(_ tap: PendingTap) async {
-    blockedTap = nil
-    await handleTap(tap)
-  }
-
   private func handleTap(_ tap: PendingTap) async {
     tapSerial += 1
     let serial = tapSerial
     let payload = tap.payload
-    blockedTap = nil
     guard restored, resumeIfLocked(), sceneActive || !payload.needsYou else {
       pendingTap = tap
       return
@@ -1115,14 +1122,6 @@ final class AppModel {
     else { return }
     addingServer = false
     dismissSheets()
-    if payload.needsYou {
-      let outcome = await deviceCheck.check(reason: PhoneText.deviceCheckReason)
-      guard serial == tapSerial, isCurrent(account), holds(target, for: payload) else { return }
-      if outcome == .refused {
-        blockedTap = PendingTap(payload: payload, action: tap.action, credential: target.credential)
-        return
-      }
-    }
     if account.origin != session?.origin { show(account) }
     if let sessionID = payload.sessionID {
       await openConversation(
@@ -1139,6 +1138,20 @@ final class AppModel {
     } else if let notificationID = payload.notificationID {
       await openNotification(notificationID, payload: payload, account: account, target: target, serial: serial)
     }
+  }
+
+  func approvalDestination(for payload: PushPayload) -> ApprovalDestination? {
+    guard resumeIfLocked(), let target = push.target(for: payload), let account = account(for: target) else {
+      return nil
+    }
+    return ApprovalDestination(origin: account.origin, account: account.credential, token: account.session.token)
+  }
+
+  func approvalGate(for api: AgnesAPI, sessionID: String) -> ApprovalGate {
+    ApprovalGate(check: { [weak self] _ in
+      guard let self else { return .refused }
+      return await self.deviceCheck.check(reason: PhoneText.approveCheckReason)
+    })
   }
 
   private func holds(_ target: PushRegistrar.Target, for payload: PushPayload) -> Bool {
@@ -1240,7 +1253,8 @@ final class AppModel {
   }
 
   private func openNeedsYou() {
-    tab = .needsYou
+    tab = .home
+    needsYouOpen = true
     needsYouRequests += 1
     Task { await refreshNeedsYou() }
   }

@@ -146,6 +146,7 @@ from app.chat.skills_catalog import (
 )
 from app.chat.sources import verdict as sources_verdict
 from app.chat.steering_state import history_parts as _steering_history_parts
+from app.chat.presentation import parse as presentation_parse
 from app.chat.turn_context import read_turn
 from app.chat.types import ConversationHead, Surface
 from app.chat.user_memory import chat_user_memory_available
@@ -5151,6 +5152,7 @@ async def _submit_with_selection(
     client_msg_id: str | None,
     raw_artifacts: Any,
     budget: _RefusalBudget | None,
+    presentation: str | None = None,
 ) -> None:
     from app.chat.artifact_selection_images import SelectionImageStaging
 
@@ -5172,7 +5174,14 @@ async def _submit_with_selection(
         if composed is None:
             return
         await _deliver_user_msg(
-            ws, mgr, chat_id, composed, sender_email=user_email, client_msg_id=client_msg_id, outcome=outcome
+            ws,
+            mgr,
+            chat_id,
+            composed,
+            sender_email=user_email,
+            client_msg_id=client_msg_id,
+            outcome=outcome,
+            presentation=presentation,
         )
     finally:
         if staging is not None:
@@ -5229,6 +5238,7 @@ async def _deliver_user_msg(
     sender_email: str,
     client_msg_id: str | None,
     outcome: dict[str, bool] | None = None,
+    presentation: str | None = None,
 ) -> None:
     """Hand one ``user_msg`` frame to the manager and answer its fate on the
     SAME socket — used by the owner's ``ws_stream``. Up to 30 s of ``SessionNotFound`` retries while a sandbox boots;
@@ -5252,7 +5262,11 @@ async def _deliver_user_msg(
         attempts_left -= 1
         try:
             message_id = await mgr.send_user_message(
-                chat_id, text, sender_email=sender_email, client_msg_id=client_msg_id
+                chat_id,
+                text,
+                sender_email=sender_email,
+                client_msg_id=client_msg_id,
+                **({"presentation": presentation} if presentation is not None else {}),
             )
         except SessionNotFound:
             waiting_on = "runner"
@@ -5950,6 +5964,7 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                         client_msg_id=client_msg_id,
                         raw_artifacts=frame.get("artifacts"),
                         budget=refusal_budget,
+                        presentation=presentation_parse(frame.get("presentation")),
                     )
                 elif kind == "steer":
                     await _steer_on_socket(ws, mgr, chat_id_v, user_email, frame)

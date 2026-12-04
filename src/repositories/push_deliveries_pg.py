@@ -32,7 +32,7 @@ from src.push.statuses import (
 _COLUMNS = (
     "id, event_key, kind, user_id, device_id, binding_generation, session_id, target_id, expires_at, "
     "status, attempts, apns_id, last_status, last_reason, created_at, updated_at, sent_at, claimed_at, "
-    "arm_generation, claim_token, notification_id, generation"
+    "arm_generation, claim_token, notification_id, generation, decide, card_summary"
 )
 _DEVICE_COLUMNS = "id, user_id, token_jti, topic, environment, device_token, binding_generation, disabled_at, capabilities, alert_level"
 
@@ -69,6 +69,8 @@ class PushDeliveriesPgRepository:
         expires_at: datetime | None,
         notification_id: str | None = None,
         generation: int | None = None,
+        decide: bool = False,
+        card_summary: str | None = None,
     ) -> dict[str, Any] | None:
         with self._engine.begin() as conn:
             return self.enqueue_on(
@@ -83,6 +85,8 @@ class PushDeliveriesPgRepository:
                 expires_at=expires_at,
                 notification_id=notification_id,
                 generation=generation,
+                decide=decide,
+                card_summary=card_summary,
             )
 
     def enqueue_on(
@@ -100,15 +104,19 @@ class PushDeliveriesPgRepository:
         notification_id: str | None = None,
         generation: int | None = None,
         status: str = QUEUED,
+        decide: bool = False,
+        card_summary: str | None = None,
     ) -> dict[str, Any] | None:
         row = conn.execute(
             sa.text(
                 "INSERT INTO push_deliveries (id, event_key, kind, user_id, device_id, binding_generation, "
                 "session_id, target_id, expires_at, status, attempts, created_at, updated_at, arm_generation, "
-                "notification_id, generation, summarized) "
-                "VALUES (:id, :ek, :kind, :u, :d, :g, :s, :t, :exp, :st, 0, :now, :now, 0, :nid, :gen, :summarized) "
+                "notification_id, generation, summarized, decide, card_summary) "
+                "VALUES (:id, :ek, :kind, :u, :d, :g, :s, :t, :exp, :st, 0, :now, :now, 0, :nid, :gen, :summarized, "
+                ":decide, :summary) "
                 "ON CONFLICT (event_key, device_id) DO UPDATE SET status = 'queued', attempts = 0, "
                 "binding_generation = EXCLUDED.binding_generation, expires_at = EXCLUDED.expires_at, "
+                "decide = EXCLUDED.decide, card_summary = EXCLUDED.card_summary, "
                 "last_reason = NULL, claimed_at = NULL, updated_at = EXCLUDED.updated_at, "
                 "arm_generation = push_deliveries.arm_generation + 1 "
                 "WHERE push_deliveries.status = 'suppressed_present' "
@@ -131,6 +139,8 @@ class PushDeliveriesPgRepository:
                 "gen": generation,
                 "st": status,
                 "summarized": False if status == SUPPRESSED_BURST else None,
+                "decide": decide,
+                "summary": card_summary,
             },
         ).first()
         return None if row is None else {"id": str(row.id), "arm_generation": int(row.arm_generation)}

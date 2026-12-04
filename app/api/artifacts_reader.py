@@ -104,8 +104,8 @@ from app.artifacts.reader_auth import (
     encode_return_cookie,
     mint_csrf,
     mint_data_token,
-    render_bound,
     passage_fragment,
+    render_bound,
     renew_data_token,
     resolve_reader_context,
     resolve_space_context,
@@ -120,6 +120,7 @@ from app.artifacts.reader_auth import (
     view_as_refresh_refused,
 )
 from app.file_response import DisconnectAwareFileResponse
+from app.instance_config import get_instance_brand_short
 from src.artifacts import (
     covers,
     engagement,
@@ -2305,6 +2306,9 @@ def _serves_sheet(ctx: ReaderContext, number: Any) -> bool:
 
 
 NUMBERS_DATA_MODES = ("shared", "viewer")
+DIRECT_NUMBERS_UNAVAILABLE = (
+    "This report computes your numbers when you open it; saved-result inspection is unavailable."
+)
 
 
 def verifiable_numbers_capability(artifact: dict, *, signed_in: bool, version: Any = None, live: Any = None) -> bool:
@@ -5056,9 +5060,8 @@ def diff(spec: str, format: str = "unified", ctx: ReaderContext = _READ) -> Resp
 
 @router.get("/p/{share_id}/signin", dependencies=[Depends(_require_host_scope)])
 def reader_sign_in(request: Request, page: str = "", ctx: ReaderContext = _READ) -> Response:
-    from app.artifacts.reader_auth import sign_in_challenge
-
     from app.artifacts.access import effective_level
+    from app.artifacts.reader_auth import sign_in_challenge
     from app.instance_config import get_artifact_viewer_enabled
 
     if not get_artifact_viewer_enabled():
@@ -5240,7 +5243,7 @@ def _closed_note(ctx: ReaderContext) -> str:
         return "As a guest Reader you can read this document and its comments, but not comment."
     if ctx.actor is not None:
         return "Comments are closed for you on this artifact."
-    return "Sign in to this Agnes instance to comment."
+    return f"Sign in to this {get_instance_brand_short()} instance to comment."
 
 
 def _guest_identity_note(ctx: ReaderContext) -> str | None:
@@ -5428,7 +5431,9 @@ async def create_form_response(request: Request, ctx: ReaderContext = _READ) -> 
     from src.artifacts.errors import ArtifactError
 
     if ctx.actor is None and ctx.guest is None:
-        raise ArtifactError("sign_in_required", 403, "sign in to this Agnes instance to send an answer")
+        raise ArtifactError(
+            "sign_in_required", 403, f"sign in to this {get_instance_brand_short()} instance to send an answer"
+        )
     if ctx.read_only:
         raise view_as_read_only_error()
     if not ctx.artifact.get("form_responses"):
@@ -5851,7 +5856,9 @@ def _require_comment_gate(ctx: ReaderContext) -> None:
             )
         return
     if ctx.actor is None:
-        raise InsufficientLevel("commenting needs a signed-in reader", hint="sign in to this Agnes instance")
+        raise InsufficientLevel(
+            "commenting needs a signed-in reader", hint=f"sign in to this {get_instance_brand_short()} instance"
+        )
     if not may_comment(ctx.level, ctx.artifact):
         raise InsufficientLevel("commenting is not open to you on this artifact")
 
@@ -6550,9 +6557,8 @@ def data_refresh(request: Request, progressive: bool = False, ctx: DataContext =
         finally:
             refresh_timing.finish(timing, status=status, error_type=refresh_timing.error_code(failure))
         return _data_body(_viewer_refresh_answer(request, ctx, live, answer))
-    from src.artifacts.live_data import shared_refresh_pending
-
     from src.artifacts.data_approvals import open_manifest
+    from src.artifacts.live_data import shared_refresh_pending
 
     if shared_refresh_pending(live, ctx.artifact) is not None:
         manifest = open_manifest(ctx.artifact, ctx.reader, live.manifest_for(ctx.artifact, viewer=ctx.user))
@@ -7123,6 +7129,8 @@ def _viewer_numbers(live: Any, runs: Any, ctx: ReaderContext, request: Request, 
     if result_id:
         return [_viewer_result_item(live, runs, ctx, request, result_id)]
     artifact = ctx.artifact
+    if _direct_open_offered_for(artifact, live):
+        return _held_items(live, artifact, DIRECT_NUMBERS_UNAVAILABLE)
     from src.source_access.refusals import SourceAccessRefusal
 
     try:
@@ -7162,7 +7170,9 @@ def numbers(
     ):
         raise ArtifactError("navigation_required", 403, "open this page from the document menu; scripts cannot read it")
     if ctx.actor is None or ctx.user is None:
-        raise ArtifactError("sign_in_required", 403, "sign in to this Agnes instance to check the numbers")
+        raise ArtifactError(
+            "sign_in_required", 403, f"sign in to this {get_instance_brand_short()} instance to check the numbers"
+        )
     artifact = ctx.artifact
     items: list[dict] = []
     data_mode = artifact.get("data_mode") or "none"

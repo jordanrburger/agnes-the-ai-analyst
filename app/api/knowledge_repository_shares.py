@@ -11,6 +11,7 @@ from app.api.shared_knowledge import _surface
 from app.auth.dependencies import get_current_user
 from app.auth.session_binding import request_chat_session_id
 from app.auth.session_principal import ChannelPrincipal
+from app.instance_config import with_brand_deep
 from src.audit_helpers import log_safe
 from src.knowledge_repository import owner_shares, shared
 from src.knowledge_repository.identity import is_own_person
@@ -25,7 +26,7 @@ _DISABLED = {
 _NOT_FOUND = {"code": "knowledge_repository_not_found", "message": "You have no Personal Knowledge Repository"}
 _WIDEN = {
     "code": owner_shares.SHARE_WIDEN,
-    "message": "Agnes can only stop a share. Share a folder or a note, or add a person, with scoutctl kb share "
+    "message": "{brand} can only stop a share. Share a folder or a note, or add a person, with scoutctl kb share "
     "in your vault",
 }
 
@@ -233,7 +234,7 @@ def my_share_stop(body: ShareStopRequest, owner: ShareOwner = Depends(share_owne
     Only you, as for `GET /shares`.
     """
     if body.model_extra:
-        raise HTTPException(status_code=422, detail=_WIDEN)
+        raise HTTPException(status_code=422, detail=with_brand_deep(_WIDEN))
     try:
         stopped, created = owner_shares.stop(
             owner.user_id,

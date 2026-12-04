@@ -60,6 +60,7 @@ class StepContext:
     deadline_at: datetime | None = None
     credential_subject_user_id: str | None = None
     fence: Any = None
+    run_deadline_at: datetime | None = None
 
     @property
     def dry_run(self) -> bool:

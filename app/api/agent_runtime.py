@@ -128,7 +128,7 @@ from app.chat.toolset_snapshot import snapshot_for_chat
 from app.chat.types import validate_chat_session_id
 from app.cursor import check_limit, decode_id_cursor, encode_id_cursor, raise_invalid_cursor
 from app.file_response import DisconnectAwareFileResponse
-from app.instance_config import chat_message_max_chars
+from app.instance_config import chat_message_max_chars, with_brand
 from app.logging_config import request_id_var
 from app.resource_types import ResourceType
 from app.services.agent_activity import owner_schedules
@@ -3503,14 +3503,14 @@ _SHARED_LINK_HEADERS = {
     "X-Robots-Tag": "noindex",
 }
 
-_LINK_EXPIRED_TEXT = "This link has expired. Ask the agent or Agnes for a new one."
+_LINK_EXPIRED_TEXT = "This link has expired. Ask the agent or {brand} for a new one."
 
 _LINK_EXPIRED_HTML = (
     '<!doctype html><html lang="en"><head><meta charset="utf-8">'
     '<meta name="viewport" content="width=device-width, initial-scale=1">'
     '<meta name="robots" content="noindex"><title>Link expired</title></head>'
     "<body><h1>Link expired</h1><p>This download link has expired. "
-    "Ask the agent or Agnes for a new one.</p></body></html>"
+    "Ask the agent or {brand} for a new one.</p></body></html>"
 )
 
 
@@ -3521,8 +3521,8 @@ def _link_not_found() -> HTTPException:
 def _link_expired_response(request: Request) -> Response:
     accept = request.headers.get("accept", "")
     if "text/html" in accept:
-        return HTMLResponse(_LINK_EXPIRED_HTML, status_code=410, headers=_SHARED_LINK_HEADERS)
-    return PlainTextResponse(_LINK_EXPIRED_TEXT, status_code=410, headers=_SHARED_LINK_HEADERS)
+        return HTMLResponse(with_brand(_LINK_EXPIRED_HTML, html=True), status_code=410, headers=_SHARED_LINK_HEADERS)
+    return PlainTextResponse(with_brand(_LINK_EXPIRED_TEXT), status_code=410, headers=_SHARED_LINK_HEADERS)
 
 
 def _shared_link_owner(claims: dict) -> dict | None:

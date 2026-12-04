@@ -118,6 +118,7 @@ from app.chat.manager import (
     get_current_chat_manager,
     is_blank_message,
 )
+from app.chat.presentation import parse as presentation_parse
 from app.chat.streaming_sink import StreamingSink
 from app.chat.structured_output import schema_directive
 from app.chat.types import Surface
@@ -325,6 +326,11 @@ class SendSessionMessageBody(BaseModel):
     #: that deserves its own task rather than a rushed fit here. Deferred,
     #: not forgotten — filed as a natural Task 7 follow-up.
     response_format: dict[str, Any] | None = None
+    presentation: str | None = Field(
+        default=None,
+        description='Optional presentation hint for this message only. "mobile" asks for a short answer that fits '
+        "a phone screen; other values are ignored. Never changes the session's surface or authority.",
+    )
 
     #: Opt-in interactivity (spec Decision 2). When true, THIS request's
     #: `StreamingSink` advertises `supports_approvals`, so an approval or
@@ -961,7 +967,11 @@ async def post_session_message(
         raise HTTPException(status_code=409, detail={"code": "turn_in_flight"})
 
     try:
-        output_kwargs = {"response_format": body.response_format} if body.response_format is not None else {}
+        output_kwargs: dict[str, Any] = (
+            {"response_format": body.response_format} if body.response_format is not None else {}
+        )
+        if (presentation := presentation_parse(body.presentation)) is not None:
+            output_kwargs["presentation"] = presentation
         await manager.send_user_message(
             session_id, effective_input, sender_email=principal.user["email"], **output_kwargs
         )

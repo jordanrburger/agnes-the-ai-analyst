@@ -35,6 +35,7 @@ export interface ArtifactAccess {
 }
 
 export const PINS_KEY = ['home-dashboard', 'pins'] as const
+export const CANDIDATES_KEY = ['home-dashboard', 'tile-candidates'] as const
 const RECENT_ARTIFACTS = 4
 export const UPDATES_FETCH = 50
 

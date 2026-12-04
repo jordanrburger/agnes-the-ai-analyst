@@ -39,6 +39,8 @@ TASK_KIND = "workflow_task"
 TASK_TARGET = "workflow_task"
 DEFAULT_ANSWER_SCHEMA: dict[str, Any] = {"answer": "string"}
 MAX_TASK_CHARS = 10_000
+TASK_CUT_RESERVE = 200
+TASK_CUT_NOTE = "\n\n[Shortened: the full text has {total:,} characters, the first {kept:,} are shown here.]"
 MAX_ANSWER_CHARS = 50_000
 MAX_PENDING = 5000
 _HUMAN_REF = re.compile(r"^\$bindings\.([a-z][a-z0-9_]*)$")
@@ -54,16 +56,22 @@ def _switch_on() -> bool:
     return get_agent_workflows_works()
 
 
-def task_text(ctx: StepContext) -> str | None:
+def rendered_task(ctx: StepContext) -> str:
     task = ctx.resolved.get("task")
     if task is None:
-        text = f"The step {ctx.step_name!r} of the workflow needs your answer."
-    elif isinstance(task, str):
-        text = task
-    else:
-        text = json.dumps(task, sort_keys=True, default=str, ensure_ascii=False)
-    if len(text) > MAX_TASK_CHARS or "\x00" in text:
+        return f"The step {ctx.step_name!r} of the workflow needs your answer."
+    if isinstance(task, str):
+        return task
+    return json.dumps(task, sort_keys=True, default=str, ensure_ascii=False)
+
+
+def task_text(ctx: StepContext) -> str | None:
+    text = rendered_task(ctx)
+    if "\x00" in text:
         return None
+    if len(text) > MAX_TASK_CHARS:
+        kept = MAX_TASK_CHARS - TASK_CUT_RESERVE
+        text = text[:kept] + TASK_CUT_NOTE.format(total=len(text), kept=kept)
     return text
 
 
@@ -136,7 +144,7 @@ class HumanStepExecutor:
             return StepFailed(error="the person this step is for is no longer active in Agnes")
         text = task_text(ctx)
         if text is None:
-            return StepFailed(error=f"the task text is longer than {MAX_TASK_CHARS} characters or holds a NUL")
+            return StepFailed(error="the task text holds a NUL character")
         schema = answer_schema_of(ctx.body)
         if schema is None:
             return StepFailed(error="a human step's output_schema must describe an object")
@@ -145,9 +153,11 @@ class HumanStepExecutor:
         except ShorthandError as exc:
             return StepFailed(error=f"the output schema is not valid: {exc}")
         expires = _now() + approval_ttl()
-        if ctx.deadline_at is not None and ctx.deadline_at < expires:
-            expires = ctx.deadline_at
+        for limit in (ctx.deadline_at, ctx.run_deadline_at):
+            if limit is not None and limit < expires:
+                expires = limit
         parts = ctx.resolved.get("task_parts")
+        whole = len(rendered_task(ctx)) <= MAX_TASK_CHARS
         row, _ = repo.open(
             root_run_id=ctx.root_run_id,
             run_id=ctx.run_id,
@@ -156,7 +166,7 @@ class HumanStepExecutor:
             assignee_user_id=assignee,
             authority_epoch=ctx.authority_epoch,
             task=text,
-            task_parts=parts if parts_fit(parts, MAX_TASK_CHARS) else None,
+            task_parts=parts if whole and parts_fit(parts, MAX_TASK_CHARS) else None,
             output_schema=schema,
             schema_digest=digest_of(schema),
             expires_at=expires,

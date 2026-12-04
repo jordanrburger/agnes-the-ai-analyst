@@ -390,7 +390,7 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "The Agents page list becomes one flat list: Agnes on top with her own ongoing conversation, then your "
+            "The Agents page list becomes one flat list: {brand} on top with her own ongoing conversation, then your "
             "agents by recent activity, each with its picture, its name and a mark only when it needs you. Rename "
             "and delete sit in a row menu. Off: the grouped list with its views and filters. Read on every "
             "page load."
@@ -429,7 +429,7 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Ctrl/Cmd K and the rail's search open one palette that finds the agents you can use (by name and "
             "role), your conversations with them (by agent and last message) and words from your earlier "
-            "plain chats with Agnes, and opens the one you pick. Off: they open the classic search. Read on every page load."
+            "plain chats with {brand}, and opens the one you pick. Off: they open the classic search. Read on every page load."
         ),
     ),
     Switch(
@@ -450,26 +450,6 @@ SWITCHES: tuple[Switch, ...] = (
             "which the web chat draws as an interactive view and Slack and Teams show as text. The chat always "
             "renders a view it receives; off only keeps the model from being told to write them. Takes effect on "
             "the next chat session."
-        ),
-    ),
-    Switch(
-        name="answer_card",
-        purpose="rollout",
-        issue=6794,
-        introduced="2026-11-07",
-        default_on_since="2026-12-02",
-        config_keys=("features", "answer_card"),
-        env_var="",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            'The shipped workspace prompt gains an "Answer card" section: an answer with one headline number '
-            "declares it in its sources block as kpi, period, compare and filter lines, and the chat returns the "
-            "parsed card with the message's sources, which the web chat, Teams and Slack draw as a number tile. "
-            "Off: the section is left out and no card is returned."
         ),
     ),
     Switch(
@@ -547,48 +527,6 @@ SWITCHES: tuple[Switch, ...] = (
             "action asks, except tools an agent's owner pre-approved), except_critical (what a person asks for in a live chat runs without a card) or "
             "everything (also scheduled, triggered and delegated runs). A level a person chose above the limit "
             "counts as the limit and comes back when the limit is raised. Read only while approval_levels is on."
-        ),
-    ),
-    Switch(
-        name="agent_surface_parity",
-        purpose="rollout",
-        issue=6978,
-        introduced="2026-11-09",
-        default_on_since="2026-12-02",
-        config_keys=("features", "agent_surface_parity"),
-        env_var="",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "A person manages their agents' approval level, settings changes and connection access "
-            "requests from the CLI and from their Claude connector too, not only in the web chat. Agent runs "
-            "still never allow, raise or confirm anything for themselves. Off: those routes keep accepting only "
-            "the web session or a full-surface personal token, and the new MCP tools are hidden."
-        ),
-    ),
-    Switch(
-        name="chat_artifact_sharing",
-        purpose="rollout",
-        issue=6789,
-        introduced="2026-11-07",
-        default_on_since="2026-12-02",
-        config_keys=("features", "chat_artifact_sharing"),
-        env_var="",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            'A person shares an artifact from the chat ("share this report with Pavel", "give the Sales group '
-            'edit access"). In their own live chat (web, Slack or Teams), sharing with people or groups, changing '
-            "their role or removing them happens at once without an approval card, and the web chat shows what "
-            "changed with an Undo. A person can be named by full name when it fits exactly one person. Sharing "
-            "with everyone or publicly, scheduled, triggered and delegated runs, and an artifact's own chat still "
-            "ask. Off: every share asks as before, people are named by email and there is no Undo."
         ),
     ),
     Switch(
@@ -911,7 +849,7 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Glass-bot avatars for named agents: a body colour and shape that identify the agent, "
-            "picked so an owner's agents are easy to tell apart. Owners can change the look or ask Agnes to choose "
+            "picked so an owner's agents are easy to tell apart. Owners can change the look or ask {brand} to choose "
             "again. Off: agents keep the single-colour avatar they have today and the avatar "
             "routes answer 404. Needs agent profiles on: while they are off, agents keep the single-colour "
             "avatar. Choices are stored only on a Postgres-backed instance; on DuckDB "
@@ -953,7 +891,7 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Home in one reading column where Agnes speaks first: one Up next list of what needs "
+            "Home in one reading column where {brand} speaks first: one Up next list of what needs "
             "you today (findings, decisions, approvals, agents, meetings and due tasks), then your "
             "numbers and your recent work. Off: Home keeps its rows of half and full width "
             "sections. On, features.home_focus_layout_groups narrows it to members of those groups "
@@ -1011,7 +949,7 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "A 'What Agnes knows' card at the top of the Library's All view: a live map of the "
+            "A 'What {brand} knows' card at the top of the Library's All view: a live map of the "
             "Knowledge Graph (entities and how they connect, only what the reader may see), with "
             "a panel per entity listing its connections and the documents behind it. Needs `graph` "
             "on; with an empty graph the card stays hidden. Hides UI only."
@@ -1089,7 +1027,7 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Adds Brain to the menu: definitions, decisions and what Agnes learned in one place, grouped "
+            "Adds Brain to the menu: definitions, decisions and what {brand} learned in one place, grouped "
             "into topics, in place of Library and Decisions. Old Decisions, Memory and Semantic layer links "
             "open the matching Brain page. Off: /knowledge is not reachable and Library and Decisions stay. "
             "Shipped for everyone either way: plainer Decisions pages with a Decided by people picker, decision "
@@ -1752,7 +1690,7 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "The Brain fast path. After each web chat turn, and when new Claude Code or Codex telemetry arrives, a "
-            "small classifier on the server scores each new message of the person: did they just correct Agnes or "
+            "small classifier on the server scores each new message of the person: did they just correct {brand} or "
             "teach a fact? It uses the built-in embedding model and makes no model call. A conversation with a "
             "message above the cutoff for `corporate_memory_v2.fast_path_catch_target` is analysed at once, "
             "without the quiet period, then its memory signals are proposed and checked at once. Session analysis "
@@ -1780,8 +1718,8 @@ SWITCHES: tuple[Switch, ...] = (
             "falls back to the person's own turn; an empty statement gets one stricter retry). A conversation with "
             "company signals is proposed at once, without memory domains; no memory checks or rechecks run; one "
             "model call approves or rejects each create, update or retire proposal, shown as Approved or Rejected "
-            "by Agnes with its reason. A conflict with stored memory goes to the people behind each version and "
-            "the owner of a metric it names, as decision cards and an Agnes comment on the Brain page; an agreed "
+            "by {brand} with its reason. A conflict with stored memory goes to the people behind each version and "
+            "the owner of a metric it names, as decision cards and an {brand} comment on the Brain page; an agreed "
             "metric or glossary term, or widening an item, also stays with people. Conversations get company "
             "memory as Brain pages (an index, the best-matching page, the brain_page tool) in one company Brain "
             "Space, and company facts reach everyone whatever their memory domain; group, person and agent scopes "
@@ -1951,7 +1889,7 @@ SWITCHES: tuple[Switch, ...] = (
             "rights for the area (a curator, for a fact) settles it; anyone else's answer opens or votes on a "
             "decision request routed to the people who decide (a fact goes to its curators). Nobody is asked about "
             "something they taught. Ask someone suggests up to three people and sends only after the person picks "
-            "one; the colleague sees it in their next Agnes conversation and the chat app they linked. At most one "
+            "one; the colleague sees it in their next {brand} conversation and the chat app they linked. At most one "
             "card per conversation and three per person in seven days, shared with question offers. Needs "
             "`corporate_memory_v2` and `company_decisions`. Postgres-only. Makes no LLM calls. Off: no cards."
         ),
@@ -1969,9 +1907,9 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Brings the decision cards to Claude Code in Agnes workspaces. After Claude answers, a Stop hook "
+            "Brings the decision cards to Claude Code in {brand} workspaces. After Claude answers, a Stop hook "
             "matches the person's question against their open items on their own computer and shows one note to "
-            "the person, with a link to settle it in Agnes; Claude does not see the note and no prompt text is "
+            "the person, with a link to settle it in {brand}; Claude does not see the note and no prompt text is "
             "sent. Same limits as web chat. Needs `memory_decision_offers`. Off: the hook prints nothing."
         ),
     ),
@@ -2013,7 +1951,7 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Lets an admin decide an Open Knowledge Question in place. Its panel names who asked, within what each "
             "asker's signals let the viewer see, with how many times and when each first and last asked. Draft "
-            "asks Agnes for an answer and a suggested destination; the admin edits it and picks where it goes: a "
+            "asks {brand} for an answer and a suggested destination; the admin edits it and picks where it goes: a "
             "company memory item (through proposal, check and approval as before), a company decision recorded in "
             "their name that closes the question, or a definition note on an existing metric for semantic review. "
             "The people who asked are notified with their own wording: at once for a decision or a metric note, "
@@ -2216,7 +2154,7 @@ SWITCHES: tuple[Switch, ...] = (
             "section is locked regardless (see data_apps)."
         ),
         description=(
-            "Serve hosted data apps on the MAIN origin (same origin as the Agnes /api) for "
+            "Serve hosted data apps on the MAIN origin (same origin as the {brand} /api) for "
             "ALL apps and callers. Off by default: a hosted app's JS then shares the "
             "viewer's session and can read /api, so the supported isolation is "
             "data_apps.subdomain_base (per-app origins); requests arriving on a data-app "
@@ -2428,7 +2366,7 @@ SWITCHES: tuple[Switch, ...] = (
             "select/auto — for ANY project on the stack), and maps only to an "
             "EXISTING user — it never provisions accounts. Off by default: a plain Storage "
             "token carries no interactive factor, so enabling this bypasses any MFA/SSO the "
-            "organization enforces on web logins. It also grants that user's full Agnes "
+            "organization enforces on web logins. It also grants that user's full {brand} "
             "authority (PAT-equivalent): if the mapped user is an admin, admin mutation "
             "endpoints are reachable with the token — the narrowing is on the data-read "
             "surface (credential_surface='stack'), not the admin gate. Credential-minting "
@@ -2450,7 +2388,7 @@ SWITCHES: tuple[Switch, ...] = (
             "What a Keboola OAuth sign-in does with the OTHER projects the user can reach. "
             "'disabled' (default): the original single-project behavior — the login is gated "
             "on auth.keboola.project_id and nothing is provisioned (a 'single' value from "
-            "older configs falls back here, same behavior). 'select': Agnes discovers the "
+            "older configs falls back here, same behavior). 'select': {brand} discovers the "
             "user's projects at login (introspect on the OAuth host, narrowed by "
             "allowed_roles) and stores the list for a user-driven import via "
             "/api/auth/keboola/projects. 'auto': trusted auto-provisioning — every allowed "
@@ -2731,7 +2669,7 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Google Chat notifications: Agnes sends people direct messages in Google Chat as the Agnes Chat app, "
+            "Google Chat notifications: {brand} sends people direct messages in Google Chat as the Agnes Chat app, "
             "next to Slack and Telegram, for the notices those already carry, an artifact watch agent's answer "
             "and Artifact updates' important messages. Needs the Chat app installed for the "
             "organization and the service account key stored in the vault; each person can opt out. Outbound only: replies are not read. Off: no call "
@@ -3123,7 +3061,7 @@ SWITCHES: tuple[Switch, ...] = (
             "access and restricted content discovery are not enforced: confirm with "
             "the tenant's IT that neither is used before you switch to document. "
             "A custom permission level without Open Items may be reported as read, "
-            "and its holders may then read the content in Agnes."
+            "and its holders may then read the content in {brand}."
         ),
     ),
     Switch(
@@ -3139,7 +3077,7 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Keeps SharePoint files carrying chosen Microsoft Purview sensitivity labels out of "
-            "Agnes. off reads no labels. audit reads the label of each new or changed file and "
+            "{brand}. off reads no labels. audit reads the label of each new or changed file and "
             "records what would be skipped, but skips nothing. enforce skips a file with a listed "
             "label before download, removes a stored copy and holds back a file whose label could "
             "not be read until it is read. The label ids, connections and limits live under "
@@ -3269,6 +3207,25 @@ SWITCHES: tuple[Switch, ...] = (
             "the directory an admin imported; people it does not know are 'Not in the "
             "directory'). While the `directory` switch is off, or on an instance without a "
             "Postgres app-state backend, `directory` falls back to groups. Read on every render."
+        ),
+    ),
+    Switch(
+        name="activity_leaderboard_organizations",
+        purpose="config",
+        config_keys=("instance", "activity_leaderboard_organizations"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Add a Claude organizations column to the Activity center leaderboard: how many different Claude "
+            "organizations each listed person's Claude Code sessions ran under in the selected period, so a "
+            "token total is read next to the number of organizations behind it. Only sessions that reported an "
+            "organization count, and the organization ids are never shown. Off by default: it shows a fact "
+            "about each named colleague's Claude organizations to everyone who sees the leaderboard. Needs "
+            "`activity_leaderboard` on. Postgres only. Read on every render."
         ),
     ),
     Switch(
@@ -3496,7 +3453,7 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Artifact updates: Agnes records artifact changes as events and keeps each person's "
+            "Artifact updates: {brand} records artifact changes as events and keeps each person's "
             "follow list, filled automatically from what they create, publish, comment on, are mentioned in "
             "or are shared. Off: no events are recorded, no follows are created and the follow routes answer "
             "`409 personal_artifact_agent_disabled`. On, the `personal_agent` settings `include_groups`, "
@@ -3551,7 +3508,7 @@ SWITCHES: tuple[Switch, ...] = (
             "Daily digest of Artifact updates: once a day, at the person's local digest time, the "
             "agent's parked items and the changes it judged unimportant arrive as one message that lists them. In "
             "the person's main conversation with the agent it is posted in full, checked for access when it is "
-            "posted; otherwise it is one Agnes notification that links to the personal agent page. Off: no digest is composed or delivered and parked items wait. "
+            "posted; otherwise it is one {brand} notification that links to the personal agent page. Off: no digest is composed or delivered and parked items wait. "
             "Only has an effect while `personal_artifact_agent` is on."
         ),
     ),
@@ -3611,7 +3568,7 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Clear context in chat: a message that is exactly `/clear` (web chat, `agnes chat`, "
-            "`/api/v1/sessions/{id}/messages`) is not sent to the model. Agnes starts the conversation's "
+            "`/api/v1/sessions/{id}/messages`) is not sent to the model. {brand} starts the conversation's "
             "sandbox afresh, marks the point with a divider, and from then on gives the agent only the "
             "messages after it. Web chat hides the messages above the divider behind Show earlier messages; "
             "nothing is deleted. The composer's slash menu offers `/clear`. "
@@ -3637,7 +3594,7 @@ SWITCHES: tuple[Switch, ...] = (
             "its running runs are stopped. A message an unattended run (schedule or trigger) posts with "
             "`post_to_conversation` also sends its owner one Slack direct message per run and conversation "
             "that carries only the conversation title and a link, when Slack is set up and the person linked "
-            "it; the message is kept in Agnes either way, a failed or impossible send leaves a note in the "
+            "it; the message is kept in {brand} either way, a failed or impossible send leaves a note in the "
             "conversation. An unattended run can also keep one task per subject (`task_continue`, then "
             "`post_to_conversation` with `final`), which a per-minute sweep starts and retries, and can ask one of the agent's contacts a question (`ask_contact`) and wait for the answer, with a reminder and an expiry in working days, or pause its task until a later time with a note to itself (`task_wait`). A schedule an agent proposes in a web chat is confirmed or declined on a card under its reply. Needs "
             "`agent_conversations`, `agent_topics` and `agent_job_durable_runs`. Off (the "
@@ -3661,7 +3618,7 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Agent flags: an agent puts a finding or an action in front of a person, from inside its own run or "
             "conversation (`POST /api/v1/agent-flags`, MCP `flag_raise`). A flag carries a title, a body, an "
-            "Agnes link, a document number and the report and line it concerns, links to the run that raised "
+            "{brand} link, a document number and the report and line it concerns, links to the run that raised "
             "it, and goes to the agent's owner, a person in a group the agent is shared with, or such a group "
             "(`403 flag_recipient_not_allowed` for anyone else). It shows in the Inbox and under Needs you on "
             "Home until the agent resolves it (`POST /api/v1/agent-flags/{flag_id}/resolve`, MCP "
@@ -3686,7 +3643,7 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             'Standing instructions: lasting preferences a person gives an agent ("from now on answer in '
             'Czech"), kept per person and agent, applied in every run of that agent for that person and '
-            "shown and edited in Agnes. An agent records one the moment the person says it, in a chat the "
+            "shown and edited in {brand}. An agent records one the moment the person says it, in a chat the "
             "person types themselves; `/remember <text>` "
             "does the same without a model. The agent's owner may share their own with everyone who uses the "
             "agent. A person's Artifact updates rules become standing instructions on the first read "
@@ -3831,7 +3788,7 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Agnes features: the product pages that explain what Agnes can do and the "
+            "{brand} features: the product pages that explain what {brand} can do and the "
             "timeline of what is new, reached from the Help menu, plus their API "
             "(/api/agnes-features*). Off by default. Off: the pages and the API answer 404 "
             "and the Help menu keeps pointing at the documentation and the changelog. "
@@ -3875,7 +3832,7 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Workflows work without being visible: the engine, schedules, actions and signed triggers "
             "run as with agent_workflows on, while agent_workflows stays off. Non-admins get 404 on "
-            "every workflow surface; admins see only service workflows (owned by the Agnes system "
+            "every workflow surface; admins see only service workflows (owned by the {brand} system "
             "identity) and cannot create a workflow; the designer, its skill, the workflow docs and "
             "the workflow MCP tools stay hidden. Pause, deactivate, run cancel and run reads work by "
             "artifact access as with the switch off. Off by default. Read on every request."
@@ -3914,7 +3871,7 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Marketplace manifest folder: an admin-registered marketplace can name `manifest_dir`, a folder of "
-            "its repository whose `.claude-plugin/marketplace.json` Agnes reads instead of the one at the root. "
+            "its repository whose `.claude-plugin/marketplace.json` {brand} reads instead of the one at the root. "
             "Plugin sources in that manifest resolve from that folder, as Claude Code resolves them. "
             "Off: the API refuses to set `manifest_dir`, a marketplace with a stored value serves none of its "
             "plugins, and every sync reads the root manifest, which serves them again. Postgres only. "
@@ -3949,7 +3906,7 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Product events: Agnes records what people and agents do (which action, when, from which "
+            "Product events: {brand} records what people and agents do (which action, when, from which "
             "client, how long it took, whether it worked; never a prompt, message, title, comment, query "
             "or file name) in a table on the instance and sends it in batches to the receiver set under "
             "`product_events.endpoint`, or, while none is set and `ops_export_product_events` is on, to the "
@@ -3989,7 +3946,7 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Ops export: once a day Agnes computes the operating aggregates "
+            "Ops export: once a day {brand} computes the operating aggregates "
             "(counts, rates, durations, labels and, unless `ops_export.include_recent` is off, the most recent "
             "rows with opaque ids; never a prompt, message, title, query, file name or person) and writes them "
             "to the Keboola Storage bucket set under `ops_export.endpoint` and `ops_export.bucket`, tagged with "
@@ -4032,7 +3989,7 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Personal Knowledge Repositories: Agnes hosts a private git copy of a person's Scout vault "
+            "Personal Knowledge Repositories: {brand} hosts a private git copy of a person's Scout vault "
             "at /knowledge-repository.git, which only that person fetches and pushes with their own token. "
             "Admins see counts and sizes and can erase one, never its content. Members of "
             "`knowledge_repository.include_groups` may create one; the list is empty, so nobody, until set. "
@@ -4085,7 +4042,7 @@ SWITCHES: tuple[Switch, ...] = (
             "`agnes.width` and `agnes.design_system` entries style the page (heading and body fonts with Inter as "
             "the default, the page width, and the colours and fonts of a pinned design system). "
             "A public tag on an artifact's page or in the artifacts list opens the list filtered by that tag. "
-            "The switch also covers everything the editor offers through Agnes: the assistant (rewrite, shorten, "
+            "The switch also covers everything the editor offers through {brand}: the assistant (rewrite, shorten, "
             "formal, answer a comment, split into slides, add a summary), diagrams, and the message box that "
             "answers, rewrites a selection, adds text or draws. The selected text, the text of the document without "
             "code, diagrams, link targets and image contents, and what the person types are sent to the instance's "
@@ -4132,11 +4089,11 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Artifact edits: an Editor or an agent with a content grant applies edit operations (today replace_text) "
-            "to any version of an HTML artifact, including an older one, and Agnes publishes the result as the new "
+            "to any version of an HTML artifact, including an older one, and {brand} publishes the result as the new "
             "version with a receipt; only the chosen text changes, markup, styles and scripts keep their exact bytes, "
             "and a companion source.md is patched the same way or the edit is refused. Readers can list a "
             "version's editable text spans. Composed artifacts: an HTML artifact published as parts (design, "
-            "behaviour, tagged content, named static datasets) that Agnes compiles into the page, edited with block, "
+            "behaviour, tagged content, named static datasets) that {brand} compiles into the page, edited with block, "
             "data and part operations, take of design or behaviour from another version, and an owner's lock on the "
             "design and behaviour parts enforced on every publish. Off: the edit, outline, part and lock routes and "
             "publishing with parts answer 404 artifact_content_and_design_separation_disabled, the MCP tools are "
@@ -4160,11 +4117,11 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Edit with Agnes: an Editor or an agent acting for one applies edit operations to a private working "
+            "Edit with {brand}: an Editor or an agent acting for one applies edit operations to a private working "
             "copy of an HTML artifact that only that Editor sees, instead of publishing a version. Readers keep "
             "seeing the published version until the Editor publishes the working copy as a new version, restores "
             "an earlier revision of it, or discards it. A Markdown artifact is edited the same way when "
-            "artifact_web_editor is on: Agnes changes the Editor's draft in the web editor, one text change at a "
+            "artifact_web_editor is on: {brand} changes the Editor's draft in the web editor, one text change at a "
             "time, and each change can be undone. With it on, the artifact viewer is the editor: an Editor edits a "
             "whole Markdown document on its page and retypes short plain text on an HTML page into the same "
             "private copy, with quick Rewrite, Shorten and Make formal on a selection. Requires artifact_viewer and "
@@ -4247,12 +4204,12 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "The Artifacts grid shows each card as its stored cover image, or without one a page sheet with its "
             "title and summary (the generated cover image in the classic look), and loads no live preview. "
-            "Stored covers include the screenshot Agnes takes of a version without a picture of its own (the "
+            "Stored covers include the screenshot {brand} takes of a version without a picture of its own (the "
             "preview service in apps-runner, setting render.previews.enabled), and cards load the cached cover "
             "sizes in one request per page. "
             "On by default since 2026-11-11. "
             "Off: a card without a stored cover renders a live preview of the artifact from the reader host, "
-            "and Agnes takes no screenshots."
+            "and {brand} takes no screenshots."
         ),
     ),
     Switch(
@@ -4492,7 +4449,7 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Artifact guests: a person outside the organization, invited by email to one artifact, signs in on "
             "the reader host with a one-time code or link sent to that email and gets a guest session for that "
-            "artifact only, never an Agnes account. Editors invite and manage guests in the artifact's Share "
+            "artifact only, never an {brand} account. Editors invite and manage guests in the artifact's Share "
             "dialog. Off: every guest sign-in page and form on the reader host and every guest management route "
             "answers 404, no code or invitation is sent and no guest session is accepted. Also needs "
             "`artifact_guests_enabled` and email delivery (SMTP). Postgres only. Live, read per request."
@@ -4835,7 +4792,7 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Telemetry off notice: a person who holds no telemetry token and none of whose sessions received "
             "telemetry in the period shown sees on My activity that only sessions "
-            "uploaded from their Agnes workspace are counted, with `agnes telemetry enable`; Adoption marks "
+            "uploaded from their {brand} workspace are counted, with `agnes telemetry enable`; Adoption marks "
             "such people in its top users table and on their page; and `agnes update` records it so the "
             "session-start hook tells the person once per session when telemetry is off on the machine and "
             "the server does not require it. Off: the API fields are null, nothing is shown on the web, and "
@@ -4855,7 +4812,7 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "MCP Source instructions: Agnes keeps the instructions an MCP Source's server sends when Agnes "
+            "MCP Source instructions: {brand} keeps the instructions an MCP Source's server sends when {brand} "
             "connects to it, and shows them on the source's admin page. Once an admin approves that text for "
             "a source, the model receives it, labelled as coming from that source, wherever the caller can "
             "see the source's tools: the Agnes MCP server (Claude Desktop, Claude Code, claude.ai), web chat "
@@ -4945,7 +4902,7 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Install `/agnes-private` in the Claude Code user configuration (`~/.claude/commands/`) so a "
-            "person can mark a session private in any folder, and remove the copy in the Agnes workspace. "
+            "person can mark a session private in any folder, and remove the copy in the {brand} workspace. "
             "Off: the command is installed in the workspace folder only, as before; a user-level copy "
             "installed while it was on stays, since every CLI profile shares that directory. Advertised to the CLI as the `agnes-private-everywhere` token of the "
             "`X-Agnes-Accepts` header; the CLI applies it on its next `agnes update`."
@@ -5073,13 +5030,13 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "In-process LLM runtime: the server's own LLM calls (the structured calls configured under `ai:` "
-            "and Artifact updates' wakes) run through one provider-neutral runtime inside the Agnes "
+            "and Artifact updates' wakes) run through one provider-neutral runtime inside the {brand} "
             "process. On, `ai.provider` also accepts `google` (Gemini API) and `openai` (OpenAI API), both "
             "with the AI key, `vertex` serves Gemini models as well as Claude, and `personal_agent.model` may "
             "name a model that is not Claude, served by the `ai:` provider. Off: the existing Anthropic, "
             "Vertex and OpenAI-compatible clients run these calls and `google` and `openai` are refused. On, "
             "an agent's owner may also set its runtime to tools: its agent API, schedule, trigger and delegated "
-            "runs then run in process with only its Agnes tools instead of a sandbox; off, such an agent runs "
+            "runs then run in process with only its {brand} tools instead of a sandbox; off, such an agent runs "
             "in a sandbox and tools cannot be chosen. Chat and every other sandboxed run are unaffected. "
             "Read on every call. Turn on only once every API process and worker runs this release."
         ),
@@ -5291,7 +5248,7 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "After each push Agnes reads a person's changed entity, topic, project and source pages (never the "
+            "After each push {brand} reads a person's changed entity, topic, project and source pages (never the "
             "daily action-item files) into their own personal notes, at most "
             "`knowledge_repository.capture_max_per_run` (default 5) per push, each citing its page and commit; a "
             "model check refuses a note about someone else, and each note is saved or waits by the person's own "
@@ -5455,9 +5412,9 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Shared Areas: a person reads the notes other people share with them from their Personal Knowledge "
             "Repositories (shared_with_me, shared_knowledge_search, shared_knowledge_read, `agnes knowledge-repo "
-            "shared`). The owner marks what is shared in their own Scout vault; Agnes reads that from each pushed "
+            "shared`). The owner marks what is shared in their own Scout vault; {brand} reads that from each pushed "
             "commit and checks it, with the reader's and the owner's account and group membership, on every read. "
-            "A note is shared only with the people and Agnes groups it names, never the whole organisation, and "
+            "A note is shared only with the people and {brand} groups it names, never the whole organisation, and "
             "never because of a role. Inside chat only in a conversation that is the reader's alone, which the "
             "first shared read makes private. Every read and every search hit is recorded for the owner, never "
             "the reader's search text. Off: the routes answer 404 and the tools are not listed. Needs "
@@ -5715,7 +5672,7 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Suggest for everyone on an active memory note: Agnes drafts a generalised statement, the note's "
+            "Suggest for everyone on an active memory note: {brand} drafts a generalised statement, the note's "
             "owner edits and submits it, and only that statement reaches the organisation's reviewers, linked "
             "back to the note privately. Owners see the outcome on the note and can withdraw while it waits. "
             "Off: the promote and draft actions answer 404; withdraw still takes back a suggestion already "
@@ -5905,7 +5862,7 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "When a `graph neighbors` or `graph edges` answer holds a table or a metric, add `not_tracked`: the "
             "kinds of dependent the Record Route does not record yet (data apps, and pipelines that run outside "
-            "Agnes), each marked unknown, so an agent reports them as unknown rather than reading silence as none. "
+            "{brand}), each marked unknown, so an agent reports them as unknown rather than reading silence as none. "
             "Off: answers carry no such list."
         ),
     ),
@@ -5984,7 +5941,7 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "When three or more, and at least half, of one SharePoint folder's subfolders are scopes, Agnes suggests "
+            "When three or more, and at least half, of one SharePoint folder's subfolders are scopes, {brand} suggests "
             "the parent folder as the scope instead, since a scope on the parent also covers subfolders created "
             "later. The connect flow's Scope step shows the suggestion with a button that swaps the scopes, and a "
             "bulk scope add returns it as parent_scope_proposals. Nothing is confirmed automatically. Off: no "
@@ -6103,13 +6060,13 @@ SWITCHES: tuple[Switch, ...] = (
             "the principal the caller acts as: a person asking is that person, a schedule runs as the agent's "
             "owner, and the app's data identity (owner, viewer or service account) decides whose reach applies, "
             "always narrowed by the agent's own scope. Every read is audited as `data_app.agent_view_read` "
-            "without the rows. An app can also declare actions an agent calls through Agnes (`POST "
+            "without the rows. An app can also declare actions an agent calls through {brand} (`POST "
             "/api/data-apps/{slug}/actions/{action}/call`), which calls the app with a signed viewer assertion "
             "and the identity headers the app declares, set from the verified person and never by the agent, "
             "audited as `data_app.agent_action_call`. The owner or an Admin who reaches the app turns agent "
             "access on per app and may limit it to chosen agents (`403 agent_not_allowed` for the others). The "
             "switch covers the agent access routes, the views, actions and agent info of the CLI and MCP tools, "
-            "and the Ask bar's reads. It also covers Open in Agnes: a hosted data app opens inside the Agnes page "
+            "and the Ask bar's reads. It also covers Open in {brand}: a hosted data app opens inside the {brand} page "
             "(left menu kept) at `/apps/view/{slug}` from the app page's menu, framed under the per-app preview "
             "cookie that `POST /api/data-apps/{slug}/preview-grant` sets, with an Ask bar whose answers appear in a "
             "panel on the same page (the `data-app-ask` chat profile) for a person who can chat, and pinning an app, "
@@ -6187,11 +6144,11 @@ SWITCHES: tuple[Switch, ...] = (
             "provider from `chat.llm.provider` while chat is on), each with its kind, models, whether its key is "
             "stored and what uses it, and adds and edits providers through forms instead of the raw `ai.provider`, "
             "`ai.base_url`, `ai.vertex.project_id`, `ai.vertex.region` and `ai.providers` fields. "
-            "Under the list, the model `ai.model` reads as the model for Agnes's own work, and on the Copilot chat "
+            "Under the list, the model `ai.model` reads as the model for {brand}'s own work, and on the Copilot chat "
             "engine the chat models move there from the Server area as pickers (`chat.copilot.conversation`, `work` "
             "and `routing.*` models and efforts, `chat.copilot.choice.models`), offering only the models chat can run and showing the others "
             "disabled with the switch to turn on; on the other engines one line says where chat's model is set. "
-            "The area's summary names what Agnes's own work and chat run on. "
+            "The area's summary names what {brand}'s own work and chat run on. "
             "The list also lets chat use the main provider: **Use the main provider** saves `chat.llm.provider: "
             "main` (chat's Claude calls then go to an Anthropic or Vertex main provider with its key or its "
             "`ai.vertex` project, from chat's next call) and **Give chat its own provider** unsets it; saving `main` "
@@ -6482,7 +6439,7 @@ SWITCHES: tuple[Switch, ...] = (
             "memory items cover, written in plain prose by the Agnes Brain identity, with a source note beside each sentence that "
             "opens the memory behind it. Jobs: brain-pages-sync (every 5 minutes), brain-pages-settle (every 2 "
             "minutes); brain-pages-audit runs only on demand. A comment on a Brain Space or Brain Page is classified by "
-            "Agnes and feeds the memory. Needs Postgres, corporate memory and the artifact_knowledge_spaces, "
+            "{brand} and feeds the memory. Needs Postgres, corporate memory and the artifact_knowledge_spaces, "
             "artifact_space_reader and artifact_viewer switches; without any of them it acts as off. While on, "
             "the Brain menu opens the Brain list in Artifacts (origin brain). Off: no Brain Page is published, synced or shown, "
             "pages already published cannot be opened until it is on again, and the Brain menu opens Brain as "

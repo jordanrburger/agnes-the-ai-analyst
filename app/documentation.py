@@ -165,12 +165,6 @@ def _gate_approval_levels() -> bool:
     return enabled()
 
 
-def _gate_chat_artifact_sharing() -> bool:
-    from app.chat.share_request import enabled
-
-    return enabled()
-
-
 def _gate_push_notifications() -> bool:
     from app.switches import switch_value
 
@@ -529,7 +523,6 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "voice_calls": _gate_voice_calls,
     "agent_chat_setup": _gate_agent_chat_setup,
     "approval_levels": _gate_approval_levels,
-    "chat_artifact_sharing": _gate_chat_artifact_sharing,
     "push_notifications": _gate_push_notifications,
     "semantic_annotations": _gate_semantic_annotations,
     "company_decisions": _gate_company_decisions,

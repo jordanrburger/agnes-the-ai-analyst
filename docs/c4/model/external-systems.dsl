@@ -222,6 +222,10 @@ iphoneApp = softwareSystem "iPhone app" "The native Agnes app for an iPhone: sig
     tags "Vendor"
 }
 
+appleSpeech = softwareSystem "Apple speech services" "Apple's speech services reached from a person's iPhone, never from the Agnes server, when they dictate a message in the iPhone app: on iOS 26 or later the on-device speech model for the chosen language downloads on first use, and only after the person agrees once for that language, when the phone cannot recognise it on the device, the dictated audio goes to Apple's server speech recognition. The app keeps no audio." {
+    tags "Vendor"
+}
+
 edgeIdentityProxy = softwareSystem "Identity-aware edge proxy" "A proxy such as Cloudflare Access in front of Agnes's MCP endpoint: signs a person in with the company identity provider, forwards each MCP call with a signed identity assertion, and publishes the public keys that verify it." {
     tags "Vendor"
 }
