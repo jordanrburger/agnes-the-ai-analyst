@@ -67,35 +67,48 @@ function Field() {
   )
 }
 
+const HOME_ITEMS = 4
+
+function HomeItem() {
+  return (
+    <div className="page-skeleton__home-item">
+      <div className="page-skeleton__home-mark" />
+      <div className="page-skeleton__home-lines">
+        <Bar slot="meta" />
+        <Bar slot="line" />
+        <Bar slot="line" />
+      </div>
+    </div>
+  )
+}
+
 function Home() {
   return (
     <div className="page-skeleton__home">
       <div className="page-skeleton__home-head">
-        <Bar slot="title" height="md" />
+        <div className="page-skeleton__home-title-row">
+          <Bar slot="title" height="lg" />
+          <Bar slot="customize" />
+        </div>
         <Bar slot="date" />
       </div>
       <div className="page-skeleton__home-ask" />
       <div className="page-skeleton__home-chips">
-        {[0, 1].map((chip) => (
+        {[0, 1, 2].map((chip) => (
           <div className="page-skeleton__home-chip" key={chip} />
         ))}
       </div>
       <div className="page-skeleton__home-section">
         <Bar slot="heading" height="md" />
-        <div className="page-skeleton__home-lanes">
-          <div className="page-skeleton__home-tile" data-lane="needs" />
-          <div className="page-skeleton__home-side">
-            <div className="page-skeleton__home-tile" data-lane="side" />
-          </div>
+        <div className="page-skeleton__home-list">
+          {Array.from({ length: HOME_ITEMS }, (_, item) => (
+            <HomeItem key={item} />
+          ))}
         </div>
       </div>
       <div className="page-skeleton__home-section">
         <Bar slot="heading" height="md" />
-        <div className="page-skeleton__home-tiles">
-          {[0, 1, 2, 3].map((tile) => (
-            <div className="page-skeleton__home-tile" key={tile} />
-          ))}
-        </div>
+        <div className="page-skeleton__home-list" data-empty="" />
       </div>
     </div>
   )
