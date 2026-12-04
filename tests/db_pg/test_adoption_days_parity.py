@@ -334,7 +334,9 @@ def test_backlog_or_incomplete_family_uses_todays_path(engine, monkeypatch):
     with engine.begin() as conn:
         conn.execute(
             sa.text(
-                "INSERT INTO usage_days_pending (kind, day) SELECT 'event_day', CURRENT_DATE FROM generate_series(1, :n)"
+                "INSERT INTO usage_days_pending (kind, session_key, day) SELECT k.kind, "
+                "CASE WHEN k.kind = 'session' THEN 'x.jsonl' END, CURRENT_DATE "
+                "FROM (VALUES ('session'), ('summary_day'), ('event_day')) AS k(kind), generate_series(1, :n)"
             ),
             {"n": BACKLOG_LIMIT + 1},
         )
