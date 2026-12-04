@@ -478,11 +478,18 @@ function DataAppViewRoute() {
   const trustCovered = running && app?.state === 'running' && trustCovers(trustDecl, flagTab)
   const monthKey = `${monthPage}:${trustMonth ?? ''}`
   const [graceOverFor, setGraceOverFor] = useState<string | null>(null)
+  const waitFrom = useRef<{ key: string; at: number } | null>(null)
   useEffect(() => {
     if (!trustCovered) return
-    const timer = window.setTimeout(() => setGraceOverFor(monthKey), TRUST_WAIT_MS)
+    const before = waitFrom.current
+    const at = before?.key === `${monthPage}:` ? before.at : Date.now()
+    waitFrom.current = { key: monthKey, at }
+    const timer = window.setTimeout(
+      () => setGraceOverFor(monthKey),
+      Math.max(0, at + TRUST_WAIT_MS - Date.now()),
+    )
     return () => window.clearTimeout(timer)
-  }, [monthKey, trustCovered])
+  }, [monthKey, monthPage, trustCovered])
   const trustGraceOver = graceOverFor === monthKey || graceOverFor === `${monthPage}:`
   const awaitMonth = trustCovered && Boolean(trustDecl?.month_parameter) && trustMonth === null
   const trustQuery = useAppTrust(
