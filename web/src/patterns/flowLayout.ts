@@ -437,7 +437,7 @@ export function readElkResult(
   })
   return {
     nodes: placed,
-    edges: spreadLabels(routed, placed),
+    edges: spreadLabels(routed, placed, vertical),
     width: result.width ?? 0,
     height: result.height ?? 0,
     vertical,
@@ -453,6 +453,7 @@ interface LabelBox {
 }
 
 const LABEL_GAP = 4
+const BESIDE_GAP = 2
 const LANE_CLEAR = 4
 const BADGE_ROOM = 10
 const HEADER_BAND = 30
@@ -471,10 +472,37 @@ function labelBox(at: Point, text: string): LabelBox {
 const clashes = (a: LabelBox, b: LabelBox): boolean =>
   a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
 
+function besideSpots(edge: PlacedEdge, edges: readonly PlacedEdge[], width: number): Point[] {
+  const upright = (points: readonly Point[]) =>
+    points.slice(1).flatMap((point, i) => {
+      const a = points[i] as Point
+      return a.x === point.x && a.y !== point.y ? [{ a, b: point }] : []
+    })
+  const others = edges
+    .filter((other) => other.id !== edge.id && other.from === edge.from)
+    .flatMap((other) => upright(other.points).map((segment) => segment.a.x))
+  return upright(edge.points)
+    .sort((one, two) => Math.abs(two.b.y - two.a.y) - Math.abs(one.b.y - one.a.y))
+    .flatMap(({ a, b }) => {
+      const side = others.some((x) => x > a.x) ? -1 : 1
+      const x = a.x + side * (width / 2 + LABEL_GAP + BESIDE_GAP)
+      return LABEL_STOPS.map((stop) => ({ x, y: a.y + (b.y - a.y) * stop }))
+    })
+}
+
 export function spreadLabels(
   edges: readonly PlacedEdge[],
   nodes: readonly PlacedNode[],
+  vertical = false,
 ): PlacedEdge[] {
+  const cards: LabelBox[] = absolutize(nodes)
+    .filter((node) => !node.group)
+    .map((node) => ({
+      left: node.x,
+      right: node.x + node.width,
+      top: node.y,
+      bottom: node.y + node.height,
+    }))
   const headers: LabelBox[] = absolutize(nodes)
     .filter((node) => node.group)
     .map((node) => ({
@@ -508,8 +536,13 @@ export function spreadLabels(
       const box = labelBox(at, text)
       return free(box) && clearOfLines(box) && !headers.some((header) => clashes(box, header))
     }
-    let at = edge.labelAt
-    if (!fits(at)) {
+    const beside = vertical
+      ? besideSpots(edge, edges, labelSize(text)[0]).find(
+          (spot) => fits(spot) && !cards.some((card) => clashes(labelBox(spot, text), card)),
+        )
+      : undefined
+    let at = beside ?? edge.labelAt
+    if (!beside && !fits(at)) {
       const segments: Segment[] = []
       for (let i = 1; i < edge.points.length; i++) {
         const a = edge.points[i - 1] as Point
