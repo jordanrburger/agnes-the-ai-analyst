@@ -673,7 +673,8 @@ revision whose `down_revision` lists `F`:
   descends from no head of `R`, stop and plan the patch with the release
   operator.
 - Each `C`: `F`'s old parents `P` join `F` in its `down_revision`, except a `P`
-  that another parent of `C` already descends from.
+  that another parent of `C`, `F` included, already descends from in the
+  lifted tree.
   `C` keeps its body and becomes the merge point of the two lines.
 - No `C` (`F` is a head on `main`): nothing more. `F` stays a head, an old
   parent that no other revision follows becomes a head too, and the next
@@ -690,7 +691,9 @@ release  R ─ F
 No revision id changes, so nothing goes into `migrations/renumbered/`. Its
 records name only legacy `NNNN_name` ids, so they matter only when `F` is one:
 a record whose `stamp` is `F` no longer implies the revisions between `R` and
-`P` after the lift, so it keeps its `apply` entries, appends `C` and stamps `C`.
+`P` after the lift, so it keeps its `apply` entries, appends `C` and stamps `C`;
+when `C` also merges another line, the record lists that line's revisions the
+database has not run before `C`, in dependency order.
 A record that stamps a revision whose ancestry the lift does not change stays
 as it is.
 
