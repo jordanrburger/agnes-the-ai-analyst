@@ -150,8 +150,9 @@ first.
 ### Choosing the model yourself
 
 When your administrator allows a model choice, the message box shows the
-model next to the Send button. Open it to hold the conversation to a model
-from the list your administrator set, or pick **Automatic** to let
+model next to the Send button. Open it to choose a model and its provider
+from the list your administrator set. A model served by multiple providers
+appears once for each provider. Pick **Automatic** to let
 {{ brand }} pick the model again. You can choose before your first message
 and change between messages; a change applies to your next message, and you
 cannot change the model while an answer is being written. A conversation
@@ -170,8 +171,9 @@ When you change the model inside that time, {{ brand }} asks first and you
 can keep the current model.
 
 From a terminal, `agnes chat sessions model <chat_id>` lists the models you
-may choose, `agnes chat sessions model <chat_id> <model>` chooses one and
-`agnes chat sessions model <chat_id> --auto` clears the choice.
+may choose. Use `agnes chat sessions model <chat_id> <model> --provider <name>`
+to choose a model from a named provider. Use
+`agnes chat sessions model <chat_id> --auto` to clear the choice.
 
 Where preparation is available, a fresh conversation gets ready while you
 compose. You can still choose the agent and whether to use personal memory

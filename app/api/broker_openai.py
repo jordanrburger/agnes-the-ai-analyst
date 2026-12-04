@@ -333,12 +333,23 @@ def _request_body(raw: bytes) -> tuple[dict[str, Any], str]:
 
 def prepare_body(raw: bytes) -> tuple[bytes, str]:
     body, model = _request_body(raw)
+    changed = False
+    messages = body.get("messages")
+    for message in messages if isinstance(messages, list) else ():
+        if (
+            isinstance(message, dict)
+            and message.get("role") == "assistant"
+            and message.get("content") is None
+            and not (message.get("tool_calls") or message.get("function_call"))
+        ):
+            message["content"] = ""
+            changed = True
     if body.get("stream") is True:
         options = body.get("stream_options")
         if not isinstance(options, dict) or options.get("include_usage") is not True:
             body["stream_options"] = {**(options if isinstance(options, dict) else {}), "include_usage": True}
-            raw = json.dumps(body).encode()
-    return raw, model
+            changed = True
+    return (json.dumps(body).encode() if changed else raw), model
 
 
 def prepare_response_body(raw: bytes) -> tuple[bytes, str]:
@@ -449,6 +460,7 @@ async def forward(request: Request, row: dict[str, Any], wire: str) -> Response:
     body, model = served.prepare(raw_body)
     agent_row, caller_user_id = await asyncio.to_thread(broker._agent_and_caller_for_ticket, row, session)
     pinned = agent_row.get("model") if agent_row is not None else None
+    provider = agent_row.get("model_provider") if agent_row is not None else None
     allowed = (
         pinned.strip()
         if isinstance(pinned, str) and pinned.strip()
@@ -480,7 +492,7 @@ async def forward(request: Request, row: dict[str, Any], wire: str) -> Response:
     if selected is not None:
         model = selected.model
     try:
-        target = await asyncio.to_thread(copilot_providers.resolve, model)
+        target = await asyncio.to_thread(copilot_providers.resolve, model, provider_name=provider)
     except copilot_providers.ChatProviderUnavailable as exc:
         logger.warning("broker: chat model provider unavailable (%s): %s", exc.code, exc)
         raise HTTPException(
@@ -498,6 +510,8 @@ async def forward(request: Request, row: dict[str, Any], wire: str) -> Response:
         if planned.policy != selected:
             raise HTTPException(status_code=403, detail={"code": "copilot_routing_authority_changed"})
         body = tier_body(body, selected, wire)
+    elif target.reasoning_effort == "none":
+        body = tier_body(body, target, wire)
     if target.kind == "vertex":
         body = vertex_body(body, target.model)
     body = (await broker._capped_to_run_budget(row, body, run_state, model, _CAP_WIRES[wire], external_rates=True)).body

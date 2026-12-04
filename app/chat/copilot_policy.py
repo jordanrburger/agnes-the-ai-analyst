@@ -20,7 +20,8 @@ class CopilotModelPolicy:
     wire: str = ANTHROPIC_WIRE
 
     def as_dict(self) -> dict[str, str | None]:
-        policy: dict[str, str | None] = {"model": self.model, "reasoning_effort": self.reasoning_effort}
+        effort = self.reasoning_effort if self.reasoning_effort != "none" else None
+        policy: dict[str, str | None] = {"model": self.model, "reasoning_effort": effort}
         if self.wire != ANTHROPIC_WIRE:
             policy["copilot_wire"] = self.wire
         return policy
@@ -116,6 +117,8 @@ def background_parent_allowed(
     agent = agent if agent is not None else agents_repo().get_by_id(session.agent_id, include_managed=True)
     user = users_repo().get_by_email_ci(session.user_email)
     pinned = agent.get("model") if agent else None
+    if not pinned and getattr(session, "model_provider", None) is not None:
+        return False
     return bool(
         user
         and user.get("active")

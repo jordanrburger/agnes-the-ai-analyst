@@ -866,12 +866,13 @@ def copilot_runner_policy(
 ) -> dict[str, Any]:
     from app.chat.copilot_policy import (
         ANTHROPIC_WIRE,
+        CopilotModelPolicy,
         copilot_pin,
         current_model_policy,
         current_routing_policy,
         purpose_for,
     )
-    from app.chat.copilot_providers import configured_models
+    from app.chat.copilot_providers import ChatProviderUnavailable, chosen_provider, configured_models
     from src.repositories import agents_repo, chat_session_repo
 
     if session_id is not None and surface == Surface.API.value:
@@ -882,13 +883,24 @@ def copilot_runner_policy(
 
     repo = agents_repo()
     agent = repo.get_by_id(agent_id, include_managed=True) if agent_id else None
-    pinned = agent.get("model") if agent and agent.get("deleted_at") is None else None
+    effective = agent if agent and agent.get("deleted_at") is None else None
     if agent and agent.get("deleted_at") is None and session_id is not None and surface == Surface.WEB.value:
         from app.chat.copilot_choice import effective_agent
 
-        pinned = (effective_agent(agent, chat_session_repo().get_session(session_id), config) or {}).get("model")
-    pinned = copilot_pin(pinned, configured_models())
-    selected = current_model_policy(purpose=purpose_for(surface), pinned_model=pinned, config=config)
+        effective = effective_agent(effective, chat_session_repo().get_session(session_id), config)
+    pinned = effective.get("model") if effective else None
+    provider = effective.get("model_provider") if effective else None
+    if effective and effective.get("model_requires_provider"):
+        raise SessionRuntimeUnavailable("More than one provider serves this model. Choose a provider in chat.")
+    if isinstance(pinned, str) and isinstance(provider, str):
+        try:
+            served = chosen_provider(pinned, provider)
+        except ChatProviderUnavailable as exc:
+            raise SessionRuntimeUnavailable("Choose a model and provider currently offered in chat.") from exc
+        selected = CopilotModelPolicy(pinned, served.reasoning_effort, served.wire)
+    else:
+        pinned = copilot_pin(pinned, configured_models())
+        selected = current_model_policy(purpose=purpose_for(surface), pinned_model=pinned, config=config)
     policy: dict[str, Any] = selected.as_dict()
     automatic = current_routing_policy(config) if not pinned and selected.wire == ANTHROPIC_WIRE else None
     if automatic is not None:
@@ -903,6 +915,8 @@ def copilot_runner_policy(
             "admin_tools": _session_admin_tools(session_id),
             "passthrough": _passthrough_tool_ids(),
         }
+        if provider is not None:
+            context["model_provider"] = provider
         policy["copilot_context"] = hashlib.sha256(
             json.dumps(context, sort_keys=True, default=str).encode()
         ).hexdigest()

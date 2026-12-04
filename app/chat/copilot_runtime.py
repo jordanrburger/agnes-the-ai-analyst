@@ -49,7 +49,7 @@ _OPENAI_WIRES = {
     _OPENAI_COMPLETIONS_WIRE: ("completions", "/chat/completions"),
     _OPENAI_RESPONSES_WIRE: ("responses", "/responses"),
 }
-_PROVIDER_MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@:/-]{0,127}")
+_PROVIDER_MODEL = re.compile(r"(?=.{1,128}\Z)[~@]?[A-Za-z0-9][A-Za-z0-9._@:/-]*")
 _RUNTIME_PATH = "/opt/agnes-copilot/copilot-runtime"
 _MAINTENANCE_DRAIN_SECONDS = 30.0
 _MAINTENANCE_CLEANUP_SECONDS = 5.0

@@ -35990,12 +35990,19 @@ export interface components {
             tool_calls?: components["schemas"]["StoredToolCall"][] | null;
             turn_id?: string | null;
         };
+        ChatModelChoiceOption: {
+            model: string;
+            provider?: string | null;
+            provider_label?: string | null;
+        };
         ChatModelChoices: {
             cache_seconds: number;
+            choices: components["schemas"]["ChatModelChoiceOption"][];
             models: string[];
         };
         ChatModelOption: {
             blocked?: ("providers_off" | "runtime_off" | "listed_twice" | "provider_kind" | "chat_no_claude_provider") | null;
+            choice_available: boolean;
             claude: boolean;
             id: string;
             provider: string;
@@ -36101,6 +36108,7 @@ export interface components {
             memory_off: boolean;
             message_count?: number | null;
             model?: string | null;
+            model_provider?: string | null;
             paused: boolean;
             pinned: boolean;
             pinned_at?: string | null;
@@ -37973,6 +37981,7 @@ export interface components {
             attach_upload_ids?: string[];
             memory_off: boolean;
             model?: string | null;
+            model_provider?: string | null;
             preview_skill?: components["schemas"]["PreviewSkill"] | null;
             profile?: string | null;
             profile_context?: {
@@ -52991,10 +53000,12 @@ export interface components {
         };
         SessionModelBody: {
             model?: string | null;
+            model_provider?: string | null;
         };
         SessionModelResponse: {
             id: string;
             model?: string | null;
+            model_provider?: string | null;
         };
         SessionOut: {
             agent: components["schemas"]["AgentOut"];

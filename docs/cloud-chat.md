@@ -2554,7 +2554,7 @@ chat:
   three tiers are all Claude models or all named providers' models that speak
   one wire: `openai_compat` and `vertex` providers share Chat Completions and
   can be combined, an `openai` provider (Responses) only with itself. A tier's
-  `reasoning_effort` (`low`, `medium` or `high`) is sent with that tier's
+  `reasoning_effort` (`none`, `low`, `medium` or `high`) is sent with that tier's
   calls; without it the provider's own `reasoning_effort` applies, and with
   neither the call carries no effort. The Copilot runtime builds every
   request for the light tier's model and the broker changes only the model
@@ -2570,8 +2570,9 @@ chat:
 - **What stays on Claude.** Background runs, through
   `chat.llm.provider`; they are off while the tiers are not Claude models. So
   does a pinned Claude model the engine serves itself, even when a named
-  provider lists the same id, and a model two providers list is served by
-  neither.
+  provider lists the same id. A model listed by two providers can be offered
+  for explicit provider selection in web chat. Defaults and agent pins
+  still need a unique model ID.
 - **The wire.** It follows the provider's kind; an admin does not choose it.
   An `openai_compat` provider is spoken to with the OpenAI Chat Completions
   API: the in-sandbox Copilot runtime sends `POST /chat/completions` to the
@@ -2615,8 +2616,13 @@ chat:
   placeholder thought signature to a tool call in the history that carries
   none, as in a conversation that moved there from another model; Vertex AI
   refuses such a call otherwise (`400`).
-- **Reasoning effort.** `reasoning_effort` on the provider (`low`, `medium` or
-  `high`) is sent with every call for its models. Leave it out for a model
+- **Reasoning effort.** Set `reasoning_effort: none` (**Off** in the provider form)
+  to ask a provider to disable reasoning on a model that supports it. The
+  broker sends this value on initial calls and on calls after tool results.
+  For example, set **Off** for a Qwen deployment behind LiteLLM when it
+  otherwise emits its answer only in the reasoning stream.
+  Use `low`, `medium` or `high` to request a reasoning level. Leave it
+  out for a model
   that takes no reasoning effort; the call then carries a temperature instead.
   A model that requires one of the two refuses the other, and the provider's
   refusal reaches the chat as the turn's error. For a model id it knows, the
@@ -2771,8 +2777,8 @@ off, start-up, saves and pickers behave as before.
 
 ## A person's model choice (Copilot engine)
 
-On the Copilot engine a person holds one of their web conversations to a model
-an admin allowed:
+On the Copilot engine a person can choose a model and provider for one of
+their web conversations from the models an admin allows:
 
 ```yaml
 chat:
@@ -2784,14 +2790,18 @@ chat:
 - **What can be chosen.** The entries of `chat.copilot.choice.models` the
   engine can serve now: the Claude models it serves itself and the models
   [named providers serve to chat](#llm-provider-a-named-providers-model-copilot-engine).
-  `GET /api/chat/models` lists them. An entry no provider serves is refused
+  `GET /api/chat/models` lists the provider and model pairs in `choices`.
+  Models listed by multiple providers have one option per provider. An
+  entry no provider serves is refused
   on save (`copilot_policy_invalid`); one whose provider is removed later, or
   whose switch is turned off, is left out of the list.
-- **Setting it.** `PUT /api/chat/sessions/{chat_id}/model` with `{model}`
-  sets the choice and `{model: null}` clears it; `POST /api/chat/sessions`
-  takes `model` for a new conversation; `agnes chat sessions model <chat_id>
-  [<model> | --auto]` does the same from a terminal. The choice is stored on
-  the conversation (`chat_sessions.model`).
+- **Setting it.** `PUT /api/chat/sessions/{chat_id}/model` and
+  `POST /api/chat/sessions` take `model` and `model_provider`. Clients can
+  omit `model_provider` for an unambiguous model. Sending `{model: null}`
+  clears the choice. From a terminal,
+  `agnes chat sessions model <chat_id> <model> --provider <name>` picks
+  a pair and `agnes chat sessions model <chat_id> --auto` clears it. Both
+  fields are stored on the conversation.
 - **What it does.** The conversation runs on the chosen model as one fixed
   model, exactly like an agent that pins it: no automatic model tiers
   and no background runs, and the broker refuses its model calls for
@@ -2814,9 +2824,10 @@ chat:
   not listed. Clearing is accepted in all of those. A change and a clear
   both answer `409 turn_in_progress` while a reply is running, because the
   broker would refuse the rest of that reply.
-- **A stored choice that no longer applies** (the Copilot engine turned off, the
-  model taken off the list) is ignored, not refused: the conversation runs as
-  if none were set, and the list reports `model: null`.
+- **A stored pair that is no longer available** stays selected. Choose
+  another pair or **Automatic** to continue. An older choice with only the
+  model ID also asks for a provider when several providers serve the ID.
+  Turning off Copilot stops applying conversation choices.
 - **The cache.** A provider keeps a conversation's prefix cached for a few
   minutes after a reply, and another model cannot use that cache: the first
   message after a change resends the whole conversation at full price.

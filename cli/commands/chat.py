@@ -3251,6 +3251,7 @@ def chat_sessions_rename(
 def chat_sessions_model(
     chat_id: str = typer.Argument(..., help="Conversation id"),
     model: str | None = typer.Argument(None, help="Model to hold the conversation to; leave out to list the choices"),
+    provider: str | None = typer.Option(None, "--provider", help="Named provider for this model"),
     auto: bool = typer.Option(False, "--auto", help="Clear the choice; the instance picks the model again"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
@@ -3261,20 +3262,31 @@ def chat_sessions_model(
     ends with `source: server`.
     """
     path = f"/api/chat/sessions/{encode_segment(chat_id)}/model"
+    if provider and (not model or auto):
+        raise typer.BadParameter("--provider requires a model and cannot be used with --auto.")
     if auto or model:
+        payload = {"model": None if auto else model}
+        if provider:
+            payload["model_provider"] = provider
         _mutate(
             as_json,
-            lambda: api_put_json(path, {"model": None if auto else model}),
+            lambda: api_put_json(path, payload),
             lambda body: f"{chat_id} runs on {body['model']}." if body.get("model") else f"{chat_id} is on automatic.",
         )
         return
-    _mutate(
-        as_json,
-        lambda: api_get_json("/api/chat/models"),
-        lambda body: (
-            ("\n".join(body.get("models") or []) or "No model can be chosen on this instance.") + "\nsource: server"
-        ),
-    )
+
+    def listed(body: dict) -> str:
+        choices = body.get("choices")
+        if choices is None:
+            rows = body.get("models") or []
+        else:
+            rows = [
+                f"{option['model']} ({option['provider']})" if option.get("provider") else option["model"]
+                for option in choices
+            ]
+        return ("\n".join(rows) or "No model can be chosen on this instance.") + "\nsource: server"
+
+    _mutate(as_json, lambda: api_get_json("/api/chat/models"), listed)
 
 
 @sessions_app.command("archive")

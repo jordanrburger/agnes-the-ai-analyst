@@ -54,7 +54,7 @@ interface Asking {
 
 const failedText = (brandName: string): string =>
   `${brandName} couldn’t save this provider. Check its fields and try again.`
-const NO_EFFORT = 'none'
+const AUTOMATIC_EFFORT = 'automatic'
 
 export function ProviderDialog({
   target,
@@ -369,17 +369,17 @@ export function ProviderDialog({
           <Select
             id="ai-provider-effort"
             items={[
-              { value: NO_EFFORT, label: 'Not sent' },
+              { value: AUTOMATIC_EFFORT, label: 'Automatic' },
+              { value: 'none', label: 'Off' },
               ...EFFORTS.map((e) => ({ value: e, label: e.charAt(0).toUpperCase() + e.slice(1) })),
             ]}
-            value={form.effort || NO_EFFORT}
+            value={form.effort || AUTOMATIC_EFFORT}
             onValueChange={(value) =>
-              value && set({ effort: String(value) === NO_EFFORT ? '' : String(value) })
+              value && set({ effort: String(value) === AUTOMATIC_EFFORT ? '' : String(value) })
             }
           />
           <FormGroup.Help>
-            How hard its models think before answering in chat. Keep Not sent for models that don’t
-            support it.
+            Off asks the provider to disable reasoning when the model supports it.
           </FormGroup.Help>
         </FormGroup>
       )}
