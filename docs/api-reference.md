@@ -16255,10 +16255,10 @@ The existing MCP tools continue to serve their own callers.
 
 The signed-in Plugins detail reads `GET /api/v2/marketplace/native-skill`
 with `marketplace`, `plugin`, and `name`. For a standalone Store skill,
-use `marketplace=store` and the entity ID as `plugin`. Agnes can resolve the
-packaged name from that entity. The route returns delivery status for the caller and includes the version's approval key for an administrator
-when the package is eligible for native distribution.
-
+use `marketplace=store` and the entity ID as `plugin`. The server can resolve
+the packaged name from that entity. The route returns delivery status for the
+caller and includes the version's approval key for an administrator when the
+package is eligible for native distribution.
 
 ### `/api/version` and `/api/welcome` — Instance info
 
