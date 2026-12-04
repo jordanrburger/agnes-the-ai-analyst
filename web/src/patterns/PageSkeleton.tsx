@@ -197,6 +197,7 @@ function Viewer() {
         <span className="page-skeleton__viewer-actions">
           <SkeletonShape size="icon" />
           <SkeletonShape size="icon" />
+          <SkeletonShape size="icon" />
         </span>
       </div>
       <div className="page-skeleton__viewer-canvas" />
