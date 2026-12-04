@@ -366,6 +366,8 @@ ROUTE_CATEGORIES: dict[str, str] = {
     "PUT /api/admin/service-accounts/{service_account_id}/artifact-audience": "authority_graph",
     "DELETE /api/admin/service-accounts/{service_account_id}/policy-tables/{table_id}": "deletes_and_purges",
     "PUT /api/admin/service-accounts/{service_account_id}/policy-tables/{table_id}": "authority_graph",
+    "DELETE /api/admin/decision-model/token": "deletes_and_purges",
+    "PUT /api/admin/decision-model/token": "secrets_and_sign_in",
     "DELETE /api/admin/session-analysis/sensitivity/provider-key": "deletes_and_purges",
     "PUT /api/admin/session-analysis/sensitivity/provider-key": "secrets_and_sign_in",
     "PUT /api/admin/session-analysis/sensitivity/{source}/{thread_id}/override": "other_admin",

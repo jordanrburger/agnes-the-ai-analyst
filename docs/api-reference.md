@@ -4816,7 +4816,7 @@ MCP-exposed).
 
 ### `/api/admin/decision-model/token` — the decision model's token
 
-The bearer token Agnes sends to the decision model at `decision_model.url` (a server with Kev's
+The bearer token the server sends to the decision model at `decision_model.url` (a server with Kev's
 `/v1/systemone` API, used by the Brain fast path and session sensitivity when their scorer switch says
 `decision_model`): admin-only, write-only vault secret `decision_model/token` (writes need a super admin
 while super admin mode is on). `GET` → `{set, configured, check}` (presence only; `configured` says whether
