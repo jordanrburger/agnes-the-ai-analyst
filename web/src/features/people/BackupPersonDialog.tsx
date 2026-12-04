@@ -3,6 +3,7 @@ import { useId, useState } from 'react'
 import { DialogShell } from '../../patterns/DialogShell'
 import { PersonPicker, type PersonOption } from '../../patterns/PersonPicker'
 import { peopleApi } from './api'
+import type { PeopleSearchResponse } from './model'
 import type { AgentContact } from './placeApi'
 
 export interface BackupPersonDialogProps {
@@ -21,13 +22,22 @@ const toOption = (person: AgentContact): PersonOption => ({
   name: person.name,
 })
 
+const SHOWN = 20
+const PAGE = 50
+const PAGES = 5
+
 async function searchPeople(term: string): Promise<PersonOption[]> {
-  const found = await peopleApi.search({ q: term, limit: 20 })
-  return found.data.flatMap((row) =>
-    row.kind === 'person' && row.user_id && row.email && row.status !== 'deactivated'
-      ? [{ id: row.user_id, email: row.email, name: row.name }]
-      : [],
-  )
+  const options: PersonOption[] = []
+  let cursor: string | null = null
+  for (let page = 0; page < PAGES && options.length < SHOWN; page += 1) {
+    const found: PeopleSearchResponse = await peopleApi.search({ q: term, limit: PAGE, cursor })
+    for (const row of found.data)
+      if (row.kind === 'person' && row.user_id && row.email && row.status !== 'deactivated')
+        options.push({ id: row.user_id, email: row.email, name: row.name })
+    cursor = found.has_more ? found.next_cursor : null
+    if (!cursor) break
+  }
+  return options.slice(0, SHOWN)
 }
 
 export function BackupPersonDialog({
