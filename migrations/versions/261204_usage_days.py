@@ -71,17 +71,17 @@ def _function(name: str, body: str) -> str:
     )
 
 
-def _function_bodies() -> dict[str, str]:
-    bodies: dict[str, str] = {}
-    for prefix, marks in (
-        ("summary", _summary_marks),
-        ("turn_days", _turn_day_marks),
-        ("events", _event_marks),
-    ):
-        bodies[f"usage_days_mark_{prefix}_ins"] = marks("new_rows")
-        bodies[f"usage_days_mark_{prefix}_upd"] = f"{marks('old_rows')} UNION {marks('new_rows')}"
-        bodies[f"usage_days_mark_{prefix}_del"] = marks("old_rows")
-    return bodies
+_FUNCTIONS = {
+    "usage_days_mark_summary_ins": _summary_marks("new_rows"),
+    "usage_days_mark_summary_upd": f"{_summary_marks('old_rows')} UNION {_summary_marks('new_rows')}",
+    "usage_days_mark_summary_del": _summary_marks("old_rows"),
+    "usage_days_mark_turn_days_ins": _turn_day_marks("new_rows"),
+    "usage_days_mark_turn_days_upd": f"{_turn_day_marks('old_rows')} UNION {_turn_day_marks('new_rows')}",
+    "usage_days_mark_turn_days_del": _turn_day_marks("old_rows"),
+    "usage_days_mark_events_ins": _event_marks("new_rows"),
+    "usage_days_mark_events_upd": f"{_event_marks('old_rows')} UNION {_event_marks('new_rows')}",
+    "usage_days_mark_events_del": _event_marks("old_rows"),
+}
 
 
 def _transition(event: str) -> str:
@@ -196,7 +196,7 @@ def upgrade() -> None:
     )
     op.create_index("ix_usage_days_pending_key", "usage_days_pending", ["kind", "session_key", "day"])
 
-    for name, body in _function_bodies().items():
+    for name, body in _FUNCTIONS.items():
         op.execute(_function(name, body))
     for trigger, table, event, function in _TRIGGERS:
         op.execute(
@@ -208,7 +208,7 @@ def upgrade() -> None:
 def downgrade() -> None:
     for trigger, table, _event, _function_name in reversed(_TRIGGERS):
         op.execute(f"DROP TRIGGER IF EXISTS {trigger} ON {table}")
-    for name in _function_bodies():
+    for name in _FUNCTIONS:
         op.execute(f"DROP FUNCTION IF EXISTS {name}()")
     op.drop_index("ix_usage_days_pending_key", table_name="usage_days_pending")
     op.drop_table("usage_days_pending")
