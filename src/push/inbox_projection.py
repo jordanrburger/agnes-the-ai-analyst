@@ -73,12 +73,13 @@ def _workflow_title(artifact_id: Any) -> str:
 
 def _task_title(user: dict[str, Any], task_id: str) -> str:
     from src.repositories import workflow_human_tasks_repo
+    from src.repositories.workflow_human_tasks_pg import may_view
 
     repo = workflow_human_tasks_repo()
     task = repo.get(task_id)
     if (
         task is None
-        or user["id"] not in (task["assignee_user_id"], task.get("escalated_to_user_id"))
+        or not may_view(task, user["id"])
         or task["state"] not in ("open", "delivered")
         or (task["state"] == "open" and task["expires_at"] <= datetime.now(UTC))
     ):

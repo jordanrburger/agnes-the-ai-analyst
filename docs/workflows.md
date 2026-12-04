@@ -1033,10 +1033,16 @@ manager of the assignee through the same resolver as the role address `manager:<
 (`role_bindings.role_holder_user_id`, audited as `workflow.role.resolve`), `to: $bindings.<name>` resolves the person
 or role binding as a `human` step does. `WorkflowHumanTasksPgRepository.escalate` then records `escalated_at`,
 `escalated_to_user_id` and `escalation_mode` in one update that only matches an open, not yet escalated, not yet
-expired row (migration `261203_wf_task_escalation` adds the four columns), so a question is escalated one level and
+expired row (migration `261203_wf_task_escalation` adds the four columns and the partial index
+`ix_workflow_human_tasks_escalated_to` over the second person of open questions, so `pending_for_user` reaches both
+people through an index and never scans the open backlog), so a question is escalated one level and
 once. `may_answer` and `pending_for_user` read those columns: with `add` the assignee and the second person may
 answer and the first answer closes the task; with `hand_over` only the second person may, and the assignee's
-"Needs you" item is resolved as handed over. The second person gets a `workflow_task` notification
+"Needs you" item is resolved as handed over. Who may open the question is `may_view`, the assignee or the second
+person whatever the mode; the page's entity guard (`_workflow_task_visible` in `app/web/spa.py`), `view_task` and the
+push target all use it. An account merge treats the second person as it treats the assignee: the reference moves
+with an active account and stays with an account deactivated before the merge (`GRANT_LABELS` in
+`src/accounts/merge.py`). The second person gets a `workflow_task` notification
 ("A workflow question was escalated to you"), the assignee a `workflow_task_escalated` one; both open
 `/workflow-tasks/<id>`, and `GET /api/workflow-tasks/{id}` returns `can_answer` (true only for an open, unexpired
 question the caller may answer) and

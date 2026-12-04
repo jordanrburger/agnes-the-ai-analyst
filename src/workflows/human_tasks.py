@@ -506,10 +506,11 @@ def humanise_step(name: str) -> str:
 
 def view_task(task_id: str, user_id: str) -> dict[str, Any]:
     from src.repositories import artifacts_repo, workflow_human_tasks_repo
+    from src.repositories.workflow_human_tasks_pg import may_view
 
     repo = workflow_human_tasks_repo()
     row = repo.get(task_id)
-    if row is None or user_id not in (row["assignee_user_id"], row.get("escalated_to_user_id")):
+    if row is None or not may_view(row, user_id):
         raise NotEligible("no such task")
     context = repo.context_for(task_id) or {}
     artifact = artifacts_repo().get(context["artifact_id"]) if context.get("artifact_id") else None

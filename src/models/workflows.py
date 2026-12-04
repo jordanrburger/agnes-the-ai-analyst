@@ -648,6 +648,11 @@ class WorkflowHumanTask(Base):
         Index("ix_workflow_human_tasks_assignee", "assignee_user_id", "state"),
         Index("ix_workflow_human_tasks_root", "root_run_id", "state"),
         Index("ix_workflow_human_tasks_expiry", "expires_at", postgresql_where=text("state = 'open'")),
+        Index(
+            "ix_workflow_human_tasks_escalated_to",
+            "escalated_to_user_id",
+            postgresql_where=text("state = 'open' AND escalated_to_user_id IS NOT NULL"),
+        ),
     )
 
 

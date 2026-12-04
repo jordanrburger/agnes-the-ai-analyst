@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import hashlib
 import json
 import logging
@@ -890,15 +891,10 @@ def _escalation_only_bindings(definition: dict[str, Any]) -> set[str]:
             targets.add(str(escalate["to"]).removeprefix("$bindings."))
     if not targets:
         return set()
-    return targets - view.referenced_bindings(_without_escalations(definition))
-
-
-def _without_escalations(item: Any) -> Any:
-    if isinstance(item, dict):
-        return {key: _without_escalations(value) for key, value in item.items() if key != "escalate"}
-    if isinstance(item, list):
-        return [_without_escalations(value) for value in item]
-    return item
+    plain = copy.deepcopy(definition)
+    for _name, _body, escalate in _escalations(plain):
+        escalate.pop("to", None)
+    return targets - view.referenced_bindings(plain)
 
 
 def _person_at(definition: dict[str, Any], owner: str, ref: Any) -> tuple[dict[str, Any] | None, str]:

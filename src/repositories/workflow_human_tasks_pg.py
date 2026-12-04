@@ -34,6 +34,10 @@ def may_answer(row: dict[str, Any], user_id: str) -> bool:
     return user_id in (row["assignee_user_id"], second)
 
 
+def may_view(row: dict[str, Any], user_id: str) -> bool:
+    return user_id in (row["assignee_user_id"], row.get("escalated_to_user_id"))
+
+
 class WorkflowHumanTasksPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine

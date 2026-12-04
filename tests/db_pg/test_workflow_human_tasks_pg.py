@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 import sqlalchemy as sa
 
+from app.web.spa import ENTITIES
 from src.workflows import human_tasks
 from src.workflows.engine.coordinator import Coordinator
 from src.workflows.engine.executors import ExecutorRegistry
@@ -419,6 +420,8 @@ def test_an_unanswered_question_also_goes_to_a_second_person_and_the_first_answe
     task = _task(root)
     assert task["escalate_at"] is not None and task["escalated_at"] is None
     assert human_tasks.list_pending(OWNER) == [] and _kinds(OWNER) == []
+    page = ENTITIES["workflow_task"].exists
+    assert page(task["id"], {"id": OTHER}) and not page(task["id"], {"id": OWNER})
 
     _a_day_later(root)
     assert not _tick(root).done and not _tick(root).done
@@ -429,6 +432,7 @@ def test_an_unanswered_question_also_goes_to_a_second_person_and_the_first_answe
     assert _kinds(OTHER) == ["workflow_task", "workflow_task_escalated"]
     assert [t["id"] for t in human_tasks.list_pending(OWNER)] == [task["id"]]
     assert [t["id"] for t in human_tasks.list_pending(OTHER)] == [task["id"]]
+    assert page(task["id"], {"id": OTHER}) and page(task["id"], {"id": OWNER})
     seen = human_tasks.view_task(task["id"], OWNER)
     assert seen["can_answer"] is True and seen["created_at"] == task["created_at"]
     assert seen["escalation"]["yours"] is True and seen["escalation"]["first_person"] == OTHER
@@ -461,7 +465,12 @@ def test_a_handed_over_question_is_answered_only_by_the_manager_of_whoever_was_a
 
 
 def test_with_nobody_to_escalate_to_the_owner_is_told_once_and_a_test_run_never_escalates(svc):
-    from src.workflows.readiness import readiness
+    from src.workflows.readiness import _escalation_only_bindings, readiness
+
+    backup = {"ask": {"human": "$bindings.checker", "escalate": {"to": "$bindings.lead"}}}
+    named = {"bindings": {"lead": {"person": "wf-owner"}}, "do": [backup, {"escalate": {"human": "$bindings.lead"}}]}
+    assert _escalation_only_bindings({**named, "do": [backup]}) == {"lead"}
+    assert _escalation_only_bindings(named) == set()
 
     saved, activation = _save(svc, TO_MANAGER)
     report = readiness(saved["artifact_id"], probe=False)
