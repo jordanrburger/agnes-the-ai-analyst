@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import type { ActivitySummary } from './api'
-import { ACTIVE_DAY_METHOD, UPLOAD_ONLY_TITLE, activityNoteItems, overviewMeta } from './sections'
+import {
+  ACTIVE_DAY_METHOD,
+  UPLOAD_ONLY_TITLE,
+  activityNoteItems,
+  overviewMeta,
+  recordHref,
+} from './sections'
 
 describe('overviewMeta', () => {
   it('explains how days are counted in both the settled and the updating state', () => {
@@ -35,5 +41,14 @@ describe('activityNoteItems', () => {
     expect(activityNoteItems(summary(false, 3))).toEqual([])
     expect(activityNoteItems(summary(null, 3))).toEqual([])
     expect(activityNoteItems(summary(null, 0)).map((item) => item.id)).toEqual(['empty'])
+  })
+})
+
+describe('recordHref', () => {
+  it('keeps a chosen rhythm metric in record links', () => {
+    expect(recordHref(30, 'sessions', 'prompts')).toBe(
+      '/me/activity?days=30&view=sessions&rhythm=prompts',
+    )
+    expect(recordHref(30, 'sessions')).toBe('/me/activity?days=30&view=sessions')
   })
 })

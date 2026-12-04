@@ -3686,6 +3686,7 @@ JOB_POSTURE: dict[str, str] = {
     "instance-mirror-sync": "job.run",
     "wallet-reconcile": "job.run",
     "admin-queue-notifications": "job.run",
+    "activity-prewarm": "job.run",
     "memory-question-asks": "job.run",
     "new-agent-cleanup": "job.run",
     "sharepoint-crawl-watch": "job.run",

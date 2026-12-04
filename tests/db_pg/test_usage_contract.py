@@ -165,14 +165,7 @@ def _seed_processor_state(repo, processor_name, session_file="ps/s.jsonl"):
 # ---------------------------------------------------------------------------
 
 
-def test_usage_session_summary_has_no_secondary_indexes(usage_repo):
-    """The 3 non-unique secondary indexes on usage_session_summary
-    (idx_usage_session_user, idx_usage_session_started,
-    idx_usage_session_user_id) were dropped — DuckDB v94 / the matching
-    Alembic revision: a corrupt entry in one of them, rewritten by
-    upsert_summary's ON CONFLICT DO UPDATE on every re-process tick, was
-    invalidating the whole DuckDB connection. session_file (the PRIMARY
-    KEY) remains the only index-backed constraint on either engine."""
+def test_usage_session_summary_keeps_v95_indexes_dropped(usage_repo):
     repo, conn, backend = usage_repo
     if backend == "duckdb":
         names = {
@@ -191,6 +184,39 @@ def test_usage_session_summary_has_no_secondary_indexes(usage_repo):
             }
     for idx in ("idx_usage_session_user", "idx_usage_session_started", "idx_usage_session_user_id"):
         assert idx not in names, f"{idx} must have been dropped, found in {names}"
+    assert ("idx_usage_session_user_started" in names) is (backend == "pg")
+
+
+def test_adoption_user_top_tools_counts_each_event_once(usage_repo):
+    repo, _, _ = usage_repo
+    now = datetime.now(UTC)
+    since = now - timedelta(days=7)
+    rows = [
+        ("both", "Bash", "uid-a", "alice", now),
+        ("uid-only", "Bash", "uid-a", "other", now),
+        ("uname-other-uid", "Edit", "uid-b", "alice", now),
+        ("uname-null-uid", "Edit", None, "alice", now),
+        ("null-tool", None, "uid-a", "alice", now),
+        ("old", "Bash", "uid-a", "alice", now - timedelta(days=30)),
+        ("stranger", "Bash", "uid-c", "carol", now),
+    ]
+    for i, (eid, tool, uid, uname, at) in enumerate(rows):
+        _seed_event(
+            repo,
+            event_id=eid,
+            username=uname,
+            session_file=f"tt/s{i}.jsonl",
+            occurred_at=at,
+            tool_name=tool,
+            user_id=uid,
+        )
+
+    def counts(uid, uname):
+        return {r["tool_name"]: r["invocations"] for r in repo.adoption_user_top_tools(since, uid, uname)}
+
+    assert counts("uid-a", "alice") == {"Bash": 2, "Edit": 1}
+    assert counts("uid-a", "uid-a") == {"Bash": 2}
+    assert list(counts("uid-a", "alice")) == ["Bash", "Edit"]
 
 
 def test_upsert_summary_reprocessing_same_session_file_is_stable(usage_repo):

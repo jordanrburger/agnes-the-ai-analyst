@@ -1,3 +1,4 @@
+import { infiniteQueryOptions, keepPreviousData, queryOptions } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
@@ -17,6 +18,9 @@ export type ClaudeEnterpriseActivity = components['schemas']['ClaudeEnterpriseAc
 
 export const SESSIONS_PAGE = 25
 const EVENTS_PAGE = 50
+export const PERIOD_CHOICES = [7, 30, 90] as const
+const STALE_MS = 60_000
+const FAILS_FAST = { retry: 1, meta: { recoverWhenServerIsBack: false } } as const
 
 function cursorQuery(cursor: AuditCursor | null) {
   return cursor ? { cursor_ts: cursor.timestamp, cursor_id: cursor.id } : {}
@@ -24,17 +28,23 @@ function cursorQuery(cursor: AuditCursor | null) {
 
 export function meActivityApi(api: ApiClient) {
   return {
-    summary: (days: number): Promise<ActivitySummary> =>
-      unwrap(api.GET('/api/me/stats/summary', { params: { query: { days: String(days) } } })),
-    claudeEnterprise: (days: number): Promise<ClaudeEnterpriseActivity> =>
+    summary: (days: number, signal?: AbortSignal): Promise<ActivitySummary> =>
       unwrap(
-        api.GET('/api/me/stats/claude-enterprise', { params: { query: { days: String(days) } } }),
+        api.GET('/api/me/stats/summary', { signal, params: { query: { days: String(days) } } }),
       ),
-    tokens: (days: number): Promise<SelfTokens> =>
-      unwrap(api.GET('/api/me/stats/tokens', { params: { query: { days } } })),
-    sessions: (days: number, offset: number): Promise<SelfSessions> =>
+    claudeEnterprise: (days: number, signal?: AbortSignal): Promise<ClaudeEnterpriseActivity> =>
+      unwrap(
+        api.GET('/api/me/stats/claude-enterprise', {
+          signal,
+          params: { query: { days: String(days) } },
+        }),
+      ),
+    tokens: (days: number, signal?: AbortSignal): Promise<SelfTokens> =>
+      unwrap(api.GET('/api/me/stats/tokens', { signal, params: { query: { days } } })),
+    sessions: (days: number, offset: number, signal?: AbortSignal): Promise<SelfSessions> =>
       unwrap(
         api.GET('/api/me/stats/sessions', {
+          signal,
           params: { query: { days, offset, limit: SESSIONS_PAGE } },
         }),
       ),
@@ -45,17 +55,70 @@ export function meActivityApi(api: ApiClient) {
           body: { restricted, source: 'analyst' },
         }),
       ),
-    queries: (days: number, cursor: AuditCursor | null): Promise<SelfAudit> =>
+    queries: (days: number, cursor: AuditCursor | null, signal?: AbortSignal): Promise<SelfAudit> =>
       unwrap(
         api.GET('/api/me/stats/queries', {
+          signal,
           params: { query: { days, limit: EVENTS_PAGE, ...cursorQuery(cursor) } },
         }),
       ),
-    sync: (days: number, cursor: AuditCursor | null): Promise<SelfSync> =>
+    sync: (days: number, cursor: AuditCursor | null, signal?: AbortSignal): Promise<SelfSync> =>
       unwrap(
         api.GET('/api/me/stats/sync', {
+          signal,
           params: { query: { days, limit: EVENTS_PAGE, ...cursorQuery(cursor) } },
         }),
       ),
   }
 }
+
+export const summaryQuery = (api: ApiClient, days: number) =>
+  queryOptions({
+    queryKey: ['me-activity', 'summary', days],
+    queryFn: ({ signal }) => meActivityApi(api).summary(days, signal),
+    placeholderData: keepPreviousData,
+    staleTime: STALE_MS,
+    ...FAILS_FAST,
+    refetchOnWindowFocus: false,
+  })
+
+export const tokensQuery = (api: ApiClient, days: number) =>
+  queryOptions({
+    queryKey: ['me-activity', 'tokens', days],
+    queryFn: ({ signal }) => meActivityApi(api).tokens(days, signal),
+    placeholderData: keepPreviousData,
+    staleTime: STALE_MS,
+    ...FAILS_FAST,
+  })
+
+export const sessionsQuery = (api: ApiClient, days: number, offset: number) =>
+  queryOptions({
+    queryKey: ['me-activity', 'sessions', days, offset],
+    queryFn: ({ signal }) => meActivityApi(api).sessions(days, offset, signal),
+    placeholderData: keepPreviousData,
+    staleTime: STALE_MS,
+    ...FAILS_FAST,
+  })
+
+const eventPagesQuery = <T extends { next_cursor?: AuditCursor | null }>(
+  key: 'queries' | 'sync',
+  days: number,
+  fetchPage: (cursor: AuditCursor | null, signal: AbortSignal) => Promise<T>,
+) =>
+  infiniteQueryOptions({
+    queryKey: ['me-activity', key, days],
+    queryFn: ({ pageParam, signal }) => fetchPage(pageParam, signal),
+    initialPageParam: null as AuditCursor | null,
+    getNextPageParam: (page: T) => page.next_cursor ?? undefined,
+    placeholderData: keepPreviousData,
+    staleTime: STALE_MS,
+    ...FAILS_FAST,
+  })
+
+export const queriesPagesQuery = (api: ApiClient, days: number) =>
+  eventPagesQuery('queries', days, (cursor, signal) =>
+    meActivityApi(api).queries(days, cursor, signal),
+  )
+
+export const syncPagesQuery = (api: ApiClient, days: number) =>
+  eventPagesQuery('sync', days, (cursor, signal) => meActivityApi(api).sync(days, cursor, signal))
