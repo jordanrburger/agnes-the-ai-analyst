@@ -11,8 +11,8 @@ from datetime import UTC, datetime
 import pytest
 
 from tests.remote._admin import (
+    agent_chat_setup_on,
     dotted,
-    feature_flags,
     known_field,
     nested,
     padded,
@@ -71,12 +71,12 @@ def creds(admin, analyst_a, analyst_a_session, seeder, personas):
     }
 
 
-def _create_agent(client, seeder, body: dict):
+def _create_agent(client, seeder, body: dict, owner=None):
     response = client.post("/api/v1/agents", json=body)
     if response.status_code < 300:
         agent_id = _body(response).get("id")
         if agent_id:
-            track(seeder, f"W2A agent ({agent_id})", client, f"/api/v1/agents/{agent_id}")
+            track(seeder, f"W2A agent ({agent_id})", owner or client, f"/api/v1/agents/{agent_id}")
     return response
 
 
@@ -669,13 +669,9 @@ AGENT_CREATE_CASES = [
 ]
 
 
-def _generates_agent_names(admin) -> bool:
-    return (feature_flags(admin).get("agent_chat_setup") or {}).get("effective") is True
-
-
 @pytest.mark.parametrize(("make_body", "expected"), AGENT_CREATE_CASES)
 def test_agent_create_names(request, admin, creds, seeder, remote_config, make_body, expected):
-    if request.node.callspec.id in UNNAMED_AGENT_CASES and _generates_agent_names(admin):
+    if request.node.callspec.id in UNNAMED_AGENT_CASES and agent_chat_setup_on(admin):
         pytest.skip("agent_chat_setup is on here, so an agent created without a name gets a generated one")
     response = _create_agent(creds["a_jwt"], seeder, make_body(remote_config.prefix, remote_config.slug_prefix))
     assert response.status_code in _statuses(expected), f"{AGENT_RULE}; {brief(response)}"
@@ -695,9 +691,14 @@ def test_agent_duplicate_slug_R5_A12(creds, seeder, remote_config):
     assert second.status_code == 409, f"{AGENT_RULE}; {brief(second)}"
 
 
-def test_agent_create_needs_session_R5_A15(creds, seeder, remote_config):
-    response = _create_agent(creds["a"], seeder, {"name": f"{remote_config.prefix}w2a-a15"})
-    assert response.status_code == 403, f"{AGENT_RULE}: creating an agent requires a session; {brief(response)}"
+def test_agent_create_needs_session_R5_A15(admin, creds, seeder, remote_config):
+    response = _create_agent(creds["a"], seeder, {"name": f"{remote_config.prefix}w2a-a15"}, owner=creds["a_jwt"])
+    if agent_chat_setup_on(admin):
+        assert response.status_code == 201, (
+            f"{AGENT_RULE}: with agent_chat_setup on, a person's own token creates an agent; {brief(response)}"
+        )
+    else:
+        assert response.status_code == 403, f"{AGENT_RULE}: creating an agent requires a session; {brief(response)}"
 
 
 def test_agent_truncated_slug_lookup_R5_A16(creds, seeder, remote_config):
