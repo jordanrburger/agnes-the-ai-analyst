@@ -379,6 +379,21 @@ class ConnectionSecretsPgRepository:
                 {"connection_id": connection_id, "token": token},
             )
 
+    def insert_if_absent(self, connection_id: str, value: str) -> bool:
+        token = encrypt_secret(value).decode()
+        with self._engine.begin() as conn:
+            row = conn.execute(
+                sa.text(
+                    """INSERT INTO connection_secrets
+                           (connection_id, ciphertext, updated_at)
+                       VALUES (:connection_id, :token, CURRENT_TIMESTAMP)
+                       ON CONFLICT (connection_id) DO NOTHING
+                       RETURNING connection_id"""
+                ),
+                {"connection_id": connection_id, "token": token},
+            ).fetchone()
+        return row is not None
+
     def get(self, connection_id: str) -> Optional[str]:
         with self._engine.connect() as conn:
             row = conn.execute(

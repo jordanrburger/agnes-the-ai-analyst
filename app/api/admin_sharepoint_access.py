@@ -515,7 +515,11 @@ def _connection_and_settings(connection_id: str) -> tuple[dict[str, Any], Any]:
         return row, resolve_sharepoint_settings(row)
     except SharePointSettingsError as exc:
         raise HTTPException(
-            status_code=409, detail={"error": "sharepoint_cert_unresolved", "message": str(exc)}
+            status_code=409,
+            detail={
+                "error": "sharepoint_cert_unresolved",
+                "message": "This connection's tenant ID, client ID or credential is not set up yet.",
+            },
         ) from exc
 
 

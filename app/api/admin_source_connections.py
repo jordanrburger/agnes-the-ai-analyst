@@ -2112,6 +2112,22 @@ def delete_connection(
         )
 
 
+def refresh_chat_tools_copy(connection_id: str, value: str) -> None:
+    derived = derived_source_id(connection_id)
+    try:
+        if mcp_sources_repo().get(derived) is not None:
+            shared_secrets_repo().upsert(derived, value)
+            from src import mcp_source_health
+
+            mcp_source_health.reset_for(derived)
+    except Exception:
+        logger.warning(
+            "stored a new token for connection %s but could not re-sync the chat-tools copy",
+            connection_id,
+            exc_info=True,
+        )
+
+
 async def _store_connection_secret(connection_id: str, row: dict[str, Any], value: str, kind: str) -> None:
     """Preflight (Keboola: ``verify_token`` + project-mismatch guard), persist
     to the vault, propagate to any chat-tools copy, and record the verified
@@ -2316,26 +2332,7 @@ async def _store_connection_secret(connection_id: str, row: dict[str, Any], valu
         # been revoked upstream. Only an EXISTING copy is updated; this does
         # not enable chat tools for a connection that never had them.
         # (Devin Review on this PR.)
-        derived = derived_source_id(connection_id)
-        try:
-            # Keyed on the derived SOURCE, not on whether a copy happens to
-            # exist. Keying on the copy made clear-then-store a dead end: the
-            # clear deletes the copy, so the re-store found nothing to update
-            # and left the agent with no credential at all while the switch
-            # still read "on" — the two fixes in this PR cancelling each other
-            # out. The source is what says chat tools are on.
-            # (Devin Review on this PR.)
-            if mcp_sources_repo().get(derived) is not None:
-                shared_secrets_repo().upsert(derived, value)
-                from src import mcp_source_health
-
-                mcp_source_health.reset_for(derived)
-        except Exception:
-            logger.warning(
-                "stored a new token for connection %s but could not re-sync the chat-tools copy",
-                connection_id,
-                exc_info=True,
-            )
+        await run_in_threadpool(refresh_chat_tools_copy, connection_id, value)
 
     # Only after the secret is safely stored: a recorded identity whose token
     # failed to persist would bind the connection to a project it cannot open.

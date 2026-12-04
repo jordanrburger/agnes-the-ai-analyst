@@ -200,7 +200,7 @@ export async function storeSpCredential(
     form.credential === 'upload' ? form.pem.trim() : form.credential === 'secret' ? form.secret : ''
   if (form.credential !== 'generate' && !value.trim()) return null
   try {
-    if (form.credential === 'generate') return await client.spGenerateCertificate(id, false)
+    if (form.credential === 'generate') return await client.spGenerateCertificate(id, true)
     await client.storeSecret(id, value, 'storage')
     return null
   } catch (error) {

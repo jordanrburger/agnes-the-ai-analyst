@@ -864,12 +864,46 @@ def connection_clone(
         typer.echo("No vault secret to copy (source resolves its certificate from an env var).")
 
 
+_CER_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,120}\.cer$")
+
+
+def _cer_target(out: Optional[Path], suggested: Any, connection_id: str) -> Path:
+    if out is not None:
+        return out
+    name = Path(str(suggested or "")).name
+    if _CER_NAME.match(name):
+        return Path(name)
+    return Path(f"agnes-sharepoint-{re.sub(r'[^A-Za-z0-9_-]+', '-', connection_id)[:60]}.cer")
+
+
+def _refuse_existing(target: Path) -> None:
+    typer.echo(
+        f"{terminal_plain(str(target))} already exists. Pass --force to overwrite it, or --out to pick another file.",
+        err=True,
+    )
+    raise typer.Exit(1)
+
+
+def _write_cer(target: Path, pem: str, force: bool) -> None:
+    try:
+        with target.open("w" if force else "x", encoding="utf-8") as handle:
+            handle.write(pem)
+    except FileExistsError:
+        _refuse_existing(target)
+
+
+def _echo_certificate(target: Path, thumbprint: Any, not_after: Any) -> None:
+    typer.echo(f"Wrote the public certificate to {terminal_plain(str(target))}")
+    typer.echo(f"Thumbprint: {terminal_plain(thumbprint)}  (expires {terminal_plain(not_after)})")
+
+
 @certificate_app.command("generate")
 def certificate_generate(
     connection_id: str = typer.Argument(..., help="SharePoint source_connections id"),
     out: Optional[Path] = typer.Option(None, "--out", help="Where to write the public certificate (.cer)"),
-    replace: bool = typer.Option(False, "--replace", help="Replace the credential this connection already stores"),
+    replace: bool = typer.Option(False, "--replace", help="Replace the credential this connection already has"),
     yes: bool = typer.Option(False, "--yes", help="Replace without asking"),
+    force: bool = typer.Option(False, "--force", help="Overwrite the local .cer file if it exists"),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Generate the connection's certificate on the server; the key never leaves it.
@@ -878,6 +912,8 @@ def certificate_generate(
     the Entra app registration. Works before the tenant and client IDs are
     known.
     """
+    if out is not None and out.exists() and not force:
+        _refuse_existing(out)
     if (
         replace
         and not yes
@@ -894,13 +930,19 @@ def certificate_generate(
     if resp.status_code != 201:
         _fail(resp, sharepoint_connection_not_found_hint(connection_id) if resp.status_code == 404 else None)
     body = resp.json()
-    target = out or Path(body.get("filename") or f"agnes-sharepoint-{connection_id}.cer")
-    target.write_text(body["certificate_pem"], encoding="utf-8")
+    target = _cer_target(out, body.get("filename"), connection_id)
+    if target.exists() and not force:
+        typer.echo(
+            "The certificate was generated, but the local file was not written. "
+            "Get it with `agnes admin sharepoint certificate download` and --out.",
+            err=True,
+        )
+        _refuse_existing(target)
+    _write_cer(target, body["certificate_pem"], force)
     if as_json:
         typer.echo(json.dumps({**body, "written_to": str(target)}, indent=2))
         return
-    typer.echo(f"Wrote the public certificate to {target}")
-    typer.echo(f"Thumbprint: {body.get('thumbprint_sha1_hex')}  (expires {body.get('not_after')})")
+    _echo_certificate(target, body.get("thumbprint_sha1_hex"), body.get("not_after"))
     typer.echo("Send the .cer to the client's IT to upload under the app registration's Certificates & secrets.")
     if body.get("replaced"):
         typer.echo("The previous credential is gone: the connection works again once the new certificate is uploaded.")
@@ -910,6 +952,7 @@ def certificate_generate(
 def certificate_download(
     connection_id: str = typer.Argument(..., help="SharePoint source_connections id"),
     out: Optional[Path] = typer.Option(None, "--out", help="Where to write the public certificate (.cer)"),
+    force: bool = typer.Option(False, "--force", help="Overwrite the local .cer file if it exists"),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Write the connection's current public certificate (.cer) again.
@@ -922,15 +965,14 @@ def certificate_download(
     body = resp.json()
     cert = body.get("certificate") or {}
     if not cert.get("certificate_pem"):
-        typer.echo(f"No certificate to download: {body.get('reason') or 'none stored'}.", err=True)
+        typer.echo(f"No certificate to download: {terminal_plain(body.get('reason') or 'none stored')}.", err=True)
         raise typer.Exit(1)
-    target = out or Path(body.get("filename") or f"agnes-sharepoint-{connection_id}.cer")
-    target.write_text(cert["certificate_pem"], encoding="utf-8")
+    target = _cer_target(out, body.get("filename"), connection_id)
+    _write_cer(target, cert["certificate_pem"], force)
     if as_json:
         typer.echo(json.dumps({**body, "written_to": str(target)}, indent=2))
         return
-    typer.echo(f"Wrote the public certificate to {target}")
-    typer.echo(f"Thumbprint: {cert.get('thumbprint_sha1_hex')}  (expires {cert.get('not_after')})")
+    _echo_certificate(target, cert.get("thumbprint_sha1_hex"), cert.get("not_after"))
 
 
 @collections_app.command("consolidate")

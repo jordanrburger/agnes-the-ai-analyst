@@ -2597,6 +2597,20 @@ class TestGenerateCertificate:
         assert second.json()["replaced"] is True
         assert second.json()["thumbprint_sha1_hex"] != first["thumbprint_sha1_hex"]
 
+    def test_a_working_server_certificate_needs_replace(self, seeded_app, monkeypatch):
+        from src.repositories import connection_secrets_repo
+
+        monkeypatch.setenv("SHAREPOINT_CERT_PRIVATE_KEY", PEM)
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn_id = _create_connection(c, token, name="cert-generate-server-cert-conn")
+        refused = c.post(f"{BASE}/{conn_id}/certificate", headers=_auth(token))
+        assert refused.status_code == 409, refused.text
+        assert refused.json()["detail"]["error"] == "credential_exists"
+        assert connection_secrets_repo().has(conn_id) is False
+        replaced = c.post(f"{BASE}/{conn_id}/certificate", json={"replace": True}, headers=_auth(token))
+        assert replaced.status_code == 201, replaced.text
+        assert replaced.json()["replaced"] is True
+
     def test_client_secret_connection_is_refused(self, seeded_app):
         from src.repositories import source_connections_repo
 

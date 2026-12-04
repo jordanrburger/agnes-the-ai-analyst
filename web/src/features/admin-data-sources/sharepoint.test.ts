@@ -75,7 +75,7 @@ describe('sharepoint', () => {
     }
     const saved = await connectSharePoint(client, { ...EMPTY_SP_FORM, name: 'Corp' })
     expect(saved).toEqual({ id: 'sp1', certificate })
-    expect(client.spGenerateCertificate).toHaveBeenCalledWith('sp1', false)
+    expect(client.spGenerateCertificate).toHaveBeenCalledWith('sp1', true)
     expect(client.storeSecret).not.toHaveBeenCalled()
     expect(checkSpCertificateOnly(EMPTY_SP_FORM)).not.toBeNull()
   })

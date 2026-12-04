@@ -604,6 +604,17 @@ class ConnectionSecretsRepository:
             [connection_id, ct],
         )
 
+    def insert_if_absent(self, connection_id: str, value: str) -> bool:
+        ct = encrypt_secret(value).decode()
+        row = self.conn.execute(
+            """INSERT INTO connection_secrets (connection_id, ciphertext, updated_at)
+               VALUES (?, ?, current_timestamp)
+               ON CONFLICT (connection_id) DO NOTHING
+               RETURNING connection_id""",
+            [connection_id, ct],
+        ).fetchone()
+        return row is not None
+
     def get(self, connection_id: str) -> Optional[str]:
         row = self.conn.execute(
             "SELECT ciphertext FROM connection_secrets WHERE connection_id = ?",

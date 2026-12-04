@@ -309,7 +309,7 @@ export function SharePointSettings({ source, client, connection }: Props) {
           client={client}
           connectionId={id}
           secret={secret}
-          stored={Boolean(connection?.has_secret)}
+          stored={Boolean(connection?.has_secret) || cert?.origin === 'env'}
           onClose={() => setDialog(null)}
           onSaved={() => void refresh()}
         />

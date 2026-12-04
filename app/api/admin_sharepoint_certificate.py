@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -13,16 +15,23 @@ from connectors.sharepoint.settings import (
     SharePointSettingsError,
     certificate_filename,
     resolve_sharepoint_settings,
+    server_certificate_in_use,
     stored_certificate_pem,
 )
 from src.audit_helpers import log_safe
 from src.repositories import connection_secrets_repo
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/api/admin/sharepoint",
     tags=["admin"],
     dependencies=[Depends(_require_sharepoint_enabled)],
 )
+
+UNRESOLVED_REASON = "sharepoint_cert_unresolved: the tenant ID, client ID or credential is not set up yet"
+
+_generation_locks: dict[str, asyncio.Lock] = {}
 
 
 def _uses_client_secret(row: dict[str, Any]) -> bool:
@@ -39,11 +48,12 @@ def certificate(connection_id: str, _user: dict = Depends(require_admin)) -> dic
         return {"certificate": None, "reason": "client_secret_auth"}
     try:
         settings = resolve_sharepoint_settings(row)
-    except SharePointSettingsError as exc:
+    except SharePointSettingsError:
+        logger.info("sharepoint certificate for connection %s does not resolve", connection_id, exc_info=True)
         stored = stored_certificate_pem(row)
         if stored:
             return {**certificate_metadata(stored), "filename": certificate_filename(row)}
-        return {"certificate": None, "reason": f"sharepoint_cert_unresolved: {exc}"}
+        return {"certificate": None, "reason": UNRESOLVED_REASON}
     return {**certificate_metadata(settings.private_key), "filename": certificate_filename(row)}
 
 
@@ -61,8 +71,43 @@ class GeneratedCertificate(BaseModel):
     replaced: bool
 
 
-def _has_stored_credential(connection_id: str) -> bool:
-    return bool(connection_secrets_repo().has(connection_id))
+def _credential_exists() -> HTTPException:
+    return HTTPException(
+        status_code=409,
+        detail={
+            "error": "credential_exists",
+            "message": (
+                "This connection already has a credential. Replace it to generate a new one "
+                "(--replace on the CLI); the client's IT must then upload the new certificate before "
+                "the connection works again."
+            ),
+        },
+    )
+
+
+def _has_credential(connection_id: str, row: dict[str, Any]) -> bool:
+    return bool(connection_secrets_repo().has(connection_id)) or server_certificate_in_use(row)
+
+
+def _store(connection_id: str, combined_pem: str, replace: bool) -> None:
+    from app.api.admin_source_connections import refresh_chat_tools_copy
+    from app.secrets_vault import VaultKeyNotConfiguredError, can_store_secrets
+
+    vault_missing = HTTPException(
+        status_code=409,
+        detail="vault_key_not_configured: set AGNES_VAULT_KEY on the server before storing secrets",
+    )
+    if not can_store_secrets():
+        raise vault_missing
+    repo = connection_secrets_repo()
+    try:
+        if replace:
+            repo.upsert(connection_id, combined_pem)
+        elif not repo.insert_if_absent(connection_id, combined_pem):
+            raise _credential_exists()
+    except VaultKeyNotConfiguredError as exc:
+        raise vault_missing from exc
+    refresh_chat_tools_copy(connection_id, combined_pem)
 
 
 @router.post("/connections/{connection_id}/certificate", response_model=GeneratedCertificate, status_code=201)
@@ -77,8 +122,7 @@ async def generate_connection_certificate(
     carries only the public certificate to upload to the Entra app
     registration. Works before the tenant and client IDs are known.
     """
-    from app.api.admin_source_connections import _store_connection_secret
-
+    replace = bool(body and body.replace)
     row = await run_in_threadpool(_sharepoint_connection_or_404, connection_id)
     if _uses_client_secret(row):
         raise HTTPException(
@@ -88,25 +132,18 @@ async def generate_connection_certificate(
                 "message": "This connection signs in with a client secret, so it has no certificate to generate.",
             },
         )
-    replaced = await run_in_threadpool(_has_stored_credential, connection_id)
-    if replaced and not (body and body.replace):
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "error": "credential_exists",
-                "message": (
-                    "This connection already has a stored credential. Replace it to generate a new one "
-                    "(--replace on the CLI); the client's IT must then upload the new certificate before "
-                    "the connection works again."
-                ),
-            },
+    lock = _generation_locks.setdefault(connection_id, asyncio.Lock())
+    async with lock:
+        replaced = await run_in_threadpool(_has_credential, connection_id, row)
+        if replaced and not replace:
+            raise _credential_exists()
+        combined_pem, certificate_pem = await run_in_threadpool(
+            generate_certificate, f"agnes-sharepoint-{connection_id}"[:64]
         )
-    combined_pem, certificate_pem = await run_in_threadpool(
-        generate_certificate, f"agnes-sharepoint-{connection_id}"[:64]
-    )
-    await _store_connection_secret(connection_id, row, combined_pem, "storage")
-    metadata = certificate_metadata(certificate_pem)["certificate"] or {}
-    log_safe(
+        await run_in_threadpool(_store, connection_id, combined_pem, replace)
+    metadata = (await run_in_threadpool(certificate_metadata, certificate_pem))["certificate"] or {}
+    await run_in_threadpool(
+        log_safe,
         user_id=user.get("id"),
         action="sharepoint_connection.certificate_generate",
         resource=f"source_connection:{connection_id}",

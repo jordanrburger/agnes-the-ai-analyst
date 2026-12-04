@@ -216,6 +216,20 @@ def certificate_filename(connection: Dict[str, Any]) -> str:
     return f"{stem}.cer" if "sharepoint" in stem else f"{stem}-sharepoint.cer"
 
 
+def server_certificate_in_use(connection: Dict[str, Any]) -> bool:
+    config = connection.get("config") or {}
+    if str(config.get("auth_method") or "certificate").strip() == "client_secret":
+        return False
+    explicit = str(config.get("cert_private_key_env") or "").strip()
+    has_identity = all(str(config.get(field) or "").strip() for field in _REQUIRED_IDENTITY_FIELDS)
+    if not explicit and not has_identity:
+        return False
+    try:
+        return bool(_env_secret(explicit or SHAREPOINT_CERT_PRIVATE_KEY_ENV))
+    except SharePointSettingsError:
+        return False
+
+
 def stored_certificate_pem(connection: Dict[str, Any]) -> str:
     config = connection.get("config") or {}
     if str(config.get("auth_method") or "certificate").strip() == "client_secret":
