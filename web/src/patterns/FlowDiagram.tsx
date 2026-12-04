@@ -885,8 +885,6 @@ export interface FlowDiagramProps {
   compact?: boolean
 }
 
-type FlowBandBox = NonNullable<FlowLayout['lanes']>[number]
-
 interface Overlay {
   statuses: FlowDiagramProps['statuses']
   selectedId: string | null | undefined
@@ -904,7 +902,6 @@ interface Overlay {
   movable?: ReadonlyMap<string, readonly string[]>
   compact?: boolean
   bandWidth?: number
-  bandHeight?: number
 }
 
 function filled(
@@ -973,10 +970,6 @@ function toFlow(
   const byLane = new Map((props.lanes ?? []).map((lane) => [lane.id, lane]))
   const view = props.bandWidth ?? layout.width
   const bandSpan = Math.max(layout.width, view / laneZoom(layout, view)) + CARD_WIDTH
-  const lastBand = (layout.lanes ?? []).reduce<FlowBandBox | null>(
-    (last, band) => (last === null || band.y > last.y ? band : last),
-    null,
-  )?.id
   const bands: Node[] = (layout.lanes ?? []).map(
     (band) =>
       ({
@@ -984,10 +977,7 @@ function toFlow(
         type: 'lane',
         position: { x: -BAND_OVERHANG, y: band.y },
         width: bandSpan + 2 * BAND_OVERHANG,
-        height:
-          band.id === lastBand
-            ? Math.max(band.height, (props.bandHeight ?? 0) - band.y)
-            : band.height,
+        height: band.height,
         zIndex: 1,
         style: { pointerEvents: 'none' },
         draggable: false,
@@ -1468,12 +1458,10 @@ function Canvas({
         movable,
         compact,
         bandWidth: width,
-        bandHeight: layout.lanes && compact ? height / FIT_FLOOR : 0,
       }),
     [
       compact,
       width,
-      height,
       layout,
       specs,
       edges,
