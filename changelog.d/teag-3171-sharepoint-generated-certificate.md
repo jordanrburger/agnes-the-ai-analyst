@@ -9,6 +9,7 @@
   confirmation, since the connection stops working until IT uploads it) and
   download the current certificate again. **Upload certificate** stays for
   clients who bring their own. CLI: `agnes admin sharepoint certificate
-  generate <connection-id>`; REST: `POST
+  generate <connection-id>` and `... certificate download <connection-id>`;
+  REST: `POST
   /api/admin/sharepoint/connections/{id}/certificate`. Guide:
   [/documentation/admin-sharepoint](/documentation/admin-sharepoint).
