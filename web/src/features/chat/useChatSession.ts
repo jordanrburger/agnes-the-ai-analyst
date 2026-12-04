@@ -1046,6 +1046,7 @@ export const useChatSession = ({
       },
       onTicket: (id, ticket) => {
         if (ticket.turnStatus) watcher.observe(id, ticket.turnStatus)
+        dispatch({ type: 'serverBack' })
       },
       onRefused: (error) => handlers.current.handleAccess(error),
       onTurn: (inFlight) => dispatch({ type: 'turn', inFlight }),

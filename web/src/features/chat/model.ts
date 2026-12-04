@@ -248,6 +248,7 @@ export interface TranscriptState {
   companionClosed: string | null
   restartInterruptedTurn: boolean
   computerStarting?: boolean
+  heldRestartNotice?: string
 }
 
 export const emptyTranscript: TranscriptState = {

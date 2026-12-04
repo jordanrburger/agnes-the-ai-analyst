@@ -26,7 +26,6 @@ export const chatLimitOf = (error: unknown): number | null => {
 
 const say = (brand: string) => ({
   restarting: `${brand} is restarting… Your conversation is saved. It will continue as soon as it is back.`,
-  restarted: `${brand} is back. Your conversation is saved.`,
   updated: `${brand} has been updated. Reload to use the new version. Your conversation is saved.`,
   conversationCap:
     'You already have the maximum number of conversations running. ' +
@@ -161,7 +160,6 @@ const NOT_RETRYABLE =
 
 export const RESTARTING_NOTICE_ID = 'restarting'
 
-export const restartedCopy = (brand: string) => say(brand).restarted
 export const updatedCopy = (brand: string) => say(brand).updated
 
 export const chatErrorRetryable = (kind: string) =>
