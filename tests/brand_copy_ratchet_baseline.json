@@ -184,7 +184,7 @@
  "app/web/static/artifacts/review.js": 3,
  "app/web/static/artifacts/status-bar.js": 1,
  "app/web/static/js/tour.js": 1,
- "app/web/templates/_app_rail_overlays.html": 10,
+ "app/web/templates/_app_rail_overlays.html": 9,
  "app/web/templates/_app_scripts.html": 1,
  "app/web/templates/_footer.html": 1,
  "app/web/tls_trust.py": 1,
