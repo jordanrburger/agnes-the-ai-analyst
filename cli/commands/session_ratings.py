@@ -4,6 +4,7 @@ import csv
 import json
 import sys
 from enum import StrEnum
+from urllib.parse import quote
 
 import typer
 
@@ -222,7 +223,9 @@ def report(
     if prefix in RatedSource.__members__ and rest:
         source, thread_id = RatedSource(prefix), rest
     resp = client.api_post(
-        f"{_OWN}/{source.value}/{thread_id}/report", json={"reason": reason}, headers={"X-Agnes-Client": "cli"}
+        f"{_OWN}/{source.value}/{quote(thread_id, safe='')}/report",
+        json={"reason": reason},
+        headers={"X-Agnes-Client": "cli"},
     )
     if resp.status_code != 201:
         _fail(resp, "sessions report")
