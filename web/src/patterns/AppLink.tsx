@@ -78,6 +78,7 @@ export function AppLink({
         href={href}
         target="_blank"
         rel="noopener noreferrer"
+        data-in-text={inText || undefined}
         onClick={onClick}
       >
         {mark && inText ? (

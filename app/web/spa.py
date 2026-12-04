@@ -258,6 +258,12 @@ def _voice_calls_available() -> bool:
     return voice_config().enabled
 
 
+def _agent_flags_available() -> bool:
+    from src import agent_flags
+
+    return agent_flags.enabled()
+
+
 def _personal_agent_available(_request: Request, user: dict[str, Any] | None) -> bool:
     from src.personal_agent.audience import personal_agent_eligible
 
@@ -426,6 +432,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "sharepoint": _sharepoint_available,
     "chat_channels": _chat_channels_available,
     "voice_calls": _voice_calls_available,
+    "agent_flags": _agent_flags_available,
     "collaborative_sessions": _collaborative_sessions_available,
     "chat_admin_writes": _chat_admin_writes_available,
     "agent_workflows_authoring": workflow_authoring_available,

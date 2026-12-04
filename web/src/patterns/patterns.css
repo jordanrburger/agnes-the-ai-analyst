@@ -12598,6 +12598,9 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   white-space: nowrap;
 }
 
+a[data-in-text] {
+  position: relative;
+}
 @media (hover: hover) {
   .share-row .share-row__remove {
     opacity: 0;
@@ -12798,7 +12801,7 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
 .chat-stage[data-overlay] .chat-transcript {
   scrollbar-gutter: stable both-edges;
   padding-bottom: calc(var(--chat-foot-h, 0px) + var(--space-6));
-  scroll-padding-bottom: var(--chat-foot-h, 0px);
+  scroll-padding-bottom: calc(var(--chat-foot-h, 0px) + var(--space-6) * 2);
 }
 
 .chat-stage[data-overlay] .chat-jump-latest {

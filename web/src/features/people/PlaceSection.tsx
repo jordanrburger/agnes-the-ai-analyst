@@ -38,6 +38,7 @@ export interface PlaceSectionProps {
   agentId: string
   accountability: AgentAccountability
   canEdit: boolean
+  isAdmin?: boolean
 }
 
 type Picking = 'unit' | 'backup' | 'parent' | 'leads' | null
@@ -99,7 +100,12 @@ function unitText(accountability: AgentAccountability, lead?: string): string {
   return label
 }
 
-export function PlaceSection({ agentId, accountability, canEdit }: PlaceSectionProps) {
+export function PlaceSection({
+  agentId,
+  accountability,
+  canEdit,
+  isAdmin = false,
+}: PlaceSectionProps) {
   const [given, setGiven] = useState(accountability)
   const [shown, setShown] = useState(accountability)
   if (given !== accountability) {
@@ -231,7 +237,7 @@ export function PlaceSection({ agentId, accountability, canEdit }: PlaceSectionP
     facts.push({
       label: 'Leads unit',
       value: withChange(
-        leads ? <AppLink href={unitHref(leads.unit_path)}>{leads.name}</AppLink> : 'Leads no unit',
+        leads ? <AppLink href={unitHref(leads.unit_path)}>{leads.name}</AppLink> : 'No unit led',
         canEdit ? (
           <ChangeButton label="Change the unit it leads" onClick={() => setPicking('leads')} />
         ) : null,
@@ -276,7 +282,18 @@ export function PlaceSection({ agentId, accountability, canEdit }: PlaceSectionP
             options={unitOptions}
             loading="Loading units…"
             failed={units.isError}
-            empty="The directory has no units yet."
+            empty={
+              isAdmin
+                ? 'The directory has no units yet. Import the directory to add them.'
+                : 'The directory has no units yet. Units come from the directory an admin imports in Admin → Directory.'
+            }
+            emptyAction={
+              isAdmin ? (
+                <Button asChild variant="secondary" size="small">
+                  <AppLink href="/admin/directory">Open Admin → Directory</AppLink>
+                </Button>
+              ) : undefined
+            }
             current={before.unit_path ? unitParam(before.unit_path) : NONE}
             saving={save.isPending}
             error={picking === 'unit' ? error : undefined}
