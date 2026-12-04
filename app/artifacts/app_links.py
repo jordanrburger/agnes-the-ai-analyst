@@ -62,6 +62,7 @@ BROWSER_PATHS: tuple[str, ...] = (
     "/p/*/source",
     "/p/*/unlock",
     "/p/*/versions",
+    "/p/confluence/*",
 )
 
 
