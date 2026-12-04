@@ -56,6 +56,13 @@ What the launcher does, in order:
    listens on it or on its Postgres port and no other checkout owns its run
    dir. Every helper (`doctor.sh`, `cli.sh`, `cleanup.sh`, `port.sh`, ...)
    then finds the same port for this checkout without being told.
+   Each launch also records its run dir next to that port (`<key>.run`).
+   Only the UI flow gate reads the pair: it takes the instance the record
+   names when that instance belongs to this checkout and is running, so a
+   hook whose environment says `AGNES_VERIFY_PORT=auto` still finds an
+   instance launched on another port, and it prints its capture commands
+   with that `AGNES_VERIFY_PORT` and `AGNES_VERIFY_RUN_DIR`. It only reads;
+   the helpers resolve the port as described here.
    `AGNES_VERIFY_PORT=<n>` or `auto` (the derived port) pins it and refuses a
    taken port instead; pass the same value to every helper. A uvicorn left on
    the port by an earlier launch of the same checkout is stopped and replaced.

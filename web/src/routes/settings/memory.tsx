@@ -42,6 +42,7 @@ import { SectionCard } from '../../patterns/SectionCard'
 import { autopilotOn } from '../../features/improvement/autopilot'
 import { pluralize } from '../../patterns/pluralize'
 import { brandNames, useBrand } from '../../brand'
+import { brainHomeOn } from '../../features/knowledge/brainHomeSwitch'
 
 const KEY = ['user-memory'] as const
 
@@ -281,7 +282,7 @@ function UserMemoriesRoute() {
     <IndexPage
       nav={settingsNav(bootstrap, 'memory')}
       secondaryAction={
-        pageOpens(bootstrap, '/memory/items')
+        pageOpens(bootstrap, '/memory/items') && !brainHomeOn(bootstrap)
           ? { label: 'Company memory I get', href: '/memory/items' }
           : undefined
       }

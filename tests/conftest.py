@@ -755,6 +755,9 @@ def _reset_module_caches():
     Pre-existing flakiness; surfaced by issue #160 PR #168 shifting the
     test bucket distribution on xdist worker gw2.
     """
+    semantic_search = sys.modules.get("src.artifacts.semantic_search")
+    if semantic_search is not None:
+        semantic_search.clear_caches()
     try:
         import app.instance_config as _ic
 

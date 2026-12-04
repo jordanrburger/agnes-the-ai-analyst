@@ -117,8 +117,9 @@ If your administrator turns on sensitivity checks, {{ brand }} rates each of
 your Claude Code and Codex sessions, and each of your conversations in {{ brand }}
 (web chat, Slack or Teams messages, API conversations and agent runs), for
 confidential company information, for content unrelated to work, and for
-high-risk personal data. The rating is done either by the instance's own AI model
-or by a rating service your organization runs; your administrator chooses which.
+high-risk personal data. The rating is done by the instance's own AI model, by a
+small decision model your organization runs on its own servers, or by a rating
+service your organization runs; your administrator chooses which.
 
 What changes for you:
 
@@ -337,7 +338,11 @@ If your admin has turned on the friendly-competition section of the
 [Activity center](/me/activity), people there are ranked by the tokens their
 sessions used in the selected period, then by their prompt count, then by
 their active days. A prompt is a message the person typed to an agent; tool
-results and messages the agent or its app add on their own do not count. Each person's team there is either their groups or, when
+results and messages the agent or its app add on their own do not count. When
+your admin has also turned on **Show how many Claude organizations each
+person used**, the ranking shows how many different Claude organizations each listed
+person's Claude Code sessions reported in the period; the organization ids
+themselves are never shown. Each person's team there is either their groups or, when
 your admin turned the directory on and chose it, their unit from the
 directory your admin imported. The team totals there never single anyone
 out: a team with fewer than 5 people is not listed on its own, its people

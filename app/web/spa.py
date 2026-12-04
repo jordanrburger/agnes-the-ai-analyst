@@ -386,6 +386,12 @@ def _brain_score_enabled() -> bool:
     return bool(switch_value("brain_score"))
 
 
+def _brain_home_enabled() -> bool:
+    from app.switches import switch_value
+
+    return get_knowledge_enabled() and bool(switch_value("brain_home"))
+
+
 GUARDS: dict[str, Callable[[], bool]] = {
     "knowledge": lambda: get_knowledge_enabled(),
     "knowledge_decisions": lambda: get_knowledge_enabled() and company_decisions_available(),
@@ -411,6 +417,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "cant_answer_reports": _cant_answer_reports_available,
     "topic_findings": _topic_findings_available,
     "brain_learned": _brain_learned_available,
+    "brain_home": _brain_home_enabled,
     "password_login": lambda: provider_allowed("password"),
     "email_login": lambda: provider_allowed("email"),
     "password_provider": _password_provider_allowed,
@@ -447,6 +454,7 @@ NOT_FOUND_GUARDS: Final = frozenset(
     {
         "knowledge",
         "brain_learned",
+        "brain_home",
         "knowledge_decisions",
         "knowledge_brain_score",
         "agnes_features",
@@ -2421,6 +2429,7 @@ def build_bootstrap(
         "diagram_full_screen": bool(switch_value("diagram_full_screen")),
         "better_search": bool(switch_value("better_search")),
         "brain_score": bool(switch_value("brain_score")),
+        "brain_home": bool(switch_value("brain_home")),
         "wallet": bool(switch_value("wallet")),
     }
     if any(switches.values()) or (uid is not None and route.path == "/dashboard"):

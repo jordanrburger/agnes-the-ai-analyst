@@ -182,6 +182,18 @@ def test_a_shadowed_frame_never_gets_a_standing_approval(manager, approvals, sha
     asyncio.run(_run())
 
 
+@pytest.mark.parametrize("keys", [{"tool:t_gh_pr"}, {"source:src_gh"}])
+def test_an_approval_covers_the_underscore_name_the_runtime_sends(manager, approvals, keys):
+    approvals["keys"] = keys
+
+    async def _run():
+        live = await _api_live(manager)
+        await _pump_one_frame(manager, live, _mcp_approval_frame(tool="mcp__agnes__github_create_pr"))
+        assert _approval_decisions_written(live.handle)[0]["decision"] == "allow"
+
+    asyncio.run(_run())
+
+
 def test_a_source_approval_covers_the_tool(manager, approvals):
     approvals["keys"] = {"source:src_gh"}
 
@@ -521,6 +533,7 @@ def test_approval_levels_never_offer_or_honour_allow_for_this_chat(manager, appr
         ("everything", False, False, {}, True),
         ("everything", True, True, {"tool": "mcp__agnes__data_app_share", **_SHARE_EVERYONE}, False),
         ("ask", True, True, {}, True),
+        ("ask", True, True, {"tool": "mcp__agnes__github_create_pr"}, True),
         ("ask", True, False, {}, False),
         ("everything", True, True, _CLEAR_PASSWORD_CALL, False),
         ("everything", True, True, {"tool": "Bash", "command": "agnes artifact password a1 --clear"}, False),
@@ -532,6 +545,7 @@ def test_approval_levels_never_offer_or_honour_allow_for_this_chat(manager, appr
         "everything-covers-a-turn-nobody-typed",
         "sharing-with-everyone-always-asks",
         "the-owners-pre-approval-skips-the-card-in-their-own-chat",
+        "the-owners-pre-approval-covers-the-underscore-name",
         "on-a-shared-agent-the-owners-pre-approval-does-not-count",
         "clearing-a-public-links-password-always-asks",
         "clearing-it-from-the-shell-always-asks",

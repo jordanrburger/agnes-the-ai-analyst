@@ -49,6 +49,7 @@ from app.api.artifacts_models import (
 from app.artifacts import access
 from app.artifacts.access import human_id, require_artifact_level, require_artifacts_enabled
 from app.auth.dependencies import get_current_user
+from app.instance_config import get_instance_brand_short
 from src.artifacts import lifecycle
 from src.artifacts.errors import ArtifactError
 from src.artifacts.selectors import MAX_BODY_CHARS as _MAX_REPLY_CHARS
@@ -206,7 +207,7 @@ async def resolve_link_words(
             {
                 "detail": {
                     "error": "other_instance_link",
-                    "message": f"{origin} is not a readable link of this Agnes instance ({own or 'no public URL set'})",
+                    "message": f"{origin} is not a readable link of this {get_instance_brand_short()} instance ({own or 'no public URL set'})",
                 }
             },
             status_code=404,

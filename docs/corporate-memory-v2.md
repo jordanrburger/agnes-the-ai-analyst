@@ -2089,6 +2089,23 @@ switch on:
    Measured on the same labelled messages, at the 0.9 catch target bge-m3 analyses 42% of conversations early
    and bge-small 45%; per message bge-small is weaker (catches 47% of corrections when 10% of messages are
    flagged, bge-m3 63%), English and Czech alike.
+
+   **Decision model scorer.** With the `brain_fast_path_scorer` switch set to `decision_model`, a decision
+   model scores the message instead: one call per message (up to four at once) to the server in
+   `decision_model.url` with Kev's `/v1/systemone` API ([Decision model](#decision-model) below). The state is
+   the trained layout: `previous_assistant_answer` (the last 1,200 characters of the answer, or
+   `(none: this is the first message)`) and `person_message` (the first 2,500 characters with Claude Code's
+   system blocks removed). It asks the three questions the model was trained with and takes the probability
+   of `any` as the score. The questions and the cutoffs ship in `fast_path_heads/<decision_model.model>.json`
+   (`kev-latest.json`: Keboola's Kev-4B fine-tuned on Agnes corrections, temperature 4); a model name with no
+   file there records every message as skipped (`no_head`). A failed call is recorded on its message as
+   `decision_model_<reason>` (`unavailable`, `refused`, `too_long`, `no_token`, `host_not_allowed`,
+   `not_configured`, `address_refused`, `out_of_time`, `bad_answer`) and that message is not flagged; the sweep
+   still analyses the conversation later. One job scores at most the newest 16 messages; older unscored ones
+   (the history of a conversation the fast path first sees) are recorded as `decision_model_backlog`. Each call lands in the LLM call ledger at $0 under workload `corporate_memory`, purpose
+   `fast_path`, provider `decision_model`. Measured through the served model on 2,607 held-out messages of
+   308 conversations: the 0.9 catch target catches 90% of the conversations with a correction while flagging
+   7.5% of the other messages, against 59% caught at 7% for the bge-m3 classifier on the same people.
 2. **Flag.** The head stores a score cutoff per catch target, measured on labelled conversations.
    `corporate_memory_v2.fast_path_catch_target` (default 0.9) picks the cutoff: the share of conversations
    with a correction or a taught fact that should be caught. Each conversation's messages are scored on their
@@ -2127,6 +2144,24 @@ section of loop health (`GET /api/memory/pipeline`, `agnes admin memory pipeline
   statuses, the model cost of the fast path's jobs, and the classifier's latency.
 - **What if**: for each catch target the head knows, the share of conversations it would have analysed early
   and the share of corrections it would have caught.
+
+### Decision model
+
+A decision model answers yes/no questions about a text with a probability. Agnes calls one over Kev's
+`/v1/systemone` API: `POST <decision_model.url>/v1/systemone` with `{"model", "state", "questions": {name:
+{"type": "noul", "instructions"}}}` and reads `answers.<name>.noul`. The client is `src/decision_model.py`,
+shared by the fast path and session sensitivity: one reused HTTPS connection pool per address, at most eight
+calls at once per process (a call waiting for its turn never starts after its run's deadline), three retries on
+429, 5xx and network errors, `decision_model.timeout_s` per call.
+Settings: `decision_model.url` and `decision_model.model` (both read on every call); the bearer token is the
+vault row `decision_model/token`, set with `agnes admin decision-model-key set` and tested with
+`agnes admin decision-model-key status --check`. The host must be on `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`.
+Any server that speaks the API works: an on-premise customer runs Kev's own `kev.serve` with the released
+weights on their GPU and points `decision_model.url` at it. The fast path's cutoffs belong to one trained
+model: for another model, measure cutoffs on labelled conversations the way
+`scripts/train_fast_path_head.py` does (best score per conversation, quantiles over the conversations with a
+correction) and ship them as `fast_path_heads/<model>.json` with `"scorer": "decision_model"`, the questions
+and the `question` whose probability is the score.
 
 Retrain a head with `scripts/train_fast_path_head.py <examples.jsonl> --model <model>`: one JSON line per message with
 `conversation`, `user`, `prev` and `label` (1 for a correction or a taught fact). It embeds with the

@@ -110,6 +110,8 @@ function turnFailure(message: HistoryMessage): Partial<AskAnswer> | null {
 
 const SELECTION_REFUSED = /^(artifact_chat_disabled|selection_[a-z_]+)$/
 
+const notReceived = () => `${currentBrand().full} didn’t get your question. Try again.`
+
 const QUOTED_INLINE = '\n\nThe passage I mean, quoted from the page:\n'
 
 function quotedInline<T extends { question: string; quote: string | null }>(blocks: T): T {
@@ -165,6 +167,7 @@ export function useAskThread(
     patch: (next: Partial<AskAnswer>) => void
     text: () => string
     decide: (choice: ApprovalChoice) => void
+    lost: () => boolean
   } | null>(null)
   const round = useRef(0)
   const last = useRef<{
@@ -430,7 +433,14 @@ export function useAskThread(
       card = { ...card, sending: true, submitted: choice }
       patch({ approval: card })
     }
-    current.current = { frame: onFrame, fail, patch, text: () => text, decide }
+    current.current = {
+      frame: onFrame,
+      fail,
+      patch,
+      text: () => text,
+      decide,
+      lost: () => !acked && stream.current?.isQueued(msgId) !== true,
+    }
     let live = stream.current
     if (!live) {
       const now = () => current.current
@@ -450,14 +460,14 @@ export function useAskThread(
         onStatus: (status) => {
           if (status.phase === 'failed')
             now()?.fail(status.message ?? `The connection to ${currentBrand().full} dropped.`)
+          else if (status.phase === 'idle' && isBusy(latest.current) && now()?.lost() === true)
+            now()?.fail(notReceived())
         },
-        onUndelivered: () =>
-          now()?.fail(`${currentBrand().full} didn’t get your question. Try again.`),
+        onUndelivered: () => now()?.fail(notReceived()),
         onAdmitting: () => now()?.patch({ status: 'working', note: 'Thinking' }),
         onSendFailure: (copy) => now()?.fail(copy),
         onStopCopy: () => undefined,
         onTicket: () => undefined,
-        onOpenFailure: (error) => now()?.fail(error),
         onRefused: (error) => now()?.fail(error),
         onTurn: (flight) => {
           inFlight.current = flight
@@ -472,7 +482,7 @@ export function useAskThread(
       if (round.current !== mine) return
     }
     const sent = await live.send(msgId, question, [], context ?? {})
-    if (!sent) fail(`${currentBrand().full} didn’t get your question. Try again.`)
+    if (!sent) fail(notReceived())
   }
   const stop = () => {
     stopped.current = round.current

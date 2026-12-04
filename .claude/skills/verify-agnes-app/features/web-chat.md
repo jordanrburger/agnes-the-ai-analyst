@@ -9,6 +9,7 @@ stream in, with tool calls as their own cards; a new user also gets the
 - `chat-page` renders `/chat` for a user with the chat grant.
 - `chat-turn` sends a message and renders a streamed reply, tool cards and
   tables, persisted across a reload (needs the docker provider and a key).
+- `chat-model-provider` chooses the model and provider for a Copilot conversation.
 - `chat-onboarding` the rail's "Getting started" checklist and its journey state.
 
 ## How to get to it (user POV)
@@ -41,6 +42,14 @@ Preconditions:
 - **Turn.** With the docker provider up, click `textbox "Message"`, type a
   question, click `button "Send"`: within a few seconds the URL gains
   `?session=<id>` and a streamed reply appears.
+- **Model and provider.** On Copilot, connect two named OpenAI-compatible endpoints
+  that serve the same model ID and offer it in **Models people can choose**.
+  In a new conversation open **Model and provider** next to Send and choose
+  one of the pairs. Ask a synthetic question that needs a sandbox tool. Check
+  that the reply streams, that the tool card has a result, and that the
+  reply finishes using it. In the same conversation switch to the other
+  provider and repeat. Reload and verify the selected pair. Use the LLM
+  call ledger's `upstream` to confirm which gateway served each turn.
 - **Persistence.** Reload the page (`location.reload()`); the reply is still
   there.
 - **Onboarding row.** Navigate to `http://127.0.0.1:9100/chat?preview=member`

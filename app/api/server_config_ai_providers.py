@@ -8,6 +8,7 @@ from typing import Any, Literal, cast
 from pydantic import BaseModel
 
 from app.api.server_config_layout import FIELDS
+from app.instance_config import get_instance_brand_short
 
 ProviderRole = Literal["main", "named", "chat"]
 KeyState = Literal["stored", "missing", "not_needed", "unknown"]
@@ -68,6 +69,7 @@ class ChatModelOption(BaseModel):
     provider_label: str
     blocked: ModelBlock | None = None
     unavailable: str | None = None
+    choice_available: bool = False
 
 
 class ChatModels(BaseModel):
@@ -232,7 +234,7 @@ def ai_provider_rows(config: Mapping[str, Any], signals: ProviderSignals) -> lis
         kind_label=_kind_label(main_kind),
         models=[main_model] if main_model else [],
         key="not_needed" if main_kind in _KEYLESS_KINDS else ("stored" if signals.main_key else "missing"),
-        uses=[AiProviderUse(kind="own_calls", label="Agnes's own AI calls")],
+        uses=[AiProviderUse(kind="own_calls", label=f"{get_instance_brand_short()}'s own AI calls")],
     )
     rows: dict[str, AiProviderRow] = {"main": main}
     for provider in named:
@@ -403,7 +405,7 @@ def claude_model_refusal(model: str | None) -> str | None:
 
 def chat_models(config: Mapping[str, Any], signals: ProviderSignals) -> ChatModels:
     from app.chat.copilot_policy import CLAUDE_MODELS
-    from app.chat.copilot_providers import WIRE_BY_KIND, chat_model_block, provider_models
+    from app.chat.copilot_providers import WIRE_BY_KIND, chat_model_block, provider_choices, provider_models
     from connectors.llm.providers import named_providers
 
     if not signals.chat_copilot:
@@ -426,6 +428,13 @@ def chat_models(config: Mapping[str, Any], signals: ProviderSignals) -> ChatMode
     providers = sorted(named_providers(dict(ai)).values(), key=lambda p: p.name)
     served = provider_models(dict(ai))
     listed = Counter(model for provider in providers for model in provider.models)
+    multiple_choices: dict[str, list[str]] = {}
+    for (model, name), option in provider_choices(dict(ai)).items():
+        if (
+            listed[model] > 1
+            and chat_model_block(option.wire, providers_on=signals.copilot_models, runtime_on=signals.runtime) is None
+        ):
+            multiple_choices.setdefault(model, []).append(name)
     offered = set(claude)
     for provider in providers:
         for model in provider.models:
@@ -439,7 +448,7 @@ def chat_models(config: Mapping[str, Any], signals: ProviderSignals) -> ChatMode
                 reason = _block_reason(block, signals)
             elif listed[model] > 1:
                 block = "listed_twice"
-                reason = "Two providers list this model, so chat uses neither. Keep it on one of them."
+                reason = "Multiple providers list this model. Choose a provider in chat, or use a unique model ID here."
             elif provider.kind not in WIRE_BY_KIND and provider.kind != "anthropic":
                 block = "provider_kind"
                 reason = (
@@ -454,7 +463,8 @@ def chat_models(config: Mapping[str, Any], signals: ProviderSignals) -> ChatMode
                     id=model,
                     claude=False,
                     provider=f"named:{provider.name}",
-                    provider_label=provider.name,
+                    provider_label=", ".join(multiple_choices.get(model, [provider.name])),
+                    choice_available=model in multiple_choices,
                     blocked=block,
                     unavailable=reason,
                 )

@@ -373,7 +373,6 @@ export const usePaneMainConversation = ({
   return looking
 }
 
-const BUSY_PHASES: ReadonlySet<string> = new Set(['connecting', 'reconnecting', 'quiescing'])
 const DESIGNER_QUEUED = 'Sends when the designer finishes'
 const NO_ARTIFACTS: readonly ConversationArtifact[] = []
 const NO_SCHEDULES: readonly ScheduleRow[] = []
@@ -929,7 +928,6 @@ export const ChatPage = ({
     !agentProfiles ||
     (threadKnown && (runsAgent !== null || isTopic || chatId === null) && !session.loading)
   useHostRequest(host?.showRun, (request) => showRunHere(request.id), runsReady)
-  const busy = chatId !== null && BUSY_PHASES.has(session.phase)
   const agentWorking =
     session.state.turnInFlight || runCards.views.some((view) => view.entry.type === 'live')
   const headerAgent = pageAgent ? withLiveWork(pageAgent, agentWorking) : null
@@ -981,7 +979,7 @@ export const ChatPage = ({
   const startOverState: StartOverState =
     chatId === null || readOnly || !talkedSinceClear(session.state.items)
       ? 'empty'
-      : busy || session.state.turnInFlight
+      : session.state.turnInFlight
         ? 'busy'
         : 'ready'
   useReportStartOver(workflow, proposeEdits, startOverState)
@@ -1438,7 +1436,7 @@ export const ChatPage = ({
     (card) => card.kind !== 'admin_change' && card.decision === null,
   )
   const signInBlocked = readOnly || paused || session.state.turnInFlight
-  const signedInSource = historyPainted && !busy && !signInBlocked ? returnedSignIn(chatId) : null
+  const signedInSource = historyPainted && !signInBlocked ? returnedSignIn(chatId) : null
   const signInLive = useRef({
     chatId,
     items: picked.state.items,
@@ -1502,7 +1500,7 @@ export const ChatPage = ({
       ? cardDecisions.decisions
       : null
   const decisionsBlocked = signInBlocked || cardsOpen
-  const decisionsReady = historyPainted && !busy && !decisionsBlocked ? decisionsWaiting : null
+  const decisionsReady = historyPainted && !decisionsBlocked ? decisionsWaiting : null
   const decisionsLive = useRef({
     blocked: true,
     send: session.sendFromCard,
@@ -1836,7 +1834,7 @@ export const ChatPage = ({
     toast.success(
       detail.tellAdmins ? 'Thanks. The admins got your report.' : 'Thanks for the feedback.',
     )
-    if (detail.fix && !readOnly && !paused && !busy) session.sendFromCard(fixRequest(detail))
+    if (detail.fix && !readOnly && !paused) session.sendFromCard(fixRequest(detail))
   }
 
   const lastQuestion = history[history.length - 1]
@@ -1976,7 +1974,7 @@ export const ChatPage = ({
       onEscape={shortcuts.arm}
       textareaRef={textareaRef}
       streaming={session.state.turnInFlight}
-      busy={busy}
+      busy={false}
       sendWhileAnswering={sendWhileAnswering || proposeEdits}
       readOnly={readOnly}
       paused={paused}
@@ -2037,7 +2035,7 @@ export const ChatPage = ({
       dialog={tool === 'artifact' && canArtifacts.data !== true ? null : tool}
       onDialogChange={setTool}
       approvals={<ApprovalLevelPicker level={approvalLevel.level} failed={approvalLevel.failed} />}
-      model={<ModelPicker choice={modelChoice} busy={busy || session.state.turnInFlight} />}
+      model={<ModelPicker choice={modelChoice} busy={session.state.turnInFlight} />}
       call={
         target ? (
           <CallButton
@@ -2600,7 +2598,7 @@ export const ChatPage = ({
                 onRunDetails={openRunFacts}
                 pinToHome={pinToHome ? pinHome : undefined}
                 onBadAnswer={badAnswer}
-                canFixAnswer={!readOnly && !paused && !busy}
+                canFixAnswer={!readOnly && !paused}
                 resultOnly={proposeEdits}
                 artifactCards={{ artifacts: artifactsClient, origin: readerOrigin }}
                 scheduleProposals={scheduleProposalsClient}

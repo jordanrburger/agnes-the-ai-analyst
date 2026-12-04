@@ -14,7 +14,13 @@ import yaml
 
 from app.auth.scoring_identity import is_scoring_runner
 from app.auth.system_users import is_check_runner
-from app.instance_config import BRAIN_SCORE_PARALLEL_BOUNDS, coerce_flag_value, get_memory_config, get_value
+from app.instance_config import (
+    BRAIN_SCORE_PARALLEL_BOUNDS,
+    coerce_flag_value,
+    get_instance_brand_short,
+    get_memory_config,
+    get_value,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -927,7 +933,7 @@ def egress_compose_mismatches(cfg: ChatConfig) -> list[str]:
         if host and not sandbox_can_reach_directly(host):
             out.append(
                 f"the sandbox rails URL resolves from {src} to {host!r}, which the internal "
-                "no-route-out network cannot reach directly — sandbox traffic to Agnes will be "
+                f"no-route-out network cannot reach directly — sandbox traffic to {get_instance_brand_short()} will be "
                 f"forced through the egress proxy, so {host!r} must also be in the sidecar's "
                 "EGRESS_ALLOW_HOSTS. Set AGNES_INTERNAL_URL to a container-reachable address "
                 "(e.g. http://app:8000) to keep it off the proxy entirely; it takes precedence "

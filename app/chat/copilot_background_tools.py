@@ -26,12 +26,19 @@ PROMPT = (
     "report that uncertainty and do not start a replacement task or repeat the update. "
     "These tools do not change profiles, permissions or approvals."
 )
+UPDATE_PROMPT = (
+    "If the user changes the active background task, pass only the material new instruction to "
+    "agnes_background_update. Keep ordinary questions conversational. Do steps that need the user's approval "
+    "in this conversation. Describe the returned state accurately: requested or unconfirmed is not delivered, "
+    "and delivered is not proof the change was applied. Report an unconfirmed update without repeating it."
+)
 
 
 def _current(bridge: Any, invocation: Any, turn_id: str | None = None) -> str:
     canonical = TOOLS.get(invocation.tool_name)
     if (
-        not bridge.background_runs
+        canonical is None
+        or not bridge.allows_background_tool(canonical)
         or not bridge.active
         or not bridge.turn_id
         or (turn_id is not None and bridge.turn_id != turn_id)
@@ -42,7 +49,6 @@ def _current(bridge: Any, invocation: Any, turn_id: str | None = None) -> str:
         or bridge.native_session_id is None
         or invocation.agent_id is not None
         or invocation.session_id != bridge.native_session_id
-        or canonical is None
         or bridge.tools.get(invocation.tool_call_id) != canonical
         or bridge.call_inputs.get(invocation.tool_call_id)
         != bridge.permission_key(canonical, invocation.arguments or {})
@@ -142,5 +148,6 @@ def definitions(bridge: Any, model_base_url: str) -> list[Any]:
                 "additionalProperties": False,
             },
         )
-        for name in TOOLS
+        for name, canonical in TOOLS.items()
+        if bridge.allows_background_tool(canonical)
     ]

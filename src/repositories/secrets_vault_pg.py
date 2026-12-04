@@ -17,15 +17,18 @@ it as ``bytes``, matching the DuckDB ``BLOB`` round-trip.
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping, Sequence
-from typing import Optional
+from collections.abc import Callable, Mapping, Sequence
+from typing import Any, Optional
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
 from app.secrets_vault import decrypt_optional, encrypt_secret
+from src.repositories.mcp_sources_pg import hold_source
 
 logger = logging.getLogger(__name__)
+
+AcceptSource = Callable[[Optional[dict[str, Any]]], None]
 
 
 class SharedSecretsPgRepository:
@@ -40,9 +43,11 @@ class SharedSecretsPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
 
-    def upsert(self, source_id: str, value: str) -> None:
+    def upsert(self, source_id: str, value: str, accept_source: AcceptSource | None = None) -> None:
         token = encrypt_secret(value)
         with self._engine.begin() as conn:
+            if accept_source is not None:
+                accept_source(hold_source(conn, source_id))
             conn.execute(
                 sa.text(
                     """INSERT INTO mcp_secrets
@@ -72,12 +77,13 @@ class SharedSecretsPgRepository:
             hint="Falling back to env-var lookup.",
         )
 
-    def delete(self, source_id: str) -> None:
-        with self._engine.begin() as conn:
-            conn.execute(
-                sa.text("DELETE FROM mcp_secrets WHERE source_id = :source_id"),
-                {"source_id": source_id},
-            )
+    def delete(self, source_id: str, conn: Connection | None = None) -> None:
+        statement = sa.text("DELETE FROM mcp_secrets WHERE source_id = :source_id")
+        if conn is not None:
+            conn.execute(statement, {"source_id": source_id})
+            return
+        with self._engine.begin() as own:
+            own.execute(statement, {"source_id": source_id})
 
     def has(self, source_id: str) -> bool:
         with self._engine.connect() as conn:
@@ -262,9 +268,11 @@ class PerUserSecretsPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
 
-    def upsert(self, source_id: str, user_id: str, value: str) -> None:
+    def upsert(self, source_id: str, user_id: str, value: str, accept_source: AcceptSource | None = None) -> None:
         token = encrypt_secret(value)
         with self._engine.begin() as conn:
+            if accept_source is not None:
+                accept_source(hold_source(conn, source_id))
             conn.execute(
                 sa.text(
                     """INSERT INTO mcp_user_secrets
@@ -302,6 +310,14 @@ class PerUserSecretsPgRepository:
                 sa.text("DELETE FROM mcp_user_secrets WHERE source_id = :source_id AND user_id = :user_id"),
                 {"source_id": source_id, "user_id": user_id},
             )
+
+    def delete_for_source(self, source_id: str, conn: Connection | None = None) -> None:
+        statement = sa.text("DELETE FROM mcp_user_secrets WHERE source_id = :source_id")
+        if conn is not None:
+            conn.execute(statement, {"source_id": source_id})
+            return
+        with self._engine.begin() as own:
+            own.execute(statement, {"source_id": source_id})
 
     def has(self, source_id: str, user_id: str) -> bool:
         with self._engine.connect() as conn:

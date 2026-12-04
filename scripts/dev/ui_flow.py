@@ -228,7 +228,56 @@ def protected_in(root: Path, mode: str, paths: list[str], ui_work: bool) -> list
     return [p for p in paths if p.startswith(PROTECTED_PREFIXES) and not p.startswith(SHARED_UI_PREFIXES)]
 
 
+def read_record(path: Path) -> str:
+    try:
+        info = path.lstat()
+    except OSError:
+        return ""
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
+        return ""
+    try:
+        return path.read_text(encoding="utf-8").strip().splitlines()[0].strip()
+    except (OSError, IndexError, UnicodeDecodeError):
+        return ""
+
+
+def launched_sandbox(root: Path) -> Sandbox | None:
+    try:
+        result = subprocess.run(
+            [str(root / SCRIPTS / "port.sh"), "--record-file"], capture_output=True, text=True, check=False, timeout=10
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    record = Path(result.stdout.strip()) if result.returncode == 0 and result.stdout.strip() else None
+    port = read_record(record) if record is not None else ""
+    if record is None or not port.isdigit():
+        return None
+    run_dir = Path(read_record(record.with_suffix(".run")) or Path(tempfile.gettempdir()) / f"agnes-verify-{port}")
+    if not (is_own_directory(run_dir) and (run_dir / "owner").is_file() and launched_from(run_dir, root)):
+        return None
+    sandbox = Sandbox(int(port), run_dir, None, branch_slug(branch_of(root)), branch_created_at(root))
+    return sandbox if instance_is_up(sandbox) else None
+
+
+def target_env(sandbox: Sandbox) -> str:
+    if sandbox.port is None or sandbox.run_dir is None:
+        return ""
+    return f"AGNES_VERIFY_PORT={sandbox.port} AGNES_VERIFY_RUN_DIR={shlex.quote(str(sandbox.run_dir))}"
+
+
+def targeted(sandbox: Sandbox, command: str) -> str:
+    return " ".join(part for part in (target_env(sandbox), command) if part)
+
+
+def setup_line(sandbox: Sandbox, setup: str) -> str:
+    env = target_env(sandbox)
+    return f"\n  setup first: {setup}" + (f"\n  on the same instance: {env}" if env else "")
+
+
 def sandbox_of(root: Path) -> Sandbox:
+    launched = launched_sandbox(root)
+    if launched is not None:
+        return launched
     try:
         result = subprocess.run(
             [str(root / SCRIPTS / "port.sh")], capture_output=True, text=True, check=False, timeout=10
@@ -534,8 +583,9 @@ def entry_todos(root: Path, mode: str) -> list[Todo]:
         todos.append(
             Todo(
                 "before",
-                f"capture the screen as it is today: `{SCRIPTS}/look.sh --label {BEFORE_LABEL} <path of the "
-                "screen>` and read what it already does",
+                "capture the screen as it is today: "
+                f"`{targeted(sandbox, f'{SCRIPTS}/look.sh --label {BEFORE_LABEL}')} <path of the screen>` and read "
+                "what it already does",
             )
         )
     fit = fit_todo(sandbox, mode)
@@ -635,7 +685,8 @@ def states_todos(root: Path, sandbox: Sandbox, mode: str, ui: list[str], changed
             todos.append(
                 Todo(
                     "state-capture",
-                    f"capture the state `{state.id}` after the last UI change: `{state.command}`, then read its "
+                    f"capture the state `{state.id}` after the last UI change: `{targeted(sandbox, state.command)}`, "
+                    "then read its "
                     "screenshots and layout findings and fix what you can",
                 )
             )
@@ -1005,7 +1056,8 @@ def states_listing(root: Path) -> str:
         return f"no state inventory at {path or f'<run dir>/evidence/{mode}/<branch>/states.md'}"
     states, problems = parse_states(found[0])
     lines = [
-        f"{state.id}: {state.command}" + (f"\n  setup first: {state.setup}" if state.setup else "") for state in states
+        f"{state.id}: {targeted(sandbox, state.command)}" + (setup_line(sandbox, state.setup) if state.setup else "")
+        for state in states
     ]
     return "\n".join([*lines, *(f"problem: {p}" for p in problems)])
 

@@ -277,6 +277,32 @@ def test_an_invalid_provider_is_refused(seeded_app, monkeypatch, ai, code, field
     _refused(seeded_app, ai, code, field)
 
 
+def test_hiding_a_shared_chat_model_does_not_block_provider_edits(seeded_app, monkeypatch):
+    from app.instance_config import get_value
+
+    monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "gw.example.com")
+    model = _GW["models"][0]
+
+    def save(sections: dict):
+        return seeded_app["client"].post(
+            "/api/admin/server-config",
+            json={"sections": sections, "acknowledge_subprocessor": True},
+            headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+        )
+
+    offered = {"copilot": {"choice": {"models": [model]}}}
+    assert save({"ai": {"providers": {"east": _GW, "west": _GW}}, "chat": offered}).status_code == 200
+    assert save({"chat": {"copilot": {"choice": {"models": []}}}}).status_code == 200
+
+    models = [model, "qwen-small"]
+    edited = save({"ai": {"providers": {"west": {"models": models}}}})
+    assert edited.status_code == 200, edited.text
+    assert get_value("ai", "providers", "west", "models") == models
+
+    _refused(seeded_app, {"providers": {"zeta": _GW}}, "ai_provider_model_duplicate", "ai.providers.zeta.models")
+    _refused(seeded_app, {"tiers": {"light": model}}, "ai_provider_model_duplicate", "ai.tiers.light")
+
+
 def test_removing_a_provider_a_route_still_uses_is_refused(seeded_app, monkeypatch):
     monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "gw.example.com")
     saved = _save_flags(

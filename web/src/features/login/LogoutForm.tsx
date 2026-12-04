@@ -2,9 +2,11 @@ import { Button } from '@keboola/design'
 import { SignInBackLink } from '../../patterns/SignInPage'
 import { useFormValues } from './useFormValues'
 import { forgetSessionHints } from '../agents-list/sessionHints'
+import { forgetPending } from '../chat/pendingSubmits'
 
 function announceIdentityChange() {
   forgetSessionHints()
+  forgetPending()
   try {
     new BroadcastChannel('agnes-identity').postMessage({ type: 'changed' })
   } catch {

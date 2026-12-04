@@ -33,7 +33,7 @@ from app.auth.access import is_unrestricted_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.session_principal import PRINCIPAL_TYPES, ChannelPrincipal
 from app.auth.super_admin import can_read_audit_log, can_read_transcripts, reads_transcript_derived
-from app.instance_config import _warn_once, get_value
+from app.instance_config import _warn_once, get_instance_brand_short, get_value
 from app.serialization import AgnesJSONResponse
 from app.services.restricted_tables import policy_restricted_tables
 from connectors.bigquery.access import (
@@ -468,7 +468,7 @@ def _local_extract_catalogs(conn) -> set[str]:
             status_code=503,
             detail={
                 "reason": "catalog_gate_unavailable",
-                "hint": "Agnes could not verify which data sources this query may reference; retry the query.",
+                "hint": f"{get_instance_brand_short()} could not verify which data sources this query may reference; retry the query.",
             },
         ) from None
     reserved = {default, "system", "temp", "memory"}
@@ -1371,7 +1371,7 @@ def _assert_googlesql_reading_agrees(sql: str) -> None:
             "reason": "bq_sql_read_differently",
             "message": (
                 "Refused: this statement runs on BigQuery, and BigQuery would read a string or comment in it "
-                "differently than Agnes's access checks do (backslash escapes, `#` comments, double-quoted "
+                f"differently than {get_instance_brand_short()}'s access checks do (backslash escapes, `#` comments, double-quoted "
                 "strings, triple quotes and nested block comments differ between the two)."
             ),
             "hint": (
@@ -4223,7 +4223,7 @@ def _bq_physical_reference_block(
             {
                 "reason": "bq_statement_unverifiable",
                 "hint": (
-                    "Agnes could not read which BigQuery tables this statement names, so it does not send it to "
+                    f"{get_instance_brand_short()} could not read which BigQuery tables this statement names, so it does not send it to "
                     "BigQuery. Rewrite it as a single standard-SQL SELECT over registered tables from "
                     "`agnes catalog`."
                 ),
@@ -4242,7 +4242,7 @@ def _bq_physical_reference_block(
                 {
                     "reason": "bq_path_not_registered",
                     "path": spelled,
-                    "hint": "Table functions are not available through Agnes; query a registered table instead.",
+                    "hint": f"Table functions are not available through {get_instance_brand_short()}; query a registered table instead.",
                 },
                 [],
             )

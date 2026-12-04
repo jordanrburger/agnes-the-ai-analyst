@@ -12,10 +12,10 @@ from src.workflows import service as workflows
 from src.workflows import watcher
 from src.workflows.canonical import parse_definition_text
 from src.workflows.engine.deterministic import Scripted
-from src.workflows.engine.executors import StepFailed
+from src.workflows.engine.executors import StepFailed, StepWaiting
 from tests.artifacts.fakes import FakeObjectStore
 from tests.db_pg.test_artifacts_api_pg import _skip_unless_pg
-from tests.db_pg.test_workflows_engine_pg import _drive, _root
+from tests.db_pg.test_workflows_engine_pg import Clock, _drive, _root, _tick
 from tests.db_pg.test_workflows_pg import OTHER, OWNER, OWNER_ACTOR, _activate
 
 pytestmark = pytest.mark.pg_only
@@ -156,6 +156,21 @@ def test_the_automatic_pause_blocks_the_next_run_like_a_human_pause(svc):
     assert _drive(queued, Scripted(outputs={"assess": {"ok": True}})).state != "succeeded"
     assert operators.resume(user_id=OWNER, artifact_id=saved["artifact_id"])["changed"] is True
     assert _succeed(activation) == "succeeded"
+
+
+def test_a_run_ended_by_activating_again_is_not_counted_as_a_failure(svc):
+    from src.repositories import workflow_runs_repo
+
+    saved, activation = _workflow(svc)
+    _count_runs(activation, 2)
+    waiting = _root(activation, trigger_key=uuid.uuid4().hex)
+    clock = Clock()
+    scripted = Scripted(steps={"assess": [StepWaiting("agent_run", agent_run_id="a1")]})
+    assert not _tick(waiting, scripted, clock=clock).done
+    _activate(saved, expect_current=activation["id"])
+    assert _drive(waiting, Scripted(), clock=clock).state == "failed"
+    assert workflow_runs_repo().get(waiting)["error_code"] == "activation_replaced"
+    assert _paused(saved["artifact_id"]) is None
 
 
 def test_the_definition_sets_the_limit(svc):

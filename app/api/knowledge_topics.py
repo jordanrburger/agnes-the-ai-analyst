@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from app.auth.dependencies import _get_db, require_person_credential
-from src.knowledge_topics import Area, Decision, Definition, Memory, build_topics, for_viewer
+from src.knowledge_topics import Area, Decision, Definition, Memory, TopicShape, build_topics, for_viewer
 from src.semantic.metric_names import metric_reader_name
 
 logger = logging.getLogger(__name__)
@@ -187,10 +187,31 @@ def list_knowledge_topics(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> KnowledgeTopicsOut:
     from app.instance_config import get_knowledge_enabled
-    from src.repositories import use_pg
 
     if not get_knowledge_enabled():
         raise HTTPException(status_code=404, detail="knowledge_not_enabled")
+    seen, _ = visible_knowledge(user, conn)
+    return KnowledgeTopicsOut(
+        topics=[
+            KnowledgeTopicOut(
+                id=t.id,
+                name=t.name,
+                area=t.area,
+                family=t.family,
+                related=t.related,
+                definitions=t.definitions,
+                answers=t.answers,
+                decisions=t.decisions,
+                memory=t.memory,
+            )
+            for t in seen
+        ]
+    )
+
+
+def visible_knowledge(user: dict, conn: duckdb.DuckDBPyConnection | None) -> tuple[list[TopicShape], set[str]]:
+    from src.repositories import use_pg
+
     definitions, defs_visible = _definitions(user, conn)
     areas: list[Area] = []
     names: dict[str, str] = {}
@@ -218,19 +239,4 @@ def list_knowledge_topics(
         decisions_seen=decisions_visible,
         memory_seen=memory_visible,
     )
-    return KnowledgeTopicsOut(
-        topics=[
-            KnowledgeTopicOut(
-                id=t.id,
-                name=t.name,
-                area=t.area,
-                family=t.family,
-                related=t.related,
-                definitions=t.definitions,
-                answers=t.answers,
-                decisions=t.decisions,
-                memory=t.memory,
-            )
-            for t in seen
-        ]
-    )
+    return seen, defs_visible

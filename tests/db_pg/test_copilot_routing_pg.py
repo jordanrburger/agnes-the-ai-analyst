@@ -392,6 +392,7 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(co
     observed = []
 
     async def run():
+        parent_turn_id = "route-turn"
         if boundary in (
             "ordinary",
             "default",
@@ -418,7 +419,7 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(co
         if boundary == "routed":
             with engine.begin() as conn:
                 conn.execute(sa.text("UPDATE agents SET model='claude-sonnet-5-5' WHERE id='route-agent'"))
-        await _ready(parent)
+        parent_manager, parent_live = await _ready(parent)
         parent_scope = "main"
         background_path = "/api/broker/copilot-background"
         parent_headers = {}
@@ -733,6 +734,77 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(co
             await _ready(child)
             if boundary == "current":
                 settings["chat"]["copilot"]["background_run_model"] = "claude-haiku-5-5"
+                settings["features"]["llm_model_routing_enabled"] = True
+                settings["ai"] = {
+                    "providers": {
+                        "gateway-b": {
+                            "provider": "openai_compat",
+                            "base_url": "https://gateway-b.example.test/v1",
+                            "models": ["qwen-chat"],
+                        }
+                    }
+                }
+                settings["chat"]["copilot"]["choice"] = {"models": ["qwen-chat"]}
+                turns = chat_turns_repo()
+                assert turns.record_done(
+                    parent.id,
+                    parent_turn_id,
+                    "route-gateway",
+                    1,
+                    evidence="verified",
+                    evidence_source="executor_end",
+                    failure_reason=None,
+                )
+                publish_executing_turn(parent.id, None)
+                chosen = await client.put(
+                    "/api/chat/sessions/" + parent.id + "/model",
+                    json={"model": "qwen-chat", "model_provider": "gateway-b"},
+                    headers={"authorization": "Bearer " + jwt.create_access_token("route-owner", parent.user_email)},
+                )
+                assert chosen.status_code == 200 and chosen.json() == {
+                    "id": parent.id,
+                    "model": "qwen-chat",
+                    "model_provider": "gateway-b",
+                }, chosen.text
+                parent_live.agent_id = parent.agent_id
+                parent_policy = await parent_manager._copilot_live_policy(parent_live)
+                assert parent_policy["model"] == "qwen-chat"
+                assert parent_policy["copilot_wire"] == "openai_completions"
+                assert parent_policy["copilot_background_updates"] is True
+                assert "copilot_background_runs" not in parent_policy
+                parent_turn_id = "named-provider-turn"
+                assert (
+                    turns.reserve_turn(
+                        parent.id, parent_turn_id, "route-gateway", 1, "route-sandbox", parent.user_email, 120
+                    ).status
+                    == "ok"
+                )
+                assert turns.mark_delivered(parent.id, parent_turn_id, "route-gateway", 1)
+                publish_turn(
+                    parent.id,
+                    TurnRecord(
+                        turn_id=parent_turn_id,
+                        trace_id=None,
+                        span_id=None,
+                        started_at=datetime.now(UTC).isoformat(),
+                        user_id="route-owner",
+                        agent_id=parent.agent_id,
+                        surface="web",
+                        workload="chat",
+                    ),
+                )
+                publish_executing_turn(parent.id, parent_turn_id)
+                refused = await client.post(
+                    background_path,
+                    json={
+                        "operation": "start",
+                        "goal": "Start another task.",
+                        "invocation_id": "named-provider-start",
+                        "expected_turn_id": parent_turn_id,
+                    },
+                    headers={"authorization": "Bearer " + parent_ticket},
+                )
+                assert (refused.status_code, refused.json()["detail"]["code"]) == (409, "background_parent_inactive")
             selected = await asyncio.to_thread(copilot_runner_policy, "route-agent", surface="api", session_id=child.id)
             assert selected == {
                 "model": "claude-sonnet-5-5" if boundary in ("current", "routed") else "claude-opus-5-5",
@@ -876,7 +948,7 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(co
                             "operation": "update",
                             "goal": "Change the task: use only completed US sales; exclude CZ.",
                             "invocation_id": "native-update-1",
-                            "expected_turn_id": "route-turn",
+                            "expected_turn_id": parent_turn_id,
                         },
                         headers={"authorization": "Bearer " + parent_ticket, **parent_headers},
                     )
@@ -4054,6 +4126,7 @@ def test_broker_enforces_routing_transitions_and_rejects_ungoverned_batches(rout
     [
         pytest.param("agent_pin", "qwen-3", "openai_compat", id="agent-pin"),
         pytest.param("conversation_default", "claude-haiku-5-5", "openai_compat", id="TEAG-1747-conversation-default"),
+        pytest.param("conversation_no_reasoning", "claude-haiku-5-5", "openai_compat", id="reasoning-off"),
         pytest.param("agent_pin", "qwen-3", "openai", id="TEAG-1758-openai-responses"),
         pytest.param("agent_pin", "qwen-3", "vertex", id="TEAG-1771-vertex-keyless"),
     ],
@@ -4073,6 +4146,7 @@ def test_fixed_provider_model_runs_on_its_named_provider_with_its_own_key(
     monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
     _reset_ephemeral_key_for_tests()
     settings["features"].update(llm_model_routing_enabled=True, inprocess_llm_runtime_enabled=True)
+    effort = "none" if fixed_by == "conversation_no_reasoning" else "low"
     messages = [{"role": "user", "content": "ping"}]
     completions = "/api/broker/openai/chat/completions"
     responses = "/api/broker/openai/responses"
@@ -4134,9 +4208,21 @@ def test_fixed_provider_model_runs_on_its_named_provider_with_its_own_key(
             '"prompt_tokens_details":{"cached_tokens":1000}}}\n\n'
             "data: [DONE]\n\n"
         )
+    if effort == "none":
+        calls = [{"id": "call-1", "type": "function", "function": {"name": "bash", "arguments": "{}"}}]
+        tool_exchange = [
+            {"role": "assistant", "content": None, "tool_calls": calls},
+            {"role": "tool", "tool_call_id": "call-1", "content": "done"},
+        ]
+        body = {**body, "messages": [*messages, {"role": "assistant", "content": None}, *tool_exchange]}
+        forwarded = {
+            **forwarded,
+            "reasoning_effort": "none",
+            "messages": [*messages, {"role": "assistant", "content": ""}, *tool_exchange],
+        }
     settings["ai"] = {
         "providers": {
-            "local": {"provider": kind, **endpoint, "models": ["qwen-3", "qwen@3"], "reasoning_effort": "low"}
+            "local": {"provider": kind, **endpoint, "models": ["qwen-3", "qwen@3"], "reasoning_effort": effort}
         }
     }
     if kind != "vertex":
@@ -4156,7 +4242,7 @@ def test_fixed_provider_model_runs_on_its_named_provider_with_its_own_key(
         policy = await asyncio.to_thread(copilot_runner_policy, "route-agent", surface="web", session_id=session.id)
         assert {key: policy.get(key) for key in ("model", "reasoning_effort", "copilot_wire", "copilot_routing")} == {
             "model": "qwen-3",
-            "reasoning_effort": "low",
+            "reasoning_effort": None if effort == "none" else effort,
             "copilot_wire": wire,
             "copilot_routing": None,
         }
@@ -4336,7 +4422,11 @@ def test_a_person_holds_a_conversation_to_a_model_the_admin_allowed(copilot_app,
                 )
 
             offered = await client.get("/api/chat/models", headers=owner)
-            assert offered.json() == {"models": ["claude-opus-5-5"], "cache_seconds": 300}
+            assert offered.json() == {
+                "models": ["claude-opus-5-5"],
+                "choices": [{"model": "claude-opus-5-5", "provider": None, "provider_label": "Claude"}],
+                "cache_seconds": 300,
+            }
             assert await choose("not-served") == (422, "model_not_allowed")
             assert await choose("claude-opus-5-5") == (409, "turn_in_progress")
             publish_executing_turn(session.id, None)
@@ -4356,6 +4446,93 @@ def test_a_person_holds_a_conversation_to_a_model_the_admin_allowed(copilot_app,
             assert (await frame()).get("copilot_routing") == {"max_changes": 8}
 
     asyncio.run(run())
+
+
+def test_a_conversation_switches_between_providers_of_the_same_model(copilot_app, monkeypatch):
+    from cryptography.fernet import Fernet
+
+    from app.auth import jwt
+    from app.chat.manager import copilot_runner_policy
+    from app.chat.persistence import ChatRepository
+    from connectors.llm.providers import provider_key_secret
+    from src.repositories import system_secrets_repo
+
+    monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+    app, session, settings, _engine = copilot_app
+    monkeypatch.setitem(app.state._state, "chat_repo", ChatRepository(None))
+    monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "first.example.test,second.example.test")
+    settings["features"]["llm_model_routing_enabled"] = True
+    model = "qwen-chat"
+    settings["chat"]["copilot"] = {"choice": {"models": [model]}}
+    providers = ("first", "second")
+    settings["ai"] = {
+        "providers": {
+            name: {"provider": "openai_compat", "base_url": f"https://{name}.example.test/v1", "models": [model]}
+            for name in providers
+        }
+    }
+    owner = {"authorization": "Bearer " + jwt.create_access_token("route-owner", session.user_email)}
+    path = f"/api/chat/sessions/{session.id}/model"
+    seen = []
+
+    async def upstream(request):
+        seen.append((request.url.host, request.headers["authorization"], json.loads(request.content)["model"]))
+        return httpx.Response(200, json={"model": model, "choices": [{"message": {"content": "pong"}}]})
+
+    async def run():
+        await _ready(session)
+        publish_executing_turn(session.id, None)
+        ticket = {"authorization": "Bearer " + ticket_repo().mint(session.id, "main")}
+        async with (
+            httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as client_upstream,
+            httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client,
+        ):
+            monkeypatch.setattr(broker, "_upstream_client", lambda: client_upstream)
+            offered = await client.get("/api/chat/models", headers=owner)
+            assert [(o["model"], o["provider"]) for o in offered.json()["choices"]] == [
+                (model, name) for name in providers
+            ]
+            assert offered.json()["models"] == []
+            ambiguous = await client.put(path, json={"model": model}, headers=owner)
+            assert ambiguous.status_code == 422
+            unknown = await client.put(path, json={"model": model, "model_provider": "unknown"}, headers=owner)
+            assert unknown.status_code == 422
+            for name in providers:
+                saved = await client.put(path, json={"model": model, "model_provider": name}, headers=owner)
+                assert saved.json() == {"id": session.id, "model": model, "model_provider": name}
+                policy = await asyncio.to_thread(
+                    copilot_runner_policy, "route-agent", surface="web", session_id=session.id
+                )
+                assert (policy["model"], policy["copilot_wire"]) == (model, "openai_completions")
+                forwarded = await client.post(
+                    "/api/broker/openai/chat/completions",
+                    json={"model": model, "messages": [{"role": "user", "content": "ping"}]},
+                    headers=ticket,
+                )
+                assert forwarded.status_code == 200 and "pong" in forwarded.text
+            del settings["ai"]["providers"]["second"]
+            unavailable = await client.post(
+                "/api/broker/openai/chat/completions",
+                json={"model": model, "messages": [{"role": "user", "content": "ping"}]},
+                headers=ticket,
+            )
+            assert (unavailable.status_code, unavailable.json()["detail"]["code"]) == (
+                503,
+                "chat_provider_model_unknown",
+            )
+            cleared = await client.put(path, json={"model": None}, headers=owner)
+            assert cleared.json() == {"id": session.id, "model": None, "model_provider": None}
+        assert seen == [(f"{name}.example.test", f"Bearer {name}-key", model) for name in providers]
+
+    from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+    _reset_ephemeral_key_for_tests()
+    try:
+        for name in providers:
+            system_secrets_repo().upsert(provider_key_secret(name), f"{name}-key")
+        asyncio.run(run())
+    finally:
+        _reset_ephemeral_key_for_tests()
 
 
 def test_account_session_deletion_preserves_the_case_variant_accounts_background_binding(copilot_app):

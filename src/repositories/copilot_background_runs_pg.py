@@ -21,6 +21,28 @@ BUDGET_EXHAUSTED_NOTE = (
 )
 
 
+def _updatable_run_query(*, for_update: bool = False) -> sa.TextClause:
+    projection = "b.*" if for_update else "1"
+    lock = " FOR UPDATE OF b" if for_update else ""
+    authority = " AND a.id=:agent AND u.id=:actor" if for_update else ""
+    return sa.text(
+        "SELECT updatable.* FROM chat_sessions p "
+        "JOIN agents a ON a.id=p.agent_id AND a.deleted_at IS NULL "
+        "JOIN users u ON u.id=a.owner_user_id AND lower(u.email)=lower(p.user_email) AND u.active=TRUE "
+        "CROSS JOIN LATERAL ("
+        "SELECT r.id,r.job_id,r.agent_id FROM agent_runs r "
+        "WHERE r.owner_user_id=u.id "
+        "AND r.status IN ('queued','running') AND r.cancel_requested_at IS NULL OFFSET 0"
+        ") r CROSS JOIN LATERAL ("
+        f"SELECT {projection} FROM copilot_background_runs b JOIN jobs j ON j.id=b.job_id "
+        "WHERE r.agent_id=a.id AND b.job_id=r.job_id AND b.run_id=r.id "
+        "AND b.parent_session_id=p.id AND b.agent_id=a.id AND b.actor_user_id=u.id "
+        "AND b.parent_executor_kind='native' AND b.stop_requested_at IS NULL AND j.status IN ('queued','running') "
+        f"LIMIT 1{lock}"
+        f") updatable WHERE p.id=:parent{authority} LIMIT 1"
+    )
+
+
 class BackgroundRunRefused(RuntimeError):
     def __init__(self, code: str) -> None:
         self.code = code
@@ -324,6 +346,10 @@ class CopilotBackgroundRunsPgRepository:
     def get_for_run(self, run_id: str) -> dict[str, Any] | None:
         return self._one("run_id=:id", {"id": run_id})
 
+    def has_updatable_run(self, parent_session_id: str) -> bool:
+        with self._engine.connect() as conn:
+            return conn.execute(_updatable_run_query(), {"parent": parent_session_id}).first() is not None
+
     def get_for_session(self, session_id: str) -> dict[str, Any] | None:
         row = self._one(
             "current_session_id=:id OR session_ids @> CAST(:needle AS jsonb) OR session_ids @> CAST(:receipt AS jsonb) "
@@ -551,15 +577,17 @@ class CopilotBackgroundRunsPgRepository:
             _parent_on(conn, authority, admission=True)
             row = (
                 conn.execute(
-                    sa.text(
-                        "SELECT b.* FROM copilot_background_runs b JOIN jobs j ON j.id=b.job_id WHERE b.parent_session_id=:p AND j.status IN ('queued','running') FOR UPDATE OF b"
-                    ),
-                    {"p": authority["parent_session_id"]},
+                    _updatable_run_query(for_update=True),
+                    {
+                        "parent": authority["parent_session_id"],
+                        "agent": authority["agent_id"],
+                        "actor": authority["actor_user_id"],
+                    },
                 )
                 .mappings()
                 .first()
             )
-            if row is None or row["stop_requested_at"] is not None:
+            if row is None:
                 raise BackgroundRunRefused("background_too_late")
             updates = list(row["updates"])
             for update in updates:

@@ -4810,6 +4810,21 @@ MCP-exposed).
 
 - /api/admin/ai/providers/{name}/key
 
+### `/api/admin/decision-model/token` — the decision model's token
+
+The bearer token the server sends to the decision model at `decision_model.url` (a server with Kev's
+`/v1/systemone` API, used by the Brain fast path and session sensitivity when their scorer switch says
+`decision_model`): admin-only, write-only vault secret `decision_model/token` (writes need a super admin
+while super admin mode is on). `GET` → `{set, configured, check}` (presence only; `configured` says whether
+`decision_model.url` and `.model` are set; `?check=true` makes one test call and returns `{ok, ms}` or
+`{ok: false, error, detail}`), `PUT {value}` → `204` (`422` empty, `409 vault_key_not_configured` or
+`vault_key_invalid`), `DELETE` → `204`. Read on every call. The value is never returned or audited
+(`decision_model.token.update`, `decision_model.token.read`). CLI: `agnes admin decision-model-key
+status [--check]|set|clear` (`set` reads the token from a hidden prompt or one line of stdin, never argv);
+no MCP tool (vault writes are never MCP-exposed).
+
+- /api/admin/decision-model/token
+
 ### `/api/admin/session-analysis/sensitivity/provider-key` — the sensitivity HTTP provider's token
 
 The bearer token Agnes sends to the session sensitivity HTTP provider
@@ -7837,7 +7852,7 @@ browser-only routes are `embed-codes` (the compare modal's visual side-by-side a
 - /api/workflow-approvals/{approval_id} — `GET` one approval for the person it was asked of: the same fields as the list plus `state` (`pending`, `approved`, `consumed`, `denied`, `expired`, `cancelled` or `escalated`, an agent stage handed to a person; a pending approval past its deadline reads `expired`), `workflow_title` and `workflow_url` (the workflow's approvals tab, or null when the reader cannot open the workflow). `content` is returned only while the state is `pending`. It needs no access to the workflow itself. Visible to the named approver, or for an owner-routed approval to the owner or an active deputy; anyone else, and a missing id, get the same `404`. The Inbox item links to the web page that uses it, `/workflow-approvals/<id>`. Behind the `agent_workflows` switch. No CLI or MCP equivalent by design (`agnes workflow approvals` and `workflow_approvals` list what is waiting).
 - /api/workflow-approvals/{approval_id}/decision — `POST {decision: approve|reject|retry|hand_to_person, payload_hash, reason?}` decides one approval; on an agent stage whose approving agent could not answer, the owner or an active deputy answers `retry` (ask the agent again) or `hand_to_person` (a person decides instead: the next stage when it is a person's, else the escalation person or the owner) (`reason`, up to 2,000 characters, is stored; rejecting an item with `reason_required: true`, one inside a rework block, without a reason is `400 reason_required`). Interactive web session only (a PAT, agent or chat credential gets `403`); `409` when the approval is closed, expired or the `payload_hash` no longer matches what was reviewed; `403 not_eligible` for anyone but the named approver, the owner or an active deputy. An optional `Idempotency-Key` header: the same person resending the same decision with the same key gets the first decision back instead of `409`, and the same key with a different decision is `409 idempotency_key_reused`. A deputy's answer is recorded and the owner notified. No CLI or MCP equivalent by design.
 - /api/workflow-tasks — `GET` the workflow steps waiting for the caller's answer: `{data: [{id, artifact_id, run_id, step, task, answer_schema, test_run, expires_at, created_at}]}` (`?limit=`, 1 to 200; `?artifact_id=` keeps one workflow's, applied before the limit; `?q=` keeps the tasks whose step name or question holds every word, any case, also before the limit). A task belongs to the person a `human` step names in its bindings, and to nobody else: not the owner, not a deputy. `answer_schema` is the JSON Schema the answer must fit (always an object); `task` is untrusted text written by the workflow's author. `task_parts` is the same task split into passages (`{text}`) and labelled values (`{label, value}`), in order, when the step's task has lines written `Label: $ref` (a label of at most 40 characters, then a value that uses an earlier step's output); the web page shows each labelled value as a row and shortens long ones. It is null for a task without such lines and for a task opened before it was recorded. A test run gives the task to the person who started the test (`test_run` is true). Needs the `agent_workflows` switch. CLI `agnes workflow tasks`, MCP `workflow_tasks`.
-- /api/workflow-tasks/{task_id} — `GET` one task for the person it was given to, with the workflow's title: the same fields as the list plus `workflow_title` and `state`. It needs no access to the workflow itself; anyone else gets `404`. The Inbox item links to the web page that uses it, `/workflow-tasks/<id>`.
+- /api/workflow-tasks/{task_id} — `GET` one task for the person it was given to, with the workflow's title: the same fields as the list plus `workflow_title` and `state` (`open`, `answered`, `expired`, `cancelled`, or `delivered` for a message a step with `answer: none` sent, which asks for nothing and is not in the list). It needs no access to the workflow itself; anyone else gets `404`. The Inbox item links to the web page that uses it, `/workflow-tasks/<id>`.
 - /api/workflow-tasks/{task_id}/answer — `POST {answer: {...}}` answers one task. Interactive web session only (a PAT, agent or chat credential gets `403`); `403 not_eligible` for anyone but the named person; `409 task_closed` when the task was already answered, expired or cancelled; `422 invalid_answer` when the answer does not fit `answer_schema` (the task stays open). An optional `Idempotency-Key` header: the same person resending the same answer with the same key gets the first answer back instead of `409 task_closed`, and the same key with a different answer is `409 idempotency_key_reused`. The run continues within a moment. Audited as `workflow.task.answer`; the answer itself is not recorded in the audit log. No CLI command or MCP tool answers.
 - /api/workflows/{artifact_id}/readiness — `GET ?version=&probe=&acknowledged=` (owner or an active deputy; anyone else who cannot open the workflow gets `404 artifact_not_found`, the same answer as for an id that does not exist, on every authority route): the readiness check, `{ready, readiness_state (needs_attention, ready_to_activate or active_ok; summarise with it, not ready), version_number, digest, authority_epoch, current_activation_id, changes: {against_version, against_activation_id, steps: [{name, change}], other} (null in a deputy's reduced view), checks: [{code, status, kind, message, path, subject}], disclosure: {acknowledgements_required, blocked, acknowledgements}, reusable_acknowledgements, duration_ms, probed_connections}`. `disclosure.acknowledgements` has one entry per destination: `{acknowledgement_id, destination: {kind, value}, sources: [{kind, value, label}], pair_ids, text}`, where `label` is the source's readable name; for an artifact destination the caller may open it also carries `destination_title` and `destination_sharing` (`{level: private|groups|everyone|public, groups?, people?}`, the artifact's sharing in the words the artifact page uses, `people` only for a caller who manages the artifact), and neither key is present for an artifact the caller cannot open. `reusable_acknowledgements` lists the `acknowledgement_id`s the active activation already recorded with the same sources, destination and wording. `status` is `ok`, `red` or `unknown`; only an all-`ok` report is ready. `tool_changed_since_activation` is an `ok` check with a fix: a connected tool changed since the active version was activated, so that version's runs stop before calling it; it does not block activating, which pins the tool as it is now, and while it shows `readiness_state` is `ready_to_activate`, not `active_ok`. Local checks (definition valid, bindings resolve, agents ready, contracts current, dollar cap present, step profiles enforceable, consents given, disclosures acknowledged, nested workflows active) plus a bounded live check of each connection (a recent healthy observation is reused). Costs no model tokens. CLI `agnes workflow readiness`, MCP `workflow_readiness`.
 - /api/workflows/{artifact_id}/activation — `POST {version?, acknowledged?, note?, expected_active_activation_id?}` (owner only, a person, never an agent): `200` with the activation `{id, version_number, definition_digest, authority_epoch, state, acknowledgements, note}`, or `422 not_ready` carrying the readiness report. `acknowledged` lists the `acknowledgement_id` of every destination the owner accepts (a `pair_id` still acknowledges its one pair); the web dialog sends every destination's id with its one confirmation. `note` is trimmed (blank becomes null), at most 500 characters, no control characters other than newline and tab (`422` otherwise), and is visible to everyone who can open the workflow. `expected_active_activation_id` is the `current_activation_id` the readiness check showed: omitted skips the check, an explicit `null` means nothing was active, and any other mismatch is `409 active_changed`. `409` also when the digest or the authority epoch moved since the check, or the workflow is paused. Returning to an earlier version is activating it. CLI `agnes workflow activate`, MCP `workflow_activate`.
@@ -9793,16 +9808,18 @@ field ever being non-empty.
   chat socket with code 1013 and that reason.
 - /api/chat/sessions/{chat_id}/ticket
 - /api/chat/models — `GET`: `{models,
-  cache_seconds}`. `models` are the ids a person may choose for a conversation,
-  the entries of `chat.copilot.choice.models` the Copilot engine can serve now
-  (empty while the Copilot engine is off or nothing is listed). `cache_seconds` is how
+  choices, cache_seconds}`. `choices` lists the available model and provider
+  pairs from `chat.copilot.choice.models`, each as `{model, provider, provider_label}`.
+  The legacy `models` list contains IDs that can be chosen without a provider.
+  Both lists are empty while Copilot is off or nothing is listed. `cache_seconds` is how
   long a provider is taken to keep a conversation cached after its last reply,
   which a client uses to warn before a change that would resend it in full.
-- /api/chat/sessions/{chat_id}/model — `PUT {model}` holds the caller's web
-  conversation to one of the models `GET /api/chat/models` lists; `{model:
+- /api/chat/sessions/{chat_id}/model — `PUT {model, model_provider}` holds the caller's web
+  conversation to one of the choices `GET /api/chat/models` lists. Omit
+  `model_provider` for an unambiguous model ID; `{model:
   null}` clears the choice and the instance picks the model again. The
   conversation then runs on that model as one fixed model, and the broker
-  refuses its model calls for any other. Answers `{id, model}`. Setting a
+  refuses calls that name a different model. Answers `{id, model, model_provider}`. Setting a
   model answers `409 model_choice_unavailable` while the switch is off,
   nothing is listed, or the conversation is not a web conversation with an
   agent; clearing is accepted in all of those, because a stored choice is
@@ -13027,6 +13044,33 @@ it. `POST /api/decision-offers/claude-code/shown` with `{"item_id",
 - /api/decision-offers/stop
 - /api/decision-offers/claude-code/shown
 
+### `/api/brain/overview` — Your Brain
+
+Behind the `brain_home` switch and `knowledge`: `404 brain_home_disabled`
+while either is off. A person's own sign-in, personal access token, chat or
+connector; an agent running with its own scope is refused.
+
+- /api/brain/overview
+  What the caller's Brain holds, in the caller's reach: `{parts, waiting,
+  domains, admin}`. `parts` are `conversations`, `learning`, `your_brain` and
+  `answers`, each `{id, label, pages}`; a page is `{id, label, href, count,
+  noun, sub_pages}` (a sub-page has the same fields without `sub_pages`), and
+  `count` with its `noun` is set where the page counts something: company
+  memory facts that reach the caller, their notes, metrics, terms, models,
+  certified queries, Brain pages and what waits on Needs review. `waiting` is
+  `{count, conflicts, decisions, questions, definitions, learned, href}`.
+  `domains` are the domains the caller sees, `{name, slug, href, facts,
+  metrics}`, most topics first. `admin` is null for everyone but admins on a
+  full-surface credential (a stack-scoped token gets null), who get
+  `{totals: {facts, brain_pages, domains, proposals_waiting}, brain_score,
+  conversations_analysed}`: `brain_pages` counts Brain pages, not Brain
+  Spaces, `proposals_waiting` is the proposals only a person can move (the
+  same number as Improvement's loop health), and `conversations_analysed` is
+  null unless the caller may read transcripts; `brain_score` is `{set_id,
+  title, score, change}` of the headline set while `brain_score` is on, else
+  null.
+  CLI `agnes brain overview`, MCP `brain_overview`.
+
 ### `/api/brain-pages` — Brain pages
 
 Behind the `brain_pages` switch: `404` while it is off, on the DuckDB backend
@@ -15163,7 +15207,7 @@ Credentials an agent holds in its own right, so an unattended run acts under the
 `GET /api/v1/agents/{agent_id}/credentials` — owner or admin (session token or user PAT); a grantee `404`s like any stranger. `200 {data: [{kind, ref, label, config, created_at, created_by, updated_at, updated_by}]}`. `label` is the MCP source's name for an `mcp_source` binding, the host for a `git` one. Audit `agent.credential.read`.
 
 `PUT /api/v1/agents/{agent_id}/credentials/{kind}/{ref}` — owner, interactive session token. Body `{value, config?}` → `204` (store or rotate). `kind`:
-- `mcp_source` — `ref` is an `mcp_sources.id`. The source must exist (`404 mcp_source_not_found`), authenticate with `bearer` or `basic` (`409 oauth_source_not_supported` for OAuth sources, `409 source_auth_method_not_supported` otherwise), and be inside the agent's connection scope (`409 source_not_in_agent_scope`). No `config`. An admin who switches the source to OAuth or deletes it (`PUT` / `DELETE /api/admin/mcp-sources/{source_id}`) removes the binding.
+- `mcp_source` — `ref` is an `mcp_sources.id`. The source must exist (`404 mcp_source_not_found`), authenticate with `bearer` or `basic` (`409 oauth_source_not_supported` for OAuth sources, `409 source_auth_method_not_supported` otherwise), and be inside the agent's connection scope (`409 source_not_in_agent_scope`). No `config`. An admin who changes the source's URL, switches it to or from OAuth, or deletes it (`PUT` / `DELETE /api/admin/mcp-sources/{source_id}`) removes the binding. A credential save that overlaps such a change answers `409 mcp_source_changed`. A `PUT` for a source deleted while the request was in flight answers `404 mcp_source_not_found` and does not recreate it; one that overlaps another update of the same source answers `409 mcp_source_changed` and writes nothing.
 - `git` — `ref` is a git host alias (`github.com`; anything else `422 unknown_git_host`); `config` must be `{"allowed_repos": ["owner/repo", "owner/*", …]}`, non-empty (`422 invalid_config`).
 
 Other failures: `422 unknown_binding_kind`, `422 value_required`, `422 value_too_long` (16 KiB), `409 vault_key_not_configured` (set `AGNES_VAULT_KEY`), `403 agent_not_owned` for an admin on someone else's agent. Audit `agent.credential.set` with `{kind, ref}`.

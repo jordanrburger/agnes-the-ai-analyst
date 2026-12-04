@@ -590,6 +590,25 @@ class ArtifactSearchSectionsPgRepository:
             ).all()
         return {text: [float(v) for v in literal[1:-1].split(",")] for text, literal in rows if len(literal) > 2}
 
+    def texts(self, keys: Sequence[tuple[str, str, int]], fingerprint: str) -> set[tuple[str, str, int, str]]:
+        if not keys:
+            return set()
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT artifact_id, page_id, ordinal, text FROM artifact_search_sections "
+                    "WHERE model_fingerprint = :fp AND (artifact_id, page_id, ordinal) IN (SELECT * FROM unnest("
+                    "CAST(:ids AS varchar[]), CAST(:pages AS varchar[]), CAST(:ordinals AS int[])))"
+                ),
+                {
+                    "fp": fingerprint,
+                    "ids": [k[0] for k in keys],
+                    "pages": [k[1] for k in keys],
+                    "ordinals": [int(k[2]) for k in keys],
+                },
+            ).all()
+        return {(r[0], r[1], int(r[2]), r[3]) for r in rows}
+
     def replace(
         self,
         artifact_id: str,

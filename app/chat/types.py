@@ -116,6 +116,7 @@ class ChatSession:
     private_since: datetime | None = None
     knowledge_repository_touched_at: datetime | None = None
     model: str | None = None
+    model_provider: str | None = None
     acting_user_id: str | None = None
     brain_score_run_id: str | None = None
     brain_score_attempt_id: str | None = None

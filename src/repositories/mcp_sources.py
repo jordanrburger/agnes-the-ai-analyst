@@ -60,6 +60,10 @@ def validate_source_fields(
     validate_oauth_scope_coupling(auth_method, transport, scope)
 
 
+def source_target_changed(seen: Dict[str, Any], current: Dict[str, Any]) -> bool:
+    return any((seen.get(key) or "") != (current.get(key) or "") for key in ("transport", "url", "auth_method"))
+
+
 class _KeepDisplayName:
     def __repr__(self) -> str:
         return "KEEP_DISPLAY_NAME"
@@ -146,6 +150,67 @@ class MCPSourceRepository:
                 now,
             ],
         )
+
+    def update(
+        self,
+        *,
+        id: str,
+        name: str,
+        transport: str,
+        command: Optional[str] = None,
+        args: Optional[List[str]] = None,
+        env: Optional[Dict[str, str]] = None,
+        url: Optional[str] = None,
+        auth_method: Optional[str] = None,
+        auth_secret_env: Optional[str] = None,
+        enabled: bool = True,
+        scope: str = "shared",
+        connect_hint: Optional[str] = None,
+        display_name: Optional[str] | _KeepDisplayName = KEEP_DISPLAY_NAME,
+        expected_updated_at: Optional[datetime] = None,
+    ) -> bool:
+        validate_source_fields(
+            transport=transport,
+            command=command,
+            url=url,
+            auth_method=auth_method,
+            scope=scope,
+        )
+        unchanged = "" if expected_updated_at is None else " AND updated_at = ?"
+        row = self.conn.execute(
+            f"""UPDATE mcp_sources SET
+                   name = ?,
+                   transport = ?,
+                   command = ?,
+                   args = ?,
+                   env = ?,
+                   url = ?,
+                   auth_method = ?,
+                   auth_secret_env = ?,
+                   enabled = ?,
+                   scope = ?,
+                   connect_hint = ?,
+                   updated_at = ?
+               WHERE id = ?{unchanged}
+               RETURNING id""",
+            [
+                name,
+                transport,
+                command,
+                json.dumps(args) if args is not None else None,
+                json.dumps(env) if env is not None else None,
+                url,
+                auth_method,
+                auth_secret_env,
+                enabled,
+                scope,
+                connect_hint,
+                datetime.now(timezone.utc),
+                id,
+                *([] if expected_updated_at is None else [expected_updated_at]),
+            ],
+        ).fetchone()
+        return row is not None
 
     def get(self, source_id: str) -> Optional[Dict[str, Any]]:
         row = self.conn.execute("SELECT * FROM mcp_sources WHERE id = ?", [source_id]).fetchone()

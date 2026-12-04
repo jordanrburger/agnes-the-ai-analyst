@@ -3550,6 +3550,17 @@
             "title": "No Account",
             "type": "integer"
           },
+          "organizations": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Organizations"
+          },
           "other_account": {
             "title": "Other Account",
             "type": "integer"
@@ -3701,6 +3712,11 @@
               }
             ],
             "title": "Top Count"
+          },
+          "with_organizations": {
+            "default": false,
+            "title": "With Organizations",
+            "type": "boolean"
           },
           "with_seat": {
             "default": false,
@@ -36225,6 +36241,393 @@
         "title": "BrainOut",
         "type": "object"
       },
+      "BrainOverviewAdminOut": {
+        "properties": {
+          "brain_score": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrainOverviewScoreOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The headline Brain Score set's latest score and change; null while `brain_score` is off."
+          },
+          "conversations_analysed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Conversations session analysis has analysed; null unless the caller may read transcripts.",
+            "title": "Conversations Analysed"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/BrainOverviewTotalsOut"
+          }
+        },
+        "required": [
+          "totals"
+        ],
+        "title": "BrainOverviewAdminOut",
+        "type": "object"
+      },
+      "BrainOverviewDomainOut": {
+        "properties": {
+          "facts": {
+            "description": "Memory items of the domain the caller sees in Brain.",
+            "title": "Facts",
+            "type": "integer"
+          },
+          "href": {
+            "title": "Href",
+            "type": "string"
+          },
+          "metrics": {
+            "description": "Metrics of the domain the caller may read.",
+            "title": "Metrics",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "slug",
+          "href",
+          "facts",
+          "metrics"
+        ],
+        "title": "BrainOverviewDomainOut",
+        "type": "object"
+      },
+      "BrainOverviewOut": {
+        "properties": {
+          "admin": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrainOverviewAdminOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only for an admin on a full-surface credential (a browser session or an unscoped token): numbers across all people. Null for a stack-scoped token."
+          },
+          "domains": {
+            "items": {
+              "$ref": "#/components/schemas/BrainOverviewDomainOut"
+            },
+            "title": "Domains",
+            "type": "array"
+          },
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/BrainOverviewPartOut"
+            },
+            "title": "Parts",
+            "type": "array"
+          },
+          "waiting": {
+            "$ref": "#/components/schemas/BrainOverviewWaitingOut"
+          }
+        },
+        "required": [
+          "parts",
+          "waiting",
+          "domains"
+        ],
+        "title": "BrainOverviewOut",
+        "type": "object"
+      },
+      "BrainOverviewPageOut": {
+        "properties": {
+          "count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How many things the page holds for the caller; null when not counted.",
+            "title": "Count"
+          },
+          "href": {
+            "title": "Href",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "noun": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What `count` counts, in the plural or singular that fits it.",
+            "title": "Noun"
+          },
+          "sub_pages": {
+            "items": {
+              "$ref": "#/components/schemas/BrainOverviewSubPageOut"
+            },
+            "title": "Sub Pages",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "href"
+        ],
+        "title": "BrainOverviewPageOut",
+        "type": "object"
+      },
+      "BrainOverviewPartOut": {
+        "properties": {
+          "id": {
+            "enum": [
+              "conversations",
+              "learning",
+              "your_brain",
+              "answers"
+            ],
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "pages": {
+            "items": {
+              "$ref": "#/components/schemas/BrainOverviewPageOut"
+            },
+            "title": "Pages",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "pages"
+        ],
+        "title": "BrainOverviewPartOut",
+        "type": "object"
+      },
+      "BrainOverviewScoreOut": {
+        "properties": {
+          "change": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          },
+          "set_id": {
+            "title": "Set Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "set_id",
+          "title",
+          "score",
+          "change"
+        ],
+        "title": "BrainOverviewScoreOut",
+        "type": "object"
+      },
+      "BrainOverviewSubPageOut": {
+        "properties": {
+          "count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How many things the page holds for the caller; null when not counted.",
+            "title": "Count"
+          },
+          "href": {
+            "title": "Href",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "noun": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What `count` counts, in the plural or singular that fits it.",
+            "title": "Noun"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "href"
+        ],
+        "title": "BrainOverviewSubPageOut",
+        "type": "object"
+      },
+      "BrainOverviewTotalsOut": {
+        "properties": {
+          "brain_pages": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Open Brain pages, in every Brain; Brain Spaces are not counted.",
+            "title": "Brain Pages"
+          },
+          "domains": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Memory domains.",
+            "title": "Domains"
+          },
+          "facts": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Active company memory items, for everyone.",
+            "title": "Facts"
+          },
+          "proposals_waiting": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Open proposals only a person can move, the human-review bucket of Improvement's loop health.",
+            "title": "Proposals Waiting"
+          }
+        },
+        "title": "BrainOverviewTotalsOut",
+        "type": "object"
+      },
+      "BrainOverviewWaitingOut": {
+        "properties": {
+          "conflicts": {
+            "description": "Contradictions in company memory the caller may settle.",
+            "title": "Conflicts",
+            "type": "integer"
+          },
+          "count": {
+            "description": "Everything on Needs review that waits on the caller.",
+            "title": "Count",
+            "type": "integer"
+          },
+          "decisions": {
+            "description": "Company decisions recorded in the caller's name, waiting for them to confirm.",
+            "title": "Decisions",
+            "type": "integer"
+          },
+          "definitions": {
+            "description": "Metrics and certified queries the caller owns that are not reviewed or out of date.",
+            "title": "Definitions",
+            "type": "integer"
+          },
+          "href": {
+            "title": "Href",
+            "type": "string"
+          },
+          "learned": {
+            "description": "Company memory proposals the caller may approve.",
+            "title": "Learned",
+            "type": "integer"
+          },
+          "questions": {
+            "description": "Open decision requests in domains the caller decides for.",
+            "title": "Questions",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count",
+          "conflicts",
+          "decisions",
+          "questions",
+          "definitions",
+          "learned",
+          "href"
+        ],
+        "title": "BrainOverviewWaitingOut",
+        "type": "object"
+      },
       "BrainPageEntryOut": {
         "properties": {
           "id": {
@@ -46117,12 +46520,54 @@
         "title": "ChatMessage",
         "type": "object"
       },
+      "ChatModelChoiceOption": {
+        "properties": {
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "provider_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Label"
+          }
+        },
+        "required": [
+          "model"
+        ],
+        "title": "ChatModelChoiceOption",
+        "type": "object"
+      },
       "ChatModelChoices": {
         "description": "``GET /api/chat/models``: the models a person may choose for a conversation.",
         "properties": {
           "cache_seconds": {
             "title": "Cache Seconds",
             "type": "integer"
+          },
+          "choices": {
+            "items": {
+              "$ref": "#/components/schemas/ChatModelChoiceOption"
+            },
+            "title": "Choices",
+            "type": "array"
           },
           "models": {
             "items": {
@@ -46134,6 +46579,7 @@
         },
         "required": [
           "models",
+          "choices",
           "cache_seconds"
         ],
         "title": "ChatModelChoices",
@@ -46158,6 +46604,11 @@
               }
             ],
             "title": "Blocked"
+          },
+          "choice_available": {
+            "default": false,
+            "title": "Choice Available",
+            "type": "boolean"
           },
           "claude": {
             "title": "Claude",
@@ -46768,6 +47219,17 @@
               }
             ],
             "title": "Model"
+          },
+          "model_provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Provider"
           },
           "paused": {
             "title": "Paused",
@@ -59108,6 +59570,18 @@
             ],
             "title": "Model"
           },
+          "model_provider": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z][a-z0-9_-]{0,31}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Provider"
+          },
           "preview_skill": {
             "anyOf": [
               {
@@ -67072,6 +67546,50 @@
           "source_thread_ids"
         ],
         "title": "DecisionDraft",
+        "type": "object"
+      },
+      "DecisionModelTokenBody": {
+        "properties": {
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "title": "DecisionModelTokenBody",
+        "type": "object"
+      },
+      "DecisionModelTokenStatus": {
+        "description": "Whether the decision model's bearer token is saved and whether `decision_model.url` and `.model` are set.\nWith `check`, the result of one test call. Never the token itself.",
+        "properties": {
+          "check": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Check"
+          },
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "set": {
+            "title": "Set",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "set",
+          "configured"
+        ],
+        "title": "DecisionModelTokenStatus",
         "type": "object"
       },
       "DecisionOfferEnvelope": {
@@ -100064,6 +100582,17 @@
           "active_days": {
             "title": "Active Days",
             "type": "integer"
+          },
+          "claude_organizations": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Claude Organizations"
           },
           "display_name": {
             "title": "Display Name",
@@ -159967,6 +160496,18 @@
               }
             ],
             "title": "Model"
+          },
+          "model_provider": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z][a-z0-9_-]{0,31}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Provider"
           }
         },
         "title": "SessionModelBody",
@@ -159989,6 +160530,17 @@
               }
             ],
             "title": "Model"
+          },
+          "model_provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Provider"
           }
         },
         "required": [
@@ -178180,6 +178732,14 @@
           "mutating": {
             "title": "Mutating",
             "type": "boolean"
+          },
+          "run_names": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Run Names",
+            "type": "array"
           },
           "source": {
             "title": "Source",
@@ -212077,6 +212637,178 @@
         ]
       }
     },
+    "/api/admin/decision-model/token": {
+      "delete": {
+        "description": "Remove the decision model's bearer token. Calls fail until a token is set again.",
+        "operationId": "remove_decision_model_token_api_admin_decision_model_token_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Decision Model Token",
+        "tags": [
+          "admin-decision-model"
+        ]
+      },
+      "get": {
+        "description": "Whether the decision model's bearer token is saved and its address is set; with `check=true`, whether\none test call answers.",
+        "operationId": "decision_model_token_status_api_admin_decision_model_token_get",
+        "parameters": [
+          {
+            "description": "Also make one test call to the decision model",
+            "in": "query",
+            "name": "check",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Also make one test call to the decision model",
+              "title": "Check",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecisionModelTokenStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Decision Model Token Status",
+        "tags": [
+          "admin-decision-model"
+        ]
+      },
+      "put": {
+        "description": "Store the bearer token the decision model is called with. Read on its next call.",
+        "operationId": "set_decision_model_token_api_admin_decision_model_token_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecisionModelTokenBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Decision Model Token",
+        "tags": [
+          "admin-decision-model"
+        ]
+      }
+    },
     "/api/admin/design-systems/examples": {
       "get": {
         "description": "The starter design systems shipped with the source tree \u2014 a\nread-only listing of what ``POST .../import-examples`` would create, so\na caller can tell which of them are already installed without importing\nanything.",
@@ -221574,7 +222306,7 @@
         ]
       },
       "put": {
-        "description": "Partial update. Audit row carries before/after for the changed fields.\n\n**Changing ``url`` on an http/sse source discards every stored credential\nfor it** \u2014 the shared vault secret, all per-user secrets, and (when the\nsource is OAuth) its client registration, user tokens and in-flight flows.\nThis is irreversible and happens without a separate confirmation, because\na credential must never be forwarded to a host that did not issue it, and\na path-only edit can still be a different protected resource. Users\nre-connect afterwards. The audit row records ``credentials_purged`` so the\neffect is traceable after the fact.\n\nFlipping a ``stdio`` source to http/sse purges too: it makes an already\nstored ``url`` live for the first time. Editing ``url`` on a row that stays\n``stdio`` does not \u2014 there the secret goes into the subprocess environment\nand the url is never read.\n\nSwitching ``auth_method`` to ``oauth`` discards every agent's own\ncredential for the source. An OAuth source is always called with a\nperson's own sign-in, so an agent then uses its owner's. The audit row\nlists ``agent_credentials`` in ``purged_kinds`` when any were removed.",
+        "description": "Partial update. Audit row carries before/after for the changed fields.\n\n**Changing ``url`` on an http/sse source discards every stored credential\nfor it** \u2014 the shared vault secret, all per-user secrets, and (when the\nsource is OAuth) its client registration, user tokens and in-flight flows.\nThis is irreversible and happens without a separate confirmation, because\na credential must never be forwarded to a host that did not issue it, and\na path-only edit can still be a different protected resource. Users\nre-connect afterwards. The audit row records ``credentials_purged`` so the\neffect is traceable after the fact.\n\nFlipping a ``stdio`` source to http/sse purges too: it makes an already\nstored ``url`` live for the first time. Editing ``url`` on a row that stays\n``stdio`` does not \u2014 there the secret goes into the subprocess environment\nand the url is never read.\n\nEvery agent's own credential for the source is discarded when the ``url``\nan http/sse source is called at changes (a ``stdio`` source turned\nhttp/sse included) and when ``auth_method`` switches to or from\n``oauth``. An OAuth source is always called with a person's own sign-in,\nso an agent then uses its owner's. The audit row lists\n``agent_credentials`` in ``purged_kinds`` when any were removed.\n\nOn Postgres every discard above commits in the same transaction as the\nupdate, so an update that fails discards nothing.\n\nAnswers ``404 mcp_source_not_found`` when the source was deleted while\nthe request was in flight; the update never creates a source. Answers\n``409 mcp_source_changed`` when another request changed the source after\nthis one read it; nothing is written, so read the source and send the\nupdate again.",
         "operationId": "update_mcp_source_api_admin_mcp_sources__source_id__put",
         "parameters": [
           {
@@ -222604,7 +223336,7 @@
         ]
       },
       "put": {
-        "description": "Store (or rotate) the server-wide vault secret for ``source_id``.\n\nThe plaintext lives only in the request body \u2014 Fernet-encrypted at\nrest in ``mcp_secrets``. ``connectors/mcp/client._lookup_secret_for_source``\npulls it on every call, falling back to the legacy\n``auth_secret_env`` lookup if the vault has no row, so an operator\ncan roll out the vault without a flag-day rewrite of source rows.",
+        "description": "Store (or rotate) the server-wide vault secret for ``source_id``.\n\nThe plaintext lives only in the request body \u2014 Fernet-encrypted at\nrest in ``mcp_secrets``. ``connectors/mcp/client._lookup_secret_for_source``\npulls it on every call, falling back to the legacy\n``auth_secret_env`` lookup if the vault has no row, so an operator\ncan roll out the vault without a flag-day rewrite of source rows.\n\nAnswers ``409 mcp_source_changed`` when the source's address or sign-in\nmethod changed while the secret was being saved; nothing is stored.",
         "operationId": "set_mcp_source_secret_api_admin_mcp_sources__source_id__secret_put",
         "parameters": [
           {
@@ -268707,6 +269439,62 @@
         ]
       }
     },
+    "/api/brain/overview": {
+      "get": {
+        "description": "Your Brain: what the caller's Brain holds, in the caller's reach, part by part (Conversations, Learning, Your Brain, Answers). Each page has its id, label and link, and a count with its noun where one exists (company memory facts that reach the caller, their notes, metrics, terms, models, certified queries, Brain pages). `waiting` counts what waits on the caller on Needs review, `domains` lists the domains the caller sees with their facts and metrics, and `admin` (admins on a full-surface credential only) adds totals across all people, the headline Brain Score while `brain_score` is on and, for a caller who may read transcripts, the conversations analysed. Behind the `brain_home` switch and `knowledge` (`404 brain_home_disabled` while off). A person's own sign-in, token, chat or connector.",
+        "operationId": "brain_overview_api_brain_overview_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrainOverviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Brain Overview",
+        "tags": [
+          "brain"
+        ]
+      }
+    },
     "/api/broker/agnes-api": {
       "post": {
         "description": "Replay a main-CLI request under the ticket's resolved identity.",
@@ -297370,7 +298158,7 @@
         ]
       },
       "put": {
-        "description": "Store (or rotate) the caller's per-user secret for this source.\n\nThe value is Fernet-encrypted at rest in ``mcp_user_secrets`` using\nthe same vault key as the shared secrets table; if you wonder where\nyour token lives, it's in there. Cleartext is never returned.",
+        "description": "Store (or rotate) the caller's per-user secret for this source.\n\nThe value is Fernet-encrypted at rest in ``mcp_user_secrets`` using\nthe same vault key as the shared secrets table; if you wonder where\nyour token lives, it's in there. Cleartext is never returned.\n\nAnswers ``409 mcp_source_changed`` when the source's address or sign-in\nmethod changed while the secret was being saved; nothing is stored.",
         "operationId": "set_my_secret_api_mcp_sources__source_id__my_secret_put",
         "parameters": [
           {

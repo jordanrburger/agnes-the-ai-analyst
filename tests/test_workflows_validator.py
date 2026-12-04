@@ -1214,6 +1214,21 @@ def test_a_human_step_may_ask_whoever_started_the_run_with_a_person_to_fall_back
     assert _codes(named) == ["invalid_fallback"]
 
 
+def test_a_human_step_with_no_answer_has_no_answer_fields_and_nothing_to_read_later():
+    told = _ask_starter()
+    told["do"][-1]["pick"]["answer"] = "none"
+    result = validate_definition(told)
+    assert result.valid, [i.public() for i in result.errors]
+    assert result.normalized["do"][-1]["pick"]["answer"] == "none"
+    with_fields = _ask_starter()
+    with_fields["do"][-1]["pick"].update(answer="none", output_schema={"ok": "bool"})
+    assert _codes(with_fields) == ["invalid_answer"]
+    read_later = _ask_starter()
+    read_later["do"][-1]["pick"]["answer"] = "none"
+    read_later["do"].append({"again": {"human": "$bindings.lead", "task": "You said $pick.output.answer"}})
+    assert _codes(read_later) == ["unknown_output_field"]
+
+
 def test_an_approval_cannot_go_to_whoever_started_the_run():
     raw = _base()
     _notify(raw)["approval"] = "person($run.starter)"

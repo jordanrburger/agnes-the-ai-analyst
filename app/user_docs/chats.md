@@ -150,8 +150,9 @@ first.
 ### Choosing the model yourself
 
 When your administrator allows a model choice, the message box shows the
-model next to the Send button. Open it to hold the conversation to a model
-from the list your administrator set, or pick **Automatic** to let
+model next to the Send button. Open it to choose a model and its provider
+from the list your administrator set. A model served by multiple providers
+appears once for each provider. Pick **Automatic** to let
 {{ brand }} pick the model again. You can choose before your first message
 and change between messages; a change applies to your next message, and you
 cannot change the model while an answer is being written. A conversation
@@ -170,8 +171,9 @@ When you change the model inside that time, {{ brand }} asks first and you
 can keep the current model.
 
 From a terminal, `agnes chat sessions model <chat_id>` lists the models you
-may choose, `agnes chat sessions model <chat_id> <model>` chooses one and
-`agnes chat sessions model <chat_id> --auto` clears the choice.
+may choose. Use `agnes chat sessions model <chat_id> <model> --provider <name>`
+to choose a model from a named provider. Use
+`agnes chat sessions model <chat_id> --auto` to clear the choice.
 
 Where preparation is available, a fresh conversation gets ready while you
 compose. You can still choose the agent and whether to use personal memory
@@ -345,7 +347,7 @@ waits in the conversation you wrote it for. Each conversation keeps its own
 unsent text: switching conversations shows the text you left in that one, and
 what you typed in a new chat you did not send is waiting in the message box the
 next time you start a new chat. Only the text is kept this way, not files you
-attached. Unsent text is also kept if you reload the page in the same browser tab,
+attached. Unsent text is also kept if you reload the page or reopen it in the same browser,
 until the message has actually gone out; opening a link that starts the chat
 with a question puts that question in the box instead.
 
@@ -370,14 +372,26 @@ answers but the answer you are waiting for has already finished, the page
 reconnects by itself and shows the answer as it stands; you do not need to
 reload. A long step that is still running is left alone.
 
-Temporary network outages and server restarts are retried automatically for a
-bounded period. A question the server has already accepted is not sent again
-during reconnect. A connection problem after an answer finishes does not mark
-that completed answer as failed; its saved content and answer actions remain
-available. If the connection cannot recover, reload the page to reconnect.
+Network outages, server restarts and an agent that is slow to come back are
+retried automatically. After a few quick tries the page keeps trying quietly in
+the background, and right away when you come back to the tab or your network
+returns, so you never need to reload. A message you send while the connection
+is down shows as Sending and goes out by itself once the connection is back, however
+long the outage, a server restart or your computer's sleep lasts; you can keep
+typing meanwhile, and Stop takes the message back. Only if the server answers but
+the agent cannot be started for two minutes is it marked as not sent with Retry. If you
+reload the page or close the tab while a message is waiting, it goes out by itself
+the next time you open the conversation in this browser, within a day and
+unless you log out first. If a question
+the server has accepted gets no answer for two minutes, one quiet line says the page
+is still waiting and that your message is saved; it goes away when the answer starts.
+A question the server has already accepted is not sent again during reconnect. A connection problem after
+an answer finishes does not mark that completed answer as failed; its saved
+content and answer actions remain available. Only a conversation that was
+removed or is no longer shared with you says so.
 
-If the chat engine recovers automatically between answers, the page shows a
-temporary reconnecting status until the engine is ready. Your completed answer
+If the chat engine recovers automatically between answers, the page waits
+quietly until the engine is ready, and starts it again if it does not come back. Your completed answer
 and its actions stay available.
 
 ### If a conversation's earlier messages don't load

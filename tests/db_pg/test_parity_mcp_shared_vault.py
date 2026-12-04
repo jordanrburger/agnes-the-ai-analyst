@@ -146,6 +146,32 @@ def test_admin_delete_secret_clears_shared_vault_both_backends(seeded_app_both):
 # ---------------------------------------------------------------------------
 
 
+def test_a_shared_secret_saved_while_the_source_address_changes_is_refused(seeded_app_both, monkeypatch):
+    import app.api.admin_mcp as admin_mcp
+    from src.repositories import mcp_sources_repo, shared_secrets_repo
+
+    sid = "src_moving"
+    mcp_sources_repo().upsert(id=sid, name="moving", transport="http", url="https://example.com/mcp", scope="shared")
+    build = admin_mcp.shared_secrets_repo
+
+    def repoint_then_build():
+        row = mcp_sources_repo().get(sid)
+        kept = {k: v for k, v in row.items() if k not in ("created_at", "updated_at", "url")}
+        assert mcp_sources_repo().update(**kept, url="https://moved.example.com/mcp")
+        return build()
+
+    monkeypatch.setattr(admin_mcp, "shared_secrets_repo", repoint_then_build)
+    r = seeded_app_both["client"].put(
+        f"/api/admin/mcp-sources/{sid}/secret",
+        json={"value": "shared-token"},
+        headers={"Authorization": f"Bearer {seeded_app_both['admin_token']}"},
+    )
+
+    assert r.status_code == 409, f"[{seeded_app_both['backend']}] {r.text}"
+    assert r.json()["detail"] == "mcp_source_changed"
+    assert shared_secrets_repo().has(sid) is False
+
+
 def test_shared_secret_decrypt_failure_returns_none_both_backends(_env, monkeypatch, caplog):
     import logging
 

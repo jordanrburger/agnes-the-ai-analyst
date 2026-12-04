@@ -5,7 +5,7 @@ import json
 import pytest
 
 from tests.remote import _corpus_agnes_content as content
-from tests.remote._admin import delete_action
+from tests.remote._admin import agent_chat_setup_on, delete_action
 from tests.remote._client import RemoteClient, brief, json_or_none
 from tests.remote._seed import GROUP_A
 
@@ -72,6 +72,14 @@ def _memory_domain(admin, seeder, remote_config, name: str) -> str:
     domain_id = _body(response)["id"]
     seeder.register_cleanup(
         f"agent memory domain {name}", delete_action(admin, f"/api/admin/memory-domains/{domain_id}")
+    )
+    grant = admin.post(
+        "/api/admin/grants",
+        json={"group_id": seeder.group_id(GROUP_A), "resource_type": "memory_domain", "resource_id": domain_id},
+    )
+    assert grant.status_code == 201, f"agents setup: grant memory domain {name} to group A; {brief(grant)}"
+    seeder.register_cleanup(
+        f"agent memory domain grant {name}", delete_action(admin, f"/api/admin/grants/{_body(grant)['id']}")
     )
     return domain_id
 
@@ -147,7 +155,7 @@ def _expected_pairs(entry: dict, knowledge: dict) -> set[tuple[str, str]]:
     return {(kind, knowledge[(kind, name)]) for kind, name in content.knowledge_refs(entry)}
 
 
-def test_agent_create_needs_a_session(analyst_a, analyst_a_session, knowledge, seeder, remote_config):
+def test_agent_create_needs_a_session(admin, analyst_a, analyst_a_session, knowledge, seeder, remote_config):
     entry = AGENT_ENTRIES[0]
     create, _ = content.agent_payload(entry, prefix=remote_config.prefix, resolve=lambda k, n: knowledge[(k, n)])
     create["slug"] = content.prefixed_slug(remote_config.prefix, f"pat-{entry['slug']}")
@@ -155,7 +163,12 @@ def test_agent_create_needs_a_session(analyst_a, analyst_a_session, knowledge, s
     if response.status_code == 201:
         leaked = _body(response)["id"]
         seeder.register_cleanup(f"agent pat ({leaked})", delete_action(analyst_a_session, f"{AGENTS}/{leaked}"))
-    assert response.status_code in (401, 403), f"agents: a PAT must not create an agent; {brief(response)}"
+    if agent_chat_setup_on(admin):
+        assert response.status_code == 201, (
+            f"agents: with agent_chat_setup on, a person's own token creates an agent; {brief(response)}"
+        )
+    else:
+        assert response.status_code in (401, 403), f"agents: a PAT must not create an agent; {brief(response)}"
 
 
 def test_agent_create_resolves_knowledge(agent, analyst_a_session, knowledge):

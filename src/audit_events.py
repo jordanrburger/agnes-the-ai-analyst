@@ -500,6 +500,16 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "The session sensitivity HTTP provider's token was set or removed.",
     ),
+    "decision_model.token.update": AuditEvent(
+        "decision_model.token.update",
+        "mutation",
+        "The decision model's token was set or removed.",
+    ),
+    "decision_model.token.read": AuditEvent(
+        "decision_model.token.read",
+        "read",
+        "Whether the decision model's token is saved was read.",
+    ),
     "sensitivity.provider_key.read": AuditEvent(
         "sensitivity.provider_key.read",
         "read",

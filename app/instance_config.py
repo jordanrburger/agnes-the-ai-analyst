@@ -10,11 +10,13 @@ import re
 import threading
 import time
 from dataclasses import dataclass, field
+from html import escape as html_escape
 from typing import Any, Final
 from urllib.parse import unquote_to_bytes
 
 from config.loader import InstanceConfigNotFoundError
 from src.corporate_memory.allocation import RulesBudget
+from src.decision_model import Settings as DecisionModelSettings
 from src.overlay_merge import REVIEWED_MANIFESTS_PATH
 from src.scheduler import parse_duration_minutes
 from src.session_analysis.agent_findings import (
@@ -24,6 +26,8 @@ from src.session_analysis.agent_findings import (
     AgentFindingThresholds,
 )
 from src.session_analysis.naming import NamingPolicy
+from src.session_analysis.taxonomy import DEFAULT_MATCH_THRESHOLD, DEFAULT_RETIRE_AFTER_COLD_REFITS, MatchPolicy
+from src.session_analysis.topic_findings import FindingThresholds
 from src.session_sensitivity.policy import ACTIONS as SENSITIVITY_ACTIONS
 from src.session_sensitivity.policy import AGGREGATES as SENSITIVITY_AGGREGATES
 from src.session_sensitivity.policy import DEFAULT_ACTIONS as SENSITIVITY_DEFAULT_ACTIONS
@@ -31,8 +35,6 @@ from src.session_sensitivity.policy import DEFAULT_BUILTIN_CATEGORIES as SENSITI
 from src.session_sensitivity.policy import ERASE as SENSITIVITY_ERASE
 from src.session_sensitivity.policy import RESTRICT as SENSITIVITY_RESTRICT
 from src.session_sensitivity.policy import BuiltinCategory, SensitivityConfig
-from src.session_analysis.taxonomy import DEFAULT_MATCH_THRESHOLD, DEFAULT_RETIRE_AFTER_COLD_REFITS, MatchPolicy
-from src.session_analysis.topic_findings import FindingThresholds
 
 logger = logging.getLogger(__name__)
 
@@ -2192,6 +2194,31 @@ def get_instance_brand_short() -> str:
         raw = get_value("instance", "brand_short", default="")
     value = (raw or "").strip()
     return value or get_instance_brand()
+
+
+BRAND_PLACEHOLDER = "{brand}"
+_ARTICLE_BEFORE_BRAND = re.compile(r"\b([Aa])n? \{brand\}")
+
+
+def with_brand(text: str, *, html: bool = False) -> str:
+    if BRAND_PLACEHOLDER not in text:
+        return text
+    brand = html_escape(get_instance_brand_short()) if html else get_instance_brand_short()
+    article = "n" if brand[:1].lower() in "aeiou" else ""
+    text = _ARTICLE_BEFORE_BRAND.sub(lambda m: f"{m.group(1)}{article} {BRAND_PLACEHOLDER}", text)
+    return text.replace(BRAND_PLACEHOLDER, brand)
+
+
+def with_brand_deep(value: Any) -> Any:
+    if isinstance(value, str):
+        return with_brand(value)
+    if isinstance(value, dict):
+        return {key: with_brand_deep(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [with_brand_deep(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(with_brand_deep(item) for item in value)
+    return value
 
 
 def get_instance_logo_svg() -> str:
@@ -4597,6 +4624,7 @@ def get_session_sensitivity_config() -> SensitivityConfig | None:
         concurrency=_sensitivity_int("concurrency"),
         builtin_categories=_sensitivity_builtin_categories(),
         builtin_questions_version=_sensitivity_int("builtin", "questions_version"),
+        builtin_scorer=("decision_model" if switch_value("session_sensitivity_scorer") == "decision_model" else "llm"),
     )
 
 
@@ -4672,6 +4700,24 @@ def get_brain_score_settings() -> BrainScoreSettings:
             default=timeout,
             lo=timeout_lo,
             hi=timeout_hi,
+        ),
+    )
+
+
+DECISION_MODEL_TIMEOUT_BOUNDS = (30.0, 1.0, 300.0)
+
+
+def get_decision_model_config() -> DecisionModelSettings | None:
+    url = str(get_value("decision_model", "url", default="") or "").strip()
+    model = str(get_value("decision_model", "model", default="") or "").strip()
+    if not url or not model:
+        return None
+    default, lo, hi = DECISION_MODEL_TIMEOUT_BOUNDS
+    return DecisionModelSettings(
+        url=url,
+        model=model,
+        timeout_s=_clamped_float(
+            get_value("decision_model", "timeout_s", default=default), default=default, lo=lo, hi=hi
         ),
     )
 

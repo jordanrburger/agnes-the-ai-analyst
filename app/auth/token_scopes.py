@@ -8,6 +8,7 @@ from fastapi import Depends, HTTPException, Path, Request
 
 from app.auth.dependencies import get_current_user
 from app.auth.pat_resolver import _DATA_APP_ALLOWED_EXACT, _DATA_APP_ALLOWED_SUBTREES, _data_app_path_allowed
+from app.instance_config import get_instance_brand_short
 from src.service_accounts import is_service_account
 
 READ_DATA_SCOPE = "read:data"
@@ -155,14 +156,16 @@ class InvalidTokenScope(ValueError):
     def __init__(self, scope_id: object):
         self.scope_id = scope_id
         if scope_id in SERVER_MINTED_SCOPES:
-            super().__init__(f"{scope_id!r} is given only by Agnes to a job run's token: use {READ_DATA_SCOPE}")
+            super().__init__(
+                f"{scope_id!r} is given only by {get_instance_brand_short()} to a job run's token: use {READ_DATA_SCOPE}"
+            )
         elif scope_id == ISSUE_CONNECTOR_SCOPE:
             super().__init__(
-                f"{scope_id!r} is given only by Agnes to an Issue Connector's token: use {READ_DATA_SCOPE}"
+                f"{scope_id!r} is given only by {get_instance_brand_short()} to an Issue Connector's token: use {READ_DATA_SCOPE}"
             )
         elif str(scope_id).startswith(SHAREPOINT_SITES_SCOPE):
             super().__init__(
-                f"{scope_id!r} is given only by Agnes to a SharePoint site registrar's token: use {READ_DATA_SCOPE}"
+                f"{scope_id!r} is given only by {get_instance_brand_short()} to a SharePoint site registrar's token: use {READ_DATA_SCOPE}"
             )
         else:
             super().__init__(

@@ -47,6 +47,10 @@ who receives it:
   `POST /api/admin/register-table`).
 - `/admin/data-packages` — bundle tables into packages and grant them to
   groups; this is what fills analysts' stacks.
+- `/admin/brain` — the Brain at a glance for admins: health (Brain Score,
+  what waits for a person, conversations analysed, Brain used in answers)
+  and a map of every Brain page, admin pages included, under its part.
+  Shown when the `brain_home` switch is on.
 - `/admin/semantic-layer` — the instance-wide metric/glossary registry, and
   whether what was imported is complete and healthy: coverage, health
   checks, mutes, feedback.

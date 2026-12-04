@@ -93,7 +93,7 @@ from app.auth.dependencies import (
 from app.auth.jwt import create_access_token
 from app.auth.pat_resolver import DATA_APP_PREVIEW_SCOPE_PREFIX, DATA_APP_PREVIEW_TOKEN_TTL_S, PARENT_TOKEN_ID_CLAIM
 from app.auth.public_url import cookie_secure
-from app.instance_config import feature_enabled, get_data_apps_config, get_public_url
+from app.instance_config import feature_enabled, get_data_apps_config, get_instance_brand_short, get_public_url
 from app.resource_types import ResourceType
 from app.secrets_vault import VaultKeyNotConfiguredError, decrypt_secret, encrypt_secret
 from src.audit_helpers import log_safe
@@ -1075,7 +1075,7 @@ def _reject_linked(row: dict) -> None:
     if row.get("repo_mode") == "linked":
         raise HTTPException(
             status_code=400,
-            detail="linked_app_not_hosted: this app runs outside Agnes — deploy/stop/logs do not apply",
+            detail=f"linked_app_not_hosted: this app runs outside {get_instance_brand_short()} — deploy/stop/logs do not apply",
         )
 
 
@@ -1253,7 +1253,7 @@ def _validate_linked_create(payload: CreateDataAppRequest) -> str:
                 status_code=400,
                 detail=(
                     f"linked_app_has_no_runtime: '{field}' does not apply to a linked app"
-                    " — it runs outside Agnes, which hosts nothing for it"
+                    f" — it runs outside {get_instance_brand_short()}, which hosts nothing for it"
                 ),
             )
     url = (payload.external_url or "").strip()

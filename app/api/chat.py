@@ -417,6 +417,7 @@ class CreateSessionBody(BaseModel):
     agent_slug: str | None = None
     memory_off: bool = False
     model: str | None = Field(default=None, max_length=128)
+    model_provider: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_-]{0,31}$")
     attach_upload_ids: list[str] = Field(default_factory=list, max_length=8)
     #: A draft SKILL to make invokable in this session only — what backs the
     #: /skills builder's Preview. The skills catalog reports what is on disk
@@ -708,10 +709,12 @@ async def create_session(
         agent_slug = await asyncio.to_thread(_routed_ask_agent, body.profile_context, user)
     agent_id = await asyncio.to_thread(_resolve_agent_id, agent_slug, user)
     wanted = body.model.strip() if body.model else ""
-    chosen = (
-        await asyncio.to_thread(_checked_model_choice, wanted, agent_id=agent_id, surface=body.surface)
-        if wanted
-        else None
+    chosen = await asyncio.to_thread(
+        _checked_model_choice,
+        wanted or None,
+        model_provider=body.model_provider,
+        agent_id=agent_id,
+        surface=body.surface,
     )
     carried = uploads_for_new_chat(user, body.attach_upload_ids)
     try:
@@ -735,12 +738,14 @@ async def create_session(
     except InstructionsUnavailable as exc:
         raise HTTPException(status_code=503, detail={"kind": exc.code, "hint": exc.message}) from exc
     if chosen is not None:
-        await asyncio.to_thread(_get_repo(request).set_model, s.id, chosen)
+        await asyncio.to_thread(lambda: _get_repo(request).set_model(s.id, chosen, model_provider=body.model_provider))
     attached = attach_uploads_to_new_chat(user["email"], carried, s.id) if carried else []
     ticket = _issue_ticket_for(request, s.id, user)
     audit_params: dict[str, Any] = {"surface": body.surface}
     if chosen is not None:
         audit_params["model"] = chosen
+        if body.model_provider is not None:
+            audit_params["model_provider"] = body.model_provider
     if action_run is not None:
         audit_params.update(
             {
@@ -1434,7 +1439,7 @@ def _project_sessions(
 
     unattended = unattended_session_ids(s.id for s in rows)
     display = resolve_agent_display(user_id, (s.agent_id for s in rows))
-    offered = frozenset(copilot_choice.models())
+    offered = frozenset(option.model for option in copilot_choice.choices()) if copilot_choice.enabled() else None
     statuses = read_session_statuses([s.id for s in rows])
     return [
         _session_row(s, agent_label_cache, subject_of, status=statuses.get(s.id))
@@ -1444,22 +1449,32 @@ def _project_sessions(
     ]
 
 
-def _model_fields(s: Any, display: dict[str, AgentDisplay], offered: frozenset[str]) -> dict:
+def _model_fields(s: Any, display: dict[str, AgentDisplay], offered: frozenset[str] | None) -> dict:
     from app.chat import copilot_choice
 
     shown = display.get(s.agent_id) if s.agent_id else None
     fixed = shown.model if shown is not None and not shown.deleted else None
+    model = None if fixed or offered is None else copilot_choice.chosen_model(s, offered=offered)
     return {
-        "model": None if fixed else copilot_choice.chosen_model(s, offered=offered),
+        "model": model,
+        "model_provider": getattr(s, "model_provider", None) if model is not None else None,
         "agent_model": fixed,
     }
 
 
-def _checked_model_choice(model: str, *, agent_id: str | None, surface: str) -> str:
+def _checked_model_choice(
+    model: str | None, *, model_provider: str | None, agent_id: str | None, surface: str
+) -> str | None:
     from app.chat import copilot_choice
     from src.repositories import agents_repo
 
-    offered = copilot_choice.models()
+    if model is None:
+        if model_provider is not None:
+            raise HTTPException(
+                status_code=422, detail={"kind": "model_not_allowed", "hint": "Choose a model from this provider."}
+            )
+        return None
+    offered = copilot_choice.choices()
     agent = agents_repo().get_by_id(agent_id, include_managed=True) if agent_id else None
     if not offered or agent is None or agent.get("deleted_at") is not None or surface != Surface.WEB.value:
         raise HTTPException(
@@ -1474,10 +1489,15 @@ def _checked_model_choice(model: str, *, agent_id: str | None, surface: str) -> 
             status_code=409,
             detail={"kind": "model_choice_locked", "hint": f"This agent always runs on {agent['model']}."},
         )
-    if model not in offered:
+    allowed = (
+        copilot_choice.ModelChoice(model, model_provider) in offered
+        if model_provider is not None
+        else model in copilot_choice.models()
+    )
+    if not allowed:
         raise HTTPException(
             status_code=422,
-            detail={"kind": "model_not_allowed", "hint": "Choose one of: " + ", ".join(offered)},
+            detail={"kind": "model_not_allowed", "hint": "Choose a model and provider offered in chat."},
         )
     return model
 
@@ -2422,11 +2442,19 @@ def list_model_choices(user: dict = Depends(require_chat_access)):
     """The models a person may choose for a conversation, and how long a provider keeps a conversation cached."""
     from app.chat import copilot_choice
 
-    return {"models": copilot_choice.models(), "cache_seconds": copilot_choice.CACHE_SECONDS}
+    return {
+        "models": copilot_choice.models(),
+        "choices": [
+            {"model": option.model, "provider": option.provider, "provider_label": option.provider or "Claude"}
+            for option in copilot_choice.choices()
+        ],
+        "cache_seconds": copilot_choice.CACHE_SECONDS,
+    }
 
 
 class SessionModelBody(BaseModel):
     model: str | None = Field(default=None, max_length=128)
+    model_provider: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_-]{0,31}$")
 
 
 @router.put("/sessions/{chat_id}/model", response_model=SessionModelResponse)
@@ -2445,15 +2473,16 @@ def set_session_model(
     if s is None or s.user_email != user["email"]:
         raise HTTPException(404)
     model = body.model.strip() if body.model and body.model.strip() else None
-    if model is not None:
-        model = _checked_model_choice(model, agent_id=s.agent_id, surface=s.surface.value)
+    model = _checked_model_choice(
+        model, model_provider=body.model_provider, agent_id=s.agent_id, surface=s.surface.value
+    )
     if read_executing_turn(chat_id) is not None:
         raise HTTPException(
             status_code=409,
             detail={"kind": "turn_in_progress", "hint": "Wait for the reply to finish, then change the model."},
         )
-    repo.set_model(chat_id, model)
-    return {"id": chat_id, "model": model}
+    repo.set_model(chat_id, model, model_provider=body.model_provider)
+    return {"id": chat_id, "model": model, "model_provider": body.model_provider}
 
 
 class FollowUpSuggestion(BaseModel):

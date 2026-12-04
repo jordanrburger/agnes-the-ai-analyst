@@ -59,17 +59,22 @@ import { knowledgeHeader, knowledgePath } from '../../features/knowledge/tabs'
 import { useFolded } from '../../features/knowledge/useFolded'
 import { learnedChecksOn } from '../../features/knowledge/learnedChecks'
 import { useValidatedSearch } from '../../useValidatedSearch'
+import { BrainHomePages } from '../../features/knowledge/brainHomePages'
+import { brainHomeOn } from '../../features/knowledge/brainHomeSwitch'
+import { pageOpens } from '../../routeGate'
 import { useBrand } from '../../brand'
 
 interface KnowledgeMemorySearch {
   q?: string
   sel?: string
+  pages_q?: string
 }
 
 export const Route = createFileRoute('/knowledge/memory')({
   validateSearch: (raw: Record<string, unknown>): KnowledgeMemorySearch => ({
     ...(typeof raw.q === 'string' && raw.q !== '' ? { q: raw.q } : {}),
     ...(typeof raw.sel === 'string' && raw.sel !== '' ? { sel: raw.sel } : {}),
+    ...(typeof raw.pages_q === 'string' && raw.pages_q !== '' ? { pages_q: raw.pages_q } : {}),
   }),
   component: KnowledgeMemoryRoute,
 })
@@ -191,8 +196,30 @@ function KnowledgeMemoryRoute() {
           </>
         ),
       }}
+      secondaryAction={
+        brainHomeOn(bootstrap) && pageOpens(bootstrap, '/memory/items')
+          ? { label: 'Facts that reach you', href: '/memory/items' }
+          : undefined
+      }
       nav={knowledgeNav(api, bootstrap)}
       chrome="full"
+      intro={
+        <BrainHomePages
+          api={api}
+          bootstrap={bootstrap}
+          term={search.pages_q ?? ''}
+          onTermChange={(term) =>
+            void navigate({
+              search: (previous) => ({
+                ...previous,
+                pages_q: term.trim() === '' ? undefined : term,
+              }),
+              replace: true,
+              resetScroll: false,
+            })
+          }
+        />
+      }
       notice={
         <>
           {reviewer ? (

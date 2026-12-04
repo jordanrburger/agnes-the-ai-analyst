@@ -49,14 +49,41 @@ async def test_background_tool_requires_current_approved_root_and_fences_late_re
     import httpx
 
     from app.chat.copilot_background_tools import definitions
+    from app.chat.copilot_runtime import _session_options
 
     frames = []
     stop = TurnStopSignal()
     gate = ApprovalGate(frames.append, tmp_path / "absent", stop_signal=stop)
     bridge = CopilotBridge(frames.append, tmp_path, gate, None, stop, 8)
-    bridge.background_runs = True
     bridge.native_session_id = "native-background"
-    bridge.begin("background-turn", "claude-sonnet-5-5", "low")
+    update_only = boundary == "current" and operation == "update"
+    if update_only:
+        monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:8765/anthropic")
+        monkeypatch.setenv("AGNES_ACTION_MODE", "0")
+        options, _ = _session_options(
+            bridge,
+            tmp_path,
+            ("qwen-chat", None),
+            include_restore=False,
+            context="model-provider",
+            background_updates=True,
+            wire="openai_completions",
+        )
+        assert options["provider"]["base_url"] == "http://127.0.0.1:8765/openai"
+        assert "custom:agnes_background_run" not in options["available_tools"]
+        assert "custom:agnes_background_update" in options["available_tools"]
+        assert "agnes_background_run" not in options["system_message"]["content"]
+        bridge.begin("background-turn", "qwen-chat", None, wire="openai_completions")
+        verdict = await bridge.pre_tool(
+            {"sessionId": bridge.native_session_id, "toolName": "agnes_background_run", "toolArgs": {"goal": "Test"}},
+            {},
+        )
+        assert verdict["permissionDecision"] == "deny"
+        tool = next(tool for tool in options["tools"] if tool.name == "agnes_background_update")
+    else:
+        bridge.background_runs = True
+        bridge.begin("background-turn", "claude-sonnet-5-5", "low")
+        tool = definitions(bridge, "http://127.0.0.1:8765/anthropic")[0 if operation == "start" else 1]
     observed = []
 
     async def receive(request):
@@ -71,7 +98,6 @@ async def test_background_tool_requires_current_approved_root_and_fences_late_re
     monkeypatch.setattr(
         httpx, "AsyncClient", lambda **kwargs: client_type(transport=httpx.MockTransport(receive), **kwargs)
     )
-    tool = definitions(bridge, "http://127.0.0.1:8765/anthropic")[0 if operation == "start" else 1]
     invocation = await _approved_invocation(bridge, tool.name, {"goal": "Analyze completed sales."}, "native-1")
     if boundary == "foreign":
         invocation.agent_id = "untrusted-child"
