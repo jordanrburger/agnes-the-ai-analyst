@@ -323,7 +323,7 @@ details: [`docs/container-images.md`](docs/container-images.md).
 
 **Flag** an added or changed line that:
 
-- references an image on a public registry — `ghcr.io/...`, a bare Docker Hub
+- references an image on a public registry — a public `ghcr.io/...` package (a private package counts only when `docs/container-images.md` lists it with its approval), a bare Docker Hub
   name (`postgres:16-alpine`, `redis:7-alpine`) or `docker.io/...`, `gcr.io/...`,
   `quay.io/...`, a public ACR — in a compose file, a Terraform variable
   default, a startup or host script, a `FROM` line, a workflow, or code that
