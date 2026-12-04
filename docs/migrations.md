@@ -662,7 +662,8 @@ Neither obvious pick works:
 Several heads do not change this: the problem is a parent the release lacks,
 not the number of heads. When every `P` is in the release, the pick needs no
 lift. Otherwise `F` is first **lifted** on `main`, in an ordinary pull request,
-and the patch then picks that file byte-identical to `main`, so every later
+and the patch then picks that file byte-identical to `main`, together with its
+`migrations/shipped/<F>` marker, so every later
 release carries `F` exactly as the patched database has it. `C` is every
 revision whose `down_revision` lists `F`:
 
@@ -686,8 +687,12 @@ after    R ─ … ─ P ─ C ─ … ─ heads
 release  R ─ F
 ```
 
-No revision id changes, so nothing goes into `migrations/renumbered/`, whose
-records name only legacy `NNNN_name` ids.
+No revision id changes, so nothing goes into `migrations/renumbered/`. Its
+records name only legacy `NNNN_name` ids, so they matter only when `F` is one:
+a record whose `stamp` is `F` no longer implies the revisions between `R` and
+`P` after the lift, so it keeps its `apply` entries, appends `C` and stamps `C`.
+A record that stamps a revision whose ancestry the lift does not change stays
+as it is.
 
 After the lift, `F` and the revisions between `R` and `P` sit on sibling lines,
 so they run in either order: the patched database runs `F` first, one already
@@ -714,8 +719,9 @@ A build from before a lift names `F` with its old parents, so the lifted file
 gives the same id a different ancestry, and `scripts/ops/alembic_downgrade.py`
 reads the lifted tree of the image it runs in. To roll back from inside the
 image to such a build whose heads include `F` itself or a revision before `C`,
-repeat `--target-rev` for every head of the target build and for each `P` that
-none of those heads descends from in the lifted tree (for the
+repeat `--target-rev` for every head of the target build and for each `P` the
+target build has (an ancestor of its heads in its own tree) that none of those
+heads descends from in the lifted tree (for the
 `0708_drop_data_app_signals` lift:
 `--target-rev 0707_chat_message_copied_from --target-rev 0708_drop_data_app_signals`),
 and check the dry run reverts nothing the target build has. A lone `F` makes
