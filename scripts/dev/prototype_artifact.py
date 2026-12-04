@@ -309,6 +309,22 @@ def settle(page: Any) -> None:
     page.wait_for_timeout(700)
 
 
+def answer_body(context: Any, response: Any) -> bytes | None:
+    try:
+        body: bytes = response.body()
+        return body
+    except Exception:
+        pass
+    request = response.request
+    if request.method not in READ_METHODS:
+        return None
+    try:
+        again = context.request.get(response.url, headers={"accept": request.headers.get("accept", "*/*")})
+        return again.body() if again.status == response.status else None
+    except Exception:
+        return None
+
+
 def here(page: Any) -> str:
     landed = urlsplit(page.url)
     return landed.path + (f"?{landed.query}" if landed.query else "")
@@ -371,11 +387,8 @@ def record(base: str, start: str, paths: list[str], depth: int, limit: int) -> R
                 return
             if url.path.startswith("/static/spa/") or 300 <= response.status < 400:
                 return
-            try:
-                body = response.body()
-            except Exception:
-                return
-            if len(body) > MAX_ANSWER_BYTES:
+            body = answer_body(context, response)
+            if body is None or len(body) > MAX_ANSWER_BYTES:
                 return
             kind = (response.headers.get("content-type") or "application/octet-stream").split(";")[0].strip()
             answer: dict[str, Any] = {
