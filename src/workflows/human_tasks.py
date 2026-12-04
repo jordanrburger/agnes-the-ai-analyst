@@ -5,7 +5,7 @@ import logging
 import re
 import unicodedata
 from collections.abc import Mapping
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any
 
 from src.job_priority import PERSON_STARTED
@@ -38,7 +38,6 @@ logger = logging.getLogger(__name__)
 TASK_KIND = "workflow_task"
 TASK_TARGET = "workflow_task"
 MESSAGE_KIND = "workflow_message"
-MESSAGE_RETRY_SECONDS = 300
 DEFAULT_ANSWER_SCHEMA: dict[str, Any] = {"answer": "string"}
 MAX_TASK_CHARS = 10_000
 TASK_CUT_RESERVE = 200
@@ -138,11 +137,54 @@ class HumanStepExecutor:
         repo = workflow_human_tasks_repo()
         task = repo.for_step(ctx.step_run_id)
         if task is None:
+            if asks_no_answer(ctx.body):
+                return self._message(ctx, repo)
             opened = self._open(ctx, repo)
             if isinstance(opened, StepFailed):
                 return opened
             task = opened
         return self._outcome(repo, task, ctx)
+
+    def _message(self, ctx: StepContext, repo: Any) -> StepOutcome:
+        from src.workflows import notify
+
+        assignee, problem = assignee_for(ctx)
+        if assignee is None:
+            return StepFailed(error=problem or "no person can get this message")
+        if not _person_is_active(assignee):
+            return StepFailed(error="the person this step is for is no longer active in Agnes")
+        text = task_text(ctx)
+        if text is None:
+            return StepFailed(error="the task text holds a NUL character")
+        parts = ctx.resolved.get("task_parts")
+        whole = len(rendered_task(ctx)) <= MAX_TASK_CHARS
+        sent: dict[str, Any] = {}
+
+        def store(conn: Any) -> None:
+            row, _ = repo.open_in(
+                conn,
+                root_run_id=ctx.root_run_id,
+                run_id=ctx.run_id,
+                step_run_id=ctx.step_run_id,
+                step_name=ctx.step_name,
+                assignee_user_id=assignee,
+                authority_epoch=ctx.authority_epoch,
+                task=text,
+                task_parts=parts if whole and parts_fit(parts, MAX_TASK_CHARS) else None,
+                output_schema={},
+                schema_digest=digest_of({}),
+                expires_at=_now() + approval_ttl(),
+                delivered=True,
+            )
+            sent.update(notice_payload(ctx, row))
+            if not notify.store_in(conn, assignee, sent):
+                raise LookupError("the person this message is for is no longer in Agnes")
+
+        def tell() -> None:
+            if sent:
+                notify.publish(assignee, sent)
+
+        return StepDone(output={}, in_txn=store, after_commit=tell)
 
     def _open(self, ctx: StepContext, repo: Any) -> dict[str, Any] | StepFailed:
         assignee, problem = assignee_for(ctx)
@@ -156,11 +198,10 @@ class HumanStepExecutor:
         schema = answer_schema_of(ctx.body)
         if schema is None:
             return StepFailed(error="a human step's output_schema must describe an object")
-        if not asks_no_answer(ctx.body):
-            try:
-                compile_shorthand(schema)
-            except ShorthandError as exc:
-                return StepFailed(error=f"the output schema is not valid: {exc}")
+        try:
+            compile_shorthand(schema)
+        except ShorthandError as exc:
+            return StepFailed(error=f"the output schema is not valid: {exc}")
         expires = _now() + approval_ttl()
         for limit in (ctx.deadline_at, ctx.run_deadline_at):
             if limit is not None and limit < expires:
@@ -179,7 +220,6 @@ class HumanStepExecutor:
             output_schema=schema,
             schema_digest=digest_of(schema),
             expires_at=expires,
-            delivered=asks_no_answer(ctx.body),
         )
         return row
 
@@ -188,17 +228,7 @@ class HumanStepExecutor:
         if state == "answered":
             return StepDone(output=dict(task["answer"]))
         if state == "delivered":
-            if task["expires_at"] <= _now():
-                if notice_stored(task):
-                    return StepDone(output={})
-                return StepFailed(error="the message could not be put in the person's Inbox")
-            if notify_assignee(ctx, task):
-                return StepDone(output={})
-            return StepWaiting(
-                "delivery",
-                resume_at=min(_now() + timedelta(seconds=MESSAGE_RETRY_SECONDS), task["expires_at"]),
-                detail={"task_id": task["id"]},
-            )
+            return StepDone(output={})
         if state == "open" and task["expires_at"] <= _now():
             if not repo.expire_one(task["id"], _now()):
                 current = repo.get(task["id"])
@@ -214,14 +244,6 @@ class HumanStepExecutor:
             )
         return StepFailed(error=f"the task was {state} before anyone answered it")
 
-    def settled(self, ctx: StepContext) -> StepOutcome | None:
-        from src.repositories import workflow_human_tasks_repo
-
-        task = workflow_human_tasks_repo().for_step(ctx.step_run_id)
-        if task is not None and task["state"] == "delivered" and notice_stored(task):
-            return StepDone(output={})
-        return None
-
     def confirm_stopped(self, ctx: StepContext) -> bool:
         from src.repositories import workflow_human_tasks_repo
 
@@ -234,44 +256,30 @@ class HumanStepExecutor:
         workflow_human_tasks_repo().cancel_for_step(ctx.root_run_id, ctx.step_run_id)
 
 
-def notice_key(task: Mapping[str, Any]) -> str:
-    return f"workflow-task:{task['id']}:{task['state']}"
-
-
-def notice_stored(task: Mapping[str, Any]) -> bool:
-    from src.repositories import notifications_inbox_repo
-
-    try:
-        return notifications_inbox_repo().by_event_key(str(task["assignee_user_id"]), notice_key(task)) is not None
-    except Exception:
-        logger.warning("the Inbox could not be read for workflow task %s", task["id"], exc_info=True)
-        return False
-
-
-def notify_assignee(ctx: StepContext, task: Mapping[str, Any]) -> bool:
+def notice_payload(ctx: StepContext, task: Mapping[str, Any]) -> dict[str, Any]:
     from src.workflows.approvals import notice_context
-    from src.workflows.notify import deliver
 
     label = " (test run)" if ctx.mode == "test" else ""
     context = notice_context(getattr(ctx, "artifact_id", None), task["step_name"])
     message = task["state"] == "delivered"
-    told = deliver(
-        task["assignee_user_id"],
-        {
-            "kind": MESSAGE_KIND if message else TASK_KIND,
-            "title": f"A workflow sent you a message{label}"
-            if message
-            else f"A workflow step waits for your answer{label}",
-            "body": context or f"Step {humanise_step(str(task['step_name']))}",
-            "url": f"/workflow-tasks/{task['id']}",
-            "event_key": notice_key(task),
-            "target_type": TASK_TARGET,
-            "target_id": str(task["id"]),
-        },
-    )
-    if not told:
+    return {
+        "kind": MESSAGE_KIND if message else TASK_KIND,
+        "title": f"A workflow sent you a message{label}"
+        if message
+        else f"A workflow step waits for your answer{label}",
+        "body": context or f"Step {humanise_step(str(task['step_name']))}",
+        "url": f"/workflow-tasks/{task['id']}",
+        "event_key": f"workflow-task:{task['id']}:{task['state']}",
+        "target_type": TASK_TARGET,
+        "target_id": str(task["id"]),
+    }
+
+
+def notify_assignee(ctx: StepContext, task: Mapping[str, Any]) -> None:
+    from src.workflows.notify import deliver
+
+    if not deliver(task["assignee_user_id"], notice_payload(ctx, task)):
         logger.warning("the person could not be told about workflow task %s", task["id"])
-    return told
 
 
 def install_human_executor() -> None:

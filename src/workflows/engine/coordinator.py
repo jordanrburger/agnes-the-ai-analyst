@@ -277,8 +277,6 @@ class Coordinator:
         self._switch = switch
         self.last_output: dict[str, Any] = {}
         self.run_deadline: datetime | None = None
-        self.run_expired: str | None = None
-        self.known_steps: dict[tuple[str, str, str, int], dict[str, Any]] = {}
 
     @property
     def engine(self) -> Any:
@@ -577,13 +575,7 @@ class Coordinator:
             info.run = run
         exhausted = self.time_budget_problem(info)
         if exhausted:
-            if not self.settle_open_steps(root_run_id):
-                return self.conclude(root_run_id, run, S.failed(exhausted, RUN_TIME_LIMIT))
-            self.run_expired = exhausted
-            self.known_steps = {
-                (s["run_id"], s["step_path"], s["branch"], s["iteration"]): s
-                for s in self.engine.steps_for_root(root_run_id)
-            }
+            return self.conclude(root_run_id, run, S.failed(exhausted, RUN_TIME_LIMIT))
         self.run_deadline = self.time_budget_deadline(info)
         result = Walk(self, info).execute()
         return self.conclude(root_run_id, run, result)
@@ -895,40 +887,6 @@ class Coordinator:
         except Exception:
             logger.warning("workflow step %s: the executor could not cancel it", step["step_path"], exc_info=True)
             return False
-
-    def settle_open_steps(self, root_run_id: str) -> bool:
-        settled = False
-        for step in self.engine.open_step_runs(root_run_id):
-            outcome = self.settled_outcome(step)
-            if outcome is None:
-                continue
-            decision = {**(step["decision"] or {}), "settled_after_deadline": True}
-            output = dict(outcome.output or {})
-            settled = (
-                self.engine.finish_step(root_run_id, step["id"], "succeeded", decision, output, fence=self.fence)
-                or settled
-            )
-        return settled
-
-    def settled_outcome(self, step: dict[str, Any]) -> StepDone | None:
-        try:
-            info = self.load_for_cancel(step)
-            body = info.step_bodies.get(step["step_path"]) if info else None
-            if info is None or body is None or _kind_of(body) != "human":
-                return None
-            settled = getattr(self.registry.step_executor("human"), "settled", None)
-            if settled is None:
-                return None
-            context = Walk(self, info).context(
-                step["step_path"], body, "human", Ctx(step["branch"], step["iteration"]), step, {}
-            )
-            outcome = settled(context)
-        except LeaseLost:
-            raise
-        except Exception:
-            logger.warning("workflow step %s: could not check whether it was settled", step["step_path"], exc_info=True)
-            return None
-        return outcome if isinstance(outcome, StepDone) else None
 
     def open_step_stopped(self, step: dict[str, Any]) -> bool:
         try:

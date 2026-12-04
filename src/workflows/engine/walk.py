@@ -56,7 +56,6 @@ from src.workflows.errors import (
     FEATURE_DISABLED,
     NOT_AUTHORIZED,
     NOT_SENT,
-    RUN_TIME_LIMIT,
     WORKFLOW_PAUSED,
     ActivationInactive,
     ActivationReplaced,
@@ -205,10 +204,6 @@ class Walk:
         if self.info.start_step is not None and name == self.info.start_step:
             self.reached = True
         control = next((key for key in CONTROL_KEYS if key in body), None)
-        if self.co.run_expired is not None:
-            known = self.co.known_steps.get((self.run["id"], name, ctx.branch, ctx.iteration))
-            if known is None or (control is None and known["finished_at"] is None):
-                return S.failed(self.co.run_expired, RUN_TIME_LIMIT)
         if control is not None:
             return getattr(self, f"control_{control}")(name, body, ctx, scope)
         leaf = next((key for key in LEAF_KEYS if key in body), None)
@@ -278,8 +273,12 @@ class Walk:
         parent = self.run.get("parent_invocation_key")
         return f"{parent}/{sr['invocation_key']}" if parent else sr["invocation_key"]
 
-    def finish(self, sr: dict[str, Any], state: str, decision: dict[str, Any] | None, output: Any = None) -> bool:
-        return self.repo.finish_step(self.root_id, sr["id"], state, decision, output, fence=self.co.fence)
+    def finish(
+        self, sr: dict[str, Any], state: str, decision: dict[str, Any] | None, output: Any = None, in_txn: Any = None
+    ) -> bool:
+        return self.repo.finish_step(
+            self.root_id, sr["id"], state, decision, output, fence=self.co.fence, in_txn=in_txn
+        )
 
     def blocked_by(self, exc: BaseException) -> Status:
         return S.blocked(str(exc), self.co.after(S.BLOCKED_RECHECK_SECONDS), getattr(exc, "code", None))
@@ -639,7 +638,8 @@ class Walk:
             "cost_usd": str(outcome.cost_usd) if outcome.cost_usd is not None else None,
             "unverified_checks": self.unverified_checks(body),
         }
-        self.finish(sr, "succeeded", done_decision, output)
+        if self.finish(sr, "succeeded", done_decision, output, outcome.in_txn) and outcome.after_commit is not None:
+            outcome.after_commit()
         self.record_step(scope, name, "succeeded", output)
         return S.DONE
 

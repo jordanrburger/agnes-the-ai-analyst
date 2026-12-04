@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 
 from src.repositories.workflow_event_webhooks_pg import EVENT_WAITING, enqueue_run_event_in
 from src.workflows.errors import NotEligible, TaskClosed, new_id
@@ -44,40 +44,73 @@ class WorkflowHumanTasksPgRepository:
     ) -> tuple[dict[str, Any], bool]:
         with self._engine.begin() as conn:
             lock_root(conn, root_run_id)
-            inserted = conn.execute(
-                sa.text(
-                    "INSERT INTO workflow_human_tasks (id, root_run_id, run_id, step_run_id, step_name, "
-                    "assignee_user_id, authority_epoch, task, task_parts, output_schema, schema_digest, expires_at, "
-                    "state) VALUES (:id, :root, :run, :step_run, :step_name, :assignee, :epoch, :task, "
-                    "CAST(:parts AS JSONB), CAST(:schema AS JSONB), :digest, :expires, :state) "
-                    "ON CONFLICT (step_run_id) DO NOTHING RETURNING id"
-                ),
-                {
-                    "id": new_id("wht"),
-                    "root": root_run_id,
-                    "run": run_id,
-                    "step_run": step_run_id,
-                    "step_name": step_name,
-                    "assignee": assignee_user_id,
-                    "epoch": authority_epoch,
-                    "task": task,
-                    "parts": json.dumps(task_parts) if task_parts is not None else None,
-                    "schema": json.dumps(output_schema),
-                    "digest": schema_digest,
-                    "expires": expires_at,
-                    "state": "delivered" if delivered else "open",
-                },
-            ).first()
-            if inserted is not None and not delivered:
-                enqueue_run_event_in(conn, root_run_id, EVENT_WAITING)
-            row = (
-                conn.execute(
-                    sa.text("SELECT * FROM workflow_human_tasks WHERE step_run_id = :step_run"),
-                    {"step_run": step_run_id},
-                )
-                .mappings()
-                .one()
+            return self.open_in(
+                conn,
+                root_run_id=root_run_id,
+                run_id=run_id,
+                step_run_id=step_run_id,
+                step_name=step_name,
+                assignee_user_id=assignee_user_id,
+                authority_epoch=authority_epoch,
+                task=task,
+                output_schema=output_schema,
+                schema_digest=schema_digest,
+                expires_at=expires_at,
+                task_parts=task_parts,
+                delivered=delivered,
             )
+
+    def open_in(
+        self,
+        conn: Connection,
+        *,
+        root_run_id: str,
+        run_id: str,
+        step_run_id: str,
+        step_name: str,
+        assignee_user_id: str,
+        authority_epoch: int,
+        task: str,
+        output_schema: dict[str, Any],
+        schema_digest: str,
+        expires_at: datetime,
+        task_parts: list[dict[str, str]] | None = None,
+        delivered: bool = False,
+    ) -> tuple[dict[str, Any], bool]:
+        inserted = conn.execute(
+            sa.text(
+                "INSERT INTO workflow_human_tasks (id, root_run_id, run_id, step_run_id, step_name, "
+                "assignee_user_id, authority_epoch, task, task_parts, output_schema, schema_digest, expires_at, "
+                "state) VALUES (:id, :root, :run, :step_run, :step_name, :assignee, :epoch, :task, "
+                "CAST(:parts AS JSONB), CAST(:schema AS JSONB), :digest, :expires, :state) "
+                "ON CONFLICT (step_run_id) DO NOTHING RETURNING id"
+            ),
+            {
+                "id": new_id("wht"),
+                "root": root_run_id,
+                "run": run_id,
+                "step_run": step_run_id,
+                "step_name": step_name,
+                "assignee": assignee_user_id,
+                "epoch": authority_epoch,
+                "task": task,
+                "parts": json.dumps(task_parts) if task_parts is not None else None,
+                "schema": json.dumps(output_schema),
+                "digest": schema_digest,
+                "expires": expires_at,
+                "state": "delivered" if delivered else "open",
+            },
+        ).first()
+        if inserted is not None and not delivered:
+            enqueue_run_event_in(conn, root_run_id, EVENT_WAITING)
+        row = (
+            conn.execute(
+                sa.text("SELECT * FROM workflow_human_tasks WHERE step_run_id = :step_run"),
+                {"step_run": step_run_id},
+            )
+            .mappings()
+            .one()
+        )
         return dict(row), inserted is not None
 
     def get(self, task_id: str) -> dict[str, Any] | None:

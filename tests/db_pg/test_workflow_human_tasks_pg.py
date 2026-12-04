@@ -15,7 +15,6 @@ from tests.db_pg.test_artifacts_api_pg import _skip_unless_pg
 from tests.db_pg.test_workflows_engine_pg import (  # noqa: F401
     OTHER,
     OWNER,
-    Clock,
     _artifacts_env,
     _claim_authority_is_not_under_test,
     _fence,
@@ -308,122 +307,34 @@ def test_a_step_with_no_answer_delivers_the_message_and_the_run_goes_on(svc):
         human_tasks.view_task(task["id"], OWNER)
 
 
-def test_a_message_that_could_not_reach_the_inbox_is_tried_again_before_the_step_ends(svc, pg_engine):
-    from src.repositories import notifications_inbox_repo
-
+def test_a_message_and_the_end_of_its_step_are_stored_together_or_not_at_all(svc, pg_engine):
     told = PLAIN.replace('task: "Is the plan fine?"', 'task: "The plan is fine."\n      answer: none')
     _, activation = _save(svc, told)
     root = _root(activation)
     with pg_engine.begin() as conn:
         conn.execute(sa.text("ALTER TABLE notifications RENAME TO notifications_away"))
     try:
-        waiting = _tick(root)
+        refused = _tick(root)
     finally:
         with pg_engine.begin() as conn:
             conn.execute(sa.text("ALTER TABLE notifications_away RENAME TO notifications"))
-    assert not waiting.done and _task(root)["state"] == "delivered"
-    assert _tick(root).state == "succeeded"
-    late = _root(activation)
-    with pg_engine.begin() as conn:
-        conn.execute(sa.text("ALTER TABLE notifications RENAME TO notifications_away"))
-    try:
-        assert not _tick(late).done
-    finally:
-        with pg_engine.begin() as conn:
-            conn.execute(sa.text("ALTER TABLE notifications_away RENAME TO notifications"))
-            conn.execute(
-                sa.text("UPDATE workflow_human_tasks SET expires_at = :t WHERE root_run_id = :r"),
-                {"t": datetime.now(UTC) - timedelta(minutes=1), "r": late},
-            )
-    assert _tick(late).state == "failed"
+    with pg_engine.connect() as conn:
+        rows, told = conn.execute(
+            sa.text(
+                "SELECT (SELECT count(*) FROM workflow_human_tasks WHERE root_run_id = :r), "
+                "(SELECT count(*) FROM notifications WHERE user_id = :u AND kind = 'workflow_message')"
+            ),
+            {"r": root, "u": OTHER},
+        ).one()
+    assert refused.state == "failed" and (rows, told) == (0, 0)
+    assert _steps(root)["ask"]["state"] != "succeeded"
+    again = _root(activation)
+    assert _tick(again).state == "succeeded" and _task(again)["state"] == "delivered"
     with pg_engine.connect() as conn:
         told_once = conn.execute(
             sa.text("SELECT count(*) FROM notifications WHERE user_id = :u AND kind = 'workflow_message'"), {"u": OTHER}
         ).scalar_one()
     assert told_once == 1
-    stored = _root(activation)
-    with pg_engine.begin() as conn:
-        conn.execute(sa.text("ALTER TABLE notifications RENAME TO notifications_away"))
-    try:
-        assert not _tick(stored).done
-    finally:
-        with pg_engine.begin() as conn:
-            conn.execute(sa.text("ALTER TABLE notifications_away RENAME TO notifications"))
-    task = _task(stored)
-    notifications_inbox_repo().add(
-        user_id=OTHER, kind=human_tasks.MESSAGE_KIND, title="t", event_key=human_tasks.notice_key(task)
-    )
-    with pg_engine.begin() as conn:
-        conn.execute(
-            sa.text("UPDATE workflow_human_tasks SET expires_at = :t WHERE id = :id"),
-            {"t": datetime.now(UTC) - timedelta(minutes=1), "id": task["id"]},
-        )
-    assert _tick(stored).state == "succeeded"
-
-
-TELL_THEN_ASK = """
-workflow: tell-then-ask
-goal: "A message, then a question"
-trigger: {manual: true}
-budget: {minutes: 1}
-bindings:
-  checker: {person: wf-other}
-do:
-  - tell:
-      human: $bindings.checker
-      task: "The plan is fine."
-      answer: none
-  - ask:
-      human: $bindings.checker
-      task: "Is the plan fine?"
-"""
-
-
-def _stored_but_not_recorded(root: str, clock: Clock, pg_engine) -> None:
-    from src.repositories import notifications_inbox_repo
-
-    with pg_engine.begin() as conn:
-        conn.execute(sa.text("ALTER TABLE notifications RENAME TO notifications_away"))
-    try:
-        assert not _tick(root, clock=clock).done
-    finally:
-        with pg_engine.begin() as conn:
-            conn.execute(sa.text("ALTER TABLE notifications_away RENAME TO notifications"))
-    notifications_inbox_repo().add(
-        user_id=OTHER, kind=human_tasks.MESSAGE_KIND, title="t", event_key=human_tasks.notice_key(_task(root))
-    )
-
-
-def test_a_message_stored_before_the_run_time_limit_still_counts_after_it(svc, pg_engine):
-    from src.repositories import workflow_runs_repo
-
-    only = TELL_THEN_ASK.split("  - ask:")[0].replace("tell-then-ask", "tell-only")
-    _, activation = _save(svc, only)
-    last = _root(activation)
-    clock = Clock()
-    _stored_but_not_recorded(last, clock, pg_engine)
-    clock.advance_to(clock.now + timedelta(minutes=2))
-    assert _tick(last, clock=clock).state == "succeeded"
-    _, activation = _save(svc, TELL_THEN_ASK)
-    first = _root(activation)
-    clock = Clock()
-    _stored_but_not_recorded(first, clock, pg_engine)
-    clock.advance_to(clock.now + timedelta(minutes=2))
-    assert _tick(first, clock=clock).state == "failed"
-    assert workflow_runs_repo().get(first)["error_code"] == "run_time_limit"
-    assert {path: step["state"] for path, step in _steps(first).items()} == {"tell": "succeeded"}
-    lost = _root(activation)
-    clock = Clock()
-    with pg_engine.begin() as conn:
-        conn.execute(sa.text("ALTER TABLE notifications RENAME TO notifications_away"))
-    try:
-        assert not _tick(lost, clock=clock).done
-    finally:
-        with pg_engine.begin() as conn:
-            conn.execute(sa.text("ALTER TABLE notifications_away RENAME TO notifications"))
-    clock.advance_to(clock.now + timedelta(minutes=2))
-    assert _tick(lost, clock=clock).state == "failed"
-    assert _steps(lost)["tell"]["state"] == "failed"
 
 
 def test_rolling_the_message_state_back_and_forward_keeps_messages_and_cancelled_questions_apart(svc, pg_engine):

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -72,6 +72,8 @@ class StepDone:
     output: Mapping[str, Any] | None = None
     cost_usd: Decimal | None = None
     agent_run_id: str | None = None
+    in_txn: Callable[[Any], None] | None = None
+    after_commit: Callable[[], None] | None = None
 
 
 @dataclass(frozen=True)

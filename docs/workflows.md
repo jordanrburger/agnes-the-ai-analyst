@@ -1005,18 +1005,17 @@ returns `StepWaiting("human")` while the row is open, `StepDone(answer)` once an
 that the sweep resolves once the row is no longer open. A test run assigns the task to the run's initiator.
 With `answer: none` (validator: only `required` or `none`; `none` refuses `output_schema` and `checks`, code
 `invalid_answer`, and gives the step an empty closed output, so `$step.output.<field>` is `unknown_output_field`)
-the same pass stores the row in the state `delivered` (migration `261203_wf_task_delivered` adds it to
-`ck_workflow_human_tasks_state`), sends a `workflow_message` notification that is not in "Needs you" and returns
-`StepDone({})` at once: the run never waits, no `task_waiting` event is queued and the row is neither listed by
-`/api/workflow-tasks` nor answerable (`409`). The assignee still opens it with `GET /api/workflow-tasks/{id}` and
-`/workflow-tasks/<id>`, which shows the text and that no answer is needed.
-The step ends only once the Inbox item is stored: when storing it fails, the step waits (`delivery`) and the next
-pass tries again, every 5 minutes and never later than the row's expiry. At expiry nothing more is written: the step
-ends as done when the Inbox already holds the item (a write that landed before the worker stopped) and fails otherwise. When the run's `budget.minutes` has passed, the tick first settles open message steps whose Inbox item is already
-stored (`HumanStepExecutor.settled`, read-only, `settle_open_steps`): such a step ends as done, and the walk then replays
-finished steps and fails the first step that is not finished with `run_time_limit`, creating no new step rows, so a
-run whose last step was that message succeeds and any other run still ends on its time limit. A person step takes no
-`budget` of its own, so it has no step deadline. The migration's downgrade
+the step returns `StepDone({})` at once with a hook for its finish transaction (`StepDone.in_txn`): the row in the
+state `delivered` (migration `261203_wf_task_delivered` adds it to `ck_workflow_human_tasks_state`), the
+`workflow_message` Inbox item, which is not in "Needs you", and the step's end are written in that one transaction
+(`finish_step`), so no state exists in which the message is delivered and the step is still open, or the step is
+done and the person was not told. When that transaction fails, nothing is stored: a lost database connection is
+retried with the tick like any other (`RETRIED_BY_THE_SWEEP`), any other error fails the run with its reason. The
+live push to the person's open pages happens after the commit (`StepDone.after_commit`) and is best effort. The
+run never waits, no `task_waiting`
+event is queued and the row is neither listed by `/api/workflow-tasks` nor answerable (`409`). The assignee still
+opens it with `GET /api/workflow-tasks/{id}` and `/workflow-tasks/<id>`, which shows the text and that no answer is
+needed. The migration's downgrade
 turns `delivered` rows into `cancelled` and marks them in `idempotency_key`, so upgrading again restores exactly
 those rows and leaves cancelled questions alone. In the editor, choosing *No answer, only a message* on a step that
 has answer fields or checks removes them in the same edit.
