@@ -144,7 +144,7 @@ class WebJourneysPgRepository:
                 "visit_id": e["visit"],
                 "kind": e["kind"],
                 "path": e["path"],
-                "route": route_of(e["path"]),
+                "route": e.get("route") or route_of(e["path"]),
                 "name": e.get("name"),
                 "detail": e.get("detail"),
                 "status": e.get("status"),
@@ -240,6 +240,12 @@ class WebJourneysPgRepository:
                 .all()
             )
         return [dict(r) for r in rows]
+
+    def delete_events_for_user(self, user_id: str) -> int:
+        """Erase one person's browser events."""
+        with self._engine.begin() as conn:
+            result = conn.execute(sa.text("DELETE FROM web_events WHERE user_id = :user_id"), {"user_id": user_id})
+        return result.rowcount or 0
 
     def prune_older_than(self, days: int) -> int:
         """Delete samples older than ``days``. Wired to the daily

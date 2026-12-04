@@ -14,6 +14,7 @@ see, only the aggregate the read endpoint already answers.
 from __future__ import annotations
 
 import logging
+from functools import lru_cache
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Request, Response
@@ -24,6 +25,7 @@ from app.auth.dependencies import get_current_user
 from app.auth.rate_limit import limiter as _rate_limiter
 from app.switches import switch_value
 from src.repositories import RequiresPostgresBackend, use_pg, web_journeys_repo
+from src.repositories.web_journeys_pg import route_of
 
 router = APIRouter(prefix="/api/telemetry", tags=["telemetry"])
 
@@ -118,6 +120,17 @@ def _bare_path(path: str) -> str:
     return path.split("?", 1)[0].split("#", 1)[0] or "/"
 
 
+@lru_cache(maxsize=4096)
+def _route_for(path: str) -> str:
+    from app.web.spa import match_spa_route
+
+    try:
+        matched = match_spa_route(path)
+    except Exception:
+        matched = None
+    return matched[0].path if matched else route_of(path)
+
+
 @router.post("/web-events", status_code=204)
 @_rate_limiter.limit("60/minute")
 def ingest_web_events(
@@ -134,6 +147,8 @@ def ingest_web_events(
     """
     _reject_restricted_principal(user, "record browser activity")
     events = [{**e.model_dump(), "path": _bare_path(e.path)} for e in body.events]
+    for e in events:
+        e["route"] = _route_for(e["path"])
     for e in events:
         if e["kind"] == "error":
             logger.warning(

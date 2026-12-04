@@ -1177,7 +1177,7 @@ the label headers on every request. Aliases and other indirection are left to re
 The browser reports what people do in the web app to the instance, and nothing leaves the instance. `app/web/static/js/client_diag.js` is loaded on every page and posts batches to `POST /api/telemetry/web-events` (at most 50 events per call, 300 per page load, flushed every 5 seconds and when the page is hidden):
 
 - `pageview` when a page loads and whenever the path changes (a query string alone does not count);
-- `action`: `click` on buttons, tabs, menu items and links, `rage_click` for three or more clicks on one element within a second, and `submit` for a form, each named by its test id, aria-label, name, id, link path or short button text;
+- `action`: `click` on buttons, tabs, menu items and links, `rage_click` for three or more clicks on one element within a second, and `submit` for a form, each named by its test id, name, id or link path, and otherwise by the kind of element;
 - `error`: a script error, a rejected promise or a failed request, each distinct one once per page and at most 20 per page load;
 - `timing`: `page_load` once per hard load and `page_time`, the time spent on the previous path.
 
@@ -1189,7 +1189,7 @@ Each event carries a random id for the page load (`visit`), the path without que
 
 **How an admin reads it.** `GET /api/admin/telemetry/web-events?window=1d|7d|30d&user=<email or id>&limit=20` returns the busiest pages, where visits ended, errors, actions (rage clicks first), page load p50/p95 and, with `user`, that person's timeline, newest first. The CLI is `agnes admin telemetry web-events [--window] [--user] [--limit] [--json]`. Each read is audited as `usage.web_events`. Postgres only (typed `501` otherwise).
 
-**What is not recorded.** Session replay, anything typed into a field, the text on a page, query strings and fragments. A click on a button records its label only when it is a short text of the button itself. An element inside `[data-no-track]`, the "Report a problem" dialog, a text area or an editable field is skipped.
+**What is not recorded.** Session replay, anything typed into a field, the text on a page, query strings and fragments. A click never records a label or a visible text, because a label can be a chat title. One visit is one browser tab, so moving between pages with a full reload stays one visit. A request the page cancelled itself is not an error. Deleting an account erases its browser events. An element inside `[data-no-track]`, the "Report a problem" dialog, a text area or an editable field is skipped.
 
 ## Web journey metrics — client-measured, no content, no user id
 

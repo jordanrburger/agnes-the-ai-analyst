@@ -5,7 +5,7 @@
  * Keeps the last 20 errors IN MEMORY for the "Report a problem" dialog
  * (issue_report.js reads window.AgnesDiag.snapshot()), and reports pageviews,
  * clicks, form submits, errors and timings to POST /api/telemetry/web-events.
- * Never reads input values, query strings or page content. See
+ * Never reads input values, query strings, labels or page content. See
  * docs/observability.md -> Browser activity.
  */
 (function () {
@@ -61,7 +61,21 @@
     return out;
   }
 
-  var visit = makeVisit();
+  var VISIT_KEY = "agnes:web-visit";
+
+  function tabVisit() {
+    try {
+      var kept = window.sessionStorage.getItem(VISIT_KEY);
+      if (kept && /^[A-Za-z0-9_-]{8,40}$/.test(kept)) return kept;
+      var made = makeVisit();
+      window.sessionStorage.setItem(VISIT_KEY, made);
+      return made;
+    } catch (e) {
+      return makeVisit();
+    }
+  }
+
+  var visit = tabVisit();
 
   function currentPath() {
     return trunc(location.pathname || "/", LIMIT);
@@ -173,6 +187,7 @@
           return res;
         },
         function (err) {
+          if (err && err.name === "AbortError") throw err;
           push({
             ts: new Date().toISOString(),
             kind: "fetch",
@@ -245,15 +260,12 @@
   }
 
   function describe(el) {
-    var d = el.getAttribute("data-testid") || el.getAttribute("aria-label") || el.getAttribute("name") || el.id || "";
+    var d = el.getAttribute("data-testid") || el.getAttribute("name") || el.id || "";
     if (!d && el.tagName === "A") {
       var p = hrefPath(el);
       if (p) d = "link " + p;
     }
-    if (!d && el.tagName === "BUTTON") {
-      var t = (el.textContent || "").replace(/\s+/g, " ").trim();
-      if (t && t.length <= 40) d = t;
-    }
+    if (!d) d = (el.getAttribute("role") || el.tagName || "").toLowerCase();
     return trunc(d, LIMIT);
   }
 
@@ -285,7 +297,7 @@
   function onSubmit(e) {
     var f = e.target;
     if (!f || !f.getAttribute || ignored(f)) return;
-    var d = f.getAttribute("aria-label") || f.getAttribute("name") || f.id || "";
+    var d = f.getAttribute("name") || f.id || "";
     if (!d) {
       try {
         d = new URL(f.getAttribute("action") || location.href, location.href).pathname;

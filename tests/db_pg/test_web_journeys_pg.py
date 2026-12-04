@@ -175,3 +175,13 @@ def test_prune_older_than_removes_old_web_events(repo):
     assert repo.prune_older_than(90) == 1
     rows = repo.user_timeline("u1", datetime.now(UTC) - timedelta(days=365))
     assert [r["path"] for r in rows] == ["/new"]
+
+
+def test_delete_events_for_user_erases_only_that_person(repo):
+    event = {"kind": "pageview", "path": "/chat", "visit": "visit-erase-0001"}
+    repo.record_events("u-erased", [event, {**event, "route": "/library/{slug}", "path": "/library/finance"}])
+    repo.record_events("u-kept", [event])
+    assert repo.delete_events_for_user("u-erased") == 2
+    since = datetime.now(UTC) - timedelta(days=1)
+    assert repo.user_timeline("u-erased", since) == []
+    assert len(repo.user_timeline("u-kept", since)) == 1

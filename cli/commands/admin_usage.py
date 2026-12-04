@@ -1041,19 +1041,20 @@ def web_events(
             continue
         for r in rows:
             nums = " ".join(f"{c} {r.get(c, 0)}" for c in counts)
-            typer.echo(f"  {str(r.get(label) or '-')[:60]:<60} {nums}  {extra(r)}".rstrip())
+            typer.echo(f"  {terminal_plain(r.get(label) or '-')[:60]:<60} {nums}  {terminal_plain(extra(r))}".rstrip())
 
     target = data.get("user")
     if target:
         typer.echo("")
-        typer.echo(f"Timeline of {target.get('email') or target.get('id')} (newest first):")
+        typer.echo(f"Timeline of {terminal_plain(target.get('email') or target.get('id'))} (newest first):")
         timeline = data.get("timeline") or []
         if not timeline:
             typer.echo("  (no events in this window)")
         for ev in timeline:
-            what = " ".join(str(x) for x in (ev.get("name"), ev.get("detail")) if x)
+            what = terminal_plain(" ".join(str(x) for x in (ev.get("name"), ev.get("detail")) if x))
             dur = f" {_ms(ev.get('duration_ms'))} ms" if ev.get("duration_ms") is not None else ""
-            typer.echo(f"  {ev.get('recorded_at')}  {ev.get('kind'):<9} {ev.get('path')}  {what}{dur}".rstrip())
+            path = terminal_plain(ev.get("path"))
+            typer.echo(f"  {ev.get('recorded_at')}  {terminal_plain(ev.get('kind')):<9} {path}  {what}{dur}".rstrip())
     for note in data.get("notes") or []:
         typer.echo("")
         typer.echo(f"  note: {note}")

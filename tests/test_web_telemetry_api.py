@@ -261,3 +261,9 @@ def test_web_events_refuse_a_restricted_principal():
 
     client.app.dependency_overrides[get_current_user] = _restricted
     assert client.post(EVENTS, json={"events": [_event()]}).status_code == 403
+
+
+def test_a_named_page_is_one_route_whatever_its_slug():
+    from app.api.web_telemetry import _route_for
+
+    assert _route_for("/library/finance") == _route_for("/library/marketing")
