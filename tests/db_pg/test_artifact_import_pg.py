@@ -2089,3 +2089,10 @@ def test_an_archive_naming_a_sheet_version_is_refused_before_anything_is_written
     detail = _refused(c, tok, _rewrite(archive, as_sheet), "archive_invalid")
     assert detail["reason"] == "unsupported" and detail["member"] == "revisions[home:v1]"
     assert set(fake_store.objects) == keys
+
+
+def test_an_archived_file_name_is_restored_as_stored():
+    from src.artifacts import assets
+
+    assert assets.stored_filename("report%0A.pdf") == "report%0A.pdf"
+    assert assets.stored_filename("report%2520final.pdf") == "report%2520final.pdf"

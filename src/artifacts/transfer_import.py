@@ -386,7 +386,7 @@ def _check_assets(manifest: Manifest) -> None:
         if asset.size == 0:
             raise ArchiveInvalid(f"asset {asset.id[:12]} is empty", reason="unstorable", member=asset.path)
         if asset.filename is not None:
-            _guard(asset.path, asset_service.clean_filename, asset.filename)
+            _guard(asset.path, asset_service.stored_filename, asset.filename)
     if len(manifest.assets) > configured["max_assets_per_artifact"]:
         raise ArtifactError(
             "asset_count_exceeded",
@@ -1004,7 +1004,7 @@ class _Replay:
                     artifact_id=self.artifact_id,
                     actor_id=self.ctx.owner_user_id,
                     spool=spool,
-                    filename=asset_service.clean_filename(entry.filename),
+                    filename=asset_service.stored_filename(entry.filename),
                     authorize=self.authorize,
                     store=self.svc.store,
                     assets=repo,
