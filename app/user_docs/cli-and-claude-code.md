@@ -1,7 +1,7 @@
 ---
 title: The {{ brand }} CLI and Claude Code
 summary: Install the agnes command-line tool, work with your data from Claude Code, and keep your workspace up to date.
-section: Using Agnes in your tools
+section: Using {{ brand }} in your tools
 order: 20
 ---
 

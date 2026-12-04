@@ -470,14 +470,19 @@ class UserGroupMembersRepository:
         Deactivated accounts are left out. Every requested id is present in
         the result (empty list when the group has no active members).
         """
+        return self._member_ids_by_group(group_ids, " AND COALESCE(u.active, TRUE)")
+
+    def list_member_ids_by_group(self, group_ids: List[str]) -> Dict[str, List[str]]:
+        return self._member_ids_by_group(group_ids, "")
+
+    def _member_ids_by_group(self, group_ids: List[str], active_filter: str) -> Dict[str, List[str]]:
         ids = [str(g) for g in dict.fromkeys(group_ids) if g]
         if not ids:
             return {}
         placeholders = ",".join("?" for _ in ids)
         rows = self.conn.execute(
             "SELECT m.group_id, m.user_id FROM user_group_members m "  # noqa: S608
-            f"JOIN users u ON u.id = m.user_id WHERE m.group_id IN ({placeholders}) "
-            "AND COALESCE(u.active, TRUE)",
+            f"JOIN users u ON u.id = m.user_id WHERE m.group_id IN ({placeholders}){active_filter}",
             ids,
         ).fetchall()
         out: Dict[str, List[str]] = {g: [] for g in ids}

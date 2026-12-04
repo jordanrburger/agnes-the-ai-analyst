@@ -29,7 +29,7 @@ values could be ones some people cannot see. Write the model for such a table by
 
 ## Let the drafter read a table
 
-Choose **Let the drafter read it** and confirm. Agnes grants the `Semantic
+Choose **Let the drafter read it** and confirm. {{ brand }} grants the `Semantic
 drafter` group the smallest Data Package that holds the table, so the drafter
 can read every table in that package. The next sweep drafts the table, and
 the draft waits for review like any other proposal. From the command line:
@@ -37,5 +37,5 @@ the draft waits for review like any other proposal. From the command line:
 
 The grant is recorded in the audit log and shows on the
 [Access](/admin/access) page, where you can revoke it. Keep people out of the
-`Semantic drafter` group: Agnes refuses to grant it a package while anyone
+`Semantic drafter` group: {{ brand }} refuses to grant it a package while anyone
 else is a member.

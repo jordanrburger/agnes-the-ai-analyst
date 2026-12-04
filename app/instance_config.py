@@ -2209,6 +2209,12 @@ def with_brand(text: str, *, html: bool = False) -> str:
     return text.replace(BRAND_PLACEHOLDER, brand)
 
 
+def fix_brand_articles(text: str, brand: str) -> str:
+    article = "n" if brand[:1].lower() in "aeiou" else ""
+    pattern = re.compile(rf"\b([Aa])n? (?={re.escape(brand)}\b)")
+    return pattern.sub(lambda m: f"{m.group(1)}{article} ", text)
+
+
 def with_brand_deep(value: Any) -> Any:
     if isinstance(value, str):
         return with_brand(value)
@@ -2350,7 +2356,9 @@ def get_ssrf_allowed_hosts() -> frozenset[str]:
     + initial-workspace clone URLs, the Keboola ``stack_url`` in the configure
     wizard, and the URL-bearing server-config fields checked by
     ``_validate_urls_in_patch`` (``data_source.keboola.stack_url``,
-    ``marketplace.curators_url``).
+    ``marketplace.curators_url``). The SSO issuer check and the outbound MCP
+    OAuth client (discovery, registration, token exchange and refresh, and
+    the manual client endpoints) honour the same list, per host.
 
     The motivating case is an organization hosting its git behind an internal
     GitHub Enterprise / GitLab on a private network — a legitimate clone target

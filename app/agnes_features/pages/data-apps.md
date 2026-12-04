@@ -1,8 +1,8 @@
 # Data apps
 
-**In Agnes:** Apps
+**In {{ brand }}:** Apps
 
-Describe a dashboard, form or internal tool in chat, and Agnes builds it, hosts it next to your data and opens it only to the people you choose.
+Describe a dashboard, form or internal tool in chat, and {{ brand }} builds it, hosts it next to your data and opens it only to the people you choose.
 
 > **Status:** Admin turns on [data_apps]
 
@@ -15,14 +15,14 @@ Monday, filter, click into an account, or submit data of its own.
 Building that as a separate tool means hosting it, wiring up sign-in and
 keeping a copy of the data in step with the company's access rules.
 
-A **data app** is a small web application that Agnes hosts next to the data.
-You describe it in chat, Agnes writes the code and shows a live preview, and
+A **data app** is a small web application that {{ brand }} hosts next to the data.
+You describe it in chat, {{ brand }} writes the code and shows a live preview, and
 you publish when it looks right. The app has its own address, uses the same
-sign-in as Agnes, and opens only for the people you share it with.
+sign-in as {{ brand }}, and opens only for the people you share it with.
 
 **Scenario.** A customer success lead asks: "Build a dashboard of weekly
 active customers by region, with a date filter and a table of the top 20
-accounts." Agnes opens a draft in a preview beside the chat. She asks for a
+accounts." {{ brand }} opens a draft in a preview beside the chat. She asks for a
 stacked bar chart and a CSV download, checks one figure against a report she
 trusts, and says "publish". She shares it with the Customer Success group in
 **Viewer** mode, so each manager sees only the accounts they may see.
@@ -38,20 +38,20 @@ and approve, with versions and decisions, publish an
 Badges describe each capability once data apps are on for your instance.
 
 **Build from chat** · Available — Describe the data, the audience and the
-interactions. Agnes writes the code, starts it and shows a live preview in
+interactions. {{ brand }} writes the code, starts it and shows a live preview in
 the conversation.
 
-**Draft, then publish** · Available — Agnes always works on a draft. Nothing
+**Draft, then publish** · Available — {{ brand }} always works on a draft. Nothing
 reaches the live app until you say "publish", in this conversation or a
 later one.
 
 **Share with the right people** · Available — Only you, specific groups, or
-everyone. Change it on the app's page or ask Agnes in chat.
+everyone. Change it on the app's page or ask {{ brand }} in chat.
 
 **Choose whose access the app uses** · Available — **Owner** mode (the
 default) shows everyone what your access allows: sharing the app publishes
 that view. **Viewer** mode shows each person at most what both they and you
-may see. Agnes warns before you share an owner-mode app broadly. Viewer mode
+may see. {{ brand }} warns before you share an owner-mode app broadly. Viewer mode
 needs Postgres app-state.
 
 **Collect data in app-owned tables** · Available — A form or survey app saves
@@ -63,7 +63,7 @@ Postgres app-state.
 shows a short "starting" page and the app loads by itself.
 
 **Link apps that run elsewhere** · Available — List a BI report or an
-existing internal tool in the Library with the same sharing controls. Agnes
+existing internal tool in the Library with the same sharing controls. {{ brand }}
 hosts nothing for a linked app.
 
 **Find apps in the Library** · Available — Apps you own and apps shared with
@@ -79,7 +79,7 @@ edit it locally, push and deploy.
 path: /chat
 state: conversation where Agnes built a dashboard draft; preview pane open beside the chat showing a chart and a table
 crop: full chat area including the preview pane
-caption: Agnes builds a draft and shows it live in the conversation before anything is published.
+caption: {{ brand }} builds a draft and shows it live in the conversation before anything is published.
 ```
 
 ```screenshot
@@ -136,14 +136,14 @@ link from its page.
 ```diagram
 title: Hosted data app
 kind: flow
-nodes: Author (chat, CLI); Agnes API (registry, git); App git repository; Apps runner; App container; Ingress proxy; Viewer; Agnes data API
-edges: Author -> App git repository: push code; Author -> Agnes API: deploy; Agnes API -> Apps runner: container spec; Apps runner -> App container: start, stop, sleep; Viewer -> Ingress proxy: https://<slug>.<apps-domain>/; Ingress proxy -> App container: request + signed viewer header; App container -> Agnes data API: queries with owner token or viewer token
-caption: Agnes keeps the registry and the code; a separate runner starts the container; every visit passes an access-checked proxy.
+nodes: Author (chat, CLI); {{ brand }} API (registry, git); App git repository; Apps runner; App container; Ingress proxy; Viewer; {{ brand }} data API
+edges: Author -> App git repository: push code; Author -> {{ brand }} API: deploy; {{ brand }} API -> Apps runner: container spec; Apps runner -> App container: start, stop, sleep; Viewer -> Ingress proxy: https://<slug>.<apps-domain>/; Ingress proxy -> App container: request + signed viewer header; App container -> {{ brand }} data API: queries with owner token or viewer token
+caption: {{ brand }} keeps the registry and the code; a separate runner starts the container; every visit passes an access-checked proxy.
 ```
 
 **Registry and code.** Each app is a row in the `data_apps` registry (owner,
 repository, limits, sleep state). A hosted app's code lives in a git
-repository Agnes keeps for it, or in an external repository Agnes clones.
+repository {{ brand }} keeps for it, or in an external repository {{ brand }} clones.
 The app follows the runtime and repository layout of Keboola's Data Apps
 (`keboola-config/`), so a Python or JavaScript app such as a Flask or Dash
 dashboard, or a static single-page app, runs as is.
@@ -151,14 +151,14 @@ dashboard, or a static single-page app, runs as is.
 **Deploy.** Deploying moves the app's live branch to the latest commit,
 builds a container spec and hands it to the **apps runner**, a separate
 service and the only process allowed to start containers. It accepts only an
-allowlisted image and fixed mounts. In chat, Agnes builds on a draft branch
+allowlisted image and fixed mounts. In chat, {{ brand }} builds on a draft branch
 and shows it through a short-lived, per-app preview grant; publishing moves
 the draft's code to the live app.
 
 **Address and isolation.** Each app is served from its own origin,
 `https://<slug>.<subdomain_base>/`, and that is the URL `agnes app open`
 prints and the app's page links to. Apps run author-written JavaScript, so
-on the main Agnes origin they would share the viewer's session; Agnes
+on the main {{ brand }} origin they would share the viewer's session; {{ brand }}
 therefore refuses to serve `/apps/<slug>/` on the main origin
 (`403 data_app_same_origin_disabled`). Two exceptions: the in-chat preview,
 and an operator who sets `data_apps.allow_same_origin` for trusted authors
@@ -168,11 +168,11 @@ in `app/switches.py`: the operator enables the `apps` Compose profile, sets
 settings section is locked in `/admin/server-config`.
 
 **Access.** Every request passes an ingress proxy that checks the viewer's
-access like any other Agnes resource and wakes a sleeping app. An
+access like any other {{ brand }} resource and wakes a sleeping app. An
 idle-reaper job puts unused apps back to sleep.
 
 **Identity and data.** The proxy adds a signed `X-Agnes-Viewer` header (who
-is looking, valid 5 minutes). The app reads Agnes data as an API client,
+is looking, valid 5 minutes). The app reads {{ brand }} data as an API client,
 never from mounted files. In **Owner** mode it uses a token scoped to the
 owner, rotated on every deploy. In **Viewer** mode the proxy also adds a
 short-lived viewer token; access is the owner's grants intersected with the
@@ -254,7 +254,7 @@ declares under `/api/data-apps/{slug}/jobs` (`POST .../jobs/{name}/runs` starts
 one now, `GET .../runs` lists its runs). Sharing goes through
 `/api/sharing/data_app/{slug}`.
 
-**MCP** (Agnes MCP connector and the chat sandbox): `data_app_create`,
+**MCP** ({{ brand }} MCP connector and the chat sandbox): `data_app_create`,
 `data_app_create_draft`, `data_app_preview`, `data_app_deploy`,
 `data_app_get`, `data_app_logs`, `data_app_share`, `data_app_share_get`,
 `data_app_set_data_identity`, `data_app_table_declare`,
@@ -276,7 +276,7 @@ one now, `GET .../runs` lists its runs). Sharing goes through
   the same item and the app can close it.
 - **Authoring skills** — the built-in `data-app-builder` plugin (skills
   `dataapp-development`, `agnes-data-apps-extras`) teaches Claude Code and
-  other assistants to build and deploy Agnes data apps.
+  other assistants to build and deploy {{ brand }} data apps.
 - **Linked apps** — catalogue any external tool next to hosted apps, with
   the same sharing.
 
@@ -288,7 +288,7 @@ No further data-app work is recorded as designed and not yet shipped.
 
 - User guide: [Data apps](/documentation/data-apps)
 - [Which should I use?](/features#which) — chat, agent, artifact or data app
-- [Chat with Agnes](/features/ask-agnes) — the chat that builds and previews apps
+- [Chat with {{ brand }}](/features/ask-agnes) — the chat that builds and previews apps
 - [Company data and access](/features/company-data) — data packages and the catalog apps read from
 - [Publish and collaborate](/features/artifacts) — when you need a document with versions, comments and decisions
 - [Skills and plugins](/features/skills-and-plugins) — the `data-app-builder` plugin

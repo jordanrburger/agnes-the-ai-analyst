@@ -58,6 +58,7 @@ from app.instance_config import (
     get_admin_apps_status_marks_enabled,
     get_agent_profiles_enabled,
     get_agnes_features_enabled,
+    get_artifact_viewer_enabled,
     get_artifacts_apps_merged_enabled,
     get_contribute_skill_enabled,
     get_agent_data_app_access_enabled,
@@ -1982,6 +1983,8 @@ def page_skeleton(path: str, user_id: str | None = None) -> Markup:
         kind = skeletons["routes"].get(_ROUTE_PARAM.sub(r"$\1", path), "page")
         if kind == "home" and not _home_focus_enabled(user_id):
             kind = "home-classic"
+        if kind == "artifact":
+            kind = "viewer" if get_artifact_viewer_enabled() else "detail"
         return Markup(skeletons["kinds"].get(kind) or skeletons["kinds"]["page"])
     except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError):
         return Markup("")
@@ -2185,10 +2188,14 @@ def literal_siblings_map(app: Any, routes: Iterable[SpaRoute]) -> dict[str, list
     return cached[1]
 
 
+def branded_route_title(title: str) -> str:
+    return title.replace("{{ brand }}", get_instance_brand_short())
+
+
 def _route_entry(route: SpaRoute, siblings: Mapping[str, list[str]]) -> dict[str, Any]:
     entry: dict[str, Any] = {"path": route.path, "spa": route.spa or switched_on(route), "chrome": route.chrome}
     if route.title:
-        entry["title"] = route.title
+        entry["title"] = branded_route_title(route.title)
     if route.sheet:
         entry["sheet"] = True
     if route.full_width:
@@ -2763,7 +2770,7 @@ def render_shell(
         ctx.update(
             spa_react_chrome=react_chrome,
             spa_admin_styles=react_chrome,
-            spa_title=route.title or route.path,
+            spa_title=branded_route_title(route.title) if route.title else route.path,
             spa_stylesheets=list(route.stylesheets),
             spa_sheet=route.sheet,
             spa_full_width=route.full_width or chrome != route.chrome or full_width_under_knowledge(route.path),

@@ -138420,6 +138420,18 @@
             "description": "Connections that run with the owner's login only: the sentence to show about it, whose account it uses, or that it fails on the owner's side.",
             "title": "Acts As Sentence"
           },
+          "deleted": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Connections only: an admin deleted the connection, so the agent cannot use it until it is removed from the agent.",
+            "title": "Deleted"
+          },
           "display_name": {
             "anyOf": [
               {
@@ -336913,7 +336925,7 @@
     },
     "/api/v1/chat-connections/{source_id}/agent": {
       "delete": {
-        "description": "Undo of the PUT: the chat's agent stops using the connection. Owner only (`403 not_agent_owner`). Takes\n`?agent=` like the PUT.",
+        "description": "Undo of the PUT: the chat's agent stops using the connection. Owner only (`403 not_agent_owner`). Takes\n`?agent=` like the PUT. Removes only that connection, also one an admin deleted or no longer shares with the\nowner, and leaves the agent's other access as it is. With `?agent=` it is plain agent management, like\n`PUT /api/v1/agents/{agent_id}`, so it works whether or not agent chat setup is available; with `?session=`\nit needs agent chat setup like the rest of this router.",
         "operationId": "detach_chat_connection_api_v1_chat_connections__source_id__agent_delete",
         "parameters": [
           {

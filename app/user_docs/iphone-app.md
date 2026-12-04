@@ -1,7 +1,7 @@
 ---
 title: The {{ brand }} app for iPhone
 summary: Talk to your agents from your iPhone, see what needs you, get notified, read artifacts and open apps - sign in to this server, open a conversation or a topic, answer approvals and stop an answer.
-section: Using Agnes in your tools
+section: Using {{ brand }} in your tools
 order: 26
 requires: agent_conversations
 ---
@@ -400,7 +400,7 @@ anything, the right side offers the artifact you opened last. With the iPhone Du
 
 Choose an artifact to read it in the app. The menu with the list icon switches
 between its **Home Page** and its other Pages, and the **More** menu shares its
-reader link, opens it in Safari and, if saved copies are allowed, saves it on the phone. Ask Agnes,
+reader link, opens it in Safari and, if saved copies are allowed, saves it on the phone. Ask {{ brand }},
 editing and sharing settings stay on the web; comments are described below.
 A link to another artifact, in an agent's answer or inside an artifact,
 opens that artifact in the app, on the Page, version and section it points

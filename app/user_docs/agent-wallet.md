@@ -1,7 +1,7 @@
 ---
 title: Agent Wallet
 summary: Let an agent pay for a paywalled data service from the company wallet, within a budget you set. Experimental.
-section: Building with Agnes
+section: Building with {{ brand }}
 order: 40
 requires: wallet
 ---
@@ -211,7 +211,7 @@ The Overview separates what needs a person from what only informs.
   reconciliation, a Balance Shortfall, an RPC that points at the wrong chain, a paid Purchased
   Access that was not delivered, a low Purchased Access balance. {{ brand }}
   resolves it by itself once the state recovers, and records "Resolved
-  automatically" with the reason; the notice log shows the resolver as "Agnes
+  automatically" with the reason; the notice log shows the resolver as "{{ brand }}
   (automatic)". Only a successful reading counts: a balance that could not be
   read never clears a low-balance notice. If the same problem comes back, a new
   notice is raised.
@@ -756,7 +756,7 @@ A refusal names its reason and nothing was paid; do not repeat the same call.
 |---|---|
 | `wallet_disabled`, `wallet_not_configured`, `wallet_frozen` | The wallet is off, has no key or RPC yet, or is frozen. |
 | `wallet_halted` | Reconciliation stopped on a chain mismatch; an admin must check the chain and resume it. |
-| `chain_unavailable` | The wallet's own chain endpoint points at another network (a 402 refusal) or could not be reached (a 503). Either way it is an Agnes-side failure and the purchase was released before payment; a same-key retry answers `purchase_released (chain_unavailable)`. |
+| `chain_unavailable` | The wallet's own chain endpoint points at another network (a 402 refusal) or could not be reached (a 503). Either way it is an {{ brand }}-side failure and the purchase was released before payment; a same-key retry answers `purchase_released (chain_unavailable)`. |
 | `signing_unavailable` | The wallet's signing key does not match its operating address (a 503). The purchase was released before payment; an admin checks the wallet key. |
 | `wallet_requires_agent` | The call does not come from an agent working for the calling person: no agent, a shared chat joined as a participant, or a session working for someone else. |
 | `no_active_mandate`, `mandate_exhausted` | No budget for this agent, or it is used up. |

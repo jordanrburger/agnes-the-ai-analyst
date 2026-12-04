@@ -21,7 +21,7 @@ directory sync fills what is still empty. An empty value means unknown, so the
 next source fills it, unless an admin set that source to hold the field even
 when empty.
 
-Everywhere People names a person it uses one name: the name on their Agnes
+Everywhere People names a person it uses one name: the name on their {{ brand }}
 account, else the name the directory has for them (an import, the identity
 provider or an admin's correction), else their email.
 
@@ -30,7 +30,7 @@ provider or an admin's correction), else their email.
 One page, three tabs under the title **People**: **Team**, **Whole tree** and
 **List**. Team and Whole tree are the two shapes of the Org chart; the List is
 the same people as a table. People opens first on **Team**, on your own team,
-while **Whole tree** and **List** open on the whole company. Agnes remembers whether you last used the Org chart or the List in this
+while **Whole tree** and **List** open on the whole company. {{ brand }} remembers whether you last used the Org chart or the List in this
 browser (the Org chart opens as Team), and a phone always opens the List.
 Switching tabs keeps your choices, the unit and the person you were looking
 at, but not the words you typed in the search. **Team** shows one team at a
@@ -327,7 +327,7 @@ many people their agents helped in the last ninety days. Below it:
   under another agent, which one. Agents only they can use are neither named
   nor counted.
 - **Capabilities**: what colleagues have confirmed they helped with.
-- **Also owns in Agnes**, when there is something to show: what the records say they own
+- **Also owns in {{ brand }}**, when there is something to show: what the records say they own
   that you can see, such as a metric they are the owner of or a knowledge domain they decide
   for. A metric or domain you have no access to is not listed. This is read from those
   records, not edited here.
@@ -349,7 +349,7 @@ the value you think is right; you hear back in your Inbox when they apply or
 decline it. A manager is given by email address. Reporting the same thing again
 while your first report is still open does not make a second one. You can send
 ten reports a day. When a report is about someone who has a manager in the
-directory, the manager (including one linked to an Agnes account under another email) gets it first as an Inbox item and can press
+directory, the manager (including one linked to an {{ brand }} account under another email) gets it first as an Inbox item and can press
 **Confirm**; the admins then see "Confirmed by ‹manager›" on the report. The
 manager sees your name and the value you propose; only the admins read your
 note. You cannot confirm a report you sent yourself. Confirming changes nothing
@@ -482,7 +482,7 @@ At the end of a run or a chat in which an agent did something concrete for the
 person it works for, it can record one line saying so. That person gets an
 Inbox item, **Did ‹agent› help you?**, with the line the agent wrote and the
 buttons **Yes**, **Not really** and a hide mark. Work someone did for you that
-Agnes noticed on its own asks the same question in the same words, so there is
+{{ brand }} noticed on its own asks the same question in the same words, so there is
 one kind of "did it help" item.
 
 - **Yes** confirms it. The agent owner's card then counts you among the people
@@ -517,17 +517,17 @@ owner does the same on the agent's page. The command line does the same with
 `agnes capabilities`.
 
 When someone received work from a person or an agent that declared a
-Capability, Agnes asks them in their Inbox: **Did ‹name› help you?** **Yes**
+Capability, {{ brand }} asks them in their Inbox: **Did ‹name› help you?** **Yes**
 confirms it, **Not really** closes the question, and **This is about…** picks
 which of the holder's Capabilities the work was. You are asked only about
 people and agents who declared something, at most two questions every six
 hours, and never twice about the same piece of work.
 
-The work that counts is what Agnes already records: a Help Record you
+The work that counts is what {{ brand }} already records: a Help Record you
 confirmed, an artifact you read that someone else made, an Agent Question
 someone answered for you, a delegation it served,
 memory someone taught, a certification someone resolved, and a thumbs-up on an
-agent's answer. Agnes never reads a conversation to find them; it looks only at
+agent's answer. {{ brand }} never reads a conversation to find them; it looks only at
 who did what, and when.
 
 When people have confirmed help that fits no declared Capability, the holder

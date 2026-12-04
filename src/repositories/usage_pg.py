@@ -33,6 +33,7 @@ from src.repositories.usage import (
     _ACTIVE_FROM_TOKEN_GROUPS,
     _ACTIVITY_BY_DAY,
     _ACTIVITY_ROLLUP,
+    _ACTIVITY_STRIP,
     _HOME_SESSIONS,
     _TOKEN_GROUPS,
     _activity_days,
@@ -395,7 +396,8 @@ class UsagePgRepository:
                 {"cutoff": cutoff, "lim": limit},
             ).fetchall()
         return [
-            {"client": r[0] or None, "tool_calls": int(r[1]), "users": int(r[2]), "failed": int(r[3] or 0)} for r in rows
+            {"client": r[0] or None, "tool_calls": int(r[1]), "users": int(r[2]), "failed": int(r[3] or 0)}
+            for r in rows
         ]
 
     def summary_dau(self, start_date: date) -> dict[date, int]:
@@ -412,14 +414,34 @@ class UsagePgRepository:
             ).fetchall()
         return {r[0]: int(r[1]) for r in rows}
 
+    _TURN_FALLBACK_ARM = f"""UNION ALL
+    SELECT
+        w.session,
+        t.day,
+        t.model,
+        t.turns,
+        t.placed,
+        t.input_tokens,
+        t.output_tokens,
+        t.cache_read_tokens,
+        t.cache_creation_tokens,
+        t.long_prompt_input_tokens,
+        t.long_prompt_output_tokens,
+        t.long_prompt_cache_read_tokens,
+        t.long_prompt_cache_creation_tokens,
+        t.prompts
+    FROM windowed w
+    CROSS JOIN LATERAL (
+        SELECT model, {TURN_DAY_AGGREGATES}
+        FROM usage_turns
+        WHERE usage_turns.session_file = w.turn_key
+            AND (usage_turns.user_id IS NULL OR usage_turns.user_id = w.user_id)
+        GROUP BY 1, 2
+    ) t
+    WHERE NOT EXISTS (SELECT 1 FROM usage_turn_days r WHERE r.session_file = w.turn_key)
+    """
+
     _ACTIVE_SESSION_DAYS = f"""
-        shared_keys AS (
-            SELECT {_TURN_KEY} AS turn_key
-            FROM usage_session_summary
-            WHERE user_id IS NOT NULL AND (session_file NOT LIKE '%/%' OR session_file LIKE '%/chat-%.jsonl')
-            GROUP BY 1
-            HAVING COUNT(*) > 1
-        ),
         owned AS (
             SELECT
                 user_id,
@@ -436,10 +458,17 @@ class UsagePgRepository:
                 COALESCE(cache_creation_tokens, 0) AS cache_creation_tokens,
                 {_TOKENS_SUM} AS tokens
             FROM usage_session_summary
-            WHERE user_id IS NOT NULL {{user_filter}}
+            WHERE user_id IS NOT NULL {{user_filter}} {{session_filter}}
         ),
         windowed AS (
             SELECT * FROM owned WHERE GREATEST(started_at, COALESCE(ended_at, started_at)) >= :since {{until_filter}}
+        ),
+        shared_keys AS (
+            SELECT {_TURN_KEY} AS turn_key
+            FROM usage_session_summary
+            WHERE user_id IS NOT NULL AND (session_file NOT LIKE '%/%' OR session_file LIKE '%/chat-%.jsonl'){{shared_scope}}
+            GROUP BY 1
+            HAVING COUNT(*) > 1
         ),
         turn_days AS (
             SELECT
@@ -459,31 +488,7 @@ class UsagePgRepository:
                 r.prompts
             FROM windowed w
             JOIN usage_turn_days r ON r.session_file = w.turn_key AND (r.user_id IS NULL OR r.user_id = w.user_id)
-            UNION ALL
-            SELECT
-                w.session,
-                t.day,
-                t.model,
-                t.turns,
-                t.placed,
-                t.input_tokens,
-                t.output_tokens,
-                t.cache_read_tokens,
-                t.cache_creation_tokens,
-                t.long_prompt_input_tokens,
-                t.long_prompt_output_tokens,
-                t.long_prompt_cache_read_tokens,
-                t.long_prompt_cache_creation_tokens,
-                t.prompts
-            FROM windowed w
-            CROSS JOIN LATERAL (
-                SELECT model, {TURN_DAY_AGGREGATES}
-                FROM usage_turns
-                WHERE usage_turns.session_file = w.turn_key
-                    AND (usage_turns.user_id IS NULL OR usage_turns.user_id = w.user_id)
-                GROUP BY 1, 2
-            ) t
-            WHERE NOT EXISTS (SELECT 1 FROM usage_turn_days r WHERE r.session_file = w.turn_key)
+            {{turn_fallback}}
         ),
         turn_totals AS (
             SELECT
@@ -583,6 +588,11 @@ class UsagePgRepository:
         )
     """
 
+    def _turn_rollup_complete(self) -> bool:
+        from src.repositories.usage_turns_pg import UsageTurnsPgRepository
+
+        return UsageTurnsPgRepository(self._engine).turn_rollup_complete()
+
     def _active_session_days(
         self,
         since: datetime,
@@ -590,16 +600,39 @@ class UsagePgRepository:
         *,
         user_ids: Sequence[str] | None = None,
         until: date | None = None,
+        session_files: Sequence[str] | None = None,
+        unbounded: bool = False,
     ) -> tuple[str, dict]:
         params = _activity_params(since, user_id, until)
+        if unbounded:
+            params["since_day"] = date(1, 1, 1)
+            params["since"] = datetime(1, 1, 1, tzinfo=UTC)
+            params["until"] = date(9999, 12, 31)
         if user_ids is not None:
             params["user_ids"] = list(user_ids)
             user_filter = "AND user_id = ANY(CAST(:user_ids AS text[]))"
         else:
             user_filter = "" if user_id is None else "AND user_id = :user_id"
         until_filter = "" if until is None else "AND started_at < :until_end"
+        session_filter = ""
+        if session_files is not None:
+            params["session_files"] = list(session_files)
+            session_filter = "AND session_file = ANY(CAST(:session_files AS text[]))"
+        shared_scope = (
+            ""
+            if user_id is None and user_ids is None and session_files is None
+            else " AND (session_file = ANY(ARRAY(SELECT turn_key FROM windowed WHERE turn_key LIKE 'chat-%.jsonl'))"
+            " OR session_id = ANY(ARRAY(SELECT substring(turn_key FROM '^chat-(.*)[.]jsonl$') FROM windowed"
+            " WHERE turn_key LIKE 'chat-%.jsonl')))"
+        )
+        turn_fallback = "" if self._turn_rollup_complete() else self._TURN_FALLBACK_ARM
         ctes = self._ACTIVE_SESSION_DAYS.format(
-            user_filter=user_filter, until_filter=until_filter, active=_ACTIVE_FROM_TOKEN_GROUPS
+            user_filter=user_filter,
+            until_filter=until_filter,
+            session_filter=session_filter,
+            shared_scope=shared_scope,
+            turn_fallback=turn_fallback,
+            active=_ACTIVE_FROM_TOKEN_GROUPS,
         )
         return ctes, params
 
@@ -665,6 +698,14 @@ class UsagePgRepository:
             params,
         )
         return {user_id: int(count) for user_id, count in rows if count}
+
+    def summary_activity_strip(self, user_id: str, since: datetime) -> tuple[list[dict], list[dict]]:
+        ctes, params = self._active_session_days(since, user_id)
+        rows = self._activity_read(f"WITH {ctes}, {_ACTIVITY_STRIP}", params)
+        return (
+            _activity_rows([r[1:8] for r in rows if r[0] == "total"]),
+            _activity_days([r[8:] for r in rows if r[0] == "day"]),
+        )
 
     def summary_slow_actions(self, cutoff: datetime, limit: int = 10) -> list[dict]:
         # PG has no approx_quantile; pull raw durations and reuse the shared
@@ -2183,12 +2224,15 @@ class UsagePgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    f"""SELECT tool_name, COUNT(*) AS n
-                         FROM usage_events
-                         WHERE occurred_at >= :since
-                           AND {self._ADOPTION_USER_MATCH}
-                           AND tool_name IS NOT NULL
-                         GROUP BY tool_name ORDER BY n DESC LIMIT :lim"""
+                    """SELECT tool_name, COUNT(*) AS n FROM (
+                           SELECT tool_name FROM usage_events
+                            WHERE user_id = :uid AND occurred_at >= :since AND tool_name IS NOT NULL
+                           UNION ALL
+                           SELECT tool_name FROM usage_events
+                            WHERE user_id IS NULL AND username = NULLIF(:uname, '')
+                              AND occurred_at >= :since AND tool_name IS NOT NULL
+                         ) t
+                         GROUP BY tool_name ORDER BY n DESC, tool_name LIMIT :lim"""
                 ),
                 {"since": since, "uid": user_id, "uname": username, "lim": limit},
             ).fetchall()

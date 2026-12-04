@@ -34,7 +34,7 @@ router = APIRouter(tags=["claude_md"])
 # not just that it parses. Mirrors the shape of build_claude_md_context() output.
 # user is an authenticated user so templates that reference user.* are validated.
 _VALIDATION_STUB_CONTEXT = {
-    "instance": {"name": "Example", "subtitle": "Example Org"},
+    "instance": {"name": "Example", "subtitle": "Example Org", "brand": "Example"},
     "server": {"url": "https://example.com", "hostname": "example.com", "public_url": "https://example.com"},
     "sync_interval": "1h",
     "data_source": {"type": "keboola", "source_types": ["keboola"]},

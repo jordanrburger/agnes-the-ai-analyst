@@ -2078,6 +2078,7 @@ async def register_oauth_client(
         build_oauth_http_client,
         discover_as_metadata,
         discover_protected_resource_metadata,
+        mcp_oauth_allowed_private_hosts,
         register_dynamic_client,
         require_https_endpoints,
         require_pkce_s256,
@@ -2099,24 +2100,10 @@ async def register_oauth_client(
     clients_repo = mcp_source_oauth_clients_repo()
     existing = clients_repo.get(source_id)
 
-    # This is the fifth path that dials the source's own url, and it
-    # deliberately does NOT take `_check_source_url_or_400`. It does not need
-    # it: `build_oauth_http_client()` is https-only and SSRF-safe, which is a
-    # strictly tighter guard than the source-url policy — adding the policy on
-    # top could only ever loosen nothing and refuse more.
-    #
-    # The two do disagree, in the opposite direction from #1154: the SSRF-safe
-    # client refuses an intranet address that the source-url policy allows on
-    # purpose (see src/net/mcp_source_url.py on why an internal MCP server is
-    # an ordinary deployment). So an OAuth source on an internal address
-    # cannot complete RFC 9728 discovery, whatever `mcp.source_url_strict`
-    # says. That is intended: discovery negotiates with an authorization
-    # server, and relaxing the client to reach one on the intranet would give
-    # up the guard that makes every OAuth hop safe (Devin on #1204).
     as_metadata: dict[str, Any] | None = None
     resource_meta: dict[str, Any] | None = None
     try:
-        async with build_oauth_http_client() as http_client:
+        async with build_oauth_http_client(allowed_private_hosts=await asyncio.to_thread(mcp_oauth_allowed_private_hosts)) as http_client:
             resource_meta = await discover_protected_resource_metadata(src["url"], client=http_client)
             issuer = resolve_issuer(resource_meta)
             as_metadata = await discover_as_metadata(issuer, client=http_client)
@@ -2326,7 +2313,8 @@ async def set_oauth_client_config(
     be rejected at configuration time, not silently accepted and only
     caught when a real caller triggers a forward.
     """
-    from src.net.ssrf_safe_client import resolve_safe
+    from connectors.mcp.oauth_client import mcp_oauth_allowed_private_hosts
+    from src.net.ssrf_safe_client import private_networks_for, resolve_safe
     from src.repositories import mcp_source_oauth_clients_repo
 
     src_repo = mcp_sources_repo()
@@ -2335,6 +2323,7 @@ async def set_oauth_client_config(
         raise HTTPException(status_code=404, detail="mcp_source_not_found")
     _require_oauth_source(src)
 
+    allowed_private_hosts = await asyncio.to_thread(mcp_oauth_allowed_private_hosts)
     for field, url in (
         ("authorization_endpoint", payload.authorization_endpoint),
         ("token_endpoint", payload.token_endpoint),
@@ -2343,7 +2332,8 @@ async def set_oauth_client_config(
         # `async def` handler, so calling it inline stalls the whole process's
         # event loop for the resolver timeout, twice per save. Same hazard —
         # and same remedy — as SSRFGuardAsyncTransport (Devin Review on #1124).
-        ok, reason, _ip = await asyncio.to_thread(resolve_safe, url, https_only=True)
+        mode = private_networks_for(url, "refuse", allowed_private_hosts)
+        ok, reason, _ip = await asyncio.to_thread(resolve_safe, url, https_only=True, private_networks=mode)
         if not ok:
             raise HTTPException(status_code=400, detail=f"{field} failed SSRF/https validation: {reason}")
 

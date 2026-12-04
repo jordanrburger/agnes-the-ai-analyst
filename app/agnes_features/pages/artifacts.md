@@ -1,6 +1,6 @@
 # Publish and collaborate
 
-**In Agnes:** Artifacts
+**In {{ brand }}:** Artifacts
 
 Turn an answer, a report or a dashboard into a document with one stable link that the right people can read, comment on and come back to.
 
@@ -17,12 +17,12 @@ An artifact is a document behind one link. Each improvement is a new version
 behind the same link, readers comment on the passage they mean, decisions
 are recorded next to the document, and charts can refresh from live data.
 
-**Scenario.** A sales lead publishes a pipeline report Agnes wrote in chat,
+**Scenario.** A sales lead publishes a pipeline report {{ brand }} wrote in chat,
 shares it with Sales as Commenters and turns on live data. Managers comment;
-Agnes folds one comment into version 2 after she approves. She records
+{{ brand }} folds one comment into version 2 after she approves. She records
 "Targets accepted" as a decision and marks the document **Final**.
 
-**Artifact or data app?** An artifact is a *document* that Agnes runs for
+**Artifact or data app?** An artifact is a *document* that {{ brand }} runs for
 you: versions, roles, comments and decisions, and it can still hold
 interactive charts, a form and live queries. Choose a
 [data app](/features/data-apps) when you need an *application* with its own code,
@@ -69,7 +69,7 @@ who approves them as Reader or declines.
 document; `@` mentions notify a colleague.
 
 **Decisions** · Available — Record what was decided, by whom, for which
-version. Agnes can suggest decisions; an Editor accepts them.
+version. {{ brand }} can suggest decisions; an Editor accepts them.
 
 **Form answers** · Available — A built-in feedback form or survey saves each
 answer as a comment, after the reader confirms what is sent.
@@ -77,8 +77,8 @@ answer as a comment, after the reader confirms what is sent.
 **Watch** · Available — Hear about new versions and comments through one of
 your agents or a URL.
 
-**Ask Agnes** · Admin turns on — A chat beside the document; select a
-passage or a chart and ask. Anything Agnes would write waits for your
+**Ask {{ brand }}** · Admin turns on — A chat beside the document; select a
+passage or a chart and ask. Anything {{ brand }} would write waits for your
 approval. Requires web chat; an Editor turns it on per document.
 
 ### Live data
@@ -124,10 +124,10 @@ crop: document and side panel
 caption: Readers comment on the exact passage; the author marks each comment addressed in a new version.
 ```
 
-**Walkthrough.** Ask Agnes to turn your analysis into a one-page report and
+**Walkthrough.** Ask {{ brand }} to turn your analysis into a one-page report and
 click **Publish**. Open **Share**, add your team as Commenters and send the
 link. On a comment, choose **Incorporate into a new version**; approve
-Agnes's change and version 2 is published. When everyone agrees, set the
+{{ brand }}'s change and version 2 is published. When everyone agrees, set the
 document to **Final** and record the outcome under **Decisions**.
 
 ## Who controls it {#controls}
@@ -135,7 +135,7 @@ document to **Final** and record the outcome under **Decisions**.
 | Who | What they decide |
 |---|---|
 | **Operator** | Turns Artifacts on: reader address, document storage, Postgres. Decides whether public links are allowed at all. |
-| **Admin** | Turns on Ask Agnes and the new list, sets the default expiry reminder, approves live-data authors, transfers ownership. |
+| **Admin** | Turns on Ask {{ brand }} and the new list, sets the default expiry reminder, approves live-data authors, transfers ownership. |
 | **Owner** | Shares, makes the link public, sets a password, issues a new link, answers access requests, deletes. |
 | **Editor** | Publishes versions, sets Draft or Final, handles comments and decisions. |
 | **Commenter** | Reads and comments. |
@@ -155,8 +155,8 @@ forwarded.
 ```diagram
 title: Publishing and reading an artifact
 kind: flow
-nodes: Author (chat, CLI, MCP, web); Agnes API; Postgres (artifacts, versions, comments, grants); Object store (document files); Reader host; Reader; Live-data runner; Analytics data
-edges: Author -> Agnes API: publish version; Agnes API -> Postgres: metadata, roles; Agnes API -> Object store: built document; Reader -> Reader host: open link; Reader host -> Postgres: check role; Reader host -> Object store: fetch version; Reader host -> Live-data runner: named query; Live-data runner -> Analytics data: SELECT as service account or as reader
+nodes: Author (chat, CLI, MCP, web); {{ brand }} API; Postgres (artifacts, versions, comments, grants); Object store (document files); Reader host; Reader; Live-data runner; Analytics data
+edges: Author -> {{ brand }} API: publish version; {{ brand }} API -> Postgres: metadata, roles; {{ brand }} API -> Object store: built document; Reader -> Reader host: open link; Reader host -> Postgres: check role; Reader host -> Object store: fetch version; Reader host -> Live-data runner: named query; Live-data runner -> Analytics data: SELECT as service account or as reader
 caption: One API writes versions; a separate, locked-down reader host serves them and runs live queries.
 ```
 
@@ -166,7 +166,7 @@ version history. Each **version** is one immutable built document. The
 pinned. The link carries a **share id** that can be rotated without changing
 the artifact.
 
-The main Agnes address runs the REST API and the `/artifacts` pages; the
+The main {{ brand }} address runs the REST API and the `/artifacts` pages; the
 **reader host** (`artifacts.host`) serves documents. Author content there runs
 in a sandbox with an opaque origin and reaches nothing on the network except
 its own reader host's live-data routes. A signed-in reader is recognised
@@ -184,7 +184,7 @@ authors** group (or is an Admin), checked on every read, and after the
 version's code review passes (automatic with a configured model, otherwise an
 admin approves by hand).
 
-**Switches and settings.** `artifacts.chat.enabled` (Ask Agnes, default off)
+**Switches and settings.** `artifacts.chat.enabled` (Ask {{ brand }}, default off)
 and `features.artifacts_list_preview` (default off) are editable in
 `/admin/server-config`. An artifact holds at most 9999 live versions by
 default (`artifacts.limits.max_live_versions`); a publish past the cap is
@@ -192,8 +192,8 @@ refused with `409 retention_full` and a hint, never silently evicted. An admin c
 limit, in `/admin/server-config`.
 
 **Comments, forms and agents.** A form answer is stored as a comment. The
-document's code never holds a write credential; an Agnes-owned confirmation
-window shows what will be sent. When Agnes chat reads an artifact, the text
+document's code never holds a write credential; an {{ brand }}-owned confirmation
+window shows what will be sent. When {{ brand }} chat reads an artifact, the text
 and query results reach the model marked as untrusted content, and every
 write waits for the user's approval.
 
@@ -292,7 +292,7 @@ Other routes under `/api/artifacts/{id}`: `PATCH` (settings), `/visibility`,
 `/reads`. Access requests are under `/api/artifacts/access-requests`; sharing
 under `/api/sharing/artifact/{id}`.
 
-**MCP** (Agnes MCP connector): `artifact_create`, `artifact_update`,
+**MCP** ({{ brand }} MCP connector): `artifact_create`, `artifact_update`,
 `artifact_get`, `artifact_list`, `artifact_read`, `artifact_query`,
 `artifact_share`, `artifact_comment`, `artifact_comments`,
 `artifact_comment_status`, `artifact_decision_add`, `artifact_settings`,
@@ -313,7 +313,7 @@ describe how an assistant should read and comment on an artifact;
   to the Store and checked with `agnes content-system check`.
 - **Live data bindings** — `data-agnes-query="<name>"` and
   `data-agnes-key="<row key>"`, or `Agnes.bind(element, name, key)`, so Ask
-  Agnes can pick a chart's numbers.
+  {{ brand }} can pick a chart's numbers.
 - **Webhooks** — signed `artifact.changed` events for versions, comments,
   reads and expiry, up to 5 per artifact. The body carries no content; the
   receiver reads details through the API.
@@ -337,7 +337,7 @@ Designed, not available:
 
 - User guide: [Artifacts](/documentation/artifacts), [Notifications](/documentation/notifications), [Chats, files and sharing](/documentation/chats)
 - [Which should I use?](/features#which) — chat, agent, artifact or data app
-- [Chat with Agnes](/features/ask-agnes) — the chat that writes and publishes artifacts
+- [Chat with {{ brand }}](/features/ask-agnes) — the chat that writes and publishes artifacts
 - [Agents that work for you](/features/agents) — agents as watch channels and expiry reminders
 - [Data apps](/features/data-apps) — when you need an application with its own runtime
 - [Skills and plugins](/features/skills-and-plugins) — the `artifact-publisher` plugin and the Store

@@ -7,6 +7,10 @@ import { currentBrand } from '../brand'
 
 declare module '@tanstack/react-query' {
   interface Register {
+    queryMeta: {
+      [key: string]: unknown
+      recoverWhenServerIsBack?: boolean
+    }
     mutationMeta: {
       errorShownInline?: boolean
       success?: string | ((data: unknown) => string | null) | { inPlace: true }
@@ -29,7 +33,9 @@ export const retryWhileServerIsAway = (failures: number, error: unknown): boolea
   serverUnavailable(error) && failures < UNAVAILABLE_RETRIES
 
 const failedWhileAway = (query: Query): boolean =>
-  query.state.status === 'error' && serverUnavailable(query.state.error)
+  query.state.status === 'error' &&
+  serverUnavailable(query.state.error) &&
+  query.meta?.recoverWhenServerIsBack !== false
 
 export function reloadQueriesWhenServerIsBack(client: QueryClient): () => void {
   const cache = client.getQueryCache()
@@ -44,7 +50,7 @@ export function reloadQueriesWhenServerIsBack(client: QueryClient): () => void {
   }
   return cache.subscribe((event) => {
     if (recovering || event.type !== 'updated' || event.action.type !== 'error') return
-    if (!serverUnavailable(event.action.error)) return
+    if (!failedWhileAway(event.query)) return
     recovering = true
     void recover()
   })

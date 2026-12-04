@@ -1,7 +1,7 @@
 ---
 title: Changing a workflow with the designer
 summary: Ask the designer chat to change a workflow, read what it will save before you allow it, and find out what blocks activation.
-section: Building with Agnes
+section: Building with {{ brand }}
 order: 41
 requires: agent_workflows
 ---
@@ -85,7 +85,7 @@ A reload, in the same browser tab, keeps your work:
   changes stay among them, so **Undo** still takes back the designer's last change.
 - When the designer was open, it opens again. An answer it was still writing goes
   on where it was, and the change it proposes still reaches the diagram, once.
-- When the answer could not go on, for example because Agnes was updated while it
+- When the answer could not go on, for example because {{ brand }} was updated while it
   was working, the window shows what the designer wrote before it stopped and
   says so, with **Ask again** to send your message once more. A change it had
   already put in the diagram stays there.

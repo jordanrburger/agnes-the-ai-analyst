@@ -270,7 +270,10 @@ def build_recipient_reach(
             if i.get("has_icon") and i.get("catalog_slug"):
                 out_item["logo"] = f"/static/icons/mcp/{quote(str(i['catalog_slug']), safe='')}.svg"
             acts = bool(i.get("acts_as_owner")) and not is_owner
-            if acts:
+            if i.get("deleted") and is_owner:
+                out_item["deleted"] = True
+                href = None
+            elif acts:
                 out_item["acts_as_owner"] = True
                 if owner_states is not None:
                     owner_state = _OWNER_STATE.get(owner_states.get(i["id"], ""), "not_connected")
