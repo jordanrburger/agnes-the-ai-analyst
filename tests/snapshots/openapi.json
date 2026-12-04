@@ -46133,12 +46133,54 @@
         "title": "ChatMessage",
         "type": "object"
       },
+      "ChatModelChoiceOption": {
+        "properties": {
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "provider_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Label"
+          }
+        },
+        "required": [
+          "model"
+        ],
+        "title": "ChatModelChoiceOption",
+        "type": "object"
+      },
       "ChatModelChoices": {
         "description": "``GET /api/chat/models``: the models a person may choose for a conversation.",
         "properties": {
           "cache_seconds": {
             "title": "Cache Seconds",
             "type": "integer"
+          },
+          "choices": {
+            "items": {
+              "$ref": "#/components/schemas/ChatModelChoiceOption"
+            },
+            "title": "Choices",
+            "type": "array"
           },
           "models": {
             "items": {
@@ -46150,6 +46192,7 @@
         },
         "required": [
           "models",
+          "choices",
           "cache_seconds"
         ],
         "title": "ChatModelChoices",
@@ -46174,6 +46217,11 @@
               }
             ],
             "title": "Blocked"
+          },
+          "choice_available": {
+            "default": false,
+            "title": "Choice Available",
+            "type": "boolean"
           },
           "claude": {
             "title": "Claude",
@@ -46784,6 +46832,17 @@
               }
             ],
             "title": "Model"
+          },
+          "model_provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Provider"
           },
           "paused": {
             "title": "Paused",
@@ -59123,6 +59182,18 @@
               }
             ],
             "title": "Model"
+          },
+          "model_provider": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z][a-z0-9_-]{0,31}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Provider"
           },
           "preview_skill": {
             "anyOf": [
@@ -160005,6 +160076,18 @@
               }
             ],
             "title": "Model"
+          },
+          "model_provider": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z][a-z0-9_-]{0,31}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Provider"
           }
         },
         "title": "SessionModelBody",
@@ -160027,6 +160110,17 @@
               }
             ],
             "title": "Model"
+          },
+          "model_provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Provider"
           }
         },
         "required": [

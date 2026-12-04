@@ -9797,16 +9797,18 @@ field ever being non-empty.
   chat socket with code 1013 and that reason.
 - /api/chat/sessions/{chat_id}/ticket
 - /api/chat/models — `GET`: `{models,
-  cache_seconds}`. `models` are the ids a person may choose for a conversation,
-  the entries of `chat.copilot.choice.models` the Copilot engine can serve now
-  (empty while the Copilot engine is off or nothing is listed). `cache_seconds` is how
+  choices, cache_seconds}`. `choices` lists the available model and provider
+  pairs from `chat.copilot.choice.models`, each as `{model, provider, provider_label}`.
+  The legacy `models` list contains IDs that can be chosen without a provider.
+  Both lists are empty while Copilot is off or nothing is listed. `cache_seconds` is how
   long a provider is taken to keep a conversation cached after its last reply,
   which a client uses to warn before a change that would resend it in full.
-- /api/chat/sessions/{chat_id}/model — `PUT {model}` holds the caller's web
-  conversation to one of the models `GET /api/chat/models` lists; `{model:
+- /api/chat/sessions/{chat_id}/model — `PUT {model, model_provider}` holds the caller's web
+  conversation to one of the choices `GET /api/chat/models` lists. Omit
+  `model_provider` for an unambiguous model ID; `{model:
   null}` clears the choice and the instance picks the model again. The
   conversation then runs on that model as one fixed model, and the broker
-  refuses its model calls for any other. Answers `{id, model}`. Setting a
+  refuses calls that name a different model. Answers `{id, model, model_provider}`. Setting a
   model answers `409 model_choice_unavailable` while the switch is off,
   nothing is listed, or the conversation is not a web conversation with an
   agent; clearing is accepted in all of those, because a stored choice is

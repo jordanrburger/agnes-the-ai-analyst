@@ -178,7 +178,10 @@ function choiceItem(item: SettingItem, options: ChatOption[]): SettingItem {
     control: 'checks',
     allowNone: true,
     options: [
-      ...options.map(optionOf),
+      ...options.map((option) => ({
+        ...optionOf(option),
+        unavailable: option.choice_available ? undefined : (option.unavailable ?? undefined),
+      })),
       ...saved.filter((id) => !options.some((o) => o.id === id)).map(savedOption),
     ],
   }

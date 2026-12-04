@@ -922,8 +922,7 @@ def _validate_provider_block(name: Any, block: Any, *, runtime_on: bool) -> None
             raise _ai_routing_refusal(
                 "ai_provider_invalid",
                 f"{path}.reasoning_effort",
-                f"reasoning_effort is one of {', '.join(sorted(PROVIDER_EFFORTS))}; leave it out for a model that "
-                "takes no reasoning effort",
+                f"reasoning_effort is one of {', '.join(sorted(PROVIDER_EFFORTS))}. Leave it unset for the model default.",
             )
     if kind != "vertex" and "vertex" in block:
         raise _ai_routing_refusal("ai_provider_invalid", f"{path}.vertex", "vertex applies to a vertex provider only")
@@ -1094,6 +1093,8 @@ def _validate_directory_sources(before: dict, prospective: dict) -> None:
 
 
 def _validate_ai_providers(before: dict, prospective: dict) -> None:
+    from app.chat.copilot_choice import listed_models
+    from app.chat.copilot_providers import provider_choices
     from app.instance_config import coerce_flag_value
     from connectors.llm.providers import named_providers
     from connectors.llm.routing import CLAUDE_ONLY_WORKLOADS, fallback_targets, resolve_target, tier_of
@@ -1117,13 +1118,26 @@ def _validate_ai_providers(before: dict, prospective: dict) -> None:
         _validate_provider_block(name, current[name], runtime_on=runtime_on)
     _validate_chat_gateway_provider(prospective, only_when_in_use=True)
 
+    before_providers = named_providers(before_ai)
     providers = named_providers(after_ai)
     owners: dict[str, list[str]] = {}
     for provider in providers.values():
         for model in provider.models:
             owners.setdefault(model, []).append(provider.name)
+    existing_owners = {
+        (model, provider.name, provider.kind) for provider in before_providers.values() for model in provider.models
+    }
+    chat = prospective.get("chat")
+    chat = chat if isinstance(chat, dict) else {}
+    chat_settings = chat.get("copilot")
+    offered = set(listed_models(chat_settings if isinstance(chat_settings, dict) else {}))
+    choices = provider_choices(after_ai)
     for model, names in sorted(owners.items()):
         if len(names) < 2 or not changed.intersection(names):
+            continue
+        if all((model, name, providers[name].kind) in existing_owners for name in names):
+            continue
+        if model in offered and all((model, name) in choices for name in names):
             continue
         later = max(names)
         raise _ai_routing_refusal(
@@ -1133,6 +1147,14 @@ def _validate_ai_providers(before: dict, prospective: dict) -> None:
         )
 
     tier_config = {"tiers": after_ai.get("tiers") if isinstance(after_ai.get("tiers"), dict) else {}}
+    for tier, value in tier_config["tiers"].items():
+        model = value.strip() if isinstance(value, str) else ""
+        if len(owners.get(model, ())) > 1:
+            raise _ai_routing_refusal(
+                "ai_provider_model_duplicate",
+                f"ai.tiers.{tier}",
+                f"{model} is listed by multiple providers and needs a unique model id for server routing",
+            )
 
     def targets(kind: str, value: object) -> list[str]:
         if kind == "fallbacks":
@@ -1146,8 +1168,6 @@ def _validate_ai_providers(before: dict, prospective: dict) -> None:
         before_mapping = before_ai.get(kind) if isinstance(before_ai.get(kind), dict) else {}
         for key, value in mapping.items():
             workload = str(key).split("/")[0].strip()
-            if workload not in CLAUDE_ONLY_WORKLOADS:
-                continue
             for item in targets(kind, value):
                 model = resolve_target(item, tier_config)
                 names = owners.get(model, [])
@@ -1162,6 +1182,14 @@ def _validate_ai_providers(before: dict, prospective: dict) -> None:
                     field = f"ai.tiers.{tier}"
                 else:
                     continue
+                if workload not in CLAUDE_ONLY_WORKLOADS:
+                    if len(names) > 1:
+                        raise _ai_routing_refusal(
+                            "ai_provider_model_duplicate",
+                            field,
+                            f"{model} is listed by multiple providers and needs a unique model id for server routing",
+                        )
+                    continue
                 raise _ai_routing_refusal(
                     "ai_provider_claude_only_workload",
                     field,
@@ -1172,7 +1200,7 @@ def _validate_ai_providers(before: dict, prospective: dict) -> None:
     _refuse_unpinning_chat_models(before_ai, after_ai, prospective)
 
     released: dict[str, list[str]] = {}
-    for provider in named_providers(before_ai).values():
+    for provider in before_providers.values():
         for model in provider.models:
             if model not in owners:
                 released.setdefault(model, []).append(provider.name)
@@ -5235,7 +5263,7 @@ def _validate_copilot_activation(before: dict, prospective: dict) -> None:
         select_model_policy,
         select_routing_policy,
     )
-    from app.chat.copilot_providers import chat_model_block, provider_models
+    from app.chat.copilot_providers import chat_model_block, provider_choices, provider_models
     from app.instance_config import coerce_flag_value
     from app.switches import get_switch
     from connectors.llm.runtime import SWITCH as RUNTIME_SWITCH
@@ -5318,7 +5346,12 @@ def _validate_copilot_activation(before: dict, prospective: dict) -> None:
         offered = choice.get("models", []) if isinstance(choice, dict) else None
         if not isinstance(offered, list) or any(not isinstance(model, str) for model in offered):
             raise TypeError("chat.copilot.choice.models must be a list of model ids")
-        unknown = [model for model in listed_models(settings) if model not in SUPPORTED_MODELS and model not in served]
+        offered_models = set(listed_models(settings))
+        named_options = {
+            key: option for key, option in provider_choices(_ai_block(prospective)).items() if key[0] in offered_models
+        }
+        known_models = SUPPORTED_MODELS | {model for model, _ in named_options}
+        unknown = [model for model in listed_models(settings) if model not in known_models]
         if unknown:
             raise ValueError(
                 "chat.copilot.choice.models lists "
@@ -5326,7 +5359,7 @@ def _validate_copilot_activation(before: dict, prospective: dict) -> None:
                 + ", which is neither an enabled Claude 5.5 model nor a model a named provider serves to chat"
             )
         checked = list(wires.items()) + [
-            ("chat.copilot.choice.models", served[model].wire) for model in listed_models(settings) if model in served
+            ("chat.copilot.choice.models", option.wire) for option in named_options.values()
         ]
         for field, wire in checked:
             blocked = chat_model_block(

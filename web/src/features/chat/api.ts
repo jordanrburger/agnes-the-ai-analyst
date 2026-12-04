@@ -12,6 +12,8 @@ import type { OpenSocket, Ticket } from './stream'
 export type SessionRow = components['schemas']['ChatSessionRow']
 type DocumentQueryBody =
   paths['/api/collections/{collection_id}/exhaustive-query']['post']['requestBody']['content']['application/json']
+export type ModelOption = components['schemas']['ChatModelChoiceOption']
+export type ModelSelection = Pick<ModelOption, 'model' | 'provider'>
 export type ModelChoices = components['schemas']['ChatModelChoices']
 export type TurnStatus = components['schemas']['TurnStatusResponse']
 export type TurnCancel = components['schemas']['TurnCancelResponse']
@@ -420,11 +422,11 @@ export const chatApi = (api: ApiClient) => {
       await call(api.POST('/api/semantic-feedback', { body: { question, comment } }))
     },
     models: (): Promise<ModelChoices> => call(api.GET('/api/chat/models')),
-    setModel: async (chatId: string, model: string | null): Promise<void> => {
+    setModel: async (chatId: string, selection: ModelSelection | null): Promise<void> => {
       await call(
         api.PUT('/api/chat/sessions/{chat_id}/model', {
           params: { path: path(chatId) },
-          body: { model },
+          body: { model: selection?.model ?? null, model_provider: selection?.provider ?? null },
         }),
       )
     },
