@@ -476,13 +476,14 @@ function DataAppViewRoute() {
   const trustMonth =
     reportedMonth ?? (lastMonth.current?.page === monthPage ? lastMonth.current.month : null)
   const trustCovered = running && app?.state === 'running' && trustCovers(trustDecl, flagTab)
+  const monthKey = `${monthPage}:${trustMonth ?? ''}`
   const [graceOverFor, setGraceOverFor] = useState<string | null>(null)
   useEffect(() => {
     if (!trustCovered) return
-    const timer = window.setTimeout(() => setGraceOverFor(monthPage), TRUST_WAIT_MS)
+    const timer = window.setTimeout(() => setGraceOverFor(monthKey), TRUST_WAIT_MS)
     return () => window.clearTimeout(timer)
-  }, [monthPage, trustCovered])
-  const trustGraceOver = graceOverFor === monthPage
+  }, [monthKey, trustCovered])
+  const trustGraceOver = graceOverFor === monthKey || graceOverFor === `${monthPage}:`
   const awaitMonth = trustCovered && Boolean(trustDecl?.month_parameter) && trustMonth === null
   const trustQuery = useAppTrust(
     api,
@@ -729,6 +730,7 @@ function DataAppViewRoute() {
       window.clearTimeout(arrivalTimer.current)
     }
     setLocation(next)
+    if (next.params !== null && !trustPeriod(trustDecl, next.params)) lastMonth.current = null
     frameShows.current = tab
     const root = rootOnly.current
     if (!root && (tab === null || !knownTabs.current.has(tab))) return
@@ -1320,12 +1322,13 @@ function DataAppViewRoute() {
                 slug={slug}
                 tab={flagTab}
                 defaultTab={defaultFlagTab}
-                onDismissed={() =>
+                onDismissed={() => {
+                  lastMonth.current = null
                   void navigate({
                     search: ({ line: _line, month: _month, ...rest }) => rest,
                     replace: true,
                   })
-                }
+                }}
                 onClose={() => {
                   void navigate({ search: ({ flag: _shown, ...rest }) => rest, replace: true })
                   // The close button goes away with the bar; keep focus on the page, not the body.
