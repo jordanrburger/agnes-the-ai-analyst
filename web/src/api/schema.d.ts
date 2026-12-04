@@ -9167,6 +9167,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/telemetry/web-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["web_events_api_admin_telemetry_web_events_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/telemetry/web-journeys": {
         parameters: {
             query?: never;
@@ -22063,7 +22079,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/telemetry/client-errors": {
+    "/api/telemetry/web-events": {
         parameters: {
             query?: never;
             header?: never;
@@ -22072,7 +22088,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["ingest_client_errors_api_telemetry_client_errors_post"];
+        post: operations["ingest_web_events_api_telemetry_web_events_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -36433,16 +36449,6 @@ export interface components {
         };
         ClearStopResponse: {
             stop: components["schemas"]["ShareStop"];
-        };
-        ClientErrorIn: {
-            kind: "error" | "rejection" | "fetch";
-            message: string;
-            path: string;
-            source?: string | null;
-            status?: number | null;
-        };
-        ClientErrorsIn: {
-            errors: components["schemas"]["ClientErrorIn"][];
         };
         ClientIdentityList: {
             identities: components["schemas"]["ClientIdentityRow"][];
@@ -57718,6 +57724,43 @@ export interface components {
         };
         WatchUpdate: {
             events: ("version" | "comment" | "read" | "expiry")[];
+        };
+        WebEventIn: {
+            detail?: string | null;
+            duration_ms?: number | null;
+            kind: "pageview" | "action" | "error" | "timing";
+            name?: string | null;
+            path: string;
+            status?: number | null;
+            visit: string;
+        };
+        WebEventsIn: {
+            events: components["schemas"]["WebEventIn"][];
+        };
+        WebEventsResponse: {
+            actions: {
+                [key: string]: unknown;
+            }[];
+            errors: {
+                [key: string]: unknown;
+            }[];
+            exits: {
+                [key: string]: unknown;
+            }[];
+            load: {
+                [key: string]: unknown;
+            }[];
+            notes: string[];
+            pages: {
+                [key: string]: unknown;
+            }[];
+            timeline: {
+                [key: string]: unknown;
+            }[];
+            user: {
+                [key: string]: unknown;
+            } | null;
+            window: string;
         };
         WebJourneySampleIn: {
             duration_ms: number;
@@ -90087,6 +90130,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UsageSummaryResponse"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    web_events_api_admin_telemetry_web_events_get: {
+        parameters: {
+            query?: {
+                window?: string;
+                user?: string | null;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebEventsResponse"];
                 };
             };
             401: {
@@ -132834,7 +132922,7 @@ export interface operations {
             };
         };
     };
-    ingest_client_errors_api_telemetry_client_errors_post: {
+    ingest_web_events_api_telemetry_web_events_post: {
         parameters: {
             query?: never;
             header?: {
@@ -132845,7 +132933,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ClientErrorsIn"];
+                "application/json": components["schemas"]["WebEventsIn"];
             };
         };
         responses: {
