@@ -125,7 +125,12 @@ export async function findLayoutDefects(
           for (const rect of range.getClientRects())
             if (rect.width > 0 && rect.height > 0) rects.push(rect)
         }
-        for (const media of container.querySelectorAll(MEDIA)) {
+        // A box painted with a background image (a card cover) is a picture like an <img>.
+        const pictures = [...container.querySelectorAll('*')].filter(
+          (el) =>
+            el.matches(MEDIA) || (getComputedStyle(el).backgroundImage !== 'none' && visible(el)),
+        )
+        for (const media of pictures) {
           const rect = media.getBoundingClientRect()
           if (rect.width === 0 || rect.height === 0 || skip(media)) continue
           rects.push(rect)
