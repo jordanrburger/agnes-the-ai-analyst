@@ -110,7 +110,7 @@ class KnowledgeImport(BaseModel):
     closed_at: str | None = None
 
 
-class RunStart(BaseModel):
+class KnowledgeImportRunStart(BaseModel):
     space_id: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
     fresh: bool = False
     plan_id: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9-]+$")
@@ -571,7 +571,7 @@ def cancel_inventory(import_id: str, user: dict = Depends(require_admin_not_agen
 
 @router.post("/{import_id}/runs", response_model=KnowledgeImportRun, status_code=202)
 def start_run(
-    import_id: str, body: RunStart, user: dict = Depends(require_admin_not_agent_token)
+    import_id: str, body: KnowledgeImportRunStart, user: dict = Depends(require_admin_not_agent_token)
 ) -> KnowledgeImportRun:
     _require_on()
     problem = switch_problem()

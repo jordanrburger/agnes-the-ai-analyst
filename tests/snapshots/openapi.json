@@ -99785,6 +99785,41 @@
         "title": "KnowledgeImportRunList",
         "type": "object"
       },
+      "KnowledgeImportRunStart": {
+        "properties": {
+          "fresh": {
+            "default": false,
+            "title": "Fresh",
+            "type": "boolean"
+          },
+          "plan_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9-]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Id"
+          },
+          "space_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "Space Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "space_id"
+        ],
+        "title": "KnowledgeImportRunStart",
+        "type": "object"
+      },
       "KnowledgeMemoryConflictSide": {
         "properties": {
           "id": {
@@ -149846,6 +149881,38 @@
           }
         },
         "title": "RunScriptRequest",
+        "type": "object"
+      },
+      "RunStart": {
+        "properties": {
+          "expected_activation_id": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Refuse with version_changed if the active activation is another one.",
+            "title": "Expected Activation Id"
+          },
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Send the same key again to get the same run back instead of starting another.",
+            "title": "Idempotency Key"
+          }
+        },
+        "title": "RunStart",
         "type": "object"
       },
       "RunStartBody": {
@@ -200321,41 +200388,6 @@
         "title": "CommentCreate",
         "type": "object"
       },
-      "app__api__knowledge_imports__RunStart": {
-        "properties": {
-          "fresh": {
-            "default": false,
-            "title": "Fresh",
-            "type": "boolean"
-          },
-          "plan_id": {
-            "anyOf": [
-              {
-                "maxLength": 64,
-                "minLength": 1,
-                "pattern": "^[A-Za-z0-9-]+$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Plan Id"
-          },
-          "space_id": {
-            "maxLength": 64,
-            "minLength": 1,
-            "pattern": "^[A-Za-z0-9_-]+$",
-            "title": "Space Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "space_id"
-        ],
-        "title": "RunStart",
-        "type": "object"
-      },
       "app__api__people_models__PersonRefOut": {
         "properties": {
           "email": {
@@ -200644,38 +200676,6 @@
           "state"
         ],
         "title": "DecisionOut",
-        "type": "object"
-      },
-      "app__api__workflow_runs__RunStart": {
-        "properties": {
-          "expected_activation_id": {
-            "anyOf": [
-              {
-                "maxLength": 100,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Refuse with version_changed if the active activation is another one.",
-            "title": "Expected Activation Id"
-          },
-          "idempotency_key": {
-            "anyOf": [
-              {
-                "maxLength": 200,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Send the same key again to get the same run back instead of starting another.",
-            "title": "Idempotency Key"
-          }
-        },
-        "title": "RunStart",
         "type": "object"
       }
     }
@@ -295675,7 +295675,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/app__api__knowledge_imports__RunStart"
+                "$ref": "#/components/schemas/KnowledgeImportRunStart"
               }
             }
           },
@@ -358200,7 +358200,7 @@
               "schema": {
                 "anyOf": [
                   {
-                    "$ref": "#/components/schemas/app__api__workflow_runs__RunStart"
+                    "$ref": "#/components/schemas/RunStart"
                   },
                   {
                     "type": "null"
