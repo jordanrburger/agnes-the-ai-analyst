@@ -140,8 +140,8 @@ export function askText(flag: AgentFlag): string {
 }
 
 /** The flag's app page with the question waiting in its Ask chat, or null when the flag doesn't point into an app. */
-export function askHref(flag: AgentFlag): string | null {
-  const base = appPath(flag.action?.link ?? flag.link)
+export function askHref(flag: AgentFlag, link?: string | null): string | null {
+  const base = appPath(link ?? flag.action?.link ?? flag.link)
   if (!base) return null
   const url = new URL(base, 'https://agnes.invalid')
   url.searchParams.set('ask', askText(flag))
@@ -156,12 +156,19 @@ export function flagPage(flag: AgentFlag): FlagPage | null {
 
 export type FlagPage = { slug: string; tab: string | null; entity: string | null; href: string }
 
-export function flagPages(flag: AgentFlag): FlagPage[] {
-  const pages = [flag.link, flag.action?.link].map((link) => pageOf(flag, link))
-  return pages.filter(
-    (page, i): page is FlagPage =>
-      page !== null && pages.findIndex((p) => p?.slug === page.slug && p?.tab === page.tab) === i,
-  )
+export function flagPageOn(
+  flag: AgentFlag,
+  slug: string,
+  tab: string | null,
+  defaultTab: string | null = null,
+): FlagPage | null {
+  const here = [flag.action?.link, flag.link]
+    .map((link) => pageOf(flag, link))
+    .filter(
+      (page): page is FlagPage =>
+        page !== null && page.slug === slug && (tab === null || (page.tab ?? defaultTab) === tab),
+    )
+  return here.find((page) => page.entity) ?? here[0] ?? null
 }
 
 function decodeSlug(raw: string): string {

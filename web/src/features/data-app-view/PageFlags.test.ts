@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { AgentFlag } from '../notifications/panels/agentFlagModel'
+import { askHref, flagPageOn, type AgentFlag } from '../notifications/panels/agentFlagModel'
 import { flagsOnPage } from './PageFlags'
 
 const flag = (id: string, link: string | null, over: Partial<AgentFlag> = {}) =>
@@ -66,6 +66,22 @@ describe('flags on an app page', () => {
     expect(flagsOnPage(moved, 'entries', 'journal', 'A').map((f) => f.id)).toEqual([
       'fix-elsewhere',
     ])
+  })
+
+  it('opens the flagged figure and asks about the page you are on', () => {
+    const sameTab = flag('scoped', '/apps/view/finance?tab=balance-sheet', {
+      action: {
+        label: 'Review',
+        link: '/apps/view/finance?tab=balance-sheet&entity=A&line=Receivables',
+      },
+    })
+    expect(flagPageOn(sameTab, 'finance', 'balance-sheet')?.href).toContain('line=Receivables')
+    const moved = flag('moved', '/apps/view/finance?tab=closing&focus=A', {
+      action: { label: 'Fix', link: '/apps/view/entries?tab=journal&entity=A' },
+    })
+    const page = flagPageOn(moved, 'finance', 'closing')
+    expect(askHref(moved, page?.href)).toMatch(/^\/apps\/view\/finance\?/)
+    expect(flagPageOn(moved, 'finance', null)?.slug).toBe('finance')
   })
 
   it('shows nothing for a page no flag points at', () => {

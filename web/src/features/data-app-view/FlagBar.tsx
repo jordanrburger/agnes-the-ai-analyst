@@ -14,7 +14,7 @@ import { FlagTag } from '../notifications/panels/FlagTag'
 import {
   askHref,
   firstSentence,
-  flagPage,
+  flagPageOn,
   flagSeverity,
   type AgentFlag,
 } from '../notifications/panels/agentFlagModel'
@@ -54,7 +54,7 @@ export function FlagBar({
   // Decided in the app (which holds focus in its frame), the flag closes without a window focus
   // event, so look again every half minute while the bar is up.
   const flag = useAgentFlag(api, flagId, { refetchInterval: 30_000 }).data
-  const page = flag ? flagPage(flag) : null
+  const page = flag ? flagPageOn(flag, slug, tab, defaultTab) : null
   // Only a flag about a whole report (no statement line) has an owner in the app's progress.
   const progress = useAppProgress(
     api,
@@ -137,7 +137,7 @@ export function FlagBar({
   )
     return null
   const severity = flagSeverity(flag)
-  const ask = askHref(flag)
+  const ask = askHref(flag, page.href)
   const company = flag.entity_label ?? flag.entity
   const canDismiss = !flag.blocks_close && severity !== 'decide'
   const chase = flag.blocks_close && owner ? owner : null
