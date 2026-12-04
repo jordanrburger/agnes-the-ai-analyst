@@ -27231,6 +27231,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/marketplace/native-skill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["native_skill_status_api_v2_marketplace_native_skill_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/marketplace/skill": {
         parameters: {
             query?: never;
@@ -46813,6 +46829,11 @@ export interface components {
         };
         MyWatchesResponse: {
             data: components["schemas"]["ArtifactWatch"][];
+        };
+        NativeSkillStatus: {
+            approval_key?: string | null;
+            state: "available" | "not_added" | "disabled" | "unpublished" | "unsupported";
+            version?: string | null;
         };
         NavPin: {
             app_name: string;
@@ -150631,6 +150652,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    native_skill_status_api_v2_marketplace_native_skill_get: {
+        parameters: {
+            query: {
+                marketplace: string;
+                plugin: string;
+                name?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NativeSkillStatus"];
                 };
             };
             401: {

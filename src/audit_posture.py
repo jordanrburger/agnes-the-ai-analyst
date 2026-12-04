@@ -2881,6 +2881,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v2/catalog": "catalog.list",
     # -- app.api.v2_marketplace --
     "GET /api/v2/marketplace/skills": "exempt:ui_support",
+    "GET /api/v2/marketplace/native-skill": "exempt:ui_support",
     "GET /api/v2/marketplace/skill": "marketplace.skill.read",
     # -- app.api.v2_sample --
     "GET /api/v2/sample/{table_id}": "catalog.sample",

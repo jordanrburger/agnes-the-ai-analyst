@@ -498,3 +498,31 @@ def test_server_instructions_fall_back_to_the_static_text_when_the_switch_cannot
     monkeypatch.setattr(switches, "switch_value", broken)
 
     assert server_instructions() == SERVER_INSTRUCTIONS
+
+
+def test_native_skill_status_requires_stack_and_only_admin_gets_approval_key(env):
+    from src.repositories import user_curated_subscriptions_repo
+
+    market = "native-status"
+    _marketplace(env["data_dir"], market, {"docs": {"company-documents": _skill_text("company-documents", "Read.")}})
+    _grant("analyst1", market, "docs")
+    client = env["client"]
+    path = "/api/v2/marketplace/native-skill"
+    params = {"marketplace": market, "plugin": "docs", "name": "company-documents"}
+
+    def status(token):
+        response = client.get(path, params=params, headers={"Authorization": f"Bearer {token}"})
+        assert response.status_code == 200
+        return response.json()
+
+    assert client.get(path, params=params).status_code == 401
+    assert status(env["analyst_token"]) == {"state": "not_added", "version": None, "approval_key": None}
+    admin = status(env["admin_token"])
+    assert admin["state"] == "unpublished"
+    assert admin["approval_key"].startswith("native-status/docs/company-documents@")
+    user_curated_subscriptions_repo().subscribe("analyst1", market, "docs")
+    assert status(env["analyst_token"])["state"] == "unpublished"
+    overlay = env["data_dir"] / "state" / "instance.yaml"
+    overlay.parent.mkdir(exist_ok=True)
+    overlay.write_text(json.dumps({"mcp": {"native_skill_approvals": [admin["approval_key"]]}}))
+    assert status(env["analyst_token"]) == {"state": "available", "version": admin["version"], "approval_key": None}

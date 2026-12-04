@@ -1,3 +1,4 @@
+import { NATIVE_SKILLS_QUERY } from '../marketplace-detail/nativeSkills'
 import { displayName } from './display'
 import { toast } from '../../patterns/toast'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
@@ -113,7 +114,10 @@ export function useLibraryActions(
         },
       )
     },
-    onSettled: () => void refresh(),
+    onSettled: () => {
+      void refresh()
+      void queryClient.invalidateQueries({ queryKey: NATIVE_SKILLS_QUERY })
+    },
   })
 
   const privacy = useMutation({

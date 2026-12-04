@@ -1767,6 +1767,9 @@ _UNIT_GROUPS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/v2/marketplace/native-skill": (
+        "web-only publishing status and admin approval key; external MCP clients use the Skills extension"
+    ),
     "/api/workflow-steps/data/query": (
         "workflow step sandbox only: the agent of a running workflow step reaches it through the step's own "
         "`agnes mcp` tools (query_tables, search_collection, read_collection_file), and it refuses every other "

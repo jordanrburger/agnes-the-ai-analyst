@@ -48,7 +48,7 @@ export const TYPES: Record<BuilderType, TypeConfig> = {
     secSub: 'The step-by-step Markdown an agent follows once the skill loads.',
     bodyPlaceholder:
       '## Steps\n1. …\n2. …\n\nDescribe exactly what the agent should do, step by step.',
-    descNote: '— the trigger',
+    descNote: '— when a client should use this skill',
     descPlaceholder: 'Use when … (the situation that should make an agent load this skill).',
     descPreview: 'Use when … (the trigger that tells an agent to load this skill).',
     namePlaceholder: 'quarterly-report-recipe',

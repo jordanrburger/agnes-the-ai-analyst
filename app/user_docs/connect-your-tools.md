@@ -39,6 +39,14 @@ These steps happen inside the other tool, so its menus may move between
 versions. The guide on [Use {{ brand }} in your AI tool](/connect) always has the
 current wording.
 
+## Check that your assistant uses an approved skill
+
+The guide includes a Skills over MCP check for supported clients. The connection, skill discovery and a successful answer are separate steps. In a new conversation, leave the regular SharePoint connector and the {{ brand }} connector enabled if your team uses both. Ask a real question that names neither connector, such as “Who approves exceptions to the purchasing policy?”
+
+Check the client's activity for an {{ brand }} document search and read, then open the citation to verify the passage. Reading the skill's instructions is one step. The assistant chooses the data tool. If the route is unclear, use the client's skill picker where available and repeat the question to check explicit skill use.
+
+Native skill support depends on the client, plan, model, and organization policy. Check [Claude's published availability](https://claude.com/changelog/mcp-servers-now-deliver-skills) and the [Claude Code requirements](https://code.claude.com/docs/en/mcp#where-mcp-skills-are-supported). With other clients, an explicit request to use {{ brand }} still works when the connector's document tools are available. See [Skills and plugins](/documentation/skills-and-plugins) for approval and stack requirements.
+
 ## Tools that can't do the browser sign-in
 
 Some clients or locked-down setups can't finish a browser sign-in. For those,

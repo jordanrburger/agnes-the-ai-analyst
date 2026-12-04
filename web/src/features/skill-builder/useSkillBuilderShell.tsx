@@ -72,7 +72,17 @@ export function useSkillBuilderShell(
   const menu: OverflowMenuItem[] = !type
     ? []
     : justSaved
-      ? [{ label: `Open in ${home.label}`, href: libraryHref(justSaved.id) }]
+      ? [
+          { label: `Open in ${home.label}`, href: libraryHref(justSaved.id) },
+          ...(type === 'skill'
+            ? [
+                {
+                  label: 'Check MCP availability',
+                  href: `/marketplace/flea/${encodeURIComponent(justSaved.id)}?from=skills#mcp-availability`,
+                },
+              ]
+            : []),
+        ]
       : editing
         ? [{ label: 'Cancel', href: libraryHref(editing.id) }]
         : [

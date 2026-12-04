@@ -904,6 +904,7 @@ flowchart LR
   e_apiBroker -->|"Replays agnes API and MCP calls in-process under a minted session token [ASGI]"| e_apiAppFactory
   e_apiBroker -->|"Commits model selections before routed attempts and bounded response…"| e_apiAudit
   e_apiMcp -->|"Foundation tools call the REST API over loopback with the caller's bearer [HTTP]"| e_apiAppFactory
+  e_apiMcp -->|"Checks external skill version approval on every catalog and file request…"| e_apiConfig
   e_apiMcpSources -->|"Per-user source secrets and OAuth tokens [in-process]"| e_apiConfig
   e_apiMcpConnector -->|"SSRF-safe client for OAuth discovery, registration and token exchange…"| e_apiEgressSafety
   e_apiArtifactsReader -->|"push.apns team id and topic for the app association file [in-process]"| e_apiConfig
@@ -1803,6 +1804,8 @@ flowchart LR
   e_apiMcp -->|"Foundation tools call the REST API over loopback with the caller's bearer [HTTP]"| e_apiAppFactory
   e_apiMcp -->|"OAuth 2.1 access tokens [in-process]"| e_apiAuthProviders
   e_apiMcp -->|"PAT authentication [in-process]"| e_apiPatResolver
+  e_apiMcp -->|"Resolves the caller's stack and reads approved skill packages [in-process]"| e_apiMarketplaceServer
+  e_apiMcp -->|"Checks external skill version approval on every catalog and file request…"| e_apiConfig
   e_apiMcp -->|"Constrained SELECT for /api/mcp/query-table [DuckDB]"| e_analytics
   e_apiMcp -->|"Substitutes the table's access policy in the per-table SELECT [in-process]"| e_apiPolicies
   e_apiMcp -->|"Records product events [in-process]"| e_apiProductEvents
@@ -2121,6 +2124,7 @@ flowchart LR
   e_apiSharepointAccess["SharePoint read scope<br/>[Component in role: api: Python]"]
   e_apiBuilders["Builder assistants<br/>[Component in role: api: FastAPI]"]
   e_apiAgentAuthority["Agent authority and runs<br/>[Component in role: api: Python]"]
+  e_apiMcp["MCP server<br/>[Component in role: api: Python, MCP]"]
   e_apiArtifactsSharing["Artifacts sharing<br/>[Component in role: api: Python]"]
   e_apiContentSystems["Content systems<br/>[Component in role: api: Python]"]
   e_apiInstanceAdmin["Instance admin and operations<br/>[Component in role: api: FastAPI]"]
@@ -2157,6 +2161,7 @@ flowchart LR
   e_apiGrants -->|"Stack-gates every non-admin table check through the caller's data packages…"| e_apiLibraryModels
   e_apiManifest -->|"Which packages are in the caller's stack [in-process]"| e_apiLibraryModels
   e_apiBuilders -->|"Clamps proposed example questions to the package API's limits [in-process]"| e_apiStackApi
+  e_apiMcp -->|"Resolves the caller's stack and reads approved skill packages [in-process]"| e_apiMarketplaceServer
   e_apiStackApi -->|"Library rows and stack membership [in-process]"| e_apiLibraryModels
   e_apiStackApi -->|"Sharing a Library item also grants artifact access [in-process]"| e_apiArtifactsSharing
   e_apiStackApi -->|"Content-addressed cover images [File]"| e_stateDisk
@@ -2218,7 +2223,7 @@ flowchart LR
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_spaAdminData,e_spaAdminStore,e_spaCatalog,e_spaArtifacts,e_apiConfig,e_apiPatResolver,e_apiAccess,e_apiGrants,e_apiCatalog,e_apiManifest,e_apiSemanticApi,e_apiSharepointAccess,e_apiBuilders,e_apiAgentAuthority,e_apiArtifactsSharing,e_apiContentSystems,e_apiStackApi,e_apiLibraryModels,e_apiMarketplaceApi,e_apiMarketplaceServer,e_apiBuiltinMarketplace,e_apiStore,e_apiWorkspaceTemplates,e_apiInstanceAdmin,e_apiOnboarding,e_apiProductEvents,e_apiNotify,e_apiWeb,e_apiChatClient,e_gwWorkspace,e_wkLlmClient,e_wkMonitoring,e_wkMarketplaceSync,e_cliConverge,e_cliStack,e_cliPublish,e_cliAdminData,e_cliAdminContent component
+  class e_spaAdminData,e_spaAdminStore,e_spaCatalog,e_spaArtifacts,e_apiConfig,e_apiPatResolver,e_apiAccess,e_apiGrants,e_apiCatalog,e_apiManifest,e_apiSemanticApi,e_apiSharepointAccess,e_apiBuilders,e_apiAgentAuthority,e_apiMcp,e_apiArtifactsSharing,e_apiContentSystems,e_apiStackApi,e_apiLibraryModels,e_apiMarketplaceApi,e_apiMarketplaceServer,e_apiBuiltinMarketplace,e_apiStore,e_apiWorkspaceTemplates,e_apiInstanceAdmin,e_apiOnboarding,e_apiProductEvents,e_apiNotify,e_apiWeb,e_apiChatClient,e_gwWorkspace,e_wkLlmClient,e_wkMonitoring,e_wkMarketplaceSync,e_cliConverge,e_cliStack,e_cliPublish,e_cliAdminData,e_cliAdminContent component
   class e_appState,e_stateDisk datastore
   class e_gitHosts,e_webhookReceivers external
   class e_coordination infra

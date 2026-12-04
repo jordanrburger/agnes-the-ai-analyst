@@ -241,6 +241,28 @@ class TestResolveUserMarketplace:
         assert bundle["source"] == "store-bundle"
         assert set(bundle["bundle_entity_ids"]) == {e1, e2}
 
+    def test_read_only_marketplace_resolution_tracks_required_store_grants(self, db_conn):
+        from src.marketplace_filter import resolve_user_marketplace
+        from src.repositories import resource_grants_repo, user_store_installs_repo
+
+        _make_user(db_conn, user_id="owner", email="owner@x")
+        gid = _make_group(db_conn, name="late-joiners")
+        eid = _create_store_entity(
+            db_conn, owner_id="owner", owner_username="owner", name="required-skill", visibility_status="hidden"
+        )
+        resource_grants_repo().create(gid, "store_entity", eid, requirement="required")
+        _make_user(db_conn, user_id="u1", email="u1@x")
+
+        def read():
+            return resolve_user_marketplace(
+                db_conn, {"id": "u1"}, fingerprint_bundle=False, materialize_required_store_installs=False
+            )
+
+        assert read() == []
+        _add_member(db_conn, user_id="u1", group_id=gid)
+        assert [bundle["bundle_entity_ids"] for bundle in read()] == [[eid]]
+        assert user_store_installs_repo().installer_count(eid) == 0
+
     def test_skill_and_agent_share_bundle(self, db_conn):
         from src.marketplace_filter import resolve_user_marketplace
 

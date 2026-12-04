@@ -42,6 +42,12 @@ export function IdentitySection({ builder }: { builder: SkillBuilder }) {
             onValueChange={(value) => edit('description', value)}
           />
         </HintedField>
+        {type === 'skill' && (
+          <FormGroup.Help>
+            Compatible clients see this description before reading the instructions. Name the task
+            and sources the skill covers.
+          </FormGroup.Help>
+        )}
         <FieldProblem problems={problems} field="description" />
       </FormGroup>
       {type === 'skill' && (

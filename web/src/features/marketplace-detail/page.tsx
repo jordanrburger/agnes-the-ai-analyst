@@ -1,3 +1,5 @@
+import { NativeSkillDistribution } from './NativeSkillDistribution'
+import { NATIVE_SKILLS_QUERY } from './nativeSkills'
 import { Button, FormGroup, Label, TooltipProvider } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
@@ -296,7 +298,11 @@ export function useMarketplaceDetailPage({
     if (title) document.title = `${title} — Marketplace — ${bootstrap.instance.name}`
   }, [title, bootstrap.instance.name])
 
-  const refresh = () => queryClient.invalidateQueries({ queryKey })
+  const refresh = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey }),
+      queryClient.invalidateQueries({ queryKey: NATIVE_SKILLS_QUERY }),
+    ])
 
   const install = useMutation({
     mutationFn: (add: boolean) => client.install(target, add),
@@ -480,6 +486,29 @@ export function useMarketplaceDetailPage({
       )
     const availability = availabilitySection(view)
     if (availability) sections.push(availability)
+    if (view.kind === 'skill') {
+      const identity =
+        target.source === 'curated'
+          ? target.inner && {
+              marketplace: target.marketplaceId,
+              plugin: target.pluginName,
+              name: target.inner.name,
+            }
+          : { marketplace: 'store', plugin: target.entityId, name: target.inner?.name }
+      if (identity)
+        sections.push({
+          id: 'mcp-availability',
+          title: 'External clients',
+          frame: false,
+          body: (
+            <NativeSkillDistribution
+              api={api}
+              identity={identity}
+              packageRevision={v?.version_no ?? view.updatedAt}
+            />
+          ),
+        })
+    }
     const versions = v
       ? versionsSection(v, (n) => setConfirm({ kind: 'restore', version: n }))
       : null

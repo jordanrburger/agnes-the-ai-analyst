@@ -90,6 +90,30 @@ Once something is in your stack, it follows you:
 - **Your agents.** An agent uses only the plugins and skills you enable under
   **Capabilities** at [Agents](/agents).
 
+## Use a skill in an external assistant
+
+Open the skill in [Plugins](/plugins) and check **Skills over MCP**. A compatible assistant can discover a skill after you add it to your stack (or your organization makes it required) and an admin approves the version for external use. Follow the [connection guide](/connect) to check which setup your client supports.
+
+To approve a version, open the skill as an admin, check its instructions and reference files, then copy its approval key. In [Instance settings](/admin/server-config/integrations), add the key to **MCP access → Approved skill versions**. A key covers one edition of all the files. When the current package changes, it disappears from the MCP catalog until an admin approves the new version or restores the approved package. Remove a key to stop serving that edition. Turning off **Skills over MCP** stops serving the whole catalog.
+
+The native catalog currently accepts a `SKILL.md` and UTF-8 Markdown reference files. Use the Agent Skills format with a name matching the skill directory. Keep private documents and credentials in the systems that already control access to them. Reference these systems through tools in the skill's instructions. An assistant can retain previously downloaded instructions. {{ brand }} checks access on every tool call, including after an approval is withdrawn.
+
+### Try it with documents synced from SharePoint
+
+Create a skill in the Builder with this description and a read-only procedure. Publish it through your usual review and distribution workflow. Test with a collection and document the pilot user can read.
+
+```markdown
+---
+name: company-documents
+description: Find internal policies, approvals, and decisions in documents synced to {{ brand }}, including SharePoint. Cite the passage that supports the answer.
+---
+Start in {{ brand }} with `collections_list` to identify the relevant collection.
+Use `collections_search` with distinctive terms. Open a relevant hit with
+`collection_file_read`, using its returned `read.arguments`. Answer from the
+passage and link to the document. Say what you checked if you cannot find
+the answer. Use this workflow for reading synchronized documents.
+```
+
 ## Connections to other systems
 
 [Plugins](/plugins) also lists the **connections** your agents can use:

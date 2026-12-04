@@ -2,6 +2,7 @@ import { Button } from '@keboola/design'
 import type { ReactNode } from 'react'
 import { CopyValue, SetupCopyChip } from '../../patterns'
 import { AppLink } from '../../patterns/AppLink'
+import { VerifySkillUse } from '../connect/VerifySkillUse'
 import { Callout, Code } from './parts'
 import { CODEX_SERVER_KEY, serverKey, verifyQuestion } from './serverKey'
 
@@ -60,7 +61,8 @@ function ExternalButton({
   )
 }
 
-const VERIFY_SUCCESS = "If it answers with your data and documents, you're set."
+const VERIFY_SUCCESS =
+  'Check the client’s activity for a call to this connector. If that call returned data, the connection is working.'
 
 function Verify({ brand, where }: { brand: string; where: string }) {
   return (
@@ -72,14 +74,14 @@ function Verify({ brand, where }: { brand: string; where: string }) {
   )
 }
 
-export function guideSteps(
+function connectionSteps(
   id: string,
   brand: string,
   url: string,
   brandShort?: string,
   claudeConnector = true,
 ): GuideStep[] {
-  const verifyTitle = 'Ask your first question'
+  const verifyTitle = 'Check your connection'
   const key = serverKey(brandShort || brand)
   const codexKey = CODEX_SERVER_KEY
   switch (id) {
@@ -117,7 +119,7 @@ export function guideSteps(
           ),
         },
         {
-          title: 'Ask your first question',
+          title: 'Check your connection',
           body: (
             <>
               <p>In a new Claude chat, ask:</p>
@@ -126,8 +128,8 @@ export function guideSteps(
           ),
           extra: (
             <p>
-              If it answers with your data and documents, you're set. When Claude asks to use a{' '}
-              {brand} tool that only reads, you can pick <strong>Always allow</strong>.
+              {VERIFY_SUCCESS} When Claude asks to use a {brand} tool that only reads, you can pick{' '}
+              <strong>Always allow</strong>.
             </p>
           ),
         },
@@ -161,7 +163,7 @@ export function guideSteps(
           ),
         },
         {
-          title: 'Ask your first question',
+          title: 'Check your connection',
           body: <Verify brand={brand} where="In that session, ask:" />,
         },
       ]
@@ -354,6 +356,30 @@ export function guideSteps(
     default:
       return []
   }
+}
+
+export function guideSteps(
+  id: string,
+  brand: string,
+  url: string,
+  brandShort?: string,
+  claudeConnector = true,
+): GuideStep[] {
+  const steps = connectionSteps(id, brand, url, brandShort, claudeConnector)
+  if (steps.length === 0) return steps
+  const choice =
+    id === 'claude-code'
+      ? 'claude-code'
+      : id === 'claude' || id === 'claude-desktop' || id === 'claude-ai'
+        ? 'claude'
+        : 'other'
+  return [
+    ...steps,
+    {
+      title: 'Verify the source of an answer',
+      body: <VerifySkillUse key={id} choice={choice} brand={brand} />,
+    },
+  ]
 }
 
 export function ConnectGuide({

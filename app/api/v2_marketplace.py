@@ -17,14 +17,14 @@ import hashlib
 import logging
 import os
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 import duckdb
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 
-from app.auth.access import _user_group_ids, is_user_admin
-from app.auth.dependencies import _get_db, get_current_user
+from app.auth.access import _user_group_ids, is_unrestricted_admin, is_user_admin
+from app.auth.dependencies import _get_db, get_current_user, non_interactive_credential_kind
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.utils import get_marketplaces_dir
 from src import marketplace_filter
@@ -36,7 +36,7 @@ from src.marketplace_filter import (
     escapes_base,
 )
 from src.marketplace_listing import _parse_frontmatter
-from src.repositories import marketplace_plugins_repo
+from src.repositories import marketplace_plugins_repo, store_entities_repo
 from src.store_guardrails._frontmatter import match_frontmatter
 
 logger = logging.getLogger(__name__)
@@ -61,6 +61,53 @@ class SkillsResponse(BaseModel):
 class SkillReadResponse(SkillEntry):
     content_hash: str
     total_chars: int
+
+
+class NativeSkillStatus(BaseModel):
+    state: Literal["available", "not_added", "disabled", "unpublished", "unsupported"]
+    version: str | None = None
+    approval_key: str | None = None
+
+
+@router.get("/native-skill", response_model=NativeSkillStatus)
+def native_skill_status(
+    request: Request,
+    marketplace: str = Query(..., min_length=1, max_length=128),
+    plugin: str = Query(..., min_length=1, max_length=128),
+    name: str | None = Query(None, min_length=1, max_length=64),
+    user: dict = Depends(get_current_user),
+):
+    """Report a skill version's external distribution status for the signed-in person."""
+    from app.api.mcp.native_skill_catalog import (
+        native_skill_approvals,
+        native_skill_release_for_admin,
+        native_skill_release,
+    )
+    from app.switches import switch_value
+    from src.marketplace_filter import STORE_MARKETPLACE_ID
+
+    if not switch_value("mcp_native_skills"):
+        return NativeSkillStatus(state="disabled")
+    if not name and marketplace == STORE_MARKETPLACE_ID:
+        entity = store_entities_repo().get(plugin)
+        if entity and entity.get("type") == "skill":
+            name = entity.get("synthetic_name")
+    if not name:
+        return NativeSkillStatus(state="not_added")
+    identity = (marketplace, plugin, name)
+    installed = native_skill_release(user, identity)
+    is_admin = non_interactive_credential_kind(request) is None and is_unrestricted_admin(user)
+    release = installed
+    if release is None and is_admin:
+        release = native_skill_release_for_admin(*identity)
+    if release is None:
+        return NativeSkillStatus(state="unsupported" if is_admin else "not_added")
+    approved = release.approval_key in native_skill_approvals()
+    return NativeSkillStatus(
+        state=("available" if installed else "not_added") if approved else "unpublished",
+        version=release.revision[:12],
+        approval_key=release.approval_key if is_admin else None,
+    )
 
 
 def _body(text: str) -> str:

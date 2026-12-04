@@ -33,7 +33,7 @@ const PROMPTS = [
 
 const CHOICE_NOTE: Record<ToolChoice, string> = {
   claude:
-    "Recommended · works in claude.ai and the Claude desktop app; connect once and it's in both",
+    'Recommended · connect once to use MCP tools in Claude on the web and in Desktop chat. Check skill support below.',
   'claude-code': 'For people who already work in Claude Code',
   other: 'Codex, Cursor, VS Code and ChatGPT',
   terminal: "Advanced · for people who work with data from a terminal; most people don't need this",
