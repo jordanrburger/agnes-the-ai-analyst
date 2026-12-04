@@ -39,6 +39,7 @@ from src.session_analysis.record import (
     facets_prompt_version,
 )
 from src.session_analysis.signals import PERSONAL_KIND, KnowledgeSignalRef, parse_knowledge_signals
+from src.session_sensitivity.events import mask_secrets
 
 MAX_RESPONSE_TOKENS = 8000
 MIN_CALL_BUDGET_S = 30.0
@@ -282,7 +283,7 @@ def extract_facets(
             subject_id=f"{record.source}/{record.thread_id}",
         ):
             payload = extractor.extract_json(
-                prompt=prompt,
+                prompt=mask_secrets(prompt),
                 max_tokens=MAX_RESPONSE_TOKENS,
                 json_schema=facet_schema(
                     knowledge_signals=knowledge_signals, personal_signals=personal_signals, brain_use=brain_use
