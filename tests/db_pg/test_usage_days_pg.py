@@ -597,3 +597,20 @@ def test_compare_ignores_what_is_still_pending(engine):
     with engine.begin() as conn:
         conn.execute(sa.text("DELETE FROM usage_days_pending"))
     assert repo.compare("activity") and repo.compare("sessions")
+
+
+def test_unattributed_counts_survive_a_username_equal_to_a_user_id(engine):
+    _wipe(engine)
+    now = datetime.now(UTC) - timedelta(minutes=5)
+    usage_repo().upsert_summary(
+        _summary("a/1.jsonl", "bob", now, now, username="x", user_messages=3), processor_version=13
+    )
+    usage_repo().upsert_summary(
+        _summary("b/2.jsonl", None, now, now, username="bob", user_messages=5), processor_version=13
+    )
+    _drain()
+    day = now.date()
+    series = usage_days_repo().adoption_sessions_series(day)
+    assert series == usage_repo().adoption_sessions_series(day)
+    assert (series[day]["unattributed_prompts"], series[day]["unattributed_tokens"]) == (5, 1_010)
+    assert usage_days_repo().compare("sessions", days=(1,)) == []

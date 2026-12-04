@@ -67,18 +67,22 @@ _ACTIVITY_DAYS_FROM_ROWS = f"""
     INSERT INTO usage_activity_days (user_id, day, model, {", ".join(_COUNTED)}, prompts)
     SELECT user_id, day, model, {", ".join(f"COALESCE(SUM({c}) FILTER (WHERE {_PRICED}), 0)" for c in _COUNTED)},
            COALESCE(SUM(prompts), 0)
-    FROM usage_activity_rows
-    WHERE in_range {{scope}}
+    FROM {{source}}
+    WHERE in_range
     GROUP BY user_id, day, model
 """
 _DAY_SESSIONS_FROM_ROWS = """
     INSERT INTO usage_activity_day_sessions (user_id, day, sessions)
     SELECT user_id, day, COUNT(DISTINCT session)
-    FROM usage_activity_rows
-    WHERE in_range AND basis <> 'prompt' {scope}
+    FROM {source}
+    WHERE in_range AND basis <> 'prompt'
     GROUP BY user_id, day
 """
 _TOUCHED = "AND (user_id, day) IN (SELECT u, d FROM unnest(CAST(:users AS text[]), CAST(:days AS date[])) AS t(u, d))"
+_TOUCHED_ROWS = (
+    "(SELECT r.* FROM unnest(CAST(:users AS text[]), CAST(:days AS date[])) AS t(u, d) "
+    "JOIN usage_activity_rows r ON r.user_id = t.u AND r.day = t.d) r"
+)
 
 _DAY_RANGE = """
     FROM unnest(CAST(:days AS date[])) AS d(day)
@@ -98,14 +102,16 @@ _EVENTS_SINCE = (
 
 _SESSION_DAY_COLUMNS = (
     "who, day, user_id, username, active_seconds, wall_seconds, sessions, prompts, skill_invocations, "
-    f"{', '.join(_TOKENS)}, calls, tool_errors, last_ended"
+    f"{', '.join(_TOKENS)}, calls, tool_errors, last_ended, unattributed_prompts, unattributed_tokens"
 )
 _SESSION_DAY_SELECT = f"""
     SELECT COALESCE(user_id, username), day, MAX(user_id), MAX(username),
            COALESCE(SUM(active_seconds), 0), COALESCE(SUM(wall_seconds), 0), COUNT(*),
            COALESCE(SUM(user_messages), 0), COALESCE(SUM(skill_invocations), 0),
            {", ".join(f"COALESCE(SUM({c}), 0)" for c in _TOKENS)},
-           COALESCE(SUM({_CALLS_SUM}), 0), COALESCE(SUM(tool_errors), 0), MAX(ended_at)
+           COALESCE(SUM({_CALLS_SUM}), 0), COALESCE(SUM(tool_errors), 0), MAX(ended_at),
+           COALESCE(SUM(user_messages) FILTER (WHERE user_id IS NULL), 0),
+           COALESCE(SUM({_TOKEN_TOTAL}) FILTER (WHERE user_id IS NULL), 0)
     FROM ({{source}}) x
     WHERE {UsagePgRepository.REAL_SESSION_PREDICATE}
     GROUP BY COALESCE(user_id, username), day
@@ -223,8 +229,8 @@ class UsageDaysPgRepository:
         params = {"users": [p[0] for p in pairs], "days": [p[1] for p in pairs]}
         conn.execute(sa.text(f"DELETE FROM usage_activity_days WHERE TRUE {_TOUCHED}"), params)
         conn.execute(sa.text(f"DELETE FROM usage_activity_day_sessions WHERE TRUE {_TOUCHED}"), params)
-        conn.execute(sa.text(_ACTIVITY_DAYS_FROM_ROWS.format(scope=_TOUCHED)), params)
-        conn.execute(sa.text(_DAY_SESSIONS_FROM_ROWS.format(scope=_TOUCHED)), params)
+        conn.execute(sa.text(_ACTIVITY_DAYS_FROM_ROWS.format(source=_TOUCHED_ROWS)), params)
+        conn.execute(sa.text(_DAY_SESSIONS_FROM_ROWS.format(source=_TOUCHED_ROWS)), params)
 
     def _refresh(self, conn: Connection, keys: Sequence[str]) -> int:
         files, started = self._resolve(conn, keys)
@@ -380,8 +386,8 @@ class UsageDaysPgRepository:
         if not slice_:
             conn.execute(sa.text("DELETE FROM usage_activity_rows WHERE session > :after"), {"after": after})
             conn.execute(sa.text("TRUNCATE usage_activity_days, usage_activity_day_sessions"))
-            conn.execute(sa.text(_ACTIVITY_DAYS_FROM_ROWS.format(scope="")))
-            conn.execute(sa.text(_DAY_SESSIONS_FROM_ROWS.format(scope="")))
+            conn.execute(sa.text(_ACTIVITY_DAYS_FROM_ROWS.format(source="usage_activity_rows")))
+            conn.execute(sa.text(_DAY_SESSIONS_FROM_ROWS.format(source="usage_activity_rows")))
             return _COMPARE
         last = slice_[-1][0]
         conn.execute(
@@ -615,8 +621,7 @@ class UsageDaysPgRepository:
                 f"""SELECT day, COALESCE(SUM(active_seconds), 0), COALESCE(SUM(wall_seconds), 0),
                            COALESCE(SUM(sessions), 0), COALESCE(SUM(prompts), 0),
                            COALESCE(SUM({_TOKEN_TOTAL}), 0), COALESCE(SUM(calls), 0),
-                           COALESCE(SUM(prompts) FILTER (WHERE user_id IS NULL), 0),
-                           COALESCE(SUM({_TOKEN_TOTAL}) FILTER (WHERE user_id IS NULL), 0)
+                           COALESCE(SUM(unattributed_prompts), 0), COALESCE(SUM(unattributed_tokens), 0)
                     FROM usage_session_days WHERE day >= :sd
                     GROUP BY day ORDER BY day"""
             ),

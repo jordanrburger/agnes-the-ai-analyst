@@ -271,6 +271,7 @@ class UsageActivityRow(Base):
     __table_args__ = (
         PrimaryKeyConstraint("session", "day", "model", "basis", name="pk_usage_activity_rows"),
         Index("ix_usage_activity_rows_stray", "day", postgresql_where=text("NOT in_range")),
+        Index("ix_usage_activity_rows_user_day", "user_id", "day"),
     )
 
 
@@ -328,6 +329,8 @@ class UsageSessionDay(Base):
     calls: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
     tool_errors: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
     last_ended: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    unattributed_prompts: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    unattributed_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
 
     __table_args__ = (
         PrimaryKeyConstraint("who", "day", name="pk_usage_session_days"),

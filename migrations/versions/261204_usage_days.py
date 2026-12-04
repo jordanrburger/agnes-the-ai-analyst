@@ -122,6 +122,7 @@ def upgrade() -> None:
         ["day"],
         postgresql_where=sa.text("NOT in_range"),
     )
+    op.create_index("ix_usage_activity_rows_user_day", "usage_activity_rows", ["user_id", "day"])
 
     op.create_table(
         "usage_activity_days",
@@ -161,6 +162,8 @@ def upgrade() -> None:
         _counter("calls"),
         _counter("tool_errors"),
         sa.Column("last_ended", sa.DateTime(timezone=True), nullable=True),
+        _counter("unattributed_prompts"),
+        _counter("unattributed_tokens"),
         sa.PrimaryKeyConstraint("who", "day", name="pk_usage_session_days"),
     )
     op.create_index("ix_usage_session_days_day", "usage_session_days", ["day"])
@@ -215,5 +218,6 @@ def downgrade() -> None:
     op.drop_table("usage_activity_day_sessions")
     op.drop_index("ix_usage_activity_days_day", table_name="usage_activity_days")
     op.drop_table("usage_activity_days")
+    op.drop_index("ix_usage_activity_rows_user_day", table_name="usage_activity_rows")
     op.drop_index("ix_usage_activity_rows_stray", table_name="usage_activity_rows")
     op.drop_table("usage_activity_rows")
