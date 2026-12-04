@@ -488,7 +488,7 @@ class UsageDaysPgRepository:
             if backlog[family] >= BACKLOG_LIMIT:
                 compared[family] = "backlog"
                 continue
-            differences = self.compare(family)
+            differences = self.compare(family, until=today - timedelta(days=1))
             with self._engine.begin() as conn:
                 self._lock(conn)
                 if self._state(conn, family) != (False, _COMPARE):
