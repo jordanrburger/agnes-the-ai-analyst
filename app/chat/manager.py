@@ -118,6 +118,8 @@ from app.chat.message_parts import (
     parts_to_tool_results,
 )
 from app.chat.persistence import ChatRepository
+from app.chat.presentation import parse as presentation_parse
+from app.chat.presentation import turn_note as presentation_turn_note
 from app.chat.profile_context import PROFILE_KV_PREFIX
 from app.chat.profiles import ARTIFACT_DISCUSS_SLUG, DATA_APP_ASK_SLUG, WORKFLOW_DESIGNER_SLUG, ChatProfile
 from app.chat.provider import (
@@ -142,8 +144,6 @@ from app.chat.session_status import (
 )
 from app.chat.sources import RECORD_KINDS
 from app.chat.sources import verdict as sources_verdict
-from app.chat.presentation import parse as presentation_parse
-from app.chat.presentation import turn_note as presentation_turn_note
 from app.chat.turn_context import TurnRecord, publish_turn, read_turn, turn_labels
 from app.chat.turn_usage import drain_turn_timing, drain_turn_usage
 from app.chat.types import (
@@ -8290,7 +8290,7 @@ class ChatManager:
             from src.repositories import users_repo
 
             user = users_repo().get_by_email(session.user_email)
-            if not user:
+            if not user or not computers_service.host_ready():
                 return None
             return computers_service.computer_for_run(self._load_agent_row(session.agent_id, session), user["id"])
 
