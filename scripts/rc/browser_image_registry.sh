@@ -59,8 +59,11 @@ copy() {
 case "${action}" in
   check)
     current="$(visibility)"
-    [ "${current}" = private ] || [ "${current}" = absent ] \
-      || { echo "::error::the package ${RC_BROWSER_PACKAGE} is ${current}, not private"; exit 1; }
+    if [ "${current}" = absent ]; then
+      echo "::error::${image} is not published; run: gh workflow run rc-ui-browsers.yml --ref main -f ref=${LOCK_REF}"
+      exit 1
+    fi
+    [ "${current}" = private ] || { echo "::error::the package ${RC_BROWSER_PACKAGE} is ${current}, not private"; exit 1; }
     published="$(digest_of "${image}")"
     if [ "${published}" = missing ]; then
       echo "::error::${image} is not published; run: gh workflow run rc-ui-browsers.yml --ref main -f ref=${LOCK_REF}"
