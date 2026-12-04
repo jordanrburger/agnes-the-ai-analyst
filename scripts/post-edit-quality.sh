@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Post-edit quality gate on the single file just edited: for Python, ruff
 # fix/format (blocking) + mypy (advisory); for TypeScript under web/, eslint
-# --fix (blocking) + prettier --write + tsc (advisory); for a template or
+# --fix (blocking) + prettier --write; for a template or
 # design-system CSS, the design-system contract tests (blocking). Invoked by
 # Claude Code's PostToolUse hook (.claude/settings.json) after
 # Edit/Write/MultiEdit. Reads the tool-input JSON from stdin (Claude Code hook
@@ -135,6 +135,11 @@ fi
 
 web_tool() { (cd web && "./node_modules/.bin/$1" "${@:2}"); }
 
+if [ "$KIND" = "ts" ]; then
+    PENDING="$(git rev-parse --git-path agnes-web-typecheck.pending 2>/dev/null || true)"
+    if [ -n "$PENDING" ]; then : > "$PENDING" || true; fi
+fi
+
 if [ "$KIND" = "ts" ] || [ "$KIND" = "web" ]; then
     # The toolchain lives in web/, not in the venv, and it is not installed on a
     # checkout that has only ever run the Python side. Say how to enable it
@@ -207,9 +212,6 @@ if [ "$KIND" = "ts" ]; then
             fi
             ;;
     esac
-    # Advisory, like mypy: tsc has no single-file mode that still sees the
-    # project's types, so this is the whole project, trimmed to the first hits.
-    web_tool tsc --noEmit 2>&1 | head -10 || true
     # Advisory nudge toward the archetype patterns: a route file that grew its
     # own table or page-header markup instead of composing web/src/patterns/
     # is exactly what the archetype guard test catches, but this nudge is
