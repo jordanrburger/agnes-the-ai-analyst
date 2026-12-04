@@ -5,7 +5,7 @@ from typing import Any
 
 VISIBILITY = "visible_to_connected_account"
 LARGE_FILE_BYTES = 200 * 1024 * 1024
-MAX_SPACES = 100
+MAX_SPACES = 2000
 MAX_GROUP_NAMES = 20
 MAX_REVIEW_GROUPS = 50
 PARTLY_COVERED = {"containers": "only_with_pages_under_them"}

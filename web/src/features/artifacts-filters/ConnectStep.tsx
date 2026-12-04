@@ -97,7 +97,7 @@ export function ConnectStep({ api, setup, open, outcome, endImport }: ConnectSte
   })
   const connectToken = useMutation({
     meta: { errorShownInline: true, success: 'Confluence is connected.' },
-    mutationFn: () => api.connectToken({ site, email, api_token: apiToken }),
+    mutationFn: () => api.connectToken({ site: siteValue, email, api_token: apiToken }),
     onSuccess: () => {
       setApiToken('')
       void refresh()
