@@ -3210,6 +3210,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="activity_leaderboard_organizations",
+        purpose="config",
+        config_keys=("instance", "activity_leaderboard_organizations"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Add a Claude organizations column to the Activity center leaderboard: how many different Claude "
+            "organizations each listed person's Claude Code sessions ran under in the selected period, so a "
+            "token total is read next to the number of organizations behind it. Only sessions that reported an "
+            "organization count, and the organization ids are never shown. Off by default: it shows a fact "
+            "about each named colleague's Claude organizations to everyone who sees the leaderboard. Needs "
+            "`activity_leaderboard` on. Postgres only. Read on every render."
+        ),
+    ),
+    Switch(
         name="directory",
         purpose="config",
         config_keys=("features", "directory"),

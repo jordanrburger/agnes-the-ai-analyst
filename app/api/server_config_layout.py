@@ -4497,6 +4497,15 @@ FIELDS: dict[str, _Field] = {
         "help": "A top-10 list of the most active people, visible to everyone.",
         "control": "toggle",
     },
+    "instance.activity_leaderboard_organizations": {
+        "label": "Show how many Claude organizations each person used",
+        "area": "privacy",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "A column on the leaderboard with how many different Claude organizations each "
+        "listed person's Claude Code sessions ran under, visible to everyone.",
+        "control": "toggle",
+    },
     "instance.activity_leaderboard_teams": {
         "label": "Where the leaderboard's teams come from",
         "area": "privacy",
@@ -9119,6 +9128,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (("wallet.",), {"key": "wallet.enabled", "values": [True]}),
     (("mcp_edge_identity.",), {"key": "features.mcp_edge_identity", "values": [True]}),
     (("instance.activity_leaderboard_teams",), {"key": "instance.activity_leaderboard", "values": [True]}),
+    (("instance.activity_leaderboard_organizations",), {"key": "instance.activity_leaderboard", "values": [True]}),
     (("features.activity_skills",), {"key": "instance.activity_leaderboard", "values": [True]}),
     (("features.artifact_search_index",), {"key": "features.better_search", "values": [True]}),
     (("features.collections_search_index",), {"key": "features.search_index_mirror", "values": [True]}),

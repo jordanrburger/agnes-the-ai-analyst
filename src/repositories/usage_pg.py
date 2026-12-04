@@ -298,6 +298,9 @@ FROM (SELECT GROUPING(username) AS by_tool, username, tool_name, COUNT(*) AS n,
       GROUP BY GROUPING SETS ((username), (tool_name))) grouped"""
 
 
+_ORGANIZATION_SQL = "nullif(lower(btrim(c.organization_id)), '')"
+
+
 class UsagePgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
@@ -633,14 +636,35 @@ class UsagePgRepository:
         ctes, params = self._active_session_days(since, user_id)
         return _activity_days(self._activity_read(f"WITH {ctes} {_ACTIVITY_BY_DAY}", params))
 
-    def sessions_by_claude_account(self, user_id: str, since: datetime) -> dict[str, int]:
+    def claude_account_split(self, user_id: str, since: datetime) -> tuple[dict[str, int], int | None]:
         ctes, params = self._active_session_days(since, user_id)
         rows = self._activity_read(
-            f"WITH {ctes} SELECT s.claude_account, count(*) FROM active_sessions a "
-            "JOIN usage_session_summary s ON s.session_file = a.session GROUP BY s.claude_account",
+            f"WITH {ctes}, mine AS MATERIALIZED (SELECT s.claude_account, {_ORGANIZATION_SQL} AS organization "
+            "FROM active_sessions a JOIN usage_session_summary s ON s.session_file = a.session "
+            "LEFT JOIN client_sessions c ON c.legacy_key = a.session) "
+            "SELECT claude_account, count(*), (SELECT count(DISTINCT organization) FROM mine) "
+            "FROM mine GROUP BY claude_account",
             params,
         )
-        return {account or "unknown": int(count) for account, count in rows}
+        kinds = {account or "unknown": int(count) for account, count, _ in rows}
+        organizations = int(rows[0][2]) if rows and rows[0][2] else None
+        return kinds, organizations
+
+    def shared_claude_organization_counts(self, since: datetime, user_ids: Sequence[str]) -> dict[str, int]:
+        from src.repositories.session_taxonomy_pg import not_held_sql
+
+        if not user_ids:
+            return {}
+        ctes, params = self._active_session_days(since, user_ids=user_ids)
+        rows = self._activity_read(
+            f"WITH {ctes} SELECT a.user_id, count(DISTINCT {_ORGANIZATION_SQL}) "
+            "FROM active_sessions a "
+            "JOIN client_sessions c ON c.legacy_key = a.session "
+            "CROSS JOIN LATERAL (SELECT CAST('analyst' AS text) AS source, c.client_session_id AS thread_id) t "
+            f"WHERE {not_held_sql('t')} GROUP BY a.user_id",
+            params,
+        )
+        return {user_id: int(count) for user_id, count in rows if count}
 
     def summary_slow_actions(self, cutoff: datetime, limit: int = 10) -> list[dict]:
         # PG has no approx_quantile; pull raw durations and reuse the shared
