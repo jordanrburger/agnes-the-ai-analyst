@@ -331,6 +331,10 @@ def test_the_rc_workflows_are_scanned():
     assert {name.split(":")[0] for name, _ in _rc_run_scripts()} == {*NAMES, BROWSERS}
 
 
+def test_the_regression_and_the_browser_workflow_name_the_same_repository():
+    assert _workflow(NAME)["env"]["RC_BROWSER_REPOSITORY"] == _workflow(BROWSERS)["env"]["RC_BROWSER_REPOSITORY"]
+
+
 def test_no_cross_repo_gh_workflow_run_without_a_ref():
     for name, script in _rc_run_scripts():
         for call in re.findall(r"gh workflow run[^\n;|&]*", script):

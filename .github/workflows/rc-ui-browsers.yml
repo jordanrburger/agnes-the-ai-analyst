@@ -10,6 +10,14 @@ on:
       - scripts/rc/browser_smoke.py
       - scripts/rc/browser_smoke.sh
       - .github/workflows/rc-ui-browsers.yml
+  pull_request:
+    paths:
+      - uv.lock
+      - scripts/rc/browser_image.py
+      - scripts/rc/browser_image_registry.sh
+      - scripts/rc/browser_smoke.py
+      - scripts/rc/browser_smoke.sh
+      - .github/workflows/rc-ui-browsers.yml
   workflow_dispatch:
     inputs:
       ref:
@@ -38,12 +46,13 @@ jobs:
       - name: Check out the scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
           persist-credentials: false
 
       - name: Check out the lock
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.ref || github.sha }}
+          ref: ${{ inputs.ref || github.event.pull_request.head.sha || github.sha }}
           path: source
           sparse-checkout: uv.lock
           sparse-checkout-cone-mode: false
@@ -55,6 +64,33 @@ jobs:
           set -euo pipefail
           python3 scripts/rc/browser_image.py --repository "${RC_BROWSER_REPOSITORY}" --lock source/uv.lock \
             --github-output "${GITHUB_OUTPUT}"
+
+  check:
+    name: Check the browser image is published
+    needs: name
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Check out the scripts of the base branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+
+      - name: Check the image and that its browsers start
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.name.outputs.version }}
+          PLAYWRIGHT_VERSION: ${{ needs.name.outputs.version }}
+          LOCK_REF: ${{ github.event.pull_request.head.sha }}
+        run: scripts/rc/browser_image_registry.sh check "${VERSION}"
 
   publish:
     name: Publish the browser image

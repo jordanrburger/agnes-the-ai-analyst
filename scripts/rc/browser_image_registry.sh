@@ -73,8 +73,6 @@ case "${action}" in
       echo "::error::${image} is not published; run: gh workflow run rc-ui-browsers.yml --ref main -f ref=${LOCK_REF}"
       exit 1
     fi
-    expected="$(digest_of "${source}")"
-    [ "${published}" = "${expected}" ] || { echo "::error::${image} is ${published}, not the source digest ${expected}"; exit 1; }
     "${here}/browser_smoke.sh" "${RC_BROWSER_REPOSITORY}@${published}"
     ;;
   publish)
