@@ -10,13 +10,13 @@ from scripts.eval.tool_chain import bare_name
 
 ALL = "all"
 _COLUMNS = (
-    ("right_tool", "Right tool", mean, "{:.0%}"),
-    ("cited", "Expected docs cited", mean, "{:.0%}"),
-    ("unverified", "Unverified sources", sum, "{}"),
-    ("calls", "Tool calls", median, "{:g}"),
-    ("latency_s", "Seconds", median, "{:.0f}"),
-    ("tokens", "Tokens", median, "{:,.0f}"),
-    ("output_tokens", "Output tokens", median, "{:,.0f}"),
+    ("right_tool", "Right tool", mean, ".0%"),
+    ("cited", "Expected docs cited", mean, ".0%"),
+    ("unverified", "Unverified sources", sum, ""),
+    ("calls", "Tool calls", median, "g"),
+    ("latency_s", "Seconds", median, ".0f"),
+    ("tokens", "Tokens", median, ",.0f"),
+    ("output_tokens", "Output tokens", median, ",.0f"),
 )
 
 
@@ -81,7 +81,7 @@ def _table(behaviour: dict[str, Any]) -> list[str]:
         "|---" * (len(_COLUMNS) + 2) + "|",
     ]
     for group, row in behaviour["groups"].items():
-        cells = ["–" if row[key] is None else fmt.format(row[key]) for key, _, _, fmt in _COLUMNS]
+        cells = ["–" if row[key] is None else format(row[key], spec) for key, _, _, spec in _COLUMNS]
         lines.append(f"| {group} | {row['attempts']} | " + " | ".join(cells) + " |")
     return lines
 
