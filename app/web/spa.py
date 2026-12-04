@@ -1365,14 +1365,15 @@ def _workflow_form_submittable(artifact_id: str, user: dict[str, Any]) -> bool:
     return True
 
 
-def _workflow_task_assigned(task_id: str, user: dict[str, Any]) -> bool:
+def _workflow_task_visible(task_id: str, user: dict[str, Any]) -> bool:
     from src.repositories import RequiresPostgresBackend, workflow_human_tasks_repo
+    from src.repositories.workflow_human_tasks_pg import may_view
 
     try:
         task = workflow_human_tasks_repo().get(task_id)
     except RequiresPostgresBackend:
         return False
-    return task is not None and task["assignee_user_id"] == str(user["id"])
+    return task is not None and may_view(task, str(user["id"]))
 
 
 def _workflow_consent_asked(artifact_id: str, user: dict[str, Any]) -> bool:
@@ -1771,7 +1772,7 @@ ENTITIES: dict[str, EntityLookup] = {
     "schedule_proposal": EntityLookup(exists=_schedule_proposal_owned, not_found="proposal_not_found"),
     "workflow": EntityLookup(exists=_workflow_readable, not_found="workflow_not_found"),
     "workflow_form": EntityLookup(exists=_workflow_form_submittable, not_found="form_not_found"),
-    "workflow_task": EntityLookup(exists=_workflow_task_assigned, not_found="task_not_found"),
+    "workflow_task": EntityLookup(exists=_workflow_task_visible, not_found="task_not_found"),
     "workflow_consent_request": EntityLookup(exists=_workflow_consent_asked, not_found="consent_request_not_found"),
     "workflow_approval": EntityLookup(exists=_workflow_approval_visible, not_found="approval_not_found"),
     "workflow_run": EntityLookup(exists=_workflow_run_settleable, not_found="workflow_run_not_found"),

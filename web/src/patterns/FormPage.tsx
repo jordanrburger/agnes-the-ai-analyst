@@ -79,7 +79,13 @@ export type FormField =
         type?: 'email' | 'date'
         suggest?: FieldSuggest
       })
-  | (FieldBase & { kind: 'number'; required?: boolean; min?: number; max?: number })
+  | (FieldBase & {
+      kind: 'number'
+      required?: boolean
+      min?: number
+      max?: number
+      placeholder?: string
+    })
   | (FieldBase &
       TextLimits & {
         kind: 'multiline'
@@ -904,6 +910,7 @@ function FieldControl({
                 required={spec.required}
                 min={spec.min}
                 max={spec.max}
+                placeholder={spec.placeholder}
               />
             )
           case 'multiline':

@@ -42,6 +42,7 @@ import { quietHelp } from './fieldHelp'
 import { stepsOf, stepTitles } from './ops'
 import { problemsAt, type PlacedIssue } from './problems'
 import { readOnlyControls } from './readOnly'
+import { useRemovedWithAnswer } from './removedWithAnswer'
 import { withYamlEdit } from './YamlView'
 import { shownControls, type StructurePanel } from './structure'
 
@@ -311,6 +312,7 @@ export function StepPanel({
     },
     [apply, applyTogether, stepName],
   )
+  const removed = useRemovedWithAnswer(body, onChange)
   if (!body) return null
   const words = part === null ? null : PANEL_WORDS[part]
   const heading = stepName === null ? (words?.title ?? 'Workflow') : stepLabel(stepName, body)
@@ -369,6 +371,7 @@ export function StepPanel({
               }))}
             />
           ) : null}
+          {removed.note}
           {groups.map((group) => {
             const form = (
               <PanelForm
@@ -384,7 +387,7 @@ export function StepPanel({
                     : undefined
                 }
                 titles={titles}
-                onChange={onChange}
+                onChange={removed.onChange}
               />
             )
             return group.title === null ? (

@@ -3,7 +3,11 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo } from 'react'
 import { workflowsApi } from '../../features/workflows/api'
 import { TASK_KEY } from '../../features/workflows/keys'
-import { TaskAnswerForm, TaskMessage } from '../../features/workflows/TaskAnswerForm'
+import {
+  TaskAnswerForm,
+  TaskHandedOver,
+  TaskMessage,
+} from '../../features/workflows/TaskAnswerForm'
 import { useAnswerTask } from '../../features/workflows/useAnswerTask'
 import type { WorkflowTask } from '../../features/workflows/types'
 import { DetailPage, LoadFailed, Note, StateView } from '../../patterns'
@@ -36,10 +40,17 @@ function WorkflowTaskRoute() {
       sections={(task) => [
         {
           id: 'question',
-          title: task.state === 'delivered' ? 'Message' : 'Your answer',
+          title:
+            task.state === 'delivered'
+              ? 'Message'
+              : task.state === 'open' && !task.can_answer
+                ? 'Question'
+                : 'Your answer',
           body:
             task.state === 'delivered' ? (
               <TaskMessage task={task} />
+            ) : task.state === 'open' && !task.can_answer ? (
+              <TaskHandedOver task={task} />
             ) : task.state === 'open' ? (
               <TaskAnswerForm
                 task={task}
@@ -49,7 +60,9 @@ function WorkflowTaskRoute() {
               />
             ) : task.state === 'answered' ? (
               <Note tone="neutral" heading="Answered">
-                Your answer was sent and the run goes on.
+                {task.escalation
+                  ? 'The question was answered and the run goes on.'
+                  : 'Your answer was sent and the run goes on.'}
               </Note>
             ) : task.state === 'expired' ? (
               <Note tone="warn" heading="This question expired">

@@ -475,7 +475,7 @@ _WORKFLOW_REFS: tuple[Ref, ...] = (
     *_moves("workflow_job_grants", "granted_by"),
     *_keeps("workflow_job_grants", "user_id", SERVICE_ACCOUNT_REF, "service_account_id"),
     *_moves("workflow_deputy_events", "deputy_user_id"),
-    *_moves("workflow_human_tasks", "answered_by_user_id", "assignee_user_id"),
+    *_moves("workflow_human_tasks", "answered_by_user_id", "assignee_user_id", "escalated_to_user_id"),
     *_moves("workflow_invocations", "credential_subject_user_id"),
     *_moves("workflow_receipt_events", "actor_user_id"),
     *_moves("workflow_runs", "initiator_user_id", "owner_user_id"),
