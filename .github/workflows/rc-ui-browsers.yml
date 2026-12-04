@@ -1,0 +1,121 @@
+name: RC regression browser image
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - uv.lock
+      - tests/remote/Dockerfile.browsers
+      - scripts/rc/browser_image.py
+      - .github/workflows/rc-ui-browsers.yml
+  pull_request:
+    paths:
+      - uv.lock
+      - tests/remote/Dockerfile.browsers
+      - scripts/rc/browser_image.py
+      - .github/workflows/rc-ui-browsers.yml
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: The commit whose uv.lock names the Playwright version to build for
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rc-ui-browsers-${{ github.event_name }}-${{ inputs.ref || github.ref }}
+  cancel-in-progress: false
+
+env:
+  RC_BROWSER_REPOSITORY: ghcr.io/keboola/agnes-rc-ui-browsers
+  RC_BROWSER_PACKAGE: agnes-rc-ui-browsers
+  RC_BROWSER_PLATFORM: linux/amd64
+
+jobs:
+  image:
+    name: Build and publish the browser image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Check out the recipe
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check out the lock to build for
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          path: source
+          sparse-checkout: uv.lock
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Name the image
+        id: name
+        run: |
+          set -euo pipefail
+          python3 scripts/rc/browser_image.py --repository "${RC_BROWSER_REPOSITORY}" \
+            --lock source/uv.lock --dockerfile tests/remote/Dockerfile.browsers --github-output "${GITHUB_OUTPUT}"
+
+      - name: Log in to the registry
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "${GH_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
+
+      - name: Look for the image
+        id: existing
+        env:
+          IMAGE: ${{ steps.name.outputs.image }}
+        run: |
+          set -euo pipefail
+          if docker manifest inspect "${IMAGE}" > /dev/null 2>&1; then
+            echo "found=true" >> "${GITHUB_OUTPUT}"
+            echo "${IMAGE} is already published"
+          else
+            echo "found=false" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Build the image
+        if: steps.existing.outputs.found == 'false'
+        env:
+          IMAGE: ${{ steps.name.outputs.image }}
+          PLAYWRIGHT_VERSION: ${{ steps.name.outputs.version }}
+        run: |
+          set -euo pipefail
+          docker build --platform "${RC_BROWSER_PLATFORM}" --file tests/remote/Dockerfile.browsers \
+            --build-arg PLAYWRIGHT_VERSION="${PLAYWRIGHT_VERSION}" --tag "${IMAGE}" tests/remote
+
+      - name: Check that the browsers start
+        if: steps.existing.outputs.found == 'false'
+        env:
+          IMAGE: ${{ steps.name.outputs.image }}
+          PLAYWRIGHT_VERSION: ${{ steps.name.outputs.version }}
+        run: |
+          set -euo pipefail
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e PLAYWRIGHT_VERSION \
+            -v "${GITHUB_WORKSPACE}/scripts/rc/browser_smoke.py:/smoke.py:ro" "${IMAGE}" \
+            sh -c 'python -m venv /tmp/venv && /tmp/venv/bin/pip install -q "playwright==${PLAYWRIGHT_VERSION}" && /tmp/venv/bin/python /smoke.py'
+
+      - name: Publish the image
+        if: steps.existing.outputs.found == 'false' && github.event_name != 'pull_request'
+        env:
+          IMAGE: ${{ steps.name.outputs.image }}
+        run: docker push "${IMAGE}"
+
+      - name: Refuse a package that is not private
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          visibility="$(gh api "/orgs/${GITHUB_REPOSITORY_OWNER}/packages/container/${RC_BROWSER_PACKAGE}" --jq .visibility)"
+          if [ "${visibility}" != "private" ]; then
+            echo "::error::the package ${RC_BROWSER_PACKAGE} is ${visibility}; it must be private"
+            exit 1
+          fi

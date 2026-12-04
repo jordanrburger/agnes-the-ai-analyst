@@ -42,7 +42,8 @@ env:
   RC_RUN_TITLE: ${{ inputs.target == 'daily' && 'Daily regression' || 'Release regression' }}
   RC_TEST_TIMEOUT_MINUTES: "120"
   RC_PURGE_TIMEOUT_MINUTES: "10"
-  RC_BROWSER_INSTALL_TIMEOUT_MINUTES: "15"
+  RC_BROWSER_REPOSITORY: ghcr.io/keboola/agnes-rc-ui-browsers
+  RC_BROWSER_PULL_TIMEOUT_MINUTES: "10"
   RC_LLM: "1"
   RC_VOLUME: heavy
   RC_UI_BROWSERS: chromium,firefox,webkit
@@ -482,6 +483,7 @@ jobs:
     timeout-minutes: 150
     permissions:
       contents: read
+      packages: read
     strategy:
       fail-fast: false
       matrix:
@@ -532,14 +534,22 @@ jobs:
         working-directory: candidate
         run: scripts/ci/install-from-lock.sh dev server
 
-      - name: Install the browsers
+      - name: Pull the browser image
+        id: browsers
         if: matrix.shard.shard == 'ui'
-        timeout-minutes: ${{ fromJSON(env.RC_BROWSER_INSTALL_TIMEOUT_MINUTES) }}
-        working-directory: candidate
+        timeout-minutes: ${{ fromJSON(env.RC_BROWSER_PULL_TIMEOUT_MINUTES) }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          # shellcheck disable=SC2046
-          python -m playwright install --with-deps $(tr ',' ' ' <<< "${RC_UI_BROWSERS}")
+          image="$(python3 scripts/rc/browser_image.py --repository "${RC_BROWSER_REPOSITORY}" \
+            --lock candidate/uv.lock --dockerfile tests/remote/Dockerfile.browsers)"
+          printf '%s' "${GH_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
+          if ! docker pull --quiet "${image}"; then
+            echo "::error::the browser image ${image} is not published; run the workflow rc-ui-browsers.yml with ref ${CANDIDATE_COMMIT}"
+            exit 1
+          fi
+          echo "image=${image}" >> "${GITHUB_OUTPUT}"
 
       - name: Install the Codex CLI
         if: matrix.shard.shard == 'codex'
@@ -558,11 +568,12 @@ jobs:
           AGNES_RC_LLM: ${{ env.RC_LLM }}
           AGNES_RC_VOLUME: ${{ env.RC_VOLUME }}
           AGNES_RC_UI_BROWSERS: ${{ env.RC_UI_BROWSERS }}
+          BROWSER_IMAGE: ${{ steps.browsers.outputs.image }}
         run: |
           set -uo pipefail
           code=0
           # shellcheck disable=SC2086
-          pytest ${SHARD_PATHS} -m "${SHARD_MARKERS}" -p no:cacheprovider \
+          "${GITHUB_WORKSPACE}/scripts/rc/run_in_browser_image.sh" pytest ${SHARD_PATHS} -m "${SHARD_MARKERS}" -p no:cacheprovider \
             --junitxml="${GITHUB_WORKSPACE}/${RESULT_DIR}/junit.xml" || code=$?
           echo "exit=${code}" >> "${GITHUB_OUTPUT}"
 
@@ -785,6 +796,7 @@ jobs:
     timeout-minutes: 270
     permissions:
       contents: read
+      packages: read
     strategy:
       fail-fast: false
       matrix:
@@ -879,14 +891,22 @@ jobs:
         working-directory: candidate
         run: scripts/ci/install-from-lock.sh dev server
 
-      - name: Install the browsers
+      - name: Pull the browser image
+        id: browsers
         if: steps.failed.outputs.has_ui != '0'
-        timeout-minutes: ${{ fromJSON(env.RC_BROWSER_INSTALL_TIMEOUT_MINUTES) }}
-        working-directory: candidate
+        timeout-minutes: ${{ fromJSON(env.RC_BROWSER_PULL_TIMEOUT_MINUTES) }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          # shellcheck disable=SC2046
-          python -m playwright install --with-deps $(tr ',' ' ' <<< "${RC_UI_BROWSERS}")
+          image="$(python3 scripts/rc/browser_image.py --repository "${RC_BROWSER_REPOSITORY}" \
+            --lock candidate/uv.lock --dockerfile tests/remote/Dockerfile.browsers)"
+          printf '%s' "${GH_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
+          if ! docker pull --quiet "${image}"; then
+            echo "::error::the browser image ${image} is not published; run the workflow rc-ui-browsers.yml with ref ${CANDIDATE_COMMIT}"
+            exit 1
+          fi
+          echo "image=${image}" >> "${GITHUB_OUTPUT}"
 
       - name: Install the Codex CLI
         if: steps.failed.outputs.has_codex != '0'
@@ -907,12 +927,13 @@ jobs:
           AGNES_RC_LLM: ${{ env.RC_LLM }}
           AGNES_RC_VOLUME: ${{ env.RC_VOLUME }}
           AGNES_RC_UI_BROWSERS: ${{ env.RC_UI_BROWSERS }}
+          BROWSER_IMAGE: ${{ steps.browsers.outputs.image }}
         run: |
           set -uo pipefail
           mapfile -t ids < "${GITHUB_WORKSPACE}/failed-nodes.txt"
           mkdir -p "${GITHUB_WORKSPACE}/passes"
           code=0
-          pytest "${ids[@]}" -m "" -p no:cacheprovider \
+          "${GITHUB_WORKSPACE}/scripts/rc/run_in_browser_image.sh" pytest "${ids[@]}" -m "" -p no:cacheprovider \
             --junitxml="${GITHUB_WORKSPACE}/passes/pass-1.xml" || code=$?
           echo "exit=${code}" >> "${GITHUB_OUTPUT}"
 
@@ -928,6 +949,7 @@ jobs:
           AGNES_RC_LLM: ${{ env.RC_LLM }}
           AGNES_RC_VOLUME: ${{ env.RC_VOLUME }}
           AGNES_RC_UI_BROWSERS: ${{ env.RC_UI_BROWSERS }}
+          BROWSER_IMAGE: ${{ steps.browsers.outputs.image }}
         run: |
           set -uo pipefail
           settled_outcome=passed
@@ -941,7 +963,7 @@ jobs:
           mapfile -t ids < "${GITHUB_WORKSPACE}/pass-2-nodes.txt"
           code=0
           if [ "${#ids[@]}" -gt 0 ]; then
-            pytest "${ids[@]}" -m "" -p no:cacheprovider \
+            "${GITHUB_WORKSPACE}/scripts/rc/run_in_browser_image.sh" pytest "${ids[@]}" -m "" -p no:cacheprovider \
               --junitxml="${GITHUB_WORKSPACE}/passes/pass-2.xml" || code=$?
           fi
           echo "exit=${code}" >> "${GITHUB_OUTPUT}"
@@ -1042,6 +1064,7 @@ jobs:
     timeout-minutes: 270
     permissions:
       contents: read
+      packages: read
     strategy:
       fail-fast: false
       matrix:
@@ -1136,14 +1159,22 @@ jobs:
         working-directory: candidate
         run: scripts/ci/install-from-lock.sh dev server
 
-      - name: Install the browsers
+      - name: Pull the browser image
+        id: browsers
         if: steps.failed.outputs.has_ui != '0'
-        timeout-minutes: ${{ fromJSON(env.RC_BROWSER_INSTALL_TIMEOUT_MINUTES) }}
-        working-directory: candidate
+        timeout-minutes: ${{ fromJSON(env.RC_BROWSER_PULL_TIMEOUT_MINUTES) }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          # shellcheck disable=SC2046
-          python -m playwright install --with-deps $(tr ',' ' ' <<< "${RC_UI_BROWSERS}")
+          image="$(python3 scripts/rc/browser_image.py --repository "${RC_BROWSER_REPOSITORY}" \
+            --lock candidate/uv.lock --dockerfile tests/remote/Dockerfile.browsers)"
+          printf '%s' "${GH_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
+          if ! docker pull --quiet "${image}"; then
+            echo "::error::the browser image ${image} is not published; run the workflow rc-ui-browsers.yml with ref ${CANDIDATE_COMMIT}"
+            exit 1
+          fi
+          echo "image=${image}" >> "${GITHUB_OUTPUT}"
 
       - name: Install the Codex CLI
         if: steps.failed.outputs.has_codex != '0'
@@ -1164,12 +1195,13 @@ jobs:
           AGNES_RC_LLM: ${{ env.RC_LLM }}
           AGNES_RC_VOLUME: ${{ env.RC_VOLUME }}
           AGNES_RC_UI_BROWSERS: ${{ env.RC_UI_BROWSERS }}
+          BROWSER_IMAGE: ${{ steps.browsers.outputs.image }}
         run: |
           set -uo pipefail
           mapfile -t ids < "${GITHUB_WORKSPACE}/failed-nodes.txt"
           mkdir -p "${GITHUB_WORKSPACE}/passes"
           code=0
-          pytest "${ids[@]}" -m "" -p no:cacheprovider \
+          "${GITHUB_WORKSPACE}/scripts/rc/run_in_browser_image.sh" pytest "${ids[@]}" -m "" -p no:cacheprovider \
             --junitxml="${GITHUB_WORKSPACE}/passes/pass-1.xml" || code=$?
           echo "exit=${code}" >> "${GITHUB_OUTPUT}"
 
@@ -1185,6 +1217,7 @@ jobs:
           AGNES_RC_LLM: ${{ env.RC_LLM }}
           AGNES_RC_VOLUME: ${{ env.RC_VOLUME }}
           AGNES_RC_UI_BROWSERS: ${{ env.RC_UI_BROWSERS }}
+          BROWSER_IMAGE: ${{ steps.browsers.outputs.image }}
         run: |
           set -uo pipefail
           settled_outcome=passed
@@ -1198,7 +1231,7 @@ jobs:
           mapfile -t ids < "${GITHUB_WORKSPACE}/pass-2-nodes.txt"
           code=0
           if [ "${#ids[@]}" -gt 0 ]; then
-            pytest "${ids[@]}" -m "" -p no:cacheprovider \
+            "${GITHUB_WORKSPACE}/scripts/rc/run_in_browser_image.sh" pytest "${ids[@]}" -m "" -p no:cacheprovider \
               --junitxml="${GITHUB_WORKSPACE}/passes/pass-2.xml" || code=$?
           fi
           echo "exit=${code}" >> "${GITHUB_OUTPUT}"
