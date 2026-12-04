@@ -318,3 +318,7 @@ def test_the_owner_attaches_a_connection_from_a_terminal_but_no_connector_or_age
     gone = "/api/v1/chat-connections/gone-source/agent"
     assert world.client.delete(gone, headers=terminal, params=agent).status_code == 204
     assert "gone-source" not in {row["item_id"] for row in agents_repo().get_scope(world.agent_id)}
+    world.flags["agent_chat_setup"] = False
+    agents_repo().add_scope_item(world.agent_id, "connection", "gone-source", granted_by="owner1")
+    assert world.client.delete(gone, headers=terminal, params=agent).status_code == 204
+    assert "gone-source" not in {row["item_id"] for row in agents_repo().get_scope(world.agent_id)}
