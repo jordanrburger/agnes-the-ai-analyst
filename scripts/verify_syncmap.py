@@ -290,11 +290,13 @@ def _type_bearing(snapshot: str) -> object | None:
     """
     try:
         document = json.loads(snapshot)
-    except ValueError:
+        if not isinstance(document, dict):
+            return None
+        return _without_bounds(
+            {key: value for key, value in document.items() if key not in NON_TYPE_BEARING_SNAPSHOT_KEYS}
+        )
+    except (ValueError, RecursionError):
         return None
-    if not isinstance(document, dict):
-        return None
-    return _without_bounds({key: value for key, value in document.items() if key not in NON_TYPE_BEARING_SNAPSHOT_KEYS})
 
 
 def check_openapi_spa_types(changed_paths: list[str], snapshot_before: str, snapshot_after: str) -> list[Finding]:
@@ -366,6 +368,8 @@ def _string_paths(source: str) -> set[str]:
             text = node.value
         else:
             continue
+        if text.startswith("{}/"):
+            text = text[2:]
         if text.startswith("/") and not text.startswith("//"):
             found.add(_PATH_END_RE.split(text, maxsplit=1)[0])
     return found
@@ -375,12 +379,18 @@ def _segments(path: str) -> list[str]:
     return path.rstrip("/").split("/")
 
 
+def _segment_pattern(segment: str) -> re.Pattern[str]:
+    return re.compile(".+".join(re.escape(part) for part in re.split(r"\{[^}]*\}", segment)))
+
+
 def _static_matches(template: list[str], candidate: list[str]) -> int | None:
     if len(template) != len(candidate):
         return None
     static = 0
     for expected, actual in zip(template, candidate):
-        if expected.startswith("{"):
+        if "{" in expected:
+            if not _segment_pattern(expected).fullmatch(actual):
+                return None
             continue
         if expected != actual:
             return None
@@ -420,7 +430,7 @@ def _without_text(node: object) -> object:
         return [_without_text(item) for item in node]
     if isinstance(node, dict):
         return {
-            key: _without_text(value)
+            key: value if key in VERBATIM_VALUE_KEYWORDS else _without_text(value)
             for key, value in node.items()
             if not (key in NON_TYPE_BEARING_TEXT_KEYWORDS and isinstance(value, str))
         }
@@ -507,9 +517,14 @@ def check_remote_suite_contracts(
     changed = sorted((key for key in before if after.get(key) != before[key]), key=lambda key: (key[1], key[0]))
     if not changed:
         return []
-    templates = {path for _, path in before} | {path for _, path in after}
-    mentions = remote_suite_mentions(remote_sources(), templates)
-    hits = [(method, path, mentions[path]) for method, path in changed if path in mentions]
+    sources = remote_sources()
+    before_mentions = remote_suite_mentions(sources, {path for _, path in before})
+    after_mentions = remote_suite_mentions(sources, {path for _, path in after})
+    hits = [
+        (method, path, files)
+        for method, path in changed
+        if (files := sorted(set(before_mentions.get(path, [])) | set(after_mentions.get(path, []))))
+    ]
     if not hits:
         return []
     listed = [f"{method.upper()} {path} ({', '.join(files)})" for method, path, files in hits]

@@ -35,6 +35,7 @@ from scripts.verify_syncmap import (
     check_resource_type_registry,
     check_scope_flags,
     parse_added_lines,
+    remote_suite_mentions,
     unreleased_bullets,
 )
 
@@ -655,6 +656,26 @@ def test_changed_contract_the_remote_suite_mentions_warns_until_the_suite_moves(
         changed, _agent_snapshot("string"), _agent_snapshot("string", closed=True), _remote_sources
     )
     assert [f.severity for f in closed] == [WARN]
+
+
+def test_remote_suite_mentions_match_each_path_to_its_best_template():
+    templates = {
+        "/api/v1/jobs/{job_id}",
+        "/api/v1/jobs/templates",
+        "/api/semantic-models/{slug}.yaml",
+        "/cli/wheel/{name}",
+    }
+    sources = {
+        "tests/remote/a.py": 'get("/api/v1/jobs/0b7f6a52-5b0e-4f0e-9a51-0d6a1c3e9f10")',
+        "tests/remote/b.py": 'get("/api/v1/jobs/templates")',
+        "tests/remote/c.py": 'get("/api/semantic-models/no-extension")',
+        "tests/remote/d.py": 'get(f"{base_url}/cli/wheel/{name}")',
+    }
+    assert remote_suite_mentions(sources, templates) == {
+        "/api/v1/jobs/{job_id}": ["tests/remote/a.py"],
+        "/api/v1/jobs/templates": ["tests/remote/b.py"],
+        "/cli/wheel/{name}": ["tests/remote/d.py"],
+    }
 
 
 def _bounded_snapshot(**bounds: object) -> str:

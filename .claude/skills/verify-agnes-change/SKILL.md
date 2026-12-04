@@ -165,10 +165,13 @@ When the change alters behaviour a `tests/remote/` test asserts (find them with
 the same PR and run those tests against the local instance with the settings
 the daily run uses ([`docs/RELEASING.md`](../../../docs/RELEASING.md), *Scope*:
 `AGNES_RC_LLM=1` for an `llm` test, `AGNES_RC_VOLUME=heavy` for a `heavy` one,
-`AGNES_RC_DISPOSABLE=1` only on a throwaway instance), selecting the test by its
-node id, `AGNES_RC_URL`, `AGNES_RC_TOKEN` (an admin PAT) and an `AGNES_RC_RUN_ID` of
-letters and digits that you keep, so `tests/remote/_purge.py` can remove what an
-interrupted run left. Check that the test ran, not skipped (`-rs`).
+`AGNES_RC_SADPATH=1` for a `sadpath` probe, `AGNES_RC_DISPOSABLE=1` only on a
+throwaway instance), plus `AGNES_RC_URL`, `AGNES_RC_TOKEN` (an admin PAT) and an
+`AGNES_RC_RUN_ID` of letters and digits that you keep, so `tests/remote/_purge.py`
+can remove what an interrupted run left:
+`.venv/bin/pytest -m remote -p no:xdist -rs tests/remote/<file>::<test>`. `-m remote`
+overrides the default marker expression in `pytest.ini`, which deselects the suite;
+the selected test must pass, not skip.
 The daily release regression otherwise reports the intended change as a
 regression ([`docs/RELEASING.md`](../../../docs/RELEASING.md#keeping-the-suite-in-step-with-the-product)).
 
