@@ -1,7 +1,7 @@
 """session classification history: the owner a rating was made for, and indexes for the keyset pages
 
 Revision ID: 261203_sc_history_owner
-Revises: 261203_artifact_brain, 261203_brain_score_story_results, 261203_triage_coordinators_desc
+Revises: 261203_push_card_decide
 Create Date: 2026-12-03
 """
 
@@ -13,11 +13,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "261203_sc_history_owner"
-down_revision: str | Sequence[str] | None = (
-    "261203_artifact_brain",
-    "261203_brain_score_story_results",
-    "261203_triage_coordinators_desc",
-)
+down_revision: str | Sequence[str] | None = "261203_push_card_decide"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
