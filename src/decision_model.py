@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
 import logging
 import threading
@@ -29,6 +30,18 @@ TOO_LONG = "too_long"
 UNAVAILABLE = "unavailable"
 BAD_ANSWER = "bad_answer"
 OUT_OF_TIME = "out_of_time"
+ADDRESS_REFUSED = "address_refused"
+MESSAGES = {
+    NOT_CONFIGURED: "decision_model.url and decision_model.model are not both set, or the URL is not usable",
+    HOST_NOT_ALLOWED: "the decision model host is not on the egress allowlist",
+    NO_TOKEN: "no decision model token is saved",
+    REFUSED: "the decision model refused the token",
+    TOO_LONG: "the decision model refused the text as too long",
+    UNAVAILABLE: "the decision model did not answer",
+    BAD_ANSWER: "the decision model's answer could not be read",
+    OUT_OF_TIME: "the run's time budget was spent",
+    ADDRESS_REFUSED: "the decision model address could not be resolved or points somewhere it may not",
+}
 
 
 class DecisionModelError(Exception):
@@ -68,8 +81,9 @@ def configured_model() -> str | None:
     return found.model if found is not None else None
 
 
-def model_label(model: str) -> str:
-    return f"{PROVIDER}/{model}"
+def model_label(found: Settings) -> str:
+    endpoint = hashlib.sha256(found.url.rstrip("/").encode()).hexdigest()[:8]
+    return f"{PROVIDER}/{found.model}@{endpoint}"
 
 
 def token() -> str | None:
@@ -137,24 +151,31 @@ def _post(client: httpx.Client, url: str, body: bytes, headers: dict[str, str], 
 def _exchange(
     found: Settings, url: str, body: bytes, headers: dict[str, str], deadline: float | None
 ) -> tuple[int, bytes]:
+    from src.net.ssrf_safe_client import SSRFRejected
+
     failure = DecisionModelError(UNAVAILABLE)
     for attempt in range(len(BACKOFF_SECONDS) + 1):
-        timeout = found.timeout_s
-        if deadline is not None:
-            timeout = min(timeout, deadline - time.monotonic())
-            if timeout <= 0:
-                raise DecisionModelError(OUT_OF_TIME, "the run budget is spent")
+        if not _slots.acquire(timeout=None if deadline is None else max(0.0, deadline - time.monotonic())):
+            raise DecisionModelError(OUT_OF_TIME, "the run budget is spent")
         try:
-            with _slots:
-                status, content = _post(_client(found.url, found.timeout_s), url, body, headers, timeout)
+            timeout = found.timeout_s
+            if deadline is not None:
+                timeout = min(timeout, deadline - time.monotonic())
+                if timeout <= 0:
+                    raise DecisionModelError(OUT_OF_TIME, "the run budget is spent")
+            status, content = _post(_client(found.url, found.timeout_s), url, body, headers, timeout)
         except (httpx.UnsupportedProtocol, httpx.InvalidURL) as exc:
             raise DecisionModelError(NOT_CONFIGURED, "the decision model URL is not usable") from exc
+        except SSRFRejected as exc:
+            raise DecisionModelError(ADDRESS_REFUSED, exc.reason) from exc
         except httpx.HTTPError as exc:
             failure = DecisionModelError(UNAVAILABLE, type(exc).__name__)
         else:
             if status not in RETRYABLE_STATUS:
                 return status, content
             failure = DecisionModelError(UNAVAILABLE, f"the decision model answered {status}")
+        finally:
+            _slots.release()
         if attempt < len(BACKOFF_SECONDS):
             delay = BACKOFF_SECONDS[attempt]
             if deadline is not None and time.monotonic() + delay >= deadline:
@@ -236,5 +257,5 @@ def check() -> dict[str, Any]:
     try:
         answer = ask("A person asks the assistant for the weather.", {"check": "Is this text about the weather?"})
     except DecisionModelError as exc:
-        return {"ok": False, "error": exc.code, "detail": str(exc)}
+        return {"ok": False, "error": exc.code, "detail": MESSAGES.get(exc.code, MESSAGES[UNAVAILABLE])}
     return {"ok": True, "probability": answer.probabilities["check"], "ms": int((time.monotonic() - started) * 1000)}

@@ -329,12 +329,12 @@ class BuiltinProvider:
 
     def _asker(self) -> tuple[Callable[[str, str], dict[str, float]], str]:
         if self._config.builtin_scorer == DECISION_MODEL_SCORER:
-            from src.decision_model import configured_model, model_label
+            from src.decision_model import model_label, settings
 
-            configured = configured_model()
-            if not configured:
+            found = settings()
+            if found is None:
                 raise ValueError("no decision model is configured")
-            return self._ask_decision_model, model_label(configured)
+            return self._ask_decision_model, model_label(found)
         from src.session_analysis.llm_model import extractor_model
 
         extractor = self._extractor_factory()

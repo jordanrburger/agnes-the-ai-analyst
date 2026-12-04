@@ -103,7 +103,7 @@ def test_builtin_scores_with_the_decision_model_without_the_llm():
     from dataclasses import replace
     from unittest import mock
 
-    from src.decision_model import Answer
+    from src.decision_model import Answer, Settings
     from src.session_sensitivity.builtin import chunk_cost_usd
 
     config = replace(CONFIG, builtin_scorer="decision_model")
@@ -117,12 +117,12 @@ def test_builtin_scores_with_the_decision_model_without_the_llm():
         raise AssertionError("the LLM is not asked")
 
     with (
-        mock.patch("src.decision_model.settings", return_value=mock.Mock(model="kev-latest")),
+        mock.patch("src.decision_model.settings", return_value=Settings("https://kev.test/a", "kev-latest", 5.0)),
         mock.patch("src.decision_model.ask", side_effect=ask),
     ):
         rating = _rate(BuiltinProvider(config, extractor_factory=no_llm), _events("zzprivate" + "x" * 41, "y" * 50))
     assert rating.status == "ok"
-    assert rating.versions["model"] == "decision_model/kev-latest"
+    assert rating.versions["model"].startswith("decision_model/kev-latest@")
     assert [c.details["scores"]["personal"] for c in rating.chunks] == [90.0, 10.0]
     assert rating.categories["personal"].decision == "yes"
     assert chunk_cost_usd(config) == 0.0

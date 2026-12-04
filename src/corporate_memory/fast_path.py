@@ -21,6 +21,8 @@ SKIPPED_NO_EMBEDDINGS = "no_embeddings"
 EMBEDDING = "embedding"
 DECISION_MODEL = "decision_model"
 DECISION_MODEL_PARALLEL = 4
+DECISION_MODEL_MAX_MESSAGES = 16
+SKIPPED_BACKLOG = "decision_model_backlog"
 FIRST_MESSAGE = "(none: this is the first message)"
 _SYSTEM_BLOCKS = re.compile(
     r"<(system-reminder|local-command-caveat|local-command-stdout|local-command-stderr|bash-input|bash-stdout|"
@@ -71,6 +73,10 @@ class Scoring:
     head: Head | None
     latency_ms: int
     skipped_reason: str | None
+    reasons: dict[int, str] = field(default_factory=dict)
+
+    def reason(self, turn_index: int) -> str | None:
+        return self.reasons.get(turn_index, self.skipped_reason)
 
 
 def head_path(model: str) -> Path:
@@ -149,14 +155,17 @@ def _decision_scores(found: list[Window], head: Head) -> Scoring:
             except DecisionModelError as exc:
                 return f"{DECISION_MODEL}_{exc.code}"
 
+    recent = found[-DECISION_MODEL_MAX_MESSAGES:]
+    reasons = {w.turn_index: SKIPPED_BACKLOG for w in found[: len(found) - len(recent)]}
     started = time.monotonic()
-    with ThreadPoolExecutor(max_workers=min(len(found), DECISION_MODEL_PARALLEL)) as pool:
-        futures = [pool.submit(contextvars.copy_context().run, one, window) for window in found]
+    with ThreadPoolExecutor(max_workers=min(len(recent), DECISION_MODEL_PARALLEL)) as pool:
+        futures = [pool.submit(contextvars.copy_context().run, one, window) for window in recent]
         results = [future.result() for future in futures]
     latency_ms = int((time.monotonic() - started) * 1000)
-    scored = tuple(Scored(w, r) for w, r in zip(found, results) if isinstance(r, float))
-    failures = [r for r in results if isinstance(r, str)]
-    return Scoring(scored, head, latency_ms, failures[0] if failures else None)
+    scored = tuple(Scored(w, r) for w, r in zip(recent, results) if isinstance(r, float))
+    reasons.update({w.turn_index: r for w, r in zip(recent, results) if isinstance(r, str)})
+    failed = [r for r in results if isinstance(r, str)]
+    return Scoring(scored, head, latency_ms, failed[0] if failed else None, reasons)
 
 
 def score(found: list[Window], head: Head | None = None) -> Scoring:

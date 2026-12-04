@@ -2103,8 +2103,9 @@ switch on:
    (`kev-latest.json`: Keboola's Kev-4B fine-tuned on Agnes corrections, temperature 4); a model name with no
    file there records every message as skipped (`no_head`). A failed call is recorded on its message as
    `decision_model_<reason>` (`unavailable`, `refused`, `too_long`, `no_token`, `host_not_allowed`,
-   `not_configured`, `out_of_time`, `bad_answer`) and that message is not flagged; the sweep still analyses the
-   conversation later. Each call lands in the LLM call ledger at $0 under workload `corporate_memory`, purpose
+   `not_configured`, `address_refused`, `out_of_time`, `bad_answer`) and that message is not flagged; the sweep
+   still analyses the conversation later. One job scores at most the newest 16 messages; older unscored ones
+   (the history of a conversation the fast path first sees) are recorded as `decision_model_backlog`. Each call lands in the LLM call ledger at $0 under workload `corporate_memory`, purpose
    `fast_path`, provider `decision_model`. Measured through the served model on 2,607 held-out messages of
    308 conversations: the 0.9 catch target catches 90% of the conversations with a correction while flagging
    7.5% of the other messages, against 59% caught at 7% for the bge-m3 classifier on the same people.
@@ -2153,7 +2154,8 @@ A decision model answers yes/no questions about a text with a probability. Agnes
 `/v1/systemone` API: `POST <decision_model.url>/v1/systemone` with `{"model", "state", "questions": {name:
 {"type": "noul", "instructions"}}}` and reads `answers.<name>.noul`. The client is `src/decision_model.py`,
 shared by the fast path and session sensitivity: one reused HTTPS connection pool per address, at most eight
-calls at once per process, three retries on 429, 5xx and network errors, `decision_model.timeout_s` per call.
+calls at once per process (a call waiting for its turn never starts after its run's deadline), three retries on
+429, 5xx and network errors, `decision_model.timeout_s` per call.
 Settings: `decision_model.url` and `decision_model.model` (both read on every call); the bearer token is the
 vault row `decision_model/token`, set with `agnes admin decision-model-key set` and tested with
 `agnes admin decision-model-key status --check`. The host must be on `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`.

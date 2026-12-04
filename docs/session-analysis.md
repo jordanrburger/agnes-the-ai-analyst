@@ -1779,9 +1779,10 @@ range.
 instead of the session-analysis model: one call per chunk, the chunk text as the
 state and each category's question as a yes/no question. The probability × 100
 is the chunk score, so aggregation, thresholds, actions and the answer cache
-work as with the model; the cache key is the model name `decision_model/<model>`,
+work as with the model; the cache key is `decision_model/<model>@<address hash>`,
 so a session already rated keeps its rating and is rated again by the decision
-model only when it changes. A call costs nothing in LLM spend: it lands in the
+model only when it changes, and pointing `decision_model.url` at another server
+asks every piece again. A call costs nothing in LLM spend: it lands in the
 LLM call ledger at $0 (provider `decision_model`, purpose `sensitivity`), and the
 backfill estimate is $0. A failed call fails that session's round, which stays
 pending and is tried again on the next run, as with the model. The decision

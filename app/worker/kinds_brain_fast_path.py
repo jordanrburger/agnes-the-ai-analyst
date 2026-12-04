@@ -101,7 +101,7 @@ def _rows(
                 "cutoff": cutoff,
                 "catch_target": catch_target,
                 "flagged": hit,
-                "skipped_reason": scoring.skipped_reason if value is None else None,
+                "skipped_reason": scoring.reason(window.turn_index) if value is None else None,
                 "head_version": scoring.head.version if scoring.head is not None else None,
                 "model": scoring.head.model if scoring.head is not None else None,
                 "language": _language(window.user),
