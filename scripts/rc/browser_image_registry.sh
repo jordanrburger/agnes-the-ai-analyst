@@ -10,8 +10,10 @@ version="$2"
 image="${RC_BROWSER_REPOSITORY}:playwright-${version}"
 source="${RC_BROWSER_SOURCE//\{version\}/${version}}"
 here="$(cd "$(dirname "$0")" && pwd)"
-owner="${RC_BROWSER_REPOSITORY#ghcr.io/}"
-owner="${owner%%/*}"
+[[ "${RC_BROWSER_REPOSITORY}" =~ ^ghcr\.io/([a-z0-9-]+)/([a-z0-9._-]+)$ ]] \
+  || { echo "::error::not a GHCR repository: ${RC_BROWSER_REPOSITORY}" >&2; exit 1; }
+owner="${BASH_REMATCH[1]}"
+package="${BASH_REMATCH[2]}"
 plugins="$(docker info --format '{{range .ClientInfo.Plugins}}{{if eq .Name "buildx"}}{{.Path}}{{end}}{{end}}')"
 
 DOCKER_CONFIG="$(mktemp -d)"
@@ -46,7 +48,7 @@ visibility() {
   out="$(mktemp)"
   status="$(curl --silent --show-error --connect-timeout 10 --max-time 30 --output "${out}" --write-out '%{http_code}' \
     -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" \
-    "${GITHUB_API_URL}/orgs/${owner}/packages/container/${RC_BROWSER_PACKAGE}")" || return 1
+    "${GITHUB_API_URL}/orgs/${owner}/packages/container/${package}")" || return 1
   case "${status}" in
     200) jq -er .visibility "${out}" || return 1 ;;
     404) echo absent ;;
@@ -65,18 +67,20 @@ case "${action}" in
       echo "::error::${image} is not published; run: gh workflow run rc-ui-browsers.yml --ref main -f ref=${LOCK_REF}"
       exit 1
     fi
-    [ "${current}" = private ] || { echo "::error::the package ${RC_BROWSER_PACKAGE} is ${current}, not private"; exit 1; }
+    [ "${current}" = private ] || { echo "::error::the package ${package} is ${current}, not private"; exit 1; }
     published="$(digest_of "${image}")"
     if [ "${published}" = missing ]; then
       echo "::error::${image} is not published; run: gh workflow run rc-ui-browsers.yml --ref main -f ref=${LOCK_REF}"
       exit 1
     fi
+    expected="$(digest_of "${source}")"
+    [ "${published}" = "${expected}" ] || { echo "::error::${image} is ${published}, not the source digest ${expected}"; exit 1; }
     "${here}/browser_smoke.sh" "${RC_BROWSER_REPOSITORY}@${published}"
     ;;
   publish)
     before="$(visibility)"
     if [ "${before}" != private ] && [ "${before}" != absent ]; then
-      echo "::error::the package ${RC_BROWSER_PACKAGE} is ${before}; make it private before publishing"
+      echo "::error::the package ${package} is ${before}; make it private before publishing"
       exit 1
     fi
     digest="$(digest_of "${source}")"
@@ -89,13 +93,15 @@ case "${action}" in
           exit 1
         fi
         "${here}/browser_smoke.sh" "${RC_BROWSER_REPOSITORY}@${digest}"
+        final="$(visibility)"
+        [ "${final}" = private ] || { echo "::error::the package ${package} is ${final}, not private"; exit 1; }
         echo "${image} is already published as ${digest}"
         exit 0
       fi
     fi
     copy "${RC_BROWSER_REPOSITORY}:staging-${version}" "${source%:*}@${digest}"
     after="$(visibility)"
-    [ "${after}" = private ] || { echo "::error::the package ${RC_BROWSER_PACKAGE} is ${after}, not private"; exit 1; }
+    [ "${after}" = private ] || { echo "::error::the package ${package} is ${after}, not private"; exit 1; }
     staged="$(digest_of "${RC_BROWSER_REPOSITORY}:staging-${version}")"
     [ "${staged}" = "${digest}" ] || { echo "::error::the staging copy is ${staged}, not ${digest}"; exit 1; }
     "${here}/browser_smoke.sh" "${RC_BROWSER_REPOSITORY}@${digest}"
@@ -105,6 +111,8 @@ case "${action}" in
       published="$(digest_of "${image}")"
     fi
     [ "${published}" = "${digest}" ] || { echo "::error::${image} is ${published} after publishing, not ${digest}"; exit 1; }
+    final="$(visibility)"
+    [ "${final}" = private ] || { echo "::error::the package ${package} is ${final}, not private"; exit 1; }
     echo "${image} published from ${source} (${digest})"
     ;;
   *)

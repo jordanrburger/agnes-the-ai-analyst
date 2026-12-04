@@ -22,7 +22,6 @@ permissions:
 
 env:
   RC_BROWSER_REPOSITORY: ghcr.io/keboola/agnes-rc-ui-browsers
-  RC_BROWSER_PACKAGE: agnes-rc-ui-browsers
   RC_BROWSER_SOURCE: mcr.microsoft.com/playwright/python:v{version}-noble
   RC_BROWSER_PYTHON: "3.13"
 
