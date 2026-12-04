@@ -954,7 +954,7 @@ export function useDiagramEditor({
           ? `Starting from version ${editor.from}`
           : `Changes to version ${editor.base}`,
         badges: (
-          <span className="tw:inline-flex tw:items-center tw:gap-2" style={{ minHeight: 24 }}>
+          <span className="tw:inline-flex tw:min-h-6 tw:items-center tw:gap-2">
             {errors > 0 ? <StatusMark tone="failed" label={pluralize(errors, 'problem')} /> : null}
             {editor.checking && preview ? (
               <StatusMark tone="running" label="Checking your changes…" />

@@ -870,7 +870,7 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
                 <StateView state="loading" message="Opening the workflow…" />
               ) : onTab === 'definition' && !deputyView ? (
                 <div className="tw:flex tw:flex-col tw:gap-4">
-                  <div className="tw:flex tw:items-center" style={{ minHeight: 47 }}>
+                  <div className="back-row tw:flex tw:items-center">
                     <Button
                       type="button"
                       variant="invisible"

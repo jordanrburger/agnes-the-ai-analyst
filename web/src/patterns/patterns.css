@@ -9144,6 +9144,18 @@ tr:hover .row-hover-reveal,
   scroll-margin-top: calc(var(--app-header-height, 0px) + 24px);
 }
 
+.scroll-anchor {
+  scroll-margin-top: 6rem;
+}
+
+.step-card-head {
+  min-height: 28px;
+}
+
+.back-row {
+  min-height: 47px;
+}
+
 .fbar-grouphead {
   display: flex;
   align-items: center;

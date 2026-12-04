@@ -1272,7 +1272,7 @@ export function RunDetail({
           />
         </SectionCard>
       )}
-      <div ref={stepsRef} style={{ scrollMarginTop: '6rem' }}>
+      <div ref={stepsRef} className="scroll-anchor">
         <SectionCard
           id={RUN_STEPS_ANCHOR}
           title={embedded ? 'Steps as a list' : 'Steps'}

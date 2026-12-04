@@ -1694,9 +1694,12 @@ function Canvas({
         {gutter > 0 ? (
           <div
             ref={setZoomHost}
-            className="flow-diagram__zoom"
+            className={
+              gutter === MAP_GUTTER
+                ? 'flow-diagram__zoom flow-diagram__zoom--map'
+                : 'flow-diagram__zoom'
+            }
             data-flow-control
-            style={{ width: gutter }}
           >
             <IconButton
               variant="invisible"
@@ -1722,9 +1725,7 @@ function Canvas({
             </IconButton>
           </div>
         ) : null}
-        {gutter > 0 && wider ? (
-          <div className="flow-diagram__fade" aria-hidden style={{ right: gutter }} />
-        ) : null}
+        {gutter > 0 && wider ? <div className="flow-diagram__fade" aria-hidden /> : null}
         {mover.drag && ghost ? (
           <DragGhost
             drag={mover.drag}

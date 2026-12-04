@@ -671,7 +671,7 @@ export function RunOverlayDiagram({
       {runId === null && idle !== undefined ? (
         idle
       ) : (
-        <div ref={diagramRef} style={{ scrollMarginTop: '6rem' }}>
+        <div ref={diagramRef} className="scroll-anchor">
           <Suspense fallback={<StateView state="loading" message="Drawing the workflow…" />}>
             <FlowDiagram
               label="Workflow diagram"

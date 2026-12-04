@@ -220,10 +220,7 @@ export function RunStatus({
         />
         {!waiting && sentence && <span>{sentence}</span>}
         {outcome && (
-          <span
-            className="tw:min-w-0 tw:font-medium"
-            style={{ maxWidth: '64ch', overflowWrap: 'anywhere' }}
-          >
+          <span className="tw:max-w-prose tw:min-w-0 tw:font-medium tw:wrap-anywhere">
             {outcome}
           </span>
         )}
