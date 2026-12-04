@@ -164,9 +164,10 @@ When the change alters behaviour a `tests/remote/` test asserts (find them with
 `grep -rn '<route path, command or switch>' tests/remote`), update those tests in
 the same PR and run those tests against the local instance with the settings
 the daily run uses ([`docs/RELEASING.md`](../../../docs/RELEASING.md), *Scope*:
-`AGNES_RC_LLM=1` for an `llm` test, `AGNES_RC_VOLUME=heavy` for a `heavy` one;
-`AGNES_RC_SADPATH=1` and `AGNES_RC_DISPOSABLE=1` are local opt-ins for probes the
-daily run excludes, the latter only on a throwaway instance), plus `AGNES_RC_URL`,
+`AGNES_RC_LLM=1` for an `llm` test outside `tests/remote/codex/`, `AGNES_RC_VOLUME=heavy`
+for a `heavy` one; `AGNES_RC_SADPATH=1`, `AGNES_RC_DISPOSABLE=1` and a real-model
+`codex` `llm` test are local opt-ins for probes the daily run excludes, a disposable
+one only on a throwaway instance), plus `AGNES_RC_URL`,
 `AGNES_RC_TOKEN` (an admin PAT) and an `AGNES_RC_RUN_ID` of letters and digits that
 you keep, so `tests/remote/_purge.py` can remove what an interrupted run left:
 `.venv/bin/pytest -m remote -p no:xdist -rs tests/remote/<file>::<test>`. `-m remote`
