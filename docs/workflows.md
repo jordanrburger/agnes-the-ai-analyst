@@ -1011,7 +1011,8 @@ the same pass stores the row in the state `delivered` (migration `261203_wf_task
 `/api/workflow-tasks` nor answerable (`409`). The assignee still opens it with `GET /api/workflow-tasks/{id}` and
 `/workflow-tasks/<id>`, which shows the text and that no answer is needed.
 The step ends only once the Inbox item is stored: when storing it fails, the step waits (`delivery`) and the next
-pass tries again, every 5 minutes, until the row's expiry, after which the step fails. The migration's downgrade
+pass tries again, every 5 minutes and never later than the row's expiry. At expiry nothing more is written: the step
+ends as done when the Inbox already holds the item (a write that landed before the worker stopped) and fails otherwise. The migration's downgrade
 turns `delivered` rows into `cancelled` and marks them in `idempotency_key`, so upgrading again restores exactly
 those rows and leaves cancelled questions alone. In the editor, choosing *No answer, only a message* on a step that
 has answer fields or checks removes them in the same edit.

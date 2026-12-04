@@ -308,6 +308,8 @@ def test_a_step_with_no_answer_delivers_the_message_and_the_run_goes_on(svc):
 
 
 def test_a_message_that_could_not_reach_the_inbox_is_tried_again_before_the_step_ends(svc, pg_engine):
+    from src.repositories import notifications_inbox_repo
+
     told = PLAIN.replace('task: "Is the plan fine?"', 'task: "The plan is fine."\n      answer: none')
     _, activation = _save(svc, told)
     root = _root(activation)
@@ -320,11 +322,42 @@ def test_a_message_that_could_not_reach_the_inbox_is_tried_again_before_the_step
             conn.execute(sa.text("ALTER TABLE notifications_away RENAME TO notifications"))
     assert not waiting.done and _task(root)["state"] == "delivered"
     assert _tick(root).state == "succeeded"
+    late = _root(activation)
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("ALTER TABLE notifications RENAME TO notifications_away"))
+    try:
+        assert not _tick(late).done
+    finally:
+        with pg_engine.begin() as conn:
+            conn.execute(sa.text("ALTER TABLE notifications_away RENAME TO notifications"))
+            conn.execute(
+                sa.text("UPDATE workflow_human_tasks SET expires_at = :t WHERE root_run_id = :r"),
+                {"t": datetime.now(UTC) - timedelta(minutes=1), "r": late},
+            )
+    assert _tick(late).state == "failed"
     with pg_engine.connect() as conn:
         told_once = conn.execute(
             sa.text("SELECT count(*) FROM notifications WHERE user_id = :u AND kind = 'workflow_message'"), {"u": OTHER}
         ).scalar_one()
     assert told_once == 1
+    stored = _root(activation)
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("ALTER TABLE notifications RENAME TO notifications_away"))
+    try:
+        assert not _tick(stored).done
+    finally:
+        with pg_engine.begin() as conn:
+            conn.execute(sa.text("ALTER TABLE notifications_away RENAME TO notifications"))
+    task = _task(stored)
+    notifications_inbox_repo().add(
+        user_id=OTHER, kind=human_tasks.MESSAGE_KIND, title="t", event_key=human_tasks.notice_key(task)
+    )
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE workflow_human_tasks SET expires_at = :t WHERE id = :id"),
+            {"t": datetime.now(UTC) - timedelta(minutes=1), "id": task["id"]},
+        )
+    assert _tick(stored).state == "succeeded"
 
 
 def test_rolling_the_message_state_back_and_forward_keeps_messages_and_cancelled_questions_apart(svc, pg_engine):

@@ -188,13 +188,15 @@ class HumanStepExecutor:
         if state == "answered":
             return StepDone(output=dict(task["answer"]))
         if state == "delivered":
+            if task["expires_at"] <= _now():
+                if notice_stored(task):
+                    return StepDone(output={})
+                return StepFailed(error="the message could not be put in the person's Inbox")
             if notify_assignee(ctx, task):
                 return StepDone(output={})
-            if task["expires_at"] <= _now():
-                return StepFailed(error="the message could not be put in the person's Inbox")
             return StepWaiting(
                 "delivery",
-                resume_at=_now() + timedelta(seconds=MESSAGE_RETRY_SECONDS),
+                resume_at=min(_now() + timedelta(seconds=MESSAGE_RETRY_SECONDS), task["expires_at"]),
                 detail={"task_id": task["id"]},
             )
         if state == "open" and task["expires_at"] <= _now():
@@ -224,6 +226,20 @@ class HumanStepExecutor:
         workflow_human_tasks_repo().cancel_for_step(ctx.root_run_id, ctx.step_run_id)
 
 
+def notice_key(task: Mapping[str, Any]) -> str:
+    return f"workflow-task:{task['id']}:{task['state']}"
+
+
+def notice_stored(task: Mapping[str, Any]) -> bool:
+    from src.repositories import notifications_inbox_repo
+
+    try:
+        return notifications_inbox_repo().by_event_key(str(task["assignee_user_id"]), notice_key(task)) is not None
+    except Exception:
+        logger.warning("the Inbox could not be read for workflow task %s", task["id"], exc_info=True)
+        return False
+
+
 def notify_assignee(ctx: StepContext, task: Mapping[str, Any]) -> bool:
     from src.workflows.approvals import notice_context
     from src.workflows.notify import deliver
@@ -240,7 +256,7 @@ def notify_assignee(ctx: StepContext, task: Mapping[str, Any]) -> bool:
             else f"A workflow step waits for your answer{label}",
             "body": context or f"Step {humanise_step(str(task['step_name']))}",
             "url": f"/workflow-tasks/{task['id']}",
-            "event_key": f"workflow-task:{task['id']}:{task['state']}",
+            "event_key": notice_key(task),
             "target_type": TASK_TARGET,
             "target_id": str(task["id"]),
         },
