@@ -31,6 +31,25 @@ def deliver(user: str, payload: dict[str, Any]) -> bool:
     return True
 
 
+def store_in(conn: Any, user: str, payload: dict[str, Any]) -> bool:
+    from app.notifications import inbox_envelope
+    from src.repositories import notifications_inbox_repo
+
+    envelope = inbox_envelope(payload)
+    if envelope is None:
+        raise ValueError("the workflow notification has no kind, title or event key")
+    return notifications_inbox_repo().add_on(conn, user_id=user, **envelope)
+
+
+def publish(user: str, payload: dict[str, Any]) -> None:
+    from app.notifications import coordination, notify_channel
+
+    try:
+        coordination().publish(notify_channel(user), json.dumps(payload))
+    except Exception:
+        logger.warning("workflow notification for %s stored but not pushed live", user, exc_info=True)
+
+
 def workflow_title(artifact_id: str) -> str | None:
     from app.notifications import clip_text
 

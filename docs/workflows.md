@@ -1003,6 +1003,23 @@ epoch and an expiry of `workflows.approval_ttl_hours`, the step deadline or the 
 returns `StepWaiting("human")` while the row is open, `StepDone(answer)` once answered, and a non-retryable
 `StepFailed` when it is expired or cancelled. The Inbox item is a `workflow_task` notification in "Needs you"
 that the sweep resolves once the row is no longer open. A test run assigns the task to the run's initiator.
+With `answer: none` (validator: only `required` or `none`; `none` refuses `output_schema` and `checks`, code
+`invalid_answer`, and gives the step an empty closed output, so `$step.output.<field>` is `unknown_output_field`)
+the step returns `StepDone({})` at once with a hook for its finish transaction (`StepDone.in_txn`): the row in the
+state `delivered` (migration `261203_wf_task_delivered` adds it to `ck_workflow_human_tasks_state`), the
+`workflow_message` Inbox item, which is not in "Needs you", and the step's end are written in that one transaction
+(`finish_step`), so no state exists in which the message is delivered and the step is still open, or the step is
+done and the person was not told. When that transaction fails, nothing is stored: a lost database connection is
+retried with the tick like any other (`RETRIED_BY_THE_SWEEP`), any other database error fails the step with a fixed
+reason (`StepNotStored`), never the database's own text. The Inbox item's text, which names the workflow, is read
+before the transaction, so the hook uses only the transaction's own connection. The live push to the person's open
+pages happens after the commit (`StepDone.after_commit`) and is best effort. The run never waits, no `task_waiting`
+event is queued and the row is neither listed by `/api/workflow-tasks` nor answerable (`409`). The assignee still
+opens it with `GET /api/workflow-tasks/{id}` and `/workflow-tasks/<id>`, which shows the text and that no answer is
+needed. The migration's downgrade
+turns `delivered` rows into `cancelled` and marks them in `idempotency_key`, so upgrading again restores exactly
+those rows and leaves cancelled questions alone. In the editor, choosing *No answer, only a message* on a step that
+has answer fields or checks removes them in the same edit.
 Answering is `POST /api/workflow-tasks/{id}/answer` in an interactive session by the assignee only (no owner,
 deputy, token or agent path): under the root-run lock the row must be open, unexpired and the caller the
 assignee, the answer must be an object that is storable and fits the schema, and it is saved once; a
