@@ -929,7 +929,7 @@ def confluence_page_missing(original_url: str | None) -> str:
 <div class="rule">not imported</div>
 <div class="card">
 <h1>This page is not available here</h1>
-<p>It was not imported into Agnes, or you do not have access to it.</p>
+<p>It was not imported here, or you do not have access to it.</p>
 {link}
 </div>
 </div>""",

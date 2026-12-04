@@ -1606,7 +1606,7 @@ Confluence Cloud, shows what it holds and imports one Space, in four steps: **Co
   read (a space or page Atlassian refused, or a part the Atlassian approval does not cover) is
   listed under **Coverage** and marks the report incomplete. If the connection to Atlassian drops, the inventory waits a minute and tries again; it stops only after ten failures in a row.
 - **Import.** Pick one Space from the list (with its pages, files and size) and choose **Check the plan**.
-  Agnes reads the Space and shows what it would create: how many Spaces, artifacts and pages, what is left out,
+  {{ brand }} reads the Space and shows what it would create: how many Spaces, artifacts and pages, what is left out,
   and the tree of Spaces with their sizes. Nothing is created until you choose **Confirm and start the import**;
   if the Space changed in Confluence in between, the import stops and you check the plan again. The Confluence
   Space becomes a Space in Artifacts, with its home page as the Space's own artifact. Each page under it with up
@@ -1622,7 +1622,7 @@ Confluence Cloud, shows what it holds and imports one Space, in four steps: **Co
   When something was left out, text that Confluence builds from
   other pages (page lists, includes, Jira) is replaced by a link to the page. A Child pages list becomes a list of links to the child pages imported into the same artifact, wherever it was in the page. A mention of a person becomes
   the text @ and their name (or @user: and their account id when the name cannot be read), a link to a known
-  Confluence screen with nothing to open in Agnes (a profile, a label, create page, search, a Space overview)
+  Confluence screen with nothing to open in {{ brand }} (a profile, a label, create page, search, a Space overview)
   keeps its text without the link, and links in comments are rewritten like links in pages. A link by page title
   (/display/) or to a blog post points to that page or post. A Confluence interface icon becomes its alt text;
   without one, expand and collapse arrows are left out and any other icon becomes its file name in brackets, such
@@ -1631,7 +1631,7 @@ Confluence Cloud, shows what it holds and imports one Space, in four steps: **Co
   what is already imported is skipped. A slow or failed Confluence request is tried again a few times. If
   Confluence still cannot be reached, the import or a **Verify** check waits a minute and continues; after ten
   such outages in a row with no artifact or page finished in between, it stops with the reason unreachable
-  (Confluence did not answer) or upstream_error (Confluence answered with a server error). A link between imported pages opens the imported page in Agnes, also
+  (Confluence did not answer) or upstream_error (Confluence answered with a server error). A link between imported pages opens the imported page in {{ brand }}, also
   across Spaces and when the target Space is imported later; a page that was not imported shows a short notice
   with a link to the original while the allowed site is set. When every artifact imported from a Space is in the
   trash, **Import again** imports the Space as new artifacts. A new import of a Space whose earlier imported
@@ -1639,14 +1639,14 @@ Confluence Cloud, shows what it holds and imports one Space, in four steps: **Co
   good, and run the import again. With Sheets turned on, a Confluence database becomes
   a Sheet in the same Space: one header row with the column names, then one row per entry, people by name and
   numbers as numbers. Its page in the imported artifact links to the Sheet, and links to the database from other
-  pages open that page. A Confluence link inside a cell becomes a link to the imported page in Agnes. Files and
+  pages open that page. A Confluence link inside a cell becomes a link to the imported page in {{ brand }}. Files and
   links to other entries in a cell cannot be kept and are shown as their id. A database with more cells than a Sheet
   can hold, one Confluence will not list, or one imported with Sheets turned off stays a page that only links to
   Confluence, and the import reports it. Personal Spaces are not imported. It needs knowledge spaces and the Space
   reader turned on.
 - **Verify.** Once a Space has been imported, **Verify** checks that nothing was lost before you switch
   Confluence off. It reads the Space in Confluence again, independently of the import, and compares it with what
-  Agnes stored: every page, every version (title, date, author and version message), the visible text, numbers,
+  {{ brand }} stored: every page, every version (title, date, author and version message), the visible text, numbers,
   links, images, tables and code blocks of each version, every file version byte for byte, every comment and reply
   with its author, date and resolution, and every link between pages. It changes nothing. The verdict is
   **Nothing lost** only when Confluence returned every list completely and every item matches; anything it could
@@ -1654,7 +1654,7 @@ Confluence Cloud, shows what it holds and imports one Space, in four steps: **Co
   with the Sheet readers see; one that was not converted, a cell with a file or an entry link, a link in a cell to
   a page that is not imported, and a database page that does not link to its Sheet count against the verdict. Blog posts, whiteboards,
   embeds and comments on files are not imported, so a Space that has them is never ready. A content change made in Confluence after the import is
-  marked as such, also when it happens while the check runs: before the verdict Agnes reads every page's comments
+  marked as such, also when it happens while the check runs: before the verdict {{ brand }} reads every page's comments
   and files again and rereads what it stored. Only links to Confluence itself count against the verdict; links
   to Jira or Service Desk on the same site do not. A link to a page in another Space that is not imported yet is
   listed under its own heading with that Space's key; a link to a page that no longer exists in Confluence is

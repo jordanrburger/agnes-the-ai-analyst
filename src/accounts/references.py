@@ -551,6 +551,7 @@ _POLYMORPHIC_REFS: tuple[Ref, ...] = (
     *_not_refs("brain_test_held", "target_id"),
     *_not_refs("issue_responder_moves", "to_responder_id"),
     *_not_refs("issue_triage", "responder_id"),
+    *_not_refs("knowledge_imports", "account_id"),
     *_not_refs("knowledge_repository_leases", "holder_ref"),
     *_not_refs("memory_item_links", "target_ref"),
     *_not_refs("memory_items", "source_ref"),
