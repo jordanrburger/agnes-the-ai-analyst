@@ -64,7 +64,7 @@ export function BackupPersonDialog({
     <DialogShell
       open={open}
       title="Change backup"
-      body="The backup answers for the agent when its owner cannot. Pick a colleague."
+      body="The backup answers for the agent when its owner cannot. Pick a colleague, or clear the field for no backup."
       initialFocusId={fieldId}
       dirty={changed}
       error={error}
@@ -96,7 +96,7 @@ export function BackupPersonDialog({
           taken={(person) =>
             person.id === ownerUserId ? 'The owner can’t be the agent’s own backup.' : null
           }
-          placeholder={shown ? undefined : 'No backup'}
+          placeholder={shown ? undefined : 'Search colleagues'}
           browse
           disabled={saving}
         />
