@@ -1012,9 +1012,11 @@ the same pass stores the row in the state `delivered` (migration `261203_wf_task
 `/workflow-tasks/<id>`, which shows the text and that no answer is needed.
 The step ends only once the Inbox item is stored: when storing it fails, the step waits (`delivery`) and the next
 pass tries again, every 5 minutes and never later than the row's expiry. At expiry nothing more is written: the step
-ends as done when the Inbox already holds the item (a write that landed before the worker stopped) and fails otherwise. A step's or the run's `budget.minutes` that passes first ends the step like any other, without
-looking at the Inbox: deadlines are durable and a restart does not extend them, so a worker that stops between storing the
-item and recording the step, and stays down past the budget, leaves a run that timed out although the person has the message. The migration's downgrade
+ends as done when the Inbox already holds the item (a write that landed before the worker stopped) and fails otherwise. When the run's `budget.minutes` has passed, the tick first settles open message steps whose Inbox item is already
+stored (`HumanStepExecutor.settled`, read-only, `settle_open_steps`): such a step ends as done, and the walk then replays
+finished steps and fails the first step that is not finished with `run_time_limit`, creating no new step rows, so a
+run whose last step was that message succeeds and any other run still ends on its time limit. A person step takes no
+`budget` of its own, so it has no step deadline. The migration's downgrade
 turns `delivered` rows into `cancelled` and marks them in `idempotency_key`, so upgrading again restores exactly
 those rows and leaves cancelled questions alone. In the editor, choosing *No answer, only a message* on a step that
 has answer fields or checks removes them in the same edit.

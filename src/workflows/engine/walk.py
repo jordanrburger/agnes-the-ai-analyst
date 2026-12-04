@@ -56,6 +56,7 @@ from src.workflows.errors import (
     FEATURE_DISABLED,
     NOT_AUTHORIZED,
     NOT_SENT,
+    RUN_TIME_LIMIT,
     WORKFLOW_PAUSED,
     ActivationInactive,
     ActivationReplaced,
@@ -204,6 +205,10 @@ class Walk:
         if self.info.start_step is not None and name == self.info.start_step:
             self.reached = True
         control = next((key for key in CONTROL_KEYS if key in body), None)
+        if self.co.run_expired is not None:
+            known = self.co.known_steps.get((self.run["id"], name, ctx.branch, ctx.iteration))
+            if known is None or (control is None and known["finished_at"] is None):
+                return S.failed(self.co.run_expired, RUN_TIME_LIMIT)
         if control is not None:
             return getattr(self, f"control_{control}")(name, body, ctx, scope)
         leaf = next((key for key in LEAF_KEYS if key in body), None)

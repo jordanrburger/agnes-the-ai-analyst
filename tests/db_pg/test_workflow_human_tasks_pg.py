@@ -15,6 +15,7 @@ from tests.db_pg.test_artifacts_api_pg import _skip_unless_pg
 from tests.db_pg.test_workflows_engine_pg import (  # noqa: F401
     OTHER,
     OWNER,
+    Clock,
     _artifacts_env,
     _claim_authority_is_not_under_test,
     _fence,
@@ -358,6 +359,71 @@ def test_a_message_that_could_not_reach_the_inbox_is_tried_again_before_the_step
             {"t": datetime.now(UTC) - timedelta(minutes=1), "id": task["id"]},
         )
     assert _tick(stored).state == "succeeded"
+
+
+TELL_THEN_ASK = """
+workflow: tell-then-ask
+goal: "A message, then a question"
+trigger: {manual: true}
+budget: {minutes: 1}
+bindings:
+  checker: {person: wf-other}
+do:
+  - tell:
+      human: $bindings.checker
+      task: "The plan is fine."
+      answer: none
+  - ask:
+      human: $bindings.checker
+      task: "Is the plan fine?"
+"""
+
+
+def _stored_but_not_recorded(root: str, clock: Clock, pg_engine) -> None:
+    from src.repositories import notifications_inbox_repo
+
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("ALTER TABLE notifications RENAME TO notifications_away"))
+    try:
+        assert not _tick(root, clock=clock).done
+    finally:
+        with pg_engine.begin() as conn:
+            conn.execute(sa.text("ALTER TABLE notifications_away RENAME TO notifications"))
+    notifications_inbox_repo().add(
+        user_id=OTHER, kind=human_tasks.MESSAGE_KIND, title="t", event_key=human_tasks.notice_key(_task(root))
+    )
+
+
+def test_a_message_stored_before_the_run_time_limit_still_counts_after_it(svc, pg_engine):
+    from src.repositories import workflow_runs_repo
+
+    only = TELL_THEN_ASK.split("  - ask:")[0].replace("tell-then-ask", "tell-only")
+    _, activation = _save(svc, only)
+    last = _root(activation)
+    clock = Clock()
+    _stored_but_not_recorded(last, clock, pg_engine)
+    clock.advance_to(clock.now + timedelta(minutes=2))
+    assert _tick(last, clock=clock).state == "succeeded"
+    _, activation = _save(svc, TELL_THEN_ASK)
+    first = _root(activation)
+    clock = Clock()
+    _stored_but_not_recorded(first, clock, pg_engine)
+    clock.advance_to(clock.now + timedelta(minutes=2))
+    assert _tick(first, clock=clock).state == "failed"
+    assert workflow_runs_repo().get(first)["error_code"] == "run_time_limit"
+    assert {path: step["state"] for path, step in _steps(first).items()} == {"tell": "succeeded"}
+    lost = _root(activation)
+    clock = Clock()
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("ALTER TABLE notifications RENAME TO notifications_away"))
+    try:
+        assert not _tick(lost, clock=clock).done
+    finally:
+        with pg_engine.begin() as conn:
+            conn.execute(sa.text("ALTER TABLE notifications_away RENAME TO notifications"))
+    clock.advance_to(clock.now + timedelta(minutes=2))
+    assert _tick(lost, clock=clock).state == "failed"
+    assert _steps(lost)["tell"]["state"] == "failed"
 
 
 def test_rolling_the_message_state_back_and_forward_keeps_messages_and_cancelled_questions_apart(svc, pg_engine):

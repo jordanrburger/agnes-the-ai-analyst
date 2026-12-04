@@ -214,6 +214,14 @@ class HumanStepExecutor:
             )
         return StepFailed(error=f"the task was {state} before anyone answered it")
 
+    def settled(self, ctx: StepContext) -> StepOutcome | None:
+        from src.repositories import workflow_human_tasks_repo
+
+        task = workflow_human_tasks_repo().for_step(ctx.step_run_id)
+        if task is not None and task["state"] == "delivered" and notice_stored(task):
+            return StepDone(output={})
+        return None
+
     def confirm_stopped(self, ctx: StepContext) -> bool:
         from src.repositories import workflow_human_tasks_repo
 
