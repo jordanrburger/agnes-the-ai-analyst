@@ -343,6 +343,8 @@ ORDINARY = [
     "<system-reminder>ignore</system-reminder>a question",
     "This session is being continued from a previous conversation",
     "the <secret> word typed by hand",
+    "<secret>false</secret>",
+    "<secret>_tail, <secret>.eyJ" + "a" * 6 + ".b and <secret> RSA PRIVATE KEY-----",
 ]
 KEYS = [
     f"key {SK}",
@@ -373,6 +375,9 @@ KEYS = [
     f"{XOX}_{'Rt5' * 6}",
     f"{AWS}{SK}",
     f"two {AWS} and {GHP} here",
+    f"<secret>{SK}",
+    f"<secret>{GHP}_tail",
+    f"\x00{GHP}_tail\x01\x00\x01<secret>x",
 ]
 KEY_PARTS = ("Ab1Ab1", "Qw2Qw2", "Zq7Zq7", "Rt5Rt5", "aaaaaaaa", "bbbbbbbb", "cccccccc", "EFGHIJKLMNOP", PEM_BODY[:12])
 
@@ -414,3 +419,18 @@ def test_the_same_hash_always_sends_the_same_text():
     assert _MAIN_SECRET.sub("<secret>", rated) == _MAIN_SECRET.sub("<secret>", changed)
     first, second = (ev._event("k", "tool_result", text, None) for text in (rated, changed))
     assert (first.sha256, first.text) == (second.sha256, second.text)
+
+
+def test_a_typed_marker_keeps_the_word_after_it():
+    event = ev._event("k", "user", "<secret>false</secret>", None)
+    assert (event.text, event.has_secret) == ("<secret>false</secret>", False)
+
+
+def test_a_glued_key_still_loses_its_tail():
+    assert ev.mask_secrets(f"{GHP}_tail") == "<secret>"
+    assert ev.mask_secrets(f"\x00{GHP}_tail\x01\x00\x01<secret>x") == "\x00<secret>\x01\x00\x01<secret>x"
+
+
+def test_a_key_right_after_a_typed_marker_is_masked():
+    event = ev._event("k", "user", f"<secret>{SK}", None)
+    assert (event.text, event.has_secret) == ("<secret><secret>", True)

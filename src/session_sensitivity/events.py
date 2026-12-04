@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import re
@@ -49,24 +50,31 @@ _SECRET = re.compile(
     + "*"
 )
 _PEM = next(regex.pattern for regex in SECRET_PATTERNS if regex.pattern.startswith("-----BEGIN "))
+
+
 # Tails main's mask leaves of a key it cut: key characters, a JWT's payload and
 # signature after a header taken by a glued key, a private key header's rest.
-_SENT_MASK = re.compile(
-    _SECRET.pattern
-    + "|"
-    + re.escape(SECRET_PLACEHOLDER)
-    + KEY_CHAR
-    + r"*\.eyJ"
-    + KEY_CHAR
-    + r"{5,}\."
-    + KEY_CHAR
-    + "+|"
-    + re.escape(SECRET_PLACEHOLDER)
-    + KEY_CHAR
-    + "+|"
-    + re.escape(SECRET_PLACEHOLDER)
-    + _PEM.removeprefix("-----BEGIN")
-)
+# They follow only the marker main's mask wrote in this call, never one typed in the text.
+@functools.lru_cache(maxsize=8)
+def _sent_mask(marker: str) -> re.Pattern[str]:
+    return re.compile(
+        _SECRET.pattern
+        + "|"
+        + re.escape(marker)
+        + KEY_CHAR
+        + r"*\.eyJ"
+        + KEY_CHAR
+        + r"{5,}\."
+        + KEY_CHAR
+        + "+|"
+        + re.escape(marker)
+        + KEY_CHAR
+        + "+|"
+        + re.escape(marker)
+        + _PEM.removeprefix("-----BEGIN")
+    )
+
+
 _INJECTED = re.compile(
     r"<(system-reminder|user-prompt-submit-hook|local-command-caveat)>.*?</\1>",
     re.DOTALL,
@@ -90,12 +98,17 @@ class SessionEvent:
     has_secret: bool = False
 
 
-def _hash_masked(text: str) -> str:
-    return _HASH_MASK.sub(SECRET_PLACEHOLDER, text)
+def _masked(text: str) -> tuple[str, str]:
+    """Return the text main's mask hashes and the text sent to the provider."""
+    # NUL runs in the text stay shorter than the marker's, so it occurs only where main's mask wrote it.
+    marker = "\x01" + "\x00" * (max(map(len, re.findall("\x00+", text)), default=0) + 1) + "\x01"
+    cut = _HASH_MASK.sub(marker, text)
+    sent = _sent_mask(marker).sub(SECRET_PLACEHOLDER, cut)
+    return cut.replace(marker, SECRET_PLACEHOLDER), sent.replace(marker, SECRET_PLACEHOLDER)
 
 
 def mask_secrets(text: str) -> str:
-    return _SENT_MASK.sub(SECRET_PLACEHOLDER, _hash_masked(text))
+    return _masked(text)[1]
 
 
 def _event(key: str, role: str, text: str, at: datetime | None) -> SessionEvent | None:
@@ -105,11 +118,9 @@ def _event(key: str, role: str, text: str, at: datetime | None) -> SessionEvent 
         return None
     if role == "user" and text.startswith(SUMMARY_PREFIX):
         role = "summary"
-    hashed = _hash_masked(text)
+    hashed, sent = _masked(text)
     sha256 = hashlib.sha256(f"{role}\n{hashed}".encode()).hexdigest()
-    return SessionEvent(
-        key, role, _SENT_MASK.sub(SECRET_PLACEHOLDER, hashed), at, sha256, _SECRET.search(text) is not None
-    )
+    return SessionEvent(key, role, sent, at, sha256, _SECRET.search(text) is not None)
 
 
 def _tool_call_text(tool_name: str | None, content: str | None, attrs: dict) -> str:
