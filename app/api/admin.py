@@ -13723,6 +13723,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "pages on. OFF by default. Takes effect on the next page load."
             ),
         },
+        "brain_home": {
+            "kind": "bool",
+            "default": _flag_default("features", "brain_home", False),
+            "hint": (
+                "Brain home: Brain opens on Your Brain, an overview of what each person's Brain holds with the parts "
+                "map and what waits for them, plus the new Brain menu and Admin › Brain. Needs Brain (knowledge) "
+                "on. OFF by default. Takes effect on the next page load."
+            ),
+        },
         "agent_instruction_proposals": {
             "kind": "bool",
             "default": _flag_default("features", "agent_instruction_proposals", False),

@@ -7568,3 +7568,81 @@ class TestAgentBuilderPageContextSmoke:
         assert body["viewer"]["is_admin"] is False
         assert isinstance(body["knowledge"], list)
         assert body["template_prefill"] is None
+
+
+class TestBrainOverviewSmoke:
+    def _on(self, monkeypatch, **extra):
+        from app import switches
+
+        real = switches.switch_value
+        wanted = {"knowledge": True, "brain_home": True, **extra}
+        monkeypatch.setattr(switches, "switch_value", lambda name: wanted[name] if name in wanted else real(name))
+
+    def test_off_answers_404(self, seeded_app_both):
+        r = seeded_app_both["client"].get("/api/brain/overview", headers=_analyst_headers(seeded_app_both))
+        assert r.status_code == 404, r.text
+        assert r.json()["detail"]["error"] == "brain_home_disabled"
+
+    def test_counts_stay_in_the_callers_reach_and_admins_get_their_block(self, seeded_app_both, monkeypatch):
+        from src.repositories import metric_repo
+
+        self._on(monkeypatch, brain_score=True)
+        metric_repo().create(
+            id="finance/secret_revenue",
+            name="secret_revenue",
+            display_name="Secret revenue",
+            category="finance",
+            sql="SELECT 1",
+            table_name="secret_ledger",
+        )
+        c = seeded_app_both["client"]
+        analyst = c.get("/api/brain/overview", headers=_analyst_headers(seeded_app_both))
+        admin = c.get("/api/brain/overview", headers=_admin_headers(seeded_app_both))
+        assert analyst.status_code == 200, analyst.text
+        assert admin.status_code == 200, admin.text
+
+        def pages(body):
+            out = {}
+            for part in body["parts"]:
+                for page in part["pages"]:
+                    out[page["id"]] = page
+                    out.update({sub["id"]: sub for sub in page["sub_pages"]})
+            return out
+
+        mine, theirs = pages(analyst.json()), pages(admin.json())
+        assert [p["id"] for p in analyst.json()["parts"]] == ["conversations", "learning", "your_brain", "answers"]
+        assert mine["metrics"]["count"] == 0
+        assert theirs["metrics"]["count"] == 1 and theirs["metrics"]["noun"] == "metric"
+        assert mine["review"]["count"] == analyst.json()["waiting"]["count"]
+        assert analyst.json()["admin"] is None and "brain_score" not in mine
+        assert "brain_score" in theirs
+        assert set(admin.json()["admin"]["totals"]) == {"facts", "brain_pages", "domains", "proposals_waiting"}
+
+    def test_a_stack_scoped_admin_token_gets_no_admin_block(self, seeded_app_both, monkeypatch):
+        self._on(monkeypatch, brain_score=True)
+        c = seeded_app_both["client"]
+        stack = TestCliAuthRescopeSmoke._mint_pat("admin1", "admin@test.com", surface="stack")
+        full = TestCliAuthRescopeSmoke._mint_pat("admin1", "admin@test.com", surface="all")
+        scoped = c.get("/api/brain/overview", headers={"Authorization": f"Bearer {stack}"})
+        unscoped = c.get("/api/brain/overview", headers={"Authorization": f"Bearer {full}"})
+        assert scoped.status_code == 200, scoped.text
+        assert unscoped.status_code == 200, unscoped.text
+        assert scoped.json()["admin"] is None
+        assert unscoped.json()["admin"] is not None
+        answers = next(p for p in scoped.json()["parts"] if p["id"] == "answers")
+        assert [page["id"] for page in answers["pages"]] == ["brain_score"]
+
+    def test_conversations_analysed_needs_transcript_access(self, seeded_app_both, monkeypatch, super_admin_on):
+        from src.repositories import use_pg
+
+        self._on(monkeypatch)
+        monkeypatch.setattr("app.instance_config.get_session_analysis_config", lambda: {"model": "m"})
+
+        def analysed():
+            r = seeded_app_both["client"].get("/api/brain/overview", headers=_admin_headers(seeded_app_both))
+            assert r.status_code == 200, r.text
+            return r.json()["admin"]["conversations_analysed"]
+
+        assert (analysed() is not None) == use_pg()
+        super_admin_on(["someone-else@test.com"])
+        assert analysed() is None

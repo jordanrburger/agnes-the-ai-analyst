@@ -416,6 +416,11 @@
   margin-top: auto;
 }
 
+.index-card__actions:empty,
+.index-card__actions:has(> .index-quiet-actions:empty) {
+  display: none;
+}
+
 .expandable-image {
   display: inline-flex;
   align-self: flex-start;

@@ -24,6 +24,7 @@ import { useTopics } from '../../../features/knowledge/useTopics'
 import { formatPercent } from '../../../patterns/numberFormat'
 import { pluralize } from '../../../patterns/pluralize'
 import { useValidatedSearch } from '../../../useValidatedSearch'
+import { BrainHomeSources } from '../../../features/knowledge/brainHomeSources'
 
 interface TopicsSearch {
   q?: string
@@ -104,7 +105,7 @@ function SubjectRoute() {
     ...(search.flag ? { flag: [search.flag] } : {}),
   }))
   const navigate = Route.useNavigate()
-  const { topics, pending, failed } = useTopics(api, bootstrap)
+  const { topics, pending, failed, memoryRows } = useTopics(api, bootstrap)
   const inSubject = useMemo(
     () => topics.filter((t) => t.area && subjectSlug(t.area) === subject),
     [topics, subject],
@@ -127,6 +128,17 @@ function SubjectRoute() {
       }}
       nav={knowledgeNav(api, bootstrap)}
       chrome="full"
+      intro={
+        pending || inSubject.length === 0 ? undefined : (
+          <BrainHomeSources
+            api={api}
+            bootstrap={bootstrap}
+            name={name}
+            topics={inSubject}
+            memory={memoryRows}
+          />
+        )
+      }
       search={{
         label: `Search ${name} topics`,
         placeholder: `Search ${name} topics`,

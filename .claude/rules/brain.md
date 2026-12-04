@@ -77,6 +77,14 @@ then documents.
   included, stays reachable from that side menu. A change that moves one keeps
   a path to it. `web/src/chrome/AppRail.test.tsx` and
   `web/src/routes/knowledge/knowledge.test.tsx` hold this.
+- **One list of Brain pages.** A new Brain page is added to the page registry,
+  `web/src/features/knowledge/brainPages.ts`, in the same PR: its part, its
+  menu group, who sees it and the routes it owns. With `brain_home` on, the
+  Brain menu, the parts map on Brain home and the map on Admin › Brain are
+  built from that list, so a page left out of it is missing from all three.
+  A page kept off the menu and map says why in `hidden`.
+  `web/src/features/knowledge/brainPages.test.ts` fails when a Brain route has
+  no page in the list or a shown page has no part.
 - **One word per thing.** A Brain screen calls each thing by its `GLOSSARY.md`
   term, the same on every screen and in the docs: Domain, Company memory,
   Semantic layer, Certified query, Domain Owner. To rename something, change

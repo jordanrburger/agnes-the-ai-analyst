@@ -36241,6 +36241,393 @@
         "title": "BrainOut",
         "type": "object"
       },
+      "BrainOverviewAdminOut": {
+        "properties": {
+          "brain_score": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrainOverviewScoreOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The headline Brain Score set's latest score and change; null while `brain_score` is off."
+          },
+          "conversations_analysed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Conversations session analysis has analysed; null unless the caller may read transcripts.",
+            "title": "Conversations Analysed"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/BrainOverviewTotalsOut"
+          }
+        },
+        "required": [
+          "totals"
+        ],
+        "title": "BrainOverviewAdminOut",
+        "type": "object"
+      },
+      "BrainOverviewDomainOut": {
+        "properties": {
+          "facts": {
+            "description": "Memory items of the domain the caller sees in Brain.",
+            "title": "Facts",
+            "type": "integer"
+          },
+          "href": {
+            "title": "Href",
+            "type": "string"
+          },
+          "metrics": {
+            "description": "Metrics of the domain the caller may read.",
+            "title": "Metrics",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "slug",
+          "href",
+          "facts",
+          "metrics"
+        ],
+        "title": "BrainOverviewDomainOut",
+        "type": "object"
+      },
+      "BrainOverviewOut": {
+        "properties": {
+          "admin": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrainOverviewAdminOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only for an admin on a full-surface credential (a browser session or an unscoped token): numbers across all people. Null for a stack-scoped token."
+          },
+          "domains": {
+            "items": {
+              "$ref": "#/components/schemas/BrainOverviewDomainOut"
+            },
+            "title": "Domains",
+            "type": "array"
+          },
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/BrainOverviewPartOut"
+            },
+            "title": "Parts",
+            "type": "array"
+          },
+          "waiting": {
+            "$ref": "#/components/schemas/BrainOverviewWaitingOut"
+          }
+        },
+        "required": [
+          "parts",
+          "waiting",
+          "domains"
+        ],
+        "title": "BrainOverviewOut",
+        "type": "object"
+      },
+      "BrainOverviewPageOut": {
+        "properties": {
+          "count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How many things the page holds for the caller; null when not counted.",
+            "title": "Count"
+          },
+          "href": {
+            "title": "Href",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "noun": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What `count` counts, in the plural or singular that fits it.",
+            "title": "Noun"
+          },
+          "sub_pages": {
+            "items": {
+              "$ref": "#/components/schemas/BrainOverviewSubPageOut"
+            },
+            "title": "Sub Pages",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "href"
+        ],
+        "title": "BrainOverviewPageOut",
+        "type": "object"
+      },
+      "BrainOverviewPartOut": {
+        "properties": {
+          "id": {
+            "enum": [
+              "conversations",
+              "learning",
+              "your_brain",
+              "answers"
+            ],
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "pages": {
+            "items": {
+              "$ref": "#/components/schemas/BrainOverviewPageOut"
+            },
+            "title": "Pages",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "pages"
+        ],
+        "title": "BrainOverviewPartOut",
+        "type": "object"
+      },
+      "BrainOverviewScoreOut": {
+        "properties": {
+          "change": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          },
+          "set_id": {
+            "title": "Set Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "set_id",
+          "title",
+          "score",
+          "change"
+        ],
+        "title": "BrainOverviewScoreOut",
+        "type": "object"
+      },
+      "BrainOverviewSubPageOut": {
+        "properties": {
+          "count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How many things the page holds for the caller; null when not counted.",
+            "title": "Count"
+          },
+          "href": {
+            "title": "Href",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "noun": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What `count` counts, in the plural or singular that fits it.",
+            "title": "Noun"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "href"
+        ],
+        "title": "BrainOverviewSubPageOut",
+        "type": "object"
+      },
+      "BrainOverviewTotalsOut": {
+        "properties": {
+          "brain_pages": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Open Brain pages, in every Brain; Brain Spaces are not counted.",
+            "title": "Brain Pages"
+          },
+          "domains": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Memory domains.",
+            "title": "Domains"
+          },
+          "facts": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Active company memory items, for everyone.",
+            "title": "Facts"
+          },
+          "proposals_waiting": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Open proposals only a person can move, the human-review bucket of Improvement's loop health.",
+            "title": "Proposals Waiting"
+          }
+        },
+        "title": "BrainOverviewTotalsOut",
+        "type": "object"
+      },
+      "BrainOverviewWaitingOut": {
+        "properties": {
+          "conflicts": {
+            "description": "Contradictions in company memory the caller may settle.",
+            "title": "Conflicts",
+            "type": "integer"
+          },
+          "count": {
+            "description": "Everything on Needs review that waits on the caller.",
+            "title": "Count",
+            "type": "integer"
+          },
+          "decisions": {
+            "description": "Company decisions recorded in the caller's name, waiting for them to confirm.",
+            "title": "Decisions",
+            "type": "integer"
+          },
+          "definitions": {
+            "description": "Metrics and certified queries the caller owns that are not reviewed or out of date.",
+            "title": "Definitions",
+            "type": "integer"
+          },
+          "href": {
+            "title": "Href",
+            "type": "string"
+          },
+          "learned": {
+            "description": "Company memory proposals the caller may approve.",
+            "title": "Learned",
+            "type": "integer"
+          },
+          "questions": {
+            "description": "Open decision requests in domains the caller decides for.",
+            "title": "Questions",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count",
+          "conflicts",
+          "decisions",
+          "questions",
+          "definitions",
+          "learned",
+          "href"
+        ],
+        "title": "BrainOverviewWaitingOut",
+        "type": "object"
+      },
       "BrainPageEntryOut": {
         "properties": {
           "id": {
@@ -268844,6 +269231,62 @@
         "summary": "Read Page",
         "tags": [
           "brain-pages"
+        ]
+      }
+    },
+    "/api/brain/overview": {
+      "get": {
+        "description": "Your Brain: what the caller's Brain holds, in the caller's reach, part by part (Conversations, Learning, Your Brain, Answers). Each page has its id, label and link, and a count with its noun where one exists (company memory facts that reach the caller, their notes, metrics, terms, models, certified queries, Brain pages). `waiting` counts what waits on the caller on Needs review, `domains` lists the domains the caller sees with their facts and metrics, and `admin` (admins on a full-surface credential only) adds totals across all people, the headline Brain Score while `brain_score` is on and, for a caller who may read transcripts, the conversations analysed. Behind the `brain_home` switch and `knowledge` (`404 brain_home_disabled` while off). A person's own sign-in, token, chat or connector.",
+        "operationId": "brain_overview_api_brain_overview_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrainOverviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Brain Overview",
+        "tags": [
+          "brain"
         ]
       }
     },

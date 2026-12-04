@@ -1751,6 +1751,29 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="brain_home",
+        purpose="rollout",
+        issue=9146,
+        introduced="2026-12-03",
+        config_keys=("features", "brain_home"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Brain home: `/knowledge` opens on Your Brain, an overview of what each person's Brain holds within "
+            "their reach, with a search, the parts map (every Brain page under its part: Conversations, Learning, "
+            "Your Brain, Answers) and what waits for them. Turns on the new Brain menu (a count only on Needs "
+            "review), Admin › Brain (health tiles and the admin map), the reworked Needs review, My memory, Company "
+            "memory and domain pages, `GET /api/brain/overview`, `agnes brain overview` and the MCP tool "
+            "`brain_overview`. Needs `knowledge` on. Off: every Brain page behaves as before, `/knowledge` keeps "
+            "its redirect, Admin › Brain and the overview API answer 404 and the CLI and MCP tool say it is off. "
+            "Read on every call."
+        ),
+    ),
+    Switch(
         name="memory_settle_unproven",
         purpose="rollout",
         issue=3258,
