@@ -487,31 +487,35 @@ def test_reads_refuse_a_window_that_is_not_whole_days(engine):
         days.adoption_kpis(datetime.now(UTC).replace(tzinfo=None, hour=0, minute=0, second=0, microsecond=0))
 
 
-def _complete(engine, family: str) -> None:
+def _set_state(engine, family: str, complete: bool, cursor: str | None) -> None:
     with engine.begin() as conn:
-        days_module.UsageDaysPgRepository._set_state(conn, family, True, None)
+        days_module.UsageDaysPgRepository._set_state(conn, family, complete, cursor)
 
 
-def test_ready_needs_marker_and_small_backlog(engine):
+def _marks(engine, kind: str, n: int, key: str | None = None) -> None:
+    column, value = ("session_key", key or "s.jsonl") if kind == "session" else ("day", datetime.now(UTC).date())
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(f"INSERT INTO usage_days_pending (kind, {column}) SELECT :kind, :v FROM generate_series(1, :n)"),
+            {"kind": kind, "v": value, "n": n},
+        )
+
+
+def test_ready_needs_marker_and_a_small_backlog_of_its_own_family(engine):
     _wipe(engine)
     days = usage_days_repo()
     assert not days.ready("activity")
-    _complete(engine, "activity")
+    for family in FAMILIES:
+        _set_state(engine, family, True, None)
+    assert all(days.ready(f) for f in FAMILIES)
+    _marks(engine, "event_day", BACKLOG_LIMIT)
+    assert days.ready("activity") and days.ready("sessions") and not days.ready("events")
+    _marks(engine, "session", BACKLOG_LIMIT - 1)
     assert days.ready("activity")
+    _marks(engine, "session", 1)
+    assert not days.ready("activity") and days.ready("sessions")
+    days.mark_incomplete("sessions")
     assert not days.ready("sessions")
-    with engine.begin() as conn:
-        conn.execute(
-            sa.text(
-                "INSERT INTO usage_days_pending (kind, day) SELECT 'event_day', CURRENT_DATE FROM generate_series(1, :n)"
-            ),
-            {"n": BACKLOG_LIMIT},
-        )
-    assert not days.ready("activity")
-    with engine.begin() as conn:
-        conn.execute(sa.text("DELETE FROM usage_days_pending WHERE id = (SELECT min(id) FROM usage_days_pending)"))
-    assert days.ready("activity")
-    days.mark_incomplete("activity")
-    assert not days.ready("activity")
 
 
 def test_apply_pending_deletes_only_what_it_read(engine, monkeypatch):
@@ -523,20 +527,34 @@ def test_apply_pending_deletes_only_what_it_read(engine, monkeypatch):
 
     def refresh_then_write(self, conn, keys):
         conn.execute(sa.text("INSERT INTO usage_days_pending (kind, session_key) VALUES ('session', 'late.jsonl')"))
+        conn.execute(sa.text("INSERT INTO usage_days_pending (kind, session_key) VALUES ('session', 'u1/a.jsonl')"))
         return original(self, conn, keys)
 
     monkeypatch.setattr(days_module.UsageDaysPgRepository, "_refresh", refresh_then_write)
     result = repo.apply_pending()
-    assert result["sessions"] == 1 and result["summary_days"] == 1 and result["left"] == 1
+    assert result["sessions"] == 1 and result["summary_days"] == 1 and result["left"] == 2
     with engine.connect() as conn:
-        left = conn.execute(sa.text("SELECT kind, session_key FROM usage_days_pending")).fetchall()
-    assert [tuple(r) for r in left] == [("session", "late.jsonl")]
+        left = conn.execute(sa.text("SELECT kind, session_key FROM usage_days_pending ORDER BY id")).fetchall()
+    assert [tuple(r) for r in left] == [("session", "late.jsonl"), ("session", "u1/a.jsonl")]
 
 
-def test_apply_pending_reports_busy_while_another_holds_the_lock(engine):
+def test_apply_pending_takes_every_mark_of_a_key_it_reads(engine):
+    _wipe(engine)
+    _marks(engine, "session", 3, "a.jsonl")
+    _marks(engine, "session", 1, "b.jsonl")
+    _marks(engine, "session", 2, "a.jsonl")
+    result = usage_days_repo().apply_pending(limit=1)
+    assert result["sessions"] == 1 and result["marks"] == 5 and result["left"] == 1
+    with engine.connect() as conn:
+        assert [r[0] for r in conn.execute(sa.text("SELECT session_key FROM usage_days_pending"))] == ["b.jsonl"]
+
+
+def test_apply_pending_waits_for_the_lock_then_reports_busy(engine, monkeypatch):
+    monkeypatch.setattr(days_module, "APPLY_LOCK_TIMEOUT", "200ms")
     with engine.begin() as conn:
         conn.execute(sa.text("SELECT pg_advisory_xact_lock(:k)"), {"k": days_module.ADVISORY_LOCK})
         assert usage_days_repo().apply_pending() == {"busy": 1}
+    assert "busy" not in usage_days_repo().apply_pending()
 
 
 def _run_backfill(limit: int = 10) -> list[dict]:
@@ -579,24 +597,168 @@ def test_backfill_marks_complete_only_when_compare_is_clean(engine, monkeypatch)
     assert second["compared"]["activity"] and second["compared"]["activity"] != "complete"
     assert second["compared"]["sessions"] and second["compared"]["sessions"] != "complete"
     assert [f for f in FAMILIES if repo.ready(f)] == ["events"]
+    failed = f"failed:{datetime.now(UTC).date().isoformat()}"
+    assert repo.backfill_step(20.0) == {"waiting": {"activity": failed, "sessions": failed}}
+    yesterday = f"failed:{(datetime.now(UTC).date() - timedelta(days=1)).isoformat()}"
+    for family in ("activity", "sessions"):
+        _set_state(engine, family, False, yesterday)
     _run_backfill()
     assert all(repo.ready(f) for f in FAMILIES)
     assert repo.compare("activity") == repo.compare("sessions") == repo.compare("events") == []
 
 
-def test_compare_ignores_what_is_still_pending(engine):
+def test_backfill_compares_only_below_the_family_backlog(engine):
     _wipe(engine)
-    _session_and_event_fixture(engine)
+    _set_state(engine, "events", False, "compare")
+    for family in ("activity", "sessions"):
+        _set_state(engine, family, True, None)
+    _marks(engine, "event_day", BACKLOG_LIMIT)
+    assert usage_days_repo().backfill_step(20.0) == {"waiting": {"events": "compare"}}
+    with engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM usage_days_pending"))
+    assert usage_days_repo().backfill_step(20.0) == {"compared": {"events": "complete"}}
+
+
+def _many_people(engine, people: int) -> None:
+    now = datetime.now(UTC) - timedelta(hours=2)
+    for n in range(people):
+        usage_repo().upsert_summary(_summary(f"p{n}/s.jsonl", f"p{n}", now, now), processor_version=13)
+
+
+def test_compare_ignores_what_is_still_pending_up_to_a_share(engine):
+    _wipe(engine)
+    _many_people(engine, 60)
+    _drain()
     _run_backfill()
+    repo = usage_days_repo()
     usage_repo().upsert_summary(
-        _summary("u1/new.jsonl", "u1", datetime.now(UTC) - timedelta(minutes=1), datetime.now(UTC)),
+        _summary("p1/new.jsonl", "p1", datetime.now(UTC) - timedelta(minutes=1), datetime.now(UTC)),
         processor_version=13,
     )
-    repo = usage_days_repo()
-    assert repo.compare("activity") == [] and repo.compare("sessions") == []
+    assert repo.compare("activity") == []
+    usage_repo().upsert_summary(
+        _summary("p2/new.jsonl", "p2", datetime.now(UTC) - timedelta(minutes=1), datetime.now(UTC)),
+        processor_version=13,
+    )
+    assert repo.compare("activity") == [f"{days_module.TOO_MUCH_PENDING}: 2 of 58"]
     with engine.begin() as conn:
         conn.execute(sa.text("DELETE FROM usage_days_pending"))
     assert repo.compare("activity") and repo.compare("sessions")
+    assert not [d for d in repo.compare("activity") if d.startswith(days_module.TOO_MUCH_PENDING)]
+
+
+def test_compare_until_checks_settled_days_only(engine):
+    _wipe(engine)
+    _session_and_event_fixture(engine)
+    _drain()
+    _run_backfill()
+    repo = usage_days_repo()
+    yesterday = datetime.now(UTC).date() - timedelta(days=1)
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE usage_session_days SET prompts = prompts + 1 WHERE day = :d"),
+            {"d": datetime.now(UTC).date()},
+        )
+    assert repo.compare("sessions", days=(7,), until=yesterday) == []
+    assert repo.compare("sessions", days=(7,))
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE usage_session_days SET prompts = prompts + 1 WHERE day = :d"),
+            {"d": datetime.now(UTC).date() - timedelta(days=3)},
+        )
+    assert repo.compare("sessions", days=(7,), until=yesterday)
+    for family in ("activity", "events"):
+        assert repo.compare(family, days=(7,), until=yesterday) == []
+
+
+def test_sessions_starting_after_the_window_end(engine):
+    _wipe(engine)
+    tomorrow = datetime.combine(datetime.now(UTC).date() + timedelta(days=1), datetime.min.time(), UTC)
+    started = tomorrow + timedelta(hours=3)
+    usage_repo().upsert_summary(
+        _summary("u1/later.jsonl", "u1", started, started + timedelta(days=2), user_messages=4),
+        processor_version=13,
+    )
+    usage_repo().upsert_summary(
+        _summary("u2/later.jsonl", "u2", started, started, user_messages=6, input_tokens=700, output_tokens=0),
+        processor_version=13,
+    )
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO usage_turn_days (session_file, user_id, day, model, turns, placed, input_tokens, "
+                "output_tokens, cache_read_tokens, cache_creation_tokens, prompts) "
+                "VALUES ('u2/later.jsonl', 'u2', :d, :m, 1, 1, 700, 0, 0, 0, NULL)"
+            ),
+            {"d": tomorrow.date(), "m": MODELS[1]},
+        )
+    _drain()
+    days, today_path = usage_days_repo(), usage_repo()
+    for period in (1, 7, 30):
+        since = usage_stats.period_start(period)
+        groups = today_path.activity_token_groups(since)
+        assert groups and {g["basis"] for g in groups} == {"session", "prompt"}
+        assert _sums(days.token_sums(since, None, None, False), False) == _expected_sums(groups, False)
+        assert _sums(days.token_sums(since, None, None, True), True) == _expected_sums(groups, True)
+        assert days.activity_by_day(since) == today_path.summary_activity_by_day(None, since)
+    _assert_reads_equal_today()
+
+
+def test_stored_rows_are_bounded(engine):
+    _wipe(engine)
+    started = datetime.now(UTC) - timedelta(days=3)
+    usage_repo().upsert_summary(
+        _summary("u1/forever.jsonl", "u1", started, datetime(9999, 12, 30, tzinfo=UTC)), processor_version=13
+    )
+    _drain()
+    with engine.connect() as conn:
+        rows = conn.execute(sa.text("SELECT count(*) FROM usage_activity_rows")).scalar()
+    assert 0 < rows <= 731 + 3 + 1
+    _assert_reads_equal_today()
+
+
+def test_events_are_inserted_in_multi_row_statements(engine):
+    _wipe(engine)
+    at = datetime.now(UTC).replace(hour=12, minute=0, second=0, microsecond=0)
+    rows = [
+        {
+            "id": f"e{n}",
+            "session_id": "s",
+            "session_file": "s.jsonl",
+            "username": "u1",
+            "event_type": "tool_use",
+            "source": "claude_code",
+            "occurred_at": at,
+            "user_id": "u1",
+        }
+        for n in range(2_500)
+    ]
+    usage_repo().upsert_events(rows + rows[:10], processor_version=1)
+    with engine.connect() as conn:
+        marks = conn.execute(sa.text("SELECT count(*) FROM usage_days_pending WHERE kind = 'event_day'")).scalar()
+        events = conn.execute(sa.text("SELECT count(*) FROM usage_events")).scalar()
+    assert events == 2_500
+    assert 1 <= marks <= 3
+
+
+def test_reset_all_deletes_events_in_batches_and_marks_their_days(engine, monkeypatch):
+    from src.repositories import usage_pg
+
+    _wipe(engine)
+    _session_and_event_fixture(engine)
+    with engine.begin() as conn:
+        days = {
+            r[0]
+            for r in conn.execute(sa.text("SELECT CAST((occurred_at AT TIME ZONE 'UTC') AS DATE) FROM usage_events"))
+        }
+        conn.execute(sa.text("DELETE FROM usage_days_pending"))
+    monkeypatch.setattr(usage_pg, "_EVENT_DELETE_ROWS", 5)
+    out = usage_repo().reset_all()
+    assert out["events"] == 12
+    with engine.connect() as conn:
+        assert conn.execute(sa.text("SELECT count(*) FROM usage_events")).scalar() == 0
+        marked = {r[0] for r in conn.execute(sa.text("SELECT day FROM usage_days_pending WHERE kind = 'event_day'"))}
+    assert marked == days
 
 
 def test_unattributed_counts_survive_a_username_equal_to_a_user_id(engine):

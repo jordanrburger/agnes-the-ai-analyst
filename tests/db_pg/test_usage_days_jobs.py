@@ -83,13 +83,24 @@ def test_check_job_marks_incomplete_on_drift(pg_engine_with_schema, days):
     for _ in range(3):
         job.run_usage_days_build({})
     assert job.run_usage_days_check({}) == dict.fromkeys(FAMILIES, "equal")
+    today = datetime.now(UTC).date()
     with pg_engine_with_schema.begin() as conn:
-        conn.execute(sa.text("UPDATE usage_activity_days SET input_tokens = input_tokens + 1 WHERE day = CURRENT_DATE"))
+        conn.execute(
+            sa.text("UPDATE usage_activity_days SET input_tokens = input_tokens + 1 WHERE day = :d"), {"d": today}
+        )
+    assert job.run_usage_days_check({}) == dict.fromkeys(FAMILIES, "equal")
+    with pg_engine_with_schema.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE usage_activity_days SET input_tokens = input_tokens + 1 WHERE day = :d"),
+            {"d": today - timedelta(days=3)},
+        )
     checked = job.run_usage_days_check({})
     assert checked["activity"] and checked["activity"] != "equal"
     assert checked["sessions"] == checked["events"] == "equal"
     assert not days.ready("activity")
     assert days.ready("sessions") and days.ready("events")
+    assert job.run_usage_days_build({}) == {"waiting": {"activity": f"failed:{today.isoformat()}"}}
+    assert not days.ready("activity")
 
 
 def test_jobs_skip_off_postgres(monkeypatch):

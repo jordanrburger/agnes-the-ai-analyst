@@ -368,7 +368,10 @@ class UsageDaysPending(Base):
     day: Mapped[_date | None] = mapped_column(Date, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
 
-    __table_args__ = (PrimaryKeyConstraint("id", name="pk_usage_days_pending"),)
+    __table_args__ = (
+        PrimaryKeyConstraint("id", name="pk_usage_days_pending"),
+        Index("ix_usage_days_pending_key", "kind", "session_key", "day"),
+    )
 
 
 class UsageToolDaily(Base):

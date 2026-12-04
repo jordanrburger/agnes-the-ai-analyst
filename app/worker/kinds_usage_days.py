@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import logging
 import time
+from datetime import UTC, datetime, timedelta
 
 from src.repositories import usage_days_repo, use_pg
 from src.repositories.usage_days_pg import FAMILIES
 
 BUDGET_SECONDS = 20.0
+CHECK_DAYS = (7,)
 logger = logging.getLogger(__name__)
 
 
@@ -42,7 +44,7 @@ def run_usage_days_check(payload: dict) -> dict:
         if not repo.ready(family):
             checked[family] = "not_ready"
             continue
-        differences = repo.compare(family, days=(1,))
+        differences = repo.compare(family, days=CHECK_DAYS, until=datetime.now(UTC).date() - timedelta(days=1))
         if differences:
             repo.mark_incomplete(family)
             logger.warning("usage_days: %s differs from today's reads, rebuilding: %s", family, differences)
