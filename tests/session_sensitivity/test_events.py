@@ -250,6 +250,13 @@ def test_raw_lines_are_masked(monkeypatch, tmp_path):
     assert json.loads(raw[0])["message"]["content"] == "token <secret>"
 
 
+def test_a_key_split_over_raw_lines_is_masked_whole(tmp_path):
+    line = json.dumps({"type": "user", "message": {"content": "hi"}})
+    path = tmp_path / "t1.jsonl"
+    path.write_text(f"{PEM_HEAD}\nMIIBOgIBAAJBAKj34GkxFhD90vcN\nKUpRKfF==\n{PEM_FOOT}\n{line}\n")
+    assert ev._raw_lines([path]) == ["<secret>", line]
+
+
 SK = "sk-proj-" + "Ab1" * 13 + "x"
 GHP = "ghp_" + "Zq7" * 12
 XOX = "xoxb-" + "1" * 12 + "-" + "Qw2" * 8
@@ -289,6 +296,13 @@ PEM_BODY = "MIIBOgIBAAJBAKj34GkxFhD90vcNLYLInFEX6Ppy1tPf9Cnzj4p4WGeKLs1Pt8Qu"
         f"{PEM_HEAD}\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0A1B2C3D\n\n{PEM_BODY}\n{PEM_FOOT}",
         json.dumps({"a": PEM_HEAD, "b": PEM_BODY}),
         json.dumps([f"{PEM_HEAD}\nMIIBOg", PEM_BODY, PEM_FOOT]),
+        f"{PEM_HEAD}\n    {PEM_BODY}\n    {PEM_BODY}",
+        f"{PEM_HEAD}\n\t{PEM_BODY}\n\t{PEM_BODY}\n{PEM_FOOT}",
+        f"{PEM_HEAD}\n> {PEM_BODY}\n> {PEM_BODY}\n> {PEM_FOOT}",
+        f"{PEM_HEAD} {PEM_BODY} {PEM_BODY}",
+        "-----BEGIN PGP "
+        + f"PRIVATE KEY BLOCK-----\nVersion: x\n\n{PEM_BODY}\n=abcd\n-----END PGP "
+        + "PRIVATE KEY BLOCK-----",
     ],
 )
 def test_adjacent_keys_and_other_private_key_blocks_leave_no_key_text(text):

@@ -7,3 +7,4 @@
 ### Fixed
 - An action made looser while a session was running now loosens that session once it ends; before, the stricter decision stayed until new content or an admin override.
 - Session analysis no longer sends keys and tokens from a conversation to its model; they are masked first, the same way as for the rating service.
+- Private keys written with indented, quoted or space-separated lines, and PGP key blocks with a `Version:` or `Comment:` line, are now masked whole before a conversation goes to the rating service or session analysis; before, only their first line was masked.

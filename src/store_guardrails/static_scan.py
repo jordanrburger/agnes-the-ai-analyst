@@ -163,9 +163,10 @@ _RULES: List[tuple[str, str, re.Pattern[str], str]] = [
     ("medium", "secret_leak",
      re.compile(
          r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----"
-         r"(?:[A-Za-z0-9+/=\\\r\n]|[A-Za-z-]+: [^\\\r\n\"]*"
-         r"|\"[\s,:\[\]{}\\]*(?:\"[\w-]{0,64}\\*\"[\s:\\]*)?\")*"
-         r"(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----)?"
+         r"(?:[^-]*+(?:-(?!----)[^-]*+)*+-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----"
+         r"|(?:(?:(?<=[\n-])|(?<=\\n))[ \t>]*+[A-Za-z][A-Za-z0-9-]{0,63}: [^\\\r\n\"]*+"
+         r"|[A-Za-z0-9+/=\\\r\n \t>]"
+         r"|\"[\s,:\[\]{}\\]*+(?:\"[\w-]{0,64}\\*+\"[\s:\\]*+)?\")*+)"
      ),
      "embedded private key"),
 

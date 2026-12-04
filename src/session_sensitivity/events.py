@@ -216,11 +216,33 @@ def _uploaded_files(thread_id: str, user_id: str | None) -> list[Path]:
     return paths
 
 
+def _is_json(line: str) -> bool:
+    try:
+        return isinstance(json.loads(line), (dict, list))
+    except (ValueError, RecursionError):
+        return False
+
+
+def _masked_lines(lines: list[str]) -> list[str]:
+    masked: list[str] = []
+    run: list[str] = []
+    for line in [*lines, None]:
+        if line is not None and not _is_json(line):
+            run.append(line)
+            continue
+        if run:
+            masked.extend(part for part in mask_secrets("\n".join(run)).split("\n") if part.strip())
+            run = []
+        if line is not None:
+            masked.append(mask_secrets(line))
+    return masked
+
+
 def _raw_lines(paths: list[Path]) -> list[str]:
     lines: list[str] = []
     for path in paths:
         with path.open(encoding="utf-8", errors="replace") as handle:
-            lines.extend(mask_secrets(line.rstrip("\n")) for line in handle if line.strip())
+            lines.extend(_masked_lines([line.rstrip("\n") for line in handle if line.strip()]))
     return lines
 
 
