@@ -924,9 +924,9 @@ def editor_catalogue(
                     step,
                     "escalate.after_hours",
                     "Escalate after (hours)",
-                    f"Whole hours without an answer, from {MIN_ESCALATE_HOURS} to {MAX_ESCALATE_HOURS}, after which "
-                    "the question also goes to a second person, once. Empty means it is never escalated. Escalating "
-                    "gives the question no more time: it still expires when it would have.",
+                    "Whole hours without an answer after which the question also goes to a second person, once. "
+                    "Empty means it is never escalated. Escalating gives the question no more time: it still "
+                    "expires when it would have.",
                     "number",
                 ),
                 _field(

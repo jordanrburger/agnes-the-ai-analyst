@@ -1052,8 +1052,11 @@ select), placed right after the Answer select, which decides whether they exist,
 (`escalateControl` in `web/src/features/workflows/editor/fields.ts`): the last two show only while the hours are
 filled in, filling in the hours writes the whole `escalate` object in one edit (`to: manager` unless another is
 picked), emptying them removes the key, and opening the panel writes nothing. The empty hours field shows *Never*
-as its placeholder (D98), and a value the schema refuses there reads "Set whole hours from 1 to 720"
-(`_schema_issues`). A step with `answer: none` gets none of the three.
+as its placeholder (D98) and a read-only panel says *Never* in its place; the range is stated only by the message
+for a value the schema refuses, "Set whole hours from 1 to 720" (`_schema_issues`). A step with `answer: none`
+gets none of the three, and when choosing *No answer, only a message* removes answer fields, checks or an
+escalation, the panel shows a note naming what was removed until the step waits for an answer again or the note is
+dismissed (`useRemovedWithAnswer`).
 
 Answering is `POST /api/workflow-tasks/{id}/answer` in an interactive session by the assignee only (no owner,
 deputy, token or agent path; after an escalation, whoever `may_answer` allows): under the root-run lock the row must

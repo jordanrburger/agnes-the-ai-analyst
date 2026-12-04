@@ -688,6 +688,7 @@ const ESCALATE = 'escalate'
 const ESCALATE_HOURS = 'escalate.after_hours'
 const ESCALATE_TO = 'escalate.to'
 const ESCALATE_MODE = 'escalate.mode'
+const NEVER_ESCALATED = 'Never'
 
 function escalateControl(
   hours: EditorField,
@@ -716,7 +717,7 @@ function escalateControl(
     key: ESCALATE,
     shown: (source) => {
       const after = valueAt(source, hours.key)
-      if (typeof after !== 'number') return null
+      if (typeof after !== 'number') return [{ label: hours.label, value: NEVER_ESCALATED }]
       return [
         { label: hours.label, value: String(after) },
         { label: to.label, value: labelOf(everyone, textOf(valueAt(source, to.key)) || usualTo) },
@@ -734,7 +735,7 @@ function escalateControl(
         help: hours.help,
         min: hours.limits?.minimum ?? undefined,
         max: hours.limits?.maximum ?? undefined,
-        placeholder: 'Never',
+        placeholder: NEVER_ESCALATED,
         problems: ctx.problems(hours.key),
       },
       bindingField({
