@@ -52,6 +52,22 @@ describe('flags on an app page', () => {
     ])
   })
 
+  it('lists a flag on the page that shows it and on the page its button opens', () => {
+    const moved = [
+      flag('fix-elsewhere', '/apps/view/finance?tab=closing&focus=A', {
+        blocks_close: true,
+        action: { label: 'Fix', link: '/apps/view/entries?tab=journal&entity=A' },
+      }),
+      flag('broken', '/apps/view/%E0%A4%A?tab=closing'),
+    ]
+    expect(flagsOnPage(moved, 'finance', 'closing', 'A').map((f) => f.id)).toEqual([
+      'fix-elsewhere',
+    ])
+    expect(flagsOnPage(moved, 'entries', 'journal', 'A').map((f) => f.id)).toEqual([
+      'fix-elsewhere',
+    ])
+  })
+
   it('shows nothing for a page no flag points at', () => {
     expect(flagsOnPage(flags, 'finance', 'cash-flow', null)).toEqual([])
   })

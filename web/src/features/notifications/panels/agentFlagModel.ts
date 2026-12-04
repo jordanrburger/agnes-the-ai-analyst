@@ -150,13 +150,33 @@ export function askHref(flag: AgentFlag): string | null {
 }
 
 /** Where in an app a flag points: the app, its page (tab) and the company, when its link is an app page. */
-export function flagPage(
-  flag: AgentFlag,
-): { slug: string; tab: string | null; entity: string | null; href: string } | null {
-  const base = appPath(flag.action?.link ?? flag.link)
+export function flagPage(flag: AgentFlag): FlagPage | null {
+  return pageOf(flag, flag.action?.link ?? flag.link)
+}
+
+export type FlagPage = { slug: string; tab: string | null; entity: string | null; href: string }
+
+export function flagPages(flag: AgentFlag): FlagPage[] {
+  const pages = [flag.link, flag.action?.link].map((link) => pageOf(flag, link))
+  return pages.filter(
+    (page, i): page is FlagPage =>
+      page !== null && pages.findIndex((p) => p?.slug === page.slug && p?.tab === page.tab) === i,
+  )
+}
+
+function decodeSlug(raw: string): string {
+  try {
+    return decodeURIComponent(raw)
+  } catch {
+    return ''
+  }
+}
+
+function pageOf(flag: AgentFlag, link: string | null | undefined): FlagPage | null {
+  const base = appPath(link)
   if (!base) return null
   const url = new URL(base, 'https://agnes.invalid')
-  const slug = decodeURIComponent(url.pathname.slice(APP_VIEW.length).split('/')[0] ?? '')
+  const slug = decodeSlug(url.pathname.slice(APP_VIEW.length).split('/')[0] ?? '')
   if (!slug) return null
   return {
     slug,
