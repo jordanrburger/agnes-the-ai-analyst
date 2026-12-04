@@ -121,7 +121,13 @@ from app.chat.persistence import ChatRepository
 from app.chat.presentation import parse as presentation_parse
 from app.chat.presentation import turn_note as presentation_turn_note
 from app.chat.profile_context import PROFILE_KV_PREFIX
-from app.chat.profiles import ARTIFACT_DISCUSS_SLUG, DATA_APP_ASK_SLUG, WORKFLOW_DESIGNER_SLUG, ChatProfile
+from app.chat.profiles import (
+    ARTIFACT_DISCUSS_SLUG,
+    DATA_APP_ASK_SLUG,
+    DATA_APP_DISCUSS_SLUG,
+    WORKFLOW_DESIGNER_SLUG,
+    ChatProfile,
+)
 from app.chat.provider import (
     RUNNER_UNREACHABLE_RC,
     SandboxCapacityError,
@@ -12662,7 +12668,11 @@ class ChatManager:
 
     async def _app_agent_handoff_grant(self, live: LiveSession, frame: dict) -> str | None:
         tool = approval_preview.bare_tool_name(frame.get("tool"))
-        if tool != approval_policy.AGENT_HANDOFF_TOOL or not live.agent_id or live.profile != DATA_APP_ASK_SLUG:
+        if (
+            tool != approval_policy.AGENT_HANDOFF_TOOL
+            or not live.agent_id
+            or live.profile not in (DATA_APP_ASK_SLUG, DATA_APP_DISCUSS_SLUG)
+        ):
             return None
         from app.instance_config import get_agent_data_app_access_enabled
 
