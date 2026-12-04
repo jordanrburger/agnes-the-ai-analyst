@@ -380,6 +380,7 @@ ROUTE_CATEGORIES: dict[str, str] = {
     "POST /api/admin/sharepoint/connections/{connection_id}/access/walk": "other_admin",
     "PATCH /api/admin/sharepoint/connections/{connection_id}/acl-site-group-map": "authority_graph",
     "POST /api/admin/sharepoint/connections/{connection_id}/acl-sync": "other_admin",
+    "POST /api/admin/sharepoint/connections/{connection_id}/certificate": "secrets_and_sign_in",
     "POST /api/admin/sharepoint/connections/{connection_id}/clone": "other_admin",
     "POST /api/admin/sharepoint/connections/{connection_id}/collections/consolidate": "other_admin",
     "POST /api/admin/sharepoint/connections/{connection_id}/extract": "jobs_routine",

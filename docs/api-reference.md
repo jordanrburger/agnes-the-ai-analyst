@@ -3981,7 +3981,7 @@ The metadata also carries `certificate_pem`, the public certificate only, so
 it can be downloaded again. Before the tenant and client IDs are filled in, it
 describes the certificate stored in the connection's vault slot.
 
-`POST …/certificate` has Agnes generate the connection's credential: an RSA
+`POST …/certificate` has the server generate the connection's credential: an RSA
 2048 key and a self-signed certificate valid for two years. The certificate
 and key are stored write-only in the connection's vault slot; the response is
 `{"certificate_pem", "filename", "thumbprint_sha1_hex", "thumbprint_x5t",
