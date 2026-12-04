@@ -6,7 +6,7 @@ import logging
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import date, datetime, time
+from datetime import UTC, date, datetime, time
 from decimal import Decimal
 from time import monotonic
 from typing import Any
@@ -977,7 +977,7 @@ def trust_shape(body: Any, trust: TrustDeclaration) -> dict[str, Any] | None:
 
 def default_trust_period(today: date | None = None) -> str:
     """The month a page checks when the app doesn't say which month is on screen: the month being closed."""
-    today = today or date.today()
+    today = today or datetime.now(UTC).date()
     year, month = (today.year, today.month - 1) if today.month > 1 else (today.year - 1, 12)
     return f"{year:04d}-{month:02d}"
 

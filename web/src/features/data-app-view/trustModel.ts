@@ -1,4 +1,5 @@
 import { clock, shortDate, toDate } from '../../patterns/moment'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 import type { AppTrust } from './useAppTrust'
 
 /** Where a trust message sends the person: the app's page that explains the failure, or its data sources. */
@@ -83,11 +84,11 @@ function staleText(trust: AppTrust, month: string, now: Date): string {
 
 function missingText(trust: AppTrust, month: string): string {
   const names = (trust.missing ?? []).map((item) => item.label)
-  const verb = names.length === 1 ? 'has' : 'have'
+  const verb = pluralWord(names.length, 'has', 'have')
   return `${joinNames(names)} ${verb} no ${month} data yet`
 }
 
-const checks = (count: number) => `${count} data check${count === 1 ? '' : 's'}`
+const checks = (count: number) => pluralize(count, 'data check')
 
 /**
  * What the page shows for the app's answer, in the person's words. The app's own reason is written
