@@ -9738,7 +9738,7 @@ the homepage never has a parent and is never one. A composite foreign key
 parent row nulls only `parent_page_id`. `POST .../pages/{page}/move` (CLI `agnes artifact
 page move`, MCP `artifact_page_move`) and `parent_page_id` on page creation are the only
 entry points, and with the switch off they answer `404 confluence_import_disabled` while
-stored trees stay readable. The tree has at most 11 levels, a page cannot go under itself or a
+stored trees stay readable. The tree has at most 30 levels, a page cannot go under itself or a
 descendant, and the parent must be live and published. Every tree write takes the artifact
 row `FOR UPDATE` first, requires Editor access and refuses a Final artifact. The tree is
 current state, not versioned: a working copy that adds pages creates them at the top level.

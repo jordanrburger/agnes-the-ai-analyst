@@ -439,6 +439,28 @@ def test_a_person_runs_one_import_at_a_time(state_backend, seeded_app_both, monk
     assert _post(c, tok, two).status_code == 202
 
 
+def test_a_caller_may_raise_the_per_person_limit_but_never_the_instance_cap(
+    state_backend, seeded_app_both, monkeypatch
+):
+    from app import instance_config
+    from src.artifacts.transfer_import import ImportBusy
+
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    real = instance_config.artifacts_limits
+    monkeypatch.setattr(instance_config, "artifacts_limits", lambda: {**real(), "max_concurrent_imports": 2})
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    one, two, three = (_plain_archive(c, tok, f"# {title}") for title in ("One", "Two", "Three"))
+    _accept_without_upload(one)
+    with pytest.raises(ImportBusy) as refused:
+        _accept_without_upload(two)
+    assert refused.value.code == "import_in_progress"
+    _accept_without_upload(two, owner_limit=2)
+    with pytest.raises(ImportBusy) as capped:
+        _accept_without_upload(three, owner_limit=3)
+    assert capped.value.code == "import_capacity"
+
+
 def test_a_switch_turned_off_before_the_worker_starts_fails_the_import_cleanly(
     state_backend, seeded_app_both, monkeypatch, fake_store
 ):
@@ -843,14 +865,19 @@ def _plain_archive(c, tok, markdown: str = "# One") -> bytes:
     return _export(c, tok, c.post("/api/artifacts", json={"markdown": markdown}, headers=tok).json()["id"])
 
 
-def _accept_without_upload(archive: bytes, owner: str = "analyst1") -> str:
+def _accept_without_upload(archive: bytes, owner: str = "analyst1", owner_limit: int = 1) -> str:
     from src.artifacts import transfer_import as importer
 
     spool = importer.UploadSpool(1 << 30)
     spool.write(archive)
     try:
         return importer.accept(
-            svc=_service(), owner_user_id=owner, spool=spool, as_copy=False, idempotency_key=None
+            svc=_service(),
+            owner_user_id=owner,
+            spool=spool,
+            as_copy=False,
+            idempotency_key=None,
+            owner_limit=owner_limit,
         ).row["id"]
     finally:
         spool.discard()
