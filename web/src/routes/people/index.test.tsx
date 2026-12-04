@@ -33,10 +33,11 @@ const ME = {
 
 const requested: URL[] = []
 
-const lines: { match: boolean; outside: boolean; roots: number } = {
+const lines: { match: boolean; outside: boolean; roots: number; peer: 'person' | 'agent' } = {
   match: false,
   outside: false,
   roots: 0,
+  peer: 'person',
 }
 
 const MEMBER = (email: string, name: string) => ({
@@ -82,6 +83,7 @@ beforeEach(() => {
   lines.match = false
   lines.outside = false
   lines.roots = 0
+  lines.peer = 'person'
   search.body = SEARCH
   me.body = ME
   me.fails = false
@@ -165,8 +167,30 @@ beforeEach(() => {
             children_included: true,
             status: 'active',
           },
+          ...(lines.roots > 1
+            ? [
+                {
+                  id: lines.peer === 'agent' ? 'agent:a1' : 'person:cy@example.com',
+                  kind: lines.peer,
+                  name: 'Cy',
+                  email: lines.peer === 'agent' ? null : 'cy@example.com',
+                  parent_id: null,
+                  root_reason: 'no_manager',
+                  level: 0,
+                  children_count: 0,
+                  descendants_count: 0,
+                  children_included: true,
+                  status: 'active',
+                },
+              ]
+            : []),
         ],
-        root_ids: [`person:${asked}`],
+        root_ids: [
+          `person:${asked}`,
+          ...(lines.roots > 1
+            ? [lines.peer === 'agent' ? 'agent:a1' : 'person:cy@example.com']
+            : []),
+        ],
         roots_total: lines.roots,
         focus_id: `person:${asked}`,
         total: lines.roots,
@@ -306,6 +330,11 @@ describe('the Team tab', () => {
     lines.roots = 2
     mount('/people?view=chart&focus=bo@example.com')
     expect(await screen.findByRole('button', { name: 'Back to the top' })).toBeTruthy()
+    cleanup()
+    lines.peer = 'agent'
+    mount('/people?view=chart&focus=bo@example.com')
+    await waitFor(() => expect(document.querySelector('.org-team')).not.toBeNull())
+    expect(screen.queryByRole('button', { name: 'Back to the top' })).toBeNull()
     cleanup()
     lines.roots = 1
     mount('/people?view=chart')
