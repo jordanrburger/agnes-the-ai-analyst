@@ -1,7 +1,7 @@
 ---
 title: Chatting with {{ brand }} in Microsoft Teams
 summary: Find the {{ brand }} bot in Teams, link your Teams account once, then ask questions in a 1:1 chat or by mentioning it in a channel. Send new to start over and stop to stop an answer.
-section: Using Agnes in your tools
+section: Using {{ brand }} in your tools
 order: 22
 ---
 

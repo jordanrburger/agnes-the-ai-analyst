@@ -1,7 +1,7 @@
 ---
 title: How much agents may do without asking
 summary: Choose whether your agents ask before every action, only for critical ones, or never.
-section: Building with Agnes
+section: Building with {{ brand }}
 order: 12
 requires: approval_levels
 ---
@@ -39,13 +39,13 @@ Some actions always ask, whatever you choose:
 Only a person answers a card. An agent, or a script it runs, cannot answer its own cards: the card
 waits for you.
 
-Agnes checks the first two on the server too. If an agent tries to share with everyone or make
-something public from a script, without your OK on a card for that step, Agnes refuses it and the
+{{ brand }} checks the first two on the server too. If an agent tries to share with everyone or make
+something public from a script, without your OK on a card for that step, {{ brand }} refuses it and the
 agent has to ask you. Your own sharing in the web app is not affected.
 
 The server also checks Slack sends and scheduled messages. Each one needs your approval
 in the active chat for the exact text and destination. A saved tool approval cannot
-replace that decision. Agnes sends using your own Slack connection. If the full text
+replace that decision. {{ brand }} sends using your own Slack connection. If the full text
 and destination do not fit on the card, shorten the message and try again.
 
 Spending more than an agent's wallet budget is refused by the wallet itself. Raise the budget
@@ -84,12 +84,12 @@ saved, and its card lists them (see
 
 ## Only you can change it
 
-Your choice can be changed only by you: signed in to Agnes, or, where your admin allows it, with
+Your choice can be changed only by you: signed in to {{ brand }}, or, where your admin allows it, with
 your own full-surface personal token (below). An agent cannot raise it, and neither can Claude or
 the token `agnes auth login` stores.
 
 Where your admin turned it on, you can also see your choice from a terminal with
 `agnes agent approval-level show` (`--agent <name>` for one agent), and change it with
 `agnes agent approval-level set <level>`. From the terminal you can only lower it, with your own
-full-surface personal token; raising it needs you signed in to Agnes. The token `agnes auth login`
+full-surface personal token; raising it needs you signed in to {{ brand }}. The token `agnes auth login`
 stores can only read it. Claude can tell you your choice, but not change it.

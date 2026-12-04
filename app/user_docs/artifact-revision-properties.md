@@ -1,7 +1,7 @@
 ---
 title: Properties on a revision
 summary: Attach a small map of your own fields, such as a kind or an owner, to each revision of an artifact or page.
-section: Building with Agnes
+section: Building with {{ brand }}
 order: 33
 requires: artifact_knowledge_spaces
 ---

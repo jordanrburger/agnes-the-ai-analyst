@@ -1,7 +1,7 @@
 ---
 title: Agents
 summary: Build a named, focused agent over your own access — its role, the data and tools it may use, its schedule — and run it from chat, the CLI or the API.
-section: Building with Agnes
+section: Building with {{ brand }}
 order: 10
 requires: agent_profiles
 ---
@@ -276,7 +276,7 @@ agnes agent instruction-artifact <slug> --clear          # back to the typed ins
 a successful check saves its final answer in your main conversation with the
 agent, even while the chat is closed. You can ask about that result in your next
 message. Delivery reuses the saved answer; it does not ask the AI to generate it
-again. Automatic result delivery stays inside Agnes.
+again. Automatic result delivery stays inside {{ brand }}.
 
 You see one saved result if delivery has to retry. Earlier progress updates
 remain separate. The saved message replaces its temporary result card once it
@@ -300,7 +300,7 @@ with one next step:
 - **Run again** for a problem that is usually temporary (the model was busy,
   a restart). The card says what went wrong. A run that a server restart cut
   short says "Interrupted by a server restart before it finished. Run it
-  again." Agnes cannot tell how far such a run got, so if it was buying
+  again." {{ brand }} cannot tell how far such a run got, so if it was buying
   something or sending messages, check those before you run it again.
 - **Answer** opens a run that asked you something, with its question and the
   conversation it had.
@@ -371,7 +371,7 @@ When {{ brand }} has no row of its own on the Agents page, a link to one of its 
 
 Where your admin has turned agent looks on, each named agent appears as a small bot with its own colour and shape, and an accessory that shows its role. {{ brand }} picks a look from what the agent is for and keeps it different from your other agents. The bot also shows what the agent is doing: thinking, working, waiting on you, failed or paused.
 
-To choose a look yourself, open the agent's menu and pick **Change look…**, then a shape and a colour. **Let Agnes choose** hands the choice back. Only someone who may edit the agent can change its look. If you prefer less motion, your system's reduced-motion setting keeps every bot still.
+To choose a look yourself, open the agent's menu and pick **Change look…**, then a shape and a colour. **Let {{ brand }} choose** hands the choice back. Only someone who may edit the agent can change its look. If you prefer less motion, your system's reduced-motion setting keeps every bot still.
 
 ## Which tools will my agent get?
 
@@ -405,7 +405,7 @@ trail.
 
 When your administrator turns on agent looks, each named agent you see is
 drawn as a small glass bot with its own colour and one of six shapes, so your
-agents are easy to tell apart in lists and chats. Agnes picks the look for
+agents are easy to tell apart in lists and chats. {{ brand }} picks the look for
 you and avoids repeating a colour and shape you already use on another
 agent. The bot's face and motion show what the agent is doing:
 thinking, working, waiting for you, failed or paused. In lists the bots stay
@@ -416,11 +416,11 @@ keeps the plain round avatar.
 To choose the look yourself, open an agent you own on [Agents](/agents), open
 its **⋯** menu and pick **Change look…**. Pick a shape and a colour, check the preview and
 select **Save look**. Your choice stays until you change it. To hand the
-choice back, open **Change look…** again and select **Let Agnes choose**.
+choice back, open **Change look…** again and select **Let {{ brand }} choose**.
 
 Only the agent's owner can change its look, and the default agent keeps
-Agnes's own mark. Choosing a look by hand needs an instance that stores app
-state in Postgres; on other instances Agnes still picks a look, but
+{{ brand }}'s own mark. Choosing a look by hand needs an instance that stores app
+state in Postgres; on other instances {{ brand }} still picks a look, but
 **Change look…** is not shown.
 
 ## Sharing an agent
@@ -584,7 +584,7 @@ owner has approved it in advance. Which tools need approval depends on the
 engine the instance runs agents on: on the default engine, a tool that changes
 data; on the Docker engine, every connected-service tool, including read-only
 ones, unless your admin marked the tool read-only and turned on read-only
-connected tools running without asking. On the Docker engine an agent can reach an Agnes tool in two ways; a tool
+connected tools running without asking. On the Docker engine an agent can reach an {{ brand }} tool in two ways; a tool
 approved in advance counts for both, so a scheduled agent does not stop on a
 card for it. On a chat, whether someone can approve it depends on who is connected
 when the tool is called, so no approval state is shown. The Docker engine gets
@@ -685,7 +685,7 @@ next safe point.
 Click a card's title to fold it; it stays folded the next time, and a folded
 card shows a short summary beside its title, such as when the agent runs. The
 panel button in the chat header hides the whole panel until you open it again,
-and Agnes remembers that too. On a narrower window the panel opens over the
+and {{ brand }} remembers that too. On a narrower window the panel opens over the
 chat instead, with its own **Hide panel** (×).
 
 ## One lasting conversation

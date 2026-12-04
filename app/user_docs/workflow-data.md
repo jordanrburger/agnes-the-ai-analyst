@@ -1,7 +1,7 @@
 ---
 title: Data for workflow agents
 summary: Let a workflow's agent query the tables and search the collections you name, or hand it a fixed query, and see how the data is pinned and disclosed.
-section: Building with Agnes
+section: Building with {{ brand }}
 order: 41
 requires: agent_workflows
 ---
@@ -14,7 +14,7 @@ the result over as the agent step's `input`.
 
 ## Let the agent read the data
 
-In the step panel, under **What the agent may use**, open **Agnes data** and pick
+In the step panel, under **What the agent may use**, open **{{ brand }} data** and pick
 the tables and collections the agent may read. A file you uploaded in the
 Library is listed by its name. In YAML it is the step's `data`:
 

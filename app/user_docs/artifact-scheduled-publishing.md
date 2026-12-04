@@ -1,7 +1,7 @@
 ---
 title: Publishing an artifact on a schedule
 summary: Let a nightly job or a CI pipeline publish a new version of the same artifact under a service account, so the link never changes and nothing depends on one person.
-section: Building with Agnes
+section: Building with {{ brand }}
 order: 35
 requires: artifacts
 ---

@@ -204,7 +204,7 @@ are typing):
   you already use, on [Use {{ brand }} in your AI tool](/connect).
 - **What's new** — what changed in the version your instance runs — and
   **News** if your instance has news turned on. When your instance has
-  [Agnes features](/features) turned on, Help also
+  [{{ brand }} features](/features) turned on, Help also
   explains what {{ brand }} can do and what is new in plain language.
 - **Keyboard shortcuts** — the shortcuts for Search, a new chat, collapsing
   the navigation and opening Help.

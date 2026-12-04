@@ -1,7 +1,7 @@
 ---
 title: Agents messaging other agents
 summary: Let an agent send a message to another agent, yours, one shared with you or a colleague's, and get the answer back as a new message.
-section: Building with Agnes
+section: Building with {{ brand }}
 order: 14
 requires: agent_profiles
 ---

@@ -1,7 +1,7 @@
 ---
 title: Your computer
 summary: A persistent machine of your own, with files, a browser and Docker, where your agents do their work and where you can watch them.
-section: Building with Agnes
+section: Building with {{ brand }}
 order: 45
 requires: computers
 ---
@@ -86,7 +86,7 @@ Where your admin has turned snapshots on, a computer's page has a **Snapshots** 
 
 **Reset keeps your files and logins.** It rebuilds the machine from the current image, which is how you get a fresh system or a newer image, and keeps everything in your home folder. It is refused while conversations are running on the computer.
 
-A conversation that was running when Agnes itself restarted does not keep the computer busy or hold its memory: Agnes ends what it left running on its own, usually within ten to twenty minutes, and the conversation starts again when you send it the next message. On most installations a reset, hibernate or remove ends it at once; where it does not, try again a few minutes later.
+A conversation that was running when {{ brand }} itself restarted does not keep the computer busy or hold its memory: {{ brand }} ends what it left running on its own, usually within ten to twenty minutes, and the conversation starts again when you send it the next message. On most installations a reset, hibernate or remove ends it at once; where it does not, try again a few minutes later.
 
 **Remove** deletes the computer and its files. Nothing brings them back, so the page asks you to confirm. When an agent is working on the computer, the dialog stays open and says so; wait for its turn to finish or stop it, then try again. Deleting an agent ends everything it was running on any computer, including your own, and frees its screen. An agent's computer of its own is removed with it; the delete dialog says so. If you remove your default computer, a new empty **My computer** is created the next time you open Computers.
 
@@ -98,7 +98,7 @@ A conversation whose agent works on a computer always runs on that computer. Whi
 
 ## Teach a task
 
-When your admin has turned it on, you can show a computer a task instead of describing it. Open the computer, press **Take control**, then **Teach a task**, and do the task in the browser on the screen. Agnes records the pages you open, what you click and what you type, never a password and never a screenshot. Teach a task works on your own screen, not on an agent's. A recording stops after 15 minutes or 200 steps, or when you hand the computer back.
+When your admin has turned it on, you can show a computer a task instead of describing it. Open the computer, press **Take control**, then **Teach a task**, and do the task in the browser on the screen. {{ brand }} records the pages you open, what you click and what you type, never a password and never a screenshot. Teach a task works on your own screen, not on an agent's. A recording stops after 15 minutes or 200 steps, or when you hand the computer back.
 
 Press **Stop and save**, give the skill a name, and it appears in your Library as a private draft. It lists the sites it uses and the sites that asked you to sign in; save a login for those on the computer (`agnes computer login add`) so the skill can sign in without a password. Test it with `agnes computer teach test`, which does each step in the computer's browser and tells you which passed or failed, then publish it like any skill. The browser must be open in a conversation for recording and testing to work.
 

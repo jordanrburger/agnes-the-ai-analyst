@@ -1,7 +1,7 @@
 ---
 title: Artifacts
 summary: Publish a report, dashboard or write-up as a document with a stable link, share it with the right people, and collect comments on it.
-section: Building with Agnes
+section: Building with {{ brand }}
 order: 30
 requires: artifacts
 ---
@@ -324,7 +324,7 @@ goes away when you publish or discard the working copy.
   {{ brand }} to refine that proposal; the earlier turns of the conversation are sent to
   the AI model with the request. If a follow-up fails or you cancel the wait, the previous
   proposal stays and can still be accepted. A request keeps running when you click
-  elsewhere, select other text or switch tabs; only **Cancel** next to "Agnes is working on it" stops it, and the answer waits
+  elsewhere, select other text or switch tabs; only **Cancel** next to "{{ brand }} is working on it" stops it, and the answer waits
   in the conversation until you accept or reject it. Follow-ups on a proposal end when you select
   other text, edit the document, accept, reject or close the tab. Nothing changes until you
   accept. If you edit the text a proposal was for, the proposal stays with **Ask again**, which
@@ -383,7 +383,7 @@ goes away when you publish or discard the working copy.
   and images (before this change they were left out; if an address carries a secret such as a
   signed token, the model and the provider can see it). Drawings, embedded blocks and images
   stored inside the document are sent as a short label only. A
-  diagram counts as two requests, except when you plainly ask for a drawing ("draw a diagram of ..."), which counts as one and is faster. If a drawing comes back invalid, Agnes draws it once more, and that second attempt counts as one more request. The box empties when you send; if the request is refused, your text comes back into the box.
+  diagram counts as two requests, except when you plainly ask for a drawing ("draw a diagram of ..."), which counts as one and is faster. If a drawing comes back invalid, {{ brand }} draws it once more, and that second attempt counts as one more request. The box empties when you send; if the request is refused, your text comes back into the box.
   {{ brand }} can also move, delete or change any part of the document: "put the drawing under the first
   heading", "delete the second paragraph" or "fix the typos everywhere". She proposes the changes
   and the tab lists every one of them: a changed paragraph opens to show the old and the new words
@@ -436,18 +436,18 @@ goes away when you publish or discard the working copy.
   changed.
 - **Design system.** Under **Page**, **Design system** gives the document the
   colours of one of your organization's design systems, and its fonts when they
-  are among the fonts Agnes bundles (otherwise Markdown pages use Inter, and a font
+  are among the fonts {{ brand }} bundles (otherwise Markdown pages use Inter, and a font
   stylesheet linked from another website is not loaded; a font you pick under
   **Page** always wins). The picker pins the version it
   shows, so the look does not change when the design system is updated; when a
   newer version exists it says "v3 pinned, v4 available" and **Use v4** switches.
   A design system without a dark look is shown light, even on a dark screen.
-  Opened in Agnes, a page with a dark look follows your Agnes theme (light, dark,
+  Opened in {{ brand }}, a page with a dark look follows your {{ brand }} theme (light, dark,
   or your screen's when you chose System), in the reading view, on its Pages and when
   you compare versions; a change of theme shows the next time you open it.
   **None** removes it. **Preview** and the published page use exactly this look.
   If you publish through the CLI or an agent, they can name a different design
-  system than the header: Agnes refuses that (`design_system_conflict`) instead of
+  system than the header: {{ brand }} refuses that (`design_system_conflict`) instead of
   guessing, so change one of the two.
 - **Preview.** **Preview** shows the saved text exactly as a reader would see
   it. Nothing is published.
@@ -957,7 +957,7 @@ what the link shows. The cover comes from one of four places, in this order:
 4. **generated** — a card {{ brand }} draws from the title, summary, owner and
    instance name, so a link never shows a blank box.
 
-Every cover is shown at 1200 by 630 pixels; a screenshot Agnes took is 1200 by
+Every cover is shown at 1200 by 630 pixels; a screenshot {{ brand }} took is 1200 by
 900 (4:3), the shape of a card. Upload PNG, JPEG, WebP or GIF
 files of about 2 MB at most. Setting or clearing a cover does not publish a new
 version. Library tiles show the same image.
@@ -972,7 +972,7 @@ agnes artifact cover clear <id>
 
 The editor's picture is taken when you press Publish and is skipped, without
 stopping the publish, when the document starts with an HTML or diagram block,
-an Agnes suggestion is open or the picture takes too long. Each version has its
+an {{ brand }} suggestion is open or the picture takes too long. Each version has its
 own: a new version published without one shows the generated card, and an
 uploaded cover always wins. The picture shows the text at the top of the
 document, so check it before you make a link public.
@@ -1433,14 +1433,14 @@ agnes artifact edit <id> --base-version 13 --title "Q4 revenue review" --keyword
 
 ### Editing into a working copy
 
-When your administrator has turned on the Agnes panel, `agnes artifact edit <id> --base-version 12 --old "Q3"
+When your administrator has turned on the {{ brand }} panel, `agnes artifact edit <id> --base-version 12 --old "Q3"
 --new "Q4" --to working-copy` changes a private working copy instead of publishing. Only you see it, readers
 keep seeing the published version, and every change is kept as a revision. Use `agnes artifact outline <id>
 --working-copy` to list its text, and `agnes artifact working-copy show <id>` to see its revision, the version
 it started from and whether a newer version exists. `agnes artifact working-copy publish <id>
 --expected-revision 3` makes it a new version and removes the copy; if someone published in the meantime it is
 refused unless you add `--overwrite`. `restore --revision 2 --expected-revision 3` brings an earlier revision
-back, and `discard` drops the copy. A working copy needs manage access to the artifact. On a Markdown artifact the working copy is your draft in the web editor (it needs the web editor turned on): Agnes changes it one line of text at a time, you can undo each change, and publishing it, or opening it in the editor to catch up with a newer version, works as for any draft. Add `--working-copy-id`
+back, and `discard` drops the copy. A working copy needs manage access to the artifact. On a Markdown artifact the working copy is your draft in the web editor (it needs the web editor turned on): {{ brand }} changes it one line of text at a time, you can undo each change, and publishing it, or opening it in the editor to catch up with a newer version, works as for any draft. Add `--working-copy-id`
 (the id `working-copy show --json` prints) to `publish` so a retry after a success reports the same version.
 
 ### Composed artifacts: words, numbers and look kept apart
@@ -1487,7 +1487,7 @@ This is available when your administrator has turned on content and design separ
 ### What a render is
 
 A **render** opens one artifact version, or one web address, in a headless
-browser on the Agnes server and gives back:
+browser on the {{ brand }} server and gives back:
 
 - a screenshot (PNG) for each screen size you asked for: `desktop`
   (1280×800), `tablet` (768×1024), `phone` (390×844) or your own `WIDTHxHEIGHT`,
@@ -1528,7 +1528,7 @@ browser at a few sizes can miss layouts, interactions and slow content.
   reported as refused for an agent. If you sign out or revoke the token you
   asked with while a render runs, its data stops. A render of an older version
   whose queries differ from the current ones reports its data as refused.
-- A web address opens with **no Agnes sign-in at all**, and only where your
+- A web address opens with **no {{ brand }} sign-in at all**, and only where your
   instance lets agent sandboxes reach: addresses inside your network and
   cloud metadata services are always refused. When sandbox internet access is
   off, only artifacts can be rendered.
@@ -1642,7 +1642,7 @@ What comes across, and what does not:
   before anything is stored.
 - Versions keep their exact content and their numbers, so a link to `/v/5` still opens
   version 5; a version the source had deleted stays a gap, including deleted last versions
-  (a file exported by an older Agnes continues after the newest version it holds). The pinned version, if
+  (a file exported by an older {{ brand }} continues after the newest version it holds). The pinned version, if
   there was one, stays pinned. Comments, decisions and their links to versions are carried
   over. A reference to a version the source had deleted is listed in the report.
 - Names and dates of the original authors are shown as "Originally Alice, 3 Oct 2026"
@@ -1762,7 +1762,7 @@ version readers see and why (still being checked, flagged, waiting for an
 admin, or its author is not approved). The version history marks that version
 "readers see this version". The check is queued ahead of the
 instance's background work, so it does not wait for that work to drain. A report built only from
-Agnes's report components (`<agnes-kpi>`, `<agnes-table>`, `<agnes-chart>`, the
+{{ brand }}'s report components (`<agnes-kpi>`, `<agnes-table>`, `<agnes-chart>`, the
 filters) passes the check at once; a report with scripts of its own waits for
 the check to read them. For shared data, the first
 run is queued as soon as the queries and settings are valid. A new version
@@ -2347,7 +2347,7 @@ design system. Publishing opens the new artifact. On the Systems tab,
 **What can you make here?** (the ⓘ button) lists what you can ask for, under
 **Pages** (Report, Deck, Living page, Live dashboard) and **Apps** (Team tool,
 Form). Pointing at one shows a short animation of the result and the prompt;
-**Ask Agnes** opens a new chat with that prompt filled in, and the copy button
+**Ask {{ brand }}** opens a new chat with that prompt filled in, and the copy button
 copies it. Where Apps are off it's called **What can artifacts do?** and lists
 the pages only. When All or Mine is empty, the same choices show
 in full, with **New page**.
@@ -2445,7 +2445,7 @@ and stops telling you about reads and expiry.
 
 ### Time and scroll
 
-With **Access analytics** on, Agnes also measures how people open the artifact:
+With **Access analytics** on, {{ brand }} also measures how people open the artifact:
 readers of a public link anonymously, signed-in readers by name. For each load of the document you see
 when it started, its label, the Page, the **active time** and the **scroll
 depth**. Readers see the notice "Reads, time and scroll depth are recorded".
@@ -2592,7 +2592,7 @@ on screen while presenting. **Present** shows the same page full screen: the
 arrow keys move between slides and Escape leaves; an artifact the author set
 to open as a presentation starts presenting by itself, and a link ending in
 `#present=3` starts on slide 3. Pages can be presented too. **Opens in** in the
-artifact's settings picks how members open it: **Agnes** (the default) in the
+artifact's settings picks how members open it: **{{ brand }}** (the default) in the
 normal viewer, or **Full page**, the standalone viewer that gives the artifact
 the whole window. Use Full page for HTML app prototypes
 and mockups; a change applies the next time someone opens it. `agnes artifact settings <id> --open-as viewer|full-page` and the
@@ -2743,7 +2743,7 @@ List view has three lists:
 - **Related** — artifacts an Editor linked by hand. Editors can search for an
   artifact they can open and add it, or remove a link; it shows on both
   artifacts.
-- **References** — artifacts this document links to. Agnes finds them by
+- **References** — artifacts this document links to. {{ brand }} finds them by
   itself whenever a new version is published.
 - **Referenced by** — artifacts whose documents link here.
 

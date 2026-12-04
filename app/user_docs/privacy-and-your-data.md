@@ -160,7 +160,7 @@ When your workspace policy sets `"session_content_export": false`, live
 telemetry marks a session private as it starts. The server erases its content
 and keeps what arrives later without it. Your usage still counts, which also
 keeps you within any telemetry requirement your group has. The session gets no
-analysis and no memory signals. Agnes servers support this policy; `agnes
+analysis and no memory signals. {{ brand }} servers support this policy; `agnes
 update` installs the workspace hook that applies it.
 
 What this does not do:
@@ -255,7 +255,7 @@ telemetry of it.
 
 ### Keep a session or a chat stored but readable only by the people in it
 
-When your administrator has turned on session sensitivity, Agnes scores each
+When your administrator has turned on session sensitivity, {{ brand }} scores each
 analysed session and restricts the ones that look confidential or personal.
 To restrict one of your own sessions yourself, use Restrict in the Sessions
 table of [your activity](/me/activity?view=sessions) (Remove restriction undoes it), or run:

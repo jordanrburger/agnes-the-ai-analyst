@@ -67,7 +67,7 @@ def _entry(page: documentation.DocPage, request: Request, **extra) -> dict:
         "slug": page.slug,
         "title": documentation.substitute(page.title, brand=brand, server_url=server_url),
         "summary": documentation.substitute(page.summary, brand=brand, server_url=server_url),
-        "section": page.section,
+        "section": documentation.substitute(page.section, brand=brand, server_url=server_url),
         "audience": page.audience,
         "url": f"{server_url}/documentation/{page.slug}",
         **extra,

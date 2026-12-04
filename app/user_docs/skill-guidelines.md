@@ -1,7 +1,7 @@
 ---
 title: Skill review findings
 summary: What each advisory finding on a skill means, why it matters and how to fix it.
-section: Building with Agnes
+section: Building with {{ brand }}
 order: 21
 ---
 

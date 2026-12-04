@@ -53,8 +53,8 @@ DOCS_DIR = Path(__file__).resolve().parent / "user_docs"
 SECTIONS: tuple[str, ...] = (
     "Getting started",
     "Working with data",
-    "Using Agnes in your tools",
-    "Building with Agnes",
+    "Using {{ brand }} in your tools",
+    "Building with {{ brand }}",
     "Help and privacy",
     "For admins",
 )

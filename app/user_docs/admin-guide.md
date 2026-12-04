@@ -631,7 +631,7 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   Token column then shows who set it and counts down to the expiry, turns
   amber seven days before and red once it has passed, and a sync the host
   rejects says which token to check instead of a bare git error.
-  A repository that keeps a separate manifest for Agnes in a folder can be
+  A repository that keeps a separate manifest for {{ brand }} in a folder can be
   read from that folder with `agnes admin marketplace set-manifest-dir <slug>
   <folder>` once the `marketplace_manifest_dir` switch is on; plugin sources
   in it resolve from that folder, as Claude Code resolves them. Pin such a
@@ -679,7 +679,7 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   accounts are not included in Everyone. Pick groups before saving to share it
   with those groups instead, or change them later on its edit page. **Register and sign in**
   (or **Save and sign in** when editing) registers its OAuth client and takes
-  you to the service's sign-in page. When you come back, Agnes lists its
+  you to the service's sign-in page. When you come back, {{ brand }} lists its
   tools and gives them to those groups; tools that change data stay off until
   you allow them per tool on the source page. If the client cannot be
   registered automatically, you land on the source page to enter it by hand.
@@ -689,13 +689,13 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   client for an AI-powered agent**, so you enter one by hand, with the
   endpoints and the scopes the server publishes filled in. In Google Cloud,
   create a Web application client with that option on, separate from the
-  client people sign in to Agnes with, add the redirect URL shown in the form
+  client people sign in to {{ brand }} with, add the redirect URL shown in the form
   to it, and enable the service's MCP API in the same project. One such
   client can serve all of your Google MCP sources. A source that still uses
   the instance's Google sign-in app says so on its page; enter a separate
   client there with **Enter manually instead**, and people connect again.
   **Connect an MCP server** also opens a catalog of known servers. Pick one
-  and press **Connect**: Agnes adds the source (asking first for any value
+  and press **Connect**: {{ brand }} adds the source (asking first for any value
   its address needs, such as an account name, and for a token if it uses one),
   then **Enable** asks who gets it. The groups start as **Everyone** and
   **Allow write tools** starts off, so people get the tools that only read.
@@ -749,24 +749,24 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   URL, the credential or the OAuth client starts the record afresh. The same
   page names who created the source: the admin who added it or enabled chat
   tools, or the agent that bought it and the person whose wallet paid. When a
-  call fails, the agent is told that the connection to that source in Agnes
+  call fails, the agent is told that the connection to that source in {{ brand }}
   failed, not the service behind it. The last check needs Postgres; on an
   instance still on the older storage it reads **Unavailable**.
-  An MCP server can send **instructions** when Agnes connects to it, for
+  An MCP server can send **instructions** when {{ brand }} connects to it, for
   example "ask which deal this chat is about before calling anything else".
   With **MCP Source instructions** turned on in
-  [Instance settings](/admin/server-config), Agnes keeps the latest text each
+  [Instance settings](/admin/server-config), {{ brand }} keeps the latest text each
   source sends and shows it in the **Instructions** section of the source's
   page (run **Test connection** to read it the first time). Nothing reaches the
   model until you **Approve** that exact text. From then on the model gets it,
   marked as coming from that source and applying only to its tools, wherever
   the person or agent can use the source's tools: Claude Desktop, Claude Code
-  or claude.ai connected to Agnes, web chat and agent runs. A Per-user MCP
+  or claude.ai connected to {{ brand }}, web chat and agent runs. A Per-user MCP
   Source's text is whatever its server sent to the last person who connected,
   so read it before approving. When the source starts sending different text,
   the page marks what changed and the earlier approved text stays in use until
   you approve the new one; **Stop delivering** withdraws it. Pointing the
-  source at another server drops its instructions, approval included. Agnes keeps the
+  source at another server drops its instructions, approval included. {{ brand }} keeps the
   first 4000 characters of each source's text. A client reads the instructions
   when it connects, so people see a change after they reconnect or start a new
   chat. From the command line: `agnes admin mcp source instructions
@@ -825,7 +825,7 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   A tool can also return an image, such as a dashboard view rendered as a
   picture. Switch on **Images from MCP tools** in
   [Instance settings](/admin/server-config) and the image reaches the agent
-  as an image. Agnes checks each one first: PNG, JPEG, GIF or WebP, not
+  as an image. {{ brand }} checks each one first: PNG, JPEG, GIF or WebP, not
   animated, and within the image limits in the same group (default 3.5 MB an
   image, 7 MB and 4 images a result, 8,000 pixels a side). An image that
   fails a check is withheld, never cut, and a one-line note in the tool
@@ -900,7 +900,7 @@ drafts are stopped. If a credential cannot be revoked, the transfer is refused,
 the owner stays the same and the app may already be stopped; transfer again to
 finish. An app that reads data as its owner needs your confirmation, because
 afterwards it reads what the new owner can reach. Both the previous and
-the new owner get a notice in their Agnes inbox. When an app has collected
+the new owner get a notice in their {{ brand }} inbox. When an app has collected
 tables, deleting it asks whether to delete them too; left unchecked, the tables
 stay in the catalog. **Remove unused apps** previews the apps nobody has used
 for a number of days (90 by default) and deletes them only after you confirm,
@@ -2161,7 +2161,7 @@ These are estimates from one measured instance of about 370,000 files. Watch the
   folded into it (same Conversation Topic and overlapping wording), and counts
   the people and conversations behind all of them together. Open a row to read
   every wording in full, see who owns its domain, set the domain and see the
-  conversations it came from. On an open question, **Draft with Agnes** opens
+  conversations it came from. On an open question, **Draft with {{ brand }}** opens
   the chat with the question already typed in, quoted as data, asking for a
   draft answer with sources and whether it is really a decision; nothing is
   sent or saved until you send it and answer the question yourself. Answer,

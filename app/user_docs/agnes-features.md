@@ -1,5 +1,5 @@
 ---
-title: Agnes features
+title: "{{ brand }} features"
 summary: Plain-language pages on what {{ brand }} can do, which parts your instance has turned on, and a timeline of what is new since you were last here.
 section: Getting started
 order: 50
@@ -8,14 +8,14 @@ requires: agnes_features
 
 ## What this is
 
-Agnes features is the product tour inside {{ brand }}. It answers two
+{{ brand }} features is the product tour inside {{ brand }}. It answers two
 questions without sending you to the release notes: what can {{ brand }} do for
 me, and what changed while I was away. It is written for business users;
 each feature page ends with a part for builders, and one separate article
 explains how {{ brand }} is built.
 
 It is a different thing from this user guide. The guide tells you how to do a
-task step by step; Agnes features tells you what exists, who decides whether it
+task step by step; {{ brand }} features tells you what exists, who decides whether it
 is on, and where to start.
 
 ## The overview
@@ -67,8 +67,8 @@ formal changelog of the version your instance runs, with every change in it.
 
 ## Turning it on
 
-Agnes features is off by default. An admin turns it on in
-[Instance settings](/admin/server-config) with the **Agnes features pages**
-setting; it takes effect without a restart. While it is off, the Agnes features pages
+{{ brand }} features is off by default. An admin turns it on in
+[Instance settings](/admin/server-config) with the **{{ brand }} features pages**
+setting; it takes effect without a restart. While it is off, the {{ brand }} features pages
 answer *not found* and the Help menu keeps pointing at the
 documentation and the changelog.
