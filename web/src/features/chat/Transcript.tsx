@@ -119,15 +119,16 @@ const queueStart = (state: TranscriptState) => {
     if (item?.kind !== 'message' || item.message.role !== 'user' || item.message.steering) break
     start -= 1
   }
-  let opener = false
+  let busy = false
   for (let index = start; index < items.length; index += 1) {
     const item = items[index]
     if (item?.kind !== 'message') continue
     if (item.message.stopConfirmed || item.message.status === 'failed') continue
     if (item.message.waiting) return index
-    if (opener && item.message.turnId !== undefined && pending.has(item.message.turnId))
-      return index
-    opener = true
+    const turnId = item.message.turnId
+    if (turnId === undefined) continue
+    if (busy && pending.has(turnId)) return index
+    if (turnId === state.activeTurnId || pending.has(turnId)) busy = true
   }
   return -1
 }
