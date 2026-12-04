@@ -225,3 +225,22 @@ def test_detail_reports_whether_an_editor_may_author(seeded_app, monkeypatch, us
 
     assert resp.status_code == 200, resp.text
     assert resp.json()["can_author"] is authoring
+
+
+def test_discuss_profile_teaches_reading_and_acting_on_the_app_data():
+    from app.chat.profiles import DATA_APP_DISCUSS_SLUG, get_profile
+
+    p = get_profile(DATA_APP_DISCUSS_SLUG)
+    for tool in ("data_app_agent_info", "data_app_view_read", "data_app_action_call", "agent_ask"):
+        assert tool in p.claude_md
+        assert tool in p.skill_body
+
+
+@pytest.mark.parametrize("on, phrase", [(True, "is on for this instance"), (False, "is off for this instance")])
+def test_context_says_whether_agent_access_is_on(monkeypatch, on, phrase):
+    from app.chat.profile_context import render_profile_context
+
+    _patch_gates(monkeypatch)
+    monkeypatch.setattr("app.instance_config.get_agent_data_app_access_enabled", lambda: on)
+
+    assert phrase in render_profile_context("data-app-discuss", {"data_app_slug": "my-app"}, OWNER)
