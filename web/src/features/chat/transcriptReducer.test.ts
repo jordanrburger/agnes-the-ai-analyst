@@ -1247,6 +1247,12 @@ describe('transcript reducer', () => {
       frame({ type: 'ready', turn_in_flight: false }),
     ])
     expect(notices(after)).toHaveLength(0)
+    const answering = run([
+      frame({ type: 'token', text: 'Looking' }),
+      frame({ type: 'error', kind: 'server_restarting' }),
+      { type: 'serverBack' },
+    ])
+    expect(notices(answering)).toHaveLength(0)
   })
 
   it('explains a message sent while an idle restart is still under way', () => {
@@ -1264,6 +1270,7 @@ describe('transcript reducer', () => {
       steps[2],
     ])
     expect(notices(sentAfterBack)).toHaveLength(0)
+    expect(notices(run([steps[0], steps[1], { type: 'serverBack' }, steps[2]]))).toHaveLength(0)
     const retried = run([steps[0], steps[1], { type: 'resend', clientMsgId: 'q0' }])
     expect(notices(retried).map((n) => n.id)).toEqual(['restarting'])
   })

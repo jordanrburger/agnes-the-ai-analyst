@@ -76,6 +76,7 @@ export type TranscriptAction =
   | { type: 'localReply'; id: string; text: string; at: string }
   | { type: 'steer'; clientMsgId: string; text: string; turnId: string; at: string }
   | { type: 'resend'; clientMsgId: string }
+  | { type: 'serverBack' }
   | { type: 'discard'; clientMsgId: string }
   | { type: 'undelivered'; clientMsgIds: readonly string[] }
   | { type: 'frame'; frame: ServerFrame; now: number; brand: string }
@@ -2252,6 +2253,14 @@ export const transcriptReducer = (
           }),
         ],
       }
+    case 'serverBack':
+      return state.heldRestartNotice ||
+        state.items.some(
+          (it) =>
+            it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID && !it.notice.action,
+        )
+        ? { ...state, heldRestartNotice: undefined, items: restartedItems(state.items) }
+        : state
     case 'resend':
       return showHeldRestart({
         ...state,
