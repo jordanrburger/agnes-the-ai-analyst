@@ -136,7 +136,8 @@ export const hasNoBrowser = (computer: Pick<Computer, 'browser_ready'>): boolean
   computer.browser_ready === false
 
 export const NO_BROWSER_HEADING = 'This computer has no browser'
-export const BROWSER_UNKNOWN_HEADING = 'Agnes could not check this computer’s browser'
+export const browserUnknownHeading = (brand: string) =>
+  `${brand} could not check this computer’s browser`
 export const BROWSER_UNKNOWN_NOTE = 'If an agent reports no browser tools, restart the computer.'
 
 export const hasUnknownBrowser = (
@@ -147,8 +148,8 @@ export const hasUnknownBrowser = (
   Boolean(computer.ready) &&
   computer.browser_ready == null
 
-export const NO_BROWSER_NOTE =
-  'Its image is out of date, so agents on it have no browser tools. Agnes builds a new image on the host; restart the computer once it is ready (Reset keeps your files and logins).'
+export const noBrowserNote = (brand: string) =>
+  `Its image is out of date, so agents on it have no browser tools. ${brand} builds a new image on the host; restart the computer once it is ready (Reset keeps your files and logins).`
 
 export function computerOrigin(origin: string): string {
   return origin.replace(/^https?:\/\//, '')

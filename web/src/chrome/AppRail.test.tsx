@@ -1,12 +1,13 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   createMemoryHistory,
-  createRootRoute,
+  createRootRouteWithContext,
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createApiClient, type ApiClient } from '../api/client'
 import type { Nav } from '../bootstrap'
 import { AppRail } from './AppRail'
 
@@ -47,17 +48,24 @@ const nav: Nav = {
   admin,
 }
 
-function renderRail(at: string, can: Nav['can'] = {}) {
+function renderRail(at: string, can: Nav['can'] = {}, adminNav = admin) {
   const history = createMemoryHistory({ initialEntries: [at] })
-  const shown = { ...nav, can: { ...nav.can, ...can } }
-  const rootRoute = createRootRoute({ component: () => <AppRail nav={shown} /> })
-  const router = createRouter({ routeTree: rootRoute, history })
+  const shown = { ...nav, can: { ...nav.can, ...can }, admin: adminNav }
+  const rootRoute = createRootRouteWithContext<{ api: ApiClient }>()({
+    component: () => <AppRail nav={shown} />,
+  })
+  const router = createRouter({
+    routeTree: rootRoute,
+    history,
+    context: { api: createApiClient('', 'http://localhost') },
+  })
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
     </QueryClientProvider>,
   )
+  return { router, queryClient }
 }
 
 beforeEach(() => {
@@ -78,6 +86,55 @@ afterEach(() => {
 })
 
 describe('AppRail in admin mode', () => {
+  it.each(['/dashboard', '/admin/users'])(
+    'refreshes admin waiting badges from %s, allows retry, and reuses the result',
+    async (entry) => {
+      let attempts = 0
+      const fetch = vi.fn(async (request: Request) => {
+        if (!request.url.endsWith('/api/admin/dashboard/overview')) return Response.json({})
+        attempts += 1
+        return attempts === 1
+          ? Response.json({}, { status: 500 })
+          : Response.json({
+              rail_waiting: { attention: { 'section:access': attempts }, hints: {} },
+            })
+      })
+      vi.stubGlobal('fetch', fetch)
+      const fromDashboard = entry === '/dashboard'
+      const { router, queryClient } = renderRail(
+        entry,
+        {},
+        {
+          ...admin,
+          attention: fromDashboard ? {} : { 'section:access': 1 },
+          attention_pending: fromDashboard,
+        },
+      )
+      if (fromDashboard) {
+        await screen.findByRole('navigation', { name: 'Primary' })
+        expect(attempts).toBe(0)
+        act(() => router.history.push('/inbox?from=admin'))
+      }
+
+      await screen.findByRole('navigation', { name: 'Admin' })
+      const nav = () => within(screen.getByRole('navigation', { name: 'Admin' }))
+      const access = () => nav().getByRole('link', { name: /^Access\b/ })
+      const retry = within(await nav().findByRole('status')).getByRole('button')
+      expect(access()).toBeVisible()
+      if (!fromDashboard) expect(within(access()).getByText('1')).toBeVisible()
+      fireEvent.click(retry)
+      expect(await within(access()).findByText('2')).toBeVisible()
+      act(() => router.history.push('/dashboard'))
+      await screen.findByRole('navigation', { name: 'Primary' })
+      act(() => router.history.push('/admin/users'))
+      await screen.findByRole('navigation', { name: 'Admin' })
+      expect(await within(access()).findByText('2')).toBeVisible()
+      expect(attempts).toBe(2)
+      await act(() => queryClient.invalidateQueries({ queryKey: ['improvement'] }))
+      expect(await within(access()).findByText('3')).toBeVisible()
+    },
+  )
+
   it('leads the brand home, not to the admin overview', async () => {
     renderRail('/admin/users')
     const brand = await screen.findByRole('link', { name: 'Home' })

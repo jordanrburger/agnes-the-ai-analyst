@@ -263,6 +263,29 @@ def test_data_query_as_caller_viewer_mode(
     assert fake_live.session_checks == ["viewer1"]
 
 
+def test_data_query_stored_only_read_never_runs_the_query(
+    client: TestClient,  # noqa: F811
+    monkeypatch,
+    fake_repo,  # noqa: F811
+    other_user_headers,  # noqa: F811
+    public_pub,
+):
+    fake_repo._pubs[public_pub["id"]]["data_mode"] = "viewer"
+    fake_live = _FakeLive(None)
+    holds: list[dict] = []
+    monkeypatch.setattr("src.artifacts.code_review.viewer_hold", lambda *a, **k: holds.append(k))
+    monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: fake_live)
+
+    r = client.get(
+        f"/api/artifacts/{public_pub['id']}/data/some_query", params={"compute": "false"}, headers=other_user_headers
+    )
+
+    assert r.status_code == 404, r.text
+    assert r.json()["detail"]["error"] == "no_snapshot"
+    assert fake_live.calls == [{"name": "some_query", "viewer_id": "viewer1"}]
+    assert holds == [{"schedule": False}]
+
+
 def test_data_query_refuses_held_version(
     client: TestClient,  # noqa: F811
     monkeypatch,
@@ -461,3 +484,252 @@ def test_public_link_reader_data_follows_the_reader_hosts_level(
 
     assert r.status_code == 404, r.text
     assert fake_live.calls == []
+
+
+def _fresh_result(name: str) -> dict:
+    return {
+        "artifact_id": "a",
+        "name": name,
+        "mode": "viewer",
+        "columns": ["a"],
+        "rows": [[1]],
+        "row_count": 1,
+        "truncated": False,
+        "refreshed_at": "2026-12-03T10:00:00+00:00",
+        "error": None,
+    }
+
+
+def _recording_read(monkeypatch) -> list[dict]:
+    calls: list[dict] = []
+
+    def read_query(artifact, name, **kwargs):
+        calls.append({"artifact": artifact["id"], **kwargs})
+        return _fresh_result(name)
+
+    monkeypatch.setattr("src.artifacts.agent_access.read_query", read_query)
+    return calls
+
+
+def test_r4_a_rotated_link_and_the_reader_hosts_level_refuse_an_agent_read_before_it_runs(
+    client: TestClient,  # noqa: F811
+    auth_headers,  # noqa: F811
+    other_user_headers,  # noqa: F811
+    fake_repo,  # noqa: F811
+    link_pub,
+    monkeypatch,
+):
+    from src.artifacts.agent_access import FRESH_WHEN_ENABLED
+    from src.artifacts.compute import HttpOrigin
+
+    from app.artifacts import reader_auth
+
+    fake_repo._pubs[link_pub["id"]]["data_mode"] = "viewer"
+    calls = _recording_read(monkeypatch)
+    old = link_pub["share_id"]
+    new = client.post(f"/api/artifacts/{link_pub['id']}/rotate-link", headers=auth_headers).json()["share_id"]
+    assert client.get(f"/api/artifacts/{old}/data/q", headers=other_user_headers).status_code == 404
+    real_level = reader_auth.reader_level
+    closed = {"now": True}
+    monkeypatch.setattr(
+        reader_auth, "reader_level", lambda user, artifact: None if closed["now"] else real_level(user, artifact)
+    )
+    assert client.get(f"/api/artifacts/{new}/data/q", headers=other_user_headers).status_code == 404
+    assert calls == []
+    closed["now"] = False
+    r = client.get(f"/api/artifacts/{new}/data/q", headers=other_user_headers)
+    assert r.status_code == 200, r.text
+    (call,) = calls
+    assert call["policy"] == FRESH_WHEN_ENABLED and isinstance(call["origin"], HttpOrigin)
+    assert call["cancel"] is not None and not call["cancel"].is_set()
+
+
+def test_a_fresh_filtered_run_answers_at_once_without_a_handle_and_its_key_cannot_be_polled(
+    client: TestClient,  # noqa: F811
+    other_user_headers,  # noqa: F811
+    fake_repo,  # noqa: F811
+    public_pub,
+    monkeypatch,
+):
+    from src.artifacts.filtered_runs import FilteredRuns
+
+    fake_repo._pubs[public_pub["id"]]["data_mode"] = "viewer"
+    monkeypatch.setattr("src.artifacts.code_review.viewer_hold", lambda *a, **k: None)
+    audited: list[str] = []
+    monkeypatch.setattr("app.api.artifacts.log_safe", lambda **kwargs: audited.append(kwargs["action"]))
+
+    def run_variant(pub, name, **kwargs):
+        return {"run_key": "fresh-abc", "status": "ready", "name": name, "mode": "viewer", "rows": [[1]]}
+
+    def never(*args, **kwargs):
+        raise AssertionError("a run computed on read is never looked up in the filtered-run store")
+
+    monkeypatch.setattr("src.artifacts.agent_access.run_variant", run_variant)
+    monkeypatch.setattr(FilteredRuns, "admit", never)
+    monkeypatch.setattr(FilteredRuns, "result", never)
+    base = f"/api/artifacts/{public_pub['id']}/data/q/runs"
+    r = client.post(base, json={"filters": {"country": ["CZ"]}}, headers=other_user_headers)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert (body["status"], body["run_key"], body["rows"]) == ("ready", "fresh-abc", [[1]])
+    assert "result_url" not in body and "expires_at" not in body and body["title"] is not None
+    polled = client.get(f"{base}/fresh-abc", headers=other_user_headers)
+    assert polled.status_code == 404 and polled.json()["detail"]["error"] == "run_not_found"
+    assert audited == []
+
+
+def test_a_caller_who_disconnects_behind_the_apps_middleware_frees_its_admission(shared_app, monkeypatch):
+    import socket
+    import threading
+
+    import uvicorn
+
+    from app.api import artifacts
+    from app.artifacts import access as pub_access
+    from app.auth.dependencies import get_current_user
+    from src.artifacts import compute
+    from tests._wait import wait_until
+
+    user = {"id": "viewer1", "email": "viewer@test.com"}
+    pub = {"id": "art-gone", "share_id": "art-gone", "data_mode": "viewer", "head_version": 1, "title": "t"}
+    seen: dict = {}
+
+    def read_query(artifact, name, **kwargs):
+        admission = compute.admit("viewer1")
+        try:
+            seen["cancel"] = kwargs["cancel"]
+            kwargs["cancel"].wait(10)
+            return _fresh_result(name)
+        finally:
+            compute.release(admission)
+
+    monkeypatch.setattr("src.artifacts.agent_access.read_query", read_query)
+    monkeypatch.setattr(artifacts, "_require_reader_data_parity", lambda user, pub: None)
+    shared_app.dependency_overrides[get_current_user] = lambda: user
+    shared_app.dependency_overrides[pub_access.require_artifacts_enabled] = lambda: None
+    shared_app.dependency_overrides[artifacts._require_agent_read] = lambda: (user, pub, "read")
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    server = uvicorn.Server(uvicorn.Config(shared_app, host="127.0.0.1", port=port, lifespan="off", log_level="error"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    try:
+        wait_until(lambda: server.started, timeout=10)
+        conn = socket.create_connection(("127.0.0.1", port))
+        conn.sendall(b"GET /api/artifacts/art-gone/data/q HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        wait_until(lambda: compute.admitted() == 1, timeout=10)
+        conn.close()
+        wait_until(lambda: compute.admitted() == 0, timeout=2.5)
+        assert seen["cancel"].is_set()
+    finally:
+        server.should_exit = True
+        thread.join(10)
+
+
+def _hanging_request():
+    import asyncio
+    from types import SimpleNamespace
+
+    async def receive() -> dict:
+        await asyncio.Event().wait()
+        return {}
+
+    return SimpleNamespace(state=SimpleNamespace(token_payload={}, chat_session_id=None), receive=receive)
+
+
+def test_both_agent_data_handlers_hand_back_a_response_built_off_the_event_loop(monkeypatch):
+    import asyncio
+
+    from starlette.responses import Response
+
+    from app.api import artifacts
+    from app.api.artifacts_models import ArtifactFilteredRunRequest
+
+    user = {"id": "viewer1", "email": "viewer@test.com"}
+    pub = {"id": "a1", "share_id": "a1", "data_mode": "viewer", "head_version": 1, "title": "t"}
+    monkeypatch.setattr("src.artifacts.agent_access.read_query", lambda artifact, name, **kwargs: _fresh_result(name))
+    monkeypatch.setattr(
+        "src.artifacts.agent_access.run_variant",
+        lambda artifact, name, **kwargs: {"run_key": "fresh-k", "status": "ready", "name": name, "rows": [[1]]},
+    )
+    monkeypatch.setattr(artifacts, "_require_reader_data_parity", lambda user, pub: None)
+    monkeypatch.setattr(artifacts, "_hold_filtered_viewer_data", lambda pub: None)
+    read = asyncio.run(artifacts.get_data_query("q", _hanging_request(), compute=True, ctx=(user, pub, "read")))
+    run = asyncio.run(
+        artifacts.create_filtered_run(
+            "a1", "q", ArtifactFilteredRunRequest(params={"a": 1}), _hanging_request(), Response(), (user, pub, "read")
+        )
+    )
+    assert isinstance(read, Response) and isinstance(run, Response)
+    assert (read.status_code, run.status_code) == (200, 200)
+
+
+def test_with_the_switch_off_the_agent_data_read_answers_the_bytes_fastapi_would(
+    client: TestClient,  # noqa: F811
+    monkeypatch,
+    fake_repo,  # noqa: F811
+    other_user_headers,  # noqa: F811
+    public_pub,
+):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient as Plain
+
+    from app.api.artifacts_models import ArtifactQueryResult
+    from src.artifacts import agent_access
+
+    fake_repo._pubs[public_pub["id"]]["data_mode"] = "viewer"
+    fake_live = _FakeLive({"columns": ["a"], "rows": [[1]], "row_count": 1, "truncated": False, "refreshed_at": None})
+    monkeypatch.setattr("src.artifacts.code_review.viewer_hold", lambda *a, **k: None)
+    monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: fake_live)
+    answered: list[dict] = []
+    real = agent_access.read_query
+
+    def kept(*args, **kwargs):
+        answered.append(real(*args, **kwargs))
+        return answered[-1]
+
+    monkeypatch.setattr("src.artifacts.agent_access.read_query", kept)
+    served = client.get(f"/api/artifacts/{public_pub['id']}/data/q", headers=other_user_headers)
+    assert served.status_code == 200, served.text
+    from app.serialization import AgnesJSONResponse
+
+    reference = FastAPI(default_response_class=AgnesJSONResponse)
+    reference.get("/r", response_model=ArtifactQueryResult, response_model_exclude_unset=True)(lambda: answered[0])
+    expected = Plain(reference).get("/r")
+    assert served.content == expected.content
+
+
+def test_an_answer_never_waits_for_a_watcher_whose_receive_swallows_its_cancellation():
+    import asyncio
+    import threading
+
+    from app.api import artifacts
+
+    entered = threading.Event()
+    cancel = threading.Event()
+
+    async def scenario() -> tuple[bool, object]:
+        sent = asyncio.Event()
+
+        async def receive() -> dict:
+            entered.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                pass
+            await sent.wait()
+            return {"type": "http.disconnect"}
+
+        request = type("Request", (), {"receive": staticmethod(receive)})()
+        answer = asyncio.create_task(
+            artifacts._until_disconnected(request, cancel, lambda: entered.wait(10) and "answered")
+        )
+        await asyncio.wait({answer}, timeout=5)
+        prompt = answer.done()
+        sent.set()
+        await asyncio.wait({answer}, timeout=5)
+        return prompt, answer.result() if answer.done() else None
+
+    assert asyncio.run(scenario()) == (True, "answered")
+    assert not cancel.is_set()

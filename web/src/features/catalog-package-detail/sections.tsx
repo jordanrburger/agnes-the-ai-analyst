@@ -1,6 +1,7 @@
 import { Badge, Button, ButtonInline, Tooltip, TooltipProvider } from '@keboola/design'
 import { ArrowRightIcon, ChevronRightIcon, LockIcon } from '@keboola/design/icons'
 import { useState, type ReactNode } from 'react'
+import { currentBrand } from '../../brand'
 import {
   AppLink,
   CollapsibleList,
@@ -394,7 +395,7 @@ export function mainSections(
       id: 'pkg-definitions',
       frame: false,
       title: 'Definitions used here',
-      meta: `What ${pkg.name} means by these words when Agnes answers from it`,
+      meta: `What ${pkg.name} means by these words when ${currentBrand().full} answers from it`,
       actions: <AppLink href="/knowledge/definitions">All definitions →</AppLink>,
       body: (
         <div className="tw:flex tw:flex-col tw:gap-3">

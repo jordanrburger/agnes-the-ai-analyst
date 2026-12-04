@@ -6,11 +6,12 @@ import { ListRow, Note, SidePanelSection, StateView, StatusMark } from '../../pa
 import { toast } from '../../patterns/toast'
 import { computersApi, COMPUTERS_KEY } from '../computers/api'
 import { openDock } from '../computers/dock'
+import { useBrand } from '../../brand'
 import {
-  BROWSER_UNKNOWN_HEADING,
+  browserUnknownHeading,
   BROWSER_UNKNOWN_NOTE,
   NO_BROWSER_HEADING,
-  NO_BROWSER_NOTE,
+  noBrowserNote,
   computerStatus,
   hasNoBrowser,
   hasUnknownBrowser,
@@ -30,6 +31,7 @@ const POLL_MS = 10_000
 const STARTING_POLL_MS = 3_000
 
 export function ComputerSection({ api, panel }: { api: AgentPanelApi; panel: AgentPanel }) {
+  const brand = useBrand()
   const queryClient = useQueryClient()
   const [saved, setSaved] = useState(false)
   const key = panelKeys.computer(panel.slug)
@@ -176,11 +178,11 @@ export function ComputerSection({ api, panel }: { api: AgentPanelApi; panel: Age
       ) : null}
       {computer && hasNoBrowser(computer) ? (
         <Note tone="warn" heading={NO_BROWSER_HEADING}>
-          {NO_BROWSER_NOTE}
+          {noBrowserNote(brand.full)}
         </Note>
       ) : null}
       {computer && hasUnknownBrowser(computer) ? (
-        <Note tone="neutral" heading={BROWSER_UNKNOWN_HEADING}>
+        <Note tone="neutral" heading={browserUnknownHeading(brand.full)}>
           {BROWSER_UNKNOWN_NOTE}
         </Note>
       ) : null}

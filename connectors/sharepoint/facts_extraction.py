@@ -6050,7 +6050,7 @@ def enqueue_facts_extraction_passes(
     *,
     extra_payload: Optional[Dict[str, Any]] = None,
     pending: Optional[int] = None,
-    run_after: Optional[datetime] = None,
+    **job_options: Any,
 ) -> List[Dict[str, Any]]:
     """Enqueue this connection's ``sharepoint-facts-extraction`` pass,
     fanned out into however many partitions the current backlog and
@@ -6114,7 +6114,7 @@ def enqueue_facts_extraction_passes(
         job = repo.enqueue(
             "sharepoint-facts-extraction",
             payload,
-            run_after=run_after,
+            **job_options,
             idempotency_key=facts_extraction_idempotency_key(connection_id, index=index, count=count),
             max_attempts=max_attempts,
         )

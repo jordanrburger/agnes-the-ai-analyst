@@ -717,6 +717,7 @@ def _refuse(user: Any, verdict: ReferenceVerdict) -> None:
             "passthrough_path_unsupported",
             hint=PASSTHROUGH_REFERENCE_HINT,
             user_id=acting_user_id(user),
+            variant="passthrough_reference",
             **named,
         )
     if verdict.unverified:
@@ -724,7 +725,13 @@ def _refuse(user: Any, verdict: ReferenceVerdict) -> None:
         hint = UNREPORTED_HINT if verdict.unverified == _UNREPORTED else UNVERIFIED_HINT
         views = list(verdict.unreported)
         shown: dict[str, Any] = {"tables": views} if views and tables_visible_to(user, views) else {}
-        raise SourceAccessRefusal("passthrough_path_unsupported", hint=hint, user_id=acting_user_id(user), **shown)
+        raise SourceAccessRefusal(
+            "passthrough_path_unsupported",
+            hint=hint,
+            user_id=acting_user_id(user),
+            variant="unreported_tables" if verdict.unverified == _UNREPORTED else "unverified_tables",
+            **shown,
+        )
 
 
 def classify_statement(
@@ -747,14 +754,24 @@ def classify_statement(
     except InformationSchemaReference as err:
         logger.info("service BigQuery statement refused: names INFORMATION_SCHEMA")
         raise SourceAccessRefusal(
-            "passthrough_path_unsupported", hint=INFORMATION_SCHEMA_HINT, user_id=acting_user_id(user)
+            "passthrough_path_unsupported",
+            hint=INFORMATION_SCHEMA_HINT,
+            user_id=acting_user_id(user),
+            variant="information_schema",
         ) from err
     except StatementTooLarge as err:
         logger.info("service BigQuery statement refused: larger than %d bytes", MAX_STATEMENT_BYTES)
-        raise SourceAccessRefusal("passthrough_path_unsupported", hint=TOO_LARGE_HINT, user_id=acting_user_id(user)) from err
+        raise SourceAccessRefusal(
+            "passthrough_path_unsupported",
+            hint=TOO_LARGE_HINT,
+            user_id=acting_user_id(user),
+            variant="statement_too_large",
+        ) from err
     except UnparseableStatement as exc:
         logger.info("service BigQuery statement refused: unparseable (%s)", exc)
-        raise SourceAccessRefusal("passthrough_path_unsupported", hint=UNPARSED_HINT, user_id=acting_user_id(user)) from exc
+        raise SourceAccessRefusal(
+            "passthrough_path_unsupported", hint=UNPARSED_HINT, user_id=acting_user_id(user), variant="unparsed"
+        ) from exc
     first = targets.classify_named(named.references)
     _refuse(user, first)
 
@@ -762,7 +779,10 @@ def classify_statement(
         if refuse_information_schema and _names_information_schema(refs):
             logger.info("service BigQuery statement refused: reads INFORMATION_SCHEMA")
             raise SourceAccessRefusal(
-                "passthrough_path_unsupported", hint=INFORMATION_SCHEMA_HINT, user_id=acting_user_id(user)
+                "passthrough_path_unsupported",
+                hint=INFORMATION_SCHEMA_HINT,
+                user_id=acting_user_id(user),
+                variant="information_schema",
             )
 
     def _checked_probe(ref: NamedReference, loose: bool) -> DryRun | None:
@@ -799,14 +819,20 @@ def _dry_run_refusal(user: Any, exc: Exception) -> SourceAccessRefusal:
             hint=DRY_RUN_FAILED_HINT,
             status_code=400,
             user_id=acting_user_id(user),
+            variant="dry_run_failed",
             bigquery_error=str(exc.message)[:1000],
         )
     if isinstance(exc, BqAccessError) and exc.kind == "bq_forbidden":
         logger.warning("service BigQuery dry run forbidden: %s", str(exc.message)[:1000])
         return SourceAccessRefusal(
-            "passthrough_path_unsupported", hint=_forbidden_hint(str(exc.message)), user_id=acting_user_id(user)
+            "passthrough_path_unsupported",
+            hint=_forbidden_hint(str(exc.message)),
+            user_id=acting_user_id(user),
+            variant="service_account_forbidden",
         )
-    return SourceAccessRefusal("passthrough_path_unsupported", hint=DRY_RUN_FAILED_HINT, user_id=acting_user_id(user))
+    return SourceAccessRefusal(
+        "passthrough_path_unsupported", hint=DRY_RUN_FAILED_HINT, user_id=acting_user_id(user), variant="dry_run_failed"
+    )
 
 
 def assert_service_statement(
@@ -912,7 +938,10 @@ def _admit_service_row(user: Any, row: Mapping[str, Any], *, snapshot: Any, targ
     target = _service_row_target(row, snapshot.default_project, bq)
     if target is None:
         raise SourceAccessRefusal(
-            "passthrough_path_unsupported", hint=DRY_RUN_FAILED_HINT, user_id=acting_user_id(user)
+            "passthrough_path_unsupported",
+            hint=DRY_RUN_FAILED_HINT,
+            user_id=acting_user_id(user),
+            variant="dry_run_failed",
         )
     try:
         checked = _object_dry_run(lambda statement: service_dry_run(bq, statement), target)

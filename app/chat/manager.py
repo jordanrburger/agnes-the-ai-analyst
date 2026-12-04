@@ -29,6 +29,7 @@ from uuid import uuid4
 # not import back into this module.
 from app.auth import critical_actions
 from app.chat import (
+    admin_change_outcomes,
     agent_job_turns,
     agent_profile,
     agent_run_cancel,
@@ -94,7 +95,7 @@ from app.chat.cant_help import attach_cant_help
 from app.chat.card_answers import BUSY as ANSWER_BUSY
 from app.chat.card_answers import CONFLICT as ANSWER_CONFLICT
 from app.chat.card_answers import TAKEN as ANSWER_TAKEN
-from app.chat.card_answers import Answered, CardAnswers, mark_sending
+from app.chat.card_answers import Answered, CardAnswers, mark_accepted, mark_sending
 from app.chat.card_facts import ChatCardFacts
 from app.chat.card_inbox import ENDED as CARD_ENDED
 from app.chat.card_inbox import ChatCardInbox
@@ -141,6 +142,8 @@ from app.chat.session_status import (
 )
 from app.chat.sources import RECORD_KINDS
 from app.chat.sources import verdict as sources_verdict
+from app.chat.presentation import parse as presentation_parse
+from app.chat.presentation import turn_note as presentation_turn_note
 from app.chat.turn_context import TurnRecord, publish_turn, read_turn, turn_labels
 from app.chat.turn_usage import drain_turn_timing, drain_turn_usage
 from app.chat.types import (
@@ -378,6 +381,8 @@ TURN_FAILED_REASON = "turn_failed"
 DELIVERY_FAILED_AFTER_PERSIST_MESSAGE = "Your message was saved, but the agent did not receive it. Send it again."
 _ROUTING_READY_TIMEOUT_SEC = 30.0
 _REACTION_TURN_SETTLE_SEC = 0.5
+_ADMIN_CHANGE_RESUME_SETTLE_SEC = 120.0
+_ADMIN_CHANGE_RESUME_POLL_SEC = 0.25
 _REACTION_TURN_STALL_SEC = 60.0
 _CRASH_LOG_KINDS = frozenset(
     {
@@ -859,7 +864,14 @@ def vertex_background_env(llm_provider: str) -> dict[str, str]:
 def copilot_runner_policy(
     agent_id: str | None, *, surface: str = "web", session_id: str | None = None, config: Any = None
 ) -> dict[str, Any]:
-    from app.chat.copilot_policy import ANTHROPIC_WIRE, current_model_policy, current_routing_policy, purpose_for
+    from app.chat.copilot_policy import (
+        ANTHROPIC_WIRE,
+        copilot_pin,
+        current_model_policy,
+        current_routing_policy,
+        purpose_for,
+    )
+    from app.chat.copilot_providers import configured_models
     from src.repositories import agents_repo, chat_session_repo
 
     if session_id is not None and surface == Surface.API.value:
@@ -875,6 +887,7 @@ def copilot_runner_policy(
         from app.chat.copilot_choice import effective_agent
 
         pinned = (effective_agent(agent, chat_session_repo().get_session(session_id), config) or {}).get("model")
+    pinned = copilot_pin(pinned, configured_models())
     selected = current_model_policy(purpose=purpose_for(surface), pinned_model=pinned, config=config)
     policy: dict[str, Any] = selected.as_dict()
     automatic = current_routing_policy(config) if not pinned and selected.wire == ANTHROPIC_WIRE else None
@@ -3948,7 +3961,8 @@ class ChatManager:
             ):
                 return False
             await asyncio.to_thread(agent_conversation_repo().start_segment, chat_id, total)
-            write_audit(
+            await asyncio.to_thread(
+                write_audit,
                 user_email=session.user_email,
                 action="chat.session_segment_renewed",
                 details={
@@ -5491,7 +5505,6 @@ class ChatManager:
             and not is_action_mode_session(session)
             and not getattr(session, "channel_thread_id", None)
             and session.sandbox_id is None
-            and not session_path.exists()
             and not session_path.is_symlink()
             and early_admission.enabled(self._config)
             and copilot_enabled(self._config)
@@ -5950,15 +5963,32 @@ class ChatManager:
             "turn_id": view.get("turn_id"),
         }
 
-    def _admin_change_frames_for(self, live: LiveSession, change_id: str) -> list[dict]:
+    def _admin_change_row_for(self, live: LiveSession, change_id: str) -> dict | None:
         from src.repositories import chat_admin_changes_repo
 
         row = chat_admin_changes_repo().get(change_id)
         if row is None or str(row.get("chat_session_id")) != live.chat_id:
-            return []
+            return None
         if str(row.get("user_id")) != self._admin_change_owner_id(live):
-            return []
-        return [self._admin_change_frame(row, datetime.now(UTC))]
+            return None
+        return row
+
+    def _admin_change_frames_for(self, live: LiveSession, change_id: str) -> list[dict]:
+        row = self._admin_change_row_for(live, change_id)
+        return [] if row is None else [self._admin_change_frame(row, datetime.now(UTC))]
+
+    @staticmethod
+    def _parked_admin_changes_left(chat_id: str, user_id: str) -> bool:
+        from app.chat import admin_changes
+        from src.repositories import chat_admin_changes_repo
+
+        now = datetime.now(UTC)
+        return any(
+            row.get("policy") == "ask"
+            and row.get("expires_at") is None
+            and admin_changes.effective_state(row, now) in ("pending", "approved")
+            for row in chat_admin_changes_repo().list_for_session(chat_id, user_id)
+        )
 
     def _admin_state_for_attach(self, live: LiveSession) -> list[dict]:
         from app.auth.admin_gate import chat_admin_writes_on
@@ -6014,10 +6044,105 @@ class ChatManager:
                 await sink.send_json(stamp_frame(live.chat_id, frame))
 
     async def _deliver_admin_change(self, live: LiveSession, change_id: str) -> None:
+        from app.chat import admin_changes
+
         if not change_id or live.surface != Surface.WEB.value:
             return
-        for frame in await asyncio.to_thread(self._admin_change_frames_for, live, change_id):
-            await self._broadcast(live, frame, only_to=live.user_email)
+        row = await asyncio.to_thread(self._admin_change_row_for, live, change_id)
+        if row is None:
+            return
+        now = datetime.now(UTC)
+        await self._broadcast(live, self._admin_change_frame(row, now), only_to=live.user_email)
+        if row.get("policy") != "ask" or row.get("expires_at") is not None:
+            return
+        state = admin_changes.effective_state(row, now)
+        if state == "pending":
+            await self._park_admin_change(live, row)
+        elif state in admin_change_outcomes.DECIDED and row.get("state_reason") != admin_changes.SUPERSEDED:
+            self._queue_admin_change_resume(live)
+
+    async def _park_admin_change(self, live: LiveSession, row: dict) -> None:
+        if (
+            getattr(self._config, "harness", "") != "copilot"
+            or not live.turn_in_flight
+            or live.handle is None
+            or self._streams_turns(live)
+            or (row.get("turn_id") and row["turn_id"] != live.turn_id)
+        ):
+            return
+        payload = json.dumps({"type": "admin_change_park", "request_id": row["id"]}) + "\n"
+        handle = live.handle
+        try:
+            async with live._stdin_lock:
+                handle.stdin.write(payload.encode("utf-8"))
+                await asyncio.wait_for(handle.stdin.drain(), timeout=_STDIN_DELIVERY_TIMEOUT_S)
+        except Exception:
+            logger.warning("admin change park for %s could not be written to the sandbox", live.chat_id, exc_info=True)
+
+    def _queue_admin_change_resume(self, live: LiveSession) -> None:
+        if self._shutting_down or self._live.get(live.chat_id) is not live:
+            return
+        name = "admin-change-resume:" + live.chat_id
+        for finished in [task for task in live.tasks if task.get_name() == name and task.done()]:
+            live.tasks.remove(finished)
+        if not any(task.get_name() == name for task in live.tasks):
+            live.tasks.append(asyncio.create_task(self._admin_change_resume_when_settled(live), name=name))
+
+    async def _admin_change_resume_when_settled(self, live: LiveSession) -> None:
+        deadline = time.monotonic() + _ADMIN_CHANGE_RESUME_SETTLE_SEC
+        while live.turn_in_flight or live.turns_undone:
+            if time.monotonic() >= deadline or self._live.get(live.chat_id) is not live:
+                return
+            await asyncio.sleep(_ADMIN_CHANGE_RESUME_POLL_SEC)
+        try:
+            await self._start_admin_change_resume_turn(live)
+        except Exception as exc:
+            logger.info("chat %s: admin change resume turn not started (%s)", live.chat_id, exc)
+
+    async def _start_admin_change_resume_turn(self, live: LiveSession) -> None:
+        chat_id = live.chat_id
+        if (
+            self._live.get(chat_id) is not live
+            or self._shutting_down
+            or getattr(self._config, "harness", "") != "copilot"
+            or live.surface != Surface.WEB.value
+            or live.state not in (SessionState.ACTIVE, SessionState.PAUSED)
+            or live.fenced
+            or live.quiescing
+            or live.turn_in_flight
+            or live.turns_undone
+            or live.pending_approvals
+            or live.pending_questions
+            or live.pending_confirmation is not None
+            or getattr(live, "channel_seat", False)
+            or self._streams_turns(live)
+        ):
+            return
+        owner_id = await asyncio.to_thread(self._admin_change_owner_id, live)
+        if owner_id is None or await asyncio.to_thread(self._parked_admin_changes_left, chat_id, owner_id):
+            return
+        untold, _note = await asyncio.to_thread(
+            admin_change_outcomes.outcomes_turn, chat_id, owner_id, dict(live.admin_change_outcomes_told)
+        )
+        if not untold:
+            return
+        sender = live.user_email
+        await self._refuse_if_job_session_busy(chat_id, None)
+        await self._refuse_revoked_main_conversation(chat_id)
+        async with asyncio.timeout(_ROUTING_READY_TIMEOUT_SEC), self._get_session_lock(chat_id):
+            if await self._ensure_live_locked(chat_id) is not live:
+                return
+        if live.handle is None or live.state != SessionState.ACTIVE or live.turn_in_flight or live.turns_undone:
+            return
+        await self._durable.verify_dispatchable(live)
+        reserved = await self._enforce_concurrency_cap_on_resume(sender, chat_id, live)
+        try:
+            if _turn_gated(live):
+                await self._companion_gate(chat_id, sender, live, stage="turn")
+            await self._deliver_local_user_message(live, admin_change_outcomes.RESUME_PROMPT, sender_email=sender)
+        finally:
+            if reserved:
+                self._release_resume_reservation(chat_id)
 
     def _outside_content_marks(self, live: LiveSession) -> list[dict]:
         from app.chat.outside_observer import outside_content_checks_on
@@ -8851,6 +8976,8 @@ class ChatManager:
                 live.prompt_free_approvals.discard(frame.get("request_id"))
                 if frame.get("decision") in ("allow", "allow_session"):
                     continue
+            if frame.get("type") == "approval_request":
+                await self._push.classify_card(live, frame)
             if frame.get("type") == "approval_request" and frame.get("durable") and self._streams_turns(live):
                 frame["timeout_seconds"] = int(self._config.approval_timeout_seconds)
             if frame.get("type") == "approval_request":
@@ -10461,6 +10588,7 @@ class ChatManager:
         turn_id: str | None = None,
         sender_email: str | None = None,
         response_format: dict | None = None,
+        presentation: str | None = None,
         continuation_note: str = "",
         pending_admission: dict[str, Any] | None = None,
         approval_resume: dict[str, str] | None = None,
@@ -10539,6 +10667,8 @@ class ChatManager:
         )
         if approval_resume is None:
             await self._supersede_parked_approvals(live)
+            if reaction_keys is None:
+                await self._supersede_parked_admin_changes(live)
         original_text = text
         standing_session: Any = None
         standing_version: str | None = None
@@ -10641,6 +10771,8 @@ class ChatManager:
                 # The turn id rides the frame so a turn-targeted cancel can
                 # name a turn the runner has queued rather than started.
                 wire_text = text if approval_resume is not None else await self._text_with_voice_handoff(live, text)
+                if approval_resume is None and (rails := presentation_turn_note(presentation)):
+                    wire_text = f"{rails}{wire_text}"
                 if continuation_note:
                     wire_text = f"{continuation_note}\n{wire_text}"
                 if approval_resume is None:
@@ -10704,6 +10836,8 @@ class ChatManager:
                 if reaction_keys is not None:
                     live.reaction_turns[queued_turn_id] = ""
                 stdin.write(payload.encode("utf-8"))
+                if approval_resume is not None:
+                    mark_accepted(live.chat_id, str(approval_resume.get("request_id") or ""))
                 await live.handle.stdin.drain()
                 if standing_version is not None:
                     live.standing_instructions_version = standing_version
@@ -11074,6 +11208,7 @@ class ChatManager:
                         "answered_from": answered_from,
                     },
                 )
+                mark_accepted(chat_id, request_id)
             except inbound.InboundPublishFailed:
                 # Same posture as the cross-gateway kill path below: a
                 # coordination hiccup must not escape into the caller's
@@ -11543,6 +11678,18 @@ class ChatManager:
             self._card_answers.card_closed(live.chat_id, request_id)
         if parked:
             self._publish_status(live)
+
+    async def _supersede_parked_admin_changes(self, live: LiveSession) -> None:
+        from app.chat import admin_changes
+
+        if live.surface != Surface.WEB.value or getattr(self._config, "harness", "") != "copilot":
+            return
+        try:
+            owner_id = await asyncio.to_thread(self._admin_change_owner_id, live)
+            if owner_id is not None:
+                await asyncio.to_thread(admin_changes.supersede_parked, live.chat_id, owner_id)
+        except Exception:
+            logger.warning("parked admin changes not superseded for %s", live.chat_id, exc_info=True)
 
     async def _companion_continuation_allowed(self, live: LiveSession, sender_email: str | None) -> bool:
         """Whether an affirmative approval / question answer may continue a
@@ -12576,6 +12723,7 @@ class ChatManager:
             async with live._stdin_lock:
                 mark_sending(live.chat_id, request_id)
                 live.handle.stdin.write(payload.encode("utf-8"))
+                mark_accepted(live.chat_id, request_id)
                 await live.handle.stdin.drain()
 
         try:
@@ -12754,6 +12902,7 @@ class ChatManager:
                         "answered_from": answered_from,
                     },
                 )
+                mark_accepted(chat_id, request_id)
             except inbound.InboundPublishFailed:
                 logger.warning(
                     "cross-gateway question answer for %s could not be published (owner %s); "
@@ -12799,6 +12948,7 @@ class ChatManager:
             async with live._stdin_lock:
                 mark_sending(live.chat_id, request_id)
                 live.handle.stdin.write(payload.encode("utf-8"))
+                mark_accepted(live.chat_id, request_id)
                 await live.handle.stdin.drain()
 
         try:
@@ -12938,6 +13088,7 @@ class ChatManager:
         reply_origin: dict | None = None,
         sender_agent_id: str | None = None,
         sender_session_id: str | None = None,
+        presentation: str | None = None,
     ) -> None:
         """Hand a user message to whichever gateway actually owns
         ``chat_id`` (wave-2F task 4) instead of delivering it locally.
@@ -12977,6 +13128,7 @@ class ChatManager:
             reply_origin=reply_origin,
             sender_agent_id=sender_agent_id,
             sender_session_id=sender_session_id,
+            presentation=presentation,
             **({"response_format": response_format} if response_format is not None else {}),
         )
 
@@ -13301,6 +13453,7 @@ class ChatManager:
                             # the turn is treated as unattributed rather
                             # than attributed to the owner.
                             sender_email=entry.get("sender"),
+                            presentation=presentation_parse(entry.get("presentation")),
                             **(
                                 {"response_format": entry["response_format"]}
                                 if entry.get("response_format") is not None
@@ -13503,6 +13656,12 @@ class ChatManager:
         if applied:
             await self.publish_admitted_turn_state(chat_id, row["turn_id"])
 
+    async def _renew_segment_before_dispatch(self, chat_id: str) -> None:
+        try:
+            await self.renew_conversation_segment(chat_id)
+        except Exception:
+            logger.warning("segment renewal before pending dispatch failed for %s", chat_id, exc_info=True)
+
     async def _dispatch_pending_chat(self, chat_id: str) -> None:
         repo = chat_turns_repo()
         rows = await asyncio.to_thread(repo.list_pending_turns, chat_id)
@@ -13513,6 +13672,7 @@ class ChatManager:
             with contextlib.suppress(inbound.InboundPublishFailed):
                 await inbound.publish_pending_wake(chat_id)
             return
+        renewal_tried = False
         for row in rows:
             if self._shutting_down:
                 return
@@ -13521,6 +13681,9 @@ class ChatManager:
                 await self._settle_pending_refusal(chat_id, row, reason)
                 continue
             deadline = datetime.fromisoformat(row["admission_payload"]["start_deadline_at"])
+            if not renewal_tried:
+                renewal_tried = True
+                await self._renew_segment_before_dispatch(chat_id)
             try:
                 try:
                     async with asyncio.timeout(max((deadline - datetime.now(UTC)).total_seconds(), 0.0)):
@@ -13579,6 +13742,7 @@ class ChatManager:
         reply_origin: dict | None = None,
         sender_agent_id: str | None = None,
         sender_session_id: str | None = None,
+        presentation: str | None = None,
     ) -> None:
         """Deliver ``text`` to ``chat_id``'s runner, forwarding to the owning
         gateway if this process doesn't host the session (wave-2F task 4).
@@ -13737,6 +13901,7 @@ class ChatManager:
                             reply_origin=reply_origin,
                             sender_agent_id=sender_agent_id,
                             sender_session_id=sender_session_id,
+                            presentation=presentation,
                             **({"response_format": response_format} if response_format is not None else {}),
                         )
                         # The same-process dedup fallback the claim fails
@@ -13893,6 +14058,7 @@ class ChatManager:
                     message_id=message_id,
                     turn_id=turn_id,
                     sender_email=sender,
+                    presentation=presentation,
                     **({"response_format": response_format} if response_format is not None else {}),
                 )
             except ChatShuttingDown:
@@ -16141,6 +16307,20 @@ def record_cap_refusal(harness: str, sender: str, chat_id: str, cap: float, spen
         logger.warning("daily-cap refusal for chat %s was not recorded", chat_id, exc_info=True)
 
 
+async def _tokens_over_session_budget(repo: ChatRepository, config: ChatConfig, chat_id: str) -> int | None:
+    if config.max_session_tokens <= 0:
+        return None
+    session_tokens = await asyncio.to_thread(repo.session_total_tokens, chat_id)
+    if session_tokens < config.max_session_tokens:
+        return None
+    session = await asyncio.to_thread(repo.get_session, chat_id)
+    if session is not None and session.agent_thread in ("main", "topic"):
+        return None
+    if session is not None and session.profile == WORKFLOW_DESIGNER_SLUG:
+        session_tokens -= session.thread_segment_token_base
+    return session_tokens if session_tokens >= config.max_session_tokens else None
+
+
 async def enforce_sender_limits(
     repo: ChatRepository,
     config: ChatConfig,
@@ -16194,24 +16374,17 @@ async def enforce_sender_limits(
     # call, and nothing but this knob bounds the sum, so the refusal must
     # say "budget", never read as a context overflow the engine should have
     # compacted away (TCRD-291). ``0`` disables the cap.
-    if config.max_session_tokens > 0:
-        session_tokens = await asyncio.to_thread(repo.session_total_tokens, chat_id)
-        if session_tokens >= config.max_session_tokens:
-            segment = await asyncio.to_thread(repo.get_session, chat_id)
-            if segment is not None and (
-                segment.agent_thread in ("main", "topic") or segment.profile == WORKFLOW_DESIGNER_SLUG
-            ):
-                session_tokens -= segment.thread_segment_token_base
-        if session_tokens >= config.max_session_tokens:
-            if on_limit is not None:
-                await on_limit(
-                    {
-                        "type": "error",
-                        "kind": "max_session_tokens",
-                        "message": session_token_budget_message(session_tokens, config.max_session_tokens),
-                    }
-                )
-            raise RuntimeError("max_session_tokens_exhausted")
+    session_tokens = await _tokens_over_session_budget(repo, config, chat_id)
+    if session_tokens is not None:
+        if on_limit is not None:
+            await on_limit(
+                {
+                    "type": "error",
+                    "kind": "max_session_tokens",
+                    "message": session_token_budget_message(session_tokens, config.max_session_tokens),
+                }
+            )
+        raise RuntimeError("max_session_tokens_exhausted")
     # Per-user message-rate cap keyed on the SENDER (SR-10), enforced via
     # a coordination-backend fixed-window counter (see _msg_window_key) —
     # atomic incr-then-compare: this attempt is unconditionally counted
@@ -16508,6 +16681,7 @@ async def produce_inbound_user_message(
     reply_origin: dict | None = None,
     sender_agent_id: str | None = None,
     sender_session_id: str | None = None,
+    presentation: str | None = None,
 ) -> None:
     """Thin-producer forward: enforce limits, persist the user message, emit
     telemetry, and publish to the ``chat-in:{chat_id}`` stream — the
@@ -16651,6 +16825,7 @@ async def produce_inbound_user_message(
             sender=sender,
             **({"sender_agent": await _sender_agent_view(sender_agent_id)} if sender_agent_id else {}),
             **({"response_format": response_format} if response_format is not None else {}),
+            **({"presentation": presentation} if presentation is not None else {}),
         )
     except inbound.InboundPublishFailed as e:
         # Callers (the Slack bot) catch this type specifically, so it keeps

@@ -1726,7 +1726,7 @@ The operating system a coding-agent client reports with its telemetry (`os.type`
 _Avoid_: platform, device
 
 **Claude account**:
-The Claude account a Claude Code session ran under, kept on the session as `claude_account`: `enterprise_org` (the company's Claude Enterprise organization, named in `session_telemetry.enterprise_organization_ids`), `other_account` (any other Claude organization, such as a personal subscription), or `no_account` (an API key, Bedrock or Vertex). An empty value means the session is not labelled: it arrived before the label existed, came as an upload, ran in another tool, its client was signed in but reported no organization, or no Enterprise organization is set.
+The Claude account a Claude Code session ran under, kept on the session as `claude_account`: `enterprise_org` (the company's Claude Enterprise organization, named in `session_telemetry.enterprise_organization_ids`), `other_account` (any other Claude organization, such as a personal subscription), or `no_account` (an API key, Bedrock or Vertex). An empty value means the session is not labelled: it arrived before the label existed, came as an upload, ran in another tool, its client was signed in but reported no organization, or no Enterprise organization is set. The Activity center also counts the different Claude organizations a person's sessions reported in a period (**Different Claude organizations**), without showing their ids.
 _Avoid_: license type, seat type, plan
 
 **Folder Fingerprint**:
@@ -2321,8 +2321,10 @@ How a chat answer with one headline number is shown: the answer in one sentence,
 _Avoid_: KPI card, answer tile, business mode
 
 **Reaction**:
-An emoji a person puts on one bubble of an agent's message in a web chat, from a fixed set. When the conversation is idle, a new reaction starts a short turn: the agent does what it offered when the reaction says yes, and otherwise stays silent. Reactions it has not seen yet, and taken-back ones, reach it at the start of its next turn. A 👍 or 👎 also records the answer's rating.
-_Avoid_: Like, vote, thumbs (for the reaction itself)
+A one-click response a person puts on something another participant said, one per person and target: picking the same one again takes it back, picking another replaces it.
+In a web chat: an emoji from a fixed set on one bubble of an agent's message. When the conversation is idle, a new reaction starts a short turn in which the agent does what it offered when the reaction says yes and otherwise stays silent; reactions it has not seen yet, and taken-back ones, reach it at the start of its next turn. A 👍 or 👎 also records the answer's rating.
+On an artifact comment or reply: thumbs up, thumbs down or a heart, given by anyone who may reply there and never on their own comment. Each shows its count and the names of the people behind it, and nobody is notified.
+_Avoid_: Like, vote
 
 **Reply**:
 A person's message that quotes one bubble of an agent's earlier message, so the agent reads it as an answer to that bubble rather than to its latest message.
@@ -2409,7 +2411,7 @@ The record of what one agent run said and did: its messages in order, each tool 
 _Avoid_: Run log, run history (that is the list of runs), conversation export (that is a whole chat)
 
 **Agent Conversation**:
-A person's one lasting conversation with one agent, kept with its full history and reached again every time they talk to that agent. Each person has their own with each agent they can run, and it is private to them: the agent's owner cannot read it. It cannot be archived, deleted or opened to another person. Its sandbox is renewed between turns when a time or token limit is reached, while the transcript and the person's allowances carry on. Exists only where agent conversations are turned on.
+A person's one lasting conversation with one agent, kept with its full history and reached again every time they talk to that agent. Each person has their own with each agent they can run, and it is private to them: the agent's owner cannot read it. It cannot be archived, deleted or opened to another person. Its sandbox is renewed between turns when a time or token limit is reached, while the transcript and the person's allowances carry on. Exists only where agent conversations are turned on. The iPhone app lists a person's agents and these conversations under its **Team** tab.
 _Avoid_: Thread on its own (a Channel Thread is the lasting conversation inside a Chat Channel), main chat, agent chat, session (a session is one chat's runtime, an Agent Conversation outlives many), topic (what a conversation is about)
 
 **Agent Topic**:
@@ -2978,7 +2980,7 @@ Where chat sends its Claude calls: chat's own Anthropic key, the server's worklo
 _Avoid_: Claude credential, Anthropic provider
 
 **Named Provider**:
-An AI provider an admin adds by name next to the Main Provider, listing the models it serves; a Model Route or Model Tier that names one of those models runs there, with that provider's own key, and so do the conversations of an agent on the Copilot chat engine that pins one of them. Saving one whose company or endpoint the instance does not already use is acknowledged as a new subprocessor for customer data.
+An AI provider an admin adds by name next to the Main Provider, listing the models it serves; a Model Route or Model Tier that names one of those models runs there, with that provider's own key, and so do the conversations of an agent on the Copilot chat engine that pins one of them. An “Other compatible service” one can also be picked to serve the embedding model or the re-ranking model of search, and may then list no models. Saving one whose company or endpoint the instance does not already use is acknowledged as a new subprocessor for customer data.
 _Avoid_: secondary provider, extra provider, provider profile
 
 **LLM Gateway**:

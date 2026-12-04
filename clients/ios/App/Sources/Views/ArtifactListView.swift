@@ -154,6 +154,7 @@ struct ArtifactListView: View {
     .toolbar {
       AccountToolbar(session: session, confirmingSignOut: $confirmingSignOut, signingOut: signingOut)
     }
+    .floatingAgnes()
   }
 
   private var column: ListColumn {

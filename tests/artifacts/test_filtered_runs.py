@@ -999,6 +999,7 @@ def _freeze_direct_clocks(monkeypatch) -> None:
         for attr, value in (("datetime", _FrozenClock), ("time", frozen)):
             if hasattr(module, attr):
                 monkeypatch.setattr(module, attr, value)
+    monkeypatch.setattr("src.artifacts.reader_filters._today", lambda: _FrozenClock.now().date())
 
 
 def _direct_admissions() -> int:
@@ -1149,6 +1150,53 @@ _DIRECT_GOLDEN = {
 }
 
 
+class _NoLedger:
+    def __init__(self, inner) -> None:
+        self._inner = inner
+        self.touched: list[str] = []
+
+    def _check(self, key) -> None:
+        from src.artifacts.ledger_access import LEDGER_PREFIXES
+
+        if str(key).startswith((*LEDGER_PREFIXES, "artfr")):
+            self.touched.append(str(key))
+
+    def kv_get(self, key):
+        self._check(key)
+        return self._inner.kv_get(key)
+
+    def kv_get_many(self, keys):
+        for key in keys:
+            self._check(key)
+        return self._inner.kv_get_many(keys)
+
+    def kv_set(self, key, value, **kwargs):
+        self._check(key)
+        return self._inner.kv_set(key, value, **kwargs)
+
+    def kv_delete(self, key):
+        self._check(key)
+        return self._inner.kv_delete(key)
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+
+def _forbid_ledger(live, monkeypatch) -> _NoLedger:
+    from src.artifacts.filtered_runs import FilteredRuns
+
+    def refused(*args, **kwargs):
+        raise AssertionError("a migrated agent read touched the per-reader ledger or the filtered-run store")
+
+    for method in ("snapshot", "refresh_viewer", "_viewer_cached"):
+        monkeypatch.setattr(live, method, refused)
+    for method in ("_load", "_save", "admit", "result"):
+        monkeypatch.setattr(FilteredRuns, method, refused)
+    guard = _NoLedger(live.cache)
+    live.cache = guard
+    return guard
+
+
 @pytest.fixture
 def direct_switch(monkeypatch):
     from app import switches
@@ -1280,3 +1328,441 @@ def test_a_metrics_definition_names_it_by_id_and_a_size_refusal_is_never_labelle
     assert refused.answer["error"]["code"] == "result_too_large"
     assert "verification" not in refused.answer and "rows" not in refused.answer
     assert refused.meta.verification == {"status": "unverified", "reason": "refused"}
+
+
+def _agent_request():
+    from types import SimpleNamespace
+
+    return SimpleNamespace(state=SimpleNamespace(token_payload={}, chat_session_id=None))
+
+
+def _no_hold(monkeypatch) -> None:
+    from src.artifacts import code_review
+
+    monkeypatch.setattr(code_review, "request_current_review", lambda artifact, version: None)
+    monkeypatch.setattr(code_review, "viewer_hold", lambda artifact, number, repo=None, schedule=True: None)
+
+
+def _agent_variant(runs, pub, filters=None, *, name=NAME, params=None, cancel=None, user=VIEWER):
+    from src.artifacts import agent_access
+    from src.artifacts.compute import HttpOrigin
+
+    return agent_access.run_variant(
+        pub,
+        name,
+        filters=filters,
+        time_range=None,
+        params=params,
+        level="read",
+        viewer=user,
+        origin=HttpOrigin(_agent_request()),
+        live=runs.live,
+        cancel=cancel,
+    )
+
+
+def _agent_open(live, pub, name=NAME):
+    from src.artifacts import agent_access
+    from src.artifacts.compute import HttpOrigin
+
+    request = _agent_request()
+    return agent_access.read_query(
+        pub,
+        name,
+        level="read",
+        viewer=dict(VIEWER),
+        policy=agent_access.FRESH_WHEN_ENABLED,
+        origin=HttpOrigin(request),
+        http_request=request,
+        live=live,
+    )
+
+
+def _variant_counts(repos, pub) -> tuple[int, int, int]:
+    from src.artifacts.compute import DIRECT_VARIANTS_COUNTER
+
+    now = datetime.now(UTC)
+    day, hour = now.strftime("%Y-%m-%d"), now.strftime("%Y-%m-%dT%H")
+    read = repos["pub"].read_counter
+    return (
+        read(DIRECT_VARIANTS_COUNTER, f"{pub['id']}:u2", day),
+        read("filtered_runs_identity", "u2", hour),
+        read("filtered_runs", pub["id"], hour),
+    )
+
+
+@pytest.mark.parametrize("state", ["verified", "verified_narrowed", "data_too_old", "provenance_unknown", "lapsed"])
+def test_r7_an_agent_read_carries_the_label_the_reader_hosts_direct_line_carries(
+    svc, repos, metrics, runs, runner, sync_states, monkeypatch, direct_switch, state
+):
+    from app.api.artifacts_models import ArtifactQueryResult
+    from app.artifacts.reader_auth import DataContext
+    from src.artifacts import compute
+
+    _no_hold(monkeypatch)
+    metrics["approve"](max_age_s=60 if state == "data_too_old" else 3600)
+    pub = _artifact(svc, repos, mode="viewer", queries=[dict(ENTRY)])
+    if state == "verified_narrowed":
+        runner.default = FakeResult(row_scope={"policied_tables": ["subs_tbl"]})
+    if state == "provenance_unknown":
+        sync_states.states.clear()
+    if state == "lapsed":
+        metrics["approvals"].revoke_active(METRIC_ID, "u1", "wrong")
+    verified = DataContext(
+        artifact=pub, user=dict(VIEWER), level="read", claims={"ver": pub["head_version"]}, current_version=1
+    )
+    line = compute.ArtifactCompute(runs.live).compute_one(
+        compute.ComputeContext.for_reader(verified, _agent_request()), NAME, purpose="open"
+    )
+    agent = _agent_open(runs.live, pub)
+    ArtifactQueryResult.model_validate(agent)
+    shown = agent["verification"]
+    assert (shown["status"], shown["reason"]) == (line.meta.verification["status"], line.meta.verification["reason"])
+    if state == "lapsed":
+        assert shown["status"] == "lapsed" and agent["rows"] == [] and agent["error"]
+        return
+    wire = line.answer["verification"]
+    unlike = ("checked_at",)
+    assert {k: v for k, v in shown.items() if k not in unlike} == {k: v for k, v in wire.items() if k not in unlike}
+    assert agent["rows"] == line.answer["rows"]
+    assert agent["as_of"] == (wire.get("data_as_of") or agent["refreshed_at"])
+
+
+def test_r10_a_filtered_agent_run_answers_at_once_and_its_key_never_reads_back_older_rows(
+    svc, repos, metrics, runs, runner, monkeypatch, direct_switch
+):
+    from app.api.artifacts_models import ArtifactFilteredRun
+    from src.artifacts import agent_access
+
+    _no_hold(monkeypatch)
+    pub = _filterable_artifact(svc, repos, metrics, mode="viewer")
+    _status, legacy, plan = runs.admit(
+        pub, NAME, {"country": ["CZ"]}, None, viewer=VIEWER, reader=VIEWER, requested_by="u2"
+    )
+    runner.default = FakeResult(rows=[[42]])
+    fresh = _agent_variant(runs, pub, {"country": ["CZ"]})
+    ArtifactFilteredRun.model_validate(fresh)
+    assert (fresh["status"], fresh["rows"], fresh["run_key"]) == (
+        "ready",
+        [[42]],
+        agent_access.FRESH_RUN_PREFIX + plan.run_key,
+    )
+    assert fresh["filters"] == legacy["filters"] and fresh["computed_at"]
+    assert fresh["verification"]["status"] == legacy["verification"]["status"]
+    assert not {"result_url", "expires_at", "result_id", "max_wait_s"} & fresh.keys()
+    kept = runs.result(pub, NAME, plan.run_key, viewer=VIEWER, reader=VIEWER)
+    assert kept["status"] == "ready" and kept["rows"] == legacy["rows"] != fresh["rows"]
+    with pytest.raises(ArtifactError) as unknown:
+        runs.result(pub, NAME, fresh["run_key"], viewer=VIEWER, reader=VIEWER)
+    assert unknown.value.code == "run_not_found"
+    runner.results[runner.calls[-1]["sql"]] = RuntimeError("warehouse down")
+    failed = _agent_variant(runs, pub, {"country": ["CZ"]})
+    ArtifactFilteredRun.model_validate(failed)
+    assert (failed["status"], failed["error_code"]) == ("failed", "query_failed")
+    assert failed["error"] and "rows" not in failed and failed["result_duration_ms"] is None
+    assert failed["filters"] == fresh["filters"] and failed["computed_at"]
+
+
+@pytest.mark.parametrize("case", ["filter_not_allowed", "no_filters", "busy", "slots", "quota"])
+def test_r8_a_filtered_agent_run_refused_before_it_runs_is_an_http_error_and_costs_nothing(
+    svc, repos, metrics, runs, runner, limits, monkeypatch, direct_switch, case
+):
+    from app.artifacts.viewer_refresh_runs import MAX_ACTIVE_PER_READER
+    from src.artifacts import compute
+    from src.artifacts.live_data import _ViewerQueryBusy
+
+    _no_hold(monkeypatch)
+    pub = _filterable_artifact(svc, repos, metrics, mode="viewer")
+    filters = (
+        {"region": ["EMEA"]} if case == "filter_not_allowed" else None if case == "no_filters" else {"country": ["CZ"]}
+    )
+    held: list[str] = []
+    if case == "busy":
+        held = [compute.admit("u2") for _ in range(MAX_ACTIVE_PER_READER)]
+    if case == "slots":
+
+        def busy(*args, **kwargs):
+            raise _ViewerQueryBusy(4, 60)
+
+        monkeypatch.setattr(compute._VIEWER_QUERY_SLOTS, "hold", busy)
+    if case == "quota":
+        limits["max_filtered_runs_per_identity_per_hour"] = 1
+        _agent_variant(runs, pub, {"country": ["DE"]})
+        runner.calls.clear()
+    before = _variant_counts(repos, pub)
+    try:
+        with pytest.raises(ArtifactError) as refused:
+            _agent_variant(runs, pub, filters)
+    finally:
+        for admission in held:
+            compute.release(admission)
+    assert (refused.value.status, refused.value.code) == {
+        "filter_not_allowed": (403, "filter_not_allowed"),
+        "no_filters": (422, "no_filters"),
+        "busy": (429, "direct_open_busy"),
+        "slots": (503, "query_slots_busy"),
+        "quota": (429, "filtered_runs_quota_exhausted"),
+    }[case]
+    if case != "slots":
+        assert _variant_counts(repos, pub) == before and runner.calls == []
+    assert compute.admitted() == 0
+
+
+def test_r9_agent_variants_keep_the_artifact_wide_hourly_limit(
+    svc, repos, metrics, runs, runner, limits, monkeypatch, direct_switch
+):
+    _no_hold(monkeypatch)
+    limits["max_filtered_runs_per_hour"] = 2
+    pub = _filterable_artifact(svc, repos, metrics, mode="viewer")
+    assert _agent_variant(runs, pub, {"country": ["CZ"]})["status"] == "ready"
+    runs.admit(pub, NAME, {"country": ["DE"]}, None, viewer=VIEWER, reader=VIEWER, requested_by="u2")
+    with pytest.raises(ArtifactError) as capped:
+        _agent_variant(runs, pub, {"country": ["FR"]})
+    assert (capped.value.status, capped.value.code) == (429, "filtered_runs_quota_exhausted")
+    assert _variant_counts(repos, pub)[2] == 2 and len(runner.calls) == 2
+
+
+def test_r13_a_filtered_agent_run_touches_no_ledger_and_no_filtered_run_store(
+    svc, repos, metrics, runs, runner, monkeypatch, direct_switch
+):
+    _no_hold(monkeypatch)
+    pub = _filterable_artifact(svc, repos, metrics, mode="viewer")
+    guard = _forbid_ledger(runs.live, monkeypatch)
+    assert _agent_variant(runs, pub, {"country": ["CZ"]})["status"] == "ready"
+    assert guard.touched == []
+
+
+def test_r14_an_abandoned_filtered_run_frees_its_slot_and_a_retry_costs_again(
+    svc, repos, metrics, runs, runner, monkeypatch, direct_switch
+):
+    from src.artifacts import compute
+    from src.artifacts.live_data import _VIEWER_QUERY_SLOTS
+
+    _no_hold(monkeypatch)
+    pub = _filterable_artifact(svc, repos, metrics, mode="viewer")
+    from tests.artifacts.test_compute import _leave_after_admission
+
+    cancel = _leave_after_admission(monkeypatch)
+    with pytest.raises(ArtifactError) as abandoned:
+        _agent_variant(runs, pub, {"country": ["CZ"]}, cancel=cancel)
+    assert abandoned.value.code == "compute_cancelled" and runner.calls == []
+    assert compute.admitted() == 0 and _VIEWER_QUERY_SLOTS.total_held() == 0
+    assert _variant_counts(repos, pub)[2] == 0
+    assert _agent_variant(runs, pub, {"country": ["CZ"]})["status"] == "ready"
+    assert _variant_counts(repos, pub) == (2, 2, 1)
+
+
+@pytest.mark.parametrize("change", ["table_access", "owner_policy"])
+def test_r15_access_removed_while_a_filtered_agent_run_runs_sends_no_rows(
+    svc, repos, metrics, runs, runner, access, monkeypatch, direct_switch, change
+):
+    _no_hold(monkeypatch)
+    pub = _filterable_artifact(svc, repos, metrics, mode="viewer")
+    plain_run = runner.run
+
+    def run(sql, **kwargs):
+        if change == "table_access":
+            access.denied.add(("u2", "subs_tbl"))
+        else:
+            metrics["policies"].set_filter_policy(METRIC_ID, [], False, "u1")
+        return plain_run(sql, **kwargs)
+
+    monkeypatch.setattr(runner, "run", run)
+    answered = _agent_variant(runs, pub, {"country": ["CZ"]})
+    assert answered["status"] == "failed" and "rows" not in answered
+    assert answered["error_code"] == ("access_denied" if change == "table_access" else "filter_not_allowed")
+
+
+def test_r1_with_the_switch_off_a_filtered_agent_run_takes_the_kept_path(
+    svc, repos, metrics, runs, runner, monkeypatch
+):
+    from src.artifacts.filtered_runs import FilteredRuns
+
+    _no_hold(monkeypatch)
+    pub = _filterable_artifact(svc, repos, metrics, mode="viewer")
+
+    def planned(*args, **kwargs):
+        raise AssertionError("the switch is off; the agent run must not plan a fresh run")
+
+    monkeypatch.setattr(FilteredRuns, "plan", planned)
+    assert _agent_variant(runs, pub, {"country": ["CZ"]}) is None
+    assert runner.calls == [] and _variant_counts(repos, pub) == (0, 0, 0)
+
+
+def test_the_core_alone_audits_a_filtered_agent_run_and_the_request_counts_its_row(
+    svc, repos, metrics, runs, runner, monkeypatch, direct_switch
+):
+    import contextvars
+
+    from app.artifacts.reader_auth import DataContext
+    from src import audit_context
+    from src.artifacts import compute
+
+    _no_hold(monkeypatch)
+    pub = _filterable_artifact(svc, repos, metrics, mode="viewer")
+    rows: list[dict] = []
+
+    def log_safe(**kwargs):
+        rows.append(kwargs)
+        audit_context.mark_audit_written()
+
+    monkeypatch.setattr("src.audit_helpers.log_safe", log_safe)
+
+    def agent() -> int:
+        audit_context.begin_request_write_tracking()
+        _agent_variant(runs, pub, {"country": ["CZ"]})
+        return audit_context.audit_written_count()
+
+    def reader_host() -> int:
+        audit_context.begin_request_write_tracking()
+        verified = DataContext(
+            artifact=pub, user=dict(VIEWER), level="read", claims={"ver": pub["head_version"]}, current_version=1
+        )
+        compute.ArtifactCompute(runs.live).compute_one(
+            compute.ComputeContext.for_reader(verified, _agent_request()),
+            {"name": NAME, "filters": {"country": ["DE"]}},
+            purpose="filter",
+        )
+        return audit_context.audit_written_count()
+
+    assert contextvars.copy_context().run(agent) == 1
+    assert contextvars.copy_context().run(reader_host) == 0
+    assert [(row["action"], row["params"]["surface"]) for row in rows] == [
+        ("artifact.data.filtered_run", "agent_api"),
+        ("artifact.data.filtered_run", "reader_host"),
+    ]
+    assert rows[0]["params"]["status"] == "ready"
+
+
+def test_an_agent_run_refused_after_the_hour_turned_gives_back_the_hour_it_was_charged_in(
+    svc, repos, metrics, runs, runner, monkeypatch, direct_switch
+):
+    from app.artifacts.viewer_refresh_runs import MAX_ACTIVE_PER_READER
+    from src.artifacts import compute, filtered_runs
+
+    _no_hold(monkeypatch)
+    pub = _filterable_artifact(svc, repos, metrics, mode="viewer")
+    moments = iter([datetime(2026, 12, 3, 10, 59, 59, tzinfo=UTC)])
+    monkeypatch.setattr(filtered_runs, "_now", lambda: next(moments, datetime(2026, 12, 3, 11, 0, 0, tzinfo=UTC)))
+    held = [compute.admit("u2") for _ in range(MAX_ACTIVE_PER_READER)]
+    try:
+        with pytest.raises(ArtifactError) as busy:
+            _agent_variant(runs, pub, {"country": ["CZ"]})
+    finally:
+        for admission in held:
+            compute.release(admission)
+    assert busy.value.code == "direct_open_busy"
+    read = repos["pub"].read_counter
+    assert (read("filtered_runs", pub["id"], "2026-12-03T10"), read("filtered_runs", pub["id"], "2026-12-03T11")) == (
+        0,
+        0,
+    )
+
+
+def test_an_agent_run_that_never_executed_gives_back_its_artifact_hour(
+    svc, repos, metrics, runs, runner, monkeypatch, direct_switch
+):
+    from src.artifacts import compute
+    from src.artifacts.live_data import _ViewerQueryBusy
+
+    _no_hold(monkeypatch)
+    pub = _filterable_artifact(svc, repos, metrics, mode="viewer")
+
+    def busy(*args, **kwargs):
+        raise _ViewerQueryBusy(4, 60)
+
+    monkeypatch.setattr(compute._VIEWER_QUERY_SLOTS, "hold", busy)
+    with pytest.raises(ArtifactError) as refused:
+        _agent_variant(runs, pub, {"country": ["CZ"]})
+    assert (refused.value.status, refused.value.code) == (503, "query_slots_busy")
+    assert _variant_counts(repos, pub)[2] == 0 and runner.calls == []
+
+
+def test_a_filter_revoked_between_the_two_plans_is_refused_as_the_first_plan_would_and_costs_no_hour(
+    svc, repos, metrics, runs, runner, monkeypatch, direct_switch
+):
+    from src.artifacts.filtered_runs import FilteredRuns
+
+    _no_hold(monkeypatch)
+    pub = _filterable_artifact(svc, repos, metrics, mode="viewer")
+    planned = FilteredRuns.plan
+
+    def plan_then_revoke(self, *args, **kwargs):
+        made = planned(self, *args, **kwargs)
+        metrics["policies"].set_filter_policy(METRIC_ID, [], False, "u1")
+        return made
+
+    monkeypatch.setattr(FilteredRuns, "plan", plan_then_revoke)
+    with pytest.raises(ArtifactError) as refused:
+        _agent_variant(runs, pub, {"country": ["CZ"]})
+    assert (refused.value.status, refused.value.code) == (403, "filter_not_allowed")
+    assert _variant_counts(repos, pub)[2] == 0 and runner.calls == []
+
+
+def test_a_base_metric_read_resolves_and_reports_one_run_date(
+    svc, repos, metrics, runs, runner, monkeypatch, direct_switch
+):
+    from src.artifacts import compute, live_data, verified_metrics
+
+    _no_hold(monkeypatch)
+    metrics["approve"]()
+    pub = _artifact(svc, repos, mode="viewer", queries=[dict(ENTRY)])
+    started = datetime.now(UTC)
+    later = started + timedelta(days=1)
+
+    class Started(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return started
+
+    class Later(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return later
+
+    clocks: list = []
+    resolve = verified_metrics.resolve_for_run
+
+    def seen(query, clock, *args, **kwargs):
+        clocks.append(clock)
+        return resolve(query, clock, *args, **kwargs)
+
+    monkeypatch.setattr(verified_metrics, "resolve_for_run", seen)
+    monkeypatch.setattr(compute, "datetime", Started)
+    monkeypatch.setattr(live_data, "datetime", Later)
+    served = _agent_open(runs.live, pub)
+    assert clocks and {clock.date() for clock in clocks} == {started.date()}
+    assert served.get("run_date") in (None, started.date().isoformat())
+
+
+def test_a_run_refused_after_its_sql_resolved_but_before_it_executed_gives_back_its_artifact_hour(
+    svc, repos, metrics, runs, runner, monkeypatch, direct_switch
+):
+    _no_hold(monkeypatch)
+    pub = _filterable_artifact(svc, repos, metrics, mode="viewer")
+
+    def unresolvable(sql, viewer):
+        raise RuntimeError("the catalog is unreachable")
+
+    monkeypatch.setattr(runs.live, "_dependencies", unresolvable)
+    answered = _agent_variant(runs, pub, {"country": ["CZ"]})
+    assert (answered["status"], answered["error_code"]) == ("failed", "tables_unverified")
+    assert runner.calls == [] and _variant_counts(repos, pub)[2] == 0
+
+
+def test_a_run_whose_answer_is_lost_after_the_query_ran_keeps_its_artifact_hour(
+    svc, repos, metrics, runs, runner, monkeypatch, direct_switch
+):
+    from src.artifacts import compute
+
+    _no_hold(monkeypatch)
+    pub = _filterable_artifact(svc, repos, metrics, mode="viewer")
+
+    def lost(self, *args, **kwargs):
+        raise RuntimeError("the answer could not be encoded")
+
+    monkeypatch.setattr(compute.ArtifactCompute, "_compute_line", lost)
+    with pytest.raises(ArtifactError) as dropped:
+        _agent_variant(runs, pub, {"country": ["CZ"]})
+    assert dropped.value.code == "compute_cancelled" and len(runner.calls) == 1
+    assert _variant_counts(repos, pub)[2] == 1

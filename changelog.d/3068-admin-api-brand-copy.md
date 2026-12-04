@@ -1,0 +1,2 @@
+### Changed
+- Admin settings (Server config areas, setting help, switch descriptions, the Overview notices), admin test results, API error messages and the server error pages now show the instance's own product name from Look & feel instead of "Agnes". Status codes and error codes are unchanged. The macOS and iPhone apps, the Google Chat app, the Agnes MCP server and the Agnes CLI keep their names.

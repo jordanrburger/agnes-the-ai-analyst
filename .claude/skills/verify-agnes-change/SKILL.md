@@ -64,6 +64,11 @@ instead of running all of them:
 | `app/web/`, templates | `tests/test_design_system_contract.py` |
 | `connectors/` | `tests/test_verify_syncmap.py` plus the connector's own tests |
 
+A red migration check (`DuplicateTable`, `KeyError` on a revision,
+`migration-reparented`, head order, roundtrip) or a boot refused on an unknown
+revision: use the table in `docs/migrations.md` → *A revision on more than one
+branch* before editing any `down_revision`.
+
 ```bash
 .venv/bin/pytest <selected files> --tb=short -q
 ```

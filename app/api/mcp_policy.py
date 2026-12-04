@@ -1017,6 +1017,16 @@ def _read_or_refuse(source: dict[str, Any], read: Callable[[], Any]) -> Any:
         raise PerUserCredentialUnavailable(source["id"]) from exc
 
 
+def oauth_token_for_request(source_id: str, caller_user_id: str) -> dict[str, Any] | None:
+    from src.repositories import mcp_user_oauth_tokens_repo
+    from src.request_memo import memoized
+
+    return memoized(
+        ("mcp_user_oauth_token", source_id, caller_user_id),
+        lambda: mcp_user_oauth_tokens_repo().get(source_id, caller_user_id),
+    )
+
+
 def _oauth_credential_missing(source_id: str, caller_user_id: str) -> bool:
     """True iff the caller's ``mcp_user_oauth_tokens`` row is absent, OR
     present but expired with no refresh token to renew it at call time
@@ -1028,13 +1038,7 @@ def _oauth_credential_missing(source_id: str, caller_user_id: str) -> bool:
     counts as missing, same bar as ``invalid_grant`` deleting the row
     outright in the client's refresh path.
     """
-    from src.repositories import mcp_user_oauth_tokens_repo
-    from src.request_memo import memoized
-
-    row = memoized(
-        ("mcp_user_oauth_token", source_id, caller_user_id),
-        lambda: mcp_user_oauth_tokens_repo().get(source_id, caller_user_id),
-    )
+    row = oauth_token_for_request(source_id, caller_user_id)
     if row is None or row.get("rejected_at"):
         return True
     expires_at = row.get("expires_at")

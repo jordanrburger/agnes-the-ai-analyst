@@ -1,3 +1,4 @@
+import { currentBrand } from '../../../brand'
 import type { LedgerKind, ReconciliationNow } from '../api/reconciliation'
 import { readableCode } from '../format'
 import { money } from '../ui'
@@ -37,17 +38,15 @@ export function countText(count: number, noun: string, plural = `${noun}s`): str
 
 const SCAN_FAILURE_OTHER = 'the reconciliation job failed with an internal error'
 
-const SCAN_FAILURE_TEXT: Record<string, string> = {
-  provider_refused_range: "the blockchain data provider refuses Agnes's queries as too large",
-  provider_capacity_insufficient:
-    'the blockchain data provider accepts queries too small for Agnes to catch up',
-  provider_unavailable: "the blockchain data provider is not answering Agnes's requests",
-  provider_rate_limited:
-    "the blockchain data provider is limiting Agnes's requests; Agnes retries automatically",
+const scanFailureTexts = (brand: string): Record<string, string> => ({
+  provider_refused_range: `the blockchain data provider refuses ${brand}'s queries as too large`,
+  provider_capacity_insufficient: `the blockchain data provider accepts queries too small for ${brand} to catch up`,
+  provider_unavailable: `the blockchain data provider is not answering ${brand}'s requests`,
+  provider_rate_limited: `the blockchain data provider is limiting ${brand}'s requests; ${brand} retries automatically`,
   not_configured: 'no blockchain data provider is configured for this network',
   other: SCAN_FAILURE_OTHER,
-}
+})
 
 export function scanFailureText(failure: string): string {
-  return SCAN_FAILURE_TEXT[failure] ?? SCAN_FAILURE_OTHER
+  return scanFailureTexts(currentBrand().full)[failure] ?? SCAN_FAILURE_OTHER
 }

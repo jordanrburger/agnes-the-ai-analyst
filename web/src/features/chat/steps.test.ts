@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ToolPart } from './model'
 import {
+  CARD_STEP,
   groupFooter,
   MISSING_TABLE_STEP,
   partLabels,
@@ -48,6 +49,18 @@ describe('run header', () => {
     const waiting = part('w', { tool: 'Bash', state: 'input-available', approval: 'waiting' })
     expect(runHeader([waiting], true, 0, false)).toEqual({ label: WAITING_FOR_OK, problem: '' })
     expect(WAITING_FOR_OK).toBe('Waiting for your OK below')
+  })
+
+  it('reads a change handed to the admin change card as asked, not as failed', () => {
+    const card = part('c', {
+      tool: 'mcp__agnes-foundation__admin_knowledge_digest_delete',
+      state: 'output-available',
+      result:
+        '409 Conflict — This admin change waits for the person on a card. (admin_change_waiting_on_card)',
+    })
+    expect(runHeader([card], false, 0, false)).toEqual({ label: CARD_STEP, problem: '' })
+    expect(runLabel([part('a'), card], false, 0, false)).toBe('2 steps')
+    expect(groupFooter([part('a'), card], false)).toBeNull()
   })
 
   it('moves the ask-again sentence into the group once the run is done', () => {

@@ -297,7 +297,7 @@ def test_a_view_whose_own_table_list_is_incomplete_fails_closed():
         _statement("SELECT * FROM ops.svc_src CROSS JOIN hr.salaries", (SALARIES_REF,), probe=_incomplete)
 
     assert exc.value.hint == UNVERIFIED_HINT
-    assert exc.value.extra == {"tables": ["svc"]}
+    assert exc.value.extra == {"tables": ["svc"], "variant": "unverified_tables"}
 
 
 def test_a_passthrough_table_only_a_views_own_dry_run_reports_is_refused():

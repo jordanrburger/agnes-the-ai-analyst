@@ -146,6 +146,7 @@ from app.chat.skills_catalog import (
 )
 from app.chat.sources import verdict as sources_verdict
 from app.chat.steering_state import history_parts as _steering_history_parts
+from app.chat.presentation import parse as presentation_parse
 from app.chat.turn_context import read_turn
 from app.chat.types import ConversationHead, Surface
 from app.chat.user_memory import chat_user_memory_available
@@ -181,7 +182,7 @@ from src.repositories import (
 from src.repositories.agent_conversations_pg import AGENT_POST_KEY_PREFIX
 from src.request_memo import request_memo_scope
 from src.session_purge import PurgeReport, purge_chat_sessions
-from src.sharepoint_access.scope import read_scope_for_request
+from src.sharepoint_access.scope import ReadScope, read_scope_for_request
 from src.source_access import session_audience
 from src.source_access.session_origin import origin_for_request
 from src.voice.instructions import InstructionAccessDenied, InstructionsUnavailable
@@ -2588,9 +2589,7 @@ def submit_feedback(
     if not repo.has_turn(chat_id, body.turn_id):
         raise HTTPException(404, detail="turn not found in this session")
     comment = (body.comment or "").strip() or None
-    from app.switches import switch_value
-
-    reasons = body.reasons if switch_value("quick_choices") else []
+    reasons = body.reasons
     row = feedback_repo.upsert(
         session_id=chat_id,
         turn_id=body.turn_id,
@@ -3917,6 +3916,7 @@ def _message_sources(
     subject_ref: str | None = None,
     record_resolver: RecordClaimResolver | None = None,
     brain_resolver: BrainSourceResolver | None = None,
+    read_scope: Callable[[], ReadScope] | None = None,
 ) -> dict:
     """The verdict for one assistant message, with a `document:` claim's
     ``url`` resolved for THIS reader (see app/chat/document_links.py) — the
@@ -3939,7 +3939,7 @@ def _message_sources(
     attach_card(sources, m.content or "", getattr(m, "created_at", None))
     attach_cant_help(sources, m.content or "")
     if any(c.get("kind") == "document" for c in sources.get("claims", [])):
-        attach_document_urls(sources, user, read_scope_for_request(user))
+        attach_document_urls(sources, user, read_scope() if read_scope is not None else read_scope_for_request(user))
     attach_record_sources(
         sources,
         user,
@@ -4118,6 +4118,7 @@ def _message_row(
     subject_ref: str | None = None,
     record_resolver: RecordClaimResolver | None = None,
     brain_resolver: BrainSourceResolver | None = None,
+    read_scope: Callable[[], ReadScope] | None = None,
 ) -> dict:
     return {
         "id": m.id,
@@ -4163,6 +4164,7 @@ def _message_row(
                     subject_ref,
                     record_resolver,
                     brain_resolver,
+                    read_scope,
                 )
             }
             if m.role == "assistant"
@@ -4271,6 +4273,7 @@ def _message_rows(
     artifact_cache = ArtifactResolver(user)
     record_resolver = RecordClaimResolver(user, getattr(rows[0], "session_id", None) if rows else None)
     brain_resolver = BrainSourceResolver(user)
+    read_scope = functools.cache(lambda: read_scope_for_request(user))
     for earlier in seed_messages or []:
         brain_resolver.note(earlier)
     out: list[dict] = []
@@ -4292,6 +4295,7 @@ def _message_rows(
                 subject_ref,
                 record_resolver,
                 brain_resolver,
+                read_scope,
             )
         )
         if m.role == "user" and m.id in instruction_events:
@@ -5148,6 +5152,7 @@ async def _submit_with_selection(
     client_msg_id: str | None,
     raw_artifacts: Any,
     budget: _RefusalBudget | None,
+    presentation: str | None = None,
 ) -> None:
     from app.chat.artifact_selection_images import SelectionImageStaging
 
@@ -5169,7 +5174,14 @@ async def _submit_with_selection(
         if composed is None:
             return
         await _deliver_user_msg(
-            ws, mgr, chat_id, composed, sender_email=user_email, client_msg_id=client_msg_id, outcome=outcome
+            ws,
+            mgr,
+            chat_id,
+            composed,
+            sender_email=user_email,
+            client_msg_id=client_msg_id,
+            outcome=outcome,
+            presentation=presentation,
         )
     finally:
         if staging is not None:
@@ -5226,6 +5238,7 @@ async def _deliver_user_msg(
     sender_email: str,
     client_msg_id: str | None,
     outcome: dict[str, bool] | None = None,
+    presentation: str | None = None,
 ) -> None:
     """Hand one ``user_msg`` frame to the manager and answer its fate on the
     SAME socket — used by the owner's ``ws_stream``. Up to 30 s of ``SessionNotFound`` retries while a sandbox boots;
@@ -5249,7 +5262,11 @@ async def _deliver_user_msg(
         attempts_left -= 1
         try:
             message_id = await mgr.send_user_message(
-                chat_id, text, sender_email=sender_email, client_msg_id=client_msg_id
+                chat_id,
+                text,
+                sender_email=sender_email,
+                client_msg_id=client_msg_id,
+                **({"presentation": presentation} if presentation is not None else {}),
             )
         except SessionNotFound:
             waiting_on = "runner"
@@ -5484,11 +5501,7 @@ async def _deliver_user_msg(
 
 
 def _approval_change(frame: dict) -> str:
-    from app.switches import switch_value
-
     change = frame.get("change")
-    if not switch_value("quick_choices"):
-        return ""
     return change if isinstance(change, str) else ""
 
 
@@ -5951,6 +5964,7 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                         client_msg_id=client_msg_id,
                         raw_artifacts=frame.get("artifacts"),
                         budget=refusal_budget,
+                        presentation=presentation_parse(frame.get("presentation")),
                     )
                 elif kind == "steer":
                     await _steer_on_socket(ws, mgr, chat_id_v, user_email, frame)

@@ -49,12 +49,16 @@ from src.workflows.engine.executors import (
 )
 from src.workflows.engine.status import Status
 from src.workflows.errors import (
+    ACTIVATION_REPLACED,
+    ACTIVATION_REPLACED_REASON,
     AUTHORITY_UNAVAILABLE,
+    BLOCKED_TOO_LONG,
     FEATURE_DISABLED,
     NOT_AUTHORIZED,
     NOT_SENT,
     WORKFLOW_PAUSED,
     ActivationInactive,
+    ActivationReplaced,
     AlreadyCompleted,
     AlreadyInFlight,
     ApprovalNotValid,
@@ -228,6 +232,8 @@ class Walk:
             return S.CANCEL
         if problem == "paused":
             return S.blocked("the workflow is paused", self.co.after(S.BLOCKED_RECHECK_SECONDS), WORKFLOW_PAUSED)
+        if problem == "replaced":
+            return S.failed(ACTIVATION_REPLACED_REASON, ACTIVATION_REPLACED)
         if problem == "authority":
             return S.failed("the activation was replaced or its authority changed")
         return None
@@ -361,7 +367,13 @@ class Walk:
         deadline = self.step_deadline(sr)
         if deadline is not None and self.now() >= deadline:
             stopped = self.co.cancel_step(self.info, name, body, kind, sr, scope)
-            return self.fail_step(sr, "the step ran past its time budget", {"stop_unconfirmed": not stopped})
+            extra = {"stop_unconfirmed": not stopped}
+            blocked = (sr["decision"] or {}).get("blocked") if sr["state"] == "blocked" else None
+            if blocked:
+                return self.fail_step(
+                    sr, f"the step was blocked until its time budget ran out: {blocked}", extra, BLOCKED_TOO_LONG
+                )
+            return self.fail_step(sr, "the step ran past its time budget", extra)
         if kind == "by":
             return self.do_by(name, body, sr, scope)
         if kind == "workflow":
@@ -419,6 +431,7 @@ class Walk:
             agent_run_id=sr["agent_run_id"],
             deadline_at=sr["deadline_at"],
             fence=self.co.fence,
+            run_deadline_at=self.co.run_deadline,
         )
 
     def do_by(self, name: str, body: dict[str, Any], sr: dict[str, Any], scope: Scope) -> Status:
@@ -530,6 +543,14 @@ class Walk:
         if kind == "agent":
             granted = self.verdict(getattr(executor, "authorize", None), sctx)
             if isinstance(granted, Status):
+                if granted.kind == "blocked":
+                    self.repo.update_step(
+                        self.root_id,
+                        sr["id"],
+                        fence=self.co.fence,
+                        state="blocked",
+                        decision={**decision, "blocked": granted.reason},
+                    )
                 return granted
             resolved["limits"] = dict(getattr(granted, "limits", None) or {})
             sctx = replace(sctx, credential_subject_user_id=getattr(granted, "credential_subject_user_id", None))
@@ -1128,6 +1149,8 @@ class Walk:
             return S.waiting("the round is being retired", self.co.after(S.CLAIM_CONTENTION_SECONDS))
         except WorkflowPaused:
             return S.blocked("the workflow is paused", self.co.after(S.BLOCKED_RECHECK_SECONDS), WORKFLOW_PAUSED)
+        except ActivationReplaced:
+            return S.failed(ACTIVATION_REPLACED_REASON, ACTIVATION_REPLACED)
         except ActivationInactive as exc:
             return S.failed(f"authority changed: {exc.message}")
         except DryRunWrite:

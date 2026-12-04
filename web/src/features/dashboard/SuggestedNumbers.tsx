@@ -2,7 +2,7 @@ import { useQueries } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
 import { MetricTile, MetricTileGrid } from '../../patterns/MetricTile'
 import type { TileCandidate, homeDashboardApi } from './api'
-import { candidateKey, candidateTileQuery } from './livePins'
+import { candidateKey, storedCandidateQuery } from './livePins'
 import { spreadByArtifact } from './numberSuggestions'
 import { givesOneNumber, tileLabel, tileView } from './tileView'
 
@@ -32,7 +32,7 @@ export function SuggestedNumbers({
   const [reach, setReach] = useState(BATCH)
   const ordered = spreadByArtifact(candidates, MOST_CHECKED, MOST_CHECKED)
   const checked = ordered.slice(0, reach)
-  const checks = useQueries({ queries: checked.map((c) => candidateTileQuery(client, c)) })
+  const checks = useQueries({ queries: checked.map((c) => storedCandidateQuery(client, c)) })
   const settled = checks.every((check) => !check.isPending)
   const offers = spreadByArtifact(
     checked.filter((_, i) => {

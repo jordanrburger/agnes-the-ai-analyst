@@ -3550,6 +3550,17 @@
             "title": "No Account",
             "type": "integer"
           },
+          "organizations": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Organizations"
+          },
           "other_account": {
             "title": "Other Account",
             "type": "integer"
@@ -3701,6 +3712,11 @@
               }
             ],
             "title": "Top Count"
+          },
+          "with_organizations": {
+            "default": false,
+            "title": "With Organizations",
+            "type": "boolean"
           },
           "with_seat": {
             "default": false,
@@ -8482,6 +8498,18 @@
           "counts": {
             "$ref": "#/components/schemas/AgentIndexCounts"
           },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the agent was first saved.",
+            "title": "Created At"
+          },
           "deletable": {
             "default": false,
             "title": "Deletable",
@@ -12817,7 +12845,8 @@
               "cascade",
               "fallback",
               "chat",
-              "chat_model"
+              "chat_model",
+              "search"
             ],
             "title": "Kind",
             "type": "string"
@@ -15676,6 +15705,52 @@
         "title": "ArtifactCommentMention",
         "type": "object"
       },
+      "ArtifactCommentReactions": {
+        "properties": {
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "How many people gave each reaction: `up`, `down`, `heart`.",
+            "title": "Counts",
+            "type": "object"
+          },
+          "mine": {
+            "anyOf": [
+              {
+                "enum": [
+                  "up",
+                  "down",
+                  "heart"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The caller's own reaction.",
+            "title": "Mine"
+          },
+          "names": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "description": "The display names of the people behind each count.",
+            "title": "Names",
+            "type": "object"
+          }
+        },
+        "required": [
+          "counts",
+          "names"
+        ],
+        "title": "ArtifactCommentReactions",
+        "type": "object"
+      },
       "ArtifactCommentReply": {
         "properties": {
           "artifact_title": {
@@ -15784,6 +15859,27 @@
               }
             ],
             "title": "Mentions"
+          },
+          "mine": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mine"
+          },
+          "reactions": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactCommentReactions"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "thread_id": {
             "anyOf": [
@@ -16030,6 +16126,16 @@
               }
             ],
             "title": "Page Id"
+          },
+          "reactions": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactCommentReactions"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "replies": {
             "anyOf": [
@@ -18794,6 +18900,18 @@
             "title": "Can Refresh",
             "type": "boolean"
           },
+          "computed_on_read": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "True when each read computes the caller's own numbers (viewer data mode): nothing is kept, no refresh is offered, and the numbers come from GET .../data/{name}.",
+            "title": "Computed On Read"
+          },
           "fetches": {
             "anyOf": [
               {
@@ -20899,7 +21017,7 @@
                 "type": "null"
               }
             ],
-            "description": "On a failed run: row_cap_exceeded when the result would exceed the query's row cap, result_too_large when it reached the byte limit first.",
+            "description": "On a failed run: row_cap_exceeded when the result would exceed the query's row cap, result_too_large when it reached the byte limit first; a run computed on read names every failure's code.",
             "title": "Error Code"
           },
           "expires_at": {
@@ -21046,6 +21164,7 @@
             "title": "Rows"
           },
           "run_key": {
+            "description": "The run; a fresh-... key names a run computed on read, which is not kept and cannot be polled.",
             "title": "Run Key",
             "type": "string"
           },
@@ -24607,13 +24726,14 @@
             "title": "Stale Seconds"
           },
           "state": {
-            "description": "ready: a result is shown (last_attempt_status says whether the latest attempt failed); withheld: a result exists but is not shown, and its counts and timing are hidden; failed: the latest attempt left no result; refused: the caller's access refuses it; not_run: no attempt on record (for personal results, none kept).",
+            "description": "ready: a result is shown (last_attempt_status says whether the latest attempt failed); withheld: a result exists but is not shown, and its counts and timing are hidden; failed: the latest attempt left no result; refused: the caller's access refuses it; not_run: no attempt on record (for personal results, none kept); computed_on_read: each read computes this query for you and nothing is kept.",
             "enum": [
               "ready",
               "withheld",
               "failed",
               "refused",
-              "not_run"
+              "not_run",
+              "computed_on_read"
             ],
             "title": "State",
             "type": "string"
@@ -24807,7 +24927,8 @@
                   "not_observable_to_this_credential",
                   "never_run",
                   "no_kept_result",
-                  "version_not_current"
+                  "version_not_current",
+                  "computed_on_read"
                 ],
                 "type": "string"
               },
@@ -24815,7 +24936,7 @@
                 "type": "null"
               }
             ],
-            "description": "Why there is nothing to report: no_live_data (data mode none), held (the version's security check), not_observable_to_this_credential (per-reader results belong to the person in their own browser session), never_run (shared: no query ran under the current settings), no_kept_result (personal: nothing is kept for you, because nothing ran yet or what ran has expired), version_not_current (live data belongs to served_version, not the version asked for).",
+            "description": "Why there is nothing to report: no_live_data (data mode none), held (the version's security check), not_observable_to_this_credential (per-reader results belong to the person in their own browser session), never_run (shared: no query ran under the current settings), no_kept_result (personal: nothing is kept for you, because nothing ran yet or what ran has expired), version_not_current (live data belongs to served_version, not the version asked for), computed_on_read (personal: each read computes your numbers and nothing is kept, so there is no state to report).",
             "title": "Reason"
           },
           "refresh": {
@@ -26849,7 +26970,7 @@
                 "type": "null"
               }
             ],
-            "description": "Per-reader results: when the shown numbers were fetched (data_as_of for certified entries with MCP inputs, else the refresh time).",
+            "description": "Per-reader results: when the shown numbers' data was current (data_as_of of a certified entry or an approved metric where known, else when the result was computed).",
             "title": "As Of"
           },
           "attempt": {
@@ -26915,7 +27036,7 @@
                 "type": "null"
               }
             ],
-            "description": "Per-reader results: true when the kept result is older than one refresh period or from an earlier UTC day; reads answer from the kept result and never refresh it.",
+            "description": "Per-reader kept results: true when the kept result is older than one refresh period or from an earlier UTC day; reads answer from the kept result and never refresh it. Absent when the read computed the result.",
             "title": "Due"
           },
           "error": {
@@ -26985,6 +27106,7 @@
                 "type": "null"
               }
             ],
+            "description": "When the result shown was computed; null when the query failed and no result is shown.",
             "title": "Refreshed At"
           },
           "refusal": {
@@ -27065,6 +27187,7 @@
                 "type": "null"
               }
             ],
+            "description": "Age of a kept result, in seconds; absent when the read computed it.",
             "title": "Stale Seconds"
           },
           "title": {
@@ -46573,10 +46696,6 @@
             "title": "Question Offers",
             "type": "boolean"
           },
-          "quick_choices": {
-            "title": "Quick Choices",
-            "type": "boolean"
-          },
           "stream_block_sealing": {
             "title": "Stream Block Sealing",
             "type": "boolean"
@@ -46602,7 +46721,6 @@
           "voice",
           "stream_block_sealing",
           "merge_follow_ups",
-          "quick_choices",
           "message_max_chars"
         ],
         "title": "ChatPageData",
@@ -60590,6 +60708,16 @@
             },
             "title": "Needs You",
             "type": "array"
+          },
+          "rail_waiting": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RailWaiting"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "server_resources": {
             "default": false,
@@ -91340,10 +91468,6 @@
             "title": "Focus",
             "type": "boolean"
           },
-          "guided_add": {
-            "title": "Guided Add",
-            "type": "boolean"
-          },
           "monitored_indicators": {
             "default": false,
             "title": "Monitored Indicators",
@@ -91352,8 +91476,7 @@
         },
         "required": [
           "artifacts",
-          "agents",
-          "guided_add"
+          "agents"
         ],
         "title": "HomePageData",
         "type": "object"
@@ -100344,6 +100467,17 @@
           "active_days": {
             "title": "Active Days",
             "type": "integer"
+          },
+          "claude_organizations": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Claude Organizations"
           },
           "display_name": {
             "title": "Display Name",
@@ -137638,6 +137772,30 @@
         "title": "RailTopicOut",
         "type": "object"
       },
+      "RailWaiting": {
+        "properties": {
+          "attention": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Attention",
+            "type": "object"
+          },
+          "hints": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Hints",
+            "type": "object"
+          }
+        },
+        "required": [
+          "attention",
+          "hints"
+        ],
+        "title": "RailWaiting",
+        "type": "object"
+      },
       "RateRequest": {
         "properties": {
           "vote": {
@@ -138061,6 +138219,39 @@
           "anchor"
         ],
         "title": "ReactionBody",
+        "type": "object"
+      },
+      "ReactionSet": {
+        "properties": {
+          "comment_id": {
+            "description": "The thread's id for its opening comment, or the id of one of its replies.",
+            "maxLength": 64,
+            "title": "Comment Id",
+            "type": "string"
+          },
+          "reaction": {
+            "anyOf": [
+              {
+                "enum": [
+                  "up",
+                  "down",
+                  "heart"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Your reaction; `null` takes yours back. One per person per comment, a new one replaces it.",
+            "title": "Reaction"
+          }
+        },
+        "required": [
+          "comment_id",
+          "reaction"
+        ],
+        "title": "ReactionSet",
         "type": "object"
       },
       "ReadingOut": {
@@ -156430,6 +156621,18 @@
             "default": false,
             "title": "Interactive",
             "type": "boolean"
+          },
+          "presentation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional presentation hint for this message only. \"mobile\" asks for a short answer that fits a phone screen; other values are ignored. Never changes the session's surface or authority.",
+            "title": "Presentation"
           },
           "response_format": {
             "anyOf": [
@@ -177897,7 +178100,7 @@
             "type": "array"
           },
           "usage": {
-            "description": "Counted usage numbers the caller may pin; empty while the `home_usage_numbers` switch is off.",
+            "description": "Counted usage numbers the caller may pin; empty while Home is off.",
             "items": {
               "$ref": "#/components/schemas/UsageCandidate"
             },
@@ -178402,6 +178605,14 @@
           "mutating": {
             "title": "Mutating",
             "type": "boolean"
+          },
+          "run_names": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Run Names",
+            "type": "array"
           },
           "source": {
             "title": "Source",
@@ -194827,6 +195038,19 @@
             "title": "Artifact Id",
             "type": "string"
           },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the workflow was first saved.",
+            "title": "Created At"
+          },
           "instance": {
             "default": false,
             "description": "True for a service workflow, owned by the Agnes identity.",
@@ -199477,7 +199701,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.49.9"
+    "version": "1.3.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -203282,7 +203506,7 @@
     },
     "/api/admin/ai/providers/{name}/key": {
       "delete": {
-        "description": "Remove a named provider's key. Calls routed to that provider fail until a key is set again. Only while the\nllm_model_routing switch is on.",
+        "description": "Remove a named provider's key. Calls routed to that provider fail until a key is set again. Only while the\nllm_model_routing switch is on, or for a provider chat's gateway or search uses.",
         "operationId": "remove_provider_key_api_admin_ai_providers__name__key_delete",
         "parameters": [
           {
@@ -203338,7 +203562,7 @@
         ]
       },
       "get": {
-        "description": "Whether a named provider has its own key saved, and whether `ai.providers` names it. Only while the\nllm_model_routing switch is on.",
+        "description": "Whether a named provider has its own key saved, and whether `ai.providers` names it. Only while the\nllm_model_routing switch is on, or for a provider chat's gateway or search uses.",
         "operationId": "provider_key_status_api_admin_ai_providers__name__key_get",
         "parameters": [
           {
@@ -203401,7 +203625,7 @@
         ]
       },
       "put": {
-        "description": "Store a named provider's key in the secrets vault. Calls routed to that provider use it on their next\ncall; no other provider ever does, and the provider never uses the instance's own AI key. Only while the\nllm_model_routing switch is on.",
+        "description": "Store a named provider's key in the secrets vault. Calls routed to that provider use it on their next\ncall; no other provider ever does, and the provider never uses the instance's own AI key. Only while the\nllm_model_routing switch is on, or for a provider chat's gateway or search uses.",
         "operationId": "set_provider_key_api_admin_ai_providers__name__key_put",
         "parameters": [
           {
@@ -259963,6 +260187,90 @@
         ]
       }
     },
+    "/api/artifacts/{artifact_id}/comments/{thread_id}/reactions": {
+      "put": {
+        "description": "Set or take back your reaction (`up`, `down` or `heart`) on the thread's opening comment or one of its\nreplies. Whoever may reply may react, never to their own comment (`403`). Answers the whole thread, each\ncomment with its `reactions`. Only a person in their own browser session reacts: a personal access token, an\nagent, a chat credential or an admin's view-as get `403 interactive_session_required`.",
+        "operationId": "set_comment_reaction_api_artifacts__artifact_id__comments__thread_id__reactions_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReactionSet"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactCommentThread"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Comment Reaction",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/api/artifacts/{artifact_id}/comments/{thread_id}/replies": {
       "post": {
         "operationId": "reply_to_thread_api_artifacts__artifact_id__comments__thread_id__replies_post",
@@ -260433,7 +260741,7 @@
     },
     "/api/artifacts/{artifact_id}/data": {
       "get": {
-        "description": "Manifest + current snapshots for scripts (CLI/MCP), main-origin \u2014\nthe reader-host counterpart lives under ``/_pub/p/{share_id}/data``.\n``viewer`` mode has nothing to show here: a viewer-mode snapshot belongs\nto one reader's own refresh, which this route \u2014 caller-agnostic by\n``require_artifact_level`` \u2014 has no single viewer identity for.\n\nA ``shared`` artifact answers only while its backing account's audience\ncovers the artifact's current audience \u2014 the same rule the reader host's\ndata token enforces (``409 audience_exceeded`` otherwise; with\n``artifact_data_approvals`` on, ``reason`` says ``reader`` or\n``artifact``).",
+        "description": "Manifest + current snapshots for scripts (CLI/MCP), main-origin \u2014\nthe reader-host counterpart lives under ``/_pub/p/{share_id}/data``.\n``viewer`` mode has nothing to show here: a viewer-mode snapshot belongs\nto one reader's own refresh, which this route \u2014 caller-agnostic by\n``require_artifact_level`` \u2014 has no single viewer identity for. Where\neach read computes the caller's own numbers (``computed_on_read`` true),\nthe answer only describes the queries: no refresh is offered and no\npersonal result state is read; read numbers with ``GET .../data/{name}``.\n\nA ``shared`` artifact answers only while its backing account's audience\ncovers the artifact's current audience \u2014 the same rule the reader host's\ndata token enforces (``409 audience_exceeded`` otherwise; with\n``artifact_data_approvals`` on, ``reason`` says ``reader`` or\n``artifact``).",
         "operationId": "get_data_api_artifacts__artifact_id__data_get",
         "parameters": [
           {
@@ -260906,7 +261214,7 @@
     },
     "/api/artifacts/{artifact_id}/data/{name}": {
       "get": {
-        "description": "One published query's current result, as the CALLER would see it.\n\nDeclared after ``/data``/``/data/refresh`` so a literal path segment is\nnever mistaken for a query ``name``. Mirrors the reader host's\n``/data/{name}`` gate: a ``shared`` artifact answers only while its\nbacking account's audience still covers the current sharing (``409\naudience_exceeded``); a ``viewer``-mode query answers as the caller's own\nheld/cached result, and a held security check refuses with ``409``\n(``src/artifacts/code_review.py::hold_error``) before anything runs. A\n``viewer``-mode caller's FIRST read (no cached result for them yet)\ncomputes that caller's own rows on the spot rather than answering ``404``\n\u2014 it runs the artifact's queries as the caller, subject to the same\nrefresh cooldown and daily refresh cap a manual refresh is (``409`` once\nthe daily cap is exhausted). ``artifact.data_mode == \"none\"`` is ``409\ndata_disabled``; an unknown query ``name`` is ``404 no_such_query``; a\nknown query with genuinely no result (after the compute-on-read above has\nhad its chance) is ``404 no_snapshot``. The result's ``error`` field\ncarries a failed or entitlement-denied query's message \u2014 such a query\nstill answers ``200`` with its rows emptied out, which without ``error``\nwould read indistinguishably from \"the query ran and found nothing\".",
+        "description": "One published query's current result, as the CALLER would see it.\n\nDeclared after ``/data``/``/data/refresh`` so a literal path segment is\nnever mistaken for a query ``name``. Mirrors the reader host's\n``/data/{name}`` gate: a ``shared`` artifact answers only while its\nbacking account's audience still covers the current sharing (``409\naudience_exceeded``); a held security check of a ``viewer``-mode version\nrefuses with ``409`` (``src/artifacts/code_review.py::hold_error``)\nbefore anything runs. Where the instance computes per-reader numbers on\nread (``artifact_live_direct``), every ``viewer``-mode read computes the\nquery fresh for the caller and keeps nothing: it costs one open of the\ncaller's daily allowance for the report (``429\ndirect_open_quota_exhausted`` once spent, ``429 direct_open_busy`` while\ntoo many of the caller's opens run, ``503 query_slots_busy`` when no query\nslot frees in time), a repeated or retried read computes and costs again,\nand a read the caller abandons stops (``409 compute_cancelled``).\n``refreshed_at`` is when it was computed; ``stale_seconds`` and ``due``\nare absent. Otherwise a ``viewer``-mode query answers as the caller's own\nkept result, and a caller's FIRST read computes it on the spot, subject\nto the same refresh cooldown and daily refresh cap a manual refresh is\n(``409`` once the daily cap is exhausted). ``compute=false`` never\ncomputes: it reads only a stored result, runs nothing and requests no\nsecurity review (a query needing a connection the caller lacks still\nanswers with that error, as by default). ``artifact.data_mode ==\n\"none\"`` is ``409 data_disabled``; an unknown query ``name`` is ``404\nno_such_query``; a known query with genuinely no result is ``404\nno_snapshot``. A query over its row cap is ``422 row_cap_exceeded``. The\nresult's ``error`` field carries a failed or entitlement-denied query's\nmessage \u2014 such a query still answers ``200`` with its rows emptied out,\nwhich without ``error`` would read indistinguishably from \"the query ran\nand found nothing\".",
         "operationId": "get_data_query_api_artifacts__artifact_id__data__name__get",
         "parameters": [
           {
@@ -260916,6 +261224,18 @@
             "schema": {
               "title": "Name",
               "type": "string"
+            }
+          },
+          {
+            "description": "False answers only from a result already stored for the caller and never runs the query: a viewer-mode query with none answers `404 no_snapshot`, except one that needs a connection the caller has not made, which answers as a normal read does (200 with the connection error and no rows).",
+            "in": "query",
+            "name": "compute",
+            "required": false,
+            "schema": {
+              "default": true,
+              "description": "False answers only from a result already stored for the caller and never runs the query: a viewer-mode query with none answers `404 no_snapshot`, except one that needs a connection the caller has not made, which answers as a normal read does (200 with the connection error and no rows).",
+              "title": "Compute",
+              "type": "boolean"
             }
           },
           {
@@ -260971,7 +261291,7 @@
     },
     "/api/artifacts/{artifact_id}/data/{name}/runs": {
       "post": {
-        "description": "Run a verified-metric entry with the caller's own filters, or a sql entry with the caller's own parameters.\n\n`200` with the result when an identical run is cached; `202` with the\n`run_key` and `result_url` to poll when it was queued (`shared` mode) or is\nalready in flight; `viewer` mode runs inline as the caller. Filters must be\nones the entry (`reader_filters`), the approved contract and the metric\nowner's live policy all allow (`403 filter_not_allowed`); values are typed\nand never coerced (`422 invalid_filters`). A sql entry that declares\nparameters takes `params` instead (`422 invalid_parameter_value`,\n`parameter_out_of_range`, `unexpected_parameter`). Counts against the artifact's and\nthe data identity's hourly filtered-run budgets and the daily refresh cap\n(`429`); a cache hit or a wait on an in-flight run costs nothing.",
+        "description": "Run a verified-metric entry with the caller's own filters, or a sql entry with the caller's own parameters.\n\n`200` with the result when an identical run is cached; `202` with the\n`run_key` and `result_url` to poll when it was queued (`shared` mode) or is\nalready in flight; `viewer` mode runs inline as the caller. Where the\ninstance computes per-reader numbers on read (`artifact_live_direct`), a\n`viewer`-mode run is computed fresh and answered at once with `status`\n`ready` or `failed` (`error`, `error_code`) and nothing is kept: no\n`result_url`, `expires_at` or `result_id`, and its `run_key` (`fresh-...`)\nnames the variant but cannot be read back. Each such run, a retry\nincluded, costs one filtered run of the caller's daily allowance for the\nreport and of the identity's and the artifact's hourly limits (`429`).\nFilters must be ones the entry (`reader_filters`), the approved contract\nand the metric owner's live policy all allow (`403 filter_not_allowed`);\nvalues are typed and never coerced (`422 invalid_filters`). A sql entry\nthat declares parameters takes `params` instead (`422\ninvalid_parameter_value`, `parameter_out_of_range`, `unexpected_parameter`).\nOtherwise it counts against the artifact's and the data identity's hourly\nfiltered-run budgets and the daily refresh cap (`429`); a cache hit or a\nwait on an in-flight run costs nothing.",
         "operationId": "create_filtered_run_api_artifacts__artifact_id__data__name__runs_post",
         "parameters": [
           {
@@ -261065,7 +261385,7 @@
     },
     "/api/artifacts/{artifact_id}/data/{name}/runs/{run_key}": {
       "get": {
-        "description": "One filtered run's state: `202` while it runs, `200` with rows and the\nverification projection when ready (or failed, with `error`). Only the\nprincipal that started the run can read it; an expired run is\n`404 run_not_found`. Every serve re-checks the artifact's access, the\napproval, the owner's live policy and the identity's table grants.",
+        "description": "One filtered run's state: `202` while it runs, `200` with rows and the\nverification projection when ready (or failed, with `error`). Only the\nprincipal that started the run can read it; an expired run is\n`404 run_not_found`. Every serve re-checks the artifact's access, the\napproval, the owner's live policy and the identity's table grants. A\n`fresh-...` key names a run computed on read, which is never kept:\n`404 run_not_found`.",
         "operationId": "get_filtered_run_api_artifacts__artifact_id__data__name__runs__run_key__get",
         "parameters": [
           {
@@ -275354,7 +275674,7 @@
     },
     "/api/collections/search": {
       "get": {
-        "description": "Hybrid search across the caller's accessible collections.\n\nFail-closed: only the caller's granted collections are searched; an\noptional ``corpus_id`` narrows to one (ignored if not accessible). Declared\nbefore ``/{collection_id}`` so ``search`` isn't captured as a collection id.\n\nThe response carries ``retrieval`` (``hybrid | lexical_only``) so clients\ncan tell semantic-scored results from the lexical-only degradation that\nkicks in when the embeddings extra is not installed (#898).\n\nAn empty result also carries ``searched_collections`` and a ``hint``.\nNothing in a bare ``[]`` separates \"you cannot see any collection\" from\n\"your words are not in the text\", and an agent handed that ambiguity\npicks the scarier reading: observed live, a chat agent searched six\nways, found nothing, and told the owner of the file \"I don't have\naccess to your files or collections\" \u2014 which then became the\nconversation's permanent title. The count is what makes the difference\ncheckable, and the hint names the three engine behaviors that make a\nreasonable query miss (see ``src.ingest.retrieval``).\n\n``body_only=true`` returns only passages whose text matched: the file-name\nfallback is skipped, so files matched by name cannot take the ``k`` slots\na caller listing content matches needs.\n\nVery large corpora are bounded server-side: candidate selection runs in\nSQL under ``min(knowledge.retrieval.max_candidate_chunks,\ncollections.search_max_chunks)`` (P0 OOM fix 2026-09 \u00d7 #2151 \u2014 see\n``src.ingest.retrieval``'s \"Scale bounds\"). When that bound is hit the\nresponse carries ``truncated: true`` (plus ``truncated_cap`` and a\n``truncated_note``) and the additive ``candidates_capped: true`` \u2014\nthe same event under both names \u2014 instead of ranking every accessible\nchunk; narrow with ``corpus_id`` or a more specific query to search the\nexcluded rest. A query with no usable term to narrow BY that still hits\nthe bound is refused with a typed ``422 search_query_too_broad`` rather\nthan ranking an arbitrary slice \u2014 and so is a capped scan that ranked\nNOTHING (``reason: \"capped_no_match\"``), which used to come back as a\nplain empty list that no caller could tell from \"no such document\nexists\". A search backend outage answers a typed ``503\nsearch_unavailable`` instead of an anonymous server error.\n\n``path_prefix`` narrows the search to files under one folder within the\ncollections in scope \u2014 a crawled bucket is routinely ONE collection\nholding every client's documents, so ``corpus_id`` alone could not\nexpress \"only this engagement's folder\".\n\n``format`` (repeatable) narrows the search to files whose extension is one\nof the given values (``pdf``, ``docx``, ``md`` ...; case-insensitive, no\ndot). It is applied while candidates are selected, not to the top ``k``\nafterwards, so a format filter never hides a real match. Blank values mean\nno filter; a value that is not a short alphanumeric extension, or more than\n``MAX_FORMATS`` values, is a 422. The applied list is echoed in\n``searched_in.formats`` (``null`` when unfiltered).",
+        "description": "Hybrid search across the caller's accessible collections.\n\nFail-closed: only the caller's granted collections are searched; an\noptional ``corpus_id`` narrows to one (ignored if not accessible). Declared\nbefore ``/{collection_id}`` so ``search`` isn't captured as a collection id.\n\nThe response carries ``retrieval`` (``hybrid | lexical_only``) so clients\ncan tell semantic-scored results from the lexical-only degradation that\nkicks in when the embeddings extra is not installed (#898).\n\nAn empty result also carries ``searched_collections`` and a ``hint``.\nNothing in a bare ``[]`` separates \"you cannot see any collection\" from\n\"your words are not in the text\", and an agent handed that ambiguity\npicks the scarier reading: observed live, a chat agent searched six\nways, found nothing, and told the owner of the file \"I don't have\naccess to your files or collections\" \u2014 which then became the\nconversation's permanent title. The count is what makes the difference\ncheckable, and the hint names the three engine behaviors that make a\nreasonable query miss (see ``src.ingest.retrieval``).\n\n``body_only=true`` returns only passages whose text matched: the file-name\nfallback is skipped, so files matched by name cannot take the ``k`` slots\na caller listing content matches needs.\n\nVery large corpora are bounded server-side: candidate selection runs in\nSQL under ``min(knowledge.retrieval.max_candidate_chunks,\ncollections.search_max_chunks)`` (P0 OOM fix 2026-09 \u00d7 #2151 \u2014 see\n``src.ingest.retrieval``'s \"Scale bounds\"). When that bound is hit the\nresponse carries ``truncated: true`` (plus ``truncated_cap`` and a\n``truncated_note``) and the additive ``candidates_capped: true`` \u2014\nthe same event under both names \u2014 instead of ranking every accessible\nchunk; narrow with ``corpus_id`` or a more specific query to search the\nexcluded rest. A query with no usable term to narrow BY that still hits\nthe bound is refused with a typed ``422 search_query_too_broad`` rather\nthan ranking an arbitrary slice \u2014 and so is a capped scan that ranked\nNOTHING (``reason: \"capped_no_match\"``), which used to come back as a\nplain empty list that no caller could tell from \"no such document\nexists\". A search backend outage answers a typed ``503\nsearch_unavailable`` instead of an anonymous server error.\n\n``path_prefix`` narrows the search to files under one folder within the\ncollections in scope \u2014 a crawled bucket is routinely ONE collection\nholding every client's documents, so ``corpus_id`` alone could not\nexpress \"only this engagement's folder\".\n\n``format`` (repeatable) narrows the search to files whose extension is one\nof the given values (``pdf``, ``docx``, ``md`` ...; case-insensitive, no\ndot). It is applied while candidates are selected, not to the top ``k``\nafterwards, so a format filter never hides a real match. Blank values mean\nno filter; a value that is not a short alphanumeric extension, or more than\n``MAX_FORMATS`` values, is a 422. The applied list is echoed in\n``searched_in.formats`` (``null`` when unfiltered).\n\n``count_mentions`` (repeatable, rollout switch ``collections_mention_count``)\nadds a ``mentions`` block: how many readable documents in the same scope\ncontain any of the given words or phrases, whole and exact, plus their\nontology names while ``ontology_query_map`` is on. ``status`` is\n``complete``, ``incomplete`` (``time_limit``, or ``unread_files`` when some\nfiles have no searchable text, so ``documents`` is a lower bound) or\n``unavailable`` (``switched_off``, ``requires_postgres``). ``listed`` holds\nup to 50 of the documents, each with one passage to cite. Documents whose\ntext is withheld from the caller are neither counted nor listed.",
         "operationId": "search_collections_api_collections_search_get",
         "parameters": [
           {
@@ -275440,6 +275760,27 @@
               "default": false,
               "title": "Body Only",
               "type": "boolean"
+            }
+          },
+          {
+            "description": "Also count the readable documents that contain any of these words or phrases. Repeat the parameter for several, e.g. `?count_mentions=incident&count_mentions=incidents`.",
+            "in": "query",
+            "name": "count_mentions",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Also count the readable documents that contain any of these words or phrases. Repeat the parameter for several, e.g. `?count_mentions=incident&count_mentions=incidents`.",
+              "title": "Count Mentions"
             }
           },
           {
@@ -282935,7 +283276,7 @@
     },
     "/api/data-packages/{slug}/access-requests": {
       "post": {
-        "description": "Ask the operator's own approval process for access to restricted tables of a data package.\n\n`tables` are table ids of the package that are restricted for the caller; an empty list asks for the\npackage itself and is accepted only for a package that is not shared with the caller. The reason is plain\ntext of at most 500 characters. A destination of `url` answers the address to open (`409\naccess_request_destination_invalid` when the URL template is not a valid https address); a destination of\n`webhook` delivers the request signed, and answers `502 access_request_delivery_failed` when the receiver\ncannot be reached after three attempts. The request only reaches the operator; it never grants access.\nOnly a browser session can file it. A person's CLI login token or personal token is accepted only while the\n`agent_surface_parity` switch is on (it is off by default), and a chat sandbox's credential is refused.\nOne open request per reader, package and table: tables that already have a pending or opened request are\nnot filed again, and `requests` lists every request that covers the submission (the new one first) with\n`created` true when a new one was filed. A declined request does not block a new one. Answers `404\naccess_requests_off` while the switch is off or no destination is set up.",
+        "description": "Ask the operator's own approval process for access to restricted tables of a data package.\n\n`tables` are table ids of the package that are restricted for the caller; an empty list asks for the\npackage itself and is accepted only for a package that is not shared with the caller. The reason is plain\ntext of at most 500 characters. A destination of `url` answers the address to open (`409\naccess_request_destination_invalid` when the URL template is not a valid https address); a destination of\n`webhook` delivers the request signed, and answers `502 access_request_delivery_failed` when the receiver\ncannot be reached after three attempts. The request only reaches the operator; it never grants access.\nA browser session, a person's CLI login token or their personal token can file it; a chat sandbox's\ncredential is refused.\nOne open request per reader, package and table: tables that already have a pending or opened request are\nnot filed again, and `requests` lists every request that covers the submission (the new one first) with\n`created` true when a new one was filed. A declined request does not block a new one. Answers `404\naccess_requests_off` while the switch is off or no destination is set up.",
         "operationId": "create_access_request_api_data_packages__slug__access_requests_post",
         "parameters": [
           {
@@ -300295,6 +300636,80 @@
         ]
       }
     },
+    "/api/me/home/candidates/{artifact_id}/{name}/value": {
+      "get": {
+        "description": "One query's value for a preview in Add a number, as the caller may read it now: the report's shared result,\nor the caller's own kept per-reader result, computed on a first read exactly like a refresh. It never computes a\nquery on every read, so browsing the gallery spends none of the caller's daily opens. `404 artifact_not_found`\nwhen the artifact is gone or not readable; otherwise the same answers and errors as\n`GET /api/artifacts/{id}/data/{name}` gives without computing on read.",
+        "operationId": "candidate_value_api_me_home_candidates__artifact_id___name__value_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactQueryResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Candidate Value",
+        "tags": [
+          "me-home"
+        ]
+      }
+    },
     "/api/me/home/day/brief": {
       "post": {
         "description": "A short cited brief on one of the caller's meetings or issues from\ntoday's Home lists, written on request from what their own connections\nreturn (the item, the meeting's previous occurrence, related issues) and\nthe Home numbers the page sends, and kept for the rest of the day.",
@@ -301280,6 +301695,71 @@
           }
         },
         "summary": "Delete Pin",
+        "tags": [
+          "me-home"
+        ]
+      }
+    },
+    "/api/me/home/pins/{pin_id}/value": {
+      "get": {
+        "description": "One artifact pin's value as its owner may read it now: the report's shared result, or the owner's own kept\nper-reader result, computed on a first read exactly like a refresh. It never computes a query on every read, so\nloading Home spends none of the owner's daily opens. `404 pin_not_found` for a pin that is not the caller's\nartifact pin, `404 artifact_not_found` when the artifact is gone or no longer readable; otherwise the same\nanswers and errors as `GET /api/artifacts/{id}/data/{name}` gives without computing on read.",
+        "operationId": "pin_value_api_me_home_pins__pin_id__value_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pin_id",
+            "required": true,
+            "schema": {
+              "title": "Pin Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactQueryResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Pin Value",
         "tags": [
           "me-home"
         ]
@@ -303362,7 +303842,7 @@
     },
     "/api/me/preferences/approval-level": {
       "get": {
-        "description": "Your default approval level for every agent you use. `ask` until you choose otherwise. `limit` is the highest level the instance admin allows (`features.approval_level_limit`) and `effective` your level held to it. With `agent_surface_parity` on, also readable with the CLI login token and your Claude connector; never from an agent run.",
+        "description": "Your default approval level for every agent you use. `ask` until you choose otherwise. `limit` is the highest level the instance admin allows (`features.approval_level_limit`) and `effective` your level held to it. Also readable with the CLI login token and your Claude connector; never from an agent run.",
         "operationId": "get_approval_level_api_me_preferences_approval_level_get",
         "parameters": [
           {
@@ -303416,7 +303896,7 @@
         ]
       },
       "put": {
-        "description": "Choose your default approval level. Only you, signed in, can change it: never an agent or a token. A level above the instance limit is refused (`400 approval_level_above_instance_limit`). With `agent_surface_parity` on, also with your own full-surface personal token (`agnes agent approval-level set`); never with the CLI login token, a Claude connector or an agent run.",
+        "description": "Choose your default approval level. Only you can change it, signed in or with your own full-surface personal token (`agnes agent approval-level set`); never with the CLI login token, a Claude connector or an agent run. A level above the instance limit is refused (`400 approval_level_above_instance_limit`).",
         "operationId": "set_approval_level_api_me_preferences_approval_level_put",
         "parameters": [
           {
@@ -303482,7 +303962,7 @@
     },
     "/api/me/preferences/approval-level/agents/{agent_id}": {
       "get": {
-        "description": "Your approval level for one agent you own or that is shared with you. With `agent_surface_parity` on, also readable with the CLI login token and your Claude connector.",
+        "description": "Your approval level for one agent you own or that is shared with you. Also readable with the CLI login token and your Claude connector.",
         "operationId": "get_agent_approval_level_api_me_preferences_approval_level_agents__agent_id__get",
         "parameters": [
           {
@@ -303545,7 +304025,7 @@
         ]
       },
       "put": {
-        "description": "Set your approval level for one agent, or null to use your default. It applies to you only, also on an agent shared with you. A level above the instance limit is refused (`400 approval_level_above_instance_limit`). With `agent_surface_parity` on, also with your own full-surface personal token; never with the CLI login token, a Claude connector or an agent run.",
+        "description": "Set your approval level for one agent, or null to use your default. It applies to you only, also on an agent shared with you. A level above the instance limit is refused (`400 approval_level_above_instance_limit`). Also with your own full-surface personal token; never with the CLI login token, a Claude connector or an agent run.",
         "operationId": "set_agent_approval_level_api_me_preferences_approval_level_agents__agent_id__put",
         "parameters": [
           {
@@ -323399,7 +323879,7 @@
     },
     "/api/v1/agent-settings-changes": {
       "get": {
-        "description": "Settings changes made from chat to the caller's own agents, newest first: what changed, and whether it was applied, waits for the owner (`pending`), was declined, undone, `expired` or `failed`. Narrow to one agent with `agent_id` and to one `status`; page with `cursor` from `next_cursor`. With `agent_surface_parity` on, also readable with the CLI login token and the person's Claude connector; never from an agent run. Behind `agent_surface_parity` (`404 agent_surface_parity_disabled`).",
+        "description": "Settings changes made from chat to the caller's own agents, newest first: what changed, and whether it was applied, waits for the owner (`pending`), was declined, undone, `expired` or `failed`. Narrow to one agent with `agent_id` and to one `status`; page with `cursor` from `next_cursor`. Also readable with the CLI login token and the person's Claude connector; never from an agent run.",
         "operationId": "list_settings_changes_api_v1_agent_settings_changes_get",
         "parameters": [
           {
@@ -323742,7 +324222,7 @@
     },
     "/api/v1/agent-settings-changes/{change_id}": {
       "get": {
-        "description": "One settings change made from chat to an agent the caller owns: what changed (before and after), whether it was applied, is waiting for the owner (`pending`), was declined, undone or `expired`. Anyone but the owner gets `404 change_not_found`. With `agent_surface_parity` on, also readable with the CLI login token and the person's Claude connector.",
+        "description": "One settings change made from chat to an agent the caller owns: what changed (before and after), whether it was applied, is waiting for the owner (`pending`), was declined, undone or `expired`. Anyone but the owner gets `404 change_not_found`. Also readable with the CLI login token and the person's Claude connector.",
         "operationId": "get_settings_change_api_v1_agent_settings_changes__change_id__get",
         "parameters": [
           {
@@ -323807,7 +324287,7 @@
     },
     "/api/v1/agent-settings-changes/{change_id}/confirm": {
       "post": {
-        "description": "Apply a proposed settings change, from the owner's own browser session, or with `agent_surface_parity` on from their own full-surface personal token (`agnes agent settings-change confirm`); never a CLI login token, a Claude connector or an agent run. A change of the agent's schedules is confirmed only from the browser (`403 schedule_needs_browser`). `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired, `400 approval_level_above_instance_limit` (with `limit`; the proposal stays pending) when it sets a `my_approval_level` above the instance limit. The agent's place is checked again as it is applied: a parent that would now make a cycle, a backup since deactivated or a unit since removed is refused with the code the proposal would have got (`400 agent_parent_invalid`, `agent_backup_invalid`, `agent_unit_unknown`, `agent_unit_outside_owner_unit` when the owner's own unit changed since, \u2026), nothing is applied and the proposal stays pending. `revealed` carries what the owner sees once: a new trigger's address and secret, the link to a copy.",
+        "description": "Apply a proposed settings change, from the owner's own browser session, or from their own full-surface personal token (`agnes agent settings-change confirm`); never a CLI login token, a Claude connector or an agent run. A change of the agent's schedules is confirmed only from the browser (`403 schedule_needs_browser`). `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired, `400 approval_level_above_instance_limit` (with `limit`; the proposal stays pending) when it sets a `my_approval_level` above the instance limit. The agent's place is checked again as it is applied: a parent that would now make a cycle, a backup since deactivated or a unit since removed is refused with the code the proposal would have got (`400 agent_parent_invalid`, `agent_backup_invalid`, `agent_unit_unknown`, `agent_unit_outside_owner_unit` when the owner's own unit changed since, \u2026), nothing is applied and the proposal stays pending. `revealed` carries what the owner sees once: a new trigger's address and secret, the link to a copy.",
         "operationId": "confirm_settings_change_api_v1_agent_settings_changes__change_id__confirm_post",
         "parameters": [
           {
@@ -323872,7 +324352,7 @@
     },
     "/api/v1/agent-settings-changes/{change_id}/decline": {
       "post": {
-        "description": "Decline a proposed settings change; nothing changes. Only the owner's own browser session, or with `agent_surface_parity` on also their CLI login token or Claude connector; never an agent run. `409 change_not_pending` once it was decided or expired.",
+        "description": "Decline a proposed settings change; nothing changes. Only the owner's own browser session, their CLI login token or Claude connector; never an agent run. `409 change_not_pending` once it was decided or expired.",
         "operationId": "decline_settings_change_api_v1_agent_settings_changes__change_id__decline_post",
         "parameters": [
           {
@@ -323937,7 +324417,7 @@
     },
     "/api/v1/agent-settings-changes/{change_id}/undo": {
       "post": {
-        "description": "Undo an applied settings change from the owner's browser, or with `agent_surface_parity` on from their own full-surface personal token (`agnes agent settings-change undo`): the changed fields return to their values before it. `409 changed_since` when one of them was changed again afterwards, `409 change_not_applied` for a change that is pending, declined or already undone, `409 change_not_undoable` for a copy, a template or a delete. A change of the agent's schedules is undone only from the browser (`403 schedule_needs_browser`).",
+        "description": "Undo an applied settings change from the owner's browser, or from their own full-surface personal token (`agnes agent settings-change undo`): the changed fields return to their values before it. `409 changed_since` when one of them was changed again afterwards, `409 change_not_applied` for a change that is pending, declined or already undone, `409 change_not_undoable` for a copy, a template or a delete. A change of the agent's schedules is undone only from the browser (`403 schedule_needs_browser`).",
         "operationId": "undo_settings_change_api_v1_agent_settings_changes__change_id__undo_post",
         "parameters": [
           {
@@ -335335,7 +335815,7 @@
     },
     "/api/v1/chat-connections": {
       "get": {
-        "description": "Every registered connection for the person of a chat, with its state for them and whether the chat's agent uses it.\n\n`state`: `connected` (usable now), `sign_in_needed` (the person may use it but has not signed in), `no_access`\n(registered, not shared with a group the person is in) or `requested` (an access request is waiting for an\nadmin). A chat acts without the person's admin rights, so the state is the same for an admin as for anyone\nelse, whoever asks.\n`attached` is true when the chat's agent already uses it. Called by the `connections_list` tool with the chat\nsession's credential, or from the browser with `?session=<conversation id>`. Behind the `agent_chat_setup`\nswitch (`404 agent_chat_setup_disabled`). With `agent_surface_parity` on, `?agent=<agent id>` lists them for one\nagent the person may use, with the person's own credential (CLI login token, personal token, Claude connector).",
+        "description": "Every registered connection for the person of a chat, with its state for them and whether the chat's agent uses it.\n\n`state`: `connected` (usable now), `sign_in_needed` (the person may use it but has not signed in), `no_access`\n(registered, not shared with a group the person is in) or `requested` (an access request is waiting for an\nadmin). A chat acts without the person's admin rights, so the state is the same for an admin as for anyone\nelse, whoever asks.\n`attached` is true when the chat's agent already uses it. Called by the `connections_list` tool with the chat\nsession's credential, or from the browser with `?session=<conversation id>`. Behind the `agent_chat_setup`\nswitch (`404 agent_chat_setup_disabled`). `?agent=<agent id>` lists them for one\nagent the person may use, with the person's own credential (CLI login token, personal token, Claude connector).",
         "operationId": "list_chat_connections_api_v1_chat_connections_get",
         "parameters": [
           {
@@ -335603,7 +336083,7 @@
         ]
       },
       "put": {
-        "description": "Let the chat's agent use a connection the person can use, at once. The person's click on the card in their\nown browser; only the agent's owner (`403 not_agent_owner`), only a connection they may use (`403 not_granted`).\nUndo with DELETE on the same path. With `agent_surface_parity` on, `?agent=<agent id>` instead of `?session=`\nattaches it to one agent, also with the person's CLI login token or personal token (`agnes agent connection\nattach`); never a Claude connector or an agent run.",
+        "description": "Let the chat's agent use a connection the person can use, at once. The person's click on the card in their\nown browser; only the agent's owner (`403 not_agent_owner`), only a connection they may use (`403 not_granted`).\nUndo with DELETE on the same path. `?agent=<agent id>` instead of `?session=`\nattaches it to one agent, also with the person's CLI login token or personal token (`agnes agent connection\nattach`); never a Claude connector or an agent run.",
         "operationId": "attach_chat_connection_api_v1_chat_connections__source_id__agent_put",
         "parameters": [
           {
@@ -339407,7 +339887,7 @@
     },
     "/api/v1/connection-access-requests": {
       "post": {
-        "description": "Ask the admins for access to a registered connection the person may not use yet. Every admin gets an Inbox\nitem to approve or decline; a repeat while one is pending returns it (`200`, `created: false`).\n`409 already_granted` when the person can already use it in a chat (admin rights do not count there). With `agent_surface_parity` on, also with the\nperson's CLI login token or personal token (`agnes agent connection request-access`).",
+        "description": "Ask the admins for access to a registered connection the person may not use yet. Every admin gets an Inbox\nitem to approve or decline; a repeat while one is pending returns it (`200`, `created: false`).\n`409 already_granted` when the person can already use it in a chat (admin rights do not count there). Also with the\nperson's CLI login token or personal token (`agnes agent connection request-access`).",
         "operationId": "create_connection_access_request_api_v1_connection_access_requests_post",
         "parameters": [
           {

@@ -52,8 +52,10 @@ import { directorySyncNoticeItems, useSyncNow } from '../../features/admin-direc
 import { useDirectorySync } from '../../features/admin-directory/syncApi'
 import { TransferDialog } from '../../features/admin-directory/TransferDialog'
 import { personName, type CorrectionOut, type OrphanAgent } from '../../features/people/model'
+import { useBrand } from '../../brand'
 
-const SUBTITLE = 'Where Agnes learns who sits where. Nothing here grants access.'
+const subtitle = (brand: string) =>
+  `Where ${brand} learns who sits where. Nothing here grants access.`
 
 const DOCS_HREF = '/documentation/admin-directory'
 
@@ -95,6 +97,7 @@ export const Route = createFileRoute('/admin/directory')({
 })
 
 function AdminDirectoryRoute() {
+  const brand = useBrand()
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => adminDirectoryApi(api), [api])
   const [transferring, setTransferring] = useState(false)
@@ -214,7 +217,7 @@ function AdminDirectoryRoute() {
     <IndexPage
       header={{
         title: 'Directory',
-        subtitle: SUBTITLE,
+        subtitle: subtitle(brand.full),
         menu: [{ label: 'How the directory works', href: DOCS_HREF }],
       }}
       primaryAction={{

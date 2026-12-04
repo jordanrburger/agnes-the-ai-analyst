@@ -89,6 +89,7 @@ export const NavSchema = z.object({
       docs: z.array(z.object({ label: z.string(), href: z.string() })),
       attention: z.record(z.string(), z.number()),
       hints: z.record(z.string(), z.string()),
+      attention_pending: z.boolean().optional(),
     })
     .nullable(),
 })
@@ -230,7 +231,6 @@ export const BootstrapSchema = z.object({
     .object({
       artifacts: z.boolean(),
       agents: z.boolean(),
-      guided_add: z.boolean().optional(),
       monitored_indicators: z.boolean().optional(),
       focus: z.boolean().optional(),
     })
@@ -280,6 +280,7 @@ export const BootstrapSchema = z.object({
       company_decisions: z.boolean().optional(),
       brain_score: z.boolean().optional(),
       brain_home: z.boolean().optional(),
+      wallet: z.boolean().optional(),
       metric_governance: z.boolean().optional(),
       agent_data_app_access: z.boolean().optional(),
       data_app_viewer: z.boolean().optional(),
@@ -292,7 +293,6 @@ export const BootstrapSchema = z.object({
       admin_apps_status_marks: z.boolean().optional(),
       learned_check_results: z.boolean().optional(),
       watch_channel_edit: z.boolean().optional(),
-      agent_first_prompts: z.boolean().optional(),
       simple_agents_list: z.boolean().optional(),
       agent_topics: z.boolean().optional(),
       agent_chat_setup: z.boolean().optional(),
@@ -319,7 +319,6 @@ export const BootstrapSchema = z.object({
   chat_media_upload: z.object({ accept: z.string(), hint: z.string() }).optional(),
   chat_stream_block_sealing: z.boolean().optional(),
   chat_merge_follow_ups: z.boolean().optional(),
-  chat_quick_choices: z.boolean().optional(),
   chat_question_offers: z.boolean().optional(),
   chat_decision_offers: z.boolean().optional(),
   chat_message_max_chars: z.number().int().positive().optional(),

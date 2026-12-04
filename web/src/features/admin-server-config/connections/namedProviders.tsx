@@ -2,6 +2,7 @@ import { ButtonInline } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState, type ReactNode } from 'react'
 import { ApiError } from '../../../api/errors'
+import { useBrand } from '../../../brand'
 import type { ConnectionTone } from '../../../patterns/ConnectionCard'
 import {
   PROVIDER_STATUSES_QUERY_KEY,
@@ -26,10 +27,19 @@ export interface NamedProvider {
   name: string
   kind: string
   models: string[]
+  keyOptional: boolean
+  checkable: boolean
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value)
+}
+
+function searchProviderNames(data: SettingsResponse): string[] {
+  return ['search.embeddings', 'search.reranker'].flatMap((part) => {
+    const name = text(valueOf(data, `${part}.provider`))
+    return name && !text(valueOf(data, `${part}.url`)) ? [name] : []
+  })
 }
 
 export function namedProviders(
@@ -37,21 +47,19 @@ export function namedProviders(
   keep: readonly string[] = [],
 ): NamedProvider[] {
   const routing = valueOf(data, ROUTING_SWITCH) === true
-  if (!routing && keep.length === 0) return []
+  const listed = [...keep, ...searchProviderNames(data)]
+  if (!routing && listed.length === 0) return []
   const section = valueOf(data, 'ai.providers')
   if (!isRecord(section)) return []
   return Object.entries(section)
-    .flatMap(([name, block]) =>
-      isRecord(block) && (routing || keep.includes(name))
-        ? [
-            {
-              name,
-              kind: text(block.provider).toLowerCase(),
-              models: Array.isArray(block.models) ? block.models.map(text).filter(Boolean) : [],
-            },
-          ]
-        : [],
-    )
+    .flatMap(([name, block]) => {
+      if (!isRecord(block) || !(routing || listed.includes(name))) return []
+      const kind = text(block.provider).toLowerCase()
+      const models = Array.isArray(block.models) ? block.models.map(text).filter(Boolean) : []
+      const keyOptional =
+        kind === 'openai_compat' && !models.length && !text(block.anthropic_base_url)
+      return [{ name, kind, models, keyOptional, checkable: routing }]
+    })
     .sort((a, b) => a.name.localeCompare(b.name))
 }
 
@@ -68,7 +76,8 @@ function NamedProviderConnection({
   client: ServerConfigApi
   overrides?: CardOverrides
 }) {
-  const { name, kind, models } = provider
+  const { name, kind, models, keyOptional } = provider
+  const brand = useBrand()
   const queryClient = useQueryClient()
   const saved = useQuery({
     queryKey: providerKeyQueryKey(name),
@@ -92,17 +101,21 @@ function NamedProviderConnection({
   const refused = status?.host_allowed === false
   let state: { tone: ConnectionTone; text: string }
   if (keyless) state = { tone: 'off', text: 'No key needed' }
-  else if (!stored) state = { tone: 'bad', text: 'Not set up' }
+  else if (!stored && !keyOptional) state = { tone: 'bad', text: 'Not set up' }
   else if (refused) state = { tone: 'bad', text: 'Address refused' }
+  else if (!stored) state = { tone: 'off', text: 'No key saved' }
   else state = { tone: 'off', text: 'Key saved, not tested' }
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['server-config'] })
   const notes = [
     keyless &&
       stored &&
-      'Agnes signs in to Google Cloud for this provider, so this saved key is never used.',
-    !keyless && !stored && 'Calls routed to this provider fail until a key is saved.',
+      `${brand.full} signs in to Google Cloud for this provider, so this saved key is never used.`,
+    !keyless &&
+      !keyOptional &&
+      !stored &&
+      'Calls routed to this provider fail until a key is saved.',
     refused &&
-      `The server refuses ${status?.subprocessor || 'its address'}, so calls routed to this provider fail. Whoever runs the server adds it to AGNES_LLM_BASE_URL_HOST_ALLOWLIST.`,
+      `The server refuses ${status?.subprocessor || 'its address'}, so ${keyOptional ? 'search can’t use it' : 'calls routed to this provider fail'}. Whoever runs the server adds it to AGNES_LLM_BASE_URL_HOST_ALLOWLIST.`,
   ].filter(Boolean) as string[]
   const lines: ReactNode[] = notes.map((n) => <p key={n}>{n}</p>)
   if (unchecked)
@@ -118,19 +131,21 @@ function NamedProviderConnection({
       ? [{ label: 'Customer data goes to', value: status.subprocessor }]
       : []),
   ]
-  const loss = keyless
-    ? 'Calls routed to this provider are not affected: it signs in to Google Cloud.'
-    : 'Calls routed to this provider fail until a new key is added.'
+  let loss = 'Calls routed to this provider fail until a new key is added.'
+  if (keyless) loss = 'Calls routed to this provider are not affected: it signs in to Google Cloud.'
+  if (keyOptional) loss = 'Search then calls this provider without a key.'
   return (
     <TrackedConnectionCard
       id={`card-ai-provider-${name}`}
-      ready={stored || keyless}
+      ready={stored || keyless || keyOptional}
       title={overrides?.title ?? name}
       about={
         overrides?.about ??
         (keyless
           ? 'Named provider. Calls routed to its models run in the Google Cloud project it names, so it needs no key.'
-          : 'Named provider. Calls routed to its models use its own key, never the AI key.')
+          : keyOptional
+            ? 'Named provider with no models, such as a search model server. Search sends it this key when one is saved.'
+            : 'Named provider. Calls routed to its models use its own key, never the AI key.')
       }
       actions={overrides?.actions}
       footer={overrides?.footer}
@@ -146,11 +161,15 @@ function NamedProviderConnection({
               stored,
               hint: keyless
                 ? undefined
-                : 'A new key applies from the next call routed to this provider.',
+                : keyOptional
+                  ? 'A new key applies from the next search call.'
+                  : 'A new key applies from the next call routed to this provider.',
               onSave: async (value) => {
                 await client.setProviderKey(name, value)
                 await refresh()
-                return 'Saved. Calls routed to this provider use it from their next call.'
+                return keyOptional
+                  ? 'Saved. Search uses it from its next call.'
+                  : 'Saved. Calls routed to this provider use it from their next call.'
               },
               onRemove: stored
                 ? async () => {
@@ -178,6 +197,7 @@ export function NamedProviderCards({
   const statuses = useQuery({
     queryKey: PROVIDER_STATUSES_QUERY_KEY,
     queryFn: client.providerStatuses,
+    enabled: providers.some((p) => p.checkable),
     retry: false,
     staleTime: 60_000,
     refetchOnWindowFocus: false,
@@ -188,7 +208,7 @@ export function NamedProviderCards({
     void statuses.refetch().finally(() => setRetrying(false))
   }
   const unchecked = (p: NamedProvider): ReactNode => {
-    if (statuses.data?.[p.name]) return undefined
+    if (!p.checkable || statuses.data?.[p.name]) return undefined
     if (statuses.isPending && !retrying) return undefined
     if (statuses.isError && needsPostgres(statuses.error)) return POSTGRES_ONLY
     return (

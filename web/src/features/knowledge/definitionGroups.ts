@@ -5,6 +5,7 @@ import type {
   IndexOrdering,
   StatusTone,
 } from '../../patterns'
+import { ORDER_LABELS } from '../../patterns/indexDisplay'
 import type { AskIntent, AskVocabulary } from '../../patterns/askQuery'
 import type { KindGlyphName } from '../../patterns/KindGlyph'
 import type { LayerModel } from '../semantic-layer/types'
@@ -174,10 +175,10 @@ const byName = (a: KnowledgeDefinitionRow, b: KnowledgeDefinitionRow) =>
   a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
 
 export const DEFINITION_ORDERINGS: readonly IndexOrdering<KnowledgeDefinitionRow>[] = [
-  { id: 'name', label: 'Name', compare: byName },
+  { id: 'name', label: ORDER_LABELS.name, compare: byName },
   {
     id: 'updated',
-    label: 'Recently updated',
+    label: ORDER_LABELS.edited,
     compare: (a, b) => (b.updated ?? '').localeCompare(a.updated ?? '') || byName(a, b),
   },
 ]

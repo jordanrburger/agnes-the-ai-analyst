@@ -24,6 +24,7 @@ const tool = (key: string, label: string, source: string, kind = 'agnes'): Appro
   source,
   kind,
   mutating: false,
+  run_names: [],
 })
 
 describe('autonomy errors', () => {

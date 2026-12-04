@@ -7,10 +7,10 @@ import {
   DEFAULT_INSTRUCTION,
   DIGEST_ITEMS,
   GOOGLE_CHAT_OFF,
-  SURFACE_LABELS,
+  surfaceLabels,
   SURFACE_NOT_CONFIGURED,
   SURFACE_NOT_LINKED,
-  SURFACE_NOT_REACHABLE,
+  surfaceNotReachable,
   SURFACE_READY,
   pushSurfaces,
   surfaceState,
@@ -18,11 +18,13 @@ import {
   type PushSurface,
   type Surface,
 } from './watchChannelApi'
+import { useBrand } from '../../brand'
 
 const SECTION_TITLE = 'tw:m-0 tw:text-sm tw:font-medium'
 const NOTE = 'tw:m-0 tw:text-sm tw:text-muted-foreground'
 
 export function ChannelFields({ draft }: { draft: ChannelDraft }) {
+  const brand = useBrand()
   const ids = {
     kind: useId(),
     agent: useId(),
@@ -73,7 +75,7 @@ export function ChannelFields({ draft }: { draft: ChannelDraft }) {
             </RadioGroup.Item>
             <RadioGroup.Item
               value="url"
-              description="Agnes sends a signed notice to a system of yours."
+              description={`${brand.full} sends a signed notice to a system of yours.`}
             >
               A URL
             </RadioGroup.Item>
@@ -184,7 +186,7 @@ export function ChannelFields({ draft }: { draft: ChannelDraft }) {
                   </>
                 }
               >
-                Agnes
+                {brand.full}
               </RadioGroup.Item>
               {pushSurfaces(draft.surfaces, draft.deliverTo).map((s) => {
                 const state = surfaceState(draft.surfaces, s)
@@ -197,7 +199,7 @@ export function ChannelFields({ draft }: { draft: ChannelDraft }) {
                       <SurfaceNote surface={s} state={state} offered={!!draft.surfaces?.[s]} />
                     }
                   >
-                    {SURFACE_LABELS[s]}
+                    {surfaceLabels(brand.full)[s]}
                   </RadioGroup.Item>
                 )
               })}
@@ -308,12 +310,13 @@ function SurfaceNote({
   state: string
   offered: boolean
 }) {
+  const brand = useBrand()
   if (surface === 'google_chat' && !offered) return <>{GOOGLE_CHAT_OFF}</>
   if (state === 'ready') return <>{SURFACE_READY[surface]}</>
   if (state === 'not_linked') {
     const hint = SURFACE_NOT_LINKED[surface]
     return hint.href ? <AppLink href={hint.href}>{hint.text}</AppLink> : <>{hint.text}</>
   }
-  if (state === 'not_reachable') return <>{SURFACE_NOT_REACHABLE}</>
+  if (state === 'not_reachable') return <>{surfaceNotReachable(brand.full)}</>
   return <>{SURFACE_NOT_CONFIGURED[surface]}</>
 }

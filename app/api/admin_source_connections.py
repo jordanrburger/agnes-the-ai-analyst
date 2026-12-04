@@ -117,6 +117,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from app.api._plain_name import is_plain_name, plain_name
 from app.auth.access import require_admin
+from app.instance_config import get_instance_brand_short
 from app.keboola_identity import project_identity
 from app.resource_types import ResourceType
 from app.secrets_vault import (
@@ -634,7 +635,7 @@ def _reject_disallowed_token_env(token_env: str | None, field: str = "token_env"
             status_code=400,
             detail=(
                 f"{field} {token_env!r} looks like a secret manager or vault secret name, "
-                "not an environment variable of the server process — Agnes does not read "
+                f"not an environment variable of the server process — {get_instance_brand_short()} does not read "
                 f"cloud secret stores. Either {vault_hint}, or have the deployment inject "
                 "the value under an env var and allowlist that name (AGNES_CONFIG_SECRET_ENVS)."
             ),

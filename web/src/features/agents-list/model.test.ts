@@ -219,7 +219,7 @@ describe('the list order and views', () => {
     expect(arrangeAgents(rows).map((a) => a.id)).toEqual(['agnes', 'asks', 'quiet', 'draft'])
   })
 
-  it('orders Recently changed by recency alone, drafts and urgency included', () => {
+  it('orders Last edited by recency alone, drafts and urgency included', () => {
     const rows = orderAgents(
       [
         named('old-failed', '2026-10-01', { failed: true }),
@@ -232,6 +232,24 @@ describe('the list order and views', () => {
       'new-draft',
       'mid',
       'old-failed',
+    ])
+  })
+
+  it('orders Created by when each agent was first saved, newest first, drafts included', () => {
+    const rows = orderAgents(
+      [
+        named('edited-today', '2026-12-03', { created_at: '2026-01-01' }),
+        named('new-draft', '2026-10-05', { status: 'draft', created_at: '2026-11-30' }),
+        named('no-date', '2026-12-01', { created_at: null }),
+        named('mid', '2026-10-03', { created_at: '2026-06-01' }),
+      ],
+      'created',
+    )
+    expect(arrangeAgents(rows, true, 'created').map((a) => a.id)).toEqual([
+      'new-draft',
+      'mid',
+      'edited-today',
+      'no-date',
     ])
   })
 

@@ -44,7 +44,6 @@ export function Composer({
   day,
   draft,
   preparation = null,
-  column = false,
 }: {
   brand: string
   client: ReturnType<typeof homeDashboardApi>
@@ -52,7 +51,6 @@ export function Composer({
   day?: DaySignals
   draft?: { text: string; caret: number; at: number } | null
   preparation?: ChatPreparation | null
-  column?: boolean
 }) {
   const [value, setValue] = useState('')
   const prepared = usePreparedChat(preparation)
@@ -148,7 +146,6 @@ export function Composer({
   return (
     <div ref={box} className="tw:contents">
       <AskBar
-        glowOnHover={column}
         label={`Ask ${brand}`}
         placeholder={`Ask ${brand} anything…`}
         value={value}

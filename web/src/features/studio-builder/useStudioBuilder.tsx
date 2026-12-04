@@ -29,6 +29,7 @@ import {
   type StudioMode,
 } from './model'
 import { useStudioAssistant } from './useStudioAssistant'
+import { currentBrand } from '../../brand'
 
 const BACK = { href: '/admin/studio', label: 'Studio' }
 
@@ -145,7 +146,7 @@ export function useStudioBuilder(
     send: assistant.send,
     onPatch: () => undefined,
   })
-  const eyebrow = `${brand || 'Agnes'} Studio · AI-assisted`
+  const eyebrow = `${brand || currentBrand().full} Studio · AI-assisted`
 
   if (!domain) {
     const missing = query.error instanceof ApiError && query.error.status === 404

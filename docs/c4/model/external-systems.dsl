@@ -74,7 +74,7 @@ openaiCompat = softwareSystem "OpenAI-compatible endpoint" "LiteLLM, OpenRouter,
     tags "Vendor" "AI"
 }
 
-searchModels = softwareSystem "Search model server" "Embedding and re-ranking models, typically vLLM on the instance's own network, that artifact search reaches by the URLs in the search settings." {
+searchModels = softwareSystem "Search model server" "Embedding and re-ranking models, typically vLLM on the instance's own network, that artifact search reaches by the URLs, or the named providers, in the search settings." {
     tags "Vendor" "AI"
 }
 
@@ -219,6 +219,10 @@ appleAssociatedDomains = softwareSystem "Apple associated domains CDN" "Fetches 
 }
 
 iphoneApp = softwareSystem "iPhone app" "The native Agnes app for an iPhone: signs in through the browser approval with PKCE, holds its own PAT, chats with the user's agents and registers its APNs device token to receive push notifications. A network-free notification service extension applies each alert's badge count to a SQLite badge store in the App Group container it shares with the app (counts per push binding, no tokens), so the icon badge stays current while the app is closed. Saves artifacts with their Pages on the phone, per server and person, and shows them without a connection in a reader that can send nothing out." {
+    tags "Vendor"
+}
+
+appleSpeech = softwareSystem "Apple speech services" "Apple's speech services reached from a person's iPhone, never from the Agnes server, when they dictate a message in the iPhone app: on iOS 26 or later the on-device speech model for the chosen language downloads on first use, and only after the person agrees once for that language, when the phone cannot recognise it on the device, the dictated audio goes to Apple's server speech recognition. The app keeps no audio." {
     tags "Vendor"
 }
 

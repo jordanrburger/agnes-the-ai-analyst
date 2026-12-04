@@ -1018,12 +1018,12 @@ class ArtifactDataStatus(_ArtifactDataStatusFields):
 
 class ArtifactLiveDataQueryStatus(ArtifactQueryTiming):
     name: str
-    state: Literal["ready", "withheld", "failed", "refused", "not_run"] = Field(
+    state: Literal["ready", "withheld", "failed", "refused", "not_run", "computed_on_read"] = Field(
         description=(
             "ready: a result is shown (last_attempt_status says whether the latest attempt failed); withheld: a "
             "result exists but is not shown, and its counts and timing are hidden; failed: the latest attempt left "
             "no result; refused: the caller's access refuses it; not_run: no attempt on record (for personal "
-            "results, none kept)."
+            "results, none kept); computed_on_read: each read computes this query for you and nothing is kept."
         )
     )
     row_count: int | None = None
@@ -1051,6 +1051,7 @@ class ArtifactLiveDataStatus(_ArtifactDataStatusFields):
             "never_run",
             "no_kept_result",
             "version_not_current",
+            "computed_on_read",
         ]
         | None
     ) = Field(
@@ -1060,7 +1061,8 @@ class ArtifactLiveDataStatus(_ArtifactDataStatusFields):
             "not_observable_to_this_credential (per-reader results belong to the person in their own browser "
             "session), never_run (shared: no query ran under the current settings), no_kept_result (personal: "
             "nothing is kept for you, because nothing ran yet or what ran has expired), version_not_current "
-            "(live data belongs to served_version, not the version asked for)."
+            "(live data belongs to served_version, not the version asked for), computed_on_read (personal: each "
+            "read computes your numbers and nothing is kept, so there is no state to report)."
         ),
     )
     served_version: int | None = Field(
@@ -1427,6 +1429,13 @@ class ArtifactDataResponse(_Out):
     fetches: list[ArtifactDataFetch] | None = Field(
         default=None, description="The MCP tool fetches the queries over fetches read (viewer data mode only)."
     )
+    computed_on_read: bool | None = Field(
+        default=None,
+        description=(
+            "True when each read computes the caller's own numbers (viewer data mode): nothing is kept, no "
+            "refresh is offered, and the numbers come from GET .../data/{name}."
+        ),
+    )
     snapshots: dict[str, ArtifactDataSnapshot | None]
 
 
@@ -1528,7 +1537,10 @@ class ArtifactQueryResult(ArtifactQueryTiming):
     rows: list[Any]
     row_count: int
     truncated: bool
-    refreshed_at: str | None = None
+    refreshed_at: str | None = Field(
+        default=None,
+        description="When the result shown was computed; null when the query failed and no result is shown.",
+    )
     description: str | None = None
     error: str | None = None
     error_connection: ArtifactErrorConnection | None = Field(
@@ -1538,7 +1550,9 @@ class ArtifactQueryResult(ArtifactQueryTiming):
             "(credential_missing or credential_expired)."
         ),
     )
-    stale_seconds: int | None = None
+    stale_seconds: int | None = Field(
+        default=None, description="Age of a kept result, in seconds; absent when the read computed it."
+    )
     complete: bool | None = Field(
         default=None, description="Queries over MCP tool fetches: false when the fetched data may be incomplete."
     )
@@ -1552,15 +1566,16 @@ class ArtifactQueryResult(ArtifactQueryTiming):
     as_of: str | None = Field(
         default=None,
         description=(
-            "Per-reader results: when the shown numbers were fetched (data_as_of for certified entries with MCP "
-            "inputs, else the refresh time)."
+            "Per-reader results: when the shown numbers' data was current (data_as_of of a certified entry or an "
+            "approved metric where known, else when the result was computed)."
         ),
     )
     due: bool | None = Field(
         default=None,
         description=(
-            "Per-reader results: true when the kept result is older than one refresh period or from an earlier "
-            "UTC day; reads answer from the kept result and never refresh it."
+            "Per-reader kept results: true when the kept result is older than one refresh period or from an "
+            "earlier UTC day; reads answer from the kept result and never refresh it. Absent when the read computed "
+            "the result."
         ),
     )
     attempt: dict[str, Any] | None = Field(
@@ -1603,7 +1618,9 @@ class ArtifactFilteredRunRequest(BaseModel):
 
 
 class ArtifactFilteredRun(ArtifactQueryTiming):
-    run_key: str
+    run_key: str = Field(
+        description="The run; a fresh-... key names a run computed on read, which is not kept and cannot be polled."
+    )
     status: str = Field(description="running, ready or failed.")
     name: str | None = None
     result_url: str | None = None
@@ -1627,7 +1644,7 @@ class ArtifactFilteredRun(ArtifactQueryTiming):
     error_code: str | None = Field(
         default=None,
         description="On a failed run: row_cap_exceeded when the result would exceed the query's row cap, "
-        "result_too_large when it reached the byte limit first.",
+        "result_too_large when it reached the byte limit first; a run computed on read names every failure's code.",
     )
     verification: ArtifactVerification | None = None
     verification_detail: ArtifactVerificationDetail | None = None
@@ -1642,6 +1659,12 @@ class ArtifactFilteredRun(ArtifactQueryTiming):
 class ArtifactCommentMention(_Out):
     user_id: str
     name: str | None = None
+
+
+class ArtifactCommentReactions(_Out):
+    counts: dict[str, int] = Field(description="How many people gave each reaction: `up`, `down`, `heart`.")
+    names: dict[str, list[str]] = Field(description="The display names of the people behind each count.")
+    mine: Literal["up", "down", "heart"] | None = Field(default=None, description="The caller's own reaction.")
 
 
 class ArtifactMentionablePerson(_Out):
@@ -1662,6 +1685,8 @@ class ArtifactCommentReply(_Imported):
     author_name: str | None = None
     created_at: Stamp | None = None
     mentions: list[ArtifactCommentMention] | None = None
+    reactions: ArtifactCommentReactions | None = None
+    mine: bool | None = None
     artifact_title: str | None = None
     url: str | None = None
 
@@ -1688,6 +1713,7 @@ class ArtifactCommentThread(_Imported):
     origin: str | None = None
     replies: list[ArtifactCommentReply] | None = None
     mentions: list[ArtifactCommentMention] | None = None
+    reactions: ArtifactCommentReactions | None = None
     mine: bool | None = None
     anchor_stale: bool | None = Field(
         default=None,

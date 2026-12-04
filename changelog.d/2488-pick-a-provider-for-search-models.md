@@ -1,0 +1,2 @@
+### Added
+- The embedding model and the re-ranking model can be picked from the named AI providers (`search.embeddings.provider`, `search.reranker.provider`), so a model server is entered once. Agnes calls the provider's address with that provider's own key, never the search key; a typed address still wins. An OpenAI-compatible provider may now list no models, and a provider that search uses cannot be removed or retyped.

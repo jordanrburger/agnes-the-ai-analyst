@@ -11,6 +11,7 @@ import { receivedMemoryApi } from '../received-memory/api'
 import { MEMORY_QUERY_KEY } from './memory'
 import type { KnowledgeMemoryRow } from './memoryGroups'
 import { humanError } from '../../api/errorMessages'
+import { useBrand } from '../../brand'
 
 export const DISMISS_FOR_ME = 'Dismiss for me'
 export const RESTORE = 'Restore'
@@ -30,6 +31,7 @@ export const canToggle = (row: KnowledgeMemoryRow) =>
   row.item.reaches_me && row.item.state === 'active'
 
 export function useMemoryActions(api: ApiClient): MemoryActions {
+  const brand = useBrand()
   const queryClient = useQueryClient()
   const [retiring, setRetiring] = useState<KnowledgeMemoryRow | null>(null)
   const [note, setNote] = useState('')
@@ -47,7 +49,9 @@ export function useMemoryActions(api: ApiClient): MemoryActions {
     },
     onSuccess: (_result, row) =>
       toast.success(
-        row.item.dismissed ? 'Restored. Agnes uses it for you again.' : 'Dismissed for you.',
+        row.item.dismissed
+          ? `Restored. ${brand.full} uses it for you again.`
+          : 'Dismissed for you.',
       ),
     onError: (error: Error) => toast.error(humanError(error)),
     onSettled: refresh,

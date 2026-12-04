@@ -10687,6 +10687,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/{artifact_id}/comments/{thread_id}/reactions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["set_comment_reaction_api_artifacts__artifact_id__comments__thread_id__reactions_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/{artifact_id}/comments/{thread_id}/replies": {
         parameters: {
             query?: never;
@@ -18015,6 +18031,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/home/candidates/{artifact_id}/{name}/value": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["candidate_value_api_me_home_candidates__artifact_id___name__value_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/home/day/brief": {
         parameters: {
             query?: never;
@@ -18202,6 +18234,22 @@ export interface paths {
         put?: never;
         post?: never;
         delete: operations["delete_pin_api_me_home_pins__pin_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/home/pins/{pin_id}/value": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["pin_value_api_me_home_pins__pin_id__value_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -29995,6 +30043,7 @@ export interface components {
         ActivityClaudeAccounts: {
             enterprise_org: number;
             no_account: number;
+            organizations?: number | null;
             other_account: number;
             unknown: number;
         };
@@ -30024,6 +30073,7 @@ export interface components {
             state: "unavailable" | "empty" | "ready";
             teams: components["schemas"]["LeaderboardTeam"][];
             top_count?: number | null;
+            with_organizations: boolean;
             with_seat: boolean;
         };
         ActivityMilestone: {
@@ -30782,6 +30832,7 @@ export interface components {
             attention: number;
             avatar?: components["schemas"]["AgentAvatarLook"] | null;
             counts: components["schemas"]["AgentIndexCounts"];
+            created_at?: string | null;
             deletable: boolean;
             editable: boolean;
             failed: boolean;
@@ -31355,7 +31406,7 @@ export interface components {
             uses: components["schemas"]["AiProviderUse"][];
         };
         AiProviderUse: {
-            kind: "own_calls" | "tier" | "route" | "cascade" | "fallback" | "chat" | "chat_model";
+            kind: "own_calls" | "tier" | "route" | "cascade" | "fallback" | "chat" | "chat_model" | "search";
             label: string;
             setting?: string | null;
         };
@@ -31792,6 +31843,15 @@ export interface components {
             name?: string | null;
             user_id: string;
         };
+        ArtifactCommentReactions: {
+            counts: {
+                [key: string]: number;
+            };
+            mine?: ("up" | "down" | "heart") | null;
+            names: {
+                [key: string]: string[];
+            };
+        };
         ArtifactCommentReply: {
             artifact_title?: string | null;
             author_name?: string | null;
@@ -31803,6 +31863,8 @@ export interface components {
             imported_created_at?: string | null;
             imported_original_id?: string | null;
             mentions?: components["schemas"]["ArtifactCommentMention"][] | null;
+            mine?: boolean | null;
+            reactions?: components["schemas"]["ArtifactCommentReactions"] | null;
             thread_id?: string | null;
             url?: string | null;
         };
@@ -31826,6 +31888,7 @@ export interface components {
             origin?: string | null;
             page_canonical_id?: string | null;
             page_id?: string | null;
+            reactions?: components["schemas"]["ArtifactCommentReactions"] | null;
             replies?: components["schemas"]["ArtifactCommentReply"][] | null;
             selector?: {
                 [key: string]: unknown;
@@ -32161,6 +32224,7 @@ export interface components {
         };
         ArtifactDataResponse: {
             can_refresh: boolean;
+            computed_on_read?: boolean | null;
             fetches?: components["schemas"]["ArtifactDataFetch"][] | null;
             generation: number;
             mode: string;
@@ -32834,7 +32898,7 @@ export interface components {
             result_duration_ms?: number | null;
             row_count?: number | null;
             stale_seconds?: number | null;
-            state: "ready" | "withheld" | "failed" | "refused" | "not_run";
+            state: "ready" | "withheld" | "failed" | "refused" | "not_run" | "computed_on_read";
         };
         ArtifactLiveDataStatus: {
             as_of_due: boolean;
@@ -32856,7 +32920,7 @@ export interface components {
             queries: components["schemas"]["ArtifactLiveDataQueryStatus"][];
             reader: "self" | "view_as" | "non_interactive";
             readers_note?: string | null;
-            reason?: ("no_live_data" | "held" | "not_observable_to_this_credential" | "never_run" | "no_kept_result" | "version_not_current") | null;
+            reason?: ("no_live_data" | "held" | "not_observable_to_this_credential" | "never_run" | "no_kept_result" | "version_not_current" | "computed_on_read") | null;
             refresh?: components["schemas"]["ArtifactDataRefreshState"] | null;
             refresh_min_interval_s?: number | null;
             refreshed_at?: string | null;
@@ -36032,7 +36096,6 @@ export interface components {
             message_max_chars: number;
             pin_to_home: boolean;
             question_offers: boolean;
-            quick_choices: boolean;
             stream_block_sealing: boolean;
             user_memory: components["schemas"]["ComposerMemory"];
             voice: components["schemas"]["VoiceState"];
@@ -38164,6 +38227,7 @@ export interface components {
         DashboardOverviewResponse: {
             nav?: components["schemas"]["NavWaiting"][];
             needs_you: components["schemas"]["DashboardSignal"][];
+            rail_waiting?: components["schemas"]["RailWaiting"] | null;
             server_resources: boolean;
             setup?: components["schemas"]["SetupChain"] | null;
             tabs?: components["schemas"]["TabWaiting"][];
@@ -42566,7 +42630,6 @@ export interface components {
             agents: boolean;
             artifacts: boolean;
             focus: boolean;
-            guided_add: boolean;
             monitored_indicators: boolean;
         };
         HomePin: {
@@ -43947,6 +44010,7 @@ export interface components {
         };
         LeaderboardRow: {
             active_days: number;
+            claude_organizations?: number | null;
             display_name: string;
             enterprise: boolean;
             is_me: boolean;
@@ -49564,6 +49628,14 @@ export interface components {
             title?: string | null;
             unread: boolean;
         };
+        RailWaiting: {
+            attention: {
+                [key: string]: number;
+            };
+            hints: {
+                [key: string]: string;
+            };
+        };
         RateRequest: {
             vote: number;
         };
@@ -49625,6 +49697,10 @@ export interface components {
             emoji?: string | null;
             excerpt: string;
             turn_id: string;
+        };
+        ReactionSet: {
+            comment_id: string;
+            reaction: ("up" | "down" | "heart") | null;
         };
         ReadingOut: {
             label: string;
@@ -52405,6 +52481,7 @@ export interface components {
         SendSessionMessageBody: {
             input: string;
             interactive: boolean;
+            presentation?: string | null;
             response_format?: {
                 [key: string]: unknown;
             } | null;
@@ -55721,6 +55798,7 @@ export interface components {
             kind: string;
             label: string;
             mutating: boolean;
+            run_names: string[];
             source: string;
         };
         ToolApprovalsRequest: {
@@ -58071,6 +58149,7 @@ export interface components {
         WorkflowListItem: {
             active_version?: number | null;
             artifact_id: string;
+            created_at?: string | null;
             instance: boolean;
             last_run?: components["schemas"]["WorkflowLastRun"] | null;
             latest_run_activity_at?: string | null;
@@ -95455,6 +95534,54 @@ export interface operations {
             };
         };
     };
+    set_comment_reaction_api_artifacts__artifact_id__comments__thread_id__reactions_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                thread_id: string;
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReactionSet"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactCommentThread"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     reply_to_thread_api_artifacts__artifact_id__comments__thread_id__replies_post: {
         parameters: {
             query?: never;
@@ -96012,7 +96139,9 @@ export interface operations {
     };
     get_data_query_api_artifacts__artifact_id__data__name__get: {
         parameters: {
-            query?: never;
+            query?: {
+                compute?: boolean;
+            };
             header?: {
                 authorization?: string | null;
             };
@@ -104870,6 +104999,7 @@ export interface operations {
                 path_prefix?: string | null;
                 format?: string[] | null;
                 body_only?: boolean;
+                count_mentions?: string[] | null;
             };
             header?: {
                 authorization?: string | null;
@@ -119620,6 +119750,50 @@ export interface operations {
             };
         };
     };
+    candidate_value_api_me_home_candidates__artifact_id___name__value_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactQueryResult"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     day_brief_api_me_home_day_brief_post: {
         parameters: {
             query?: never;
@@ -120261,6 +120435,49 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    pin_value_api_me_home_pins__pin_id__value_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                pin_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactQueryResult"];
+                };
             };
             401: {
                 headers: {

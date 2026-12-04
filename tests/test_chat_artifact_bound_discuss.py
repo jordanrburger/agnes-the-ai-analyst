@@ -860,7 +860,7 @@ def test_a_pick_on_a_docked_target_reads_queries_for_that_target(sel_world, monk
 
     seen = {}
 
-    def _fake_resolve(user, pub, binding, sel, *, session_id=None):
+    def _fake_resolve(user, pub, binding, sel, *, session_id=None, cells=None):
         seen["pub"], seen["ref"], seen["version"] = pub["id"], binding.ref, binding.version
         return [], []
 

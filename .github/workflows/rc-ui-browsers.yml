@@ -1,0 +1,85 @@
+name: RC regression browser image
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - uv.lock
+      - scripts/rc/browser_image.py
+      - scripts/rc/browser_image_registry.sh
+      - scripts/rc/browser_smoke.py
+      - scripts/rc/browser_smoke.sh
+      - .github/workflows/rc-ui-browsers.yml
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: The commit whose uv.lock names the Playwright version to publish the image for
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  RC_BROWSER_REPOSITORY: ghcr.io/keboola/agnes-rc-ui-browsers
+  RC_BROWSER_SOURCE: mcr.microsoft.com/playwright/python:v{version}-noble
+  RC_BROWSER_PYTHON: "3.13"
+
+jobs:
+  name:
+    name: Read the Playwright version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.name.outputs.version }}
+    steps:
+      - name: Check out the scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check out the lock
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          path: source
+          sparse-checkout: uv.lock
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Read the version
+        id: name
+        run: |
+          set -euo pipefail
+          python3 scripts/rc/browser_image.py --repository "${RC_BROWSER_REPOSITORY}" --lock source/uv.lock \
+            --github-output "${GITHUB_OUTPUT}"
+
+  publish:
+    name: Publish the browser image
+    needs: name
+    if: github.repository == 'keboola/agnes-the-ai-analyst' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    concurrency:
+      group: rc-ui-browsers-${{ needs.name.outputs.version }}
+      cancel-in-progress: false
+    steps:
+      - name: Check out the scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+
+      - name: Copy the source image unless it is published
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.name.outputs.version }}
+          PLAYWRIGHT_VERSION: ${{ needs.name.outputs.version }}
+        run: scripts/rc/browser_image_registry.sh publish "${VERSION}"

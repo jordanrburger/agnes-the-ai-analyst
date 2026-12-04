@@ -18,6 +18,7 @@ import {
 } from './editorial'
 import { KindBadge } from './parts'
 import type { FeatureCard, FeatureOverview, FeaturePage } from './types'
+import { useBrand } from '../../brand'
 
 type PageSection = FeaturePage['sections'][number]
 type PageBlock = FeaturePage['intro'][number]
@@ -161,6 +162,7 @@ function intro(page: FeaturePage): { detail: string | undefined; diagram: PageBl
 }
 
 export function Landing({ data }: { data: FeatureOverview }) {
+  const brand = useBrand()
   const { page } = data
   const { detail, diagram } = intro(page)
   const builders = data.pages.find((entry) => entry.slug === BUILDERS_SLUG)
@@ -184,14 +186,14 @@ export function Landing({ data }: { data: FeatureOverview }) {
     <TooltipProvider>
       <div className="tw:flex tw:flex-col tw:gap-12 tw:pb-8">
         <Hero
-          eyebrow="Agnes features"
-          title="What Agnes can do"
+          eyebrow={`${brand.full} features`}
+          title={`What ${brand.full} can do`}
           lead={page.header.outcome ? plainText(page.header.outcome) : undefined}
           detail={detail}
         />
         {page.trust_points.length > 0 && <TrustCards points={page.trust_points} />}
         {diagram?.type === 'diagram' && (
-          <Section id="where" title={diagram.title || 'Where Agnes sits'}>
+          <Section id="where" title={diagram.title || `Where ${brand.full} sits`}>
             <BlockView block={diagram} wide={false} />
           </Section>
         )}

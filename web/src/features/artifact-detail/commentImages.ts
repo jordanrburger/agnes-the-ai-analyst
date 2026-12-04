@@ -1,4 +1,5 @@
 import { sessionFetch } from '../../api/sessionExpiry'
+import { currentBrand } from '../../brand'
 import { IMAGE_TYPES } from '../artifact-editor/images'
 
 export const COMMENT_IMAGE_ACCEPT: Record<string, string[]> = {
@@ -247,7 +248,7 @@ export async function uploadCommentImage(
       },
     )
   } catch {
-    throw new Error('Agnes could not be reached to add the image. Try again.')
+    throw new Error(`${currentBrand().full} could not be reached to add the image. Try again.`)
   }
   const text = await response.text()
   if (!response.ok) throw new Error(uploadProblem(response.status, text))

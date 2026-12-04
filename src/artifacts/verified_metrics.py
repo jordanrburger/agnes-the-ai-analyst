@@ -318,9 +318,13 @@ def _evaluate(
 
 
 def unavailable(query: Query | None, now: datetime) -> dict[str, Any]:
+    return labelled(query, "unverified", provenance.PROVENANCE_UNKNOWN, now)
+
+
+def labelled(query: Query | None, status: str, reason: str | None, now: datetime) -> dict[str, Any]:
     if query is not None and query.certified is not None:
-        return certified_entries.projection(query, "unverified", provenance.PROVENANCE_UNKNOWN, now)
-    return _projection(query, "unverified", provenance.PROVENANCE_UNKNOWN, now)
+        return certified_entries.projection(query, status, reason, now)
+    return _projection(query, status, reason, now)
 
 
 def withholds_rows(verification: dict[str, Any]) -> bool:

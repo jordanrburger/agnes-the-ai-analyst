@@ -103,6 +103,7 @@ def _admin_model(ctx: Mapping[str, Any], *, attention: bool) -> dict[str, Any]:
         "docs": [{"label": d["label"], "href": d["href"]} for d in ADMIN_NAV_DOCS],
         "attention": admin_nav_attention(waiting) if attention else {},
         "hints": admin_nav_attention_hints(waiting) if attention else {},
+        "attention_pending": not attention,
     }
 
 

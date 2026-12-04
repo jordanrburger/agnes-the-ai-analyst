@@ -1242,6 +1242,21 @@ def test_search_hit_carries_bounded_read_after_compaction(tool, budget):
         "arguments": {"collection_id": first["corpus_id"], "file_id": first["file_id"], "chunk_id": first["chunk_id"]},
     }
     assert second["read"]["arguments"] == {"collection_id": second["corpus_id"], "file_id": second["file_id"]}
+    counted = [{"file_id": f"cf_{i}", "snippet": "word " * 40} for i in range(50)]
+    block = {"counted": ["a long name " * 20] * 40, "listed": counted}
+    mentions = protected_search({"results": [], "mentions": block}, tool, budget=budget)["mentions"]
+    names = json.loads(mentions["counted"].split("\n")[1])
+    assert names == block["counted"][: len(names)] and ("counted_note" in mentions) is bool(budget)
+    crowded = {
+        "results": [],
+        "searched_in": {"path_prefix": "p" * 700},
+        "mentions": {"documents": 50, "listed": counted},
+    }
+    assert protected_search(crowded, tool, budget=budget and 2000)["mentions"]["documents"] == 50
+    fitting = {"results": [], "searched_in": {"path_prefix": "p" * 3000}, "mentions": {"listed": counted[:1]}}
+    exact = wire_size(protected_search(fitting, tool, budget=0))
+    assert len(protected_search(fitting, tool, budget=exact)["mentions"]["listed"]) == 1
+    assert (0 < len(mentions["listed"]) < 50 and "listed_note" in mentions) if budget else len(mentions["listed"]) == 50
     if tool == "knowledge_search":
         assert "read" not in third
         only_table = protected_search({"results": [payload["results"][2]]}, tool)

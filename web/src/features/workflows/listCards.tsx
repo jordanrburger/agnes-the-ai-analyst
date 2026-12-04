@@ -35,6 +35,7 @@ export function workflowRow(row: WorkflowListItem): ArtifactRowData {
     owner_email: row.owner_email ?? null,
     owner_name: row.owner_name ?? null,
     updated_at: row.updated_at,
+    created_at: row.created_at ?? row.updated_at,
     spaces: row.spaces ?? [],
     workflow: row,
   }

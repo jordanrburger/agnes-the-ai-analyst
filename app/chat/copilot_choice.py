@@ -4,7 +4,7 @@ import logging
 from collections.abc import Collection
 from typing import Any
 
-from app.chat.copilot_policy import OPENAI_RESPONSES_WIRE, SUPPORTED_MODELS, copilot_enabled
+from app.chat.copilot_policy import OPENAI_RESPONSES_WIRE, SUPPORTED_MODELS, copilot_enabled, copilot_pin
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +54,16 @@ def chosen_model(session: Any, config: Any = None, *, offered: Collection[str] |
 
 
 def effective_agent(agent: dict | None, session: Any, config: Any = None) -> dict | None:
-    if agent is None or agent.get("model") or agent.get("deleted_at") is not None:
+    if agent is None or agent.get("deleted_at") is not None:
+        return agent
+    pinned = agent.get("model")
+    if pinned and enabled(config):
+        from app.chat.copilot_providers import configured_models
+
+        pin = copilot_pin(pinned, configured_models())
+        if pin != pinned:
+            agent = {**agent, "model": pin}
+    if agent.get("model"):
         return agent
     chosen = chosen_model(session, config)
     return {**agent, "model": chosen} if chosen else agent

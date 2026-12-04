@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
 import type { Bootstrap } from '../../bootstrap'
+import { currentBrand, useBrand } from '../../brand'
 import {
   AppLink,
   FactList,
@@ -142,6 +143,7 @@ function DisagreementCard({
   actions: MemoryActions
   review?: CuratorReview
 }) {
+  const brand = useBrand()
   const memoryOf = (side: TopicSide) =>
     side.kind === 'memory' ? memory.find((m) => m.item.id === side.id) : undefined
   const decisionOf = (side: TopicSide) =>
@@ -205,8 +207,8 @@ function DisagreementCard({
     <div className="topic-conflict">
       <p className="topic-conflict__lead">
         {settled
-          ? 'Agnes learned something the agreed decision has replaced. Agents follow the decision.'
-          : 'Two things Agnes learned disagree. Agents can’t tell which one is right.'}
+          ? `${brand.full} learned something the agreed decision has replaced. Agents follow the decision.`
+          : `Two things ${brand.full} learned disagree. Agents can’t tell which one is right.`}
       </p>
       <div className="topic-conflict__pair">
         {sides.map((side) => {
@@ -264,7 +266,7 @@ function DisagreementCard({
           {settled
             ? 'Retire the learned item and agents stop using it.'
             : conflictReview
-              ? `Agnes proposes keeping “${proposal!.title}”.`
+              ? `${brand.full} proposes keeping “${proposal!.title}”.`
               : 'Keep one and the other is retired.'}
         </p>
       ) : null}
@@ -532,7 +534,7 @@ export function topicSections(
     sections.push({
       id: 'learned',
       frame: false,
-      title: 'What Agnes learned',
+      title: `What ${currentBrand().full} learned`,
       body: memoryRows(base, learned, t.duplicates),
     })
   if (t.answers.length)

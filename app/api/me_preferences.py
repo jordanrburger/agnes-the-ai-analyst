@@ -247,7 +247,7 @@ def _agent_level(user_id: str, agent_id: str) -> AgentApprovalLevel:
 
 @router.get("/approval-level", response_model=ApprovalLevelOut)
 def get_approval_level(user: dict = Depends(require_person_credential_to_read_own)) -> ApprovalLevelOut:
-    """Your default approval level for every agent you use. `ask` until you choose otherwise. `limit` is the highest level the instance admin allows (`features.approval_level_limit`) and `effective` your level held to it. With `agent_surface_parity` on, also readable with the CLI login token and your Claude connector; never from an agent run."""
+    """Your default approval level for every agent you use. `ask` until you choose otherwise. `limit` is the highest level the instance admin allows (`features.approval_level_limit`) and `effective` your level held to it. Also readable with the CLI login token and your Claude connector; never from an agent run."""
     _require_approval_levels()
     return _default_level(str(user["id"]))
 
@@ -256,7 +256,7 @@ def get_approval_level(user: dict = Depends(require_person_credential_to_read_ow
 def set_approval_level(
     body: ApprovalLevel, request: Request, user: dict = Depends(require_human_credential_to_raise)
 ) -> ApprovalLevelOut:
-    """Choose your default approval level. Only you, signed in, can change it: never an agent or a token. A level above the instance limit is refused (`400 approval_level_above_instance_limit`). With `agent_surface_parity` on, also with your own full-surface personal token (`agnes agent approval-level set`); never with the CLI login token, a Claude connector or an agent run."""
+    """Choose your default approval level. Only you can change it, signed in or with your own full-surface personal token (`agnes agent approval-level set`); never with the CLI login token, a Claude connector or an agent run. A level above the instance limit is refused (`400 approval_level_above_instance_limit`)."""
     _require_approval_levels()
     deny_non_human(user, request, what="Your approval level")
     _require_within_limit(body.level)
@@ -277,7 +277,7 @@ def get_agent_approval_level(
     user: dict = Depends(require_person_credential_to_read_own),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> AgentApprovalLevel:
-    """Your approval level for one agent you own or that is shared with you. With `agent_surface_parity` on, also readable with the CLI login token and your Claude connector."""
+    """Your approval level for one agent you own or that is shared with you. Also readable with the CLI login token and your Claude connector."""
     _require_approval_levels()
     _usable_agent(agent_id, user, conn)
     return _agent_level(str(user["id"]), agent_id)
@@ -291,7 +291,7 @@ def set_agent_approval_level(
     user: dict = Depends(require_human_credential_to_raise),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> AgentApprovalLevel:
-    """Set your approval level for one agent, or null to use your default. It applies to you only, also on an agent shared with you. A level above the instance limit is refused (`400 approval_level_above_instance_limit`). With `agent_surface_parity` on, also with your own full-surface personal token; never with the CLI login token, a Claude connector or an agent run."""
+    """Set your approval level for one agent, or null to use your default. It applies to you only, also on an agent shared with you. A level above the instance limit is refused (`400 approval_level_above_instance_limit`). Also with your own full-surface personal token; never with the CLI login token, a Claude connector or an agent run."""
     _require_approval_levels()
     deny_non_human(user, request, what="Your approval level")
     _usable_agent(agent_id, user, conn)

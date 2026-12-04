@@ -85,7 +85,7 @@ struct ChatFrameAdapter: Equatable, Sendable {
       openedCards.insert(requestID)
       let aguiType = type == "approval_request" ? InteractiveCardDecoder.approvalRequest : InteractiveCardDecoder.questionRequest
       let keys = type == "approval_request"
-        ? ["request_id", "tool", "command", "reason", "plan", "timeout_seconds", "tool_use_id"]
+        ? ["request_id", "tool", "command", "reason", "plan", "timeout_seconds", "tool_use_id", "preview", "decidable", "owner_check"]
         : ["request_id", "questions", "timeout_seconds"]
       return [card(aguiType, frame: frame, keys: keys)]
     case "approval_resolved", "question_resolved":

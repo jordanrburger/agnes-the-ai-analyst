@@ -64,3 +64,38 @@ describe('PlusMenu', () => {
     expect(uploadAccept(undefined)).toBe('.csv,.parquet,.xls,.xlsx')
   })
 })
+
+describe('PlusMenu memory', () => {
+  const base = {
+    artifacts: false,
+    disabled: false,
+    mediaAccept: undefined,
+    onFiles: () => {},
+    onChoose: () => {},
+  }
+
+  it('has no memory item when the chat cannot change it', async () => {
+    render(<PlusMenu {...base} />)
+    await userEvent.click(screen.getByRole('button'))
+    await screen.findAllByRole('menuitem')
+    expect(screen.queryByRole('menuitemcheckbox', { name: 'Chat without memory' })).toBeNull()
+  })
+
+  it('shows the memory state and toggles it', async () => {
+    const onToggle = vi.fn()
+    render(<PlusMenu {...base} memory={{ off: true, disabled: false, onToggle }} />)
+    await userEvent.click(screen.getByRole('button'))
+    const item = await screen.findByRole('menuitemcheckbox', { name: 'Chat without memory' })
+    expect(item).toHaveAttribute('aria-checked', 'true')
+    await userEvent.click(item)
+    expect(onToggle).toHaveBeenCalledTimes(1)
+  })
+
+  it('locks the memory item when the chat is locked', async () => {
+    render(<PlusMenu {...base} memory={{ off: false, disabled: true, onToggle: () => {} }} />)
+    await userEvent.click(screen.getByRole('button'))
+    const item = await screen.findByRole('menuitemcheckbox', { name: 'Chat without memory' })
+    expect(item).toHaveAttribute('aria-checked', 'false')
+    expect(item).toHaveAttribute('data-disabled')
+  })
+})

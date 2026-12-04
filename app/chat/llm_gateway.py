@@ -52,13 +52,9 @@ def named_gateway_url(name: str, ai_config: object = None) -> str:
         from app.instance_config import get_value
 
         ai_config = get_value("ai", default={})
-    from connectors.llm.providers import named_providers
+    from connectors.llm.providers import compat_base_url
 
-    provider = named_providers(ai_config if isinstance(ai_config, dict) else {}).get(name)
-    if provider is None or provider.kind != "openai_compat":
-        return ""
-    value = provider.settings.get(ANTHROPIC_URL_KEY)
-    return value.strip() if isinstance(value, str) else ""
+    return compat_base_url(name, ai_config, ANTHROPIC_URL_KEY)
 
 
 def named_gateway_field(name: str) -> str:

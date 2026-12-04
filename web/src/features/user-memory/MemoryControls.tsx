@@ -2,23 +2,25 @@ import { AppLink } from '../../patterns/AppLink'
 import { Button, Label, RadioGroup, Textarea } from '@keboola/design'
 import { useId, useState } from 'react'
 import type { WriteMode } from './api'
+import { useBrand } from '../../brand'
 
-const OPTIONS: ReadonlyArray<{ mode: WriteMode; label: string; description: string }> = [
+const options = (
+  brand: string,
+): ReadonlyArray<{ mode: WriteMode; label: string; description: string }> => [
   {
     mode: 'propose',
     label: 'Ask before saving',
-    description: 'Agnes proposes a note under its answer; nothing is saved until you click Save.',
+    description: `${brand} proposes a note under its answer; nothing is saved until you click Save.`,
   },
   {
     mode: 'auto',
     label: 'Save automatically',
-    description:
-      'Agnes saves what you tell it right away and shows it under the answer, with Undo and Edit.',
+    description: `${brand} saves what you tell it right away and shows it under the answer, with Undo and Edit.`,
   },
   {
     mode: 'off',
     label: "Don't remember",
-    description: "Agnes won't suggest notes or use the ones below.",
+    description: `${brand} won't suggest notes or use the ones below.`,
   },
 ]
 
@@ -31,6 +33,7 @@ export function MemoryModeChoice({
   saving: boolean
   onModeChange: (mode: WriteMode) => void
 }) {
+  const brand = useBrand()
   return (
     <RadioGroup<WriteMode>
       variant="radio-block"
@@ -42,7 +45,7 @@ export function MemoryModeChoice({
         if (next !== mode) onModeChange(next)
       }}
     >
-      {OPTIONS.map((option) => (
+      {options(brand.full).map((option) => (
         <RadioGroup.Item key={option.mode} value={option.mode} description={option.description}>
           {option.label}
         </RadioGroup.Item>
@@ -58,6 +61,7 @@ export function AddNoteForm({
   adding: boolean
   onAdd: (content: string) => Promise<unknown>
 }) {
+  const brand = useBrand()
   const noteId = useId()
   const [draft, setDraft] = useState('')
   const text = draft.trim()
@@ -84,7 +88,7 @@ export function AddNoteForm({
         onValueChange={setDraft}
         minRows={2}
         maxRows={6}
-        placeholder="Something Agnes should know about you, for example: I report in CZK."
+        placeholder={`Something ${brand.full} should know about you, for example: I report in CZK.`}
       />
       <div>
         <Button type="button" variant="primary" size="small" disabled={adding} onClick={submit}>

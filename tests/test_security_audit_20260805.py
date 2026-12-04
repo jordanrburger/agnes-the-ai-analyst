@@ -430,6 +430,10 @@ _QUOTED_IDENT_SHAPE_RE = r'(?<![fFrRbB])\\?"\{[^{}"]*\}\\?"'
 # if it matches one of these.
 _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
     (
+        r'app/instance_config\.py:\d+:BRAND_PLACEHOLDER = "\{brand\}"',
+        "brand copy placeholder: the token with_brand replaces with the instance's product name in user-facing text, not a SQL identifier",
+    ),
+    (
         r'app/auth/email_templates\.py:\d+:.*bgcolor="\{background\}"',
         "email avatar circle: a hex colour from the template's own palette in an HTML bgcolor attribute, not a SQL identifier",
     ),

@@ -1,5 +1,6 @@
 import type { JsonValue } from '../../api/chatFrames'
 import { writtenStatus } from './textingStyle'
+import { currentBrand } from '../../brand'
 
 const TOOL_LABELS: Readonly<Record<string, string>> = {
   Bash: 'Running a command',
@@ -73,7 +74,6 @@ const STEP_LABELS: Readonly<Record<string, readonly [string, string]>> = {
   schema: ["Checking a table's columns", "Checked a table's columns"],
   describe: ['Looking at sample rows', 'Looked at sample rows'],
   get_schema: ["Checking a table's columns", "Checked a table's columns"],
-  server_info: ['Checking that Agnes is ready', 'Checked that Agnes is ready'],
   whoami: ['Checking your profile', 'Checked your profile'],
   get_me: ['Checking your profile', 'Checked your profile'],
   wallet_discover: ['Looking for paid services', 'Looked for paid services'],
@@ -299,6 +299,10 @@ const settledLabels = (tool: string, args: Record<string, JsonValue>): StepLabel
   if (bare === 'message_agent') {
     const to = typeof args['to'] === 'string' ? args['to'].trim() : ''
     if (to) return { present: `Messaging ${to}`, past: `Messaged ${to}` }
+  }
+  if (bare === 'server_info') {
+    const brand = currentBrand().full
+    return { present: `Checking that ${brand} is ready`, past: `Checked that ${brand} is ready` }
   }
   const fixed = STEP_LABELS[bare]
   if (fixed) return { present: fixed[0], past: fixed[1] }

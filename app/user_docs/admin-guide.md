@@ -1290,6 +1290,15 @@ yourself:
   gaps and the memory items compared with them.
 - **Re-ranking model address:** search queries and the text found for them.
 
+Instead of typing an address, you can pick an **Embedding model provider** and a
+**Re-ranking model provider** from the **Other compatible service** providers on the **AI**
+page, so a model server is entered once. {{ brand }} then calls the provider's
+address with the provider's own key, never the search key, and sends no key when
+none is saved. The server receives the same as above. A typed address wins over
+the picked provider, and you still choose the model name. A provider that only
+search uses needs no models listed, and {{ brand }} refuses to remove or retype a
+provider while search uses it.
+
 **Keboola GPU** is greyed out until whoever runs your server switches it on and
 enters the service's details. The line under it says which of the two is missing,
 or that the service is still in use after it was switched off.
@@ -1398,7 +1407,8 @@ Under the list, the area says which model does what:
   and checks. It does not change chat.
 - **Model for chat** depends on the chat engine of your instance. On the
   Copilot engine it is a picker whose first option is **Automatic**:
-  {{ brand }} picks the light, standard or heavy tier for each message. The
+  {{ brand }} picks the light, standard or heavy tier for each message. All
+  three tiers are Claude Opus 5.5 until you set them to other models. The
   other options are models of your other providers; picking one runs every
   conversation on that one model. An agent set to its own model keeps it. On the
   other engines it is one line that says which model chat runs on, if
@@ -1577,7 +1587,13 @@ can be compared.
 
 The graph can be built from the documents of any Collection, not only from a
 SharePoint connection. Turn on **Extract facts from documents** and the knowledge
-graph in **Server configuration**, save an ontology, then run
+graph in **Server configuration** and save an ontology. From then on every 10
+minutes runs start for Collections shared with a group that have new or
+changed documents, including all documents already there when you turn it on.
+No further run is started while two Collection runs are waiting or running.
+Private Collections (such as a chat upload nobody shared), Collections that a
+SharePoint connection feeds and managed document Collections are left out. To
+start a run yourself, use
 `agnes admin graph collection extract <collection-id>`. Only documents that are
 new or changed since the last run are read, a plain upload counts as a document,
 and the daily spend cap still applies. A Collection that a SharePoint connection
