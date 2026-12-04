@@ -5,6 +5,7 @@ import type { UpdateConflict } from './api'
 import { CloneButton } from './TreeMenus'
 import { describeCommitError } from './uploads'
 import type { CodeSession } from './useCodeSession'
+import { useBrand } from '../../brand'
 
 export type AskAgnes =
   | { kind: 'send'; onSend: (text: string) => void }
@@ -20,6 +21,7 @@ function side(text: string | null, conflict: UpdateConflict, owner: 'draft' | 'l
 }
 
 function ConflictFile({ conflict, session }: { conflict: UpdateConflict; session: CodeSession }) {
+  const brand = useBrand()
   const decision = session.choices[conflict.path]
   const take = decision && 'take' in decision ? decision.take : null
   const showText = conflict.kind === 'content' && conflict.mine !== null && conflict.live !== null
@@ -60,7 +62,7 @@ function ConflictFile({ conflict, session }: { conflict: UpdateConflict; session
           size="small"
           aria-pressed={take === 'mine'}
           disabled={session.updating || session.locked}
-          disabledReason={session.locked ? 'Wait until Agnes finishes' : undefined}
+          disabledReason={session.locked ? `Wait until ${brand.full} finishes` : undefined}
           onClick={() => session.resolve(conflict.path, { take: 'mine' })}
         >
           Keep mine
@@ -70,7 +72,7 @@ function ConflictFile({ conflict, session }: { conflict: UpdateConflict; session
           size="small"
           aria-pressed={take === 'live'}
           disabled={session.updating || session.locked}
-          disabledReason={session.locked ? 'Wait until Agnes finishes' : undefined}
+          disabledReason={session.locked ? `Wait until ${brand.full} finishes` : undefined}
           onClick={() => session.resolve(conflict.path, { take: 'live' })}
         >
           Take live
@@ -81,6 +83,7 @@ function ConflictFile({ conflict, session }: { conflict: UpdateConflict; session
 }
 
 export function ConflictPanel({ session, ask }: { session: CodeSession; ask?: AskAgnes }) {
+  const brand = useBrand()
   const pending = session.pendingConflicts
   if (!pending) return null
   const { conflicts, merged } = pending
@@ -102,11 +105,11 @@ export function ConflictPanel({ session, ask }: { session: CodeSession; ask?: As
       <div className="tw:flex tw:flex-wrap tw:gap-2">
         {ask?.kind === 'send' ? (
           <Button variant="secondary" size="small" onClick={() => ask.onSend(message)}>
-            Ask Agnes to resolve
+            Ask {brand.full} to resolve
           </Button>
         ) : ask?.kind === 'link' ? (
           <Button variant="secondary" size="small" asChild>
-            <AppLink href={ask.href}>Ask Agnes to resolve</AppLink>
+            <AppLink href={ask.href}>Ask {brand.full} to resolve</AppLink>
           </Button>
         ) : null}
       </div>

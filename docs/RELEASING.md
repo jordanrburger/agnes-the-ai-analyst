@@ -393,9 +393,11 @@ most of `main` as `Train N: #…`; the hand-driven train is retired.
   left is addressing what the review finds. The monitor does not see the merge
   queue: CI there runs on `gh-readonly-queue/main/pr-<N>-<sha>` branches, so an
   ejection (`failed_checks`, or a conflict with a PR queued ahead) leaves the
-  PR head green and turns auto-merge off without telling anyone. Use the
-  `merge-queue-babysit` skill (`python3 scripts/ci/mq_triage.py own`, then
-  `triage <N>`) to notice an ejection of your own PR and learn why. Exception: on a PR that already
+  PR head green and turns auto-merge off. `mq-ejection-comment.yml` then
+  comments the cause and the next step on the PR, from
+  `python3 scripts/ci/mq_triage.py triage <N>`; the `merge-queue-babysit` skill
+  (`mq_triage.py own`, then `triage <N>`) watches your own PRs in a loop and
+  acts on the class. Exception: on a PR that already
   carries an approval from an earlier head (back to draft and out again, or
   commits pushed after the bridge approved), arm auto-merge only once Devin's
   status is on the current head — a person's approval survives a push here
@@ -494,6 +496,22 @@ reviewed by and assigned to the owner, mentioning the culprit PR's author.
 Nothing is merged automatically, at most 4 revert PRs open per day, and a
 release-cut PR is never reverted by the bot.
 
+**A red nightly is triaged too.** The hourly run never runs `rich-extras`, so a
+nightly-only red would otherwise find no culprit. When the scheduled `ci.yml`
+run fails a `test`, `test-shard`, `test-pg` or `rich-extras` job, its
+`nightly-triage` job dispatches `postmerge.yml` with `run_id` set to that run
+(`dry_run` follows `POSTMERGE_LIVE`). The adopt step waits up to
+`POSTMERGE_ADOPT_WAIT_S` for the run's test jobs to finish, not for the slower
+Docker E2E. When `rich-extras` failed, triage takes only its failures and
+installs exactly what that job installs (`dev server docling embeddings`, no
+`extraction`), so a test cannot pass on a parser the nightly does not have; the
+shard failures of the same run are left to the hourly run. The last good commit
+is then one whose scheduled or dispatched run passed `rich-extras` as well as
+every shard, searched `POSTMERGE_NIGHTLY_LOOKBACK` commits back. A run
+started with `run_id` (the nightly or by hand) reports only the bisect result,
+never writes `postmerge-state` and never posts the green message, so the hourly
+state of `main` stays what the hourly runs saw.
+
 Slack, not an issue, carries the news, through the `POSTMERGE_SLACK_WEBHOOK`
 secret (an incoming webhook of the channel that should get these messages; when
 it is unset the nightly run's `CI_NIGHTLY_SLACK_WEBHOOK` is used), and only when
@@ -542,10 +560,6 @@ artifact; none available means the rule layer alone selects, and the step
 summary says so. The summary also names the selector, the selection size
 (files and test ids) and its share of the recorded runtime. Merge queue
 entries and pushes are not affected by this variable.
-
-A head the `migration-renumber` bot pushed runs the renumber lane instead,
-under either value, once the `MIGRATION_RENUMBER_BOT_USER_ID` variable is set
-(see `docs/migrations.md`, *Two pull requests on the same parent*).
 
 ### The merge queue's test set
 

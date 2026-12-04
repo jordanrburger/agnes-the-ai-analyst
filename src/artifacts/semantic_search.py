@@ -3,8 +3,10 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
+from concurrent.futures import Future
 from contextlib import contextmanager
+from contextvars import copy_context
 from dataclasses import dataclass, field
 from time import perf_counter, thread_time
 from typing import Any
@@ -30,6 +32,7 @@ log = logging.getLogger(__name__)
 RRF_K = 60
 VECTOR_WEIGHT = 1.0
 LEXICAL_WEIGHT = 0.3
+BRAIN_ARTIFACT_BONUS = 0.005
 CANDIDATES = 100
 ANN_SECTIONS = 400
 ANN_ENOUGH = 30
@@ -38,6 +41,7 @@ SNIPPET_CHARS = 240
 HYDRATION_RESERVE_MS = 150
 SNIPPET_FLOOR_MS = 50
 FALLBACK_FLOOR_MS = 500
+RESCUE_RESERVE_MS = 200
 MIN_REPORTED_VECTORS = 100
 SECTION_WINDOWS = 8
 SECTION_RERANK_RESULTS = 5
@@ -53,12 +57,15 @@ def applies(q: str | None, sort: str | None) -> bool:
     return bool(q and q.strip()) and sort == "relevance" and bool(switch_value("better_search"))
 
 
-def fuse(vector_ids: list[str], lexical_ids: list[str]) -> list[str]:
+def fuse(vector_ids: list[str], lexical_ids: list[str], boosted: Collection[str] = ()) -> list[str]:
     scores: dict[str, float] = {}
     for rank, artifact_id in enumerate(vector_ids, start=1):
         scores[artifact_id] = scores.get(artifact_id, 0.0) + VECTOR_WEIGHT / (RRF_K + rank)
     for rank, artifact_id in enumerate(lexical_ids, start=1):
         scores[artifact_id] = scores.get(artifact_id, 0.0) + LEXICAL_WEIGHT / (RRF_K + rank)
+    for artifact_id in boosted:
+        if artifact_id in scores:
+            scores[artifact_id] += BRAIN_ARTIFACT_BONUS
     return sorted(scores, key=lambda artifact_id: (-scores[artifact_id], artifact_id))[:MAX_RESULTS]
 
 
@@ -72,6 +79,43 @@ class SearchOutcome:
     refresh_index: bool = False
     stages: dict[str, float] = field(default_factory=dict)
     stats: dict[str, float] = field(default_factory=dict)
+    word_search: Future[list[dict[str, Any]]] | None = None
+
+
+_WORD_THREADS = threading.BoundedSemaphore(2)
+
+
+def _start_word_search(search: Callable[[], list[dict[str, Any]]]) -> Future[list[dict[str, Any]]]:
+    future: Future[list[dict[str, Any]]] = Future()
+    own_thread = _WORD_THREADS.acquire(blocking=False)
+
+    def run() -> None:
+        try:
+            future.set_result(search())
+        except Exception as exc:
+            future.set_exception(exc)
+        finally:
+            if own_thread:
+                _WORD_THREADS.release()
+
+    if own_thread:
+        try:
+            threading.Thread(target=copy_context().run, args=(run,), name="artifact-words", daemon=True).start()
+        except RuntimeError:
+            log.warning("artifacts: no thread for the word search, running it in line", exc_info=True)
+            run()
+    else:
+        run()
+    return future
+
+
+def _found_words(search: Future[list[dict[str, Any]]] | None, budget_ms: int) -> list[str] | None:
+    if search is None:
+        return None
+    try:
+        return [row["id"] for row in search.result(timeout=budget_ms / 1000)]
+    except Exception:
+        return None
 
 
 @contextmanager
@@ -360,15 +404,18 @@ def _semantic(
 
                 section_vectors.reset()
             pending = start_query_embedding(config, query, deadline)
-        try:
+
+        def words() -> list[dict[str, Any]]:
             with _timed(outcome, "lexical"):
-                lexical_rows = repo.lexical_candidates(uid, q=query, limit=CANDIDATES, **filters)
+                return repo.lexical_candidates(uid, q=query, limit=CANDIDATES, **filters)
+
+        try:
+            outcome.word_search = _start_word_search(words)
             with _timed(outcome, "embed_wait"):
                 vector = pending.result()
             outcome.stages["embed_call"] = pending.elapsed_ms or 0.0
         finally:
             pending.cancel()
-        lexical = {row["id"]: row for row in lexical_rows}
         _budget_ms(deadline)
         memory: Callable[[int, bool], dict[str, Any]] | None = None
         if not in_database:
@@ -382,6 +429,7 @@ def _semantic(
             except section_vectors.Unavailable as exc:
                 raise SearchModelError(str(exc)) from exc
             _budget_ms(deadline)
+            lexical = {row["id"]: row for row in outcome.word_search.result()}
             with _timed(outcome, "score"):
                 scorer = snapshot.scorer(vector)
                 sections_for = scorer.sections_for(
@@ -399,17 +447,13 @@ def _semantic(
             memory = counted_sections
             _budget_ms(deadline)
 
-        def exact_cut() -> None:
-            log.info("artifacts: the exact candidate pass was cut, the nearest candidates answer")
-            outcome.partial = True
-
         with _timed(outcome, "candidates"):
             candidates = repo.semantic_candidates(
                 uid,
                 query_vector=vector_literal(vector),
                 fingerprint=config.fingerprint,
                 limit=CANDIDATES,
-                include_ids=list(lexical),
+                include_ids=[] if memory is None else list(lexical),
                 dimensions=config.dimensions,
                 ann_sections=ANN_SECTIONS,
                 ann_enough=ANN_ENOUGH,
@@ -420,11 +464,12 @@ def _semantic(
                 index_model=(
                     search_mirror.serving_model(config.fingerprint, config.dimensions) if in_database else None
                 ),
-                on_exact_cut=exact_cut,
                 **filters,
             )
+        lexical = {row["id"]: row for row in outcome.word_search.result()}
         by_id = {c["id"]: c for c in candidates}
-        fused = fuse([c["id"] for c in candidates[:CANDIDATES]], list(lexical))
+        vector_ids = [c["id"] for c in candidates[:CANDIDATES]]
+        fused = fuse(vector_ids, list(lexical), repo.brain_added_ids({*vector_ids, *lexical}))
         with _timed(outcome, "rerank"):
             reordered = _reranked(query, fused, by_id, lexical, deadline, outcome)
         if reordered is not None:
@@ -479,6 +524,53 @@ def _semantic(
         outcome.rows.append(row)
 
 
+def _rescue_may_help(search: Future[list[dict[str, Any]]] | None, offset: int) -> bool:
+    if search is None:
+        return False
+    return not search.done() or offset < len(_found_words(search, 0) or [])
+
+
+def _word_matches(
+    repo: Any,
+    uid: str,
+    *,
+    q: str,
+    limit: int,
+    offset: int,
+    list_kwargs: dict[str, Any],
+    until: float,
+    outcome: SearchOutcome,
+) -> tuple[list[dict[str, Any]], int]:
+    words = _found_words(outcome.word_search, max(_remaining_ms(until), 0)) or []
+    page_ids = words[offset : offset + limit]
+    if not page_ids:
+        return [], len(words)
+    try:
+        with bounded_statements(max(_remaining_ms(until), 1)):
+            rows, _ = repo.list_view(
+                uid,
+                sort="updated",
+                limit=len(page_ids),
+                offset=0,
+                artifact_ids=page_ids,
+                **{**list_kwargs, "include_trashed": False},
+            )
+    except sa.exc.TimeoutError:
+        log.info("artifacts: word matches cut: no pooled connection within the search deadline")
+        return [], 0
+    except sa.exc.DBAPIError as exc:
+        if not exceeded_statement_bound(exc):
+            raise
+        log.info("artifacts: word matches cut: the search deadline cancelled the query")
+        return [], 0
+    found = {row["id"]: row for row in rows}
+    snippets = _snippets(repo, page_ids, q.strip(), until, outcome)
+    ordered = [found[artifact_id] for artifact_id in page_ids if artifact_id in found]
+    for row in ordered:
+        row["search_snippet"] = snippets.get(row["id"])
+    return ordered, len(words)
+
+
 def search(
     artifacts: Any, actor: Any, *, q: str, limit: int, offset: int, list_kwargs: dict[str, Any]
 ) -> SearchOutcome:
@@ -515,16 +607,39 @@ def search(
     except Exception:
         log.exception("artifacts: semantic search failed")
     try:
-        with _timed(outcome, "fallback"), bounded_statements(max(_remaining_ms(deadline), FALLBACK_FLOOR_MS)):
+        grace = max(_remaining_ms(deadline), FALLBACK_FLOOR_MS)
+        until = time.monotonic() + grace / 1000
+        reserve = RESCUE_RESERVE_MS if _rescue_may_help(outcome.word_search, offset) else 0
+        with _timed(outcome, "fallback"), bounded_statements(grace - reserve):
             rows, total = repo.list_view(uid, q=q, sort="relevance", limit=limit, offset=offset, **list_kwargs)
     except sa.exc.TimeoutError:
         log.info("artifacts: search fallback cut: no pooled connection within the search deadline")
-        rows, total, outcome.partial = [], 0, True
+        rows, total = _word_matches(
+            repo,
+            uid,
+            q=q,
+            limit=limit,
+            offset=offset,
+            list_kwargs=list_kwargs,
+            until=until,
+            outcome=outcome,
+        )
+        outcome.partial = True
     except sa.exc.DBAPIError as exc:
         if not exceeded_statement_bound(exc):
             raise
         log.info("artifacts: search fallback cut: the search deadline cancelled the query")
-        rows, total, outcome.partial = [], 0, True
+        rows, total = _word_matches(
+            repo,
+            uid,
+            q=q,
+            limit=limit,
+            offset=offset,
+            list_kwargs=list_kwargs,
+            until=until,
+            outcome=outcome,
+        )
+        outcome.partial = True
     return SearchOutcome(
         rows=rows,
         total=total,

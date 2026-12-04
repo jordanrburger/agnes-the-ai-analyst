@@ -24,6 +24,10 @@ import {
   isEngineMissing,
   chatErrorTone,
   isReadOnlyKind,
+  pluginCheckDetail,
+  PLUGINS_UNVERIFIABLE,
+  PLUGINS_UNVERIFIABLE_NOTICE,
+  CONTINUE_WITHOUT_PLUGINS,
   RESTARTING_NOTICE_ID,
   restartedCopy,
   STALE_PROBLEM_COPY,
@@ -50,7 +54,7 @@ import type {
 } from './model'
 import { artifactsFromHistory } from './artifactStrip'
 import { emptyTranscript } from './model'
-import { isFailedResult } from './toolText'
+import { isFailedResult, sentToCard } from './toolText'
 import { mergeSteering } from './steering'
 import type { TurnRecord } from './turnStatus'
 
@@ -144,11 +148,13 @@ const toolState = (
   isError: boolean | null | undefined,
   result: JsonValue | undefined,
 ): ToolState =>
-  state === 'output-error' || (result !== undefined && isFailedResult(isError, result))
-    ? 'output-error'
-    : state === 'output-available'
-      ? 'output-available'
-      : 'input-available'
+  state !== 'input-available' && sentToCard(result)
+    ? 'output-available'
+    : state === 'output-error' || (result !== undefined && isFailedResult(isError, result))
+      ? 'output-error'
+      : state === 'output-available'
+        ? 'output-available'
+        : 'input-available'
 
 const APPROVAL_DECISIONS: readonly ApprovalDecision[] = [
   'allow',
@@ -1267,12 +1273,16 @@ const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: 
             ? messageItem({ ...item.message, status: 'failed' })
             : item,
         )
-  const text = chatErrorCopy(brand, raw, kind, {
-    canResume: resumable,
-    persisted: !!frame.persisted,
-    retryAfterSeconds: frame.retry_after_seconds,
-  })
+  const text =
+    kind === PLUGINS_UNVERIFIABLE
+      ? PLUGINS_UNVERIFIABLE_NOTICE
+      : chatErrorCopy(brand, raw, kind, {
+          canResume: resumable,
+          persisted: !!frame.persisted,
+          retryAfterSeconds: frame.retry_after_seconds,
+        })
   const restarting = kind === 'server_restarting'
+  const withoutPlugins = !!frame.actions?.includes(CONTINUE_WITHOUT_PLUGINS)
   const misread = engine ? delivered.filter(isAwaitingImportNotice) : []
   const base = withoutRestartNotice(
     misread.length ? delivered.filter((item) => !isAwaitingImportNotice(item)) : delivered,
@@ -1283,10 +1293,21 @@ const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: 
       id: restarting ? RESTARTING_NOTICE_ID : `notice-${frame.id ?? frame.seq ?? now}`,
       tone: chatErrorTone(raw, kind),
       text,
-      details: restarting ? undefined : chatErrorDetail(raw, kind, text) || undefined,
+      details: restarting
+        ? undefined
+        : kind === PLUGINS_UNVERIFIABLE
+          ? pluginCheckDetail(raw, withoutPlugins)
+          : chatErrorDetail(raw, kind, text) || undefined,
       resumable,
       retry,
       resendId: frame.client_msg_id && !frame.persisted ? frame.client_msg_id : undefined,
+      ...(kind === PLUGINS_UNVERIFIABLE
+        ? {
+            pluginsCheck: {
+              withoutPlugins,
+            },
+          }
+        : {}),
       askAgainId: frame.client_msg_id && frame.persisted && retry ? frame.client_msg_id : undefined,
       ...(engine ? { cause: 'engine' as const } : {}),
       ...(kind === AWAITING_IMPORT ? { cause: 'awaiting_import' as const } : {}),

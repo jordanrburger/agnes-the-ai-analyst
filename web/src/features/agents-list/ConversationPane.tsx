@@ -14,7 +14,11 @@ import {
 import type { ApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import type { ScheduleRow } from '../agent-schedules/types'
-import type { AgentConversationHost, AgentMenuActions } from '../agent-conversation/host'
+import type {
+  AgentConversationHost,
+  AgentMenuActions,
+  ConnectionPickRequest,
+} from '../agent-conversation/host'
 import type { PanelConversation, PanelFileAction } from '../agent-conversation/model'
 import type { ScheduleHint } from './revealHints'
 import { AGENT_PANEL_TOGGLE } from '../chat/AgentPanelButton'
@@ -70,12 +74,10 @@ export interface ConversationPaneProps {
   onSession?: (sessionId: string | null, pinned: boolean, picked?: boolean) => void
   onArtifacts?: (conversation: PanelConversation) => void
   onHistoryPainted?: () => void
-  onRevealed?: () => void
   fileAction?: FileRequest | null
-  connectionPick?: number
+  connectionPick?: ConnectionPickRequest | null
   onConnectionsChanged?: () => void
   onConnectionAvailable?: (available: boolean) => void
-  onSaveTemplate?: () => void
   onChangeLook?: () => void
   onShare?: () => void
   onDuplicate?: () => void
@@ -107,7 +109,6 @@ interface PaneLink {
   session: (key: string, sessionId: string | null, pinned: boolean, picked?: boolean) => void
   artifacts: (key: string, conversation: PanelConversation) => void
   painted: (key: string) => void
-  revealed: (key: string) => void
   connectionAvailable: (key: string, agentId: string, available: boolean) => void
   connectionsChanged: (key: string, agentId: string | null) => void
   schedulesChanged: (key: string, agentId: string) => void
@@ -156,7 +157,7 @@ const KeptConversation = memo(function KeptConversation({
   panelOpen: boolean
   showRun: { id: string; n: number } | null
   fileAction: FileRequest | null
-  connectionPick: { n: number } | null
+  connectionPick: ConnectionPickRequest | null
   actions: AgentMenuActions
   link: PaneLink
   onBack?: () => void
@@ -197,9 +198,6 @@ const KeptConversation = memo(function KeptConversation({
     const has = frameRef.current?.querySelector('.chat-thread-header__sub') != null
     rememberHeaderMeta([entry.agentRef, ...(agentId ? [agentId] : [])], has)
   }, [revealed, ready, active, entry.agentRef, agentId])
-  useEffect(() => {
-    if (revealed) link.revealed(key)
-  }, [revealed, link, key])
   useEffect(() => {
     if (revealed) return
     const timer = window.setTimeout(() => setRevealed(true), REVEAL_HOLD_MS)
@@ -334,7 +332,7 @@ export function ConversationPane(props: ConversationPaneProps) {
     keepsConversation,
     show = null,
     fileAction = null,
-    connectionPick = 0,
+    connectionPick = null,
   } = props
   const latest = useRef(props)
   latest.current = props
@@ -402,9 +400,6 @@ export function ConversationPane(props: ConversationPaneProps) {
       painted: (key) => {
         if (live(key)) latest.current.onHistoryPainted?.()
       },
-      revealed: (key) => {
-        if (live(key)) latest.current.onRevealed?.()
-      },
       connectionAvailable: (key, agent, available) => {
         remember(key, { connection: { agentId: agent, available } })
         if (live(key) && ours(agent)) latest.current.onConnectionAvailable?.(available)
@@ -439,7 +434,6 @@ export function ConversationPane(props: ConversationPaneProps) {
     () => ({
       share: () => latest.current.onShare?.(),
       changeLook: () => latest.current.onChangeLook?.(),
-      saveTemplate: () => latest.current.onSaveTemplate?.(),
       duplicate: () => latest.current.onDuplicate?.(),
       remove: () => latest.current.onDelete?.(),
     }),
@@ -539,12 +533,12 @@ export function ConversationPane(props: ConversationPaneProps) {
   })
   if (fileTarget.current.request !== fileAction)
     fileTarget.current = { request: fileAction, key: pane.active }
-  const pick = useMemo(() => (connectionPick > 0 ? { n: connectionPick } : null), [connectionPick])
-  const pickTarget = useRef<{ request: { n: number } | null; key: string }>({
-    request: pick,
+  const pickTarget = useRef<{ request: ConnectionPickRequest | null; key: string }>({
+    request: connectionPick,
     key: '',
   })
-  if (pickTarget.current.request !== pick) pickTarget.current = { request: pick, key: pane.active }
+  if (pickTarget.current.request !== connectionPick)
+    pickTarget.current = { request: connectionPick, key: pane.active }
 
   const activeBox = useRef<HTMLDivElement>(null)
   const wasOpen = useRef(panelOpen)

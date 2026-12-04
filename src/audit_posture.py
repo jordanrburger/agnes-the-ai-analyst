@@ -572,9 +572,6 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/users/{user_id}/revoke-sessions": "user.revoke_sessions",
     "PUT /api/admin/users/{user_id}/daily-budget": "user.daily_budget_topup.set",
     "DELETE /api/admin/users/{user_id}/daily-budget": "user.daily_budget_topup.remove",
-    # -- app.api.agent_builder -------------------------------------------------
-    "POST /api/agents/{agent_id}/builder/turn": "agent.builder_turn",
-    "POST /api/agents/{agent_id}/builder/engine-reply": "agent.builder_turn",
     # -- app.api.agent_memory --------------------------------------------------
     "POST /api/v1/sessions/{session_id}/memories": "agent.memory.write",
     # -- app.api.agent_runtime -------------------------------------------------
@@ -633,6 +630,8 @@ POSTURE: dict[str, str] = {
     "POST /api/v1/agent-tasks/ask": "agent.question.ask",
     "POST /api/v1/agent-flags": "agent.flag.raised",
     "POST /api/v1/agent-flags/{flag_id}/resolve": "agent.flag.resolved",
+    "POST /api/v1/agent-flags/{flag_id}/dismiss": "agent.flag.dismissed",
+    "POST /api/v1/agent-flags/{flag_id}/undo-dismiss": "agent.flag.undismissed",
     "PUT /api/v1/me/agent-exchange-policy": "agent.exchange.policy_set",
     "DELETE /api/v1/me/agent-exchange-policy": "agent.exchange.policy_set",
     "PUT /api/v1/own-sharing-rules": "agent.exchange.policy_set",
@@ -810,6 +809,7 @@ POSTURE: dict[str, str] = {
     # cannot derive from the path).
     "POST /api/chat/sessions/{chat_id}/open-in-full-chat": "chat.session.open_in_full_chat",
     "POST /api/chat/sessions/{chat_id}/prepare": "chat.session.prepare",
+    "POST /api/chat/sessions/{chat_id}/continue-without-plugins": "chat.session.without_plugins",
     "POST /api/chat/sessions/{chat_id}/ticket": "chat.session.ticket",
     "POST /api/chat/sessions/{chat_id}/turns/cancel": "chat.turn.cancel",
     "POST /api/chat/status/ticket": "chat.status.ticket",
@@ -1159,6 +1159,8 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/ontology/drafts": "ontology_draft.create",
     "POST /api/admin/ontology/drafts/{draft_id}/import": "ontology_draft.import",
     "POST /api/admin/ontology/drafts/{draft_id}/propose": "ontology_draft.propose",
+    "POST /api/admin/ontology/drafts/{draft_id}/suggestions/{suggestion_id}/accept": "ontology_draft.suggestion_accept",
+    "POST /api/admin/ontology/drafts/{draft_id}/suggestions/{suggestion_id}/dismiss": "ontology_draft.suggestion_dismiss",
     "POST /api/admin/ontology/drafts/{draft_id}/save": "ontology_draft.save",
     "POST /api/admin/ontology/dry-run": "ontology_draft.dry_run",
     "PUT /api/admin/ontology/drafts/{draft_id}": "ontology_draft.update",
@@ -1418,6 +1420,7 @@ POSTURE: dict[str, str] = {
     "POST /api/artifacts/{artifact_id}/rotate-link": "artifact.link.rotate",
     "PUT /api/artifacts/{artifact_id}/cover": "artifact.cover.set",
     "DELETE /api/artifacts/{artifact_id}/cover": "artifact.cover.clear",
+    "PUT /api/artifacts/{artifact_id}/brain": "artifact.brain.add",
     "DELETE /api/artifacts/{artifact_id}": "artifact.trash",
     "POST /api/artifacts/review/trash": "artifact.review.trash",
     "POST /api/artifacts/{artifact_id}/restore": "artifact.restore",
@@ -1485,6 +1488,7 @@ POSTURE: dict[str, str] = {
     "POST /api/artifacts/{artifact_id}/comments/{thread_id}/replies": "artifact.comment.reply",
     "PATCH /api/artifacts/{artifact_id}/comments/{thread_id}": "artifact.comment.status",
     "DELETE /api/artifacts/{artifact_id}/comments/{thread_id}": "artifact.comment.delete",
+    "PUT /api/artifacts/{artifact_id}/comments/{thread_id}/reactions": "artifact.comment.react",
     "POST /api/artifacts/{artifact_id}/comment-images": "artifact.comment.image_upload",
     "POST /api/admin/artifacts/{artifact_id}/transfer-ownership": "artifact.ownership.transfer",
     "POST /api/admin/artifact-data-approvals": "artifact.data_approval.granted",
@@ -1613,6 +1617,7 @@ POSTURE: dict[str, str] = {
     # -- app.api.artifacts_gc -------------------------------------------
     "POST /api/admin/artifacts/gc": "artifact.gc",
     "POST /api/admin/artifact-guests/end-sessions": "artifact.guest.sessions_invalidated",
+    "POST /api/admin/brain-artifacts/backfill": "artifact.brain.add",
     "POST /api/admin/artifact-guests/challenge-key/rotate": "artifact.guest.challenge_key_rotate",
     "POST /api/artifacts/{artifact_id}/guests": "artifact.guest.invite",
     "PATCH /api/artifacts/{artifact_id}/guests/{guest_id}": "artifact.guest.update",
@@ -1648,6 +1653,7 @@ POSTURE: dict[str, str] = {
     # viewer path runs inline and the fallback middleware covers it.
     "POST /_pub/p/{share_id}/data/refresh": "artifact.data.refresh",
     "POST /_pub/p/{share_id}/data/auto-refresh": "artifact.data.refresh",
+    "POST /_pub/p/{share_id}/data/query": "artifact.data.refresh",
     "POST /_pub/p/{share_id}/data/{name}/runs": "artifact.data.filtered_run",
     "POST /_pub/p/{share_id}/unlock": "artifact.unlock",
     "POST /_pub/p/{share_id}/guest/code": "artifact.guest.sign_in_requested",
@@ -1693,6 +1699,11 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/ops-export/setup": "ops_export.setup",
     "PUT /api/admin/ops-export/token": "ops_export.token.set",
     "DELETE /api/admin/ops-export/token": "ops_export.token.clear",
+    "POST /api/admin/instance-mirror/runs": "instance_mirror.run_requested",
+    "POST /api/admin/instance-mirror/sample": "instance_mirror.sample.release",
+    "DELETE /api/admin/instance-mirror/sample": "instance_mirror.sample.clear",
+    "PUT /api/admin/instance-mirror/token": "instance_mirror.token.set",
+    "DELETE /api/admin/instance-mirror/token": "instance_mirror.token.clear",
     "POST /auth/ops-export/provision": "ops_export.provisioned",
     "POST /auth/llm/provision": "llm.provisioned",
     # -- app.api.admin_otlp_headers (the OTLP trace collector's vault headers) --
@@ -1834,6 +1845,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/agent-flags": "exempt:self",
     "GET /api/v1/agent-flags/{flag_id}": "exempt:self",
     "GET /api/me/home/tile-candidates": "exempt:self",
+    "GET /api/me/home/pins/{pin_id}/value": "artifact.read",
+    "GET /api/me/home/candidates/{artifact_id}/{name}/value": "artifact.read",
     "GET /api/me/home/usage/{key}": "home.usage.read",
     "GET /api/me/home/metrics/{metric_id:path}": "home.metric.read",
     "GET /api/me/home/apps/{slug}/numbers/{metric}": "home.app_number.read",
@@ -2478,6 +2491,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/data-apps/{slug}/tables": "exempt:ui_support",
     "GET /api/data-apps/{slug}/tables/{table}": "exempt:ui_support",
     "GET /api/data-apps/{slug}/views": "exempt:ui_support",
+    "GET /api/data-apps/{slug}/progress/{report}": "data_app.progress_read",
     "GET /api/data-apps/{slug}/agent-access": "exempt:ui_support",
     "GET /api/data-apps/{slug}/ui-commands": "exempt:noise",
     "GET /api/data-apps/{slug}/files": "exempt:ui_support",
@@ -3242,6 +3256,12 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/product-events/endpoint-secret": "product_events.endpoint_secret.read",
     "GET /api/admin/ops-export/status": "ops_export.status.read",
     "GET /api/admin/ops-export/token": "ops_export.token.read",
+    "GET /api/admin/instance-mirror/status": "instance_mirror.status.read",
+    "GET /api/admin/instance-mirror/token": "instance_mirror.token.read",
+    "GET /api/instance-mirror/manifest": "instance_mirror.export",
+    "GET /api/instance-mirror/rows": "instance_mirror.export",
+    "GET /api/instance-mirror/children": "instance_mirror.export",
+    "GET /api/instance-mirror/eligible": "instance_mirror.export",
     # -- app.api.admin_otlp_headers --
     "GET /api/admin/observability/otlp-headers": "observability.otlp_headers.read",
     "GET /api/admin/observability/otlp-status": "observability.otlp_status.read",
@@ -3279,6 +3299,10 @@ READ_POSTURE: dict[str, str] = {
 # ---------------------------------------------------------------------------
 READ_SELF_AUDITING: frozenset[str] = frozenset(
     {
+        "GET /api/instance-mirror/manifest",
+        "GET /api/instance-mirror/rows",
+        "GET /api/instance-mirror/children",
+        "GET /api/instance-mirror/eligible",
         "GET /api/admin/brain-score/runs/{run_id}",
         "GET /api/chat/admin-changes/{change_id}",
         "GET /api/data-apps/{slug}/code/tree",
@@ -3581,7 +3605,9 @@ JOB_POSTURE: dict[str, str] = {
     "corpus-chunks-embed": "job.run",
     "corpus-chunks-pages": "job.run",
     "collections-search-mirror": "job.run",
+    "graph-extraction-sweep": "job.run",
     "graph-record-reconcile": "job.run",
+    "ontology-auto-proposal": "job.run",
     "analytics-rebuild": "job.run",
     "collections-purge": "job.run",
     "collections-rebuild": "job.run",
@@ -3652,6 +3678,7 @@ JOB_POSTURE: dict[str, str] = {
     "product-events-unfinished-turns": "job.run",
     "product-events-backfill": "job.run",
     "ops-export": "job.run",
+    "instance-mirror-sync": "job.run",
     "wallet-reconcile": "job.run",
     "admin-queue-notifications": "job.run",
     "memory-question-asks": "job.run",
@@ -4004,9 +4031,9 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "admin_analytics_migrate": "analytics.migrate",
     "agent_list": "exempt:self",
     "agent_ask": "agent.invoke",
+    "chat_continue_without_plugins": "chat.session.without_plugins",
     "agent_create": "agent.create",
     "agent_update": "agent.update",
-    "agent_builder_propose": "agent.builder_turn",
     # Non-admin owner-scoped job-status/result read — a thin HTTP self-call
     # onto "GET /api/v1/jobs/{job_id}" above, so it reuses that route's
     # exact action per the "names a more specific action" shape.

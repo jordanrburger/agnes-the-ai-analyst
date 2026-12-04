@@ -8,16 +8,18 @@ from scripts.verify_syncmap import (
     BLOCKING,
     WARN,
     Finding,
+    check_async_blocking_on_added_lines,
     check_async_route_blocking_repo,
     check_cloud_provider_dependencies,
     check_code_comments,
     check_like_escape,
     check_markitdown_imports,
     check_new_env_reads,
+    check_pinned_copy,
     check_raw_page_headings,
     check_stale_model_ids,
-    latest_models,
     env_names_read,
+    latest_models,
 )
 
 
@@ -427,6 +429,84 @@ def test_existing_async_route_with_an_edited_body_is_not_reported():
     assert check_async_route_blocking_repo(added, sources) == []
 
 
+_ASYNC_BODY = """\
+import asyncio
+
+
+def _load(thing_id):
+    return _read(thing_id)
+
+
+def _read(thing_id):
+    return things_repo().find(thing_id)
+
+
+async def handle(thing_id):
+    {line}
+"""
+
+
+@pytest.mark.parametrize(
+    ("line", "flagged"),
+    [
+        ("return things_repo().get(thing_id)", True),
+        ("return _load(thing_id)", True),
+        ("time.sleep(1)", True),
+        ("subprocess.run(['ls'])", True),
+        ("return await asyncio.to_thread(things_repo().get, thing_id)", True),
+        ("return await asyncio.to_thread(lambda: things_repo().get(thing_id))", False),
+        ("return await asyncio.to_thread(_load, thing_id)", False),
+        ("return await client.get(thing_id)", False),
+        ("_lock.acquire()", True),
+        ("_lock.acquire(blocking=False)", False),
+        ("await asyncio.wait_for(_slots.acquire(), timeout=4)", False),
+        ("await asyncio.to_thread(record, _lock.acquire())", True),
+        ("await asyncio.gather(_a.acquire(), _b.acquire())", False),
+    ],
+)
+def test_added_blocking_call_in_async_def_warns(line: str, flagged: bool):
+    source = _ASYNC_BODY.replace("{line}", line)
+    added_line = source.splitlines().index(f"    {line}") + 1
+    added, sources = _py("src/things.py", source, added=[added_line])
+    findings = check_async_blocking_on_added_lines(added, sources)
+    assert [(f.severity, f.line) for f in findings] == ([(WARN, added_line)] if flagged else [])
+
+
+def test_blocking_call_on_an_unchanged_line_of_an_edited_async_def_is_not_reported():
+    source = _ASYNC_BODY.replace("{line}", "row = things_repo().get(thing_id)\n    return row")
+    added, sources = _py("src/things.py", source, added=[14])
+    assert check_async_blocking_on_added_lines(added, sources) == []
+
+
+def test_new_async_route_refused_by_the_blocking_guard_is_not_warned_twice():
+    added, sources = _py("app/api/things.py", _ASYNC_ROUTE)
+    assert check_async_blocking_on_added_lines(added, sources) == []
+
+
+def test_a_new_route_outside_app_still_warns_and_async_with_does_not():
+    source = _ASYNC_ROUTE + (
+        "    async with pool.acquire() as session:\n        return session\n"
+        "    async with _client() as client:\n        return client\n"
+        "\n\ndef _client():\n    return Client(open('ca.pem'))\n"
+    )
+    added, sources = _py("services/things.py", source)
+    assert [f.line for f in check_async_blocking_on_added_lines(added, sources)] == [3, 6]
+
+
+@pytest.mark.parametrize("added_line", [13, 14])
+def test_a_multiline_blocking_call_warns_on_whichever_line_was_added(added_line: int):
+    source = _ASYNC_BODY.replace("{line}", "return (path\n        .read_bytes())")
+    added, sources = _py("src/things.py", source, added=[added_line])
+    assert [f.line for f in check_async_blocking_on_added_lines(added, sources)] == [added_line]
+
+
+def test_each_blocking_call_of_an_added_chain_warns_on_its_own_line():
+    source = _ASYNC_BODY.replace("{line}", "return (cursor\n        .execute(query)\n        .fetchall())")
+    added, sources = _py("src/things.py", source, added=[13, 14, 15])
+    findings = check_async_blocking_on_added_lines(added, sources)
+    assert sorted((f.line, f.message.split("`")[3]) for f in findings) == [(14, ".execute"), (15, ".fetchall")]
+
+
 @pytest.mark.parametrize(
     "text",
     [
@@ -569,3 +649,35 @@ def test_a_like_finding_lands_on_the_added_line_of_its_own_predicate(source, add
 @pytest.mark.parametrize("path", ["tests/test_foo.py", "connectors/jira/tests/test_foo.py"])
 def test_tests_are_outside_the_like_check(path):
     assert check_like_escape({path: [(1, 'q = " AND title ILIKE :search"')]}, {}) == []
+
+
+def test_added_assertion_on_prose_warns_once_per_assertion():
+    added, sources = _py(
+        "tests/test_foo.py",
+        """\
+        def test_foo():
+            assert result == (
+                "Your report was shared with the team."
+            )
+            assert status == "shared"
+        """,
+    )
+    findings = check_pinned_copy(added, sources)
+    assert [(f.file, f.line, f.severity) for f in findings] == [("tests/test_foo.py", 3, WARN)]
+
+
+@pytest.mark.parametrize(
+    ("path", "text", "flagged"),
+    [
+        ("web/src/a.test.tsx", "expect(screen.getByText('Away until Monday')).toBeVisible()", True),
+        ("web/src/a.test.tsx", "screen.getByRole('button', { name: 'Request access now' })", True),
+        ("clients/ios/Tests/A.swift", 'XCTAssertEqual(label, "Could not send comment")', True),
+        ("web/src/a.test.tsx", "expect(label).toBe('Away until')", False),
+        ("web/src/a.test.tsx", "expect(label).toBe('Away until:')", True),
+        ("tests/test_foo.py", 'assert sql == "SELECT id FROM t WHERE x"', False),
+        ("tests/test_foo.py", 'rows = make("one two three four")', False),
+        ("web/src/a.tsx", "expect(label).toBe('Away until next week')", False),
+    ],
+)
+def test_pinned_copy_needs_prose_in_an_assertion_of_a_test_file(path: str, text: str, flagged: bool):
+    assert bool(check_pinned_copy(_lines(path, text), {})) is flagged

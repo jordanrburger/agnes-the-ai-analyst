@@ -102,6 +102,14 @@ class TestFilenameFallback:
         cid = _seed("fn-none", "notes.md", [{"ordinal": 0, "text": "alpha bravo"}])
         assert search(collection_scope([cid]), "nosuchwordanywhere") == []
 
+    def test_a_counting_word_in_a_file_name_still_names_the_file(self, e2e_env):
+        from src.ingest.retrieval import search
+
+        named = _seed("fn-all-named", "All Hands.md", [{"ordinal": 0, "text": "quarterly company update"}])
+        other = _seed("fn-all-other", "hygiene.md", [{"ordinal": 0, "text": "wash hands regularly"}])
+        res = search(collection_scope([named, other]), "All Hands.md")
+        assert "All Hands.md" in [row["filename"] for row in res]
+
     def test_blank_query_is_still_fail_closed(self, e2e_env):
         from src.ingest.retrieval import search
 

@@ -1,6 +1,7 @@
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 import { formatNumber } from '../../patterns/numberFormat'
 import { formatBytes as bytesText } from '../../patterns/numberFormat'
+import { currentBrand } from '../../brand'
 type Rec = Record<string, unknown>
 
 export interface ApprovalCard {
@@ -35,6 +36,10 @@ export interface ApprovalPreview {
   queries: ApprovalQuery[]
   queriesNote?: string
   facts: { label: string; value: string }[]
+  /** The facts are the decision itself (an app's declared wording): show them, not behind Details. */
+  factsOpen?: boolean
+  /** The app an app write runs in; the card's header names it, so its "Runs in … as you" note is left out. */
+  appLabel?: string
   link?: { href: string; label: string }
   message?: string
   destructive?: boolean
@@ -48,7 +53,6 @@ interface Part {
   href?: string
 }
 
-const DEFAULT_BRAND = 'Agnes'
 const UNREADABLE = 'an artifact you cannot open'
 const MAX_NAMES = 10
 const QUOTE_IN_TITLE_MAX = 60
@@ -456,7 +460,7 @@ const question = (parts: Part[]): string => {
     .map((p) => p.text)
     .join('')
     .trim()
-    .replace(/\.$/, '')
+    .replace(/[.?]$/, '')
   return sentence ? `${sentence.charAt(0).toUpperCase()}${sentence.slice(1)}?` : 'Allow this?'
 }
 
@@ -504,8 +508,15 @@ const describeAction = (preview: Rec, who: string, args?: Rec): ApprovalPreview 
     kind: 'action',
     question: question(sentence.title),
     ...approvalButtons(tool, 'action', args),
+    // An app's write declares its own verb ("Accept", "Certify"); it replaces the generic Allow.
+    ...(text(preview.allow_label)
+      ? { allowLabel: text(preview.allow_label) as string, denyLabel: 'Not now', factsOpen: true }
+      : {}),
+    ...(text(preview.app_label) ? { appLabel: text(preview.app_label) as string } : {}),
     warnings: strings(preview.warnings),
-    notes: strings(preview.notes),
+    notes: text(preview.app_label)
+      ? strings(preview.notes).filter((note) => !/^Runs in .+ as you\.$/.test(note))
+      : strings(preview.notes),
     queries: queryList(preview.queries),
     facts: factList(preview.facts),
   }
@@ -620,7 +631,7 @@ export const describePreview = (
 ): ApprovalPreview | null => {
   const p = rec(preview)
   if (!p) return null
-  const who = brand.trim() || DEFAULT_BRAND
+  const who = brand.trim() || currentBrand().full
   if (p.kind === 'action') return describeAction(p, who, args)
   if (p.kind === 'comment' || p.kind === 'reply' || p.kind === 'version') {
     return describeWrite(p, p.kind)

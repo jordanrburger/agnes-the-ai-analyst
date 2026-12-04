@@ -57,7 +57,7 @@ def test_full_chain_roundtrip(pg_engine):
 
     cfg = _alembic_config(str(pg_engine.url))
 
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "heads")
     snap_a = snapshot_schema(pg_engine)
 
     command.downgrade(cfg, "base")
@@ -70,30 +70,13 @@ def test_full_chain_roundtrip(pg_engine):
     ]
     assert leftover == [], f"downgrade base left tables: {leftover}"
 
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "heads")
     snap_b = snapshot_schema(pg_engine)
 
     assert snap_a == snap_b, (
         "schema after upgrade→downgrade→upgrade differs from clean upgrade; "
         "at least one revision's downgrade is not the true inverse of upgrade"
     )
-
-
-def _roundtrip_pairs() -> dict[str, str]:
-    from alembic.config import Config
-    from alembic.script import ScriptDirectory
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    script = ScriptDirectory.from_config(cfg)
-
-    pairs: dict[str, str] = {}
-    for revision_id in [r.revision for r in _list_revisions()]:
-        for r in script.walk_revisions():
-            if r.down_revision == revision_id:
-                pairs[revision_id] = r.revision
-                break
-    return pairs
 
 
 def _load_revisions_once(monkeypatch, cfg) -> None:
@@ -111,60 +94,65 @@ def _load_revisions_once(monkeypatch, cfg) -> None:
 @pytest.mark.timeout(600)
 def test_pairwise_roundtrip(pg_engine, monkeypatch):
     from alembic import command
+    from alembic.script import ScriptDirectory
 
-    pairs = _roundtrip_pairs()
-    assert pairs, "no revision pairs found; the walk would check nothing"
+    from scripts.ops.alembic_downgrade import _revert_one, local_graph
+
     cfg = _alembic_config(str(pg_engine.url))
     _load_revisions_once(monkeypatch, cfg)
+    script = ScriptDirectory.from_config(cfg)
+    revisions = _list_revisions()
+    graph = local_graph(script)
+    expected = [r.revision for r in revisions if graph[r.revision]]
+    assert expected, "no revision with a parent; the walk would check nothing"
 
-    covered: list[tuple[str, str]] = []
+    covered: list[str] = []
     failures: list[str] = []
     aborted_at: str | None = None
 
-    for revision_id in [r.revision for r in _list_revisions()]:
+    for rev in revisions:
+        parents = graph[rev.revision]
         try:
-            command.upgrade(cfg, revision_id)
+            if not parents:
+                command.upgrade(cfg, rev.revision)
+                continue
+            for parent in sorted(parents):
+                command.upgrade(cfg, parent)
         except Exception as exc:
-            failures.append(f"{revision_id}: upgrade failed: {exc!r}")
-            aborted_at = revision_id
+            failures.append(f"{rev.revision}: upgrade failed: {exc!r}")
+            aborted_at = rev.revision
             break
 
-        next_rev = pairs.get(revision_id)
-        if next_rev is None:
-            continue
-        covered.append((revision_id, next_rev))
-        pair = f"{next_rev} -> {revision_id}"
+        covered.append(rev.revision)
         try:
-            snap_at_n = snapshot_schema(pg_engine)
-            command.upgrade(cfg, next_rev)
-            command.downgrade(cfg, revision_id)
-            snap_after = snapshot_schema(pg_engine)
+            before = snapshot_schema(pg_engine)
+            command.upgrade(cfg, rev.revision)
+            _revert_one(cfg, script, rev.revision)
+            after = snapshot_schema(pg_engine)
         except Exception as exc:
-            failures.append(f"downgrade {pair}: raised {exc!r}")
+            failures.append(f"downgrade of {rev.revision}: raised {exc!r}")
             try:
-                command.upgrade(cfg, revision_id)
+                command.upgrade(cfg, rev.revision)
             except Exception:
-                aborted_at = revision_id
+                aborted_at = rev.revision
                 break
             continue
-        if snap_at_n != snap_after:
+        if before != after:
             failures.append(
-                f"downgrade {pair} did not restore the schema; diff between "
+                f"downgrade of {rev.revision} did not restore the schema; diff between "
                 f"snapshots indicates a botched downgrade body"
             )
 
     if aborted_at is not None:
-        failures.append(f"walk aborted at {aborted_at}; later pairs were not checked")
+        failures.append(f"walk aborted at {aborted_at}; later revisions were not checked")
     assert not failures, "pairwise round-trip failures:\n" + "\n".join(f"  - {f}" for f in failures)
-    assert sorted(covered) == sorted(pairs.items()), (
-        "the linear walk did not cover exactly the pairs the pairing rule defines"
-    )
+    assert covered == expected, "the walk did not check every revision that has a parent"
 
 
 def test_bulk_snapshot_equals_per_table_snapshot_at_head(pg_engine):
     from alembic import command
 
-    command.upgrade(_alembic_config(str(pg_engine.url)), "head")
+    command.upgrade(_alembic_config(str(pg_engine.url)), "heads")
 
     inspector = sa.inspect(pg_engine)
     tables = sorted(t for t in inspector.get_table_names(schema="public") if t != "alembic_version")
@@ -270,7 +258,7 @@ def test_no_model_migration_drift(pg_engine):
     from alembic.migration import MigrationContext
 
     cfg = _alembic_config(str(pg_engine.url))
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "heads")
 
     try:
         from src.db_pg import Base, compare_column_type, include_schema_object

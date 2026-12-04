@@ -45,8 +45,6 @@ import { settingsChangeIdsOf, settingsChangeOf, withdrawnChangeOf } from './sett
 import { WithdrawnChangeSync } from '../settings-changes/WithdrawnChangeSync'
 import { SecretOfferCard } from '../settings-changes/SecretOfferCard'
 import { secretCardOf } from '../settings-changes/secretCardResult'
-import { SetupChoices } from './SetupChoices'
-import { setupChoicesOf } from './setupAnswers'
 import type { ChatConnectionsClient } from '../chat-connections/api'
 import { ConnectionOfferCard } from '../chat-connections/ConnectionOfferCard'
 import type { PackageAccessClient } from '../package-access/api'
@@ -58,6 +56,7 @@ import {
 import { QueryAccessOfferCard } from '../package-access/QueryAccessOfferCard'
 import { NotConnectedCards } from '../chat-connections/NotConnectedCards'
 import { connectionCardOf } from '../chat-connections/connectionCardResult'
+import { PICKED_PREFIX } from '../chat-connections/pickedCards'
 import type { WorkflowRunCardClient } from '../workflow-run-card/api'
 import { WorkflowRunCard } from '../workflow-run-card/RunCard'
 import { runCardOf } from '../workflow-run-card/runCardResult'
@@ -90,6 +89,7 @@ import { bubbleTarget, useBubbleActions } from './bubbleActions'
 import { ReactableBubble } from './ReactableBubble'
 import { ViewHostProvider, type ViewHost } from './genui/viewContextProvider'
 import { answerPieces, viewShowsFigures } from './genui/fence'
+import { useBrand } from '../../brand'
 
 const COLLAPSE_AFTER_PX = 2500
 const OLDER_COLLAPSE_AFTER_PX = 1200
@@ -137,7 +137,6 @@ export const AssistantMessage = ({
   decisions,
   decisionHandlers,
   suggest,
-  setupSuggest,
   artifactCards,
   scheduleProposals,
   settingsChanges,
@@ -172,7 +171,6 @@ export const AssistantMessage = ({
   decisions: Readonly<Record<string, DecisionCard>>
   decisionHandlers: DecisionHandlers
   suggest: Suggest | undefined
-  setupSuggest?: Suggest | undefined
   artifactCards: ArtifactCards | undefined
   scheduleProposals?: ScheduleProposalsClient
   settingsChanges?: SettingsChangesClient
@@ -196,6 +194,7 @@ export const AssistantMessage = ({
   viewAsk?: ViewAsk
   exchangeAt?: (toolUseId: string) => ReactNode
 }) => {
+  const brand = useBrand()
   const next = useLookNext()
   const body = useRef<HTMLDivElement>(null)
   const [bodyEmpty, setBodyEmpty] = useState(false)
@@ -206,7 +205,7 @@ export const AssistantMessage = ({
   const arrivedLive = live || message.arrivedLive === true
   const viewSend = viewAsk?.send
   const viewFocus = viewAsk?.focus
-  const viewBlocked = live ? 'Wait for Agnes to finish this answer' : viewAsk?.blockedReason
+  const viewBlocked = live ? `Wait for ${brand.full} to finish this answer` : viewAsk?.blockedReason
   const viewHost = useMemo<ViewHost>(
     () => ({
       chatId: chatId ?? null,
@@ -345,9 +344,7 @@ export const AssistantMessage = ({
         })
         .filter(Boolean)
         .join('\n\n')
-  const setupHandler = setupSuggest
-  const setup = setupHandler && !live ? setupChoicesOf(messageText(message.parts)) : []
-  const cantHelp = decisionHandlers.quickChoices && !live ? message.sources?.cant_help : undefined
+  const cantHelp = live ? undefined : message.sources?.cant_help
   const suggestions =
     suggest && cantHelp && actions.length > 0 ? (
       <CantHelpCard
@@ -358,17 +355,6 @@ export const AssistantMessage = ({
           suggest.onSendAction
             ? suggest.onSendAction(text, message.turnId ?? null)
             : suggest.onPick(text, message.turnId ?? null)
-        }
-      />
-    ) : setupHandler && setup.length > 0 ? (
-      <SetupChoices
-        choices={setup}
-        disabled={setupHandler.disabled}
-        focus={latest}
-        onPick={(text) =>
-          setupHandler.onSend
-            ? setupHandler.onSend(text)
-            : setupHandler.onPick(text, message.turnId ?? null)
         }
       />
     ) : suggest && actions.length > 0 && !live ? (
@@ -742,6 +728,11 @@ export const AssistantMessage = ({
                         key={part.tool_use_id}
                         card={card}
                         client={chatConnections}
+                        offerId={
+                          part.tool_use_id.startsWith(PICKED_PREFIX)
+                            ? `${part.tool_use_id}@${message.createdAt ?? ''}`
+                            : part.tool_use_id
+                        }
                       />,
                     ]
                   : []

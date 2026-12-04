@@ -95,14 +95,18 @@ _ADMIN_CHANGE_REFUSAL_STATES = {
 }
 
 
-def _is_held_body(response: httpx.Response) -> bool:
+def _held_body(response: httpx.Response) -> dict | None:
     if response.status_code != 202:
-        return False
+        return None
     try:
         body = response.json()
     except ValueError:
-        return False
-    return isinstance(body, dict) and body.get("status") == "admin_change_pending"
+        return None
+    return body if isinstance(body, dict) and body.get("status") == "admin_change_pending" else None
+
+
+def _is_held_body(response: httpx.Response) -> bool:
+    return _held_body(response) is not None
 
 
 def _waiting_on_card_id(response: httpx.Response) -> str | None:
@@ -118,19 +122,30 @@ def _waiting_on_card_id(response: httpx.Response) -> str | None:
     return request_id if isinstance(request_id, str) and request_id else None
 
 
-def _waiting_on_card_response(request: httpx.Request, change_id: str) -> httpx.Response:
-    from app.chat.admin_changes import HEADER
+def _waiting_on_card_response(request: httpx.Request, change_id: str, *, parks: bool = False) -> httpx.Response:
+    from app.chat.admin_changes import HEADER, PARKED_MESSAGE
 
     message = (
-        "This admin change waits for the person on a card in this conversation and has not run. "
-        "Do not send it again or look for another way to make it. "
-        f"Call admin_change_wait with request id {change_id} to learn the outcome: it waits up to "
-        f"{ADMIN_CHANGE_POLL_S} seconds, so call it again while it says pending. If you end your turn "
-        "first, a later message tells you what happened."
+        PARKED_MESSAGE
+        if parks
+        else (
+            "This admin change waits for the person on a card in this conversation and has not run. "
+            "Do not send it again or look for another way to make it. "
+            f"Call admin_change_wait with request id {change_id} to learn the outcome: it waits up to "
+            f"{ADMIN_CHANGE_POLL_S} seconds, so call it again while it says pending. If you end your turn "
+            "first, a later message tells you what happened."
+        )
     )
     return httpx.Response(
         409,
-        json={"detail": {"code": "admin_change_waiting_on_card", "message": message, "request_id": change_id}},
+        json={
+            "detail": {
+                "code": "admin_change_waiting_on_card",
+                "message": message,
+                "request_id": change_id,
+                "parks": parks,
+            }
+        },
         headers={HEADER: change_id},
         request=request,
     )
@@ -148,10 +163,11 @@ class _AdminChangeHeldTransport(httpx.AsyncBaseTransport):
         if response.status_code != 202 or not change_id:
             return response
         await response.aread()
-        if not _is_held_body(response):
+        held = _held_body(response)
+        if held is None:
             return response
         await response.aclose()
-        return _waiting_on_card_response(request, change_id)
+        return _waiting_on_card_response(request, change_id, parks=held.get("parks") is True)
 
     async def aclose(self) -> None:
         await self._inner.aclose()
@@ -1666,15 +1682,9 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     # sync-only — background mode/waiting-in-one-call has no MCP tool).
     "agent_list",
     "agent_ask",
+    "chat_continue_without_plugins",
     "agent_create",
     "agent_update",
-    # The `/agents` builder conversation's one output channel: the model
-    # proposes a configuration patch for the agent being built and the page
-    # fills its panel from the call. Chat-only by nature (it addresses the
-    # unsaved draft of a builder session); its REST twin is
-    # POST /api/agents/{agent_id}/builder/engine-reply, web-only for the same
-    # reason. Read-only: it writes nothing — Save is the owner's click.
-    "agent_builder_propose",
     # The non-admin counterpart to `admin_job_get` — reads back the status/
     # result of the caller's OWN `agent_response` job (owner-scoped, no
     # admin privilege needed). Mirrors `GET /api/v1/jobs/{job_id}`; was the
@@ -2316,8 +2326,6 @@ AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
         "agent_job_file_download",
         "agent_session_files",
         "agent_session_file_download",
-        # Same router gate: `/api/agents/*` carries require_agent_profiles_enabled.
-        "agent_builder_propose",
         "agent_schedule_propose",
         "agent_creation_undo",
         "agent_settings_update",
@@ -3244,10 +3252,9 @@ def feature_hidden_tool_names() -> frozenset[str]:
     else:
         hidden.add("agent_secret_offer")
     try:
-        from app.auth.agent_surface_parity import enabled as surface_parity_enabled
         from app.chat.approval_level import enabled as approval_levels_enabled
 
-        person_levels_on = approval_levels_enabled() and surface_parity_enabled()
+        person_levels_on = approval_levels_enabled()
     except Exception:  # noqa: BLE001
         person_levels_on = False
     if not person_levels_on:
@@ -3370,9 +3377,8 @@ def _with_share_undo(
     with_everyone: bool = False,
 ) -> dict:
     from app.artifacts.share_undo import share_undo
-    from app.chat.share_request import enabled
 
-    if not enabled() or not isinstance(after, dict):
+    if not isinstance(after, dict):
         return after
     names = {str(g["id"]): str(g["name"]) for g in available if g.get("id") and g.get("name")}
     groups = [group_id] if group_id and group_id != "everyone" else []
@@ -3907,7 +3913,7 @@ def register_foundation_tools(
     @tool(read_only=True)
     async def collections_document_counts(
         collection_id: str,
-        name: str,
+        name: str | None = None,
         match: Literal["exact", "prefix"] = "exact",
         date_from: str | None = None,
         date_to: str | None = None,
@@ -3916,9 +3922,11 @@ def register_foundation_tools(
         """Count matching files, distinct prepared contents and optional whole-word occurrences in a Collection.
 
         Use this for exact file or word totals, lists by date, and duplicate-content questions. Get the
-        Collection ID from collections_list. Pass name without its final extension, match="prefix"
-        for a title series or "exact" for a whole title. date_from and date_to are inclusive ISO
-        dates in filenames. word counts case-insensitive whole words in the complete prepared text.
+        Collection ID from collections_list. Omit name to cover every file; one unindexed file then makes
+        the result incomplete. Otherwise pass name without
+        its final extension, match="prefix" for a title series or "exact" for a whole title.
+        date_from and date_to are inclusive ISO dates in filenames. word counts case-insensitive whole
+        words in the complete prepared text.
         On status="complete" report Collection totals, by_month and each source_url or file_id. On "incomplete"
         report the reason and withhold totals.
         If truncated, the totals are complete. For missing links page collection_get with q=name, advancing offset
@@ -4007,9 +4015,14 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def collections_search(
-        query: str, k: int = 10, collection_id: str = "", path_prefix: str = "", formats: list[str] | None = None
+        query: str,
+        k: int = 10,
+        collection_id: str = "",
+        path_prefix: str = "",
+        formats: list[str] | None = None,
+        count_mentions: list[str] | None = None,
     ) -> dict:
-        """Hybrid search across your accessible file Collections (RBAC-filtered). Open a relevant document hit with collection_file_read using all of its read.arguments. Use collections_document_counts for Collection-wide title counts and duplicate content. Verify folder membership for folder totals. Search with 2 to 4 distinctive keywords, not a whole sentence: a long sentence can run out of time and return few or no results. Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
+        """Hybrid search across your accessible file Collections (RBAC-filtered). Open a relevant document hit with collection_file_read using all of its read.arguments. For "how many" or "list every" questions about a word or phrase, pass count_mentions. Use collections_document_counts for Collection-wide title counts and duplicate content. Verify folder membership for folder totals. Search with 2 to 4 distinctive keywords, not a whole sentence: a long sentence can run out of time and return few or no results. Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
 
         Search with 2 to 4 distinctive keywords, not a whole sentence. Every extra
         word adds a pass over the corpus, and on a very large collection a long
@@ -4117,6 +4130,16 @@ def register_foundation_tools(
                 (e.g. ``"00_Customers/Acme/"``). Empty string means no filter.
             formats: Optional file formats (extensions without the dot, e.g.
                 ``["pdf", "docx"]``) to restrict the search to. Empty means no filter.
+            count_mentions: Words or phrases to count, for "how many" and "list
+                every" questions. The response gains ``mentions``: ``documents``
+                readable documents contain at least one of them, ``listed`` names
+                up to 50 with one passage each, ``counted`` shows what was matched.
+                Pass the term itself, never the question, and every form you want
+                counted (``["incident", "incidents"]``). Say that the number counts
+                documents that MENTION the term, not documents about it. When
+                ``status`` is ``incomplete`` say so (with ``unread_files`` the
+                number is a lower bound); ``unavailable`` means search cannot count here:
+                use collections_document_counts and state its limits.
         """
         params: dict = {"q": query, "k": k}
         if collection_id:
@@ -4125,6 +4148,8 @@ def register_foundation_tools(
             params["path_prefix"] = path_prefix
         if formats:
             params["format"] = list(formats)
+        if count_mentions:
+            params["count_mentions"] = list(count_mentions)
         async with _self_call_client() as c:
             r = await c.get(
                 f"{base_url}/api/collections/search",
@@ -6268,11 +6293,21 @@ def register_foundation_tools(
         line: str = "",
         to_email: str = "",
         to_group: str = "",
+        documents: list[str] | None = None,
+        amounts: list[dict] | None = None,
+        report_label: str = "",
+        check: str = "",
+        period: str = "",
+        blocks_close: bool = False,
+        action_label: str = "",
+        action_link: str = "",
+        entity: str = "",
+        entity_label: str = "",
     ) -> dict:
-        """Put a finding or an action in front of a person, in their Inbox and under Needs you on Home, until you resolve it. Use it for something a person must see or act on, such as a payment that looks like a duplicate invoice, with what you propose. `key` is your own stable id for the thing you flag (for example `bank:2026-10:item-4411`): raising the same key again updates the flag, or reopens it after it was resolved, so raise every open finding on each run without making duplicates. `kind` is `finding` (something wrong) or `action` (something a person should do). Name the accounting `document_number`, the `report` (for example `income_statement`, `balance_sheet`, `cash_flow`) and its `line` when you know them; `link` must be a page on this instance. It goes to your owner unless you pass `to_email` (a person in a group you are shared with) or `to_group` (such a group, by name). The flag links to this run. Runs without a prompt.
+        """Put a finding or an action in front of a person, in their Inbox and under Needs you on Home, until you resolve it. Use it for something a person must see or act on, such as a payment that looks like a duplicate invoice, with what you propose. `key` is your own stable id for the thing you flag (for example `bank:2026-10:item-4411`): raising the same key again updates the flag, or reopens it after it was resolved, so raise every open finding on each run without making duplicates. `kind` is `finding` (something wrong) or `action` (something a person should do). Name the accounting `documents` (the most important first), their signed `amounts` (one per document, never summed across directions), the `report` (for example `income_statement`, `balance_sheet`, `cash_flow`) with the `report_label` people read and its `line`, the `check` that found it, the `period` and the company it concerns (`entity` as the app identifies it, `entity_label` as people know it), when you know them; set `blocks_close` when the period can't close while it is open, and name the one thing to do as `action_label`, a verb first, with `action_link`; `link` and `action_link` must be pages on this instance. It goes to your owner unless you pass `to_email` (a person in a group you are shared with) or `to_group` (such a group, by name). The flag links to this run. Runs without a prompt.
 
         Args:
-            key: Your stable id for what you flag; letters, digits and `._:-`.
+            key: Your stable id for what you flag; letters, digits and `._:+-`.
             title: What is wrong or what to do, in one line.
             kind: `finding` or `action`.
             body: The detail and what you propose.
@@ -6282,8 +6317,18 @@ def register_foundation_tools(
             line: The line of that report.
             to_email: A person other than your owner, in a group you are shared with.
             to_group: A group you are shared with.
+            documents: The accounting documents it concerns, the most important first.
+            amounts: One per document: `{"value": -25300, "currency": "CZK", "document": "BNK-25904"}`, positive for incoming and negative for outgoing.
+            report_label: The report's name as people read it, such as `Balance sheet`.
+            check: The check that found it, such as `Bank`.
+            period: The month it belongs to, as `YYYY-MM`.
+            blocks_close: True when the period can't be closed while this is open.
+            action_label: The one thing to do, a verb first, such as `Open entries`.
+            action_link: The page on this instance where it is done.
+            entity: The company it concerns, as the app identifies it, such as an entity code.
+            entity_label: The company's name as people know it, such as `Acme CZ`.
 
-        Returns the flag with `outcome` (`created`, `updated`, `reopened`, `unchanged`) and `delivered_to`. Mirrors ``POST /api/v1/agent-flags``.
+        Returns the flag with `outcome` (`created`, `updated`, `reopened`, `unchanged`, or `kept_dismissed` when a person dismissed this same flag: `resolution` holds their reason, so don't raise it again unless what you report has changed) and `delivered_to`. Mirrors ``POST /api/v1/agent-flags``.
         """
         payload = {
             "key": key,
@@ -6296,6 +6341,15 @@ def register_foundation_tools(
             "line": line or None,
             "to_email": to_email or None,
             "to_group": to_group or None,
+            "documents": documents or None,
+            "amounts": amounts or None,
+            "report_label": report_label or None,
+            "check": check or None,
+            "period": period or None,
+            "blocks_close": blocks_close,
+            "entity": entity or None,
+            "entity_label": entity_label or None,
+            "action": {"label": action_label, "link": action_link or None} if action_label else None,
         }
         status, data = await _wallet_call("POST", "/api/v1/agent-flags", json_body=payload)
         if status == 200:
@@ -14404,6 +14458,32 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
+    @tool(read_only=False, idempotent=True)
+    async def chat_continue_without_plugins(session_id: str) -> dict:
+        """Continue a conversation whose plugins can't be checked, without plugins.
+
+        The answer to a ``session_plugins_unverifiable`` refusal (its
+        ``cause`` says why the check fails and ``fixed_by`` who can fix it).
+        The conversation's next sandbox starts with no plugins until the
+        check works again; then its plugins come back on their own. Only the
+        conversation's own user may call it. Send the message again afterwards.
+
+        Args:
+            session_id: The conversation id the refusal named.
+
+        Returns ``{"without_plugins": true}``. Mirrors
+        ``POST /api/chat/sessions/{chat_id}/continue-without-plugins`` and
+        ``agnes chat sessions continue-without-plugins``.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/chat/sessions/{_path_segment(session_id)}/continue-without-plugins",
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
     @tool(read_only=True)
     async def agent_conversations_list(agent: str) -> dict:
         """List your conversations with an agent, newest first.
@@ -14812,59 +14892,6 @@ def register_foundation_tools(
             )
             _raise_for_status_with_detail(r)
             return {"deleted": template_id}
-
-    @tool(read_only=True)
-    async def agent_builder_propose(agent_id: str, patch: dict) -> dict:
-        """Propose configuration for the agent you are building in THIS builder session.
-
-        The owner is looking at a configuration panel next to the
-        conversation; this is the one way to change it. ``patch`` holds ONLY
-        the fields you are changing: ``name``, ``role`` (a one-line
-        description for the people choosing the agent on cards and pickers —
-        the agent never sees it), ``instructions`` (the agent's system
-        prompt), ``tone`` (one of concise, friendly, formal, playful and is
-        passed to the agent), ``greeting`` (the agent's first line to its
-        users; the agent is told it opened with it), ``knowledge`` (list of
-        knowledge-source ids from the session context), ``plugins`` (list of
-        capability ids), ``surfaces`` (object of web/slack/telegram/cli/mcp
-        to booleans).
-        Anything else — ``status``, scope modes, budgets — is the owner's
-        decision and is dropped. Ids the owner cannot reach are dropped too.
-
-        Nothing is written: the panel fills in at once and the owner saves
-        with a click. Returns ``{accepted, slots, note}`` — ``accepted`` is
-        the patch after sanitizing, ``slots`` what the draft still needs.
-        Mirrors ``POST /api/agents/{agent_id}/builder/engine-reply`` (web
-        builder only; there is no CLI form because the draft lives on the
-        page). Refused for an agent-run principal and while
-        viewing as another user; only the agent's owner may use it.
-        """
-        async with _self_call_client() as c:
-            r = await c.post(
-                f"{base_url}/api/agents/{_path_segment(agent_id)}/builder/engine-reply",
-                json={"patch": patch},
-                headers=headers_fn(),
-                timeout=30,
-            )
-            _raise_for_status_with_detail(r)
-            body = r.json()
-            accepted = dict(body.get("patch") or {})
-            # Capability ids cannot be verified on this call: the picker list
-            # they are checked against lives on the page, which gates them on
-            # its own pass. Reporting them as accepted would let the model tell
-            # the owner a capability is on when the panel dropped it.
-            unverified: dict = {}
-            if "plugins" in accepted:
-                unverified["plugins"] = accepted.pop("plugins")
-            note = "Shown to the owner in the configuration panel; nothing is saved until they click Save."
-            if unverified:
-                note += " Capability ids are checked by the page against its picker; the panel shows the result."
-            return {
-                "accepted": accepted,
-                "unverified": unverified,
-                "slots": body.get("slots") or [],
-                "note": note,
-            }
 
     @tool(read_only=False, open_world=True, content_origin="exchange")
     async def agent_ask(prompt: str, slug: str = "", timeout_s: int = 120) -> dict:
@@ -18458,6 +18485,7 @@ def register_foundation_tools(
         space: str | None = None,
         is_space: bool | None = None,
         origin: str | None = None,
+        in_brain: bool | None = None,
     ) -> dict:
         """Find or search artifacts (reports, dashboards, documents) by title or keywords: list those you can read, yours and those shared with you.
 
@@ -18534,6 +18562,11 @@ def register_foundation_tools(
                     from memory) are listed only with ``origin="brain"``,
                     and a search (``q``) without ``origin`` adds the ones
                     you may read that match as ``brain_pages``.
+            in_brain: ``True`` for only Brain Artifacts (Final artifacts the
+                    company added to the Brain as reference), ``False`` for
+                    only the others. With ``q`` they rank above equal
+                    matches; read one with ``artifact_knowledge``. Rows
+                    carry ``brain_state``.
 
         Returns ``{"data": [{"id", "title", "status", "visibility",
         "head_version", "url", "share_url", "share_markdown", "owner_name", "via_group_ids", "my_tags",
@@ -18591,6 +18624,8 @@ def register_foundation_tools(
             params["is_space"] = is_space
         if origin is not None:
             params["origin"] = origin
+        if in_brain is not None:
+            params["in_brain"] = in_brain
         async with _self_call_client() as c:
             r = await c.get(f"{base_url}/api/artifacts", params=params, headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
@@ -18972,7 +19007,7 @@ def register_foundation_tools(
         if isinstance(payload.get("data"), list):
             payload = {
                 **payload,
-                "data": [fence_comment_thread(t) for t in payload["data"]],
+                "data": await asyncio.to_thread(list, map(fence_comment_thread, payload["data"])),
                 "untrusted": True,
                 "notice": COMMENT_UNTRUSTED_NOTICE,
             }
@@ -18998,7 +19033,8 @@ def register_foundation_tools(
         )
         if not isinstance(thread, dict):
             return thread
-        return {**fence_comment_thread(thread), "untrusted": True, "notice": COMMENT_UNTRUSTED_NOTICE}
+        fenced = await asyncio.to_thread(fence_comment_thread, thread)
+        return {**fenced, "untrusted": True, "notice": COMMENT_UNTRUSTED_NOTICE}
 
     # "comment" is not in _TITLE_VERBS — "add" is.
     @tool(read_only=False, title="Add Artifact Comment")
@@ -19263,7 +19299,9 @@ def register_foundation_tools(
         "snapshots": {<name>: {"columns", "rows", "row_count",
         "refreshed_at", ...} | null}}``. ``snapshots`` is populated only in
         ``"shared"`` data mode — a ``"viewer"``-mode result belongs to one
-        signed-in reader's own refresh and has no single value here. With
+        signed-in reader's own refresh and has no single value here; with
+        ``computed_on_read`` true each read computes the caller's numbers, so
+        no refresh is offered and ``artifact_query`` reads them. With
         MCP tool fetches, ``fetches`` lists them and each query over fetches
         carries your own ``complete``, ``completeness``, ``stale``,
         ``run_date`` and ``refusal``. ``audience_exceeded`` with ``reason``
@@ -19304,10 +19342,12 @@ def register_foundation_tools(
         agent), ``held``, ``no_live_data``, ``no_kept_result`` (your own
         results: nothing ran yet or what ran has expired) or
         ``version_not_current`` (live data belongs to ``served_version``, not
-        the version asked for). A ``withheld`` query exists but is not shown
+        the version asked for) or ``computed_on_read`` (each read computes your
+        numbers and nothing is kept). A ``withheld`` query exists but is not shown
         to you, so its counts and timing are hidden.
         ``state`` is ``ready``,
-        ``withheld``, ``failed``, ``refused`` or ``not_run``.
+        ``withheld``, ``failed``, ``refused``, ``not_run`` or
+        ``computed_on_read``.
         ``result_duration_ms`` is how long the run behind the result shown
         took; ``last_attempt_duration_ms`` and ``last_attempt_status`` describe
         the latest attempt, failed ones included; ``null`` when not measured.
@@ -19438,8 +19478,8 @@ def register_foundation_tools(
         type per key, no nulls, no duplicates); ``time_range`` is
         ``{"from": "YYYY-MM-DD", "to": "YYYY-MM-DD"}`` (UTC, ``to`` exclusive)
         within the entry's own range. The call waits for the run and returns
-        the same shape plus ``run_key``, ``result_id`` and the effective
-        ``filters``; a viewer-mode result stays unverified. Mirrors
+        the same shape plus ``run_key`` and the effective ``filters`` (and
+        ``result_id`` where the result is kept). Mirrors
         ``POST /api/artifacts/{id}/data/{name}/runs``.
 
         Pass ``params`` to run a sql entry that declares parameters (its
@@ -19455,12 +19495,20 @@ def register_foundation_tools(
         leave out take their defaults. The result is the author's own SQL,
         so it stays unverified.
 
-        In ``"viewer"`` data mode, a caller's FIRST read of a query
-        computes it fresh under that caller's own access (cooldown-gated
-        against repeated re-runs); later reads answer from that kept result
-        and never refresh it. ``as_of`` says when its numbers were fetched
-        and ``due`` is true once it is older than one refresh period or from
-        an earlier UTC day; opening the report in the browser refreshes it.
+        In ``"viewer"`` data mode, where the instance computes on read
+        (``artifact_data`` shows ``computed_on_read``), every read and every
+        filtered run computes the numbers fresh under the caller's own access
+        and keeps nothing: a read costs one of the caller's daily opens of the
+        report, a call with ``filters``, ``time_range`` or ``params`` one of the
+        caller's daily filtered runs of it plus the caller's and the report's
+        hourly filtered runs, a repeat or a retry included, so read a query
+        once and reuse the answer. Otherwise a caller's FIRST read of a query computes it
+        fresh (cooldown-gated against repeated re-runs); later reads answer
+        from that kept result and never refresh it. ``as_of`` says when its
+        numbers were current and ``due`` (kept results only) is true once it
+        is older than one refresh period or from an earlier UTC day; opening
+        the report in the browser refreshes it. ``artifact_refresh`` refreshes
+        only ``"shared"``-mode data.
         Use ``artifact_data`` to list a document's query names.
         ``audience_exceeded`` with ``reason`` ``"reader"`` means only the
         people behind this call may not get the numbers; ``"artifact"``
@@ -19491,9 +19539,9 @@ def register_foundation_tools(
         no longer holds (``lapsed``); only quote a number as verified when it is.
         ``verification.missing_columns`` (``{input: [columns]}``) names input columns
         of a certified query that no row of the caller's answer had. Mirrors
-        ``GET /api/artifacts/{id}/data/{name}``. A first read in
-        ``"viewer"`` mode may take a while (up to minutes): it runs the
-        artifact's queries to compute the caller's own rows.
+        ``GET /api/artifacts/{id}/data/{name}``. A read in ``"viewer"`` mode
+        may take a while (up to minutes): it runs the artifact's queries to
+        compute the caller's own rows.
         """
         from src.artifacts.agent_access import UNTRUSTED_QUERY_NOTICE
 
@@ -21120,6 +21168,8 @@ def register_foundation_tools(
         wait_ms: int | None = None,
         color_scheme: Literal["light", "dark"] | None = None,
         full_page: bool = False,
+        trace: bool = False,
+        selector: str | None = None,
     ) -> list[Any]:
         """Open an artifact version or a URL in a headless browser and return screenshots plus what went wrong while it loaded.
 
@@ -21150,6 +21200,23 @@ def register_foundation_tools(
         queue full); it says nothing about the page. Look at the screenshots
         before you say the page is done and quote the findings; a screenshot
         helps find defects, it does not prove the page looks right.
+        trace (artifact only) also lists, per viewport, each visible number
+        bound to live data as the page showed it just before the screenshot:
+        selector, query, result id, key column, key, field, format, the text
+        on screen (read by the render browser itself, outside the page's own
+        scripts, only for elements visible in the screenshot) and source
+        (component, author or static); selector limits it to one CSS
+        selector, and trace_summary counts the verdicts. verified means only
+        that the element's rendered text matches the source value at that
+        address; an element decorated with CSS content or hidden or distorted
+        by styles is unverified with reason styled_content or obscured, and
+        cells inside a shadow root are not traced. The server then reads each number's raw value
+        for you, now, under your current access: state resolved, ambiguous,
+        incomplete, expired, refused or not_found, value, and verdict
+        verified (the screen text matches that value), mismatch or
+        unverified. Only verified is evidence that a number is right; quote
+        mismatches as findings. trace state unstable means the data changed
+        between the trace and the screenshot even after one retry.
         Mirrors POST /api/render-jobs and GET /api/render-jobs/{id}.
         """
         import mcp.types as mcp_types
@@ -21167,6 +21234,10 @@ def register_foundation_tools(
             body["wait_ms"] = wait_ms
         if color_scheme:
             body["color_scheme"] = color_scheme
+        if trace:
+            body["trace"] = True
+        if selector:
+            body["selector"] = selector
         job = await _artifact_call("post", "/api/render-jobs", json=body)
         job_path = f"/api/render-jobs/{_path_segment(str(job['id']))}"
         loop = asyncio.get_running_loop()
@@ -21174,6 +21245,18 @@ def register_foundation_tools(
         while job.get("status") in ("queued", "running") and loop.time() < give_up:
             await asyncio.sleep(1.5)
             job = await _artifact_call("get", job_path)
+        from src.artifacts.agent_access import UNTRUSTED_CONTENT_NOTICE, fence_untrusted
+
+        traced = False
+        for item in job.get("viewports") or []:
+            trace = item.get("trace") if isinstance(item, dict) else None
+            for cell in (trace or {}).get("elements") or [] if isinstance(trace, dict) else []:
+                for key in ("text", "selector"):
+                    if isinstance(cell.get(key), str) and cell[key]:
+                        cell[key] = fence_untrusted(cell[key])
+                        traced = True
+        if traced:
+            job["untrusted_content"] = UNTRUSTED_CONTENT_NOTICE
         content: list[Any] = [mcp_types.TextContent(type="text", text=json.dumps({**job, "source": "server"}))]
         async with _self_call_client() as c:
             for item in job.get("viewports") or []:
@@ -22525,9 +22608,8 @@ def register_foundation_tools(
     # -----------------------------------------------------------------
     async def _share_person_email(ref: str) -> str:
         from app.artifacts.share_people import fits_name, folded, search_terms
-        from app.chat.share_request import enabled
 
-        if "@" in ref or not enabled():
+        if "@" in ref:
             return ref
         seen: dict[str, dict] = {}
         found: dict[str, dict] = {}
@@ -22596,6 +22678,8 @@ def register_foundation_tools(
         chat_suggested_questions: list[str] | None = None,
         everyone_ends_at: str | None = None,
         public_link_ends_at: str | None = None,
+        brain: bool | None = None,
+        brain_description: str | None = None,
     ) -> dict:
         """Change an artifact's settings: title, who can open it (the people it is shared with, everyone signed in, or a public link, which only the owner turns on), comments, expiry and Ask Agnes, or mark it final or reopen it as a draft; Editors.
 
@@ -22705,7 +22789,19 @@ def register_foundation_tools(
                                    still opens the artifact); the same approval
                                    applies.
 
-        Returns the updated artifact row (with ``chat_enabled``,
+            brain:                With ``status="final"``: add the artifact to the
+                                   Brain as a Brain Artifact. Defaults to true when
+                                   you set final; pass false to keep a plain Final.
+                                   Only the owner or an admin can add it, so an
+                                   Editor's final still works and the result says
+                                   so. Tell the person what ``brain.message`` says.
+            brain_description:    What search shows about the Brain Artifact; it
+                                   replaces the head version's summary (at most
+                                   2000 characters).
+
+        Returns the updated artifact row (with ``brain`` — ``state``, ``result``,
+        ``domain_label`` and a ``message`` to relay — when final or ``brain`` was
+        passed, and ``chat_enabled``,
         ``chat_available`` — the switch AND the opt-in — and, for managers,
         ``chat_agent_id`` / ``chat_agent_name``). Mirrors
         ``PATCH /api/artifacts/{id}`` (+ ``PUT .../visibility``) and
@@ -22788,6 +22884,13 @@ def register_foundation_tools(
             result = await _artifact_call(
                 "put", f"/api/artifacts/{_path_segment(artifact_id)}/visibility", json=visibility_body
             )
+        if brain is None and status == "final":
+            current = await _artifact_call("get", f"/api/artifacts/{_path_segment(artifact_id)}")
+            brain = True if current.get("brain_available") else None
+        if brain is not None:
+            fields["brain"] = brain
+        if brain_description is not None:
+            fields["brain_description"] = brain_description
         if fields:
             result = await _artifact_call("patch", f"/api/artifacts/{_path_segment(artifact_id)}", json=fields)
         if result is None:
@@ -22932,9 +23035,7 @@ def register_foundation_tools(
                 for u in (state.get("users") or [])
                 if u.get("email") and u["email"].lower() not in remove_set
             ]
-        from app.chat.share_request import enabled as share_undo_enabled
-
-        if resolved and resolved != "everyone" and not available and share_undo_enabled():
+        if resolved and resolved != "everyone" and not available:
             try:
                 available = await _fetch_share_groups()
             except Exception:
@@ -23198,7 +23299,7 @@ def register_foundation_tools(
                                    that incorporated it.
             note:                 Optional note (max 500 characters).
 
-        Returns the updated thread. Mirrors
+        Returns the updated thread, the text people wrote fenced as untrusted. Mirrors
         ``PATCH /api/artifacts/{id}/comments/{thread_id}`` and
         ``agnes artifact comment-status``.
         """
@@ -23208,9 +23309,15 @@ def register_foundation_tools(
             payload["addressed_in_version"] = addressed_in_version
         if note is not None:
             payload["note"] = note
-        return await _artifact_call(
+        from src.artifacts.agent_access import COMMENT_UNTRUSTED_NOTICE, fence_comment_thread
+
+        thread = await _artifact_call(
             "patch", f"/api/artifacts/{_path_segment(artifact_id)}/comments/{_path_segment(thread_id)}", json=payload
         )
+        if not isinstance(thread, dict):
+            return thread
+        fenced = await asyncio.to_thread(fence_comment_thread, thread)
+        return {**fenced, "untrusted": True, "notice": COMMENT_UNTRUSTED_NOTICE}
 
     @tool(read_only=False, destructive=True, idempotent=True, title="Delete Artifact Comment Thread")
     async def artifact_comment_delete(artifact_id: str, thread_id: str) -> dict:

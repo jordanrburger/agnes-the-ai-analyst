@@ -702,6 +702,12 @@ _SETTINGS: list[tuple[str, str, Callable[[Any], str | None]]] = [
         lambda v: _pick({"final": "Final (no new versions or comments until set back to draft)", "draft": "Draft"}, v),
     ),
     (
+        "brain",
+        "Add to the Brain",
+        lambda v: ("Yes, as a Brain Artifact" if v else "No") if isinstance(v, bool) else None,
+    ),
+    ("brain_description", "What the Brain shows about it", _str),
+    (
         "visibility",
         "Who can open it",
         lambda v: _pick(_VISIBILITY, v),
@@ -2132,6 +2138,12 @@ def _artifact_render(ctx: _Ctx) -> None:
     ctx.fact("Longest wait", f"{wait} ms" if wait is not None else None)
     ctx.fact("Colour scheme", _str(ctx.get("color_scheme")))
     ctx.fact("Whole page", "yes" if ctx.get("full_page") is True else None)
+    traced = ctx.get("trace") is True
+    ctx.fact("Check bound numbers", "yes, each one is read again from its data" if traced else None)
+    selector = _str(ctx.get("selector"))
+    ctx.fact("Only numbers inside", selector)
+    if selector and not traced:
+        ctx.refuse("a part of the page to check needs the number check")
     ctx.note(
         "Agnes loads the page in a browser on the server and returns screenshots and load errors to this "
         "conversation. An artifact opens with your read access; a web address opens without any Agnes sign-in, "

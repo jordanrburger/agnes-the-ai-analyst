@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   evidence:
-    name: Product evidence (report-only)
+    name: Scenario evidence (report-only)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -25,7 +25,7 @@ jobs:
           filter: blob:none
           persist-credentials: false
 
-      - name: Report whether a UI pull request carries product evidence
+      - name: Report whether the description shows the main scenario run on the last commit
         id: report
         continue-on-error: true
         env:
@@ -38,8 +38,8 @@ jobs:
         if: steps.report.outcome != 'success'
         continue-on-error: true
         run: |
-          echo "::warning title=Product evidence::the report could not run; evidence was not evaluated"
+          echo "::warning title=Scenario evidence::the report could not run; evidence was not evaluated"
           {
-            echo "### Product evidence: not evaluated"
+            echo "### Scenario evidence: not evaluated"
             echo "The report step did not complete (checkout or script failure). Report-only: this check never blocks a merge."
           } >> "$GITHUB_STEP_SUMMARY" || true

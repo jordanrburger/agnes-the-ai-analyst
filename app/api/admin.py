@@ -897,7 +897,7 @@ def _validate_provider_block(name: Any, block: Any, *, runtime_on: bool) -> None
     models = block.get("models")
     if (
         not isinstance(models, list)
-        or not models
+        or (not models and kind != "openai_compat")
         or any(not (isinstance(model, str) and model.strip()) for model in models)
     ):
         raise _ai_routing_refusal(
@@ -986,13 +986,15 @@ def _validate_provider_block(name: Any, block: Any, *, runtime_on: bool) -> None
 
 
 def _refuse_unpinning_chat_models(before_ai: dict, after_ai: dict, prospective: dict) -> None:
+    from app.chat.config import _resolve_chat_harness
     from app.chat.copilot_providers import provider_models
     from src.repositories import agents_repo
 
     served_before, served_after = provider_models(before_ai), provider_models(after_ai)
     lost = served_before.keys() - served_after.keys()
     chat = prospective.get("chat")
-    if not lost or not isinstance(chat, dict) or chat.get("harness") != "copilot":
+    chat = chat if isinstance(chat, dict) else {}
+    if not lost or _resolve_chat_harness(chat) != "copilot":
         return
     settings = chat.get("copilot")
     settings = settings if isinstance(settings, dict) else {}
@@ -1231,6 +1233,39 @@ def _validate_chat_gateway_provider(prospective: dict, *, only_when_in_use: bool
         )
 
 
+def _validate_search_providers(before: dict, prospective: dict) -> None:
+    from connectors.llm.providers import compat_base_url
+    from src.artifacts.search_models import PROVIDER_ROUTES, picked_provider
+    from src.orchestrator_security import is_llm_base_url_host_allowed
+
+    def node(config: dict, part: str) -> dict:
+        search = config.get("search")
+        value = search.get(part) if isinstance(search, dict) else None
+        return value if isinstance(value, dict) else {}
+
+    for part in PROVIDER_ROUTES:
+        after = node(prospective, part)
+        name = str(after.get("provider") or "").strip()
+        if not name:
+            continue
+        earlier = node(before, part)
+        newly_picked = name != str(earlier.get("provider") or "").strip()
+        newly_used = picked_provider(after) != picked_provider(earlier)
+        block_changed = _provider_blocks(before).get(name) != _provider_blocks(prospective).get(name)
+        if not (newly_picked or (picked_provider(after) and (newly_used or block_changed))):
+            continue
+        base = compat_base_url(name, _ai_block(prospective))
+        if base and is_llm_base_url_host_allowed(base):
+            continue
+        raise _ai_routing_refusal(
+            "search_provider_invalid",
+            f"search.{part}.provider",
+            f"search.{part}.provider names {name}, which must be an openai_compat provider in ai.providers with a "
+            "base_url on an allowlisted host; to remove or change that provider, first pick another one for search "
+            "or clear the setting",
+        )
+
+
 def _validate_chat_gateway_block(gateway: Any, *, allow_removals: bool = False) -> None:
     if gateway is None:
         return
@@ -1417,7 +1452,7 @@ def _validate_chat_llm_route(before: dict, prospective: dict) -> None:
 
 
 def _chat_claude_needs(config: dict) -> list:
-    from app.chat.config import _raw_str, _resolve_chat_provider
+    from app.chat.config import _resolve_chat_harness, _resolve_chat_provider
     from app.chat.copilot_providers import claude_needs
     from app.instance_config import coerce_flag_value
     from app.switches import get_switch, switch_value
@@ -1435,7 +1470,7 @@ def _chat_claude_needs(config: dict) -> list:
 
     return claude_needs(
         _resolve_chat_provider(chat),
-        _raw_str(chat, "harness", "claude-code"),
+        _resolve_chat_harness(chat),
         chat.get("copilot"),
         _ai_block(config),
         switch,
@@ -2326,6 +2361,8 @@ def _apply_search_model_choice(sections: dict[str, dict[str, Any]], current: Any
             search[part] = None
         else:
             search[part] = {**sent, **values} if chosen else {**values, **sent}
+    if chosen:
+        search["embeddings"]["provider"] = search["reranker"]["provider"] = ""
     return sections
 
 
@@ -4775,6 +4812,48 @@ def _refuse_locked_ops_export_destination(patch: dict[str, Any], ops_settings: A
             )
 
 
+def _validate_instance_mirror_section(sections: dict[str, dict[str, Any]]) -> None:
+    patch = sections.get("instance_mirror")
+    if not isinstance(patch, dict):
+        return
+    from src.instance_mirror import settings as mirror_settings
+
+    url = patch.get("source_url")
+    if url is not None:
+        if not isinstance(url, str):
+            raise HTTPException(status_code=422, detail="instance_mirror.source_url must be a string")
+        try:
+            mirror_settings.check_source_url(url)
+        except mirror_settings.SourceRefused as exc:
+            raise HTTPException(status_code=422, detail=f"instance_mirror.{exc}") from None
+    interval = patch.get("interval_minutes")
+    low, high = mirror_settings.INTERVAL_RANGE
+    if interval is not None and (
+        isinstance(interval, bool) or not isinstance(interval, int) or not low <= interval <= high
+    ):
+        raise HTTPException(status_code=422, detail=f"instance_mirror.interval_minutes must be {low} to {high}")
+    since = patch.get("since")
+    if since is not None:
+        try:
+            if not isinstance(since, str):
+                raise ValueError("since must be an ISO date or datetime string")
+            mirror_settings.parse_since(since)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=f"instance_mirror.{exc}") from None
+    entities = patch.get("entities")
+    if entities is not None:
+        unknown = sorted(
+            str(value)
+            for value in (entities if isinstance(entities, list) else [entities])
+            if value not in mirror_settings.ENTITY_NAMES
+        )
+        if not isinstance(entities, list) or unknown:
+            raise HTTPException(
+                status_code=422,
+                detail=f"instance_mirror.entities lists only: {', '.join(mirror_settings.ENTITY_NAMES)}",
+            )
+
+
 def _validate_ops_export_section(sections: dict[str, dict[str, Any]]) -> None:
     if "ops_export" not in sections:
         return
@@ -5148,7 +5227,7 @@ def _validate_chat_section(sections: dict[str, dict[str, Any]]) -> None:
 
 
 def _validate_copilot_activation(before: dict, prospective: dict) -> None:
-    from app.chat.config import _resolve_chat_enabled, _resolve_chat_provider
+    from app.chat.config import _resolve_chat_enabled, _resolve_chat_harness, _resolve_chat_provider
     from app.chat.copilot_choice import listed_models
     from app.chat.copilot_policy import (
         SUPPORTED_MODELS,
@@ -5187,8 +5266,8 @@ def _validate_copilot_activation(before: dict, prospective: dict) -> None:
     chat = prospective.get("chat")
     chat = chat if isinstance(chat, dict) else {}
     old_controls, new_controls = controls(before), controls(prospective)
-    old_selection = (_resolve_chat_enabled(previous), _resolve_chat_provider(previous), previous.get("harness"))
-    selection = (_resolve_chat_enabled(chat), _resolve_chat_provider(chat), chat.get("harness"))
+    old_selection = (_resolve_chat_enabled(previous), _resolve_chat_provider(previous), _resolve_chat_harness(previous))
+    selection = (_resolve_chat_enabled(chat), _resolve_chat_provider(chat), _resolve_chat_harness(chat))
     policy_changed = previous.get("copilot") != chat.get("copilot")
     selected = selection[0] and selection[2] == "copilot"
     was_active = old_selection == (True, "docker", "copilot") and all(old_controls.values())
@@ -5848,6 +5927,7 @@ def _apply_extraction_env_locks(fields: dict[str, Any]) -> None:
 # being merged into the YAML root.
 _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "document_sources",
+    "instance_mirror",
     "instance",
     "brain_score",
     "session_telemetry",
@@ -6347,6 +6427,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "support": "live",  # `intake_url` and `cutover_at` are read per send by the API and the worker (app/support_config.py::_setting -> get_value, no cache), and the scheduler re-derives its `support-sync` retry row and cadence (`support.retry_interval`) every minute (services/scheduler/__main__.py::reconcile_tick, #2855), so a save applies within a minute with no restart. An AGNES_SUPPORT_* environment override still needs a restart, but it locks the field read-only in the editor.
     "product_events": "live",
     "ops_export": "live",
+    "instance_mirror": "live",
     "knowledge_repository": "live",
     "capabilities": "live",
     "people": "live",
@@ -6667,8 +6748,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "parallel_attempts": {
             "kind": "int",
-            "default": 2,
-            "hint": "How many people Brain Score asks at once. Between 1 and 4. Read on every call.",
+            "default": 8,
+            "hint": (
+                "How many Brain Score answers run at once, across questions and people. Between 1 and 25. "
+                "Each answer holds one sandbox, so keep it within the host's sandbox limit. Read on every call."
+            ),
         },
         "attempt_timeout_s": {
             "kind": "int",
@@ -6859,9 +6943,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "string",
             "default": "claude-code",
             "hint": (
-                "Chat engine inside Docker sandboxes: claude-code or copilot. Copilot requires Postgres, "
-                "the copilot_conversations rollout switch and its durable-turn, agent-job "
-                "and cancellation prerequisites. Changing the engine needs a restart. On copilot a marketplace "
+                "Chat engine inside Docker sandboxes: claude-code or copilot. Unset, it is copilot on Postgres "
+                "and claude-code otherwise. Copilot requires Postgres, the copilot_conversations rollout switch "
+                "and its durable-turn, agent-job and cancellation prerequisites. Changing the engine needs a restart. On copilot a marketplace "
                 "plugin contributes its skills, its slash commands, its agents, its MCP servers and its PreToolUse, "
                 "PostToolUse, PostToolUseFailure, UserPromptSubmit and SessionStart hooks, which Agnes runs before "
                 "its approval gate, so a hook can block a call but never approve one. Its hooks for other events "
@@ -6933,8 +7017,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                                 },
                             }
                             for tier, model, effort in (
-                                ("light", "claude-haiku-5-5", "low"),
-                                ("standard", "claude-sonnet-5-5", "medium"),
+                                ("light", "claude-opus-5-5", "high"),
+                                ("standard", "claude-opus-5-5", "high"),
                                 ("heavy", "claude-opus-5-5", "high"),
                             )
                         },
@@ -6950,7 +7034,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         },
                     }
                     for purpose, model, effort, hint in (
-                        ("conversation", "claude-sonnet-5-5", "low", "Interactive conversation model."),
+                        ("conversation", "claude-opus-5-5", "high", "Interactive conversation model."),
                         ("work", "claude-opus-5-5", "high", "Unattended and delegated work model."),
                     )
                 },
@@ -8145,7 +8229,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
     "search": {
         "embeddings": {
             "kind": "object",
-            "hint": "The embedding model that lets search rank by meaning: artifact search (while better_search is on) and Collections. With url and model empty, the model built into the image is used. Both set: those two call that endpoint. Notes, corporate memory and session analysis always use the built-in model, so their text stays on the instance.",
+            "hint": "The embedding model that lets search rank by meaning: artifact search (while better_search is on) and Collections. With url, provider and model empty, the model built into the image is used. An address (url, or a picked provider) and a model set: those two call that endpoint, which receives their texts and search queries and, with a bge-m3 model, the Brain's open knowledge questions, source gaps and the memory items compared with them. Notes, session analysis and company memory search always use the built-in model.",
             "fields": {
                 "builtin_model": {
                     "kind": "select",
@@ -8156,7 +8240,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "and re-ranker settings below and keeps the built-in model as it is. It needs the switch "
                         "keboola_gpu_search. "
                         "The model built into the image, used when url and model are empty, by artifact search "
-                        "and Collections, and always by notes, corporate memory and session analysis. Empty: "
+                        "and Collections, and always by notes, session analysis and company memory search. Empty: "
                         "bge-small, or bge-m3 when the switch bge_m3_default is on. bge-small is English only with "
                         "384 numbers per text. bge-m3 reads many languages with 1024 numbers but runs about 10 "
                         "times slower on a CPU: set it on one instance, watch the CPU while the stored texts are "
@@ -8184,13 +8268,25 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "one does. Set it equal to the floor to turn this off. Read on every call."
                     ),
                 },
+                "provider": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": (
+                        "Name of an openai_compat provider in ai.providers with a base_url. The embeddings address "
+                        "is then its base_url plus /embeddings and the key is that provider's own, never "
+                        "search/api_key; with no key stored, none is sent. Sent to it: text of documents and "
+                        "artifacts, search queries and, with a bge-m3 model, the Brain's open knowledge questions, "
+                        "source gaps and the memory items compared with them. A url set below wins over it. A "
+                        "provider that is missing or unsuitable leaves search on words only. Read on every call."
+                    ),
+                },
                 "url": {
                     "kind": "string",
                     "default": "",
                     "hint": (
                         "Address of an OpenAI-compatible embeddings endpoint, for example "
                         "http://models.internal:8000/v1/embeddings. Its host must be in the deployment's "
-                        "AGNES_LLM_BASE_URL_HOST_ALLOWLIST. Empty, with the model also empty, uses the model built into the image. Removing it, or pointing it elsewhere, keeps the stored vectors while the model, its vector length and its revision stay the same. Read on every call."
+                        "AGNES_LLM_BASE_URL_HOST_ALLOWLIST. Empty, with provider and model also empty, uses the model built into the image. Removing it, or pointing it elsewhere, keeps the stored vectors while the model, its vector length and its revision stay the same. Read on every call."
                     ),
                 },
                 "model": {
@@ -8263,7 +8359,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "reranker": {
             "kind": "object",
-            "hint": "An optional re-ranking model that reorders the best artifact search results. Used only while better_search is on. With url and model empty, the model built into the image is used when builtin_model names one.",
+            "hint": "An optional re-ranking model that reorders the best search results. An address set here, or a picked provider, receives search queries and the text found for them. Used for artifacts only while better_search is on. With url, provider and model empty, the model built into the image is used when builtin_model names one.",
             "fields": {
                 "builtin_model": {
                     "kind": "select",
@@ -8276,13 +8372,24 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "(search.deadline_ms) leaves room for it. Read on every call."
                     ),
                 },
+                "provider": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": (
+                        "Name of an openai_compat provider in ai.providers with a base_url. The rerank address is "
+                        "then its base_url plus /rerank and the key is that provider's own, never search/api_key; "
+                        "with no key stored, none is sent. Sent to it: search queries and the text found for them. "
+                        "A url set below wins over it. A provider that is missing or unsuitable skips re-ranking. "
+                        "Read on every call."
+                    ),
+                },
                 "url": {
                     "kind": "string",
                     "default": "",
                     "hint": (
                         "Address of a rerank endpoint taking {model, query, documents} (the vLLM and Jina shape), "
                         "for example http://models.internal:8000/v1/rerank. Its host must be in the deployment's "
-                        "AGNES_LLM_BASE_URL_HOST_ALLOWLIST. Empty skips re-ranking. Read on every call."
+                        "AGNES_LLM_BASE_URL_HOST_ALLOWLIST. Empty, with no provider picked, skips re-ranking. Read on every call."
                     ),
                 },
                 "model": {
@@ -8498,6 +8605,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 10,
             "hint": "Seconds of the render's time limit kept for each viewport still to capture while live data loads (3-30); the data wait ends early enough to leave them. Read on every call.",
+        },
+        "trace_max_elements": {
+            "kind": "int",
+            "default": 500,
+            "hint": "Most bound numbers one render's trace lists per viewport (1-2000); more are counted and reported as truncated. Read on every call.",
+        },
+        "trace_max_bytes": {
+            "kind": "int",
+            "default": 262144,
+            "hint": "Largest stored trace of one viewport, in bytes (16384-1048576); elements past it are dropped and the trace is reported as truncated. Read on every call.",
         },
         "retention_minutes": {
             "kind": "int",
@@ -8726,6 +8843,42 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "The model that reads a person's own message and picks out the standing instruction in it. It "
                 "sees that message and the person's current instructions only, with no tools. Read on every call."
+            ),
+        },
+    },
+    "instance_mirror": {
+        "source_url": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "Empty by default. The address of the instance this one copies finished sessions and Brain "
+                "knowledge from, for example `https://agnes.example.com`: https, or http on this machine only. The "
+                "source's service account token goes in the vault (`agnes admin mirror token set`), never here. "
+                "With both set, the mirror runs on the schedule below. Read on every scheduler tick."
+            ),
+        },
+        "interval_minutes": {
+            "kind": "int",
+            "default": 60,
+            "hint": "Minutes between syncs, 15 to 1440. A daily reconcile removes copies the source no longer lists.",
+        },
+        "entities": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": (
+                "The kinds to copy; empty copies all of them: client_sessions, chat_sessions, memory_signals, "
+                "memory_items, improvement_proposals, memory_checks, company_decisions, memory_open_questions, memory_open_question_groups."
+            ),
+        },
+        "since": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "Empty copies all history. An ISO date or datetime, for example `2026-11-27`, copies only sessions "
+                "last active on or after it, with their messages, events, analysis and memory signals; Brain "
+                "knowledge (company memory, notes, proposals, checks, decisions, open questions) is copied in full. "
+                "Copies made before a later change stay until a reset. Read on every run."
             ),
         },
     },
@@ -12212,7 +12365,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "The LLM stage of the extraction pipeline — turn ingested documents into "
                 "knowledge-graph facts (connectors/sharepoint/facts_extraction.py). Runs "
-                "after a successful crawl, over the documents that crawl just indexed."
+                "after a SharePoint crawl, and every 10 minutes for shared Collections with new documents."
             ),
             "fields": {
                 "enabled": {
@@ -12863,11 +13016,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "chat_merge_follow_ups_enabled": {
             "kind": "bool",
-            "default": _flag_default("features", "chat_merge_follow_ups_enabled", False),
+            "default": _flag_default("features", "chat_merge_follow_ups_enabled", True),
             "hint": (
                 "Answer follow-up messages together: a web chat message sent while the agent is answering, "
                 "agents' conversations included, shows as Waiting until the agent takes it at the next safe "
-                "point, and the agent answers the earlier and the new messages in one reply. OFF: every "
+                "point, and the agent answers the earlier and the new messages in one reply. ON by default. OFF: every "
                 "message gets its own answer, one after another."
             ),
         },
@@ -13294,15 +13447,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "rename and delete in a row menu. ON by default. Takes effect on the next page load."
             ),
         },
-        "agent_first_prompts": {
-            "kind": "bool",
-            "default": _flag_default("features", "agent_first_prompts", False),
-            "hint": (
-                "First prompts for a new agent chat: an agent with no conversation yet shows its greeting (or one "
-                "line on what it does) and suggested prompts instead of an empty page. OFF by default. Takes effect "
-                "on the next page load."
-            ),
-        },
         "chat_views": {
             "kind": "bool",
             "default": _flag_default("features", "chat_views", False),
@@ -13311,36 +13455,12 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "views. OFF by default. Takes effect on the next chat session."
             ),
         },
-        "answer_card": {
-            "kind": "bool",
-            "default": _flag_default("features", "answer_card", False),
-            "hint": (
-                "Answer card: a chat answer with one headline number declares it, with its period, comparison and "
-                "filters, so the chat can show it as a card. OFF by default. Takes effect on the next chat session."
-            ),
-        },
         "agent_chat_setup": {
             "kind": "bool",
             "default": _flag_default("features", "agent_chat_setup", True),
             "hint": (
                 "A person asks an agent in a live chat to create a new agent for them, and it is created at once. "
                 "ON by default. Takes effect on the next request."
-            ),
-        },
-        "chat_artifact_sharing": {
-            "kind": "bool",
-            "default": _flag_default("features", "chat_artifact_sharing", False),
-            "hint": (
-                "Share artifacts from chat: in a person's own live chat, sharing with people and groups happens at "
-                "once, with an Undo. OFF by default. Takes effect on the next approval card."
-            ),
-        },
-        "agent_opens_ready": {
-            "kind": "bool",
-            "default": _flag_default("features", "agent_opens_ready", False),
-            "hint": (
-                "A new agent opens with its greeting, ready to use, without asking what to do and what to check "
-                "before acting. OFF by default. Takes effect on the next request."
             ),
         },
         "approval_levels": {
@@ -13358,22 +13478,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "The highest approval level people may choose: ask, except_critical or everything. "
                 "except_critical by default. Takes effect on the next approval card."
-            ),
-        },
-        "agent_surface_parity": {
-            "kind": "bool",
-            "default": _flag_default("features", "agent_surface_parity", False),
-            "hint": (
-                "Manage agents from the CLI and Claude too: approval level, settings changes and "
-                "connection access requests. OFF by default. Takes effect on the next request."
-            ),
-        },
-        "quick_choices": {
-            "kind": "bool",
-            "default": _flag_default("features", "quick_choices", False),
-            "hint": (
-                "Quick choices: chat question and approval cards take the keyboard while open (number keys choose, "
-                "Enter continues, Esc skips or denies). OFF by default. Takes effect on the next page load."
             ),
         },
         "semantic_drafter_access": {
@@ -13511,30 +13615,13 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "ignored. Read on every page load."
             ),
         },
-        "home_numbers_guided_add": {
-            "kind": "bool",
-            "default": _flag_default("features", "home_numbers_guided_add", False),
-            "hint": (
-                "A guided way to add a number on Home: Your numbers stays visible with nothing "
-                "pinned, the Add numbers dialog speaks plainly when there is nothing to pick, and "
-                "asking Agnes to track a number happens inside the dialog. Needs Home on."
-            ),
-        },
-        "home_usage_numbers": {
-            "kind": "bool",
-            "default": _flag_default("features", "home_usage_numbers", False),
-            "hint": (
-                "Usage numbers on Home: the Add numbers dialog offers counted usage figures "
-                "(questions asked, agent runs finished, active people) that need no artifact. "
-                "Admins can also pin the instance-wide ones. Needs Home on."
-            ),
-        },
         "home_semantic_metric_numbers": {
             "kind": "bool",
-            "default": _flag_default("features", "home_semantic_metric_numbers", False),
+            "default": _flag_default("features", "home_semantic_metric_numbers", True),
             "hint": (
                 "Metrics on Home: the Add numbers dialog lists the semantic-layer metrics a person "
                 "may read, and a pinned one shows as a live number computed with their access. "
+                "ON by default; turn it off where pinned metrics run too many paid warehouse queries. "
                 "Needs Home and Artifacts on and a Postgres-backed instance."
             ),
         },
@@ -13664,10 +13751,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "usage_visible_to_everyone", False),
             "hint": (
-                "Adds the agnes_sessions_everyone table: every signed-in person who holds the agnes-usage package "
-                "reads everyone's sessions there, except sessions their owner marked private. agnes_sessions, "
-                "telemetry events, turns, LLM calls, the audit log, issue reports and transcripts stay each "
-                "person's own. OFF by default. Takes effect on the next query."
+                "Adds the agnes_sessions_everyone and agnes_telemetry_everyone tables: every signed-in person who "
+                "holds the agnes-usage package reads everyone's sessions and tool, skill and sub-agent events there, "
+                "without working directories, except what comes from sessions their owner marked private. "
+                "agnes_sessions, agnes_telemetry, turns, LLM calls, the audit log, issue reports and transcripts "
+                "stay each person's own. OFF by default. Takes effect on the next query."
             ),
         },
         "agent_git_github_app": {
@@ -15750,6 +15838,7 @@ def _known_fields_resolved() -> dict:
     import copy
 
     from app.api.query import _default_max_query_rows
+    from app.chat.config import _resolve_chat_harness
     from app.instance_config import MCP_OAUTH_REDIRECT_URI_DEFAULTS, preset_flag_default, preset_knob_default
 
     fields = copy.deepcopy(_KNOWN_FIELDS)
@@ -15757,6 +15846,7 @@ def _known_fields_resolved() -> dict:
     fields["mcp"]["oauth_redirect_uri_allowlist"]["default"] = list(MCP_OAUTH_REDIRECT_URI_DEFAULTS)
     fields["features"]["stack_auto_membership"]["default"] = preset_flag_default("stack_auto_membership")
     fields["instance"]["theme"]["default"] = preset_knob_default("theme")
+    fields["chat"]["harness"]["default"] = _resolve_chat_harness({})
     # Same one-tier-up failure for the Keboola multi-project mode: the
     # recommended deployment sets it ONLY via env
     # (AGNES_KEBOOLA_MULTI_PROJECT_MODE=auto), so the unset key rendered the
@@ -16277,6 +16367,36 @@ async def get_server_config_history(
 
 
 _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
+    ("features", "home_usage_numbers"): (
+        "it is ignored; usage numbers are offered on Home wherever Home is on. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "home_numbers_guided_add"): (
+        "it is ignored; Home always guides adding a number. Send null to remove a leftover value."
+    ),
+    ("features", "quick_choices"): (
+        "it is ignored; chat question and approval cards always take the keyboard and the agent always offers "
+        "short described choices. Send null to remove a leftover value."
+    ),
+    ("features", "answer_card"): (
+        "it is ignored; a chat answer with one headline number always declares it so the chat can show it as an "
+        "answer card. Send null to remove a leftover value."
+    ),
+    ("features", "chat_artifact_sharing"): (
+        "it is ignored; sharing an artifact from a person's own chat always happens at once, with an Undo. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "agent_surface_parity"): (
+        "it is ignored; agents are always managed from the CLI and Claude too. Send null to remove a leftover value."
+    ),
+    ("features", "agent_first_prompts"): (
+        "it is ignored; an agent you have not talked to yet opens with its greeting and suggested first prompts. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "agent_opens_ready"): (
+        "it is ignored; every new agent opens its conversation with its greeting and asks no setup questions. "
+        "Send null to remove a leftover value."
+    ),
     ("features", "settings_card_outcomes"): (
         "it is ignored; agents always learn what happened to the settings cards they proposed and can withdraw "
         "a card proposed by mistake. Send null to remove a leftover value."
@@ -16996,6 +17116,7 @@ def update_server_config(
     _validate_support_section(scrubbed_sections)
     _validate_product_events_section(scrubbed_sections)
     _validate_ops_export_section(scrubbed_sections)
+    _validate_instance_mirror_section(scrubbed_sections)
     _validate_jira_section(scrubbed_sections)
     _validate_sharepoint_section(scrubbed_sections)
     _validate_group_sources_section(scrubbed_sections)
@@ -17095,6 +17216,7 @@ def update_server_config(
             before, prospective, leased=leased, confirm_widen=request.confirm_widen
         )
         _validate_ai_providers(before, prospective)
+        _validate_search_providers(before, prospective)
         _validate_directory_sources(before, prospective)
         _validate_chat_gateway(before, prospective)
         _validate_chat_main(before, prospective)
@@ -23301,7 +23423,7 @@ def preview_table_policy(
     row = table_registry_repo().get(table_id)
     if not row:
         raise HTTPException(status_code=404, detail="Table not found")
-    refuse_unsupported_bigquery_path(user, hint=POLICY_PREVIEW_PASSTHROUGH_HINT, row=row)
+    refuse_unsupported_bigquery_path(user, hint=POLICY_PREVIEW_PASSTHROUGH_HINT, row=row, variant="policy_preview")
 
     if request.as_user and request.as_groups is not None:
         raise HTTPException(
@@ -23617,7 +23739,7 @@ def preview_table_policy_all_groups(
     row = table_registry_repo().get(table_id)
     if not row:
         raise HTTPException(status_code=404, detail="Table not found")
-    refuse_unsupported_bigquery_path(user, hint=POLICY_PREVIEW_PASSTHROUGH_HINT, row=row)
+    refuse_unsupported_bigquery_path(user, hint=POLICY_PREVIEW_PASSTHROUGH_HINT, row=row, variant="policy_preview")
 
     is_candidate = request.sql is not None
     policy_sql = request.sql if is_candidate else row.get("access_policy_sql")
@@ -24008,7 +24130,7 @@ def preview_table_policy_matrix(
     row = table_registry_repo().get(table_id)
     if not row:
         raise HTTPException(status_code=404, detail="Table not found")
-    refuse_unsupported_bigquery_path(user, hint=POLICY_PREVIEW_PASSTHROUGH_HINT, row=row)
+    refuse_unsupported_bigquery_path(user, hint=POLICY_PREVIEW_PASSTHROUGH_HINT, row=row, variant="policy_preview")
 
     if request.limit is not None and not (1 <= request.limit <= _POLICY_PREVIEW_MATRIX_MAX_GROUP_SETS):
         raise HTTPException(

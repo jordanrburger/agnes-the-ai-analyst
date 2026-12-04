@@ -10,6 +10,7 @@ from typing import Any, cast
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
+from src.instance_mirror.gate import own_sql
 from src.brain_testing.visibility import visible_sql, with_run
 from src.models.agents import Agent
 from src.models.session_taxonomy import SessionTaxonomyNode
@@ -507,6 +508,7 @@ class SessionTopicFindingsPgRepository:
             "SELECT f.task_label, f.task_summary, f.improvement_suggestion, f.failure_type FROM k "
             "JOIN session_facets f ON f.source = k.source AND f.thread_id = k.thread_id "
             f"WHERE {visible_sql('f')} AND {not_private_sql('f')} "
+            f"AND {own_sql('f', source='f.source', thread='f.thread_id')} "
             "ORDER BY f.conversation_end DESC, f.source, f.thread_id"
         )
         params = {"sources": [p[0] for p in pairs], "threads": [p[1] for p in pairs]}

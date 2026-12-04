@@ -1485,6 +1485,11 @@ CATALOG: dict[str, AuditEvent] = {
     "chat.session.prepare": AuditEvent(
         "chat.session.prepare", "mutation", "A chat session's sandbox was pre-warmed before a turn."
     ),
+    "chat.session.without_plugins": AuditEvent(
+        "chat.session.without_plugins",
+        "mutation",
+        "A chat session whose plugins could not be checked was set to continue without plugins.",
+    ),
     "chat.session.ticket": AuditEvent(
         "chat.session.ticket", "mutation", "A fresh WebSocket ticket was issued for an existing chat session."
     ),
@@ -1541,6 +1546,17 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A running agent resolved an Agent flag it had raised. Params carry the flag id and the outcome, never "
         "the resolution text.",
+    ),
+    "agent.flag.dismissed": AuditEvent(
+        "agent.flag.dismissed",
+        "mutation",
+        "A person set aside an Agent flag that reached them. Params carry the agent id and the person's one-line "
+        "reason, the record a reviewer needs for why it was set aside.",
+    ),
+    "agent.flag.undismissed": AuditEvent(
+        "agent.flag.undismissed",
+        "mutation",
+        "A person took back their own dismissal of an Agent flag, so it is open again for everyone it reached.",
     ),
     "agent.task.wait": AuditEvent(
         "agent.task.wait",
@@ -3053,6 +3069,12 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An ontology draft was filled with a proposal drafted from a sample of documents.",
     ),
+    "ontology_draft.suggestion_accept": AuditEvent(
+        "ontology_draft.suggestion_accept", "mutation", "A suggested type was added to an ontology draft."
+    ),
+    "ontology_draft.suggestion_dismiss": AuditEvent(
+        "ontology_draft.suggestion_dismiss", "mutation", "A suggested type was dismissed from an ontology draft."
+    ),
     "data_package.builder_turn": AuditEvent(
         "data_package.builder_turn", "mutation", "An admin exchanged one turn with the data-package builder assistant."
     ),
@@ -4085,6 +4107,13 @@ CATALOG: dict[str, AuditEvent] = {
         "name, the agent id when an agent asked, the person who asked, the identity it ran as, the data identity, "
         "the surface and the row count, never the rows or the SQL. A refused read carries the refusal code.",
     ),
+    "data_app.progress_read": AuditEvent(
+        "data_app.progress_read",
+        "read",
+        "How far along a report is for a month was read from a hosted data app's declared progress action, "
+        "as the person asking (Home's report card). Params carry the report, the month and the identity it ran "
+        "as, never the answer.",
+    ),
     "data_app.agent_action_call": AuditEvent(
         "data_app.agent_action_call",
         "mutation",
@@ -4917,6 +4946,16 @@ CATALOG: dict[str, AuditEvent] = {
     "artifact.cover.clear": AuditEvent(
         "artifact.cover.clear", "mutation", "An artifact's author cover image was removed."
     ),
+    "artifact.brain.add": AuditEvent(
+        "artifact.brain.add",
+        "mutation",
+        "A Final artifact was added to the Brain as a Brain Artifact (params: domain_id, described).",
+    ),
+    "artifact.brain.remove": AuditEvent(
+        "artifact.brain.remove",
+        "mutation",
+        "A Brain Artifact left the Brain: removed by its owner, an admin or a Domain Owner, reopened as Draft or trashed.",
+    ),
     "artifact.trash": AuditEvent("artifact.trash", "mutation", "An artifact was moved to trash."),
     "artifact.review.trash": AuditEvent(
         "artifact.review.trash",
@@ -4938,6 +4977,11 @@ CATALOG: dict[str, AuditEvent] = {
         "artifact.comment.reply", "mutation", "A reply was added to a comment thread."
     ),
     "artifact.comment.delete": AuditEvent("artifact.comment.delete", "mutation", "A comment thread was deleted."),
+    "artifact.comment.react": AuditEvent(
+        "artifact.comment.react",
+        "mutation",
+        "A person set, changed or took back their reaction on someone else's comment or reply.",
+    ),
     "artifact.comment.image_upload": AuditEvent(
         "artifact.comment.image_upload",
         "mutation",
@@ -6372,6 +6416,52 @@ CATALOG: dict[str, AuditEvent] = {
         "ops_export.token.set",
         "mutation",
         "The ops export Storage token was set/rotated in the vault.",
+    ),
+    "instance_mirror.export": AuditEvent(
+        "instance_mirror.export",
+        "read",
+        "A target instance's mirror read one page of this instance's sessions and Brain knowledge "
+        "(entity, page kind and row count only).",
+    ),
+    "instance_mirror.status.read": AuditEvent(
+        "instance_mirror.status.read",
+        "read",
+        "An admin read the instance mirror status (copies per kind, cursors, last runs).",
+    ),
+    "instance_mirror.run_requested": AuditEvent(
+        "instance_mirror.run_requested",
+        "mutation",
+        "An admin queued an instance mirror sync ahead of its schedule, optionally with a reconcile.",
+    ),
+    "instance_mirror.reset": AuditEvent(
+        "instance_mirror.reset",
+        "mutation",
+        "An admin deleted every copy the instance mirror made and queued a full copy again.",
+    ),
+    "instance_mirror.sample.release": AuditEvent(
+        "instance_mirror.sample.release",
+        "mutation",
+        "An admin released copied sessions from the mirror's cost gate for a deliberate paid re-run.",
+    ),
+    "instance_mirror.sample.clear": AuditEvent(
+        "instance_mirror.sample.clear",
+        "mutation",
+        "An admin put every released copy back behind the mirror's cost gate.",
+    ),
+    "instance_mirror.token.read": AuditEvent(
+        "instance_mirror.token.read",
+        "read",
+        "The instance mirror source token presence was read (never a value).",
+    ),
+    "instance_mirror.token.set": AuditEvent(
+        "instance_mirror.token.set",
+        "mutation",
+        "The instance mirror source token was set or rotated in the vault.",
+    ),
+    "instance_mirror.token.clear": AuditEvent(
+        "instance_mirror.token.clear",
+        "mutation",
+        "The instance mirror source token was cleared from the vault.",
     ),
     "ops_export.token.clear": AuditEvent(
         "ops_export.token.clear",

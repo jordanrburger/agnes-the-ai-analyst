@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from collections.abc import Callable
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -248,6 +249,82 @@ def frame_arguments(frame: dict) -> dict | None:
     return parsed if isinstance(parsed, dict) else None
 
 
+def _always(_arguments: dict) -> bool:
+    return True
+
+
+def _personal_note(arguments: dict) -> bool:
+    scope = arguments.get("scope")
+    return scope is None or scope == "personal"
+
+
+NOTIFICATION_DECIDABLE: dict[str, tuple[str, Callable[[dict], bool]]] = {
+    "artifact_follow_add": ("Follow an artifact", _always),
+    "artifact_follow_remove": ("Stop following an artifact", _always),
+    "data_app_create_draft": ("Create a data app draft", _always),
+    "monitoring_follow": ("Follow a monitored indicator", _always),
+    "monitoring_snooze": ("Snooze a monitoring finding", _always),
+    "notification_mark_read": ("Mark a notification as read", _always),
+    "notification_mark_unread": ("Mark a notification as unread", _always),
+    "remember": ("Remember a note", _personal_note),
+}
+
+
+def decidable_from_notification(frame: Any) -> bool:
+    try:
+        if not isinstance(frame, dict) or frame.get("type") != "approval_request":
+            return False
+        tool = frame.get("tool")
+        if not isinstance(tool, str) or not tool.strip() or frame.get("plan") or frame.get("always_asks"):
+            return False
+        name = first_party_name(tool)
+        entry = NOTIFICATION_DECIDABLE.get(name) if name else None
+        if entry is None:
+            return False
+        command = frame.get("command")
+        arguments = frame_arguments(frame)
+        if arguments is None or not entry[1](arguments):
+            return False
+        return not is_critical(tool, arguments, command) and not opens_sharing(tool, arguments, command)
+    except Exception:
+        logger.warning("approval level: notification classification failed; asking in the app", exc_info=True)
+        return False
+
+
+_OWNER_CHECKED_TOOLS = frozenset({"Bash", *_FILE_TOOLS, "apply_patch"})
+
+
+def _declared_read_only(name: str) -> bool:
+    from src.mcp_tooling import TOOL_ANNOTATIONS
+
+    annotations = TOOL_ANNOTATIONS.get(name)
+    return bool(annotations and annotations.get("readOnlyHint") is True)
+
+
+def owner_check(frame: Any) -> bool:
+    try:
+        if not isinstance(frame, dict) or frame.get("type") != "approval_request":
+            return True
+        tool = frame.get("tool")
+        if not isinstance(tool, str) or not tool.strip():
+            return True
+        if tool in _OWNER_CHECKED_TOOLS or bare_name(tool) in _OWNER_CHECKED_TOOLS:
+            return True
+        name = first_party_name(tool)
+        if name is None:
+            return True
+        command = frame.get("command")
+        arguments = frame_arguments(frame)
+        if is_critical(tool, arguments, command) or opens_sharing(tool, arguments, command):
+            return True
+        if decidable_from_notification(frame):
+            return False
+        return not _declared_read_only(name)
+    except Exception:
+        logger.warning("approval level: owner-check classification failed; asking for the owner", exc_info=True)
+        return True
+
+
 def _user_id(user_email: str | None) -> str | None:
     if not user_email:
         return None
@@ -340,9 +417,12 @@ __all__ = [
     "FIRST_PARTY_SERVERS",
     "LEVELS",
     "LIMIT_SWITCH",
+    "NOTIFICATION_DECIDABLE",
     "SWITCH",
     "bare_name",
     "capped",
+    "decidable_from_notification",
+    "owner_check",
     "effective_level",
     "enabled",
     "first_party_name",

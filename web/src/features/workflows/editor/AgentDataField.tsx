@@ -30,6 +30,7 @@ import {
   type DataSourceChoices,
   type NewBinding,
 } from './agentData'
+import { useBrand } from '../../../brand'
 
 const ALREADY = 'This step already reads it.'
 const NEEDS_BINDING = 'Add a collection binding for it in Workflow settings first.'
@@ -134,6 +135,7 @@ function DataSourcesEditor({
   choices: DataSourceChoices | undefined
   tools: BindingTools | undefined
 }) {
+  const brand = useBrand()
   const [picking, setPicking] = useState(false)
   const data = decodeData(value)
   const rows = dataRows(data, definition, choices)
@@ -179,7 +181,7 @@ function DataSourcesEditor({
               />
             ) : (
               <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-                None yet, so the agent reads no Agnes data.
+                None yet, so the agent reads no {brand.full} data.
               </p>
             )}
             {failed && choices ? (
@@ -199,7 +201,7 @@ function DataSourcesEditor({
       </FieldItem>
       <ResourcePicker
         open={picking}
-        title="Add Agnes data"
+        title={`Add ${brand.full} data`}
         kinds={kinds}
         noun={{ one: 'table or collection', other: 'tables and collections' }}
         unavailable={unavailable}

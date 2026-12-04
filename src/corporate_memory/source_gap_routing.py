@@ -122,8 +122,8 @@ def _text(row: dict[str, Any]) -> str:
     return f"{title}. {payload.get('statement') or ''}".strip()
 
 
-def open_gap_texts() -> dict[str, str]:
-    return {str(row["id"]): _text(row) for row in _rows(("open",))}
+def open_gap_texts(*, own_only: bool = False) -> dict[str, str]:
+    return {str(row["id"]): _text(row) for row in _rows(("open",)) if not (own_only and row.get("mirrored_from"))}
 
 
 def _load(statuses: tuple[str, ...], profiles: list[DomainProfile] | None) -> list[RoutedGap]:
@@ -174,6 +174,7 @@ def open_gap_refs(profiles: list[DomainProfile] | None = None) -> list[GapRef]:
 
 def list_source_gaps(status: str) -> list[RoutedGap]:
     from src.corporate_memory.open_questions import routed_groups
+    from src.repositories import instance_mirror_repo
 
     if status not in GAP_STATUSES:
         raise SourceGapError("unknown_status", 422)
@@ -190,9 +191,11 @@ def list_source_gaps(status: str) -> list[RoutedGap]:
     if status == "open":
         titles = {gap.gap_id: gap.title for gap in gaps}
         wordings = {gap.gap_id: gap.ref().wordings for gap in gaps}
-        peers = cluster_peers(wordings, complete=True)
+        copied = instance_mirror_repo().copied_ids("improvement_proposals", list(titles))
+        own = {gap_id: words for gap_id, words in wordings.items() if gap_id not in copied}
+        peers = cluster_peers(own, complete=True)
         named = {gap.gap_id: gap.domain_id for gap in gaps if gap.domain_id and not gap.domain_suggested}
-        ranked = neighbours(GAP_KIND, list(titles))
+        ranked = neighbours(GAP_KIND, list(own))
         near = {gap_id: set(others) for gap_id, others in ranked.items()}
 
         def alike_pair(left: str, right: str) -> bool:
@@ -207,7 +210,7 @@ def list_source_gaps(status: str) -> list[RoutedGap]:
                 if other in alike or not all(alike_pair(other, member) for member in alike):
                     continue
                 alike.append(other)
-            gap.suggested_merges = [(other, titles[other]) for other in alike]
+            gap.suggested_merges = [(other, titles[other]) for other in alike if other in own]
             if gap.domain_id is None:
                 found = domain_from_neighbours([[named[o]] for o in peers.get(gap.gap_id, []) if o in named])
                 if found is not None:
@@ -295,6 +298,8 @@ def merge_gaps(gap_ids: list[str], *, actor_id: str, mark_target: dict[str, Any]
     rows = {row["id"]: row for row in (_open_gap(gap_id) for gap_id in dict.fromkeys(gap_ids))}
     if len(rows) < 2:
         raise SourceGapError("nothing_to_merge", 422)
+    if any(row.get("mirrored_from") for row in rows.values()):
+        raise SourceGapError("copied_gap", 409)
     ordered = sorted(
         rows.values(), key=lambda r: (-int(r.get("support_distinct_users") or 0), r.get("created_at"), r["id"])
     )

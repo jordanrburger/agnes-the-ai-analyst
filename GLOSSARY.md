@@ -173,6 +173,10 @@ _Avoid_: Global rule, policy
 The draft of Entity Types and Relationship Types the model writes into an empty ontology draft from a sample of Documents, each with an example Quote when one was found word for word in the sample. Nothing is live until an admin publishes the draft.
 _Avoid_: Suggestion, auto-ontology
 
+**Suggested Type**:
+An Entity Type or Relationship Type the model offers to an ontology draft that already has types, found in the organization's Documents. It waits until an admin adds it to the draft or dismisses it; a dismissed name is not offered again.
+_Avoid_: Suggestion (alone), Proposal (that fills an empty draft), candidate
+
 **Publish (ontology)**:
 Saving an ontology draft as the live Ontology. New and changed Documents use it; Documents already read change through a Re-read, except one Claim Extraction found nothing in, which the next normal pass reads again; the Ontology Map reads it at once.
 _Avoid_: Save to semantic layer, apply, activate
@@ -543,7 +547,7 @@ _Avoid_: metadata (unqualified), front matter, Attribute
 An Artifact whose content can still be changed. Draft describes work in progress, not who may read it; a shared Draft remains shared.
 
 **Final Artifact**:
-An Artifact whose current published version has completed a creation phase and is considered valid for use. It remains a living document that can receive updates; the transition from Draft can notify downstream publication processes. Final does not change its sharing, freeze live data or finalize the independent members of a Space.
+An Artifact whose current published version has completed a creation phase and is considered valid for use. It remains a living document that can receive updates; the transition from Draft can notify downstream publication processes. Final does not change its sharing, freeze live data or finalize the independent members of a Space. Its owner can add it to the Brain as a Brain Artifact.
 
 **Artifact reader experience**:
 How an Artifact opens and which presentation choices, reader-menu shortcuts and companion chat it offers. These display choices do not grant or revoke access to the Artifact, its data or commenting.
@@ -746,6 +750,10 @@ _Avoid_: Variable, prompt, input field
 **Click to filter**:
 A bar chart or table in an Artifact that sets a Reader parameter from the bar or row a reader clicks, so the report's other numbers follow; the clicked chart or table keeps its own bars or rows and marks the picked ones, and *Reset* returns to the published default. Each click is a Filtered run of the affected queries. In markup it is the `drill` attribute; in prose say "click to filter".
 _Avoid_: Drill-down, cross-filter, slicer
+
+**Number trace**:
+The list of numbers an Artifact page shows that say which result cell they come from (query, result, key column, key, column), read from the screen by the render browser itself in a render with a trace, or reported by the page for a Pick or `Agnes.trace()`. Agnes reads each cell again itself, as the person asking and at the time they ask, and calls the number *verified* only when the text matches that cell; *mismatch* when it does not; *unverified* when it cannot read the cell for them. Only a render's own reading checks the screen; what the page reports is the author's claim.
+_Avoid_: Lineage, provenance (a query's sources), number check
 
 **Execution scope**:
 Whether access policies or row filters narrowed what one run of a query could read for the person it ran as. It is recorded conservatively: an applied policy or row filter counts as scoped even if it removed no row, and it says nothing about restrictions applied upstream of Agnes. A Verified number computed under a narrowed scope covers only the rows that person may see.
@@ -952,7 +960,7 @@ Artifact search that ranks by meaning: the current version of each Artifact and 
 _Avoid_: Vector search, AI search, smart search
 
 **Keboola GPU**:
-The choice of search model that uses a model service from Keboola for Semantic search and Collections. Whoever runs the server switches it on and writes its addresses and models into the instance configuration; choosing it copies them into the search settings, and the admin adds only the access key. Text of documents and artifacts is sent to the service. Not a built-in model, which runs inside the instance.
+The choice of search model that uses a model service from Keboola for Semantic search and Collections. Whoever runs the server switches it on and writes its addresses and models into the instance configuration; choosing it copies them into the search settings, and the admin adds only the access key. The service receives the text of documents and artifacts, search queries and the text found for them, and the Brain's open knowledge questions, source gaps and the memory items compared with them. Not a built-in model, which runs inside the instance.
 _Avoid_: Hosted model, GPU model, managed embeddings
 
 **Access end date**:
@@ -1146,7 +1154,7 @@ Questions an admin keeps in Brain, each with an Expected answer per Persona, and
 _Avoid_: eval set, test set, dataset, question file
 
 **Story**:
-An optional part of a Brain Score set: chats the set's Personas say and Brain steps between them, played through the real Brain before the questions are asked, so a run checks what Agnes answers after it was taught or corrected. What it writes is Hidden test data. Version 1 stores the story; runs play it from a later release.
+An optional part of a Brain Score set: chats the set's Personas say and Brain steps between them, played through the real Brain before the questions are asked, so a run checks what Agnes answers after it was taught or corrected. What it writes is Hidden test data, and each step's checks are graded in the run.
 _Avoid_: scenario, fixture, test case
 
 **Persona** (scoring):
@@ -1193,6 +1201,10 @@ _Avoid_: majority vote, auto-resolve, consensus (alone)
 The Space where one Brain reads company memory as Brain Pages: **Brain · Company** for what reaches everyone, **Brain · Finance** for the Finance Memory Domain. A person sees the Brain Space of every Brain they may read, and its index groups the Brain Pages by Memory Domain or function. Agnes Brain publishes and arranges it; Memory Items stay the truth behind it. There are no combined group Spaces.
 _Avoid_: Brain (the rail destination), knowledge base, wiki, Area
 
+**Brain Artifact**:
+A Final Artifact its owner or an admin added to the Brain. It is listed on its Brain's page and found first by artifact search, with its description; the Brain picks its Memory Domain. Nothing about it is pushed into sessions.
+_Avoid_: Brain reference, indexed artifact, Library
+
 **Brain Page**:
 One page about one subject, such as MRR, written by Agnes for people in plain prose as a Markdown page from at least three Memory Items (fewer when one is a whole procedure), with a short "In short" at the top. Brain Pages have origin `brain`, live apart from ordinary artifacts and are listed under the Brain menu. Where two people disagree, it says so and who said what. Under Brain autopilot it can end with a short part for definitions of its subject that nobody has settled yet, which are not facts. Agnes publishes and rewrites it when its memory changes; people never edit it, they comment. The facts of subjects with fewer items share one page per Brain, **General**, until their subject has three and gets its own page.
 _Avoid_: Topic Page, Area, wiki page, article, Topic (a business concept in Brain)
@@ -1218,8 +1230,12 @@ The action on a selected sentence of a Brain Page that opens a comment starting 
 _Avoid_: Edit statement, propose edit
 
 **Hidden test data**:
-The rows a Brain Score run writes into the Brain's tables while it tests the Brain on a real instance, tagged with the run. Only admins can see them; every other reader of the Brain (Brain Pages, the AI judge, agreement, search, what a session receives, What the Brain learned, cards and notifications) and the telemetry export skip them. While a run is bound, nothing it causes reaches a person or the job queue: every notification, push and follow-up job is held back and recorded with the run instead. They are deleted 7 days after the run, or at once by an admin.
+The rows a Brain Score run writes into the Brain's tables while it tests the Brain on a real instance, tagged with the run. Only admins can see them; every other reader of the Brain (Brain Pages, the AI judge, agreement, search, what a session receives, What the Brain learned, cards and notifications) and the telemetry export skip them. While a run is bound, it cannot change a real row, and nothing it causes reaches a person or the job queue: every notification, push and follow-up job is held back and recorded with the run instead. They are deleted 7 days after the run, or at once by an admin.
 _Avoid_: Test rows (alone), sandbox data, fake data
+
+**Instance mirror**:
+A staging instance's copy of another instance's finished sessions and Brain knowledge: every hour the target asks the source what is new and settled and copies it, so people test on the target with the same data. A start date (`instance_mirror.since`) can limit the sessions to recent ones, while Brain knowledge is always copied in full. Private, restricted, erased and memory-off sessions never leave the source, and the target deletes a copy the source no longer lists. Every copy is marked, and no Brain step that calls a model or contacts a person acts on a copy unless an admin releases it as a sample, so the target never pays to analyse what the source already analysed. The two instances are the *source* and the *target*.
+_Avoid_: Sync (alone), replica (the target keeps its own data beside the copies), prod copy, Support Mirror (that one mirrors issue reports to a tracker)
 
 ## Memory
 
@@ -2297,8 +2313,10 @@ How a chat answer with one headline number is shown: the answer in one sentence,
 _Avoid_: KPI card, answer tile, business mode
 
 **Reaction**:
-An emoji a person puts on one bubble of an agent's message in a web chat, from a fixed set. When the conversation is idle, a new reaction starts a short turn: the agent does what it offered when the reaction says yes, and otherwise stays silent. Reactions it has not seen yet, and taken-back ones, reach it at the start of its next turn. A 👍 or 👎 also records the answer's rating.
-_Avoid_: Like, vote, thumbs (for the reaction itself)
+A one-click response a person puts on something another participant said, one per person and target: picking the same one again takes it back, picking another replaces it.
+In a web chat: an emoji from a fixed set on one bubble of an agent's message. When the conversation is idle, a new reaction starts a short turn in which the agent does what it offered when the reaction says yes and otherwise stays silent; reactions it has not seen yet, and taken-back ones, reach it at the start of its next turn. A 👍 or 👎 also records the answer's rating.
+On an artifact comment or reply: thumbs up, thumbs down or a heart, given by anyone who may reply there and never on their own comment. Each shows its count and the names of the people behind it, and nobody is notified.
+_Avoid_: Like, vote
 
 **Reply**:
 A person's message that quotes one bubble of an agent's earlier message, so the agent reads it as an answer to that bubble rather than to its latest message.
@@ -2385,7 +2403,7 @@ The record of what one agent run said and did: its messages in order, each tool 
 _Avoid_: Run log, run history (that is the list of runs), conversation export (that is a whole chat)
 
 **Agent Conversation**:
-A person's one lasting conversation with one agent, kept with its full history and reached again every time they talk to that agent. Each person has their own with each agent they can run, and it is private to them: the agent's owner cannot read it. It cannot be archived, deleted or opened to another person. Its sandbox is renewed between turns when a time or token limit is reached, while the transcript and the person's allowances carry on. Exists only where agent conversations are turned on.
+A person's one lasting conversation with one agent, kept with its full history and reached again every time they talk to that agent. Each person has their own with each agent they can run, and it is private to them: the agent's owner cannot read it. It cannot be archived, deleted or opened to another person. Its sandbox is renewed between turns when a time or token limit is reached, while the transcript and the person's allowances carry on. Exists only where agent conversations are turned on. The iPhone app lists a person's agents and these conversations under its **Team** tab.
 _Avoid_: Thread on its own (a Channel Thread is the lasting conversation inside a Chat Channel), main chat, agent chat, session (a session is one chat's runtime, an Agent Conversation outlives many), topic (what a conversation is about)
 
 **Agent Topic**:
@@ -2457,7 +2475,7 @@ A person an agent's owner has allowed the agent to ask questions. A contact must
 _Avoid_: Approver, reviewer, collaborator (a person an artifact is shared with), assignee, delegate
 
 **Agent flag**:
-Something an agent puts in front of the person who must act on it: a finding, something wrong it found (a payment that looks like a duplicate invoice, with what it proposes), or an action, something a person should do. It names the accounting document and the report and line it concerns when the agent knows them, and links to the run that raised it. It goes to the agent's owner, a person in a group the agent is shared with, or such a group, never anyone else, and stays in their Inbox under Needs you until the agent sees it is gone and resolves it; the agent's own key for it updates or reopens the same flag. Not an Agent Task (the work an agent does for one subject), not a Topic Finding about an agent (the instance's own observation of an agent's success), and not an App signal (which a hosted app reports).
+Something an agent puts in front of the person who must act on it: a finding, something wrong it found (a payment that looks like a duplicate invoice, with what it proposes), or an action, something a person should do. It names what it concerns when the agent knows it (the accounting documents and their signed amounts, the check that found it, the report and line, the month), whether it **blocks the close** (the month can't be closed while it is open), and the one action a person should take, and links to the run that raised it. It goes to the agent's owner, a person in a group the agent is shared with, or such a group, never anyone else, and stays in their Inbox under Needs you until the agent sees it is gone and resolves it; the agent's own key for it updates or reopens the same flag. Not an Agent Task (the work an agent does for one subject), not a Topic Finding about an agent (the instance's own observation of an agent's success), and not an App signal (which a hosted app reports).
 _Avoid_: Agent finding (that is a Topic Finding about one agent), task, to-do, alert, notification (the Inbox item that carries it)
 
 **Accountable person**:
@@ -2954,7 +2972,7 @@ Where chat sends its Claude calls: chat's own Anthropic key, the server's worklo
 _Avoid_: Claude credential, Anthropic provider
 
 **Named Provider**:
-An AI provider an admin adds by name next to the Main Provider, listing the models it serves; a Model Route or Model Tier that names one of those models runs there, with that provider's own key, and so do the conversations of an agent on the Copilot chat engine that pins one of them. Saving one whose company or endpoint the instance does not already use is acknowledged as a new subprocessor for customer data.
+An AI provider an admin adds by name next to the Main Provider, listing the models it serves; a Model Route or Model Tier that names one of those models runs there, with that provider's own key, and so do the conversations of an agent on the Copilot chat engine that pins one of them. An “Other compatible service” one can also be picked to serve the embedding model or the re-ranking model of search, and may then list no models. Saving one whose company or endpoint the instance does not already use is acknowledged as a new subprocessor for customer data.
 _Avoid_: secondary provider, extra provider, provider profile
 
 **LLM Gateway**:
@@ -3114,11 +3132,11 @@ Who answers a given kind of issue report: one of the instance's groups, or the s
 _Avoid_: Assignee (that is a person, a responder is a group or the tracker), owner, queue
 
 **Rubric**:
-The instance's list of issue responders, each with a description of what it takes, together with the coordinators group behind the default responder. While a rubric is on, new reports wait for triage before anything is sent to the support tracker.
+The instance's list of issue responders, each with a description of what it takes, together with the coordinators group behind the default responder and, optionally, a description of what the coordinators take on purpose. While a rubric is on, new reports wait for triage before anything is sent to the support tracker.
 _Avoid_: Routing rules, triage config
 
 **Default Responder**:
-The responder that takes every issue report nobody else does: when triage is unsure or fails, when the chosen responder's group is gone, when the reporter is the only member of the chosen group, or when the report is withheld from outside services. Staffed by the coordinators group, or by the `Admin` group when none is named.
+The responder that takes every issue report nobody else does: when triage is unsure or fails, when the chosen responder's group is gone, when the reporter is the only member of the chosen group, or when the report is withheld from outside services; also the kinds of report the rubric's coordinators description names. Staffed by the coordinators group, or by the `Admin` group when none is named.
 _Avoid_: Fallback queue, catch-all
 
 **Released Key**:

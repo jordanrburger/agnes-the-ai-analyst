@@ -1,3 +1,5 @@
+import { currentBrand } from '../../../brand'
+
 export interface NoticeKindText {
   label: string
   description: string
@@ -10,8 +12,9 @@ export const NOTICE_KINDS: Record<string, NoticeKindText> = {
   },
   'purchase.canceled': {
     label: 'Canceled authorization',
-    description:
-      'A payment authorization was canceled on chain. Agnes never cancels, so review who holds the wallet key.',
+    get description() {
+      return `A payment authorization was canceled on chain. ${currentBrand().full} never cancels, so review who holds the wallet key.`
+    },
   },
   'wallet.topup': {
     label: 'Top-up',
@@ -27,8 +30,9 @@ export const NOTICE_KINDS: Record<string, NoticeKindText> = {
   },
   'wallet.balance_shortfall': {
     label: 'Balance Shortfall',
-    description:
-      'The wallet holds less USDC on chain than Agnes can account for. A lower bound, not a proven loss.',
+    get description() {
+      return `The wallet holds less USDC on chain than ${currentBrand().full} can account for. A lower bound, not a proven loss.`
+    },
   },
   'wallet.scan_halted': {
     label: 'Reconciliation halted',
@@ -50,7 +54,9 @@ export const NOTICE_KINDS: Record<string, NoticeKindText> = {
   },
   'access.provisioning_failed': {
     label: 'Access provisioning failed',
-    description: 'Agnes could not set up purchased access for a Wallet Purchase.',
+    get description() {
+      return `${currentBrand().full} could not set up purchased access for a Wallet Purchase.`
+    },
   },
   'access.delivery_unrecoverable': {
     label: 'Access delivery failed',

@@ -59,6 +59,7 @@ import {
 } from './knowledge'
 import type { FacetParam } from './state'
 import { useUrlSearchTerm } from '../../patterns/listState'
+import { useBrand } from '../../brand'
 
 const FACET_OF_TYPE: Record<string, FacetParam> = {
   client: 'client',
@@ -291,6 +292,7 @@ export function KnowledgeExplorer({
   view,
   onViewChange,
 }: ExplorerArgs) {
+  const fullBrand = useBrand().full
   const overview = knowledge.overview.data
   const neighbourhood = knowledge.neighbourhood.data
   const subject = entityId
@@ -329,7 +331,7 @@ export function KnowledgeExplorer({
   const resultsNote = refusedByViewAs(found.error)
     ? VIEW_AS_SEARCH
     : found.isError
-      ? 'Search could not reach everything Agnes knows, so only what is on the map is shown. Try again in a moment.'
+      ? `Search could not reach everything ${fullBrand} knows, so only what is on the map is shown. Try again in a moment.`
       : undefined
 
   const panels: KnowledgeMapPanel[] = []
@@ -371,7 +373,7 @@ export function KnowledgeExplorer({
             onClick={() => askAgnes(`What do we know about ${name}?`)}
           >
             <SparklesIcon aria-hidden size={14} />
-            Ask Agnes
+            Ask {fullBrand}
           </Button>
           {filter && (
             <Button

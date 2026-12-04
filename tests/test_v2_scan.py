@@ -541,7 +541,7 @@ class TestMaterializedScanServedLocally:
 
     SCHEMA = {"v": "INT64", "d": "DATE", "s": "STRING", "x": "STRING"}
 
-    def _seed_materialized(self, conn, table_id="mat_t"):
+    def _seed_materialized(self, conn, table_id="mat_t", server_only=False):
         _ensure_admin1(conn)
         from src.repositories.table_registry import TableRegistryRepository
 
@@ -552,6 +552,7 @@ class TestMaterializedScanServedLocally:
             bucket="ds",
             source_table="raw_events",
             query_mode="materialized",
+            server_only=server_only,
         )
 
     def _write_parquet(self, tmp_path):
@@ -611,6 +612,28 @@ class TestMaterializedScanServedLocally:
         got = parse_ipc_bytes(ipc)
         assert got.column_names == ["v"]
         assert sorted(got.column("v").to_pylist()) == [1, 2, 3, 4, 5]
+
+    @pytest.mark.parametrize("server_only", [True, False])
+    def test_reports_server_only_row(self, db_at_tmp, tmp_path, monkeypatch, server_only):
+        from app.api import v2_scan
+
+        self._write_parquet(tmp_path)
+        self._patch_no_bq(monkeypatch)
+        conn = db_at_tmp.get_system_db()
+        try:
+            self._seed_materialized(conn, server_only=server_only)
+            job_info: dict = {}
+            v2_scan.run_scan(
+                conn,
+                {"id": "admin1", "email": "a@x.com"},
+                {"table_id": "mat_t", "select": ["v"]},
+                bq=_bq(data="proj"),
+                quota=v2_scan._build_quota_tracker(),
+                job_info=job_info,
+            ).close()
+        finally:
+            conn.close()
+        assert job_info.get("server_only", False) is server_only
 
     def test_scan_resolves_parquet_keyed_by_registry_name(self, db_at_tmp, tmp_path, monkeypatch):
         """The materialized sync keys the parquet filename by registry `name`

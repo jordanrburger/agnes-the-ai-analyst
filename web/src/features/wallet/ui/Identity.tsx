@@ -1,3 +1,4 @@
+import { useBrand } from '../../../brand'
 import { AppLink } from '../../../patterns/AppLink'
 import { StatusMark } from '../../../patterns/StatusMark'
 import { personLabel } from '../../../patterns/personLabel'
@@ -21,7 +22,8 @@ export interface PersonNameProps {
 }
 
 export function PersonName({ person, automatic = false, detail = false }: PersonNameProps) {
-  if (automatic && !person) return <span>Agnes (automatic)</span>
+  const brand = useBrand()
+  if (automatic && !person) return <span>{brand.full} (automatic)</span>
   if (!person) return <span className={MUTED}>Nobody</span>
   const secondary = detail && !person.deleted && person.name && person.email ? person.email : null
   const row = (

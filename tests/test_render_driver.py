@@ -36,6 +36,26 @@ class _Page:
         self.handlers: dict = {}
         self.url = "https://hub.agnes.example.com/p/s/v/1/embed"
         self.started = clock.now
+        self.trace = None
+        self.trace_args: list = []
+        self.scripts: list = []
+        self.worlds: list = []
+        self.context = SimpleNamespace(new_cdp_session=self._cdp)
+
+    async def _cdp(self, page):
+        async def send(method, params=None):
+            if method == "Page.getFrameTree":
+                return {"frameTree": {"frame": {"id": "main"}}}
+            if method == "Page.createIsolatedWorld":
+                self.worlds.append(params["worldName"])
+                return {"executionContextId": 7}
+            self.trace_args.append(params)
+            return {"result": {"value": self.trace() if self.trace else None}}
+
+        async def detach():
+            return None
+
+        return SimpleNamespace(send=send, detach=detach)
 
     def on(self, name, handler) -> None:
         self.handlers[name] = handler
@@ -61,6 +81,7 @@ class _Page:
 
     async def evaluate(self, script):
         self.clock.now += self.evaluate_cost
+        self.scripts.append(script)
         if self.frozen:
             await asyncio.Event().wait()
         if script == driver.SETTLED_JS:
@@ -91,6 +112,7 @@ class _Browser:
         page = _Page(self.clock, self.observers.pop(0), hang=self.hang)
         page.frozen = self.frozen
         page.evaluate_cost = self.evaluate_cost
+        page.trace = getattr(self, "trace", None)
         page.emit = list(self.emit)
         self.pages.append(page)
 
@@ -471,3 +493,69 @@ def test_a_console_line_stays_when_an_unmarked_failure_shares_the_url_of_a_marke
 
     assert [item["url"] for item in result["failed_requests"]] == [url]
     assert len(result["console_errors"]) == 1
+
+
+_CELL = {
+    "selector": "#kpi",
+    "query": "a",
+    "result": "r1",
+    "key_field": None,
+    "key": None,
+    "field": "value",
+    "format": "number",
+    "text": "5",
+    "source": "component",
+    "separators": ",.",
+}
+
+
+def _traced_spec() -> dict:
+    return {**_spec(1), "trace": True, "trace_max_elements": 50, "trace_selector": "#main"}
+
+
+def test_f2_the_trace_is_read_in_an_isolated_world_and_again_with_the_next_screenshot(clock):
+    calls: list[int] = []
+    query = [{"name": "a", "state": "ready", "rows": 1, "generation": 1}]
+
+    def observe(elapsed: float) -> dict:
+        calls.append(1)
+        return _state(settled=True, generation=1 if len(calls) <= 2 else 2, queries=query)
+
+    browser = _Browser(clock, [observe])
+    browser.trace = lambda: {"scope_found": True, "elements": [_CELL], "total": 1}
+
+    (result,) = asyncio.run(driver.render_all(browser, _traced_spec(), clock.now + 60, []))
+
+    page = browser.pages[0]
+    assert page.shots == 2 and page.worlds == [driver.TRACE_WORLD, driver.TRACE_WORLD]
+    assert page.trace_args[-1]["contextId"] == 7 and '"selector": "#main"' in page.trace_args[-1]["expression"]
+    assert not any("Agnes.trace" in str(script) for script in page.scripts)
+    assert result["trace"]["state"] == "collected"
+    assert (result["trace"]["generation_at_trace"], result["trace"]["generation_at_screenshot"]) == (2, 2)
+    assert "unstable" not in result["live_data"] and "trace" not in result["live_data"]
+
+
+def test_a_missing_screenshot_generation_leaves_the_trace_unstable_and_live_data_alone(clock):
+    calls: list[int] = []
+    query = [{"name": "a", "state": "ready", "rows": 1, "generation": 1}]
+
+    def observe(elapsed: float) -> dict | None:
+        calls.append(1)
+        return None if len(calls) in (4, 8) else _state(settled=True, generation=1, queries=query)
+
+    browser = _Browser(clock, [observe])
+    browser.trace = lambda: {"scope_found": True, "elements": [_CELL], "total": 1}
+
+    (result,) = asyncio.run(driver.render_all(browser, _traced_spec(), clock.now + 60, []))
+
+    assert browser.pages[0].shots == 2
+    assert result["trace"]["state"] == "unstable"
+    assert "unstable" not in result["live_data"]
+
+
+def test_a_trace_on_a_page_without_the_runtime_is_unobservable(clock):
+    browser = _Browser(clock, [lambda elapsed: None])
+
+    (result,) = asyncio.run(driver.render_all(browser, _traced_spec(), clock.now + 60, []))
+
+    assert result["trace"] == {"state": "unobservable", "reason": "no_live_data_runtime"}

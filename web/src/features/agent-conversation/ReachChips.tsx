@@ -12,8 +12,10 @@ export function ReachChips({
   owner,
   connectionMarks = false,
   lead,
+  onConnect,
 }: {
   lead?: string
+  onConnect?: (sourceId: string, fixHref: string) => void
   groups: ReturnType<typeof reachGroups>
   missing: number
   recipient: boolean
@@ -29,12 +31,24 @@ export function ReachChips({
           {groups.flatMap((g) => [
             ...g.items.slice(0, CHIPS).map((item) => {
               const trouble = itemTrouble(item, actsAs)
+              const chip = reachChip(item, actsAs, connectionMarks)
+              const sourceId = item.type === 'connection' ? item.id : null
+              const fixHref = chip.fixHref
               return (
                 <li
                   key={`${item.type}:${item.id ?? item.name}`}
                   className="agent-panel-about__line"
                 >
-                  <ResourceChip size="sm" neutral {...reachChip(item, actsAs, connectionMarks)} />
+                  <ResourceChip
+                    size="sm"
+                    neutral
+                    {...chip}
+                    onFix={
+                      onConnect && sourceId && fixHref
+                        ? () => onConnect(sourceId, fixHref)
+                        : undefined
+                    }
+                  />
                   {trouble ? <span className="agent-panel-about__trouble">· {trouble}</span> : null}
                 </li>
               )

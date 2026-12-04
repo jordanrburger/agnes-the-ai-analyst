@@ -280,11 +280,8 @@ export interface ChatPageProps {
   sendWhileAnswering?: boolean
   voice: Bootstrap['voice']
   agentPanel: boolean
-  agentFirstPrompts?: boolean
   agentChatSetup?: boolean
   agentTopics?: boolean
-  agentOpensReady?: boolean
-  quickChoices?: boolean
   questionOffers?: boolean
   decisionOffers?: boolean
   onCreated: (chatId: string) => void
@@ -418,10 +415,7 @@ export const ChatPage = ({
   sendWhileAnswering = false,
   voice,
   agentPanel,
-  agentFirstPrompts = false,
   agentChatSetup = false,
-  agentOpensReady = false,
-  quickChoices = false,
   questionOffers = false,
   decisionOffers = false,
   onCreated,
@@ -1013,7 +1007,20 @@ export const ChatPage = ({
   useEffect(() => {
     if (connectionAgent) reportConnection?.(connectionAgent, canConnect)
   }, [connectionAgent, canConnect, reportConnection])
-  useHostRequest(canConnect ? host?.connectionPick : null, () => setTool('connection'))
+  const pickRequest = host?.connectionPick
+  useHostRequest(canConnect && !pickRequest?.sourceId ? pickRequest : null, () =>
+    setTool('connection'),
+  )
+  useHostRequest(pickRequest?.sourceId ? pickRequest : null, ({ sourceId, fixHref }) => {
+    if (!sourceId || !agentChatSetup || readOnly) {
+      if (fixHref) (sameOriginParent() ?? window).location.assign(fixHref)
+      return
+    }
+    session
+      .ensureChat()
+      .then((sessionId) => chatConnectionsClient.card({ sourceId }, sessionId))
+      .then(picked.add, () => toast.error('The sign-in could not be shown in the chat. Try again.'))
+  })
 
   const lastAssistant = useRef<string | null>(null)
   const assistantIds = session.state.items.flatMap((item) =>
@@ -1135,7 +1142,7 @@ export const ChatPage = ({
     client,
     chatId,
     sessions: sessions.data,
-    ready: !session.loading && active && host?.revealed !== false,
+    ready: host === null && !session.loading && active,
     quiet: () => !draft.value.trim() && !session.state.turnInFlight,
   })
 
@@ -1345,9 +1352,7 @@ export const ChatPage = ({
   const mode = landingMode({ workflow, embeddedAgent, started: started || handingOff })
   const showLanding = mode !== 'none'
   const firstPromptsAgent =
-    agentFirstPrompts && embeddedAgent !== null && !started && !handingOff && !showLanding
-      ? embeddedProfile
-      : null
+    embeddedAgent !== null && !started && !handingOff && !showLanding ? embeddedProfile : null
 
   const lookingForMain = usePaneMainConversation({
     client,
@@ -1379,6 +1384,11 @@ export const ChatPage = ({
     streaming: session.state.turnInFlight,
     off: readOnly || paused || agentsPending || lookingForMain,
   })
+  const modelAsking = modelChoice.asking !== null
+  const cancelModelSwitch = modelChoice.cancel
+  useEffect(() => {
+    if (session.state.turnInFlight && modelAsking) cancelModelSwitch()
+  }, [session.state.turnInFlight, modelAsking, cancelModelSwitch])
   useEffect(() => {
     modelRef.current = modelChoice
   })
@@ -1431,13 +1441,13 @@ export const ChatPage = ({
   const signedInSource = historyPainted && !busy && !signInBlocked ? returnedSignIn(chatId) : null
   const signInLive = useRef({
     chatId,
-    items: session.state.items,
+    items: picked.state.items,
     blocked: true,
     send: session.sendFromCard,
   })
   signInLive.current = {
     chatId,
-    items: session.state.items,
+    items: picked.state.items,
     blocked: signInBlocked,
     send: session.sendFromCard,
   }
@@ -1926,7 +1936,6 @@ export const ChatPage = ({
     brand: agent.label,
     client,
     memory: userMemory?.on === true,
-    quickChoices,
     focusComposer: () => textareaRef.current?.focus(),
     onApproval: session.decide,
     onAdminChange: session.decideAdminChange,
@@ -2027,12 +2036,8 @@ export const ChatPage = ({
       }
       dialog={tool === 'artifact' && canArtifacts.data !== true ? null : tool}
       onDialogChange={setTool}
-      model={
-        <>
-          <ApprovalLevelPicker level={approvalLevel.level} failed={approvalLevel.failed} />
-          <ModelPicker choice={modelChoice} busy={busy || session.state.turnInFlight} />
-        </>
-      }
+      approvals={<ApprovalLevelPicker level={approvalLevel.level} failed={approvalLevel.failed} />}
+      model={<ModelPicker choice={modelChoice} busy={busy || session.state.turnInFlight} />}
       call={
         target ? (
           <CallButton
@@ -2577,12 +2582,12 @@ export const ChatPage = ({
                 }}
                 onDiscard={session.discard}
                 onContinue={readOnly ? null : () => session.sendFromCard('continue')}
+                pluginCheck={readOnly ? null : session.pluginCheck}
                 onFeedback={feedback}
                 onAskAgain={askAgain}
                 onAskAgainMessage={readOnly ? null : session.askAgain}
                 notes={{ client, chatId, agentId: agentId ?? null }}
                 suggest={suggest}
-                setupChoices={agentChatSetup && !agentOpensReady}
                 citations={{ onOpen: citationPane.open }}
                 documentPreview={{
                   open: documentPane.open,
@@ -2594,7 +2599,7 @@ export const ChatPage = ({
                 runCardApi={api}
                 onRunDetails={openRunFacts}
                 pinToHome={pinToHome ? pinHome : undefined}
-                onBadAnswer={quickChoices ? badAnswer : undefined}
+                onBadAnswer={badAnswer}
                 canFixAnswer={!readOnly && !paused && !busy}
                 resultOnly={proposeEdits}
                 artifactCards={{ artifacts: artifactsClient, origin: readerOrigin }}

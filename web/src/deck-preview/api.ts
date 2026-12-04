@@ -1,5 +1,6 @@
 import type { createApiClient } from '../api/client'
 import type { components } from '../api/schema'
+import { currentBrand } from '../brand'
 
 export type DeckPreview = components['schemas']['DeckPreviewResponse']
 /** Injected, as the pilot page does, so tests can give it an absolute base URL. */
@@ -23,7 +24,7 @@ export async function fetchDeck(
   })
   if (error !== undefined || !response.ok || data === undefined) {
     if (response.status === 404) throw new DeckGoneError('This file is no longer in the session.')
-    throw new Error("Agnes couldn't load the preview.")
+    throw new Error(`${currentBrand().full} couldn't load the preview.`)
   }
   return data
 }

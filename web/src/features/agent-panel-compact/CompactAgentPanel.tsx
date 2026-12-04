@@ -5,16 +5,12 @@ import { ConfirmAction, SidePanel, StateView } from '../../patterns'
 import type { AgentSchedulesApi } from '../agent-schedules/api'
 import type { ScheduleRow } from '../agent-schedules/types'
 import type { AgentsListApi } from '../agents-list/api'
-import {
-  agentDisplayName,
-  settingsHref,
-  isRecipient,
-  type AgentIndexRow,
-} from '../agents-list/model'
+import { agentDisplayName, isRecipient, type AgentIndexRow } from '../agents-list/model'
 import type { PanelConversation, PanelFileAction } from '../agent-conversation/model'
 import { PanelSkeleton } from '../agents-list/skeletons'
 import { agentDetailKey } from '../agents-list/agentQueries'
 import { unwrap } from '../../api/errors'
+import { readBootstrap } from '../../bootstrap'
 import { RunDetail } from '../agent-conversation/RunDetail'
 import { PlaceAbout, peopleAvailable } from '../agent-panel/PlaceAbout'
 import { useRunStopping, useStopRun } from '../agents-list/runStop'
@@ -48,6 +44,14 @@ const PANEL_KEYS = new Set([
   'agent-panel-run-files',
 ])
 const PANEL_PARTS = new Set(['place', 'voice', 'credentials', 'triggers'])
+
+function walletOn(): boolean {
+  try {
+    return readBootstrap().switches?.wallet === true
+  } catch {
+    return false
+  }
+}
 
 function SettleProbe({
   quick,
@@ -136,6 +140,7 @@ export function CompactAgentPanel({
   detailRunId,
   onDetailRun,
   onAddConnection,
+  onConnectSource,
   connectionMarks,
   scheduleEdit,
   onScheduleEditDone,
@@ -157,6 +162,7 @@ export function CompactAgentPanel({
   detailRunId: string | null
   onDetailRun: (id: string | null) => void
   onAddConnection?: () => void
+  onConnectSource?: (sourceId: string, fixHref: string) => void
   connectionMarks?: boolean
   scheduleEdit?: { id: string; prompt: boolean } | null
   onScheduleEditDone?: () => void
@@ -271,6 +277,7 @@ export function CompactAgentPanel({
               agent={agent}
               client={client}
               onAdd={onAddConnection}
+              onConnect={onConnectSource}
               onAddData={canManage && !allData ? () => setAddingData(true) : undefined}
               onAddSkill={canManage && !allPlugins ? () => setAddingSkill(true) : undefined}
               connectionMarks={connectionMarks}
@@ -319,7 +326,6 @@ export function CompactAgentPanel({
                 onChanged={onSchedulesChanged}
                 manage={agent.editable}
                 runsAvailable={schedulesRunsAvailable}
-                editHref={canManage ? settingsHref(agent, 'schedules') : undefined}
                 editor={canManage ? { api: panelApi.client, agentId: agent.id } : undefined}
                 edit={scheduleEdit}
                 onEditDone={onScheduleEditDone}
@@ -328,7 +334,12 @@ export function CompactAgentPanel({
               />
             )}
             {canManage ? <ReachCard api={panelApi.client} agentId={agent.id} /> : null}
-            <BudgetCard api={panelApi} agentId={agent.id} />
+            <BudgetCard
+              api={panelApi}
+              agentId={agent.id}
+              recipient={recipient}
+              wallet={walletOn()}
+            />
             {peopleAvailable() && !agent.is_default ? (
               <PlaceAbout
                 withResponsibilities={false}

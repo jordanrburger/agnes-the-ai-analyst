@@ -7,6 +7,7 @@ import {
 } from '../../patterns/sharing'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 import { endErrorMessage, hasEnded } from '../artifact-detail/accessEnds'
+import { currentBrand } from '../../brand'
 
 const END_ERRORS = [
   'invalid_access_end',
@@ -65,6 +66,13 @@ export interface ShareState {
   share_generation?: number | null
 }
 
+export interface LinkVersion {
+  showing: number
+  current: number
+  currentIsNewest: boolean
+  url: string | null
+}
+
 export interface OpenRequest {
   resourceType: string
   resourceId: string
@@ -76,6 +84,7 @@ export interface OpenRequest {
   usable?: boolean
   linkUrl?: string | null
   linkTitle?: string | null
+  linkVersion?: LinkVersion | null
   publicLinks?: boolean
   instanceName?: string | null
   linkPassword?: boolean
@@ -864,8 +873,8 @@ function peopleSaveError(detail: unknown): string | null {
     return 'You can change access only for groups you are in. Ask an admin for the others.'
   if (error !== 'unknown_user') return null
   return typeof email === 'string' && email
-    ? `No Agnes account for ${email}.`
-    : 'No Agnes account for that person.'
+    ? `No ${currentBrand().full} account for ${email}.`
+    : `No ${currentBrand().full} account for that person.`
 }
 
 export function savedToast(

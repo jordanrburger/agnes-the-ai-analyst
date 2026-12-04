@@ -21,6 +21,7 @@ import type {
   LinkObject,
   NodeObject,
 } from 'react-force-graph-2d'
+import { useBrand } from '../brand'
 import { IconButton } from './IconButton'
 import { identityByName, type IdentityName } from './identityColors'
 import { ListRow } from './ListRow'
@@ -1205,6 +1206,7 @@ export function KnowledgeMapExplorer({
   failed,
   blocked,
 }: KnowledgeMapExplorerProps) {
+  const brand = useBrand()
   const legend = useHiddenGroups(groups)
   const spaceOffered = useSpaceOffered()
   const [ownQuery, setOwnQuery] = useState('')
@@ -1334,7 +1336,7 @@ export function KnowledgeMapExplorer({
                 {resultsNote && <p className="knowledge-explorer__empty">{resultsNote}</p>}
                 {results.length === 0 && !resultsNote && (
                   <p className="knowledge-explorer__empty">
-                    Nothing named “{term}” in what Agnes knows.
+                    Nothing named “{term}” in what {brand.full} knows.
                   </p>
                 )}
                 {results.map((node, index) => (
@@ -1368,7 +1370,7 @@ export function KnowledgeMapExplorer({
                     aria-selected={active === results.length}
                     selected={active === results.length}
                     mark={<SparklesIcon size={14} aria-hidden />}
-                    title={`Ask Agnes: “${term}”`}
+                    title={`Ask ${brand.full}: “${term}”`}
                     onMouseMove={() => setActive(results.length)}
                     onClick={() => onAsk(term)}
                   />

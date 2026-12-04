@@ -122,14 +122,15 @@ struct AgentListView: View {
       .overlay {
         if model.loading, model.rows.isEmpty { ProgressView() }
       }
-      .navigationTitle(PhoneText.agentsTitle)
+      .navigationTitle(PhoneText.teamTitle)
       .serverBanner(shown: !model.rows.isEmpty)
       .refreshable { await reload() }
-      .onServerReturn(visible: app.tab == .agents) { Task { await reload() } }
+      .onServerReturn(visible: app.tab == .team) { Task { await reload() } }
       .task { await reload() }
       .toolbar {
         AccountToolbar(session: session, confirmingSignOut: $confirmingSignOut, signingOut: signingOut)
       }
+      .floatingAgnes()
     } detail: { route in
       if let api = app.api {
         switch route {

@@ -373,7 +373,9 @@ prepared content, or how often a whole word occurs in a series. You can specify
 a date range using dates in the filenames, for example `2025-03-14`,
 `20250314` or `14.03.2025`. If a matching title has an ambiguous or missing
 date, the agent reports that the dated count is incomplete. The answer can group
-files by month and show how many contain the word. A Collection total covers
+files by month and show how many contain the word. Without a title, the
+counts cover every file of the Collection, up to 256 files. One file that could not be read
+for search, such as a rejected one, makes such a count incomplete. A Collection total covers
 every matching file you can read there. A folder total requires checking file
 IDs and paths against the complete inventory and counting only the matches in that folder.
 
@@ -389,6 +391,23 @@ The calculation uses your current visible inventory and the full prepared text
 of each matching file. It works on already indexed files. If the agent cannot
 verify coverage, it reports an incomplete result. The same operation is available
 with `agnes collections document-counts` and the MCP tool `collections_document_counts`.
+
+### How many documents mention something
+
+Ask your agent how many documents mention a word or phrase, or to list every
+one. The agent answers with the number of documents you can read that contain
+it, names up to 50 of them with a passage from each, and tells you when the
+number is incomplete, for example when some files have no searchable text, such
+as spreadsheets or files still being processed. The number
+counts documents that mention the words, not documents that are about the
+subject. Words match whole and exactly, so a plural or another form is counted
+only when the agent asks for it too. Your administrator turns this on.
+
+From the command line, repeat the option for each form:
+
+```bash
+agnes collections search "incident" --count-mentions incident --count-mentions incidents
+```
 
 ### Cited lists and totals from complete pilot tables
 

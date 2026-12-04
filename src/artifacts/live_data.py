@@ -67,6 +67,7 @@ from src.artifacts import (
     certified_input_live,
     error_text,
     fetch_live,
+    manifest_cache,
     provenance,
     query_timing,
     reader_params,
@@ -246,6 +247,33 @@ def _answered_in_fresh_scope(fn: Callable[..., Callable[[], dict]]) -> Callable[
     return run
 
 
+class _CatalogOnce:
+    def __init__(self, read: Callable[[], Any]) -> None:
+        self._read = read
+        self._lock = threading.Lock()
+        self._rows: list[dict[str, Any]] | None = None
+
+    def list_all(self) -> list[dict[str, Any]]:
+        from src.artifacts.queries import remote_catalog_snapshot
+
+        with self._lock:
+            if self._rows is None:
+                self._rows = remote_catalog_snapshot(self._read())[0]
+            return self._rows
+
+
+_REMOTE_GATE: contextvars.ContextVar[_CatalogOnce | None] = contextvars.ContextVar("artifact_remote_gate", default=None)
+
+
+def _remote_gate_scope(fn: Callable[..., Any]) -> Callable[..., Any]:
+    @functools.wraps(fn)
+    def scoped(self: LiveDataService, *args: Any, **kwargs: Any) -> Any:
+        with self.remote_gate_batch():
+            return fn(self, *args, **kwargs)
+
+    return scoped
+
+
 def _lapse_message(resolution: Any) -> str:
     return getattr(resolution, "message", None) or _LAPSE_TEXT[resolution.lapse]
 
@@ -376,7 +404,36 @@ class LiveDataService:
         bundle — immutable by design — keeps saying what it said.
         """
         key = ("artifact_manifest", artifact["id"], artifact.get("head_version"), bool(artifact.get("remote_allowed")))
-        return memoized(key, lambda: self._load_manifest(artifact), on=self.repo)
+        return memoized(key, lambda: self._current_manifest(artifact), on=self.repo)
+
+    def _current_manifest(self, artifact: dict) -> Manifest:
+        generation = manifest_cache.admit()
+        if generation is None:
+            return self._load_manifest(artifact)
+        remote_allowed = bool(artifact.get("remote_allowed"))
+        try:
+            catalog = self.catalog
+            namespace = manifest_cache.identity(catalog)
+            version = self._manifest_version(artifact)
+            rows, fingerprint = (
+                ([], None)
+                if remote_allowed
+                else manifest_cache.remote_snapshot(namespace, catalog.list_all, generation)
+            )
+            key = (version, namespace, fingerprint, manifest_cache.settings_key())
+        except Exception:
+            log.warning("artifacts: no kept manifest for %s; validating it now", artifact.get("id"), exc_info=True)
+            return manifest_cache.uncached(lambda: self._load_manifest(artifact))
+        return manifest_cache.lookup(key, generation, lambda: self._load_manifest(artifact, catalog=rows))
+
+    def _manifest_version(self, artifact: dict) -> tuple[Any, ...]:
+        return (
+            manifest_cache.identity(self.repo),
+            manifest_cache.identity(self.store),
+            artifact["id"],
+            artifact.get("head_version"),
+            bool(artifact.get("remote_allowed")),
+        )
 
     @contextlib.contextmanager
     def prefetch_manifests(self, artifacts: Sequence[dict]) -> Iterator[None]:
@@ -401,14 +458,17 @@ class LiveDataService:
                 pending.pop(key, None)
                 future.cancel()
 
-    def _load_manifest(self, artifact: dict) -> Manifest:
+    def _load_manifest(self, artifact: dict, *, catalog: Any = None) -> Manifest:
         raw = self._stored_manifest(artifact)
         if raw is None:
             from src.artifacts.queries import EMPTY
 
             return EMPTY
         return validate_manifest(
-            raw, remote_allowed=bool(artifact.get("remote_allowed")), catalog=self.catalog, trusted=True
+            raw,
+            remote_allowed=bool(artifact.get("remote_allowed")),
+            catalog=self.catalog if catalog is None else catalog,
+            trusted=True,
         ).bound_to(artifact["id"])
 
     def _reader_capability(self, query: Any) -> dict[str, Any]:
@@ -639,6 +699,7 @@ class LiveDataService:
             raise SourceAccessRefusal(
                 "passthrough_path_unsupported",
                 hint=stored_result_hint(row.get("source_bases"), self._table_rows(tables or [])),
+                variant="stored_result",
             )
         refreshed = _aware(row.get("refreshed_at"))
         query = manifest.get(name)
@@ -721,6 +782,7 @@ class LiveDataService:
             "last_error": (
                 reason if held is not None else row.get("last_error") or reason if withheld else row.get("last_error")
             ),
+            "result_id": None if withheld else row.get("result_id"),
             "verification": verification,
         }
 
@@ -874,6 +936,7 @@ class LiveDataService:
 
     @read_fresh
     @_answered_in_fresh_scope
+    @_remote_gate_scope
     def refresh_shared(
         self,
         artifact: dict,
@@ -959,6 +1022,8 @@ class LiveDataService:
                     registry_rows = self.catalog.list_all()
                     before = provenance.read_versions(tables, registry_rows)
                 read = tables if tables is not None else self._sql_tables(sql)
+                if query.certified is None:
+                    self.assert_remote_at_run(artifact, query, sql, read)
                 with bq_references.collect_source_bases() as bases:
                     result = self._run(query, identity, shared_identity=True, sql=sql)
                 result_id = uuid4().hex
@@ -1217,6 +1282,7 @@ class LiveDataService:
 
     @read_fresh
     @_answered_in_fresh_scope
+    @_remote_gate_scope
     def refresh_viewer(
         self,
         artifact: dict,
@@ -1674,8 +1740,7 @@ class LiveDataService:
                 **({"evidence": attempted} if attempted else {}),
             }
         try:
-            if query.certified is not None:
-                self._assert_remote_allowed(artifact, sql, dependencies["tables"])
+            self.assert_remote_at_run(artifact, query, sql, dependencies["tables"])
             versions_before = self._read_versions(dependencies) if resolution is not None else None
             run_date = reader_params.today().isoformat()
             with bq_references.collect_source_bases() as bases, refresh_timing.runner():
@@ -2243,7 +2308,9 @@ class LiveDataService:
         from src.source_access.refusals import SHARED_IDENTITY_HINT, SourceAccessRefusal
 
         if self._shared_bigquery_refused(artifact):
-            raise SourceAccessRefusal("passthrough_path_unsupported", hint=SHARED_IDENTITY_HINT)
+            raise SourceAccessRefusal(
+                "passthrough_path_unsupported", hint=SHARED_IDENTITY_HINT, variant="shared_identity"
+            )
 
     def _reads_passthrough_bigquery(self, artifact: dict) -> bool:
         return bool(self.passthrough_query_names(artifact))
@@ -2454,14 +2521,38 @@ class LiveDataService:
             )
         return None
 
+    @contextlib.contextmanager
+    def remote_gate_batch(self) -> Iterator[None]:
+        if _REMOTE_GATE.get() is not None or not manifest_cache.enabled():
+            yield
+            return
+        token = _REMOTE_GATE.set(_CatalogOnce(lambda: self.catalog.list_all()))
+        try:
+            yield
+        finally:
+            _REMOTE_GATE.reset(token)
+
+    def assert_remote_at_run(self, artifact: dict, query: Any, sql: str, tables: Sequence[str] | None) -> None:
+        if query.certified is not None:
+            self._assert_remote_allowed(artifact, sql, list(tables or ()))
+            return
+        if not manifest_cache.enabled():
+            return
+        self._assert_remote_allowed(artifact, sql, list(tables or ()), batch=_REMOTE_GATE.get())
+
     def _assert_remote_allowed(
-        self, artifact: dict, sql: str, tables: Sequence[str], input_names: frozenset[str] = frozenset()
+        self,
+        artifact: dict,
+        sql: str,
+        tables: Sequence[str],
+        input_names: frozenset[str] = frozenset(),
+        batch: Any = None,
     ) -> None:
         if artifact.get("remote_allowed"):
             return
         from src.artifacts.queries import remote_refusal
 
-        catalog = self.catalog
+        catalog = self.catalog if batch is None else batch
         if input_names:
             from src.semantic.certified_query_inputs import InputSkippingCatalog
 
@@ -2495,22 +2586,25 @@ class LiveDataService:
         return self._identity({"data_identity_user_id": identity_user_id})
 
     @read_fresh
-    def check_row_cap(self, query: Any, identity: dict, *, timeout_s: int) -> None:
+    def check_row_cap(self, query: Any, identity: dict, *, timeout_s: int, artifact: dict | None = None) -> None:
         from app.auth.elevation import run_unnarrowed
 
         def run() -> None:
             with certified_entries.run_scope():
-                self._run(query, identity, shared_identity=True, sql=self._executable_sql(query), timeout_s=timeout_s)
+                sql = self._executable_sql(query)
+                if artifact is not None and manifest_cache.enabled():
+                    self._assert_remote_allowed(artifact, sql, self._tables_of(query) or [])
+                self._run(query, identity, shared_identity=True, sql=sql, timeout_s=timeout_s)
 
         run_unnarrowed(run)
 
-    def _resolve_executable(self, query: Any) -> tuple[str, Any]:
+    def _resolve_executable(self, query: Any, clock: datetime | None = None) -> tuple[str, Any]:
         if getattr(query, "over_fetches", False):
             raise _fetch_execution_refusal()
         if query.metric is None and query.certified is None:
             return (reader_params.default_sql(query) if query.parameters else query.sql), None
         try:
-            resolution = self._resolve_entry(query, datetime.now(UTC))
+            resolution = self._resolve_entry(query, clock or datetime.now(UTC))
         except CompileError as exc:
             raise ArtifactError("invalid_queries", 422, exc.message) from exc
         if resolution.lapse is not None:
@@ -3840,6 +3934,10 @@ class _ViewerQueryBusy(Exception):
         )
 
 
+class _ViewerQueryCancelled(Exception):
+    pass
+
+
 _VIEWER_SLOT_RECHECK_S = 1.0
 
 
@@ -3853,7 +3951,13 @@ class _ViewerQuerySlots:
         return self._total
 
     @contextlib.contextmanager
-    def hold(self, viewer_id: str, limits: Callable[[], tuple[int, int]], wait_s: int) -> Iterator[None]:
+    def hold(
+        self,
+        viewer_id: str,
+        limits: Callable[[], tuple[int, int]],
+        wait_s: int,
+        cancelled: Callable[[], bool] | None = None,
+    ) -> Iterator[None]:
         current = {"total": 1}
 
         def free() -> bool:
@@ -3864,6 +3968,8 @@ class _ViewerQuerySlots:
         deadline = time.monotonic() + wait_s
         with self._changed:
             while not free():
+                if cancelled is not None and cancelled():
+                    raise _ViewerQueryCancelled()
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise _ViewerQueryBusy(current["total"], wait_s)
@@ -4104,6 +4210,7 @@ def live_data_service() -> LiveDataService:
     """
     from app.coordination.factory import coordination
     from app.instance_config import artifacts_limits
+    from src.artifacts import ledger_access
     from src.artifacts.query_runner import CatalogRunner
     from src.artifacts.store import artifacts_object_store
     from src.repositories import artifact_data_repo, artifacts_repo
@@ -4113,7 +4220,7 @@ def live_data_service() -> LiveDataService:
         data_repo=artifact_data_repo(),
         store=artifacts_object_store(),
         runner=CatalogRunner(),
-        cache=coordination(),
+        cache=ledger_access.counted(coordination()),
         limits=artifacts_limits(),
     )
 

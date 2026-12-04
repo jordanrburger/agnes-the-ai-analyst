@@ -58,6 +58,7 @@ class ArtifactsPageData(BaseModel):
     viewer: bool
     metric_governance: bool
     status_enabled: bool
+    brain_available: bool = False
 
 
 class AutoNotedMemory(BaseModel):
@@ -92,7 +93,6 @@ class ChatPageData(BaseModel):
     voice: VoiceState
     stream_block_sealing: bool
     merge_follow_ups: bool
-    quick_choices: bool
     question_offers: bool = False
     decision_offers: bool = False
     message_max_chars: int
@@ -106,7 +106,6 @@ class PersonalAgentPageData(BaseModel):
 class HomePageData(BaseModel):
     artifacts: bool
     agents: bool
-    guided_add: bool
     monitored_indicators: bool = False
     focus: bool = False
 
@@ -201,7 +200,6 @@ def chat_page_data(request: Request, user: dict = Depends(get_current_user)):
     from app.chat.agent_conversations import conversations_enabled
     from app.instance_config import chat_message_max_chars, get_agent_profiles_enabled
     from app.switches import switch_value
-    from src.company_decisions.offers import on as decision_offers_on
     from app.web.page_flags import (
         chat_pin_to_home_enabled,
         voice_enabled,
@@ -209,6 +207,7 @@ def chat_page_data(request: Request, user: dict = Depends(get_current_user)):
         web_journey_metrics_enabled,
     )
     from app.web.spa import _artifact_settings, _chat_media_upload, _chat_user_memory, _is_view_as
+    from src.company_decisions.offers import on as decision_offers_on
 
     return {
         "artifacts": _artifact_settings(),
@@ -220,7 +219,6 @@ def chat_page_data(request: Request, user: dict = Depends(get_current_user)):
         "voice": voice_page_state() if voice_enabled() else {"available": False, "ready": False},
         "stream_block_sealing": bool(switch_value("chat_stream_block_sealing")),
         "merge_follow_ups": bool(switch_value("chat_merge_follow_ups")),
-        "quick_choices": bool(switch_value("quick_choices")),
         "question_offers": bool(switch_value("corporate_memory_v2")),
         "decision_offers": decision_offers_on(),
         "message_max_chars": chat_message_max_chars(),

@@ -11,6 +11,7 @@ import {
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { ApiError } from '../../api/errors'
+import { currentBrand } from '../../brand'
 import {
   ConfirmAction,
   CopyValue,
@@ -460,7 +461,7 @@ function directorySourceProblem(source: string): string | null {
   if (source.length > DIRECTORY_SOURCE_MAX || source.includes('/'))
     return `A source name has 1 to ${DIRECTORY_SOURCE_MAX} characters and no slash.`
   if (source === 'admin' || source.startsWith('sync:'))
-    return 'Agnes keeps “admin” and names starting with “sync:” for itself.'
+    return `${currentBrand().full} keeps “admin” and names starting with “sync:” for itself.`
   return null
 }
 

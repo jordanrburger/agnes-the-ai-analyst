@@ -120,7 +120,11 @@ def _limits(agent_id: str, parent_id: str) -> dict[str, Any]:
         raise BackgroundRunRefused("background_config_invalid") from exc
     pinned = (agents_repo().get_by_id(agent_id, include_managed=True) or {}).get("model")
     if pinned:
-        model = worker_model_policy({"model": pinned, "reasoning_effort": BACKGROUND_RUN_REASONING_EFFORT}).model
+        from app.chat.copilot_policy import copilot_pin
+        from app.chat.copilot_providers import configured_models
+
+        effective = copilot_pin(pinned, configured_models()) or pinned
+        model = worker_model_policy({"model": effective, "reasoning_effort": BACKGROUND_RUN_REASONING_EFFORT}).model
     caps = [_positive(fallback), _positive(get_execution_policy().run_budget_usd_ceiling)]
     root_budget = profile.get("run_budget_usd")
     if root_budget is not None:

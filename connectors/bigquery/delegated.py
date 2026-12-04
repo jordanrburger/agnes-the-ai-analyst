@@ -86,7 +86,9 @@ def user_bq_access(user, *, session_id: str | None) -> BqAccess:
         return bigquery.Client(project=p.billing, credentials=credentials)
 
     def _forbidden_duckdb_session(_p: BqProjects):
-        raise SourceAccessRefusal("passthrough_path_unsupported", connection=_CONNECTION, user_id=user_id)
+        raise SourceAccessRefusal(
+            "passthrough_path_unsupported", connection=_CONNECTION, user_id=user_id, variant="duckdb_session"
+        )
 
     return UserBqAccess(
         projects,
@@ -131,7 +133,7 @@ def run_user_query_to_arrow(
     location: str | None = None,
 ) -> tuple[pa.Table, dict]:
     if not isinstance(bq, UserBqAccess):
-        raise SourceAccessRefusal("passthrough_path_unsupported", connection=_CONNECTION)
+        raise SourceAccessRefusal("passthrough_path_unsupported", connection=_CONNECTION, variant="not_person_access")
 
     from google.cloud import bigquery
 

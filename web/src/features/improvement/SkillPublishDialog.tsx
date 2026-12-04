@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { DialogShell } from '../../patterns/DialogShell'
 import { NoteField } from './NoteField'
 import type { DecisionBody, ShareTarget, SkillProposal } from './types'
+import { currentBrand } from '../../brand'
 
 export interface SkillPublishDialogProps {
   skill: SkillProposal
@@ -28,7 +29,7 @@ function copy(skill: SkillProposal) {
     }
   return {
     title: 'Approve this update',
-    body: `${target.name ?? 'The skill'} lives in the ${target.marketplace_id ?? ''} marketplace, which Agnes cannot change. Approving records the decision and shows the finished skill and its path for the marketplace’s maintainers to apply.`,
+    body: `${target.name ?? 'The skill'} lives in the ${target.marketplace_id ?? ''} marketplace, which ${currentBrand().full} cannot change. Approving records the decision and shows the finished skill and its path for the marketplace’s maintainers to apply.`,
     confirm: 'Approve',
   }
 }

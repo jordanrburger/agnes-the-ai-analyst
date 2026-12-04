@@ -86,7 +86,9 @@ async def hybrid_query(
 ):
     _assert_sql_within_length_cap(request.sql, *request.register_bq.values())
     if request.register_bq:
-        refuse_passthrough_bigquery_sql(user, hint=HYBRID_PASSTHROUGH_HINT, statements=request.register_bq.values())
+        refuse_passthrough_bigquery_sql(
+            user, hint=HYBRID_PASSTHROUGH_HINT, statements=request.register_bq.values(), variant="hybrid_register_bq"
+        )
     refuse_passthrough_statement(user, request.sql)
     refuse_unregistered_bigquery_paths(user, request.sql)
     assert_catalog_names_only(user, request.sql, admin=True)

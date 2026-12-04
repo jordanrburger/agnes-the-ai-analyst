@@ -60,6 +60,7 @@ import {
   summaryShown,
 } from './summary'
 import { pluralize } from '../../../patterns/pluralize'
+import { currentBrand } from '../../../brand'
 
 export type QuickAction = 'rewrite' | 'shorten' | 'formal'
 
@@ -114,8 +115,8 @@ const OUTCOME_OF: Record<AssistOutcome, ChatOutcome> = {
   superseded: 'superseded',
 }
 
-const DROPPED_UNSAVED =
-  'The conversation was cleared, or the working copy was published, while Agnes worked, so this answer was dropped. Ask again.'
+const droppedUnsaved = (brand: string) =>
+  `The conversation was cleared, or the working copy was published, while ${brand} worked, so this answer was dropped. Ask again.`
 
 export class ChatUnavailable extends Error {}
 
@@ -344,8 +345,7 @@ function describe(error: unknown): AssistantFailure {
   }
   if (isNetworkError(error)) {
     return {
-      message:
-        'Could not reach Agnes. Check your connection and try again. If the request was already sent it may still count against your daily limit.',
+      message: `Could not reach ${currentBrand().full}. Check your connection and try again. If the request was already sent it may still count against your daily limit.`,
       tone: 'danger',
     }
   }
@@ -361,14 +361,13 @@ function describe(error: unknown): AssistantFailure {
   }
   if (code === 'assist_in_progress') {
     return {
-      message:
-        'Agnes is still working on an earlier request for this document. Wait for it, then ask again.',
+      message: `${currentBrand().full} is still working on an earlier request for this document. Wait for it, then ask again.`,
       tone: 'warn',
     }
   }
   if (code === 'stale_revision') {
     return {
-      message: 'The document changed while Agnes worked. Ask again.',
+      message: `The document changed while ${currentBrand().full} worked. Ask again.`,
       tone: 'warn',
     }
   }
@@ -520,7 +519,11 @@ function create(): AssistantStore {
     }
     if (staleGen(turn.turn_id)) {
       discardStale(ctx, carriesProposal(turn) ? turn.turn_id : null)
-      set({ ...IDLE, phase: 'dropped', failure: { message: DROPPED_UNSAVED, tone: 'warn' } })
+      set({
+        ...IDLE,
+        phase: 'dropped',
+        failure: { message: droppedUnsaved(currentBrand().full), tone: 'warn' },
+      })
       return false
     }
     return true
@@ -552,7 +555,11 @@ function create(): AssistantStore {
       const gone = next.turnId
       discardStale(lastCtx, gone)
       log = log.filter((entry) => entry.turnId !== gone)
-      next = { ...IDLE, phase: 'dropped', failure: { message: DROPPED_UNSAVED, tone: 'warn' } }
+      next = {
+        ...IDLE,
+        phase: 'dropped',
+        failure: { message: droppedUnsaved(currentBrand().full), tone: 'warn' },
+      }
     }
     if (next.failure) {
       if (next.failure !== loggedFailure) {
@@ -792,7 +799,11 @@ function create(): AssistantStore {
     abort()
     clearAll(ctx.editor)
     log = []
-    set({ ...IDLE, phase: 'dropped', failure: { message: DROPPED_UNSAVED, tone: 'warn' } })
+    set({
+      ...IDLE,
+      phase: 'dropped',
+      failure: { message: droppedUnsaved(currentBrand().full), tone: 'warn' },
+    })
     void startLoad(ctx, true).catch(() => undefined)
   }
 
@@ -862,10 +873,12 @@ function create(): AssistantStore {
     const shown =
       built.candidate && built.candidate.ok
         ? built.candidate.rows.map((row) => row.title).join('\n')
-        : 'Changes Agnes could not apply.'
+        : `Changes ${currentBrand().full} could not apply.`
     record(asked, '', shown, turn.turn_id, { kind: 'edit' })
     report(ctx, turn.turn_id, 'rejected')
-    const why = built.usable ? 'The document changed while Agnes worked. Ask again.' : built.reason
+    const why = built.usable
+      ? `The document changed while ${currentBrand().full} worked. Ask again.`
+      : built.reason
     return {
       message: `${why} Nothing was changed. The request still counts against your daily limit.`,
       tone: 'danger',
@@ -940,7 +953,7 @@ function create(): AssistantStore {
     if (next === null) {
       refuseSlides(
         ctx,
-        'The document header is unusual, so Agnes could not switch the page to Slides. Nothing was changed.',
+        `The document header is unusual, so ${currentBrand().full} could not switch the page to Slides. Nothing was changed.`,
       )
       return
     }
@@ -952,12 +965,15 @@ function create(): AssistantStore {
     ) {
       refuseSlides(
         ctx,
-        'The document changed since Agnes looked at it. Nothing was changed. Ask again.',
+        `The document changed since ${currentBrand().full} looked at it. Nothing was changed. Ask again.`,
       )
       return
     }
     if (!ctx.setFrontMatter(next)) {
-      refuseSlides(ctx, 'Agnes could not switch the page to Slides. Nothing was changed.')
+      refuseSlides(
+        ctx,
+        `${currentBrand().full} could not switch the page to Slides. Nothing was changed.`,
+      )
       return
     }
     if (ctx.insertSlideBreaks(data.positions) !== 'applied') {
@@ -968,7 +984,7 @@ function create(): AssistantStore {
       }
       refuseSlides(
         ctx,
-        'Agnes could not apply the page breaks safely. Nothing in the text was changed.',
+        `${currentBrand().full} could not apply the page breaks safely. Nothing in the text was changed.`,
       )
       return
     }
@@ -1001,7 +1017,10 @@ function create(): AssistantStore {
     }
     pendingSummary = null
     if (ctx.insertSummary(data.position, state.proposal) !== 'applied') {
-      refuseSummary(ctx, 'Agnes could not add the summary safely. Nothing was changed.')
+      refuseSummary(
+        ctx,
+        `${currentBrand().full} could not add the summary safely. Nothing was changed.`,
+      )
       return
     }
     pendingSummary = null
@@ -1026,11 +1045,13 @@ function create(): AssistantStore {
     if (!data || state.phase !== 'diagram' || !state.canApply) return
     pendingDiagram = null
     if (ctx.getReadiness() !== 'ready' || diagramStale(ctx, data)) {
-      refuseDiagram('The document changed since Agnes drew this. Nothing was changed. Ask again.')
+      refuseDiagram(
+        `The document changed since ${currentBrand().full} drew this. Nothing was changed. Ask again.`,
+      )
       return
     }
     if (ctx.insertDiagram(data.position, data.figure) !== 'applied') {
-      refuseDiagram('Agnes could not add the drawing safely. Nothing was changed.')
+      refuseDiagram(`${currentBrand().full} could not add the drawing safely. Nothing was changed.`)
       return
     }
     editor.view.focus()
@@ -1056,8 +1077,7 @@ function create(): AssistantStore {
     if (shown === null) {
       clearAll(ctx.editor)
       fail({
-        message:
-          'The editor could not check the drawing Agnes returned, so nothing was added. The request still counts against your daily limit.',
+        message: `The editor could not check the drawing ${currentBrand().full} returned, so nothing was added. The request still counts against your daily limit.`,
         tone: 'danger',
       })
       return
@@ -1139,7 +1159,9 @@ function create(): AssistantStore {
       reply: turn.reply,
       proposal: titles,
       canApply: fresh,
-      applyNote: fresh ? null : 'The document changed while Agnes worked. Ask again.',
+      applyNote: fresh
+        ? null
+        : `The document changed while ${currentBrand().full} worked. Ask again.`,
       edit: { rows: candidate.rows },
     })
   }
@@ -1166,7 +1188,7 @@ function create(): AssistantStore {
     clearAll(ctx.editor)
     if (turn.kind === 'rewrite') {
       fail({
-        message: 'Agnes answered with a rewrite, but no text was selected. Nothing was changed.',
+        message: `${currentBrand().full} answered with a rewrite, but no text was selected. Nothing was changed.`,
         tone: 'warn',
       })
       return
@@ -1196,13 +1218,16 @@ function create(): AssistantStore {
     if (editStale(ctx, data)) {
       refuseEdit(
         ctx,
-        'The document changed since Agnes looked at it. Nothing was changed. Ask again.',
+        `The document changed since ${currentBrand().full} looked at it. Nothing was changed. Ask again.`,
       )
       return
     }
     pendingEdit = null
     if (ctx.applyEdit(data.operations, data.outline.doc) !== 'applied') {
-      refuseEdit(ctx, 'Agnes could not apply these changes safely. Nothing was changed.')
+      refuseEdit(
+        ctx,
+        `${currentBrand().full} could not apply these changes safely. Nothing was changed.`,
+      )
       return
     }
     clearEdit(editor)
@@ -1218,11 +1243,13 @@ function create(): AssistantStore {
     if (!data || state.phase !== 'insert' || !state.canApply) return
     pendingDiagram = null
     if (ctx.getReadiness() !== 'ready' || diagramStale(ctx, data)) {
-      refuseDiagram('The paragraph changed since Agnes wrote this. Nothing was changed. Ask again.')
+      refuseDiagram(
+        `The paragraph changed since ${currentBrand().full} wrote this. Nothing was changed. Ask again.`,
+      )
       return
     }
     if (ctx.insertMarkdown(data.position, data.markdown) !== 'applied') {
-      refuseDiagram('Agnes could not add the text safely. Nothing was changed.')
+      refuseDiagram(`${currentBrand().full} could not add the text safely. Nothing was changed.`)
       return
     }
     editor.view.focus()
@@ -1356,8 +1383,8 @@ function create(): AssistantStore {
   }
 
   const WAIT_SAVING = 'Wait until the document has finished saving, then ask again.'
-  const ROUTED_TOO_LONG =
-    'This document is too long for Agnes to read in one go. Select the part you want to change and ask again.'
+  const routedTooLong = (brand: string) =>
+    `This document is too long for ${brand} to read in one go. Select the part you want to change and ask again.`
 
   const dispatchRouted = (
     ctx: EditorSlotContext,
@@ -1390,7 +1417,7 @@ function create(): AssistantStore {
     if (outline === null) {
       if (!reading && !following) {
         lastAsked = message
-        set({ ...state, failure: { message: ROUTED_TOO_LONG, tone: 'warn' } })
+        set({ ...state, failure: { message: routedTooLong(currentBrand().full), tone: 'warn' } })
         return
       }
       snapshot = documentSnapshot(editor)
@@ -1505,8 +1532,7 @@ function create(): AssistantStore {
             ...IDLE,
             phase: 'dropped',
             failure: {
-              message:
-                'The document was replaced while Agnes was working, so the summary was dropped. Ask again.',
+              message: `The document was replaced while ${currentBrand().full} was working, so the summary was dropped. Ask again.`,
               tone: 'warn',
             },
           })
@@ -1584,7 +1610,9 @@ function create(): AssistantStore {
           reply: turn.reply,
           proposal: summaryText,
           canApply: fresh,
-          applyNote: fresh ? null : 'The document changed while Agnes worked — Ask again.',
+          applyNote: fresh
+            ? null
+            : `The document changed while ${currentBrand().full} worked — Ask again.`,
         })
       })
       .catch((error: unknown) => {
@@ -1784,8 +1812,7 @@ function create(): AssistantStore {
             ...IDLE,
             phase: 'dropped',
             failure: {
-              message:
-                'The document was replaced while Agnes was working, so the proposal was dropped. Ask again.',
+              message: `The document was replaced while ${currentBrand().full} was working, so the proposal was dropped. Ask again.`,
               tone: 'warn',
             },
           })
@@ -1903,7 +1930,7 @@ function create(): AssistantStore {
       Math.min(mode === 'below' ? target.to : target.from, doc.content.size),
     )
     if (ctx.insertMarkdown(position, state.proposal) !== 'applied') {
-      note('Agnes could not add this safely. Copy the proposal instead.')
+      note(`${currentBrand().full} could not add this safely. Copy the proposal instead.`)
       return
     }
     report(ctx, state.turnId, 'accepted')
@@ -2100,8 +2127,7 @@ function create(): AssistantStore {
               ...IDLE,
               phase: 'dropped',
               failure: {
-                message:
-                  'The document was replaced while Agnes was working, so the proposal was dropped. Ask again.',
+                message: `The document was replaced while ${currentBrand().full} was working, so the proposal was dropped. Ask again.`,
                 tone: 'warn',
               },
             })
@@ -2129,8 +2155,7 @@ function create(): AssistantStore {
               reply: turn.reply,
               canApply: false,
               slides: { breaks: turn.breaks.length, slides: turn.slides },
-              applyNote:
-                'The document changed while Agnes worked, so these page breaks no longer fit.',
+              applyNote: `The document changed while ${currentBrand().full} worked, so these page breaks no longer fit.`,
             })
             return
           }
@@ -2200,7 +2225,7 @@ function create(): AssistantStore {
       if (summaryStale(ctx, data)) {
         refuseSummary(
           ctx,
-          'The document changed since Agnes looked at it. Nothing was changed. Ask again.',
+          `The document changed since ${currentBrand().full} looked at it. Nothing was changed. Ask again.`,
         )
         return
       }
@@ -2331,8 +2356,7 @@ function create(): AssistantStore {
       set({
         ...state,
         canApply: false,
-        applyNote:
-          'Agnes could not apply this safely because the text or the document changed. Copy the proposal instead.',
+        applyNote: `${currentBrand().full} could not apply this safely because the text or the document changed. Copy the proposal instead.`,
       })
     },
     reject: (ctx) => {

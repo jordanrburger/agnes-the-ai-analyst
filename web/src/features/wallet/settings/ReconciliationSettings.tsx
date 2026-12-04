@@ -16,6 +16,7 @@ import { useInvalidateWallet, useWalletExposure } from '../shell/WalletHeaderAct
 import { networkLabel } from '../shell/network'
 import { ContainmentDialog, money, utcText } from '../ui'
 import { formatNumber } from '../../../patterns/numberFormat'
+import { useBrand } from '../../../brand'
 
 type Status = WalletOverview['reconciliation']['status']
 
@@ -25,8 +26,8 @@ const STATUS_TEXT: Record<Status, string> = {
   halted: 'Halted',
 }
 
-const EXPLANATION =
-  'Reconciliation compares the ledger with the chain. Agnes reads every new block that touches the wallet address and records deposits and outflows.'
+const explanation = (brand: string) =>
+  `Reconciliation compares the ledger with the chain. ${brand} reads every new block that touches the wallet address and records deposits and outflows.`
 
 const HALTED_EFFECT =
   'New Wallet Purchases are refused until someone checks the chain and resumes reconciliation. The next run checks the chain again and halts again if it still disagrees.'
@@ -103,12 +104,13 @@ function ResumeForm({ network }: { network: string }) {
 }
 
 export function ReconciliationSettings({ overview }: { overview: WalletOverview }) {
+  const brand = useBrand()
   const reconciliation = overview.reconciliation
   const halted = reconciliation.status === 'halted'
   return (
     <SectionCard id="reconciliation" title="Reconciliation">
       <div className="tw:flex tw:flex-col tw:gap-3">
-        <p className="tw:m-0">{EXPLANATION}</p>
+        <p className="tw:m-0">{explanation(brand.full)}</p>
         <FactList
           facts={[
             {

@@ -187,7 +187,9 @@ def list_collections(
 @collections_app.command("document-counts", rich_help_panel="Find and read")
 def document_counts(
     collection_id: str = typer.Argument(..., help="Collection ID."),
-    name: str = typer.Argument(..., help="Filename or title prefix, ignoring the prepared extension."),
+    name: str | None = typer.Argument(
+        None, help="Filename or title prefix, ignoring the prepared extension. Omit for every file."
+    ),
     match: str = typer.Option("exact", help="Filename match: exact or prefix."),
     date_from: str | None = typer.Option(None, help="Earliest date in the filename, YYYY-MM-DD (inclusive)."),
     date_to: str | None = typer.Option(None, help="Latest date in the filename, YYYY-MM-DD (inclusive)."),
@@ -290,6 +292,29 @@ def exhaustive_query(
         typer.echo(f"{fence_knowledge_text(values)}  {citations}")
 
 
+def _echo_mentions(mentions: dict) -> None:
+    from cli.lib.terminal_text import terminal_plain
+    from src.artifacts.agent_access import fence_untrusted
+    from src.mcp_tooling import KNOWLEDGE_CONTENT_NOTICE
+
+    status = mentions["status"]
+    if reason := mentions.get("reason"):
+        status = f"{status}: {reason}"
+    if "documents" not in mentions:
+        typer.echo(f"No count ({status}).")
+        return
+    documents, listed = mentions["documents"], mentions["listed"]
+    typer.echo(f"{documents} document(s) mention a counted word or phrase ({status}).")
+    if mentions.get("unread_files"):
+        typer.echo(f"  {mentions['unread_files']} file(s) have no searchable text and were not counted.")
+    typer.echo(KNOWLEDGE_CONTENT_NOTICE)
+    typer.echo("  Counted: " + fence_untrusted(terminal_plain(json_lib.dumps(mentions["counted"], ensure_ascii=False))))
+    if len(listed) < documents:
+        typer.echo(f"  Showing {len(listed)} of {documents} documents.")
+    for item in listed:
+        typer.echo(f"  {item['file_id']}  " + fence_untrusted(terminal_plain(f"{item['filename']}: {item['snippet']}")))
+
+
 @collections_app.command("search", rich_help_panel="Find and read")
 def search_collections(
     query: str = typer.Argument(..., help="Search query"),
@@ -304,6 +329,11 @@ def search_collections(
         None,
         "--format",
         help="Only files of this format (extension without the dot, e.g. pdf); repeat for several",
+    ),
+    count_mentions: list[str] | None = typer.Option(
+        None,
+        "--count-mentions",
+        help="Also count the documents that mention this word or phrase; repeat for other words or word forms",
     ),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
@@ -325,6 +355,8 @@ def search_collections(
     format_clean = [f.strip() for f in (formats or []) if f and f.strip()]
     if format_clean:
         params["format"] = format_clean
+    if count_mentions:
+        params["count_mentions"] = count_mentions
     try:
         body = api_get_json("/api/collections/search", **params)
     except V2ClientError as exc:
@@ -339,6 +371,8 @@ def search_collections(
     results = body.get("results", [])
     if note := (body.get("indexing") or {}).get("note"):
         typer.echo(note, err=True)
+    if mentions := body.get("mentions"):
+        _echo_mentions(mentions)
     if not results:
         # Name the narrowing that was in effect. The command-UX standard's
         # "silent partial scope is forbidden" rule applies here even though

@@ -169,6 +169,7 @@ __all__ = [
     "file_corpora_repo",
     "corpus_files_repo",
     "corpus_chunks_repo",
+    "corpus_mentions_repo",
     "corpus_file_sources_repo",
     "document_reader_access_repo",
     "corpus_file_events_repo",
@@ -348,6 +349,7 @@ __all__ = [
     "artifact_spaces_repo",
     "product_events_repo",
     "ops_export_repo",
+    "instance_mirror_repo",
     "artifact_access_requests_repo",
     "artifact_ownership_transfers_repo",
     "artifact_comments_repo",
@@ -995,6 +997,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "search_index": {
         PG: ("src.repositories.search_index_pg", "SearchIndexPgRepository"),
     },
+    "corpus_mentions": {
+        PG: ("src.repositories.corpus_mentions_pg", "CorpusMentionsPgRepository"),
+    },
     "knowledge_repository_leases": {
         PG: ("src.repositories.knowledge_repository_leases_pg", "KnowledgeRepositoryLeasesPgRepository"),
     },
@@ -1396,6 +1401,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "ops_export": {
         PG: ("src.repositories.ops_export_pg", "OpsExportPgRepository"),
+    },
+    "instance_mirror": {
+        PG: ("src.repositories.instance_mirror_pg", "InstanceMirrorPgRepository"),
     },
     "artifact_comments": {
         PG: ("src.repositories.artifact_comments_pg", "ArtifactCommentsPgRepository"),
@@ -2155,6 +2163,10 @@ def corpus_chunks_repo() -> Any:
     return _build("corpus_chunks")
 
 
+def corpus_mentions_repo() -> Any:
+    return _build("corpus_mentions")
+
+
 def document_reader_access_repo() -> Any:
     return _build("document_reader_access")
 
@@ -2767,6 +2779,10 @@ def product_events_repo() -> Any:
 
 def ops_export_repo() -> Any:
     return _build("ops_export")
+
+
+def instance_mirror_repo() -> Any:
+    return _build("instance_mirror")
 
 
 def artifact_access_requests_repo() -> Any:

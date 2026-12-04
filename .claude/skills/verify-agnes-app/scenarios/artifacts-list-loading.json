@@ -1,0 +1,5 @@
+{
+ "name": "artifacts-list-loading",
+ "description": "Artifacts list: the list request takes 8 seconds",
+ "rules": [{"method": "GET", "path": "/api/artifacts", "match": "exact", "delay_ms": 8000}]
+}

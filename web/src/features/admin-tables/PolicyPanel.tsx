@@ -1,6 +1,7 @@
 import { Button, Switch } from '@keboola/design'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { currentBrand } from '../../brand'
 import {
   AppLink,
   ConfirmAction,
@@ -55,7 +56,7 @@ function shareWarning(result: unknown): string | null {
     hint?: string
   }
   if (data.data_app_share_check === 'failed')
-    return "Agnes couldn't check which shared data apps this policy affects."
+    return `${currentBrand().full} couldn't check which shared data apps this policy affects.`
   const apps = data.data_app_share_warnings ?? []
   if (apps.length === 0) return null
   const names = apps.map((a) => (a.kind === 'linked' ? `${a.slug} (linked app)` : a.slug))

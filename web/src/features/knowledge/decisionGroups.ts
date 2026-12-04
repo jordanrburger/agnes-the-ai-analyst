@@ -5,6 +5,7 @@ import type {
   IndexOrdering,
   StatusTone,
 } from '../../patterns'
+import { ORDER_LABELS } from '../../patterns/indexDisplay'
 import type { AskIntent, AskVocabulary } from '../../patterns/askQuery'
 import { requestPath, type DecisionRequest } from '../decisions/requests'
 import { decisionPath, type Decision } from '../decisions/types'
@@ -248,12 +249,12 @@ export const DECISION_GROUPINGS: readonly IndexGrouping<KnowledgeDecisionRow>[] 
 export const DECISION_ORDERINGS: readonly IndexOrdering<KnowledgeDecisionRow>[] = [
   {
     id: 'name',
-    label: 'Name',
+    label: ORDER_LABELS.name,
     compare: (a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }),
   },
   {
     id: 'recent',
-    label: 'Recently updated',
+    label: 'Decided',
     compare: (a, b) => b.when.localeCompare(a.when),
   },
 ]

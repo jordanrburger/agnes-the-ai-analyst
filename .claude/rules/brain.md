@@ -163,6 +163,14 @@ Detail: [`docs/corporate-memory-v2.md`](../../docs/corporate-memory-v2.md),
    With `brain_pages`, `src/brain_pages/` also publishes the items as pages
    (`sync.py`, job `brain-pages-sync`, per audience, so a page never shows more
    than a session would receive); `knowledge_search` hits carry `page_url`.
+   Brain Artifacts (Final artifacts an owner added, `src/artifacts/brain.py`)
+   are found by search (`artifact_list` with `in_brain`) and listed on Brain
+   pages (`src/brain_pages/brain_artifacts.py`), never pushed; `delivery.py`
+   is unchanged. The Brain identity cannot read what is shared with Everyone
+   or a domain's groups, so a member `covers()` proves readable by the whole
+   audience is admitted to that Brain's Space by `brain_admission`
+   (`src/artifacts/spaces.py`) alone: Brain identity, `brain` origin Space of
+   that audience, `covers()` re-checked at write time.
 
 **Hidden test data.** A Brain Score run that tests the loop on a real instance
 writes real rows tagged with its run id in `test_run_id`
@@ -183,10 +191,23 @@ nothing leaves it: `publish_notification`, push `enqueue` and job `enqueue`
 (both backends) record the effect in `brain_test_held` and do nothing else
 (`src/brain_testing/holdback.py`), so no person hears of a test and the
 runner, not the queue, calls each next step. A new channel that reaches a
-person starts with the same `holding()` check. Each loop step's decision is an
+person starts with the same `holding()` check. The database backs this up: while
+a run is bound every transaction carries `agnes.test_run`
+(`src/brain_testing/guard.py`), and trigger `brain_test_guard` on each tagged
+table tags an untagged insert and refuses to update or delete a row the run
+did not write (migration `0731`). Each loop step's decision is an
 `agnes.brain.step` span (`@brain_step(step, describe)`,
 `src/observability/brain_step.py`); a new step gets the decorator and a
 describer that reads its own return value.
+
+**Copies from another instance.** An Instance mirror target holds rows copied
+from a source instance (`src/instance_mirror/`,
+[`docs/instance-mirror.md`](../../docs/instance-mirror.md)); each copied root
+carries `mirrored_from`. A worker that calls a model or reaches a person never
+picks a copy: its candidate query adds `own_sql`/`own_clause` (or
+`own_thread_sql`/`own_thread_clause` for a `(source, thread_id)` table) from
+`src/instance_mirror/gate.py`. A new worker of that kind starts with the same
+gate.
 
 Switches: `session_analysis` and `corporate_memory_v2` start on, as kill
 switches; `personal_memory_capture` starts off. An instance with either kill
@@ -260,6 +281,9 @@ skip what does not apply, and say in the PR what you checked.
 - Loop health: `/api/memory/pipeline` (`loop_health.py`); failed analyses:
   `agnes admin session-analysis status`.
 - Cost: `agnes admin telemetry llm-cost --by purpose`.
+- Speed of the Brain pages and their API calls:
+  `python -m scripts.eval.brain_page_speed`, how to read it and find causes
+  in [`brain-page-speed.md`](../../docs/eval/brain-page-speed.md).
 - Prometheus has no Brain metrics yet.
 
 ### D. How to run the checks

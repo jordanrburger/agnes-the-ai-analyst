@@ -54,8 +54,10 @@ struct PushPayload: Equatable, Sendable {
   var category: String?
   var deadline: Date?
   var notificationGeneration: Int?
+  var decidable = false
 
   static let summaryKind = "inbox_summary"
+  static let decideActions = "decide"
 
   init?(userInfo: [AnyHashable: Any]) {
     guard let registrationID = PushField.text(userInfo["registration_id"]),
@@ -75,13 +77,15 @@ struct PushPayload: Equatable, Sendable {
     deliveryID = PushField.text(userInfo["delivery_id"])
     category = PushField.text((userInfo["aps"] as? [AnyHashable: Any])?["category"])
     deadline = PushField.date(userInfo["deadline"])
+    decidable = PushField.text(userInfo["actions"]) == Self.decideActions && sessionID != nil && requestID != nil
   }
 
   init(
     sessionID: String?, registrationID: String, generation: Int, requestID: String? = nil,
     notificationID: String? = nil, deliveryID: String? = nil, kind: String? = nil, category: String? = nil,
-    deadline: Date? = nil, notificationGeneration: Int? = nil
+    deadline: Date? = nil, notificationGeneration: Int? = nil, decidable: Bool = false
   ) {
+    self.decidable = decidable
     self.notificationGeneration = notificationGeneration
     self.sessionID = sessionID
     self.registrationID = registrationID
@@ -98,7 +102,8 @@ struct PushPayload: Equatable, Sendable {
 
   var needsYou: Bool {
     guard !isSummary else { return false }
-    return category == PushCategory.needsYou || kind.map(Retraction.cardKinds.contains) == true
+    return category == PushCategory.needsYou || category == PushCategory.approval
+      || kind.map(Retraction.cardKinds.contains) == true
   }
 
   var cardKey: String {

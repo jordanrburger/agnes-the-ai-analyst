@@ -24,7 +24,8 @@ struct ChatFrameAdapter: Equatable, Sendable {
   private static let cardRequestTypes: Set<String> = ["approval_request", "question_request"]
   private static let cardResolutionTypes: Set<String> = ["approval_resolved", "question_resolved"]
   static let sessionRefusalKinds: Set<String> = [
-    "session_runtime_unavailable", "session_plugins_changed", "session_awaiting_import", "computer_start_failed",
+    "session_runtime_unavailable", "session_plugins_changed", "session_plugins_unverifiable",
+    "session_awaiting_import", "computer_start_failed", "agent_deleted",
   ]
 
   private(set) var lastSeq = 0
@@ -84,7 +85,7 @@ struct ChatFrameAdapter: Equatable, Sendable {
       openedCards.insert(requestID)
       let aguiType = type == "approval_request" ? InteractiveCardDecoder.approvalRequest : InteractiveCardDecoder.questionRequest
       let keys = type == "approval_request"
-        ? ["request_id", "tool", "command", "reason", "plan", "timeout_seconds", "tool_use_id"]
+        ? ["request_id", "tool", "command", "reason", "plan", "timeout_seconds", "tool_use_id", "preview", "decidable", "owner_check"]
         : ["request_id", "questions", "timeout_seconds"]
       return [card(aguiType, frame: frame, keys: keys)]
     case "approval_resolved", "question_resolved":

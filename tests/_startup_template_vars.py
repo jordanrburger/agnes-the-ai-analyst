@@ -35,6 +35,7 @@ BASE_VARS: dict = {
     "upgrade_mode": "auto",
     "upgrade_schedule": "*/5 * * * *",
     "upgrade_max_defer_seconds": "",
+    "computers_disk_gb": "0",
     "tls_mode": "caddy",
     "domain": "agnes.example.com",
     "domain_alias": "alias.example.com",

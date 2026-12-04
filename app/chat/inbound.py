@@ -193,6 +193,7 @@ async def publish_inbound(
     response_format: dict | None = None,
     reply_origin: dict | None = None,
     sender_agent: dict | None = None,
+    presentation: str | None = None,
 ) -> int:
     """Append a user message to ``chat_id``'s inbound stream and best-effort
     notify any subscribed owner. Returns the assigned seq.
@@ -233,6 +234,8 @@ async def publish_inbound(
     payload: dict = {"type": "user_message", "text": text}
     if response_format is not None:
         payload["response_format"] = response_format
+    if presentation is not None:
+        payload["presentation"] = presentation
     if slack:
         origin = {k: v for k, v in slack.items() if v}
         if origin:

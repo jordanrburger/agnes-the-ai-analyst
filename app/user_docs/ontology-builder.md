@@ -17,12 +17,34 @@ you publish.
 | --- | --- | --- |
 | 1. Goal | Write the questions the ontology has to answer, or pick examples. | Nothing |
 | 2. Sample | Pick a collection, take the suggested documents and adjust them. | Nothing |
-| 3. Proposal | Let the model draft types from the sample. | One model call over up to 12 documents |
+| 3. Proposal | Let the model draft types from the sample. | One model call over up to 12 documents, from the daily extraction cap |
 | 4. Review | Accept, rename, merge or drop each type. | Nothing |
 | 5. Test | Try the types on one document and tick the questions the result answers. | One model call per test |
 | 6. Publish | Name the ontology and publish it. | Publishing itself calls no model |
 
 Use **Continue** and **Back** to move between steps in any order.
+
+## Drafted without asking
+
+An instance with `features.ontology_auto_proposal` on checks once an hour for
+newly imported documents and calls the model at most once a day.
+
+- With no draft that has types it fills a draft of its own, never one you
+  started. Review, test and publish it as usual; nothing is published for you.
+- It reads a sample of up to 12 of the documents that are new since its last
+  check, not every one of them.
+- With a draft that has types it only **suggests** missing ones. They wait in
+  **Suggested** on the Review step. **Add** puts a type into
+  the draft as done, where you can still rename or edit it. **Dismiss** removes it, and its
+  name is not suggested again. Your own edits are never overwritten.
+- It reads only collections shared with everyone in the workspace, because
+  every admin sees the types it writes. Private and group-only collections,
+  managed document sources and, where SharePoint permissions are enforced per
+  document, SharePoint files are left out. Types already written stay if a
+  collection is unshared later.
+- It spends from the same daily cap as claim extraction
+  (`extraction.facts.daily_spend_cap_usd`, $50 when unset). With the cap
+  reached, off or set to 0, it does not run.
 
 ## The words
 
@@ -32,7 +54,8 @@ and why a new type costs more than a new attribute.
 
 ## Reviewing types
 
-Each type has a card with its description, an example quote from your documents,
+Counters switch between **Suggested**, **To review** and **Done**. Types waiting for you are cards, three at a time;
+**Show next** brings more. A handled type moves to the compact **Done** list below. Each type has its description, an example quote from your documents,
 **what we store about it** (its attributes) and its **allowed values**.
 
 - **Accept** marks a type as reviewed. Publishing includes every type in the
@@ -45,7 +68,9 @@ Each type has a card with its description, an example quote from your documents,
   **Undo** in the message that confirms the drop brings back their definitions and saved examples, including quotes only another editor can read. A relationship whose endpoint was removed in the meantime stays dropped.
 
 An example quote appears only when it was found word for word in a sampled
-document, and only to people who can read that document.
+document, and only to people who can read that document. The document name
+under the quote opens that file in the Library. The link opens the whole file,
+not the passage.
 
 ## Testing and price
 

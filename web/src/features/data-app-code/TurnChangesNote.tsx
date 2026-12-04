@@ -1,5 +1,6 @@
 import { Note, pluralize } from '../../patterns'
 import type { TurnChanges } from './useTurnChanges'
+import { useBrand } from '../../brand'
 
 export function TurnChangesNote({
   turn,
@@ -10,12 +11,13 @@ export function TurnChangesNote({
   canUndo: boolean
   onReview: () => void
 }) {
+  const brand = useBrand()
   const { last, kept, undoing } = turn
   return (
     <>
       {kept.map((path) => (
         <Note key={path} tone="neutral">
-          Kept {path}: it changed after Agnes&apos;s turn
+          Kept {path}: it changed after {brand.full}&apos;s turn
         </Note>
       ))}
       {last ? (
@@ -33,8 +35,8 @@ export function TurnChangesNote({
           }
         >
           {undoing
-            ? "Undoing Agnes's last turn"
-            : `Agnes changed ${pluralize(last.files.length, 'file')} in her last turn`}
+            ? `Undoing ${brand.full}'s last turn`
+            : `${brand.full} changed ${pluralize(last.files.length, 'file')} in her last turn`}
         </Note>
       ) : null}
     </>

@@ -4,6 +4,7 @@ import type { ApiClient } from '../../api/client'
 import { KpiTiles, Note, StateView, type KpiTile } from '../../patterns'
 import { formatBytes as formatSize } from '../../patterns/numberFormat'
 import { dashboardApi, type ServerResources } from './api'
+import { useBrand } from '../../brand'
 
 const REFRESH_MS = 30_000
 const TOP_SOURCES = 3
@@ -104,6 +105,7 @@ function DiskNote({
   status: ServerResources['disk']['status']
   free: number | null | undefined
 }) {
+  const brand = useBrand()
   if (status !== 'error' && status !== 'warning') return null
   return (
     <Note
@@ -111,7 +113,7 @@ function DiskNote({
       heading={status === 'error' ? 'Data disk is almost full' : 'Data disk is running low'}
       actions={[{ label: 'Open tables', href: '/admin/tables' }]}
     >
-      {formatBytes(free)} is free: ask whoever runs Agnes to grow the data disk.
+      {formatBytes(free)} is free: ask whoever runs {brand.full} to grow the data disk.
     </Note>
   )
 }

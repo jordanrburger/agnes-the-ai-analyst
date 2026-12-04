@@ -90,6 +90,29 @@ export const States: Story = {
   ),
 }
 
+export const FixInPlace: Story = {
+  parameters: {
+    docs: {
+      description: {
+        story:
+          'With `onFix`, a plain click on a chip with a problem runs the fix where the reader is (the agent panel puts the sign-in card in the conversation) instead of following `fixHref`; a modified or middle click still opens `fixHref`.',
+      },
+    },
+  },
+  render: () => (
+    <div style={row}>
+      <ResourceChip
+        kind="connection"
+        name="Slack"
+        state="warning"
+        stateLabel="Not connected for you. Connect it"
+        fixHref="#connect-slack"
+        onFix={() => undefined}
+      />
+    </div>
+  ),
+}
+
 export const ActsAsOwner: Story = {
   parameters: {
     docs: {

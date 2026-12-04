@@ -160,7 +160,7 @@ def _proposal_items(owners: Mapping[str, Sequence[str]], only: str | None = None
     from src.corporate_memory.owner_handoff import decision_owner_may_decide, passed
     from src.corporate_memory.who_decides import curated_domains_by_person
 
-    proposals = open_memory_proposals()
+    proposals = open_memory_proposals(own_only=True)
     found: dict[str, list[Waiting]] = {}
     for user_id, curated in curated_domains_by_person().items():
         if only is not None and user_id != only:

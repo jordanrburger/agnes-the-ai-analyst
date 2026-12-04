@@ -709,6 +709,148 @@ def test_a_collection_key_drives_the_counts_the_job_queue_and_the_ledger_cleanup
     assert load_state(key)["docs"] == {}
 
 
+def test_the_sweep_queues_one_pass_per_changed_collection_and_misses_no_file_added_while_it_runs(pg_env, monkeypatch):
+    from connectors.sharepoint.facts_extraction import load_state, run_facts_extraction
+    from src.facts.collection_scope import ledger_key
+    from src.graph_extraction_sweep import _SEEN, _SUBMITTED, run
+    from src.repositories import jobs_repo
+
+    monkeypatch.setenv("AGNES_EXTRACTION_FACTS_ENABLED", "1")
+    _SEEN.clear()
+    _SUBMITTED.clear()
+    key = ledger_key(CORPUS_A)
+    _seed_collection()
+    _seed_ontology()
+    _seed_document(file_id="cf_1", doc_id="doc1", text="The Northwind rollout began in March.")
+    _seed_document(file_id="cf_2", doc_id="doc2", text="The Contoso audit ended in May.")
+    _seed_collection("col_crawled")
+    _seed_document(corpus_id="col_crawled", file_id="cf_sp", doc_id="doc_sp", text="Crawled by SharePoint.")
+    _seed_connection(scopes=[{"source_scope_id": "site:1", "collection_id": "col_crawled"}])
+    _seed_collection("col_private")
+    _seed_document(corpus_id="col_private", file_id="cf_private", doc_id="doc_p", text="A private note.")
+    _share_with_a_group(CORPUS_A)
+    _share_with_a_group("col_crawled")
+
+    def passes() -> list[str]:
+        return [job["status"] for job in jobs_repo().list(kind="sharepoint-facts-extraction")]
+
+    assert run()["queued"] == [key]
+    assert passes() == ["queued"]
+
+    from app.worker.kinds import _run_sharepoint_facts_extraction
+    from app.worker.runtime import _maybe_continue_facts_extraction
+
+    queued = jobs_repo().list(kind="sharepoint-facts-extraction")[0]
+    _maybe_continue_facts_extraction(queued, {"interrupted": True, "interrupted_reason": "timeout"})
+    assert passes() == ["queued"]
+    with pg_env.begin() as conn:
+        conn.execute(sa.text("DELETE FROM resource_grants WHERE resource_id = :id"), {"id": CORPUS_A})
+    assert _run_sharepoint_facts_extraction(queued["payload_json"]) == {"skipped": "collection_not_eligible"}
+    _share_with_a_group(CORPUS_A)
+
+    _seed_document(file_id="cf_3", doc_id="doc3", text="The Fabrikam plan was signed.")
+    assert run()["queued"] == []
+    assert passes() == ["queued"]
+
+    replies = {
+        "Northwind": _collection_fact("doc1", "northwind", "rollout began in March"),
+        "Contoso": _collection_fact("doc2", "contoso", "audit ended in May"),
+        "Fabrikam": _collection_fact("doc3", "fabrikam", "plan was signed"),
+    }
+
+    def read(limit: int | None = None) -> None:
+        run_facts_extraction(key, extractor=StubExtractor(replies), transport="sync", max_documents=limit)
+
+    def finish_pass() -> None:
+        job = jobs_repo().claim_next(kinds=["sharepoint-facts-extraction"], worker_id="w1")
+        assert job["priority"] < -1
+        jobs_repo().complete(job["id"], "w1", job["lease_token"])
+
+    finish_pass()
+    assert run()["queued"] == [key]
+
+    read(limit=1)
+    finish_pass()
+    assert run()["queued"] == [key]
+
+    finish_pass()
+    assert run()["queued"] == []
+
+    read()
+    assert run()["queued"] == []
+
+    from src.sharepoint_access.connection_removal import prune_removed_connections
+
+    prune_removed_connections()
+    assert set(load_state(key)["docs"]) == {"cf_1", "cf_2", "cf_3"}
+
+    with pg_env.begin() as conn:
+        conn.execute(sa.text("UPDATE corpus_files SET sha256 = 'sha-new', updated_at = now() WHERE id = 'cf_1'"))
+    assert run()["queued"] == [key]
+
+
+def _share_with_a_group(collection_id: str) -> None:
+    from src.repositories import resource_grants_repo, user_groups_repo
+
+    group_id = user_groups_repo().get_by_name("Admin")["id"]
+    resource_grants_repo().create(group_id, "collection", collection_id, assigned_by="admin1")
+
+
+def test_the_sweep_keeps_two_collection_passes_in_flight_and_waits_at_the_spend_cap(pg_env, monkeypatch):
+    from src.graph_extraction_sweep import _SEEN, _SUBMITTED, run
+
+    monkeypatch.setenv("AGNES_EXTRACTION_FACTS_ENABLED", "1")
+    _SEEN.clear()
+    _SUBMITTED.clear()
+    _seed_ontology()
+    for n in (1, 2, 3):
+        _seed_collection(f"col_{n}")
+        _seed_document(corpus_id=f"col_{n}", file_id=f"cf_{n}", doc_id=f"doc{n}", text=f"Document {n}.")
+        _share_with_a_group(f"col_{n}")
+
+    import app.instance_config as ic
+
+    with monkeypatch.context() as blocked:
+        blocked.setattr(ic, "_instance_config", {"extraction": {"facts": {"daily_spend_cap_usd": -1}}})
+        assert run()["queued"] == []
+
+    first = run()["queued"]
+    assert len(first) == 2
+    assert run()["queued"] == []
+
+    from src.facts.collection_scope import ledger_key
+    from src.repositories import jobs_repo
+
+    for _ in range(2):
+        job = jobs_repo().claim_next(kinds=["sharepoint-facts-extraction"], worker_id="w1")
+        jobs_repo().complete(job["id"], "w1", job["lease_token"])
+    with monkeypatch.context() as blocked:
+        blocked.setattr(ic, "_instance_config", {"extraction": {"facts": {"daily_spend_cap_usd": -1}}})
+        assert run()["queued"] == []
+    after_reset = run()["queued"]
+    assert len(after_reset) == 2
+    assert {ledger_key(f"col_{n}") for n in (1, 2, 3)} - set(first) <= set(after_reset)
+
+    from connectors.sharepoint.state_store import merge_docs
+
+    for key in after_reset:
+        job = jobs_repo().claim_next(kinds=["sharepoint-facts-extraction"], worker_id="w1")
+        jobs_repo().complete(job["id"], "w1", job["lease_token"])
+        file_id = f"cf_{key.rsplit('_', 1)[1]}"
+        merge_docs("facts", key, set_entries={file_id: {"status": "batch-submitted", "batch_id": "b1"}})
+    assert sorted(run()["queued"]) == sorted(after_reset)
+    waiting = jobs_repo().list(kind="sharepoint-facts-extraction", status="queued")
+    assert [job["payload_json"]["max_documents"] for job in waiting] == [0, 0]
+
+    for _ in range(2):
+        job = jobs_repo().claim_next(kinds=["sharepoint-facts-extraction"], worker_id="w1")
+        jobs_repo().complete(job["id"], "w1", job["lease_token"])
+    monkeypatch.setattr(ic, "_instance_config", {"extraction": {"facts": {"transport": "sync"}}})
+    run()
+    waiting = jobs_repo().list(kind="sharepoint-facts-extraction", status="queued")
+    assert waiting and all("max_documents" not in job["payload_json"] for job in waiting)
+
+
 def test_a_full_listing_then_a_change_leaves_the_same_ledger_as_a_full_re_listing(pg_env):
     from connectors.sharepoint.facts_extraction import load_state, run_facts_extraction
     from src.db_pg import get_engine
@@ -3046,6 +3188,10 @@ def test_prune_of_a_shared_collection_takes_only_what_every_connection_excludes(
     assert (real["files_pruned"], real["claims_deleted"]) == (1, 1)
     assert _claim_files(pg_env) == ["cf_own"]
 
+    from connectors.sharepoint.facts_extraction import load_state
+
+    assert load_state(CONNECTION_ID)["docs"]["cf_room"]["status"] == "skipped-excluded"
+
 
 def test_prune_leaves_a_shared_collection_when_another_connection_excludes_nothing(pg_env, monkeypatch):
     connection = _extract_then_share_the_collection(pg_env, monkeypatch, first=["*/data room/*"], second=[])
@@ -3393,3 +3539,17 @@ def test_the_daily_spend_cap_is_fifty_dollars_unless_an_amount_is_saved(pg_env, 
 
     monkeypatch.setattr(ic, "_instance_config", {"extraction": {"facts": {"daily_spend_cap_usd": 0}}})
     assert facts_spend_cap_state()["status"] == "no_cap_set"
+
+    from src.repositories import llm_calls_repo
+    from tests.db_pg.test_llm_calls_cost_since_pg import _row
+
+    now = datetime.now(timezone.utc)
+    llm_calls_repo().insert_batch(
+        [
+            _row(workload="extraction", purpose="facts_extraction", created_at=now, cost=0.1),
+            _row(workload="semantic_layer", purpose="ontology_draft", created_at=now, cost=0.4),
+        ]
+    )
+    monkeypatch.setattr(ic, "_instance_config", {"extraction": {"facts": {"daily_spend_cap_usd": 0.4}}})
+    state = facts_spend_cap_state()
+    assert (state["status"], state["spent_usd"]) == ("reached", 0.5)

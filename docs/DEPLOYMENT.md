@@ -1257,9 +1257,11 @@ bge-m3 and about 0.5 GB for bge-small, in each of the worker (topic clustering,
 the backfill) and the API process (Collections search). On a CPU bge-m3 embeds about 0.6
 chunks per second and bge-small about 9 (900-character chunks, one machine); a
 model server set under `search.embeddings` replaces the built-in model for
-artifacts and collections, and their text goes to that server. Notes, session
-analysis and corporate memory always use the built-in model, so their text stays
-on the instance; the worker and the API process still load that model on demand.
+artifacts and collections, and their text and search queries go to that server.
+With a bge-m3 model so do the Brain's open knowledge questions, source gaps and
+the memory items compared with them. Notes, session analysis and company memory search
+always use the built-in model; the worker and the API process still load that
+model on demand.
 
 Chunks indexed before an instance had the extra have no vector. The
 `corpus-chunks-embed` job fills them in, with no re-ingest. The scheduler
@@ -1524,6 +1526,40 @@ writable fields on every deployment shape. The panel's read-only
 "set by deployment (Terraform)" rendering and the `409
 field_locked_by_deployment` refusal remain the general mechanism for any
 leaf a deployment pins via an env var; no `extraction` leaf is one today.
+
+### Public web asset delivery
+
+Caddy serves the main site's public, hashed SPA assets from the read-only
+`./static` bind mount. The application still serves HTML and answers requests
+for files outside that cache, including on installations that run without
+Caddy. The reader host and protected download routes keep their normal access
+checks. On VM startup the publisher uses the same image as the host configuration. The auto-upgrader publishes the next image's assets before
+replacing the application, keeps the previous assets for open tabs, and keeps
+any assets still in use during a rolling upgrade. A Caddy restart preserves
+these files on the host. If publication fails, the host detaches the cache
+and the application serves its own files. If detachment fails, the host
+keeps the previous release.
+
+On an existing host, seed the cache before the first upgrade that introduces
+this feature, because the currently installed auto-upgrade script has yet to
+learn the publication step. For a manually upgraded Compose installation, run
+the same publication step before each update. From the directory holding
+`docker-compose.yml`, with the candidate image already pulled:
+
+```bash
+candidate=$(docker create "$release_image")
+python3 scripts/ops/agnes_publish_spa_assets.py ./static/spa-static "$candidate" "$(docker compose ps -q app)"
+docker rm "$candidate"
+```
+
+Use the publisher from the candidate image's `/opt/agnes-host/scripts/ops/`
+if the host has only the Compose files. Omit the previous container argument
+for a fresh setup. For separate API replicas, pass the IDs of all running API
+replicas whose HTML a client may have received. Run this step before switching
+the Compose image and let the publisher finish successfully. After the upgrade,
+check a hashed asset from the preceding version and a new one against the
+main host. Both should still answer with `200` and an immutable cache header.
+Keep the `./static` directory across releases to preserve open tabs.
 
 ### Several single-process api replicas
 
@@ -2540,6 +2576,10 @@ The same matcher pins `/p/*/data/refresh` and `/p/*/data/refresh/*` to the
 gateway: a per-reader refresh started with `?progressive=1` is tracked in the
 memory of the process that accepted it, and the page polls that process for
 each finished entry. A restart loses the run and the page starts a new one.
+It also pins `/p/*/data/query`, the one streaming request a per-reader report
+opens with while `artifact_live_direct` is on: its queries take the same
+per-reader query slots as a refresh, and those slots are counted in the memory
+of one process, so two tabs of one reader share them only on the gateway.
 
 ### Chat LLM credential failures (runbook)
 

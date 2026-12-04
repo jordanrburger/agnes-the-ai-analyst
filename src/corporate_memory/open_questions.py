@@ -557,7 +557,11 @@ def closed_groups() -> list[OpenQuestion]:
 
 
 def count_open_questions() -> int:
-    return sum(1 for g in _all_groups() if g.status == QUESTION_OPEN and g.is_question)
+    from src.repositories import instance_mirror_repo
+
+    groups = [g for g in _all_groups() if g.status == QUESTION_OPEN and g.is_question]
+    own = instance_mirror_repo().own_threads([thread for g in groups for thread in g.threads])
+    return sum(1 for g in groups if own & set(g.threads))
 
 
 def _find(question_id: str, *, suggestions: bool = False) -> OpenQuestion:

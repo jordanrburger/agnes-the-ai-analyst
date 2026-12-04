@@ -14,6 +14,7 @@ from __future__ import annotations
 import importlib
 import json
 import re
+import sys
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -1453,6 +1454,30 @@ def test_the_manifest_is_revalidated_against_the_current_catalog(svc, repos, liv
     assert exc.value.code == "invalid_queries"
 
 
+@pytest.mark.parametrize("mode", ["shared", "viewer"])
+def test_r1_a_table_turning_remote_under_a_kept_manifest_is_refused_at_run(svc, repos, live, runner, monkeypatch, mode):
+    from app import switches
+    from src.artifacts import manifest_cache
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name == manifest_cache.SWITCH or real(name))
+    manifest_cache.clear()
+    pub = _artifact(svc, repos, mode=mode)
+    assert live.manifest(pub).names == ["revenue", "regions"]
+
+    monkeypatch.setattr(sys.modules[__name__], "CATALOG", [{"id": "orders", "query_mode": "remote"}, *CATALOG[1:]])
+    assert live.manifest(pub).names == ["revenue", "regions"]
+    if mode == "shared":
+        out = live.refresh_shared(pub, actor_user_id="u1")
+    else:
+        out = live.refresh_viewer(pub, viewer=VIEWER)
+    manifest_cache.clear()
+
+    assert runner.calls == []
+    for name in ("revenue", "regions"):
+        assert "remote tables are not allowed in this artifact" in out["results"][name]["error"]
+
+
 def test_manifest_prefetch_parallelizes_only_object_reads_and_preserves_failures(svc, repos, live, store):
     import threading
 
@@ -2599,7 +2624,15 @@ def test_a_refused_session_gets_no_cached_viewer_rows(svc, repos, bq_passthrough
     )
 
     with pytest.raises(SourceAccessRefusal) as exc:
-        read_query(pub, "sessions", level="read", viewer=VIEWER, live=live, http_request=_in_session("sess_pat"))
+        read_query(
+            pub,
+            "sessions",
+            level="read",
+            policy="legacy_snapshot",
+            viewer=VIEWER,
+            live=live,
+            http_request=_in_session("sess_pat"),
+        )
     assert exc.value.reason == "principal_unresolvable"
 
     assert cache.values == cache_before
@@ -2672,7 +2705,15 @@ def test_a_person_still_gets_the_cached_viewer_rows(svc, repos, bq_passthrough, 
     live.refresh_viewer(pub, viewer=VIEWER)
     runs_before = len(runner.calls)
 
-    out = read_query(pub, "sessions", level="read", viewer=VIEWER, live=live, http_request=request_factory())
+    out = read_query(
+        pub,
+        "sessions",
+        level="read",
+        policy="legacy_snapshot",
+        viewer=VIEWER,
+        live=live,
+        http_request=request_factory(),
+    )
 
     assert out["rows"] == [[1]]
     assert len(runner.calls) == runs_before
@@ -2686,7 +2727,15 @@ def test_an_artifact_without_bigquery_is_not_session_checked(svc, repos, bq_pass
     pub = _artifact(svc, repos, mode="viewer")
     live.refresh_viewer(pub, viewer=VIEWER)
 
-    out = read_query(pub, "revenue", level="read", viewer=VIEWER, live=live, http_request=_in_session("sess_pat"))
+    out = read_query(
+        pub,
+        "revenue",
+        level="read",
+        policy="legacy_snapshot",
+        viewer=VIEWER,
+        live=live,
+        http_request=_in_session("sess_pat"),
+    )
     assert out["rows"] == [[1]]
 
 
@@ -2745,7 +2794,7 @@ def test_a_service_mode_shared_snapshot_is_refused_once_passthrough_is_on(svc, r
         live.snapshot(pub, "sessions")
     assert exc.value.reason == "passthrough_path_unsupported"
     with pytest.raises(SourceAccessRefusal):
-        read_query(pub, "sessions", level="read", viewer=None, live=live)
+        read_query(pub, "sessions", level="read", policy="legacy_snapshot", viewer=None, live=live)
 
 
 def test_a_shared_snapshot_over_a_materialized_bigquery_table_is_refused_in_passthrough(svc, repos, live, monkeypatch):
@@ -3534,3 +3583,408 @@ def test_a_shared_result_past_a_time_bound_hides_its_timing_and_reads_as_withhel
     assert {q["name"]: q["state"] for q in query_states(manifest)}["revenue"] == "withheld"
     snapshot = live.snapshot(pub, "revenue", include_rows=False)
     assert [snapshot[k] for k in timing] == [None, None, None]
+
+
+def _core(live):
+    from src.artifacts.compute import ArtifactCompute
+
+    return ArtifactCompute(live)
+
+
+def _reader(pub, viewer=VIEWER):
+    from src.artifacts.compute import ComputeContext, PersonOrigin
+
+    return ComputeContext.in_process(pub, viewer, origin=PersonOrigin.for_user(viewer))
+
+
+def _direct(live, pub, viewer=VIEWER, names=None, cancelled=None) -> list[dict]:
+    import threading
+
+    lines: list = []
+    core = _core(live)
+    queries = core._compute_items(pub, viewer, names or live.manifest(pub).names)
+    core._compute_run_all(
+        _reader(pub, viewer),
+        queries,
+        generation=1,
+        emit=lines.append,
+        cancelled=cancelled or threading.Event(),
+        room=threading.Semaphore(100),
+    )
+    return [json.loads(line.wire) for line in lines]
+
+
+def _switch_on(monkeypatch) -> None:
+    from app import switches
+    from src.artifacts import manifest_cache
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name == manifest_cache.SWITCH or real(name))
+    manifest_cache.clear()
+
+
+def test_w4_a_direct_open_runs_as_the_reader_and_returns_the_rows_a_refresh_returns(
+    svc, repos, live, runner, monkeypatch
+):
+    pub = _artifact(svc, repos, mode="viewer")
+    plain_run = runner.run
+
+    def policied(sql, *, user, **kwargs):
+        plain_run(sql, user=user, **kwargs)
+        return FakeResult(columns=["who", "n"], rows=[[user["id"], int(sql.split()[1])]])
+
+    monkeypatch.setattr(runner, "run", policied)
+    lines = _direct(live, pub)
+    refreshed = live.refresh_viewer(pub, viewer=VIEWER)["results"]
+    assert {line["name"]: line["rows"] for line in lines} == {
+        name: refreshed[name]["rows"] for name in ("revenue", "regions")
+    }
+    assert {line["name"]: line["rows"] for line in lines} == {"revenue": [["u2", 1]], "regions": [["u2", 2]]}
+    assert all(call["user"] == VIEWER and call["shared_identity"] is False for call in runner.calls)
+    assert all(line["generation"] == 1 and line["row_count"] == 1 and line["truncated"] is False for line in lines)
+
+
+def test_w5_a_table_turned_remote_fails_its_own_line_and_the_rest_still_stream(svc, repos, live, runner, monkeypatch):
+    _switch_on(monkeypatch)
+    monkeypatch.setattr(sys.modules[__name__], "CATALOG", [*CATALOG, {"id": "ledger", "query_mode": "local"}])
+    queries = [
+        {"name": "revenue", "sql": "SELECT 1 AS n FROM orders"},
+        {"name": "late", "sql": "SELECT 2 AS n FROM ledger"},
+    ]
+    pub = _artifact(svc, repos, mode="viewer", queries=queries)
+    assert live.manifest(pub).names == ["revenue", "late"]
+    monkeypatch.setattr(sys.modules[__name__], "CATALOG", [*CATALOG, {"id": "ledger", "query_mode": "remote"}])
+    lines = {line["name"]: line for line in _direct(live, pub)}
+    from src.artifacts import manifest_cache
+
+    manifest_cache.clear()
+    assert lines["revenue"]["rows"] == [[1]]
+    assert lines["late"]["error"]["code"] == "invalid_queries" and lines["late"]["error"]["status"] == 422
+    assert "remote tables are not allowed in this artifact" in lines["late"]["error"]["message"]
+    assert [call["sql"] for call in runner.calls] == ["SELECT 1 AS n FROM orders"]
+
+
+def test_w7_a_direct_open_runs_four_at_a_time_and_streams_in_completion_order(svc, repos, live, runner, monkeypatch):
+    import threading
+
+    from tests._wait import wait_until
+
+    queries = [{"name": f"q{i}", "sql": f"SELECT {i} AS n FROM orders"} for i in range(16)]
+    pub = _artifact(svc, repos, mode="viewer", queries=queries)
+    guard = threading.Lock()
+    others_done = threading.Event()
+    state = {"running": 0, "peak": 0, "done": 0}
+    plain_run = runner.run
+
+    def run(sql, **kwargs):
+        with guard:
+            state["running"] += 1
+            state["peak"] = max(state["peak"], state["running"])
+        try:
+            if sql.startswith("SELECT 0 "):
+                assert others_done.wait(30)
+                wait_until(lambda: len(emitted) == 15, timeout=30)
+            plain_run(sql, **kwargs)
+            return FakeResult(rows=[[int(sql.split()[1])]])
+        finally:
+            with guard:
+                state["running"] -= 1
+                if not sql.startswith("SELECT 0 "):
+                    state["done"] += 1
+                    if state["done"] == 15:
+                        others_done.set()
+
+    emitted: list = []
+    monkeypatch.setattr(runner, "run", run)
+    core = _core(live)
+    core._compute_run_all(
+        _reader(pub),
+        core._compute_items(pub, VIEWER, live.manifest(pub).names),
+        generation=1,
+        emit=emitted.append,
+        cancelled=threading.Event(),
+        room=threading.Semaphore(100),
+    )
+    lines = [json.loads(line.wire) for line in emitted]
+    assert state["peak"] <= 4
+    assert [line["name"] for line in lines][-1] == "q0"
+    assert sorted(line["name"] for line in lines) == sorted(f"q{i}" for i in range(16))
+    assert all(line["rows"] == [[int(line["name"][1:])]] for line in lines)
+
+
+def test_w7_a_direct_open_runs_at_most_four_queries_of_a_reader_at_once(svc, repos, live, runner, monkeypatch):
+    import threading
+
+    queries = [{"name": f"q{i}", "sql": f"SELECT {i} AS n FROM orders"} for i in range(16)]
+    pub = _artifact(svc, repos, mode="viewer", queries=queries)
+    barrier = threading.Barrier(4, timeout=30)
+    guard = threading.Lock()
+    state = {"running": 0, "peak": 0}
+    plain_run = runner.run
+
+    def run(sql, **kwargs):
+        with guard:
+            state["running"] += 1
+            state["peak"] = max(state["peak"], state["running"])
+        barrier.wait()
+        try:
+            plain_run(sql, **kwargs)
+            return FakeResult(rows=[[int(sql.split()[1])]])
+        finally:
+            with guard:
+                state["running"] -= 1
+
+    monkeypatch.setattr(runner, "run", run)
+    lines = _direct(live, pub)
+    assert state["peak"] == 4 and len(lines) == 16
+
+
+def test_w7_a_direct_open_and_a_refresh_of_one_reader_share_its_four_query_slots(svc, repos, live, runner, monkeypatch):
+    import threading
+
+    from tests._wait import wait_until
+
+    queries = [{"name": f"q{i}", "sql": f"SELECT {i} AS n FROM orders"} for i in range(6)]
+    opened, refreshed = (_artifact(svc, repos, mode="viewer", queries=queries) for _ in range(2))
+    changed = threading.Condition()
+    state = {"running": 0, "peak": 0}
+    proceed = threading.Event()
+    plain_run = runner.run
+
+    def run(sql, **kwargs):
+        with changed:
+            state["running"] += 1
+            state["peak"] = max(state["peak"], state["running"])
+            changed.notify_all()
+        try:
+            assert proceed.wait(30)
+            plain_run(sql, **kwargs)
+            return FakeResult(rows=[[int(sql.split()[1])]])
+        finally:
+            with changed:
+                state["running"] -= 1
+
+    monkeypatch.setattr(runner, "run", run)
+    outs: dict = {}
+    threads = [
+        threading.Thread(target=lambda: outs.update(direct=_direct(live, opened)), daemon=True),
+        threading.Thread(
+            target=lambda: outs.update(refresh=live.refresh_viewer(refreshed, viewer=VIEWER)), daemon=True
+        ),
+    ]
+    for thread in threads:
+        thread.start()
+    with changed:
+        assert changed.wait_for(lambda: state["running"] >= 4, timeout=30)
+    wait_until(lambda: state["running"] + _waiting_for_a_query_slot() >= 8, timeout=30)
+    proceed.set()
+    for thread in threads:
+        thread.join(60)
+    assert state["peak"] == 4
+    assert len(outs["direct"]) == 6 and len(outs["refresh"]["results"]) == 6
+
+
+def test_w8_a_cancelled_open_starts_no_queued_query_and_leaves_no_slot_held(svc, repos, live, runner, monkeypatch):
+    import threading
+
+    from src.artifacts import live_data
+
+    queries = [{"name": f"q{i}", "sql": f"SELECT {i} AS n FROM orders"} for i in range(8)]
+    pub = _artifact(svc, repos, mode="viewer", queries=queries)
+    cancelled = threading.Event()
+    running = threading.Semaphore(0)
+    proceed = threading.Event()
+    plain_run = runner.run
+
+    def run(sql, **kwargs):
+        running.release()
+        assert proceed.wait(30)
+        return plain_run(sql, **kwargs)
+
+    monkeypatch.setattr(runner, "run", run)
+    outs: list = []
+    opened = threading.Thread(target=lambda: outs.append(_direct(live, pub, cancelled=cancelled)), daemon=True)
+    opened.start()
+    for _ in range(4):
+        assert running.acquire(timeout=30)
+    cancelled.set()
+    proceed.set()
+    opened.join(60)
+    assert len(runner.calls) == 4
+    assert len(outs[0]) == 4
+    assert live_data._VIEWER_QUERY_SLOTS.total_held() == 0
+
+
+def test_w8_a_cancelled_open_stops_waiting_for_a_query_slot(svc, repos, live, runner, monkeypatch):
+    import contextlib
+    import threading
+    import time
+
+    from src.artifacts import live_data
+    from tests._wait import wait_until
+
+    pub = _artifact(svc, repos, mode="viewer")
+    cancelled = threading.Event()
+    release = threading.Event()
+    holding = threading.Event()
+
+    def hold_every_slot():
+        with contextlib.ExitStack() as stack:
+            for _ in range(live_data._viewer_query_concurrency()[0]):
+                stack.enter_context(live_data._VIEWER_QUERY_SLOTS.hold("u2", live_data._viewer_query_concurrency, 1))
+            holding.set()
+            release.wait(30)
+
+    holder = threading.Thread(target=hold_every_slot, daemon=True)
+    holder.start()
+    assert holding.wait(30)
+    outs: list = []
+    opened = threading.Thread(target=lambda: outs.append(_direct(live, pub, cancelled=cancelled)), daemon=True)
+    opened.start()
+    wait_until(lambda: _waiting_for_a_query_slot() >= 2, timeout=30)
+    started = time.monotonic()
+    cancelled.set()
+    opened.join(30)
+    release.set()
+    holder.join(30)
+    assert time.monotonic() - started < 10
+    assert outs == [[]] and runner.calls == []
+
+
+def test_w10_a_direct_open_keeps_nothing_on_the_server(svc, repos, live, runner, store, cache):
+    pub = _artifact(svc, repos, mode="viewer")
+    objects = set(store.objects)
+    kept = dict(cache.values)
+    assert len(_direct(live, pub)) == 2
+    assert cache.values == kept
+    assert set(store.objects) == objects
+    assert repos["data"].list(pub["id"]) == []
+    assert live._viewer_cached(pub, VIEWER) is None
+
+
+def test_w6_a_direct_open_names_only_published_queries_once(svc, repos, live):
+    pub = _artifact(svc, repos, mode="viewer")
+    for names, code in ((["nope"], "no_such_query"), (["revenue", "revenue"], "invalid_body"), ([], "invalid_body")):
+        with pytest.raises(ArtifactError) as exc:
+            _core(live)._compute_items(pub, VIEWER, names)
+        assert (exc.value.status, exc.value.code) == (400, code)
+
+
+def test_a_readers_direct_opens_draw_only_their_own_daily_budget(svc, repos, live, monkeypatch, limits):
+    monkeypatch.setitem(limits, "max_refreshes_per_day", 2)
+    pub = _artifact(svc, repos, mode="viewer")
+    other = {"id": "u1", "email": "a@example.com", "groups": []}
+    _core(live)._compute_charge(pub, VIEWER)
+    _core(live)._compute_charge(pub, VIEWER)
+    with pytest.raises(ArtifactError) as exc:
+        _core(live)._compute_charge(pub, VIEWER)
+    assert (exc.value.status, exc.value.code) == (429, "direct_open_quota_exhausted")
+    _core(live)._compute_charge(pub, other)
+    assert live._reserve_daily(pub["id"], 2) == 2
+
+
+def test_an_unexpected_query_failure_holds_one_buffer_permit_for_its_one_line(svc, repos, live, monkeypatch):
+    import threading
+
+    pub = _artifact(svc, repos, mode="viewer")
+    core = _core(live)
+    plain_entry = core._compute_entry
+
+    def entry(query, **kwargs):
+        if query.name == "revenue":
+            raise RuntimeError("boom")
+        return plain_entry(query, **kwargs)
+
+    monkeypatch.setattr(core, "_compute_entry", entry)
+    room = threading.BoundedSemaphore(2)
+    lines: list[dict] = []
+
+    def deliver(line) -> None:
+        lines.append(json.loads(line.wire))
+        room.release()
+
+    core._compute_run_all(
+        _reader(pub),
+        core._compute_items(pub, VIEWER, ["revenue", "regions"]),
+        generation=1,
+        emit=deliver,
+        cancelled=threading.Event(),
+        room=room,
+    )
+    by_name = {line["name"]: line for line in lines}
+    assert by_name["revenue"]["error"]["code"] == "query_failed" and by_name["regions"]["rows"] == [[1]]
+
+
+def test_a_delivered_line_is_not_kept_while_slower_queries_run(svc, repos, live, runner, monkeypatch):
+    import gc
+    import threading
+    import weakref
+
+    from tests._wait import wait_until
+
+    class Line:
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+    pub = _artifact(svc, repos, mode="viewer")
+    slow_may_finish = threading.Event()
+    plain_run = runner.run
+
+    def run(sql, **kwargs):
+        if sql.startswith("SELECT 2"):
+            assert slow_may_finish.wait(30)
+        return plain_run(sql, **kwargs)
+
+    monkeypatch.setattr(runner, "run", run)
+    core = _core(live)
+    monkeypatch.setattr(core, "_compute_line", lambda name, generation, entry, item=None: Line(name))
+    delivered: list = []
+    opened = threading.Thread(
+        target=lambda: core._compute_run_all(
+            _reader(pub),
+            core._compute_items(pub, VIEWER, ["revenue", "regions"]),
+            generation=1,
+            emit=lambda line: delivered.append(weakref.ref(line)),
+            cancelled=threading.Event(),
+            room=threading.Semaphore(10),
+        ),
+        daemon=True,
+    )
+    opened.start()
+    wait_until(lambda: len(delivered) == 1, timeout=30)
+    try:
+        wait_until(lambda: gc.collect() is not None and delivered[0]() is None, timeout=5)
+    finally:
+        slow_may_finish.set()
+        opened.join(30)
+
+
+def test_a_large_direct_result_is_encoded_in_bounded_chunks_and_still_size_checked(live, monkeypatch):
+    from src.artifacts import compute
+
+    rows = [[index, f"row {index}"] for index in range(5000)]
+    entry = {"columns": ["n", "label"], "rows": rows, "row_count": len(rows), "truncated": False}
+    encoded_lists: list[int] = []
+    plain = compute._compact_json
+
+    def counted(value):
+        if isinstance(value, list):
+            encoded_lists.append(len(value))
+        return plain(value)
+
+    monkeypatch.setattr(compute, "_compact_json", counted)
+    line = json.loads(_core(live)._compute_line("big", 1, entry))
+    assert line["rows"] == rows and line["name"] == "big" and line["row_count"] == 5000
+    assert encoded_lists and max(encoded_lists) < len(rows)
+    monkeypatch.setitem(live.limits, "max_result_bytes", 4096)
+    refused = json.loads(_core(live)._compute_line("big", 1, entry))
+    assert refused["error"]["code"] == "result_too_large" and "rows" not in refused
+
+
+def test_the_direct_size_limit_counts_exactly_the_encoded_result(live, monkeypatch):
+    entry = {"columns": ["v"], "rows": [[1]], "row_count": 1, "truncated": False}
+    exact = len(json.dumps({"name": "a", "generation": 1, **entry}, separators=(",", ":")).encode("utf-8"))
+    monkeypatch.setitem(live.limits, "max_result_bytes", exact)
+    assert json.loads(_core(live)._compute_line("a", 1, entry))["rows"] == [[1]]
+    monkeypatch.setitem(live.limits, "max_result_bytes", exact - 1)
+    assert json.loads(_core(live)._compute_line("a", 1, entry))["error"]["code"] == "result_too_large"

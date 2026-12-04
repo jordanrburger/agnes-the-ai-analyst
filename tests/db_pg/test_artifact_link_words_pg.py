@@ -118,14 +118,18 @@ def test_the_readable_link_carries_its_language_to_the_viewer_the_reader_and_the
     assert dict(parse_qsl(urlsplit(member.headers["location"]).query)) == {"lang": "en"}
 
     stranger = c.get(f"/a/{words}?lang=pt-BR", headers=_other_token(), follow_redirects=False)
-    assert dict(parse_qsl(urlsplit(stranger.headers["location"]).query)) == {"reader": "1", "lang": "pt-BR"}
+    assert dict(parse_qsl(urlsplit(stranger.headers["location"]).query)) == {
+        "reader": "1",
+        "lang": "pt-BR",
+        "latest": "1",
+    }
 
     anonymous = c.get(f"/a/{words}?lang=cs", follow_redirects=False)
     match = re.search(r'<a href="([^"]+)">Open the artifact</a>', anonymous.text)
     assert match is not None
     target = urlsplit(html.unescape(match.group(1)))
     assert f"{target.scheme}://{target.netloc}{target.path}" == f"{READER}/p/{row['share_id']}"
-    assert dict(parse_qsl(target.query)) == {"reader": "1", "lang": "cs"}
+    assert dict(parse_qsl(target.query)) == {"reader": "1", "lang": "cs", "latest": "1"}
 
     for query in ("lang=en&lang=cs", "lang=en%22%3E%3Cscript%3E", "lang=e"):
         refused = c.get(f"/a/{words}?{query}", headers=_auth(seeded_app_both["analyst_token"]), follow_redirects=False)

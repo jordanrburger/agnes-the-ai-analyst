@@ -687,3 +687,96 @@ def test_a_pick_without_a_conversation_still_reads_service_queries(world):
 
     assert g.dropped == []
     assert [d.name for d in g.data] == ["revenue_by_region"]
+
+
+def test_r3_a_picked_cell_is_matched_on_its_key_column_and_resolved_by_the_server(world, monkeypatch):
+    from app.chat.artifact_selection_rich import ground_rich, parse_rich_selection, render_rich
+
+    monkeypatch.setitem(ROWS["revenue_by_region"], "verification", {"status": "unverified", "reason": None})
+    monkeypatch.setattr(_Manifest, "names", frozenset(ROWS), raising=False)
+    cell = {
+        "selector": "#regions > tbody > tr:nth-of-type(4) > td:nth-of-type(2)",
+        "query": "revenue_by_region",
+        "key_field": "region",
+        "key": "DE",
+        "field": "revenue",
+        "format": "number",
+        "source": "component",
+        "text": "210",
+    }
+
+    def grounded(binding, keys):
+        sel = parse_rich_selection(_pick(text=binding["text"], chart=None, keys=keys, binding=binding))
+        return _fenced_payload(render_rich(ground_rich(USER, BINDING, sel), "q"))
+
+    head, payload, _ = grounded(cell, ["DE"])
+    assert "server's resolution" in head
+    assert (payload["cell"]["state"], payload["cell"]["value"], payload["cell"]["verdict"]) == (
+        "resolved",
+        210,
+        "verified",
+    )
+    assert payload["data"][0]["rows"][0] == ["DE", 210] and payload["data"][0]["matched_keys"] == ["DE"]
+
+    _, other, _ = grounded({**cell, "key": "95", "text": "95"}, ["95"])
+    assert (other["cell"]["state"], other["cell"]["verdict"]) == ("not_found", "unverified")
+    assert "value" not in other["cell"] and "matched_keys" not in other["data"][0]
+    assert other["data"][0]["rows"][0] == ["US", 1200]
+
+    assert parse_rich_selection(_pick(binding={**cell, "query": "kpis"})).binding is None
+    assert parse_rich_selection(_pick(binding={**cell, "separators": "1."})).binding is None
+
+
+def test_a_picked_run_result_resolves_without_an_ordinary_snapshot(world, monkeypatch):
+    from app.chat.artifact_selection_rich import ground_rich, parse_rich_selection
+
+    run = {"state": "ready", "query": "lazy", "columns": ["value"], "rows": [[7]], "result_id": "r1"}
+    runs = type("Runs", (), {"action_result": lambda self, artifact, rid, reader, **kw: run if rid == "r1" else None})
+    monkeypatch.setattr(_Manifest, "names", frozenset({*ROWS, "lazy"}), raising=False)
+    monkeypatch.setattr(_Manifest, "get", lambda self, name: _Query(name))
+    monkeypatch.setattr("src.artifacts.filtered_runs.filtered_runs", lambda consumer: runs())
+    cell = {"query": "lazy", "field": "value", "result": "r1", "source": "component", "text": "7"}
+
+    picked = ground_rich(
+        USER, BINDING, parse_rich_selection(_pick(text="7", query="lazy", chart=None, keys=[], binding=cell))
+    )
+    assert picked.dropped == [] and picked.data[0].rows == [[7]]
+    assert (picked.cell["state"], picked.cell["value"], picked.cell["observed_by"]) == ("resolved", 7, "reader_browser")
+
+    plain = {key: value for key, value in cell.items() if key != "result"}
+    unbound = ground_rich(
+        USER, BINDING, parse_rich_selection(_pick(text="7", query="lazy", chart=None, keys=[], binding=plain))
+    )
+    assert (unbound.cell["state"], unbound.cell["reason"]) == ("refused", "no_snapshot")
+
+
+def test_a_picked_filtered_cell_brings_the_rows_of_its_own_result(world, monkeypatch):
+    from app.chat.artifact_selection_rich import ground_rich, parse_rich_selection
+
+    run = {"state": "ready", "query": "revenue_by_region", "columns": ["region", "revenue"], "rows": [["DE", 20]]}
+    runs = type("Runs", (), {"action_result": lambda self, artifact, rid, reader, **kw: run if rid == "r1" else None})
+    monkeypatch.setattr(_Manifest, "names", frozenset(ROWS), raising=False)
+    monkeypatch.setattr("src.artifacts.filtered_runs.filtered_runs", lambda consumer: runs())
+    cell = {
+        "query": "revenue_by_region",
+        "field": "revenue",
+        "key_field": "region",
+        "key": "DE",
+        "result": "r1",
+        "source": "component",
+        "text": "20",
+    }
+
+    picked = ground_rich(USER, BINDING, parse_rich_selection(_pick(text="20", chart=None, keys=["DE"], binding=cell)))
+    assert picked.data[0].rows == [["DE", 20]] and picked.data[0].matched_keys == ["DE"]
+    assert (picked.cell["state"], picked.cell["value"]) == ("resolved", 20)
+
+    from src.artifacts.errors import ArtifactError
+
+    def capped(*_a, **_k):
+        raise ArtifactError("row_cap_exceeded", 409, "unfiltered snapshot over its row cap")
+
+    monkeypatch.setattr("src.artifacts.agent_access.read_query", capped)
+    over_cap = ground_rich(USER, BINDING, parse_rich_selection(_pick(text="20", chart=None, keys=["DE"], binding=cell)))
+    assert over_cap.dropped == [] and over_cap.data[0].rows == [["DE", 20]]
+    assert (over_cap.cell["state"], over_cap.cell["value"]) == ("resolved", 20)

@@ -356,24 +356,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="agent_first_prompts",
-        purpose="rollout",
-        issue=6788,
-        introduced="2026-11-07",
-        config_keys=("features", "agent_first_prompts"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "An agent you have not talked to yet opens with its greeting (or one line on what it does) and "
-            "suggested first prompts from the data it reaches, instead of an empty page. Off: the empty page. "
-            "Read on every page load."
-        ),
-    ),
-    Switch(
         name="simple_agents_list",
         purpose="rollout",
         issue=6791,
@@ -450,25 +432,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="answer_card",
-        purpose="rollout",
-        issue=6794,
-        introduced="2026-11-07",
-        config_keys=("features", "answer_card"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            'The shipped workspace prompt gains an "Answer card" section: an answer with one headline number '
-            "declares it in its sources block as kpi, period, compare and filter lines, and the chat returns the "
-            "parsed card with the message's sources, which the web chat, Teams and Slack draw as a number tile. "
-            "Off: the section is left out and no card is returned."
-        ),
-    ),
-    Switch(
         name="agent_chat_setup",
         purpose="rollout",
         issue=6753,
@@ -493,8 +456,8 @@ SWITCHES: tuple[Switch, ...] = (
             "is hidden, the prompt says nothing about it and the route answers 404. A person also creates, edits "
             "and duplicates agents from Claude and the CLI with their own credential; agent runs are refused. "
             "Off: creating or duplicating there needs the web session."
-            " A new agent's conversation opens with its setup questions (what to do, what to check before acting), "
-            "and a person changes any agent they own from chat with `agent_settings_update` "
+            " A new agent's conversation opens with its greeting, ready to use; a New agent asks only what it should do. "
+            "A person changes any agent they own from chat with `agent_settings_update` "
             "(`POST /api/v1/agent-settings-changes`): applied at once with an Undo in their own live turn, a proposal "
             "they confirm on a card otherwise and for a critical change; `my_settings_update` and `my_schedule_set` "
             "outside the owner's turn also become proposals. Every agent setting has this chat path "
@@ -503,30 +466,6 @@ SWITCHES: tuple[Switch, ...] = (
             "them), and `agent_secret_offer` shows a card whose secure form takes the agent's tokens and secrets "
             "outside the chat."
             " On an agent they own, a person also adds a connection by clicking: the chat box's + menu (Connection) and the Works with card's Add open a picker of the registered services, and the chosen one shows the same connection card as the `connection_offer` tool."
-        ),
-    ),
-    Switch(
-        name="agent_opens_ready",
-        purpose="rollout",
-        issue=8178,
-        introduced="2026-11-24",
-        config_keys=("features", "agent_opens_ready"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "A new agent whose conversation Agnes opens for it (made in chat, or by name on the Agents page, from "
-            "Claude or with the CLI, while `agent_chat_setup` and agent conversations are on) opens it with its "
-            "greeting and is ready to use: it no longer asks what to do and what to check before acting (the 1-4 / S "
-            "choices). A person who wants a check-before rule says it while creating "
-            "the agent or sets it later; the creating agent saves it with `agent_settings_update`. An agent whose "
-            "setup questions are still open stops asking them, and the web chat no longer shows their choices. Until a "
-            "check-before rule is saved, the agent checks with the person before any write, send or delete. "
-            "A card that waits only because the person never chose an approval level says that Always ask is "
-            "the default. Off: a new agent opens with its setup questions as before."
         ),
     ),
     Switch(
@@ -567,73 +506,6 @@ SWITCHES: tuple[Switch, ...] = (
             "action asks, except tools an agent's owner pre-approved), except_critical (what a person asks for in a live chat runs without a card) or "
             "everything (also scheduled, triggered and delegated runs). A level a person chose above the limit "
             "counts as the limit and comes back when the limit is raised. Read only while approval_levels is on."
-        ),
-    ),
-    Switch(
-        name="agent_surface_parity",
-        purpose="rollout",
-        issue=6978,
-        introduced="2026-11-09",
-        config_keys=("features", "agent_surface_parity"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "A person manages their agents' approval level, settings changes and connection access "
-            "requests from the CLI and from their Claude connector too, not only in the web chat. Agent runs "
-            "still never allow, raise or confirm anything for themselves. Off: those routes keep accepting only "
-            "the web session or a full-surface personal token, and the new MCP tools are hidden."
-        ),
-    ),
-    Switch(
-        name="chat_artifact_sharing",
-        purpose="rollout",
-        issue=6789,
-        introduced="2026-11-07",
-        config_keys=("features", "chat_artifact_sharing"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            'A person shares an artifact from the chat ("share this report with Pavel", "give the Sales group '
-            'edit access"). In their own live chat (web, Slack or Teams), sharing with people or groups, changing '
-            "their role or removing them happens at once without an approval card, and the web chat shows what "
-            "changed with an Undo. A person can be named by full name when it fits exactly one person. Sharing "
-            "with everyone or publicly, scheduled, triggered and delegated runs, and an artifact's own chat still "
-            "ask. Off: every share asks as before, people are named by email and there is no Undo."
-        ),
-    ),
-    Switch(
-        name="quick_choices",
-        purpose="rollout",
-        issue=6795,
-        introduced="2026-11-07",
-        config_keys=("features", "quick_choices"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "A chat question or approval card that needs the person takes the keyboard while it is open: number "
-            "keys choose an option or decide (1 allow, 2 deny; where an approval offers Allow for this chat, 2 "
-            "allows this exact action again in this chat and 3 denies; never while approval levels decide), Enter "
-            "continues, Esc is the safe answer (skip the question, deny the action), and after the last choice focus "
-            "goes to the next open card or back to the message box. The card does not take focus from a message box "
-            "that already holds text. A thumbs-down opens a What was wrong? card: reasons ticked by number, a "
-            "comment, an option to report the answer to the admins, and Send and fix the answer, which asks the "
-            "agent to redo it. The workspace prompt gets a section on when to ask (only when the reading changes the "
-            "result), offering at most 3 described options with the best first, and plans of at most 5 steps with a "
-            "time estimate. When the agent can't help it says why as `cant_help:` in its sources block, and the web "
-            "chat shows a Can't help card with its two next steps on keys 1 and 2. Off: the cards and the prompt "
-            "behave as before."
         ),
     ),
     Switch(
@@ -986,46 +858,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="home_usage_numbers",
-        purpose="rollout",
-        introduced="2026-11-03",
-        issue=5313,
-        config_keys=("features", "home_usage_numbers"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Usage numbers on Home: the Add numbers dialog offers counted usage figures (questions "
-            "asked and agent runs finished, over the last 30 days against the 30 before) that need no "
-            "artifact. Everyone can pin their own; admins can also pin the instance-wide ones and "
-            "active people. Off: the dialog shows artifact numbers only and a usage tile already "
-            "pinned shows as unavailable. Needs home_dashboard on and a Postgres-backed instance."
-        ),
-    ),
-    Switch(
-        name="home_numbers_guided_add",
-        purpose="rollout",
-        introduced="2026-11-05",
-        issue=5313,
-        config_keys=("features", "home_numbers_guided_add"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "A guided way to add a number on Home: with nothing pinned, Your numbers stays on Home "
-            "with its Add a number button instead of a Start here card, the Add numbers dialog says "
-            "in plain words what a person can do when there is nothing to pick, and asking Agnes to "
-            "track a number is typed inside the dialog and opens a chat that is already working on "
-            "it. Off: the dialog and Start here behave as before. Hides UI only."
-        ),
-    ),
-    Switch(
         name="home_focus_layout",
         purpose="rollout",
         introduced="2026-11-16",
@@ -1047,22 +879,22 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="home_semantic_metric_numbers",
-        purpose="rollout",
-        introduced="2026-11-05",
-        issue=5313,
+        purpose="kill",
         config_keys=("features", "home_semantic_metric_numbers"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
         description=(
             "Metrics on Home: the Add numbers dialog lists the semantic-layer metrics the "
             "person may read, and a pinned one shows as a live number computed from the metric's own SQL "
-            "with the person's access, table access policies included. Off: the dialog shows no metrics "
-            "and a metric already pinned shows as unavailable. Needs home_dashboard on and a "
-            "Postgres-backed instance."
+            "with the person's access, table access policies included. On by default; a kill switch "
+            "because every view of a pinned metric runs its SQL, a paid query on an instance that reads "
+            "BigQuery or Databricks remotely. Off: the dialog shows no metrics, a metric already pinned "
+            "shows as unavailable and a monitored indicator that follows a metric pinned to Home is "
+            "refused. Needs home_dashboard on and a Postgres-backed instance."
         ),
     ),
     Switch(
@@ -1277,10 +1109,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=6338,
         introduced="2026-11-05",
+        default_on_since="2026-12-03",
         config_keys=("features", "copilot_conversations"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -1289,7 +1122,7 @@ SWITCHES: tuple[Switch, ...] = (
             "background work. Requires Docker, the selected Copilot harness, Postgres, durable chat turns, "
             "durable agent jobs and run cancellation. Those switches remain independent; "
             "this rollout does not override them. Off: no new Copilot model dispatch or background work. "
-            "Enable only after every gateway and worker runs the compatible release."
+            "On by default on Postgres-backed instances, where an unset chat.harness selects Copilot."
         ),
     ),
     Switch(
@@ -2844,13 +2677,14 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Deprecated: the ontology is no longer an input of ingestion (crawl, conversion, chunking and "
-            "embedding never read it); this stage stays only until the ontology search map "
-            "(features.ontology_query_map) replaces it, and no new feature builds on it. "
+            "Reads indexed documents into the knowledge graph. Every 10 minutes runs are queued for "
+            "Collections shared with a group that have new or changed documents, none while two such runs wait "
+            "or run, including everything already there when this is turned on. Collections fed by SharePoint "
+            "are read after their crawl instead; private and managed document Collections are not read "
+            "by themselves. "
             "The LLM stage of the built-in extraction pipeline "
-            "(connectors/sharepoint/facts_extraction.py) — after a successful crawl, read "
-            "each newly ingested prose document and turn it into evidence-carrying graph "
-            "facts, shipped through the same POST /api/graph/ingest contract an external "
+            "(connectors/sharepoint/facts_extraction.py): turn each new or changed prose document "
+            "into evidence-carrying graph facts, shipped through the same POST /api/graph/ingest contract an external "
             "producer would use. A COST switch, which is why it is off by default and "
             "separate from `sharepoint.enabled`: this is the only stage that spends model "
             "tokens per document — a live 187-document pass measured $0.0542/document on the "
@@ -3189,10 +3023,11 @@ SWITCHES: tuple[Switch, ...] = (
         name="agent_job_durable_runs",
         purpose="rollout",
         introduced="2026-10-07",
+        default_on_since="2026-12-03",
         config_keys=("features", "agent_job_durable_runs"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="operations",
         editable=True,
@@ -3209,10 +3044,11 @@ SWITCHES: tuple[Switch, ...] = (
         name="agent_run_cancel",
         purpose="rollout",
         introduced="2026-10-08",
+        default_on_since="2026-12-03",
         config_keys=("features", "agent_run_cancel"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="operations",
         editable=True,
@@ -4139,6 +3975,34 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="artifact_live_direct",
+        purpose="rollout",
+        issue=2982,
+        introduced="2026-12-02",
+        config_keys=("features", "artifact_live_direct"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Faster opening of live-data artifacts: each server keeps an artifact version's checked query set "
+            "in memory instead of reading and checking it again on every request, and checks it again when a "
+            "new version is published, a data setting or query limit changes, or a remote table in the catalog "
+            "changes (seen within 30 seconds). While on, every query is also refused at run time when it reads a "
+            "remote table and the artifact does not allow remote tables. A per-reader report also opens with one "
+            "request that runs its queries as the reader and streams each result as it finishes, keeping nothing "
+            "on the server, instead of a read per query, a refresh and its polling; a reader's filters and "
+            "parameters on such a report run through the same request, checked as before and not stored; Check "
+            "numbers is hidden on reports that open this way. An agent, the CLI or an MCP client reading such a "
+            "report computes each query fresh for the person it acts for, at one open per read, and keeps nothing. "
+            "Off: every request reads and checks the query set "
+            "and a per-reader report opens and runs filters through the refresh and filtered runs, as before. Live, read on every request; any server configuration "
+            "save, turning this switch off and on included, empties the kept query sets."
+        ),
+    ),
+    Switch(
         name="artifact_recently_opened",
         purpose="rollout",
         issue=2982,
@@ -4510,15 +4374,17 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Adds `agnes_sessions_everyone` to the agnes-usage package: every signed-in person reads everyone's "
-            "sessions there (one row per session: who, when it started and ended, active time, message and tool "
-            "counts, main model and tokens), except the sessions their owner marked private, on `agnes query`, the "
-            "MCP `query` tool, `/api/query`, its dry run, the table sample and the catalog. `agnes_sessions`, "
-            "`agnes_telemetry`, `agnes_turns`, `agnes_llm_calls`, the audit log, issue reports, extraction and "
-            "ingest runs and every transcript stay each person's own, and chat agents, channels and service "
-            "accounts do not get the table. Who sees it at all is still the agnes-usage package grant. "
-            "Off: the table is hidden and a query on it is refused."
-            " Config: whether everyone reads everyone's sessions is the organization's privacy choice."
+            "Adds `agnes_sessions_everyone` and `agnes_telemetry_everyone` to the agnes-usage package: every "
+            "signed-in person reads everyone's sessions (one row per session: who, when it started and ended, "
+            "active time, message and tool counts, main model and tokens) and their tool, skill, sub-agent, MCP "
+            "and slash-command events (without working directories or friction tags), except what comes from "
+            "sessions their owner marked private, on `agnes query`, the MCP `query` tool, `/api/query`, its dry "
+            "run, the table sample and the catalog. `agnes_sessions`, `agnes_telemetry`, `agnes_turns`, "
+            "`agnes_llm_calls`, the audit log, issue reports, extraction and ingest runs and every transcript stay "
+            "each person's own, and chat agents, channels and service accounts do not get the tables. Who sees "
+            "them at all is still the agnes-usage package grant. "
+            "Off: the tables are hidden and a query on them is refused."
+            " Config: whether everyone reads everyone's sessions and telemetry is the organization's privacy choice."
         ),
     ),
     Switch(
@@ -4772,10 +4638,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=5724,
         introduced="2026-10-27",
+        default_on_since="2026-12-02",
         config_keys=("features", "chat_merge_follow_ups_enabled"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -5039,6 +4906,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="collections_mention_count",
+        purpose="rollout",
+        issue=9148,
+        introduced="2026-12-03",
+        config_keys=("features", "collections_mention_count"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Collections search can also count: given words or phrases, it answers how many documents the caller "
+            "can read mention any of them, with up to 50 of those documents and one passage each, and says when "
+            "the count is incomplete. Postgres only. Off: the answer says counting is switched off. Read on every "
+            "search."
+        ),
+    ),
+    Switch(
         name="collections_rerank",
         purpose="rollout",
         issue=8750,
@@ -5096,8 +4982,8 @@ SWITCHES: tuple[Switch, ...] = (
             "Artifact semantic search, nearby and similar passages take their candidates from the one search index "
             "(search_documents and search_vectors) instead of the artifact section index alone. Who may find which "
             "artifact does not change. The index picks the candidates and the section table scores them. An artifact "
-            "whose copy into the index has not finished can be missed by the nearest pass; search still finds it when "
-            "it falls through to the exact pass. Applies once the index over search_vectors "
+            "whose copy into the index has not finished can be missed by the nearest pass; search still finds it by "
+            "its words, or by the exact pass when the nearest pass finds nothing. Applies once the index over search_vectors "
             "is built, which the artifact index job does; until then the section index answers. Needs "
             "`better_search` and pgvector; without pgvector nothing changes. Off: the section index answers, as "
             "before. Read on every search."
@@ -5299,6 +5185,25 @@ SWITCHES: tuple[Switch, ...] = (
             "term, or one of its synonyms, is also searched with the term's other names, and the answer lists the "
             "terms it used. Nothing is stored per passage, so changing the ontology changes the next search at no "
             "cost and no document is read again. Off: Collections search ignores the ontology."
+        ),
+    ),
+    Switch(
+        name="ontology_auto_proposal",
+        purpose="rollout",
+        issue=9012,
+        introduced="2026-12-02",
+        config_keys=("features", "ontology_auto_proposal"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Drafts the ontology from newly imported documents without being asked. An hourly job makes at most one "
+            "model call a day: it fills an empty draft, or, once the draft has types, suggests missing ones for an "
+            "admin to accept or dismiss. Nothing is published. It reads only collections shared with everyone, and "
+            "spends from the daily extraction cap; it does nothing while the cap is reached, off or set to 0."
         ),
     ),
     Switch(

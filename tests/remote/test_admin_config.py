@@ -46,6 +46,7 @@ EXCLUDED_FROM_SWEEP = {
     "collections_rerank": "gates a call to the search re-ranker inside Collections search and has no page or route to probe; covered by tests/test_ingest_retrieval.py",
     "search_index_mirror": "gates a background copy into the search index and has no page or route to probe; covered by tests/test_search_index_mirror_switch.py",
     "data_app_autoscaling": "gates a background agent that has no page or route to probe yet",
+    "artifact_live_direct": "keeps checked query sets in memory and refuses remote reads at run time; no response differs while the catalog is stable, so the sweep cannot probe it; covered by tests/artifacts/test_manifest_cache.py",
     "chat_admin_policy_data_apps": "only changes what a chat sandbox's own credential may write; the personas hold person tokens, so there is nothing to probe; covered by tests/test_admin_server_config.py",
     "chat_admin_policy_tables": "only changes what a chat sandbox's own credential may write; the personas hold person tokens, so there is nothing to probe; covered by tests/test_admin_server_config.py",
     "chat_admin_policy_jobs_routine": "only changes what a chat sandbox's own credential may write; the personas hold person tokens, so there is nothing to probe; covered by tests/test_admin_server_config.py",
@@ -114,7 +115,7 @@ EXCLUDED_FROM_SWEEP = {
     "semantic_dataset_links": "a semantic import while it is on writes projections under the tables the stored links point to",
     "chat_data_overview": "a chat session prepared while it is on keeps the overview files in its workspace",
     "company_decisions": "a chat session prepared while it is on keeps the decisions in its rule files",
-    "usage_visible_to_everyone": "decides whether agnes_sessions_everyone exists, which the RBAC tests assert",
+    "usage_visible_to_everyone": "decides whether agnes_sessions_everyone and agnes_telemetry_everyone exist, which the RBAC tests assert",
     "voice_say_voice_follow_agent": "changes the voice of the opening lines of real phone calls",
     "voice_transcription_language_hint": "changes the Gemini Live setup of every voice call, and an unverified field could break them",
     "inprocess_llm_runtime": "changes the client every server-side LLM call runs through while the other tests make them",
@@ -149,6 +150,7 @@ class ReasonProbe:
     persona: str
     path: str
     off_reason: str
+    within: str | None = None
 
 
 @dataclass(frozen=True)
@@ -493,17 +495,8 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "home_focus_layout"),
         surface_needs_on=("home_dashboard",),
     ),
-    "home_numbers_guided_add": SweptFlag(
-        ("features", "home_numbers_guided_add"),
-        surface_needs_on=("home_dashboard",),
-    ),
     "home_semantic_metric_numbers": SweptFlag(
         ("features", "home_semantic_metric_numbers"),
-        surface_needs_on=("home_dashboard", "artifacts"),
-    ),
-    "home_usage_numbers": SweptFlag(
-        ("features", "home_usage_numbers"),
-        (StatusProbe("analyst_a", "/api/me/home/usage/my_questions", (404,), (200, 501)),),
         surface_needs_on=("home_dashboard", "artifacts"),
     ),
     "knowledge_repository": SweptFlag(
@@ -521,13 +514,10 @@ SWEEP: dict[str, SweptFlag] = {
     "keboola_precision_notice": SweptFlag(("features", "keboola_precision_notice")),
     "native_table_definition_push": SweptFlag(("features", "native_table_definition_push")),
     "agent_chat_setup": SweptFlag(("features", "agent_chat_setup")),
-    "chat_artifact_sharing": SweptFlag(("features", "chat_artifact_sharing")),
-    "agent_opens_ready": SweptFlag(("features", "agent_opens_ready")),
     "approval_levels": SweptFlag(
         ("features", "approval_levels"),
         (StatusProbe("admin", "/api/me/preferences/approval-level", (404,), (200,)),),
     ),
-    "agent_surface_parity": SweptFlag(("features", "agent_surface_parity")),
     "semantic_drafter_access": SweptFlag(
         ("features", "semantic_drafter_access"),
         (StatusProbe("admin", "/api/admin/semantic-coverage/drafter-access", (404,), (200,)),),
@@ -581,16 +571,22 @@ SWEEP: dict[str, SweptFlag] = {
     "graph_auto_reconcile": SweptFlag(("features", "graph_auto_reconcile")),
     "graph_word_order_key": SweptFlag(("features", "graph_word_order_key")),
     "ontology_query_map": SweptFlag(("features", "ontology_query_map")),
+    "collections_mention_count": SweptFlag(
+        ("features", "collections_mention_count"),
+        (
+            ReasonProbe(
+                "analyst_a", "/api/collections/search?q=report&count_mentions=report", "switched_off", within="mentions"
+            ),
+        ),
+    ),
+    "ontology_auto_proposal": SweptFlag(("features", "ontology_auto_proposal")),
     "mcp_source_instructions": SweptFlag(
         ("features", "mcp_source_instructions"),
         (StatusProbe("analyst_a", "/api/mcp/passthrough/instructions", (404,), (200,)),),
     ),
     "data_request_source_hints": SweptFlag(("features", "data_request_source_hints")),
     "table_retirement": SweptFlag(("features", "table_retirement")),
-    "quick_choices": SweptFlag(("features", "quick_choices")),
-    "answer_card": SweptFlag(("features", "answer_card")),
     "chat_views": SweptFlag(("features", "chat_views")),
-    "agent_first_prompts": SweptFlag(("features", "agent_first_prompts")),
     "simple_agents_list": SweptFlag(("features", "simple_agents_list")),
     "quiet_telemetry": SweptFlag(
         ("features", "quiet_telemetry"),
@@ -746,7 +742,8 @@ def _probe_mismatches(probes: tuple[Probe, ...], clients, slug_prefix: str, *, o
             elif on and not (isinstance(value, dict) and all(isinstance(value.get(k), list) for k in probe.on_lists)):
                 mismatches.append(f"{where}: {probe.field} must be an object with lists {probe.on_lists}")
         else:
-            reason = (json_or_none(response) or {}).get("reason")
+            body = json_or_none(response) or {}
+            reason = (body.get(probe.within) or {} if probe.within else body).get("reason")
             if (reason == probe.off_reason) is on:
                 mismatches.append(f"{where}: reason {reason!r}, off-state reason is {probe.off_reason!r}")
     return mismatches

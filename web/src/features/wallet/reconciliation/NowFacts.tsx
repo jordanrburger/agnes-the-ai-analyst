@@ -1,5 +1,6 @@
 import { FactList, type Fact } from '../../../patterns'
 import type { ReconciliationNow } from '../api/reconciliation'
+import { currentBrand } from '../../../brand'
 import { AsOf, money, utcText } from '../ui'
 import {
   STATUS_TEXT,
@@ -25,7 +26,7 @@ function chainFact(now: ReconciliationNow): Fact {
   }
 }
 
-const UNPROCESSED = 'movements Agnes has not processed yet'
+const unprocessed = () => `movements ${currentBrand().full} has not processed yet`
 
 function differenceReason(now: ReconciliationNow): string | null {
   if (now.chain_balance_usd === null) return now.chain_error ?? 'chain_unavailable'
@@ -40,13 +41,13 @@ function differenceFact(now: ReconciliationNow): Fact {
     if (now.unreconciled_difference_unknown_reason === 'reconciliation_not_current')
       return {
         label,
-        value: `Not worked out while reconciliation is ${STATUS_TEXT[now.reconciliation_status].toLowerCase()}: there may be ${UNPROCESSED}`,
+        value: `Not worked out while reconciliation is ${STATUS_TEXT[now.reconciliation_status].toLowerCase()}: there may be ${unprocessed()}`,
       }
     return { label, value: unknownText(differenceReason(now)), tone: 'warn' }
   }
   if (Number(difference) === 0) return { label, value: money(difference) }
   if (now.pending_count > 0)
-    return { label, value: `${money(difference)} · likely ${UNPROCESSED} (pending purchases)` }
+    return { label, value: `${money(difference)} · likely ${unprocessed()} (pending purchases)` }
   return { label, value: money(difference), tone: 'warn' }
 }
 

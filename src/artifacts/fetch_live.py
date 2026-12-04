@@ -826,15 +826,19 @@ def reader_fields(result: dict) -> dict[str, Any]:
     }
     kind = result.get("state")
     if kind in REFUSAL_KINDS:
-        refusal: dict[str, Any] = {"kind": kind, "source": result.get("source")}
-        if kind == NEEDS_CONNECTION:
-            refusal["source_id"] = result.get("source_id")
-            try:
-                refusal["connect_url"] = connect_url(result.get("source_id"))
-            except Exception:
-                refusal["connect_url"] = None
-        out["refusal"] = refusal
+        out["refusal"] = refusal_of(kind, result.get("source"), result.get("source_id"))
     return out
+
+
+def refusal_of(kind: str, source: Any, source_id: Any) -> dict[str, Any]:
+    refusal: dict[str, Any] = {"kind": kind, "source": source}
+    if kind == NEEDS_CONNECTION:
+        refusal["source_id"] = source_id
+        try:
+            refusal["connect_url"] = connect_url(source_id)
+        except Exception:
+            refusal["connect_url"] = None
+    return refusal
 
 
 class ServeCheck:

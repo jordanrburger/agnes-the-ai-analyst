@@ -1,5 +1,5 @@
-import { Button, Command, Popover } from '@keboola/design'
-import { ChevronDown, Hand } from '@keboola/design/icons'
+import { Button, Command, Popover, Tooltip } from '@keboola/design'
+import { Hand } from '@keboola/design/icons'
 import { useState } from 'react'
 import type { ApprovalLevel } from '../me-profile/api'
 import {
@@ -28,9 +28,14 @@ export const ApprovalLevelPicker = ({
   const [open, setOpen] = useState(false)
   if (failed)
     return (
-      <Button variant="invisible" size="small" title={TITLE} disabled disabledReason={LOAD_FAILED}>
+      <Button
+        variant="invisible"
+        size="small"
+        aria-label={TITLE}
+        disabled
+        disabledReason={LOAD_FAILED}
+      >
         <Hand aria-hidden size={16} />
-        <span>Agent approvals</span>
       </Button>
     )
   if (!level) return null
@@ -51,23 +56,25 @@ export const ApprovalLevelPicker = ({
         if (next) level.refresh()
       }}
     >
-      <Popover.Trigger asChild>
-        <Button
-          variant="invisible"
-          size="small"
-          aria-haspopup="listbox"
-          aria-label={`${TITLE}: ${name}`}
-          title={TITLE}
-          disabled={level.saving}
-          disabledReason={level.saving ? 'Saving your choice…' : undefined}
-        >
-          <Hand aria-hidden size={16} />
-          <span className="tw:max-w-40 tw:truncate" title={name}>
-            {name}
-          </span>
-          <ChevronDown aria-hidden size={16} />
-        </Button>
-      </Popover.Trigger>
+      <Tooltip
+        tooltip={open || level.saving ? undefined : `${TITLE}: ${name}`}
+        variant="action"
+        placement="top"
+        triggerAsChild
+      >
+        <Popover.Trigger asChild>
+          <Button
+            variant="invisible"
+            size="small"
+            aria-haspopup="listbox"
+            aria-label={`${TITLE}: ${name}`}
+            disabled={level.saving}
+            disabledReason={level.saving ? 'Saving your choice…' : undefined}
+          >
+            <Hand aria-hidden size={16} />
+          </Button>
+        </Popover.Trigger>
+      </Tooltip>
       <Popover.Content align="end" side="top" collisionPadding={16} className="tw:w-80 tw:p-0">
         <Command loop shouldFilter={false} compact>
           <Command.Content>

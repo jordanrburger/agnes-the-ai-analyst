@@ -314,7 +314,9 @@ you do not need a terminal. Open the app and, as its owner, a collaborator or
 an admin, you get these sections below the app's header. A closed section says
 what it holds before you open it, such as "Small · sleeps after 30 minutes",
 "2 variables · no secrets", "3 jobs · last run failed", who can open the app
-("Groups") or whose access it reads data with ("Reads as you"), and a job whose last
+("Groups"), whose access it reads data with ("Reads as you"), where alerts go
+("{{ brand }} bell · 2 Slack channels · 1 webhook", or "Off") and, for an admin,
+whether the app is in the left menu, and a job whose last
 run failed is also named in the note at the top of the page with a link to that
 run:
 
@@ -1153,6 +1155,47 @@ that the agent sets, and keep every page under 64 KB. When the agent reads in a 
 Agnes cannot check your code, so only declare `read_only` for an action that
 truly only reads: the flag is yours, an agent trusts it, and every call is audited with
 the flag's value.
+
+**Say how a write reads on the approval card.** By default a write shows as "Run an action
+in the app". Give the action an `approval` block and the person sees your words, filled in
+with the values the agent passed, and approves with your verb:
+
+```json
+"approval": {
+  "question": "Accept {finding_pks|count:finding} for {subunit|label} in {period|month}?",
+  "verb": "Accept",
+  "facts": [{"label": "Reason", "value": "{reason}"}],
+  "note": "Recorded on the month's certification.",
+  "labels": {"subunit": {"ACME-01": "Acme CZ"}}
+}
+```
+
+Placeholders name the action's own parameters: `{name}` is the value, `{name|count}` counts a
+comma-separated list (`{name|count:finding}` reads "1 finding" or "32 findings"), `{name|month}` reads `YYYYMM` or `YYYY-MM` as a month, `{name|date}` a
+`YYYY-MM-DD` date, `{name|money:currency}` a number as money in the currency of another
+parameter, and `{name|label}` the name you give that value in `labels` (the value itself when
+it has none). A fact whose values the agent didn't pass is left out. The card shows only your
+words and the passed values, never other text from the agent, and always says it runs in your
+app as the person. The block is checked when you sync: an unknown parameter or filter, or
+text over its limit (question 200, verb 30, up to 8 facts), is a sync problem you see in the
+app's Agent access section.
+
+**Show how far along a report is.** When your agents flag companies for a report and month
+(one flag per company with `report`, `period` and `entity`, as a close agent does), Home
+shows those flags as one card. Add `progress` to `agnes-config/views.json` and the card also
+shows your app's own count and a progress bar, read as the person through one of your
+read-only actions:
+
+```json
+"progress": [
+  {"report": "close", "action": "get-close-progress", "period_parameter": "period", "period_format": "YYYYMM"}
+]
+```
+
+The action takes the month (`YYYYMM` or `YYYY-MM`) and answers
+`{"total": 6, "unit": "companies", "counts": {"done": 2, "ready": 0, "open": 1, "blocked": 3},
+"labels": {"done": "Certified", "ready": "Ready to certify", "open": "To decide", "blocked": "Blocked"},
+"to_decide": 3, "items": [{"entity": "ACME-CZ", "state": "blocked", "owner": {"name": "Ada Owner", "email": "ada@example.com"}}]}`. With `items`, each company row on the card shows its owner, and a blocked one gets Chase: a message to that owner you review in chat before it goes out. An answer in any other shape is ignored and the card counts the flags instead. Reading progress never wakes a sleeping app: while it sleeps, the card counts the flags.
 
 #### Letting agents drive the app's screen
 

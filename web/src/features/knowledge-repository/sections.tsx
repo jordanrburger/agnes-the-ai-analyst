@@ -12,6 +12,7 @@ import {
   FactList,
 } from '../../patterns'
 import { pluralize } from '../../patterns/pluralize'
+import { currentBrand } from '../../brand'
 import type { RepositoryStatus, Share, ShareRead, SharesResponse, ShareStop } from './api'
 import { clearedText, principalText, readHow, stopText } from './format'
 
@@ -20,8 +21,7 @@ type Loaded<T> = { data?: T; isPending: boolean; isError: boolean; refetch: () =
 export function repositoryHeader(): DetailHeader {
   return {
     title: 'Your repository',
-    subtitle:
-      'The copy of your Scout vault that Agnes hosts for you alone, and what you share from it.',
+    subtitle: `The copy of your Scout vault that ${currentBrand().full} hosts for you alone, and what you share from it.`,
   }
 }
 
@@ -33,7 +33,7 @@ export function repositoryFacts(status: RepositoryStatus): Fact[] {
     },
     { label: 'Local-Only Paths', value: pluralize(status.local_only_paths?.length ?? 0, 'path') },
     {
-      label: 'Agnes commits to pull',
+      label: `${currentBrand().full} commits to pull`,
       value: pluralize(status.pending_server_commits ?? 0, 'commit'),
     },
   ]
@@ -134,7 +134,7 @@ function sharesBody(shares: Loaded<SharesResponse>, onStop: (share: Share) => vo
     return (
       <StateView
         state="empty"
-        message="You share nothing. Share a folder or a note from your vault with scoutctl kb share; Agnes can only stop a share."
+        message={`You share nothing. Share a folder or a note from your vault with scoutctl kb share; ${currentBrand().full} can only stop a share.`}
       />
     )
   }

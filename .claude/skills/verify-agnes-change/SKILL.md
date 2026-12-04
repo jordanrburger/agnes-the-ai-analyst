@@ -64,6 +64,11 @@ instead of running all of them:
 | `app/web/`, templates | `tests/test_design_system_contract.py` |
 | `connectors/` | `tests/test_verify_syncmap.py` plus the connector's own tests |
 
+A red migration check (`DuplicateTable`, `KeyError` on a revision,
+`migration-reparented`, head order, roundtrip) or a boot refused on an unknown
+revision: use the table in `docs/migrations.md` → *A revision on more than one
+branch* before editing any `down_revision`.
+
 ```bash
 .venv/bin/pytest <selected files> --tb=short -q
 ```
@@ -144,7 +149,9 @@ answer, in parallel, for free.
 
 For a behavior change, drive the requested scenario through its normal entry
 point on the integrated candidate before marking the PR ready. Use a local
-instance (`verify-agnes-app`) when it reproduces the relevant conditions.
+instance (`verify-agnes-app`) when it reproduces the relevant conditions. A UI
+change is verified through the UI-change flow
+([`agnes-ui-flow`](../agnes-ui-flow/SKILL.md)); `gh pr ready` waits for it.
 Use a test deployment of the candidate when the outcome depends on an external
 integration, deployment wiring or other condition the local run cannot reproduce;
 which instance that is and who agrees to it:

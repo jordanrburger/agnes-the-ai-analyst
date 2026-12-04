@@ -161,6 +161,7 @@ class IssueTriageRubric(Base):
     id: Mapped[str] = mapped_column(String, primary_key=True)
     responders: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
     coordinators_group_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    coordinators_description: Mapped[str | None] = mapped_column(Text, nullable=True)
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     enabled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(

@@ -46,6 +46,7 @@ from app.instance_config import (
     get_instance_subtitle,
     get_sync_interval,
 )
+from connectors.internal.claude_enterprise_notes import with_claude_enterprise_notes
 from src.chat_icons import CHAT_INLINE_ICON_NAMES
 from src.how_to_talk import HOW_TO_TALK, HOW_TO_TALK_INTRO
 from src.prompt_render import make_prompt_env
@@ -132,7 +133,7 @@ def _list_tables(conn: duckdb.DuckDBPyConnection | None, *, user: dict) -> list[
             "query_mode": r.get("query_mode") or "local",
             "source_type": r.get("source_type") or "",
         }
-        for r in rows
+        for r in with_claude_enterprise_notes(rows)
     ]
 
 
@@ -290,10 +291,10 @@ def _metric_governance_enabled() -> bool:
     return bool(switch_value("metric_governance"))
 
 
-def _answer_card_enabled() -> bool:
+def _mention_count_enabled() -> bool:
     from app.switches import switch_value
 
-    return bool(switch_value("answer_card"))
+    return bool(switch_value("collections_mention_count"))
 
 
 def _artifacts_enabled() -> bool:
@@ -306,18 +307,6 @@ def _data_app_agent_access_enabled() -> bool:
     from app.instance_config import get_agent_data_app_access_enabled
 
     return get_agent_data_app_access_enabled()
-
-
-def _quick_choices_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("quick_choices"))
-
-
-def _agent_opens_ready() -> bool:
-    from src.agent_chat_setup.switch import opens_ready
-
-    return opens_ready()
 
 
 def _agent_chat_setup_enabled() -> bool:
@@ -599,12 +588,13 @@ def build_claude_md_context(
         "short_answers": {"enabled": False},
         "texting_style": {"enabled": False},
         "data_app_agent_access": {"enabled": _data_app_agent_access_enabled()},
-        "answer_card": {"enabled": _answer_card_enabled()},
+        "mention_count": {"enabled": _mention_count_enabled()},
+        "answer_card": {"enabled": True},
         "artifacts": {"enabled": _artifacts_enabled()},
-        "quick_choices": {"enabled": _quick_choices_enabled()},
+        "quick_choices": {"enabled": True},
         "agent_chat_setup": {
             "enabled": _agent_chat_setup_enabled(),
-            "opens_ready": _agent_opens_ready(),
+            "opens_ready": True,
             "card_rails": _settings_card_rails(),
         },
         "chief_of_staff": {"enabled": _chief_of_staff_enabled()},

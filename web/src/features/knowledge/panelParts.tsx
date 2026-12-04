@@ -10,8 +10,9 @@ import {
 import { KnowledgeStatus } from './KnowledgeStatus'
 import type { ReportTarget } from './report'
 import { copyText } from '../../patterns/useCopy'
+import { currentBrand, useBrand } from '../../brand'
 
-export const ASK_LABEL = 'Ask Agnes about it'
+export const askLabel = (brand: string) => `Ask ${brand} about it`
 export const REPORT_LABEL = 'Report or ask'
 
 export type ReportOpener = (target: ReportTarget) => void
@@ -108,9 +109,10 @@ export function ReportFooter({
 }
 
 export function AskButton({ onAsk }: { onAsk: () => void }) {
+  const brand = useBrand()
   return (
     <Button type="button" variant="secondary" size="small" onClick={onAsk}>
-      {ASK_LABEL}
+      {askLabel(brand.full)}
     </Button>
   )
 }
@@ -136,7 +138,7 @@ function menuFor({ primary, menu = [], onAsk, report, target, fullPage, link }: 
     ...(fullPage ? [{ label: 'Open full page', href: fullPage }] : []),
     ...(link ? [{ label: 'Copy link', onSelect: () => copyLink(link) }] : []),
     ...calm,
-    ...(primary ? [{ label: ASK_LABEL, onSelect: onAsk }] : []),
+    ...(primary ? [{ label: askLabel(currentBrand().full), onSelect: onAsk }] : []),
     ...(report ? [{ label: REPORT_LABEL, onSelect: () => report(target) }] : []),
   ]
   if (danger.length > 0) {

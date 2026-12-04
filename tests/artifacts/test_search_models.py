@@ -136,19 +136,21 @@ def test_sequential_calls_reuse_one_connection_to_the_model(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("url", "model", "extra", "expected"),
+    ("url", "model", "provider", "extra", "expected"),
     [
-        ("", "", True, "builtin"),
-        ("", "", False, None),
-        ("http://models.internal/v1/embeddings", "BAAI/bge-m3", True, "endpoint"),
-        ("http://models.internal/v1/embeddings", "", True, None),
-        ("", "BAAI/bge-m3", True, None),
+        ("", "", "", True, "builtin"),
+        ("", "", "", False, None),
+        ("http://models.internal/v1/embeddings", "BAAI/bge-m3", "", True, "endpoint"),
+        ("http://models.internal/v1/embeddings", "", "", True, None),
+        ("", "BAAI/bge-m3", "", True, None),
+        ("", "", "removed", True, None),
+        ("", "BAAI/bge-m3", "removed", True, None),
     ],
 )
 def test_the_embedding_source_is_the_endpoint_when_set_else_the_built_in_model(
-    monkeypatch, url, model, extra, expected
+    monkeypatch, url, model, provider, extra, expected
 ):
-    keys = {("embeddings", "url"): url, ("embeddings", "model"): model}
+    keys = {("embeddings", "url"): url, ("embeddings", "model"): model, ("embeddings", "provider"): provider}
     monkeypatch.setattr(search_models, "_value", lambda *k: keys.get(k))
     monkeypatch.setattr("src.ingest.embeddings.embedding_extra_installed", lambda: extra)
     monkeypatch.setattr("src.ingest.embeddings.builtin_model_key", lambda: "bge-small")
@@ -157,6 +159,7 @@ def test_the_embedding_source_is_the_endpoint_when_set_else_the_built_in_model(
 
     if expected is None:
         assert config is None
+        assert search_models.half_set("embeddings") is bool(url or model or provider)
         return
     assert config.builtin is (expected == "builtin")
     assert config.dimensions == (384 if expected == "builtin" else 1024)
@@ -442,3 +445,77 @@ def test_the_fingerprint_follows_the_model_and_revision_not_where_it_runs():
         )
         == 4
     )
+
+
+class _KeyedModel(http.server.BaseHTTPRequestHandler):
+    def do_POST(self) -> None:
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self.server.calls.append((self.path, self.headers.get("Authorization")))
+        if "documents" in body:
+            answer = {"results": [{"index": i, "relevance_score": 0.5} for i, _ in enumerate(body["documents"])]}
+        else:
+            answer = {"data": [{"index": i, "embedding": [1.0, 0.0]} for i, _ in enumerate(body["input"])]}
+        out = json.dumps(answer).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(out)))
+        self.end_headers()
+        self.wfile.write(out)
+
+    def log_message(self, *args: object) -> None:
+        pass
+
+
+def test_a_picked_provider_serves_search_with_its_own_key_only_and_keeps_the_stored_vectors(seeded_app, monkeypatch):
+    from cryptography.fernet import Fernet
+
+    from src.ingest.embeddings import endpoint_vector_key
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _KeyedModel)
+    server.calls = []
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    host = f"127.0.0.1:{server.server_port}"
+    monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode("ascii"))
+    monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", host)
+    client, auth = seeded_app["client"], {"Authorization": f"Bearer {seeded_app['admin_token']}"}
+
+    def save(sections: dict) -> None:
+        body = {"sections": sections, "acknowledge_subprocessor": True}
+        saved = client.post("/api/admin/server-config", json=body, headers=auth)
+        assert saved.status_code == 200, saved.text
+
+    def calls(embeddings, reranker) -> list[tuple[str, str | None]]:
+        server.calls.clear()
+        search_models.embed(embeddings, ["a"], timeout_s=10)
+        search_models.probe_embedding(embeddings, "a", timeout_s=10)
+        search_models.start_query_embedding(
+            dataclasses.replace(embeddings, timeout_ms=10_000), "a", time.monotonic() + 10
+        ).result()
+        search_models.rerank(reranker, "q", ["d"], time.monotonic() + 10, probe=True)
+        return list(server.calls)
+
+    try:
+        typed_url = {"embeddings": f"http://{host}/v1/embeddings", "reranker": f"http://{host}/v1/rerank"}
+        save({"search": {part: {"url": url, "model": "m"} for part, url in typed_url.items()}})
+        save({"search": {"embeddings": {"dimensions": 2}, "reranker": {"timeout_ms": 10_000}}})
+        assert client.put("/api/admin/search/api-key", json={"value": "sk-search"}, headers=auth).status_code == 200
+        typed = search_models.embeddings_config()
+
+        gpu = {"provider": "openai_compat", "base_url": f"http://{host}/v1/", "models": []}
+        save({"ai": {"providers": {"gpu": gpu}}})
+        save({"search": {part: {"url": "", "provider": "gpu"} for part in typed_url}})
+        picked, reranker = search_models.embeddings_config(), search_models.reranker_config()
+
+        assert (picked.url, reranker.url) == (typed_url["embeddings"], typed_url["reranker"])
+        assert (picked.fingerprint, endpoint_vector_key(picked)) == (typed.fingerprint, endpoint_vector_key(typed))
+        paths = ["/v1/embeddings", "/v1/embeddings", "/v1/embeddings", "/v1/rerank"]
+        assert calls(picked, reranker) == [(path, None) for path in paths]
+        stored = client.put("/api/admin/ai/providers/gpu/key", json={"value": "sk-gpu"}, headers=auth)
+        assert stored.status_code == 204, stored.text
+        assert calls(picked, reranker) == [(path, "Bearer sk-gpu") for path in paths]
+
+        save({"search": {part: {"url": url} for part, url in typed_url.items()}})
+        overridden = calls(search_models.embeddings_config(), search_models.reranker_config())
+        assert overridden == [(path, "Bearer sk-search") for path in paths]
+    finally:
+        server.shutdown()
+        search_models._shutdown()

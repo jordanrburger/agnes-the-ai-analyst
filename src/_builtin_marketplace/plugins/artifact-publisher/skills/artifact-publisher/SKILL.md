@@ -789,6 +789,23 @@ the screenshots and read the findings.
   screen size can fail where another loaded. `live_data` is the page's own
   account of itself: it catches data that did not load, it never proves the
   numbers are right.
+- On an artifact with live data, always render with `trace=true` so you
+  check your own numbers before anyone reads them (`selector` narrows it to
+  one part of the page). Each viewport's `trace` lists every visible bound
+  number with what the screen showed and the server's own reading of that
+  cell for you: quote the counts of `verified`, `mismatch` and `unverified`,
+  and every `mismatch` with its query, field, key, the text shown and the
+  source value. A `mismatch` is a defect in your page: fix it (usually a
+  hard-coded number, a wrong row or column in the binding, or a wrong
+  format), publish again and render the new version. Only `verified` is
+  evidence. `unstable` means the data moved during the capture, so render
+  again. `unverified` with `styled_content`, `obscured` or `truncated_text`
+  means the page decorates, hides or clips that number: say so, and fix it
+  when the number should be readable. `unverified` because the result is
+  `expired` or not retained means the server could not read the source for
+  that number, not that it is wrong: say it was not checked. Numbers that are
+  not bound to a query are not in the trace at all; bind them (see the
+  artifact-live-data skill) instead of writing them by hand.
 - A screenshot does not guarantee quality. It is one browser at a few sizes:
   say what you saw, never that the page "looks right" everywhere.
 

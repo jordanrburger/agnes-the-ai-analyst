@@ -1,37 +1,13 @@
 import { AppLink } from '../../patterns/AppLink'
-import { Badge, Button, Select, type SelectItem } from '@keboola/design'
+import { Badge, Button } from '@keboola/design'
 import type { ReactNode } from 'react'
 import { FactList, IndexCardLink, StateView, type Column, type Fact } from '../../patterns'
 import { ProseBlock } from '../../patterns/ProseView'
 import { metricName } from './filter'
-import type { LayerMetric, LayerModel, LayerSort, LayerTab, LayerTerm } from './types'
+import type { LayerMetric, LayerModel, LayerTab, LayerTerm } from './types'
 import { StatusMark } from '../../patterns/StatusMark'
 import { useLookNext } from '../../patterns/look'
 import { pluralize } from '../../patterns/pluralize'
-
-const SORT_ITEMS: SelectItem[] = [
-  { value: 'name_asc', label: 'A → Z' },
-  { value: 'name_desc', label: 'Z → A' },
-]
-
-export function LayerSortControl({
-  value,
-  onChange,
-}: {
-  value: LayerSort
-  onChange: (sort: LayerSort) => void
-}) {
-  return (
-    <div className="tw:w-36">
-      <Select
-        aria-label={`Sort definitions ${SORT_ITEMS.find((item) => item.value === value)?.label ?? ''}`}
-        items={SORT_ITEMS}
-        value={value}
-        onValueChange={(next) => onChange(next === 'name_desc' ? 'name_desc' : 'name_asc')}
-      />
-    </div>
-  )
-}
 
 function modelCounts(m: LayerModel): string {
   const c = m.counts

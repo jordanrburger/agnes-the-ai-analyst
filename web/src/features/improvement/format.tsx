@@ -13,6 +13,7 @@ import { autopilotOn, HELD_FOR_PEOPLE } from './autopilot'
 import { itemPath } from './paths'
 import type { Domain, ProposalSummary } from './types'
 import { pluralize } from '../../patterns/pluralize'
+import { currentBrand } from '../../brand'
 
 type BadgeColor = ComponentProps<typeof Badge>['color']
 
@@ -349,7 +350,7 @@ export function nextStep(
   if (autopilotOn())
     return {
       label: HELD_FOR_PEOPLE,
-      detail: 'Agnes did not decide this one. Read the statement and approve or reject it.',
+      detail: `${currentBrand().full} did not decide this one. Read the statement and approve or reject it.`,
       action: { kind: 'approve', label: 'Approve' },
       obvious: true,
     }
