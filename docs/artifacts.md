@@ -4178,7 +4178,15 @@ outdated copy. With `search.reranker.*` set, the best `top_n` are
 re-ranked on their title and best section, plus the second-best section only when both
 together fit in `search.reranker.passage_chars` (default 1,200 characters, also the cap of
 each passage), all of them from artifacts the caller may read. Only the returned page is
-then fetched in full. Paging covers at most 200 results. Each row may carry `best_section {heading,
+then fetched in full. Paging covers at most 200 results. A next page (`offset` above 0) of the
+same query, filters and caller normally reuses the order the previous page computed, for up to two
+minutes, without embedding, candidate search or artifact re-ranking. The last eight such orders
+are kept per process, and none from a search whose ranking answered `partial` or whose configured
+re-ranker did not reorder it. A passage kept with an order is used only while the index still holds
+the same text for it and the artifact's home version, or the Page and its version, are current; the rows are read again under the
+caller's access, so one that is no longer readable drops out, and an artifact published in the
+meantime appears on the next new search. Re-ranker scores are kept per process for ten minutes by
+query and passage, so a repeated search does not send the same passages again. Each row may carry `best_section {heading,
 snippet, page_id, page_title}` (only when the section belongs to the head version the row
 shows; `page_id` and `page_title` are null for the home document, and a Page hit links to
 `/artifacts/<id>/pages/<page_id>`); such a row's
