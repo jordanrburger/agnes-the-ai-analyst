@@ -7,7 +7,7 @@ import type { ProposalSummary } from '../improvement/types'
 
 export const learnedChecksOn = (
   bootstrap: Pick<Bootstrap, 'switches' | 'nav'> | undefined,
-): boolean => bootstrap?.switches?.learned_check_results === true && !autopilotOn(bootstrap)
+): boolean => !autopilotOn(bootstrap)
 
 export function canOpenReview(bootstrap: Bootstrap | undefined): boolean {
   if (!bootstrap) return false

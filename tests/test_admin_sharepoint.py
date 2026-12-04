@@ -3911,7 +3911,7 @@ class TestExtractionRunDue:
         assert first.json()["dispatched"] == [conn_id]
 
         second = c.post(self.RUN_DUE, headers=_auth(seeded_app["admin_token"]))
-        assert second.status_code == 201, second.text
+        assert second.status_code == 200, second.text
         assert second.json()["dispatched"] == []
 
     def test_ignores_non_sharepoint_connections(self, seeded_app, monkeypatch):
@@ -5116,7 +5116,7 @@ class TestAclSiteGroupMap:
             json={"mapping": {"Owners": [group_b]}},
             headers=_auth(token),
         )
-        assert second.status_code == 201, second.text
+        assert second.status_code == 200, second.text
 
         from src.repositories import source_connections_repo
 

@@ -293,6 +293,7 @@ def test_only_the_active_sources_are_asked_and_each_answers_the_two_questions_it
     db_pg.dispose()
     db_pg.get_engine()
 
+    monkeypatch.setattr("app.instance_config.get_session_analysis_clustering_config", lambda: None)
     assert len(emb._source_repos()) == 2
 
     monkeypatch.setattr("src.knowledge_repository.settings.feature_enabled", lambda: True)

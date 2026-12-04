@@ -11,7 +11,6 @@ from app.instance_config import (
     get_session_analysis_taxonomy_config,
     get_value,
 )
-from app.switches import switch_value
 from connectors.llm.exceptions import LLMError
 from src.ingest.embeddings import builtin_model_name
 from src.observability.llm_context import llm_context
@@ -642,7 +641,7 @@ def _rebuild(payload: dict[str, Any], taxonomy: Any, run: dict[str, Any], extrac
 def _name_fit_checks(
     taxonomy: Any, topics: Any, run_id: str, queue: list[dict[str, Any]], policy: NamingPolicy
 ) -> list[dict[str, Any]]:
-    if not switch_value("session_topic_name_fit_check") or policy.max_name_fit_checks_per_run == 0:
+    if policy.max_name_fit_checks_per_run == 0:
         return []
     queued = {item["node_id"] for item in queue}
     chosen = select_name_fit_checks(

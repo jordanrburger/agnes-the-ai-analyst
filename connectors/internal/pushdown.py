@@ -10,11 +10,19 @@ from sqlglot import exp
 
 from src.sql_ident import quote_ident, quote_literal
 
+# A now()-relative lower bound on a timestamptz column is the same instant here and in DuckDB, which evaluates
+# now() later, so minutes cover the clock gap; literals, current_date and naive or date columns are read in a
+# session time zone this code does not know, and a now()-relative upper bound moves with the copy's duration.
 _SLACK = timedelta(days=2)
+_NOW_SLACK = timedelta(minutes=5)
+_DST_SHIFT = timedelta(hours=1)
+_CALENDAR_UNITS = frozenset({"day", "week", "month", "year"})
+_TIMESTAMPTZ = "timestamp with time zone"
 _MAX_IN_VALUES = 1000
 _SAFE_TEXT_RE = re.compile(r"^[^\x00%\\]{1,500}$")
-_TIME_TYPES = frozenset({"timestamp without time zone", "timestamp with time zone", "date"})
+_TIME_TYPES = frozenset({"timestamp without time zone", _TIMESTAMPTZ, "date"})
 _TEXT_TYPES = frozenset({"text", "character varying"})
+_NULL_CHECK_TYPES = _TEXT_TYPES | _TIME_TYPES | {"boolean"}
 _UNIT_SECONDS = {
     "microsecond": (1e-6, 1e-6),
     "millisecond": (1e-3, 1e-3),
@@ -53,6 +61,7 @@ class TimeBound:
     column: str
     low: datetime | None
     high: datetime | None
+    low_from_now: bool = False
 
 
 @dataclass(frozen=True)
@@ -61,7 +70,19 @@ class TextIn:
     values: tuple[str, ...]
 
 
-Pushed = TimeBound | TextIn
+@dataclass(frozen=True)
+class NullCheck:
+    column: str
+    is_null: bool
+
+
+@dataclass(frozen=True)
+class BoolIs:
+    column: str
+    value: bool
+
+
+Pushed = TimeBound | TextIn | NullCheck | BoolIs
 
 
 class _NotPushable(Exception):
@@ -112,12 +133,14 @@ def _filters_on(table: exp.Table) -> tuple[Pushed, ...]:
     select = holder.parent if isinstance(holder, (exp.From, exp.Join)) else None
     if not isinstance(select, exp.Select) or table.arg_key != "this":
         return ()
-    if not all(_plain_join(join) for join in select.args.get("joins") or ()):
+    joins = select.args.get("joins") or ()
+    if not all(_plain_join(join) for join in joins):
         return ()
     where = select.args.get("where")
     if where is None:
         return ()
-    sole = isinstance(holder, exp.From) and not select.args.get("joins")
+    sole = isinstance(holder, exp.From) and not joins
+    outer = any(join.args.get("side") for join in joins)
     output_names = {expression.alias.lower() for expression in select.expressions if expression.alias}
     owner = table.alias_or_name.lower()
     pushed = []
@@ -126,6 +149,8 @@ def _filters_on(table: exp.Table) -> tuple[Pushed, ...]:
             pushed.append(_pushed_conjunct(conjunct, owner, sole, output_names))
         except _UNPUSHABLE:
             continue
+    if outer:
+        pushed = [item for item in pushed if not (isinstance(item, NullCheck) and item.is_null)]
     return tuple(dict.fromkeys(pushed))
 
 
@@ -156,22 +181,39 @@ def _owned_column(node: exp.Expr, owner: str, sole: bool, output_names: set[str]
     return name if sole and name not in output_names else None
 
 
+def _required_column(node: exp.Expr, owner: str, sole: bool, output_names: set[str]) -> str:
+    column = _owned_column(node, owner, sole, output_names)
+    if column is None:
+        raise _NotPushable
+    return column
+
+
 def _pushed_conjunct(node: exp.Expr, owner: str, sole: bool, output_names: set[str]) -> Pushed:
+    negated = isinstance(node, exp.Not)
+    tested = node.this.unnest() if negated else node
+    if isinstance(tested, exp.Is) and isinstance(tested.expression, exp.Null):
+        return NullCheck(_required_column(tested.this, owner, sole, output_names), is_null=not negated)
+    if isinstance(tested, exp.Column):
+        return BoolIs(_required_column(tested, owner, sole, output_names), not negated)
+    if negated:
+        raise _NotPushable
+    if isinstance(node, exp.Is) and isinstance(node.expression, exp.Boolean):
+        return BoolIs(_required_column(node.this, owner, sole, output_names), node.expression.this)
     if isinstance(node, exp.Between):
-        column = _owned_column(node.this, owner, sole, output_names)
-        if column is None or node.args.get("symmetric"):
+        if node.args.get("symmetric"):
             raise _NotPushable
-        low, _ = _time_range(node.args["low"])
-        _, high = _time_range(node.args["high"])
-        return TimeBound(column, low - _SLACK, high + _SLACK)
+        low, _, low_from_now = _time_range(node.args["low"])
+        _, high, _ = _time_range(node.args["high"])
+        return TimeBound(_required_column(node.this, owner, sole, output_names), low, high, low_from_now)
     if isinstance(node, exp.In):
-        column = _owned_column(node.this, owner, sole, output_names)
-        if column is None or node.args.get("query") or node.args.get("unnest") or node.args.get("field"):
+        if node.args.get("query") or node.args.get("unnest") or node.args.get("field"):
             raise _NotPushable
         values = node.expressions
         if not values or len(values) > _MAX_IN_VALUES:
             raise _NotPushable
-        return TextIn(column, tuple(_text_value(value) for value in values))
+        return TextIn(
+            _required_column(node.this, owner, sole, output_names), tuple(_text_value(value) for value in values)
+        )
     operator = _COMPARISONS.get(type(node))
     if operator is None:
         raise _NotPushable
@@ -185,12 +227,13 @@ def _pushed_conjunct(node: exp.Expr, owner: str, sole: bool, output_names: set[s
         raise _NotPushable
     if operator == "=" and isinstance(other, exp.Literal) and other.is_string:
         return TextIn(column, (_text_value(other),))
-    low, high = _time_range(other)
-    low, high = low - _SLACK, high + _SLACK
+    if operator == "=" and isinstance(other, exp.Boolean):
+        return BoolIs(column, other.this)
+    low, high, from_now = _time_range(other)
     if operator == "=":
-        return TimeBound(column, low, high)
+        return TimeBound(column, low, high, from_now)
     if operator in (">", ">="):
-        return TimeBound(column, low, None)
+        return TimeBound(column, low, None, from_now)
     return TimeBound(column, None, high)
 
 
@@ -203,7 +246,7 @@ def _text_value(node: exp.Expr) -> str:
     return value
 
 
-def _time_range(node: exp.Expr) -> tuple[datetime, datetime]:
+def _time_range(node: exp.Expr) -> tuple[datetime, datetime, bool]:
     node = node.unnest()
     if isinstance(node, exp.Cast) and isinstance(node.this, exp.Literal) and node.this.is_string:
         if not node.to.is_type(*exp.DataType.TEMPORAL_TYPES):
@@ -211,16 +254,16 @@ def _time_range(node: exp.Expr) -> tuple[datetime, datetime]:
         node = node.this
     if isinstance(node, exp.Literal) and node.is_string:
         moment = _parsed_moment(node.this)
-        return moment, moment
+        return moment, moment, False
     if isinstance(node, (exp.CurrentTimestamp, exp.CurrentDate)) or _is_now_call(node):
         moment = datetime.now(UTC).replace(tzinfo=None)
-        return moment, moment
+        return moment, moment, not isinstance(node, exp.CurrentDate)
     if isinstance(node, (exp.Add, exp.Sub)):
-        low, high = _time_range(node.this)
+        low, high, from_now = _time_range(node.this)
         shortest, longest = _interval_span(node.expression)
         if isinstance(node, exp.Add):
-            return low + shortest, high + longest
-        return low - longest, high - shortest
+            return low + shortest, high + longest, from_now
+        return low - longest, high - shortest, from_now
     raise _NotPushable
 
 
@@ -249,19 +292,21 @@ def _interval_span(node: exp.Expr) -> tuple[timedelta, timedelta]:
         amount, unit_name = int(match.group(1)), match.group(2)
     else:
         amount, unit_name = int(amount_node.this), unit.name
-    shortest, longest = _unit_seconds(unit_name)
+    unit = _unit(unit_name)
+    shortest, longest = _UNIT_SECONDS[unit]
     ends = (timedelta(seconds=amount * shortest), timedelta(seconds=amount * longest))
-    return min(ends), max(ends)
+    shift = _DST_SHIFT if unit in _CALENDAR_UNITS else timedelta(0)
+    return min(ends) - shift, max(ends) + shift
 
 
-def _unit_seconds(name: str) -> tuple[float, float]:
+def _unit(name: str) -> str:
     unit = name.lower()
     unit = _UNIT_ALIASES.get(unit, unit)
     if unit not in _UNIT_SECONDS and unit.endswith("s"):
         unit = _UNIT_ALIASES.get(unit[:-1], unit[:-1])
     if unit not in _UNIT_SECONDS:
         raise _NotPushable
-    return _UNIT_SECONDS[unit]
+    return unit
 
 
 def narrowed_where(where_clause: str, pushed: Iterable[Pushed], column_types: Mapping[str, str]) -> str:
@@ -275,25 +320,41 @@ def narrowed_where(where_clause: str, pushed: Iterable[Pushed], column_types: Ma
 
 def _condition(item: Pushed, column_types: Mapping[str, str]) -> str | None:
     column_type = column_types.get(item.column)
+    if column_type is None:
+        return None
     column = quote_ident(item.column)
+    if isinstance(item, NullCheck):
+        if column_type not in _NULL_CHECK_TYPES:
+            return None
+        return f"{column} IS NULL" if item.is_null else f"{column} IS NOT NULL"
+    if isinstance(item, BoolIs):
+        return f"{column} = {'TRUE' if item.value else 'FALSE'}" if column_type == "boolean" else None
     if isinstance(item, TextIn) and column_type in _TEXT_TYPES:
         listed = ", ".join(quote_literal(value) for value in item.values)
         return f"{column} IN ({listed})"
     if column_type not in _TIME_TYPES:
         return None
+    try:
+        return _time_condition(column, item, column_type)
+    except (ValueError, OverflowError):
+        return None
+
+
+def _time_condition(column: str, item: TimeBound | TextIn, column_type: str) -> str:
     if isinstance(item, TextIn):
-        try:
-            moments = [_parsed_moment(value) for value in item.values]
-            item = TimeBound(item.column, min(moments) - _SLACK, max(moments) + _SLACK)
-        except (ValueError, OverflowError):
-            return None
+        moments = [_parsed_moment(value) for value in item.values]
+        item = TimeBound(item.column, min(moments), max(moments))
+    instant = column_type == _TIMESTAMPTZ
+    low_slack = _NOW_SLACK if item.low_from_now and instant else _SLACK
     bounds = []
     if item.low is not None:
-        bounds.append(f"{column} >= {_timestamp_literal(item.low)}")
+        bounds.append(f"{column} >= {_timestamp_literal(item.low - low_slack, instant)}")
     if item.high is not None:
-        bounds.append(f"{column} <= {_timestamp_literal(item.high)}")
+        bounds.append(f"{column} <= {_timestamp_literal(item.high + _SLACK, instant)}")
     return " AND ".join(bounds)
 
 
-def _timestamp_literal(moment: datetime) -> str:
+def _timestamp_literal(moment: datetime, instant: bool) -> str:
+    if instant:
+        return f"TIMESTAMP WITH TIME ZONE {quote_literal(moment.isoformat(sep=' ') + '+00:00')}"
     return f"TIMESTAMP {quote_literal(moment.isoformat(sep=' '))}"

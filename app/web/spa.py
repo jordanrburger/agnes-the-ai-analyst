@@ -69,7 +69,6 @@ from app.instance_config import (
     get_instance_theme,
     get_knowledge_digests_ui_enabled,
     get_knowledge_enabled,
-    get_learned_check_results_enabled,
     get_metric_governance_enabled,
     get_named_browse_destinations_enabled,
     get_news_enabled,
@@ -2407,7 +2406,6 @@ def build_bootstrap(
         "copilot_conversation_prewarm": copilot and early_admission_enabled(chat_config),
         "copilot_conversation_background_runs": copilot and background_runs_enabled(chat_config),
         "admin_apps_status_marks": get_admin_apps_status_marks_enabled(),
-        "learned_check_results": get_learned_check_results_enabled(),
         "watch_channel_edit": get_watch_channel_edit_enabled(),
         "simple_agents_list": get_simple_agents_list_enabled(),
         "agent_topics": agent_topics_nav_enabled(raw_user),
@@ -2517,19 +2515,15 @@ def _memory_review_roles(user: dict[str, Any]) -> dict[str, Any]:
         "questions": _memory_question_reader_visible(user),
         "curated_domain_ids": sorted(curated_domain_ids(user) or []),
     }
-    if switch_value("memory_team_hint_scope"):
-        roles["team_hint"] = True
     if _cant_answer_reports_available():
         roles["data_requests"] = True
-    if _corporate_memory_available() and switch_value("memory_curator_routing"):
+    if _corporate_memory_available():
+        from src.semantic.effective import annotations_enabled
+
         roles["curator_routing"] = True
-    if _corporate_memory_available() and switch_value("memory_business_owner_routing"):
         roles["business_owner_routing"] = True
         if _decision_owner_reads_questions(user):
             roles["decision_owner"] = True
-    if _corporate_memory_available() and switch_value("memory_question_decide"):
-        from src.semantic.effective import annotations_enabled
-
         roles["question_decide"] = True
         roles["metric_notes"] = bool(annotations_enabled())
     if not _topic_findings_available():

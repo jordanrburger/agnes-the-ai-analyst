@@ -130,3 +130,27 @@ export const WithoutTile: Story = {
     </div>
   ),
 }
+
+export const RowWithWrappedLines: Story = {
+  parameters: {
+    docs: {
+      description: {
+        story:
+          'In a table row the title and the second line are one line each by default. `titleLines` and `metaLines` let them wrap up to that many lines before they are cut, for a long name or a list of values on a phone.',
+      },
+    },
+  },
+  args: {
+    kind: undefined,
+    href: undefined,
+    title: 'A connector with a very long name that keeps going to show how the list wraps',
+    meta: 'one.example.com, two.example.com, three.example.com and 1 more domain, all listed in Edit',
+    titleLines: 3,
+    metaLines: 4,
+  },
+  render: (args) => (
+    <div style={{ maxWidth: 240 }}>
+      <ResourceName {...args} />
+    </div>
+  ),
+}

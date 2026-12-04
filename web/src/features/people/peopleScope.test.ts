@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { chartScope, effectiveHighlights, listScope } from './peopleScope'
+import { chartScope, effectiveHighlights, listScope, peopleTabHref } from './peopleScope'
 
 const mine = { path: 'Sales / EMEA', pending: false }
 const nobody = { path: undefined, pending: false }
@@ -70,5 +70,23 @@ describe('what Who and Light up ask the list for', () => {
     })
     expect(listScope({ hl: 'fixing' }, { isAdmin: true, mine }).clients).toEqual(['fixing'])
     expect(listScope({ hl: 'fixing' }, { isAdmin: false, mine }).clients).toEqual([])
+  })
+})
+
+describe('where the People tabs lead', () => {
+  const params = (href: string) => new URLSearchParams(href.split('?')[1])
+
+  it('opens a saved Whole tree branch from its start, without the person Team was showing', () => {
+    const fromTeam = {
+      from: 'lead@example.com',
+      focus: 'other@example.com',
+      shape: 'team' as const,
+    }
+    const tree = params(peopleTabHref(fromTeam, 'tree', false, false))
+    expect(tree.get('from')).toBe('lead@example.com')
+    expect(tree.get('focus')).toBeNull()
+    expect(tree.get('shape')).toBe('tree')
+    const team = params(peopleTabHref({ focus: 'other@example.com' }, 'tree', false, false))
+    expect(team.get('focus')).toBe('other@example.com')
   })
 })

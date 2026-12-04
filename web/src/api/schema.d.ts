@@ -45963,7 +45963,6 @@ export interface components {
             question_decide?: boolean | null;
             questions?: boolean | null;
             skill_proposals?: boolean | null;
-            team_hint?: boolean | null;
             topic_findings?: boolean | null;
         };
         MemoryRevisionOut: {

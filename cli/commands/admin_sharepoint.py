@@ -895,7 +895,7 @@ def certificate_generate(
         _fail(resp, sharepoint_connection_not_found_hint(connection_id) if resp.status_code == 404 else None)
     body = resp.json()
     target = out or Path(body.get("filename") or f"agnes-sharepoint-{connection_id}.cer")
-    target.write_text(body["certificate_pem"])
+    target.write_text(body["certificate_pem"], encoding="utf-8")
     if as_json:
         typer.echo(json.dumps({**body, "written_to": str(target)}, indent=2))
         return
@@ -925,7 +925,7 @@ def certificate_download(
         typer.echo(f"No certificate to download: {body.get('reason') or 'none stored'}.", err=True)
         raise typer.Exit(1)
     target = out or Path(body.get("filename") or f"agnes-sharepoint-{connection_id}.cer")
-    target.write_text(cert["certificate_pem"])
+    target.write_text(cert["certificate_pem"], encoding="utf-8")
     if as_json:
         typer.echo(json.dumps({**body, "written_to": str(target)}, indent=2))
         return

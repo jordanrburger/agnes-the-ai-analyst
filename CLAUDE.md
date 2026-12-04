@@ -61,9 +61,9 @@ structure (a type, a guard in CI) before it becomes another rule —
    posture, so access and audit coverage are decided per route — `tests/test_route_auth_guard.py`,
    `tests/test_audit_catalog.py`, `tests/test_audit_route_posture.py`, `tests/test_audit_read_posture.py` ·
    [`agnes-rbac`](.claude/skills/agnes-rbac/SKILL.md), [`audit.md`](.claude/skills/agnes-conventions/references/audit.md).
-8. **Coupled surfaces change together** (DuckDB↔Postgres pairs, REST × CLI ×
-   MCP, docs, smoke), per the sync-map, because a half-changed surface ships a
-   silent gap — `scripts/verify_syncmap.py` plus review · [`CONTRIBUTING.md`](CONTRIBUTING.md#sync-map).
+8. **Coupled surfaces change together** (DuckDB↔PG pairs, REST × CLI × MCP,
+   docs, smoke, `tests/remote`), per the sync-map, since a half-changed surface
+   ships a gap — `scripts/verify_syncmap.py` plus review · [`CONTRIBUTING.md`](CONTRIBUTING.md#sync-map).
 9. **Nothing customer-specific in shipped files.** Everything `.dockerignore`
    keeps reaches every customer, including this file — review by
    `agnes-reviewer-rules` · [`CONTRIBUTING.md`](CONTRIBUTING.md#shipped-content).

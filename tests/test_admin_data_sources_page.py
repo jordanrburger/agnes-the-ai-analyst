@@ -931,6 +931,8 @@ class TestDataSourcesOverviewEndpoint:
                 "expires_in_days": None,
                 "status": "expired",
                 "metadata_reason": None,
+                "certificate_pem": None,
+                "filename": None,
             },
             "last_run": None,
         }

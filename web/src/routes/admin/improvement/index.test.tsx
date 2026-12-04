@@ -123,8 +123,12 @@ describe('/admin/improvement', () => {
         'GET /api/memory/proposals': () =>
           json({
             proposals: [
-              proposal({ can_decide: false }),
-              proposal({ id: 'prop_2', title: 'Fiscal year' }),
+              proposal({ can_decide: false, evaluation: { status: 'verified', reason: null } }),
+              proposal({
+                id: 'prop_2',
+                title: 'Fiscal year',
+                evaluation: { status: 'verified', reason: null },
+              }),
             ],
           }),
       },
@@ -191,29 +195,6 @@ describe('/admin/improvement', () => {
       .map((link) => link.textContent)
     expect(titles).toEqual(['Passed', 'Net revenue · description', 'Queued', 'Not mine'])
     expect(screen.queryByRole('button', { name: 'Approve Not mine' })).not.toBeInTheDocument()
-  })
-
-  it('asks for confirmation before approving a proposal whose checks failed', async () => {
-    const failedChecks = proposal({
-      status: 'unverified',
-      evaluation: {
-        status: 'unverified',
-        reason: 'no_lift',
-        baseline_rate: 0.5,
-        candidate_rate: 0.5,
-        finished_at: null,
-      },
-    })
-    renderAt(
-      '/admin/improvement',
-      { 'GET /api/memory/proposals': () => json({ proposals: [failedChecks] }) },
-      { isAdmin: false },
-    )
-    const user = userEvent.setup()
-    await user.click(await screen.findByRole('button', { name: 'Approve Bench' }))
-    const dialog = within(screen.getByRole('dialog'))
-    expect(dialog.getByText(/The checks say it does not help/)).toBeInTheDocument()
-    expect(dialog.getByRole('button', { name: 'Approve anyway' })).toBeInTheDocument()
   })
 
   it('shows the true total on the tab and loads the rest of a decided view page by page', async () => {

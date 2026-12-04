@@ -39546,7 +39546,7 @@
       "BrainUseSummary": {
         "properties": {
           "analysed": {
-            "description": "Conversations analysed while the brain_use_metric switch was on.",
+            "description": "Conversations judged for Brain use.",
             "title": "Analysed",
             "type": "integer"
           },
@@ -68410,7 +68410,7 @@
                 "type": "null"
               }
             ],
-            "description": "The curator who asked the domain's Decision Owners to decide this, with their reason in `context`; such requests list first for the Decision Owners while business-owner routing is on.",
+            "description": "The curator who asked the domain's Decision Owners to decide this, with their reason in `context`; such requests list first for the Decision Owners.",
             "title": "Passed By"
           },
           "pending_decision_id": {
@@ -111907,7 +111907,7 @@
                 "type": "null"
               }
             ],
-            "description": "Set once a curator asked the Decision Owners of the proposal's domains to decide it, with their reason. A Decision Owner of every one of its domains may then approve or reject it, and it is never approved automatically. Only while business-owner routing (`memory_business_owner_routing`) is on."
+            "description": "Set once a curator asked the Decision Owners of the proposal's domains to decide it, with their reason. A Decision Owner of every one of its domains may then approve or reject it, and it is never approved automatically."
           },
           "policy_decision": {
             "anyOf": [
@@ -111973,7 +111973,7 @@
           },
           "single_person_org_wide": {
             "default": false,
-            "description": "An open memory proposal that would reach everyone on evidence from one person. Always false while `memory_team_hint_scope` is off.",
+            "description": "An open memory proposal that would reach everyone on evidence from one person.",
             "title": "Single Person Org Wide",
             "type": "boolean"
           },
@@ -112043,7 +112043,7 @@
             "title": "Target Scope"
           },
           "team_hint_choices": {
-            "description": "For an open proposal hinted as one team's knowledge whose author is in several groups: those groups, each a scope the reviewer may choose instead of everyone. Empty while `memory_team_hint_scope` is off.",
+            "description": "For an open proposal hinted as one team's knowledge whose author is in several groups: those groups, each a scope the reviewer may choose instead of everyone.",
             "items": {
               "$ref": "#/components/schemas/TeamHintGroupOut"
             },
@@ -112059,7 +112059,7 @@
                 "type": "null"
               }
             ],
-            "description": "The group a proposal hinted as one team's knowledge was kept to: the author's only group, or, when the author is in several, the one of them granted the proposal's memory domain (see `reason`). Null while the `memory_team_hint_scope` switch is off."
+            "description": "The group a proposal hinted as one team's knowledge was kept to: the author's only group, or, when the author is in several, the one of them granted the proposal's memory domain (see `reason`)."
           },
           "title": {
             "title": "Title",
@@ -112425,7 +112425,7 @@
                 "type": "null"
               }
             ],
-            "description": "Set once a curator asked the Decision Owners of the proposal's domains to decide it, with their reason. A Decision Owner of every one of its domains may then approve or reject it, and it is never approved automatically. Only while business-owner routing (`memory_business_owner_routing`) is on."
+            "description": "Set once a curator asked the Decision Owners of the proposal's domains to decide it, with their reason. A Decision Owner of every one of its domains may then approve or reject it, and it is never approved automatically."
           },
           "policy_decision": {
             "anyOf": [
@@ -112491,7 +112491,7 @@
           },
           "single_person_org_wide": {
             "default": false,
-            "description": "An open memory proposal that would reach everyone on evidence from one person. Always false while `memory_team_hint_scope` is off.",
+            "description": "An open memory proposal that would reach everyone on evidence from one person.",
             "title": "Single Person Org Wide",
             "type": "boolean"
           },
@@ -112561,7 +112561,7 @@
             "title": "Target Scope"
           },
           "team_hint_choices": {
-            "description": "For an open proposal hinted as one team's knowledge whose author is in several groups: those groups, each a scope the reviewer may choose instead of everyone. Empty while `memory_team_hint_scope` is off.",
+            "description": "For an open proposal hinted as one team's knowledge whose author is in several groups: those groups, each a scope the reviewer may choose instead of everyone.",
             "items": {
               "$ref": "#/components/schemas/TeamHintGroupOut"
             },
@@ -112577,7 +112577,7 @@
                 "type": "null"
               }
             ],
-            "description": "The group a proposal hinted as one team's knowledge was kept to: the author's only group, or, when the author is in several, the one of them granted the proposal's memory domain (see `reason`). Null while the `memory_team_hint_scope` switch is off."
+            "description": "The group a proposal hinted as one team's knowledge was kept to: the author's only group, or, when the author is in several, the one of them granted the proposal's memory domain (see `reason`)."
           },
           "title": {
             "title": "Title",
@@ -113215,17 +113215,6 @@
               }
             ],
             "title": "Skill Proposals"
-          },
-          "team_hint": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Team Hint"
           },
           "topic_findings": {
             "anyOf": [
@@ -123112,7 +123101,7 @@
                 "type": "null"
               }
             ],
-            "description": "Who asked, while deciding in place (`memory_question_decide`) is on: each person the viewer may see with how many times and when they first and last asked, most times first."
+            "description": "Who asked: each person the viewer may see with how many times and when they first and last asked, most times first."
           },
           "conversations": {
             "items": {
@@ -123467,13 +123456,13 @@
           },
           "domain_confident": {
             "default": false,
-            "description": "True when the suggested domain clears the confidence bar: it comes from source gaps in the same conversations whose domain a person set, or the wording covers at least `corporate_memory_v2.question_domain_coverage` of a domain's words and scores `question_domain_margin` times the runner-up. While question routing is on (`memory_question_routing`), such a domain reaches its curators without an admin confirming it, until one of them says Not me to the question.",
+            "description": "True when the suggested domain clears the confidence bar: it comes from source gaps in the same conversations whose domain a person set, or the wording covers at least `corporate_memory_v2.question_domain_coverage` of a domain's words and scores `question_domain_margin` times the runner-up. Such a domain reaches its curators without an admin confirming it, until one of them says Not me to the question.",
             "title": "Domain Confident",
             "type": "boolean"
           },
           "domain_suggested": {
             "default": false,
-            "description": "True when no admin set `domain` and it was suggested from the source gaps found in the same conversations or from the wording of the domain and its knowledge. Only while curator routing is on.",
+            "description": "True when no admin set `domain` and it was suggested from the source gaps found in the same conversations or from the wording of the domain and its knowledge.",
             "title": "Domain Suggested",
             "type": "boolean"
           },
@@ -123501,7 +123490,7 @@
           },
           "is_question": {
             "default": true,
-            "description": "False when every wording states that something is missing rather than asks. Such entries are left out of the curated list and the open count while curator routing is on.",
+            "description": "False when every wording states that something is missing rather than asks. Such entries are left out of the curated list and the open count.",
             "title": "Is Question",
             "type": "boolean"
           },
@@ -123517,7 +123506,7 @@
             "title": "Last Seen At"
           },
           "linked_gaps": {
-            "description": "Open source gaps found in the same conversations or worded alike, which would answer it. Only while curator routing is on.",
+            "description": "Open source gaps found in the same conversations or worded alike, which would answer it.",
             "items": {
               "$ref": "#/components/schemas/OpenQuestionGapOut"
             },
@@ -131502,7 +131491,7 @@
                 "type": "null"
               }
             ],
-            "description": "Asks to the person most likely to know an open question, over the last 7 days whatever `days` is. Null while `memory_question_routing` is off."
+            "description": "Asks to the person most likely to know an open question, over the last 7 days whatever `days` is. Null while `corporate_memory_v2` is off."
           },
           "question_offers": {
             "anyOf": [
@@ -131513,7 +131502,7 @@
                 "type": "null"
               }
             ],
-            "description": "Open knowledge questions offered in chat in the window and what became of them; null while the memory_question_offers switch is off."
+            "description": "Open knowledge questions offered in chat in the window and what became of them; null while corporate memory is off or chat user memory is unavailable."
           },
           "reread_evidence": {
             "anyOf": [
@@ -134816,7 +134805,7 @@
                 "type": "null"
               }
             ],
-            "description": "Added to the extraction prompt, for conversations that received a Brain definition, while the brain_use_metric switch is on.",
+            "description": "Added to the extraction prompt for conversations that received a Brain definition.",
             "title": "Brain Use Section"
           },
           "failure_types": {
@@ -137111,7 +137100,7 @@
           },
           "can_ask_decision_owners": {
             "default": false,
-            "description": "Whether you may ask the Decision Owners of the question's domain to decide it (`POST /api/memory/question-asks/{ask_id}/decision-owners`): you curate its domain, the ask waits for you, and business-owner routing and company decisions are on.",
+            "description": "Whether you may ask the Decision Owners of the question's domain to decide it (`POST /api/memory/question-asks/{ask_id}/decision-owners`): you curate its domain, the ask waits for you, and company decisions are on.",
             "title": "Can Ask Decision Owners",
             "type": "boolean"
           },
@@ -137233,7 +137222,7 @@
           },
           "can_ask_decision_owners": {
             "default": false,
-            "description": "Whether you may ask the Decision Owners of the question's domain to decide it (`POST /api/memory/question-asks/{ask_id}/decision-owners`): you curate its domain, the ask waits for you, and business-owner routing and company decisions are on.",
+            "description": "Whether you may ask the Decision Owners of the question's domain to decide it (`POST /api/memory/question-asks/{ask_id}/decision-owners`): you curate its domain, the ask waits for you, and company decisions are on.",
             "title": "Can Ask Decision Owners",
             "type": "boolean"
           },
@@ -137347,7 +137336,7 @@
           },
           "escalated": {
             "default": 0,
-            "description": "Inbox asks a curator passed to the domain's Decision Owners as a Decision Request in the last 7 days, while `memory_business_owner_routing` is on.",
+            "description": "Inbox asks a curator passed to the domain's Decision Owners as a Decision Request in the last 7 days.",
             "title": "Escalated",
             "type": "integer"
           },
@@ -159126,7 +159115,7 @@
                 "type": "null"
               }
             ],
-            "description": "Brain definitions used and accepted. Null while the brain_use_metric switch is off and no conversation was judged."
+            "description": "Brain definitions used and accepted. Null while no conversation was judged."
           },
           "by_agent": {
             "default": [],
@@ -238207,7 +238196,7 @@
     },
     "/api/admin/session-analysis/taxonomy/findings": {
       "get": {
-        "description": "Topic Findings, newest first: Conversation Topics and Categories with low success, recurring missing knowledge or repeated teaching, and agents with low success.\n\nA daily job evaluates every active Topic and Category over a trailing\nwindow and records at most one open finding per node and kind. While the\n`agent_instruction_proposals` switch is on it also evaluates every named\nagent against the rest of the instance on the same Topics, records at\nmost one open agent finding per agent, and keeps its `qualification` for\nan Instruction Proposal current; while that switch is off agent findings\nare left out. A finding resolves itself once its condition has stayed\nclear for a full window; it never changes anything by itself. `evidence`\nnames sample conversations by key, so this read is audited. Answers\n`404` while session analysis is off.",
+        "description": "Topic Findings, newest first: Conversation Topics and Categories with low success, recurring missing knowledge or repeated teaching, and agents with low success.\n\nA daily job evaluates every active Topic and Category over a trailing\nwindow and records at most one open finding per node and kind. It also\nevaluates every named agent against the rest of the instance on the same\nTopics, records at most one open agent finding per agent, and keeps its\n`qualification` for an Instruction Proposal current. A finding resolves itself once its condition has stayed\nclear for a full window; it never changes anything by itself. `evidence`\nnames sample conversations by key, so this read is audited. Agent findings\nare left out for a caller without Transcript access. Answers `404` while\nsession analysis is off.",
         "operationId": "list_findings_api_admin_session_analysis_taxonomy_findings_get",
         "parameters": [
           {
@@ -238390,7 +238379,7 @@
     },
     "/api/admin/session-analysis/taxonomy/findings/{finding_id}/dismiss": {
       "post": {
-        "description": "Dismiss an open or acted-on finding.\n\nIt stops flagging its node or agent. The same node or agent and kind are\nflagged again only after the condition has stayed clear for a full window\nand then returns. An agent finding answers `404` while the\n`agent_instruction_proposals` switch is off.",
+        "description": "Dismiss an open or acted-on finding.\n\nIt stops flagging its node or agent. The same node or agent and kind are\nflagged again only after the condition has stayed clear for a full window\nand then returns. An agent finding answers `404` to a caller without\nTranscript access.",
         "operationId": "dismiss_finding_api_admin_session_analysis_taxonomy_findings__finding_id__dismiss_post",
         "parameters": [
           {
@@ -275874,7 +275863,7 @@
     },
     "/api/chat/{chat_id}/question-offer": {
       "get": {
-        "description": "The open knowledge question offered in the caller's own conversation, if one was. `offer` is null when none\nwas. Needs `memory_question_offers` on (`404 question_offers_disabled` otherwise).",
+        "description": "The open knowledge question offered in the caller's own conversation, if one was. `offer` is null when none\nwas. Needs corporate memory (`corporate_memory_v2`) on and chat user memory available\n(`404 question_offers_disabled` otherwise).",
         "operationId": "get_question_offer_api_chat__chat_id__question_offer_get",
         "parameters": [
           {
@@ -307248,7 +307237,7 @@
     },
     "/api/memory/curated-questions": {
       "get": {
-        "description": "The open knowledge questions in the domains you curate, for reading: an admin who may read conversation\ntranscripts sees every question that has a domain, any other caller only the domains their curation grants name\n(curators already read their domains' conversation evidence). Same rows as `GET /api/memory/open-questions` without the conversations they came from (`samples` is\nempty) and without merge suggestions; answering, dismissing and every other change stay admin-only. A question\nwith no domain set by an admin is not listed (a suggested domain does not count unless question asks are on and\nit clears the confidence bar, `domain_confident`), and while curator routing is\non an entry that is not a question is left out. While business-owner routing is on\n(`memory_business_owner_routing`), a Decision Owner also sees the questions of the domains they hold decision\nrights on, limited to the questions that reach them. Needs a curation grant or, with business-owner routing on,\ndecision rights (`403 not_a_curator`).",
+        "description": "The open knowledge questions in the domains you curate, for reading: an admin who may read conversation\ntranscripts sees every question that has a domain, any other caller only the domains their curation grants name\n(curators already read their domains' conversation evidence). Same rows as `GET /api/memory/open-questions` without the conversations they came from (`samples` is\nempty) and without merge suggestions; answering, dismissing and every other change stay admin-only. A question\nwith no domain set by an admin is not listed (a suggested domain does not count unless it clears the confidence\nbar, `domain_confident`), and an entry that is not a question is left out. A Decision Owner also sees the\nquestions of the domains they hold decision rights on, limited to the questions that reach them. Needs a\ncuration grant or decision rights (`403 not_a_curator`).",
         "operationId": "list_curated_open_questions_api_memory_curated_questions_get",
         "parameters": [
           {
@@ -307535,7 +307524,7 @@
     },
     "/api/memory/improvements": {
       "get": {
-        "description": "The Improvement Summary: what was improved in a period, for release notes. Admin only.\n\nCompany decisions confirmed in the period, company-wide memory items and semantic-layer proposals approved in\nit (most supported first), and open knowledge questions answered or decided in it with how many people asked\n(most first). A question whose wording names a person, pay, health, a client or another sensitive subject is\ncounted in `questions_not_listed` instead of listed. At most 100 of each. `markdown` is the same summary ready\nto paste. Admins with transcript access only, like the open questions it lists. The period is at most 92 days (`422 period_too_long`, `422 empty_period`). `404 not_found` while\ndeciding in place (`memory_question_decide`) is off.",
+        "description": "The Improvement Summary: what was improved in a period, for release notes. Admin only.\n\nCompany decisions confirmed in the period, company-wide memory items and semantic-layer proposals approved in\nit (most supported first), and open knowledge questions answered or decided in it with how many people asked\n(most first). A question whose wording names a person, pay, health, a client or another sensitive subject is\ncounted in `questions_not_listed` instead of listed. At most 100 of each. `markdown` is the same summary ready\nto paste. Admins with transcript access only, like the open questions it lists. The period is at most 92 days (`422 period_too_long`, `422 empty_period`). `404 not_found` while\ncorporate memory (`corporate_memory_v2`) is off.",
         "operationId": "get_memory_improvements_api_memory_improvements_get",
         "parameters": [
           {
@@ -308011,7 +308000,7 @@
     },
     "/api/memory/open-questions": {
       "get": {
-        "description": "Open knowledge questions: what people needed the organisation to have decided, and it had not.\n\nOne row per group of paraphrased questions, most people first. A question gathers the `knowledge_missing`\nmemory signals whose wording matches once case and spacing are ignored; questions join one group when their\nconversations share a dominant Conversation Topic and their wording overlaps, or when an admin merged them, and\nleave it when an admin splits one out. `wordings` lists every question in the group with its own counts; the\ngroup's `signals`, `distinct_users` and `conversations` count them together, and `question_id` and `subject`\nare the most-asked wording's. Answering, dismissing or deciding a group closes every question in it, and a\nlater paraphrase joins the closed group. A closed group is open again (`reopened`) when a conversation no\ndecision considered asks one of its questions after the decision. `domain` is the group's owning domain with\nthe people who hold decision rights on it. On an open group, `suggested_merges` names the other open groups\nworded alike that were not grouped, also across Conversation Topics (sharing at least two content words\nand 60% of the shorter wording's, and neither negated where the other is not), at most six, closest\nfirst, then the open groups close in meaning (a stored bge-m3 embedding at cosine 0.75\nor more), for an admin to merge; nothing is merged until they do. While curator routing is on\n(`memory_curator_routing`), groups sort by distinct people, then conversations, then the longest waiting;\n`suggested_merges` names every other open group in the same cluster of alike wordings, then those close in\nmeaning; a group with no domain\nset gets a suggested one (`domain_suggested`); `is_question` is false for an entry that states something is\nmissing rather than asks; and `linked_gaps` names the open source gaps that would answer it. Pass\n`include_decided=true` to list answered, dismissed and decided groups too. `total` counts every matching group\nbefore `limit`, so a caller can tell a full page from the whole list. A decided group names the company decision that answered it (`decision_id`, `decision_title`).\nAdmin only.",
+        "description": "Open knowledge questions: what people needed the organisation to have decided, and it had not.\n\nOne row per group of paraphrased questions, most people first. A question gathers the `knowledge_missing`\nmemory signals whose wording matches once case and spacing are ignored; questions join one group when their\nconversations share a dominant Conversation Topic and their wording overlaps, or when an admin merged them, and\nleave it when an admin splits one out. `wordings` lists every question in the group with its own counts; the\ngroup's `signals`, `distinct_users` and `conversations` count them together, and `question_id` and `subject`\nare the most-asked wording's. Answering, dismissing or deciding a group closes every question in it, and a\nlater paraphrase joins the closed group. A closed group is open again (`reopened`) when a conversation no\ndecision considered asks one of its questions after the decision. `domain` is the group's owning domain with\nthe people who hold decision rights on it. On an open group, `suggested_merges` names the other open groups\nworded alike that were not grouped, also across Conversation Topics (sharing at least two content words\nand 60% of the shorter wording's, and neither negated where the other is not), at most six, closest\nfirst, then the open groups close in meaning (a stored bge-m3 embedding at cosine 0.75\nor more), for an admin to merge; nothing is merged until they do. Groups sort\nby distinct people, then conversations, then the longest waiting;\n`suggested_merges` names every other open group in the same cluster of alike wordings, then those close in\nmeaning; a group with no domain\nset gets a suggested one (`domain_suggested`); `is_question` is false for an entry that states something is\nmissing rather than asks; and `linked_gaps` names the open source gaps that would answer it. Pass\n`include_decided=true` to list answered, dismissed and decided groups too. `total` counts every matching group\nbefore `limit`, so a caller can tell a full page from the whole list. A decided group names the company decision that answered it (`decision_id`, `decision_title`).\nAdmin only.",
         "operationId": "list_memory_open_questions_api_memory_open_questions_get",
         "parameters": [
           {
@@ -308089,7 +308078,7 @@
     },
     "/api/memory/open-questions/domain-confirmations": {
       "post": {
-        "description": "Confirm the suggested domain of each listed open knowledge question's group, so its curators see it.\n\nA group with no domain set takes the domain suggested for it (`domain_suggested`); a group that already has a\ndomain or has no suggestion is left as it is. `confirmed` counts the groups that took their suggestion. Admin\nonly. `404 question_not_found` when none of the ids is known; `404 not_found` while curator routing\n(`memory_curator_routing`) is off.",
+        "description": "Confirm the suggested domain of each listed open knowledge question's group, so its curators see it.\n\nA group with no domain set takes the domain suggested for it (`domain_suggested`); a group that already has a\ndomain or has no suggestion is left as it is. `confirmed` counts the groups that took their suggestion. Admin\nonly. `404 question_not_found` when none of the ids is known; `404 not_found` while company memory\n(`corporate_memory_v2`) is off.",
         "operationId": "confirm_memory_open_question_domains_api_memory_open_questions_domain_confirmations_post",
         "parameters": [
           {
@@ -308567,7 +308556,7 @@
     },
     "/api/memory/open-questions/{question_id}/draft": {
       "post": {
-        "description": "Ask Agnes to draft an answer to an open knowledge question, with the destination it suggests. Admin only.\n\nOne model call reads only the group's wordings, its Conversation Topics, its domain and how many people asked;\nno conversation text is sent; its cost is recorded under purpose `open_question_draft` for the caller, who\nmay draft 20 times an hour (`429 rate_limited`). `destination` is `decision` for a business call or rule, `metric` for how a\nnumber is defined and `memory` for a fact, with a one-sentence `reason`; the admin still picks. Nothing is\nstored. On no configured model or a failed call `answer` is null and `failure` says why. `409 question_decided`\nfor a closed question. `404 not_found` while deciding in place (`memory_question_decide`) is off.",
+        "description": "Ask Agnes to draft an answer to an open knowledge question, with the destination it suggests. Admin only.\n\nOne model call reads only the group's wordings, its Conversation Topics, its domain and how many people asked;\nno conversation text is sent; its cost is recorded under purpose `open_question_draft` for the caller, who\nmay draft 20 times an hour (`429 rate_limited`). `destination` is `decision` for a business call or rule, `metric` for how a\nnumber is defined and `memory` for a fact, with a one-sentence `reason`; the admin still picks. Nothing is\nstored. On no configured model or a failed call `answer` is null and `failure` says why. `409 question_decided`\nfor a closed question. `404 not_found` while corporate memory (`corporate_memory_v2`) is off.",
         "operationId": "draft_memory_open_question_answer_api_memory_open_questions__question_id__draft_post",
         "parameters": [
           {
@@ -308632,7 +308621,7 @@
     },
     "/api/memory/open-questions/{question_id}/resolution": {
       "post": {
-        "description": "Decide an open knowledge question in one step and tell the people who asked. Admin only.\n\n`target` says where the approved `text` goes. `memory`: the answer path, a memory signal that reaches review as\na proposal with its checks. `decision`: a company decision in the caller's name in the question's domain\n(`title` defaults to the question), which closes the question as decided; it needs decision rights on that\ndomain (`403 decision_rights_required`). `metric`: a note appended to the existing metric at `metric_address`,\nproposed for semantic review (`409 feature_disabled` while annotations are off), and the question closes as\nanswered. For `decision` and `metric`, every person who asked, except the caller, is notified now with their own\nwording when they can see the result; `notified` counts them. For `memory` nobody is notified yet: the askers are\ntold when the proposal is applied, by a reviewer or by policy, and never if it is rejected. `409 question_decided` for a closed question or one being decided at the same\nmoment. `404 not_found` while deciding in place (`memory_question_decide`) is off.",
+        "description": "Decide an open knowledge question in one step and tell the people who asked. Admin only.\n\n`target` says where the approved `text` goes. `memory`: the answer path, a memory signal that reaches review as\na proposal with its checks. `decision`: a company decision in the caller's name in the question's domain\n(`title` defaults to the question), which closes the question as decided; it needs decision rights on that\ndomain (`403 decision_rights_required`). `metric`: a note appended to the existing metric at `metric_address`,\nproposed for semantic review (`409 feature_disabled` while annotations are off), and the question closes as\nanswered. For `decision` and `metric`, every person who asked, except the caller, is notified now with their own\nwording when they can see the result; `notified` counts them. For `memory` nobody is notified yet: the askers are\ntold when the proposal is applied, by a reviewer or by policy, and never if it is rejected. `409 question_decided` for a closed question or one being decided at the same\nmoment. `404 not_found` while corporate memory (`corporate_memory_v2`) is off.",
         "operationId": "resolve_memory_open_question_api_memory_open_questions__question_id__resolution_post",
         "parameters": [
           {
@@ -308884,7 +308873,7 @@
     },
     "/api/memory/owner-digest": {
       "get": {
-        "description": "What waits on you as an owner of a memory domain, passed-on items first, then the most asked and the oldest:\nthe open questions you were asked, the memory proposals you may decide and the open Decision Requests for the\ndomains you hold decision rights on. The same list as your Owner digest notification, read now. Only your own\nitems; `404 not_found` while business-owner routing (`memory_business_owner_routing`) is off.",
+        "description": "What waits on you as an owner of a memory domain, passed-on items first, then the most asked and the oldest:\nthe open questions you were asked, the memory proposals you may decide and the open Decision Requests for the\ndomains you hold decision rights on. The same list as your Owner digest notification, read now. Only your own\nitems; `404 not_found` while corporate memory (`corporate_memory_v2`) is off.",
         "operationId": "get_my_owner_digest_api_memory_owner_digest_get",
         "parameters": [
           {
@@ -309289,7 +309278,7 @@
         ]
       },
       "patch": {
-        "description": "Approve (optionally with edits) or reject a memory proposal. Approval applies it to the item store.\n\nA curator rejects only a proposal whose domains are all domains they curate. A curator approves only when they\nalso curate every domain the approval touches: the domains after any edit, and the current domains of the\nitem it updates or retires and of every item a conflict resolution retires. A reject ignores edits.\n\nA semantic-layer finding (`target_kind=semantic_model`) is decided by an admin, or by the owner of the metric\nit is about when it is organisation-wide: approving it writes a semantic annotation, returned as `annotation`,\nand `new_text` is the one field an approval may edit.\n\n`expected_statement` and `expected_title`, when sent with an approval of a memory proposal, are the wording the\napprover was looking at; if someone edited the statement meanwhile the answer is `409 statement_changed` and\nnothing is applied. A proposal with a `suggested_scope` approved without `scope` applies at that suggested\nscope. An update or conflict resolution whose current item was retired answers\n`409 target_not_active` unless `as_new_item` is sent, which adds its statement as a new item instead; a retire\nproposal whose item is already retired closes as applied without changing it.\n\nA skill proposal (`target_kind=skill`) is decided by an admin. Approving one applies it: a new skill is\npublished to the Store as an organisation skill (listed for everyone once the Store's review approves it) and\ninstalled for `groups`, an update to a Store skill becomes\na pending Store version, and an update to a curated-marketplace skill is recorded for its maintainers to apply;\nthe proposal's `skill.applied` says which. Approval answers `409 skill_apply_unavailable` while skill checks\nand apply are off, `409 skill_checks_running` while its checks run, `409 skill_not_checked` before\nany check run, `409 skill_check_incomplete` when its last check run did not finish (the daily budget ran out or a\nrun failed), `409 skill_check_failed` when a check got\nworse with the skill, `409 skill_store_blocked` when the Store's safety review refuses it, `409\nskill_target_pending` while the Store skill it updates has a version under review, and `422\nskill_groups_required` for a new skill without `groups`. Every decision on a skill proposal answers `404\nproposal_not_found` while the `session_analysis_skill_proposals` switch is off.\n\nA source gap (`target_kind=source_gap`) is decided by an admin: `reject` dismisses it, and while curator\nrouting (`memory_curator_routing`) is on, `approve` resolves a gap that needs a fix at the source\n(`gap_kind=fix`); any other approval of a gap answers `409 source_gap_needs_promotion`.",
+        "description": "Approve (optionally with edits) or reject a memory proposal. Approval applies it to the item store.\n\nA curator rejects only a proposal whose domains are all domains they curate. A curator approves only when they\nalso curate every domain the approval touches: the domains after any edit, and the current domains of the\nitem it updates or retires and of every item a conflict resolution retires. A reject ignores edits.\n\nA semantic-layer finding (`target_kind=semantic_model`) is decided by an admin, or by the owner of the metric\nit is about when it is organisation-wide: approving it writes a semantic annotation, returned as `annotation`,\nand `new_text` is the one field an approval may edit.\n\n`expected_statement` and `expected_title`, when sent with an approval of a memory proposal, are the wording the\napprover was looking at; if someone edited the statement meanwhile the answer is `409 statement_changed` and\nnothing is applied. A proposal with a `suggested_scope` approved without `scope` applies at that suggested\nscope. An update or conflict resolution whose current item was retired answers\n`409 target_not_active` unless `as_new_item` is sent, which adds its statement as a new item instead; a retire\nproposal whose item is already retired closes as applied without changing it.\n\nA skill proposal (`target_kind=skill`) is decided by an admin. Approving one applies it: a new skill is\npublished to the Store as an organisation skill (listed for everyone once the Store's review approves it) and\ninstalled for `groups`, an update to a Store skill becomes\na pending Store version, and an update to a curated-marketplace skill is recorded for its maintainers to apply;\nthe proposal's `skill.applied` says which. Approval answers `409 skill_apply_unavailable` while skill checks\nand apply are off, `409 skill_checks_running` while its checks run, `409 skill_not_checked` before\nany check run, `409 skill_check_incomplete` when its last check run did not finish (the daily budget ran out or a\nrun failed), `409 skill_check_failed` when a check got\nworse with the skill, `409 skill_store_blocked` when the Store's safety review refuses it, `409\nskill_target_pending` while the Store skill it updates has a version under review, and `422\nskill_groups_required` for a new skill without `groups`. Every decision on a skill proposal answers `404\nproposal_not_found` while the `session_analysis_skill_proposals` switch is off.\n\nA source gap (`target_kind=source_gap`) is decided by an admin: `reject` dismisses it, and `approve`\nresolves a gap that needs a fix at the source\n(`gap_kind=fix`); any other approval of a gap answers `409 source_gap_needs_promotion`.",
         "operationId": "decide_memory_proposal_api_memory_proposals__proposal_id__patch",
         "parameters": [
           {
@@ -309439,7 +309428,7 @@
     },
     "/api/memory/proposals/{proposal_id}/decision-owners": {
       "post": {
-        "description": "Ask the Decision Owners of a memory proposal's domains to decide it, with a short reason. Only a curator who\nmay decide it (`403 not_a_curator`). A Decision Owner of every one of its domains may then approve or reject it\non the Review list, where those owners see it, and it is never approved automatically while it waits; its\nevidence quotes stay withheld from a Decision Owner who does not curate it. `409 already_passed` once passed\non, `409 proposal_decided` once decided. `404 not_found` while business-owner routing\n(`memory_business_owner_routing`) is off.",
+        "description": "Ask the Decision Owners of a memory proposal's domains to decide it, with a short reason. Only a curator who\nmay decide it (`403 not_a_curator`). A Decision Owner of every one of its domains may then approve or reject it\non the Review list, where those owners see it, and it is never approved automatically while it waits; its\nevidence quotes stay withheld from a Decision Owner who does not curate it. `409 already_passed` once passed\non, `409 proposal_decided` once decided. `404 not_found` while corporate memory\n(`corporate_memory_v2`) is off.",
         "operationId": "pass_memory_proposal_to_owners_api_memory_proposals__proposal_id__decision_owners_post",
         "parameters": [
           {
@@ -309879,7 +309868,7 @@
     },
     "/api/memory/question-asks": {
       "get": {
-        "description": "The open knowledge questions you were asked because you may know the answer, waiting for you, newest\nfirst. Needs question asks on (`memory_question_routing`, `404 not_found` otherwise).",
+        "description": "The open knowledge questions you were asked because you may know the answer, waiting for you, newest\nfirst. Needs corporate memory on (`corporate_memory_v2`, `404 not_found` otherwise).",
         "operationId": "list_my_question_asks_api_memory_question_asks_get",
         "parameters": [
           {
@@ -310075,7 +310064,7 @@
     },
     "/api/memory/question-asks/{ask_id}/decision-owners": {
       "post": {
-        "description": "Ask the Decision Owners of the question's domain to decide a question you were asked as one of its curators,\nwith a short reason. It becomes a Decision Request routed to them (or joins the one already open for it), shown\nfirst in their list, and nobody else is asked it while that request is open. An open request with no domain moves\nto the question's domain and gets the reason added; one in another domain answers `409 request_routed_elsewhere`.\nOnly a curator of the question's domain (`403 not_a_curator`); `409 ask_settled` once the ask is settled. Needs question asks and business-owner\nrouting on (`memory_question_routing`, `memory_business_owner_routing`) and company decisions on,\n`404 not_found` otherwise.",
+        "description": "Ask the Decision Owners of the question's domain to decide a question you were asked as one of its curators,\nwith a short reason. It becomes a Decision Request routed to them (or joins the one already open for it), shown\nfirst in their list, and nobody else is asked it while that request is open. An open request with no domain moves\nto the question's domain and gets the reason added; one in another domain answers `409 request_routed_elsewhere`.\nOnly a curator of the question's domain (`403 not_a_curator`); `409 ask_settled` once the ask is settled. Needs corporate memory\n(`corporate_memory_v2`) and company decisions on, `404 not_found` otherwise.",
         "operationId": "pass_my_question_ask_to_owners_api_memory_question_asks__ask_id__decision_owners_post",
         "parameters": [
           {
@@ -310290,7 +310279,7 @@
     },
     "/api/memory/reach": {
       "get": {
-        "description": "Who an item with this scope and these domains would reach, as `shared_with` says it on proposals and items.\n\nAdmins, or a curator of every domain asked about, or, while business-owner routing is on, a Decision Owner of\nevery one (`403 not_a_curator` otherwise). Used by the Approve dialog before a decision.\n`reaches_almost_no_one` is true when the scope names a group that cannot read the\ndomains.",
+        "description": "Who an item with this scope and these domains would reach, as `shared_with` says it on proposals and items.\n\nAdmins, or a curator of every domain asked about, or a Decision Owner of\nevery one (`403 not_a_curator` otherwise). Used by the Approve dialog before a decision.\n`reaches_almost_no_one` is true when the scope names a group that cannot read the\ndomains.",
         "operationId": "preview_memory_reach_api_memory_reach_get",
         "parameters": [
           {
@@ -310723,7 +310712,7 @@
     },
     "/api/memory/source-gaps": {
       "get": {
-        "description": "Source gaps found in conversations, with their status, domain and the open questions they answer.\n\n`status` picks open (waiting), resolved (fixed at the source) or dismissed gaps. Gaps sort by distinct people,\nthen conversations, then the longest waiting. `domain` is the domain an admin or the improvement run set, or,\nwhen none is set, one suggested from the wording of the domain and its knowledge (`domain_suggested`); a suggested domain\nis shown to admins only and reaches no curator until an admin confirms it.\n`linked_questions` names the open knowledge questions asked in the same conversations or worded alike. On an\nopen gap, `suggested_merges` names the other open gaps worded alike, then those close in meaning (a stored\nbge-m3 embedding at cosine 0.75 or more), for an admin to merge. Resolve a gap\nthat needs a fix (`gap_kind=fix`) with `PATCH /api/memory/proposals/{id}` `decision=approve`, and dismiss\nany gap with `decision=reject`. Admin only; `404 not_found` while curator routing (`memory_curator_routing`)\nis off.",
+        "description": "Source gaps found in conversations, with their status, domain and the open questions they answer.\n\n`status` picks open (waiting), resolved (fixed at the source) or dismissed gaps. Gaps sort by distinct people,\nthen conversations, then the longest waiting. `domain` is the domain an admin or the improvement run set, or,\nwhen none is set, one suggested from the wording of the domain and its knowledge (`domain_suggested`); a suggested domain\nis shown to admins only and reaches no curator until an admin confirms it.\n`linked_questions` names the open knowledge questions asked in the same conversations or worded alike. On an\nopen gap, `suggested_merges` names the other open gaps worded alike, then those close in meaning (a stored\nbge-m3 embedding at cosine 0.75 or more), for an admin to merge. Resolve a gap\nthat needs a fix (`gap_kind=fix`) with `PATCH /api/memory/proposals/{id}` `decision=approve`, and dismiss\nany gap with `decision=reject`. Admin only; `404 not_found` while company memory (`corporate_memory_v2`) is off.",
         "operationId": "list_memory_source_gaps_api_memory_source_gaps_get",
         "parameters": [
           {
@@ -310794,7 +310783,7 @@
     },
     "/api/memory/source-gaps/domain-confirmations": {
       "post": {
-        "description": "Confirm the suggested domain of each listed open source gap, so it is stored as the gap's domain.\n\nA gap with no domain takes the one suggested for it (`domain_suggested`); others are left as they are.\n`confirmed` counts the gaps that took their suggestion. Admin only. `404 gap_not_found` when none of the ids is\nan open gap; `404 not_found` while curator routing is off.",
+        "description": "Confirm the suggested domain of each listed open source gap, so it is stored as the gap's domain.\n\nA gap with no domain takes the one suggested for it (`domain_suggested`); others are left as they are.\n`confirmed` counts the gaps that took their suggestion. Admin only. `404 gap_not_found` when none of the ids is\nan open gap; `404 not_found` while company memory (`corporate_memory_v2`) is off.",
         "operationId": "confirm_memory_source_gap_domains_api_memory_source_gaps_domain_confirmations_post",
         "parameters": [
           {
@@ -310860,7 +310849,7 @@
     },
     "/api/memory/source-gaps/merge": {
       "post": {
-        "description": "Merge open source gaps that describe the same gap into one, keeping every count.\n\nThe gap backed by the most people keeps its id and wording and takes the conversations of the others, so its\npeople and conversation counts cover them all; the others close as merged into it. A kept gap with no domain\ntakes the first domain the others name. Admin only. `422 nothing_to_merge` when the ids name fewer than two\ngaps, `404 gap_not_found` for an unknown id, `409 gap_not_open` for a gap that is no longer open; `404\nnot_found` while curator routing is off.",
+        "description": "Merge open source gaps that describe the same gap into one, keeping every count.\n\nThe gap backed by the most people keeps its id and wording and takes the conversations of the others, so its\npeople and conversation counts cover them all; the others close as merged into it. A kept gap with no domain\ntakes the first domain the others name. Admin only. `422 nothing_to_merge` when the ids name fewer than two\ngaps, `404 gap_not_found` for an unknown id, `409 gap_not_open` for a gap that is no longer open;\n`404 not_found` while company memory (`corporate_memory_v2`) is off.",
         "operationId": "merge_memory_source_gaps_api_memory_source_gaps_merge_post",
         "parameters": [
           {
@@ -310926,7 +310915,7 @@
     },
     "/api/memory/source-gaps/{gap_id}/domain": {
       "put": {
-        "description": "Set the domain of an open source gap, or clear it with `null`, so the gap reaches that domain's curators.\n\nAdmin only. `422 unknown_domain` for a domain that does not exist, `404 gap_not_found` for an unknown gap,\n`409 gap_not_open` for a gap that was resolved, dismissed or merged; `404 not_found` while curator routing is\noff.",
+        "description": "Set the domain of an open source gap, or clear it with `null`, so the gap reaches that domain's curators.\n\nAdmin only. `422 unknown_domain` for a domain that does not exist, `404 gap_not_found` for an unknown gap,\n`409 gap_not_open` for a gap that was resolved, dismissed or merged; `404 not_found` while company memory (`corporate_memory_v2`) is off.",
         "operationId": "set_memory_source_gap_domain_api_memory_source_gaps__gap_id__domain_put",
         "parameters": [
           {
@@ -311001,7 +310990,7 @@
     },
     "/api/memory/use-report": {
       "get": {
-        "description": "Whether approved memory items are used when they apply, over the last `days` days of conversations session analysis has analysed: per active organisation item, the conversations it was loaded into, searched for and cited in, the context it cost, and candidate misses, conversations it could have reached where it was neither loaded nor cited and whose Topic or task summary matches it. Candidates are not confirmed. Searched and cited are told apart only in chat; analyst conversations report `retrieved_unsplit`. Counts and item titles only. Without transcript access the searched, cited and candidate counts are null. `404` while the `memory_use_report` switch is off. Admin only.",
+        "description": "Whether approved memory items are used when they apply, over the last `days` days of conversations session analysis has analysed: per active organisation item, the conversations it was loaded into, searched for and cited in, the context it cost, and candidate misses, conversations it could have reached where it was neither loaded nor cited and whose Topic or task summary matches it. Candidates are not confirmed. Searched and cited are told apart only in chat; analyst conversations report `retrieved_unsplit`. Counts and item titles only. Without transcript access the searched, cited and candidate counts are null. `404` while company memory (`corporate_memory_v2`) is off. Admin only.",
         "operationId": "memory_use_report_api_memory_use_report_get",
         "parameters": [
           {

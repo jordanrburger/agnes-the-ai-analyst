@@ -282,8 +282,10 @@ describe('/admin/improvement/proposals/$proposal_id', () => {
 
   it('shows no edit while the checks are running', async () => {
     open({ status: 'evaluating' })
+    const user = userEvent.setup()
     await screen.findByText('Next step: Wait for the checks')
-    expect(screen.queryByRole('button', { name: /More actions/ })).not.toBeInTheDocument()
+    await user.click((await inHeader()).getByRole('button', { name: /More actions/ }))
+    expect(screen.queryByRole('menuitem', { name: 'Edit statement' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Edit statement' })).not.toBeInTheDocument()
   })
 

@@ -1226,10 +1226,67 @@ describe('transcript reducer', () => {
     expect(messages(state).map((m) => m.id)).toEqual(['u1', 'live-t9'])
   })
 
-  it('keeps the restart notice across a history reload', () => {
+  it('says nothing about a restart while nothing is running', () => {
     const state = run([
+      frame({ type: 'ready', turn_in_flight: false }),
       frame({ type: 'error', kind: 'server_restarting' }),
       frame({ type: 'ready', turn_in_flight: false }),
+    ])
+    expect(notices(state)).toHaveLength(0)
+  })
+
+  it('shows the restart notice only until the conversation is back', () => {
+    const during = run([
+      frame({ type: 'token', text: 'Looking' }),
+      frame({ type: 'error', kind: 'server_restarting' }),
+    ])
+    expect(notices(during).map((n) => n.id)).toEqual(['restarting'])
+    const after = run([
+      frame({ type: 'token', text: 'Looking' }),
+      frame({ type: 'error', kind: 'server_restarting' }),
+      frame({ type: 'ready', turn_in_flight: false }),
+    ])
+    expect(notices(after)).toHaveLength(0)
+    const answering = run([
+      frame({ type: 'token', text: 'Looking' }),
+      frame({ type: 'error', kind: 'server_restarting' }),
+      { type: 'serverBack' },
+    ])
+    expect(notices(answering)).toHaveLength(0)
+    const idleAgain = run([
+      frame({ type: 'token', text: 'Looking' }),
+      frame({ type: 'error', kind: 'server_restarting' }),
+      { type: 'serverBack' },
+      frame({ type: 'ready', turn_in_flight: false }),
+      frame({ type: 'error', kind: 'server_restarting' }),
+    ])
+    expect(notices(idleAgain)).toHaveLength(0)
+  })
+
+  it('explains a message sent while an idle restart is still under way', () => {
+    const steps = [
+      frame({ type: 'ready', turn_in_flight: false }),
+      frame({ type: 'error', kind: 'server_restarting' }),
+      { type: 'send', clientMsgId: 'q1', text: 'q', at: '2026-11-05T09:00:00Z' },
+    ] as const
+    expect(notices(run([...steps])).map((n) => n.id)).toEqual(['restarting'])
+    expect(notices(run([...steps, frame({ type: 'ready', turn_in_flight: true })]))).toHaveLength(0)
+    const sentAfterBack = run([
+      steps[0],
+      steps[1],
+      frame({ type: 'ready', turn_in_flight: false }),
+      steps[2],
+    ])
+    expect(notices(sentAfterBack)).toHaveLength(0)
+    expect(notices(run([steps[0], steps[1], { type: 'serverBack' }, steps[2]]))).toHaveLength(0)
+    const retried = run([steps[0], steps[1], { type: 'resend', clientMsgId: 'q0' }])
+    expect(notices(retried).map((n) => n.id)).toEqual(['restarting'])
+  })
+
+  it('keeps the restart notice across a history reload', () => {
+    const state = run([
+      { type: 'send', clientMsgId: 'q1', text: 'q', at: '2026-11-05T09:00:00Z' },
+      frame({ type: 'error', kind: 'server_restarting' }),
       { type: 'history', brand: 'Agnes', messages: [{ id: 'u1', role: 'user', content: 'q' }] },
     ])
     const restart = notices(state).find((n) => n.id === 'restarting')

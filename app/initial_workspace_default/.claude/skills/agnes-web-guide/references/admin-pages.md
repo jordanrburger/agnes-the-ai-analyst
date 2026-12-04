@@ -147,7 +147,7 @@ who receives it:
     Categories a daily check found with low success, recurring missing
     knowledge or repeated teaching, open ones apart from closed ones. Dismiss
     one from its row; a finding closes itself once its condition stays clear
-    for a full window. With `agent_instruction_proposals` also on, it lists
+    for a full window. It also lists
     named agents with low success on the same Topics too, each with whether it
     qualifies for an Instruction Proposal. `agnes admin session-analysis
     findings list|dismiss` does the same from the CLI.
@@ -199,6 +199,11 @@ who receives it:
   each responder's open reports and how long the oldest has waited, the
   reports waiting for triage, and how often triage was unsure or failed
   over the last 7 days.
+- `/admin/issues/connectors`: Issue Connectors, each one with its status,
+  settings, when it last read its feed and events not yet posted. **New Issue Connector**
+  creates one and shows its token once; a row's menu edits its settings,
+  rotates its token (earlier tokens stop working), resumes filing and
+  resyncs it. Shown wherever `/admin/issues` is.
 Four pages in this section are **hidden by default** — they redirect home and
 have no sidebar row unless the instance turned them back on, so do not send
 anyone to one without checking `/admin/server-config` first. Each is one flag
@@ -286,7 +291,7 @@ anyone to one without checking `/admin/server-config` first. Each is one flag
   previews there, each with a reason. Shown while Artifacts is on.
 - `/admin/session-analysis` — conversation facet analysis: task categories,
   why conversations failed, sentiment, and success rate across both the
-  chat and analyst corpora. Off by default (`session_analysis.enabled`).
+  chat and analyst corpora. On by default; an admin can turn it off (`session_analysis.enabled`).
 
 ## API documentation (sidebar footer)
 

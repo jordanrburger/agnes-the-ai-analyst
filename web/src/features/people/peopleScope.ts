@@ -1,10 +1,13 @@
 import type { PeopleView } from './model'
 import {
+  TOP_FOCUS,
   agentsShown,
   litHighlights,
+  peopleHref,
   type PeopleGroup,
   type PeopleHighlight,
   type PeopleSearch,
+  type PeopleViewId,
 } from './peopleView'
 
 export interface MineUnit {
@@ -27,11 +30,59 @@ export const forcesAgents = (search: PeopleSearch): boolean =>
 export const includeAgents = (search: PeopleSearch): boolean =>
   agentsShown(search) || forcesAgents(search)
 
+const teamByDefault = (search: PeopleSearch, isAdmin: boolean): boolean =>
+  !search.from && search.who !== 'unit' && effectiveHighlights(search, isAdmin).length === 0
+
 export const teamShaped = (search: PeopleSearch, isAdmin: boolean): boolean =>
-  search.shape !== 'tree' &&
-  !search.from &&
-  search.who !== 'unit' &&
-  effectiveHighlights(search, isAdmin).length === 0
+  search.shape === 'team' || (search.shape !== 'tree' && teamByDefault(search, isAdmin))
+
+export const leavingTeam = (search: PeopleSearch): Pick<PeopleSearch, 'shape'> =>
+  search.shape === 'team' ? { shape: undefined } : {}
+
+export const PEOPLE_TAB_IDS = ['team', 'tree', 'list'] as const
+export type PeopleTabId = (typeof PEOPLE_TAB_IDS)[number]
+
+export const PEOPLE_TAB_LABELS: Record<PeopleTabId, string> = {
+  team: 'Team',
+  tree: 'Whole tree',
+  list: 'List',
+}
+
+export const PEOPLE_TAB_VIEW: Record<PeopleTabId, PeopleViewId> = {
+  team: 'chart',
+  tree: 'chart',
+  list: 'list',
+}
+
+export const peopleTabOf = (
+  search: PeopleSearch,
+  view: PeopleViewId,
+  isAdmin: boolean,
+): PeopleTabId => (view === 'list' ? 'list' : teamShaped(search, isAdmin) ? 'team' : 'tree')
+
+export function peopleTabHref(
+  search: PeopleSearch,
+  tab: PeopleTabId,
+  isAdmin: boolean,
+  noUnitOfMine: boolean,
+): string {
+  const focus = search.focus === TOP_FOCUS ? undefined : search.focus
+  if (tab === 'list') return peopleHref({ ...search, focus, shape: undefined }, 'list')
+  if (tab === 'tree')
+    return peopleHref(
+      {
+        ...search,
+        focus: search.from ? undefined : focus,
+        shape: 'tree',
+        ...(noUnitOfMine && { who: undefined }),
+      },
+      'chart',
+    )
+  return peopleHref(
+    { ...search, shape: teamByDefault(search, isAdmin) ? undefined : 'team' },
+    'chart',
+  )
+}
 
 export const HIGHLIGHT_LABELS: Record<PeopleHighlight, string> = {
   leads: 'Leads',

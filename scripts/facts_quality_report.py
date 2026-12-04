@@ -1081,7 +1081,9 @@ def collect(conn, options: Options, *, anchors: dict[str, list[str]] | None, che
     report.columns = _columns(conn)
     alembic_version: str | None = None
     if "alembic_version" in report.columns:
-        alembic_version = conn.execute(sa.text("SELECT max(version_num) FROM alembic_version")).scalar()
+        alembic_version = conn.execute(
+            sa.text("SELECT string_agg(version_num, ',' ORDER BY version_num) FROM alembic_version")
+        ).scalar()
     run_started = time.monotonic()
 
     _run_section(conn, report, "counts", _counts)

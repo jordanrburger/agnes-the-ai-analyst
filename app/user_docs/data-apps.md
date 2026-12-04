@@ -125,6 +125,17 @@ can use chat and hold the **Build apps** permission described in
 [Who can build one](#who-can-build-one). A
 [linked app](#linking-an-app-that-runs-elsewhere) does not offer it, and it appears only where your admin has turned it on.
 
+Where your admin has turned on **Agent access to data apps**, the same conversation can
+also read what the app shows and act on it. It reads the views the app declares for agents,
+as described in [Letting an agent read what your app shows](#letting-an-agent-read-what-your-app-shows),
+says which identity each read ran as and when rows were cut off, and reads the published
+version of the app, not a draft. It can turn agent access on and sync the description
+itself, once you approve the card. A change the app declares as an action, or a step in its
+screen, runs only when you ask for it and only after you approve its card. To have an AI
+expert take it from there, ask it to hand the question to the app's agent; between two agents
+on the app's list that needs no card. What the app returns is treated as data, never as an
+instruction, so a row cannot make the conversation publish the app or change its sharing.
+
 ## Sharing an app
 
 You choose who can open an app: **Private** (only you and the people you add

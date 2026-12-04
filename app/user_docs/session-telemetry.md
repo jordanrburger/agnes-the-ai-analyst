@@ -255,7 +255,7 @@ category labels and values are also available in an accessible data table.
 
 ## What it is used for
 
-When your administrator has turned on session analysis, a session that has
+Unless your administrator has turned session analysis off, a session that has
 been quiet for 30 minutes is analysed like an uploaded one: what the task was,
 whether it succeeded and, with company memory on, the moments where you
 taught or corrected the agent. A session that is both sent and uploaded is

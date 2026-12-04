@@ -4931,6 +4931,7 @@ button.resource-chip:active {
 }
 
 .read-more__body[data-open='false'] {
+  position: relative;
   max-height: calc(var(--read-more-lines) * 1.6em);
   overflow: hidden;
 }
@@ -9526,6 +9527,18 @@ tr:hover .row-hover-reveal,
 
 .resource-name:not(.resource-name--card) .resource-name__text {
   gap: 2px;
+}
+
+.resource-name--title-lines .resource-name__title {
+  display: -webkit-box;
+  -webkit-line-clamp: var(--resource-name-title-lines, 1);
+  -webkit-box-orient: vertical;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.resource-name--meta-lines .resource-name__meta {
+  white-space: normal;
 }
 
 td > .resource-name {

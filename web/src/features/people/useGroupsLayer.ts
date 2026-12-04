@@ -60,7 +60,7 @@ export interface GroupsLayer {
   retry: () => void
 }
 
-export type LayerChange = Pick<PeopleSearch, 'hl' | 'groups' | 'q'>
+export type LayerChange = Pick<PeopleSearch, 'hl' | 'groups' | 'q' | 'shape'>
 
 export interface LoadedGroup {
   id: string

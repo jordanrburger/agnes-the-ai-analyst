@@ -34,7 +34,7 @@ When sources disagree, agents follow decisions first, then definitions, then wha
 
 ## Proposals and their checks
 
-When an admin turns on **Show check results on Brain › Company memory**, each proposal waiting on the Company memory page shows what its checks found, in the same words as Review: **Verified**, **No clear gain**, **Failed**, **Queued**, **Checking** or **Couldn't check** with the reason. You can approve a verified proposal right there. A proposal whose checks did not pass or have not run yet offers **Open in Review**, where you can edit and re-check it, and **Reject**; if you can't open Review, you can still reject it. **Needs review** then counts every proposal waiting on you, once each, so its count matches the Company memory page.
+Each proposal waiting on the Company memory page shows what its checks found, in the same words as Review: **Verified**, **No clear gain**, **Failed**, **Queued**, **Checking** or **Couldn't check** with the reason. You can approve a verified proposal right there. A proposal whose checks did not pass or have not run yet offers **Open in Review**, where you can edit and re-check it, and **Reject**; if you can't open Review, you can still reject it. **Needs review** counts every proposal waiting on you, once each, so its count matches the Company memory page.
 
 With the setting on, an item in use reads **Verified** when its checks passed, and **Applied without checks** when it was approved before its checks passed or could run.
 
