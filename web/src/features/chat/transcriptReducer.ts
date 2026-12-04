@@ -29,7 +29,6 @@ import {
   PLUGINS_UNVERIFIABLE_NOTICE,
   CONTINUE_WITHOUT_PLUGINS,
   RESTARTING_NOTICE_ID,
-  restartedCopy,
   STALE_PROBLEM_COPY,
   updatedCopy,
 } from './errorCopy'
@@ -1199,7 +1198,10 @@ const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: 
       companionClosed: frame.reason ?? '',
     }
   }
-  if (isIdleCrash(state, kind)) return { ...state, items: withoutRestartNotice(state.items) }
+  if (isIdleCrash(state, kind))
+    return { ...state, items: withoutRestartNotice(state.items), heldRestartNotice: undefined }
+  if (kind === 'server_restarting' && !answerUnderway(state))
+    return { ...state, heldRestartNotice: chatErrorCopy(brand, '', kind) }
   const raw = frame.message ?? ''
   const resumable = canResumeError(kind, frame.resumable)
   const answersSubmit = kind === 'delivery_failed' || !!frame.client_msg_id
@@ -1320,17 +1322,34 @@ const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: 
   }
 }
 
-const restartedItems = (items: readonly TranscriptItem[], brand: string): TranscriptItem[] =>
-  items.map((it) =>
-    it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID && !it.notice.action
-      ? noticeItem({
-          id: RESTARTING_NOTICE_ID,
-          tone: 'info',
-          text: restartedCopy(brand),
-          retry: false,
-        })
-      : it,
+const restartedItems = (items: readonly TranscriptItem[]): TranscriptItem[] =>
+  items.filter(
+    (it) => !(it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID && !it.notice.action),
   )
+
+const backFromRestart = (state: TranscriptState): TranscriptState => {
+  const settled = state.heldRestartNotice ? { ...state, heldRestartNotice: undefined } : state
+  return settled.items.some((it) => it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID)
+    ? { ...settled, items: restartedItems(settled.items), restartInterruptedTurn: false }
+    : settled
+}
+
+const showHeldRestart = (state: TranscriptState): TranscriptState =>
+  state.heldRestartNotice
+    ? {
+        ...state,
+        heldRestartNotice: undefined,
+        items: [
+          ...state.items,
+          noticeItem({
+            id: RESTARTING_NOTICE_ID,
+            tone: 'info',
+            text: state.heldRestartNotice,
+            retry: false,
+          }),
+        ],
+      }
+    : state
 
 const ENDS_COMPUTER_START: ReadonlySet<ServerFrame['type']> = new Set([
   'runner_ready',
@@ -1363,15 +1382,9 @@ const onFrame = (
     case 'admission_ready':
       return frame.protocol === 1 ? { ...state, queuedTurnIds: state.queuedTurnIds ?? [] } : state
     case 'runner_ready':
-      return state.items.some((it) => it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID)
-        ? { ...state, items: restartedItems(state.items, brand), restartInterruptedTurn: false }
-        : state
+      return backFromRestart(state)
     case 'ready': {
-      const current = state.items.some(
-        (it) => it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID,
-      )
-        ? { ...state, items: restartedItems(state.items, brand), restartInterruptedTurn: false }
-        : state
+      const current = backFromRestart(state)
       if (frame.turn_in_flight === true) return { ...current, turnInFlight: true }
       if (frame.turn_in_flight === false && !hasSending(current))
         return endTurn(current, [...current.items])
@@ -2178,13 +2191,13 @@ export const transcriptReducer = (
     }
     case 'send':
       if (action.reuse && hasMessage(state.items, action.clientMsgId))
-        return {
+        return showHeldRestart({
           ...state,
           turnInFlight: true,
           activeTurnId: state.turnInFlight ? state.activeTurnId : undefined,
           items: setDelivery(state.items, action.clientMsgId, 'sending'),
-        }
-      return {
+        })
+      return showHeldRestart({
         ...state,
         turnInFlight: true,
         items: [
@@ -2205,7 +2218,7 @@ export const transcriptReducer = (
           }),
         ],
         activeTurnId: state.turnInFlight ? state.activeTurnId : undefined,
-      }
+      })
     case 'localExchange':
       return {
         ...state,
@@ -2345,6 +2358,7 @@ export const transcriptReducer = (
       return {
         ...state,
         items: state.items.filter((i) => i.kind !== 'notice' || i.notice.id !== action.id),
+        ...(action.id === RESTARTING_NOTICE_ID ? { heldRestartNotice: undefined } : {}),
       }
     case 'readOnly':
       if (state.readOnly) return endTurn(state, [...state.items])
