@@ -39,6 +39,9 @@ UI_KEYS = frozenset({"targets"})
 UI_TARGET_KEYS = frozenset({"name", "description", "kind", "parameters", "destructive", "tab"})
 MAX_IDENTITY_HEADERS = 10
 MAX_PROGRESS = 10
+MAX_TRUST_TABS = 50
+MAX_TRUST_LABELS = 200
+TRUST_LABEL_MAX = 80
 PERIOD_FORMATS = ("YYYYMM", "YYYY-MM")
 ACTION_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 IDENTITY_FIELDS = ("email", "name", "id", "agent", "acting_as")
@@ -217,6 +220,39 @@ class ProgressDeclaration:
 
 
 @dataclass(frozen=True)
+class TrustDeclaration:
+    """Whether the data behind a month's numbers can be trusted, from one of the app's read actions.
+
+    The action answers ``ok``, ``stale`` (imported too long ago) or ``blocked`` (a company's data for
+    the month is missing or a data check failed). The server asks it for the pages in ``tabs`` and shows
+    an Old data bar or a Not ready stop above them. ``month_parameter`` names the plain parameter
+    the app reports for the month on screen; ``details_tab`` and ``sources_tab`` are where the
+    person goes to see what failed and where the data comes from. ``labels`` turns the app's
+    company codes into names, ``currency`` formats amounts in the reasons.
+    """
+
+    action: str
+    period_parameter: str
+    period_format: str = "YYYY-MM"
+    tabs: tuple[str, ...] = ()
+    month_parameter: str = ""
+    details_tab: str = ""
+    sources_tab: str = ""
+    labels: tuple[tuple[str, str], ...] = ()
+    currency: str = ""
+
+    def label(self, code: str) -> str:
+        return next((name for key, name in self.labels if key == code), code)
+
+    def public(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"tabs": list(self.tabs)}
+        for key in ("month_parameter", "details_tab", "sources_tab"):
+            if getattr(self, key):
+                out[key] = getattr(self, key)
+        return out
+
+
+@dataclass(frozen=True)
 class UiTargetDeclaration:
     name: str
     description: str
@@ -249,6 +285,7 @@ class ViewsDeclaration:
     identity_headers: tuple[tuple[str, str], ...] = ()
     ui_targets: tuple[UiTargetDeclaration, ...] = ()
     progress: tuple[ProgressDeclaration, ...] = ()
+    trust: TrustDeclaration | None = None
 
     def get_progress(self, report: str) -> ProgressDeclaration | None:
         return next((p for p in self.progress if p.report == report), None)
@@ -763,6 +800,83 @@ def _parse_progress(raw: Any, actions: tuple[ActionDeclaration, ...]) -> tuple[P
     return tuple(out)
 
 
+_TRUST_KEYS = {
+    "action",
+    "period_parameter",
+    "period_format",
+    "tabs",
+    "month_parameter",
+    "details_tab",
+    "sources_tab",
+    "labels",
+    "currency",
+}
+
+
+def _parse_trust(
+    raw: Any, actions: tuple[ActionDeclaration, ...], tab_ids: set[str]
+) -> TrustDeclaration | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict) or set(raw) - _TRUST_KEYS:
+        raise _invalid("trust_invalid", allowed=sorted(_TRUST_KEYS))
+    action, period = raw.get("action"), raw.get("period_parameter")
+    if not isinstance(period, str) or not _PARAM_NAME.fullmatch(period):
+        raise _invalid("trust_invalid", field="period_parameter")
+    period_format = raw.get("period_format", "YYYY-MM")
+    if period_format not in PERIOD_FORMATS:
+        raise _invalid("trust_invalid", field="period_format", allowed=list(PERIOD_FORMATS))
+    source = next((a for a in actions if a.name == action), None)
+    if source is None:
+        raise _invalid("trust_action_unknown", action=action)
+    if not source.read_only:
+        raise _invalid("trust_action_not_read_only", action=action)
+    names = {p.name for p in source.parameters}
+    needs = sorted(p.name for p in source.parameters if p.required and p.default is None and p.name != period)
+    if period not in names or needs:
+        raise _invalid("trust_parameter_mismatch", action=action, parameters=needs)
+    tabs = raw.get("tabs", [])
+    if not isinstance(tabs, list) or len(tabs) > MAX_TRUST_TABS or not all(isinstance(t, str) for t in tabs):
+        raise _invalid("trust_invalid", field="tabs", max=MAX_TRUST_TABS)
+    for key in ("details_tab", "sources_tab"):
+        value = raw.get(key, "")
+        if not isinstance(value, str):
+            raise _invalid("trust_invalid", field=key)
+    links = [raw.get("details_tab", ""), raw.get("sources_tab", "")]
+    for tab in [*tabs, *links]:
+        if tab and tab not in tab_ids:
+            raise _invalid("trust_tab_unknown", tab=tab)
+    for tab in links:
+        if tab and tab in tabs:
+            # The page that explains a failure can't itself be covered by the stop.
+            raise _invalid("trust_invalid", field="tabs", tab=tab, reason="details_tab and sources_tab stay uncovered")
+    month = raw.get("month_parameter", "")
+    if not isinstance(month, str) or (month and not _PARAM_NAME.fullmatch(month)):
+        raise _invalid("trust_invalid", field="month_parameter")
+    raw_labels = raw.get("labels", {})
+    if not isinstance(raw_labels, dict) or len(raw_labels) > MAX_TRUST_LABELS:
+        raise _invalid("trust_invalid", field="labels", max=MAX_TRUST_LABELS)
+    labels: list[tuple[str, str]] = []
+    for code, name in raw_labels.items():
+        if not isinstance(name, str) or not name.strip() or len(name) > TRUST_LABEL_MAX or len(code) > 128:
+            raise _invalid("trust_invalid", field="labels", entity=code[:128])
+        labels.append((code, " ".join(name.split())))
+    currency = raw.get("currency", "")
+    if not isinstance(currency, str) or (currency and not re.fullmatch(r"[A-Z]{3}", currency)):
+        raise _invalid("trust_invalid", field="currency", expected="ISO 4217 code such as EUR")
+    return TrustDeclaration(
+        action=str(action),
+        period_parameter=period,
+        period_format=period_format,
+        tabs=tuple(dict.fromkeys(tabs)),
+        month_parameter=month,
+        details_tab=links[0],
+        sources_tab=links[1],
+        labels=tuple(labels),
+        currency=currency,
+    )
+
+
 def parse_views_file(raw: str, *, max_bytes: int = VIEWS_FILE_MAX_BYTES) -> ViewsDeclaration:
     if not isinstance(raw, str):
         raise _invalid("views_file_invalid_json")
@@ -812,6 +926,7 @@ def parse_views_file(raw: str, *, max_bytes: int = VIEWS_FILE_MAX_BYTES) -> View
     ui_targets = _parse_ui(data.get("ui"))
     progress = _parse_progress(data.get("progress"), actions)
     tab_ids = {t.id for t in tabs}
+    trust = _parse_trust(data.get("trust"), actions, tab_ids)
     for kind, items in (
         ("view", views),
         ("metric", metrics),
@@ -832,6 +947,7 @@ def parse_views_file(raw: str, *, max_bytes: int = VIEWS_FILE_MAX_BYTES) -> View
         identity_headers=identity_headers,
         ui_targets=ui_targets,
         progress=progress,
+        trust=trust,
     )
 
 

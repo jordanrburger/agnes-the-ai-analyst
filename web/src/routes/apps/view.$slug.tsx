@@ -102,6 +102,9 @@ import {
 } from '../../features/data-app-view/model'
 import { useAppAsk } from '../../features/data-app-view/useAppAsk'
 import { FlagBar } from '../../features/data-app-view/FlagBar'
+import { TrustBar, TrustStop } from '../../features/data-app-view/TrustNotice'
+import { trustBlockKind, trustView } from '../../features/data-app-view/trustModel'
+import { trustCovers, trustPeriod, useAppTrust } from '../../features/data-app-view/useAppTrust'
 import { PageFlags, usePageFlagCount } from '../../features/data-app-view/PageFlags'
 import { usePageKnown } from '../../features/data-app-view/usePageKnown'
 import { usePreviewGrant } from '../../features/data-app-view/usePreviewGrant'
@@ -465,6 +468,44 @@ function DataAppViewRoute() {
   const [flagsOpen, setFlagsOpen] = useState(false)
   const flagTab = activeTab && activeTab.id !== ROOT_TAB ? activeTab.id : null
   const defaultFlagTab = declared.find((tab) => tab.id !== ROOT_TAB)?.id ?? null
+  // The app's data check for the month on this page: an Old data bar, or a Not ready stop until the
+  // person chooses to see the numbers anyway (for that month, while the browser tab is open).
+  const trustDecl = access.data?.trust ?? null
+  const trustMonth = trustPeriod(trustDecl, urlPass)
+  const trustCovered = running && trustCovers(trustDecl, flagTab)
+  const trustQuery = useAppTrust(api, slug, flagTab, trustMonth, trustCovered)
+  const trust = trustQuery.data
+  // Hold the numbers back until the check answers, so a month that isn't ready never flashes on
+  // screen; a check that takes longer than a few seconds lets the page through.
+  const trustWaiting = trustCovered && trustQuery.isPending
+  const [trustGraceOver, setTrustGraceOver] = useState(false)
+  useEffect(() => {
+    if (!trustWaiting) {
+      setTrustGraceOver(false)
+      return
+    }
+    const timer = window.setTimeout(() => setTrustGraceOver(true), TRUST_WAIT_MS)
+    return () => window.clearTimeout(timer)
+  }, [trustWaiting])
+  const holdForTrust = trustWaiting && !trustGraceOver
+  const blockKind = trustBlockKind(trust)
+  const anywayKey =
+    trust?.applies && blockKind ? `agnes:trust-anyway:${slug}:${trust.period}:${blockKind}` : null
+  const [anywayHere, setAnywayHere] = useState<string[]>([])
+  const shownAnyway =
+    anywayKey !== null && (anywayHere.includes(anywayKey) || storedAnyway(anywayKey))
+  const trustShown = trustView(trust, { shownAnyway })
+  const trustHref = (tab: string | null | undefined) => {
+    if (!tab) return undefined
+    // Keep the app's own parameters (the company, the month it reported) and only change the page.
+    const params = new URLSearchParams(urlPass ?? {})
+    params.set('tab', tab)
+    return `/apps/view/${encodeURIComponent(slug)}?${params.toString()}`
+  }
+  const trustHrefs = {
+    details: trustHref(trust?.details_tab),
+    sources: trustHref(trust?.sources_tab),
+  }
   // A close link names its company as `focus`; a statement link as `entity`.
   // The company on screen: the address's (the app mirrors it there), or the one a close link focused.
   const flagEntity =
@@ -1245,8 +1286,29 @@ function DataAppViewRoute() {
         const canvas = frameTab
           ? open(withPass(frameTab.path, framePass), `${entity.name} — ${frameTab.label}`)
           : open(withPass('', framePass), entity.name)
+        // The check covers the page rather than replacing it: the app keeps running underneath, so it
+        // can report the month it shows and keeps its filters when the numbers become readable.
+        const trustCover = holdForTrust ? (
+          <StateView size="page" state="loading" message="Checking the data…" />
+        ) : trustShown.kind === 'stop' ? (
+          <TrustStop
+            view={trustShown}
+            hrefs={trustHrefs}
+            onShowAnyway={() => {
+              if (!anywayKey) return
+              try {
+                window.sessionStorage.setItem(anywayKey, '1')
+              } catch {
+                // Storage blocked: the numbers still show while this page stays open.
+              }
+              setAnywayHere((keys) => [...keys, anywayKey])
+              focusLater(() => document.querySelector<HTMLElement>('.trust-bar'))
+            }}
+          />
+        ) : null
         return withAsk(
           <>
+            <TrustBar view={trustShown} hrefs={trustHrefs} />
             {search.flag ? (
               <FlagBar
                 key={search.flag}
@@ -1271,7 +1333,12 @@ function DataAppViewRoute() {
               />
             ) : null}
             {skipToAsk}
-            {canvas}
+            <div className="trust-host">
+              <div className="trust-host__frame" inert={trustCover !== null}>
+                {canvas}
+              </div>
+              {trustCover ? <div className="trust-cover">{trustCover}</div> : null}
+            </div>
           </>,
         )
       }}
@@ -1309,4 +1376,16 @@ function DataAppViewRoute() {
       {canAsk && <LeaveGuard dirty={ask.value.trim() !== ''} samePage copy={ASK_LEAVE_COPY} />}
     </ViewerPage>
   )
+}
+
+/** How long an app page waits for the app's data check before it shows the numbers without it. */
+const TRUST_WAIT_MS = 4000
+
+/** Whether the person chose to see this month's numbers anyway earlier in this browser tab. */
+function storedAnyway(key: string): boolean {
+  try {
+    return window.sessionStorage.getItem(key) === '1'
+  } catch {
+    return false
+  }
 }

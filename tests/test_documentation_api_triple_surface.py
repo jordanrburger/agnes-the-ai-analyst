@@ -4122,6 +4122,10 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/agent-tasks/{task_id}/retry": _AGENT_TASK_OWNER_REASON,
     "/api/v1/agent-tasks/continue": _AGENT_TASK_SESSION_REASON,
     "/api/v1/agent-tasks/ask": _AGENT_QUESTION_ASK_REASON,
+    "/api/data-apps/{slug}/trust": (
+        "the app page reads an app's own data check for the month on screen; an agent reads the same through "
+        "the app's declared read action with `data_app_action_call`, so no separate tool or command"
+    ),
     "/api/data-apps/{slug}/progress/{report}": (
         "Home's report card reads an app's own progress for a month; an agent reads the same through the app's "
         "declared read action with `data_app_action_call`, so no separate tool or command"

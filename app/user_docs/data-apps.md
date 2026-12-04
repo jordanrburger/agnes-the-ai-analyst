@@ -1208,6 +1208,41 @@ The action takes the month (`YYYYMM` or `YYYY-MM`) and answers
 "labels": {"done": "Certified", "ready": "Ready to certify", "open": "To decide", "blocked": "Blocked"},
 "to_decide": 3, "items": [{"entity": "ACME-CZ", "state": "blocked", "owner": {"name": "Ada Owner", "email": "ada@example.com"}}]}`. With `items`, each company row on the card shows its owner, and a blocked one gets Chase: a message to that owner you review in chat before it goes out. An answer in any other shape is ignored and the card counts the flags instead. Reading progress never wakes a sleeping app: while it sleeps, the card counts the flags.
 
+**Say when a month's numbers can't be trusted yet.** Add `trust` to
+`agnes-config/views.json` and the server asks one of your read-only actions about the month
+before it shows the pages you list. When data is old, the page gets an Old data bar that
+says which tables and when they were imported. When a company's data for the month hasn't
+arrived or a data check failed, the page is covered by a Not ready stop that says what's
+wrong, with See what failed and Show the numbers anyway. The bar can't be closed. The page
+checks again when the page opens and every 5 minutes, and the bar goes once the check says ok:
+
+```json
+"trust": {
+  "action": "get-data-trust", "period_parameter": "period", "period_format": "YYYYMM",
+  "tabs": ["income-statement", "balance-sheet"],
+  "month_parameter": "month",
+  "details_tab": "closing", "sources_tab": "data-sources",
+  "labels": {"ACME_CZ_01": "ACME Czechia"}, "currency": "EUR"
+}
+```
+
+`tabs` are the pages that show the month's numbers. Leave out the pages people use to fix
+the data. `month_parameter` is the plain parameter your app reports in its location for the
+month on screen (`YYYY-MM` or `YYYYMM`); without it the server checks last month, the month
+being closed. `details_tab` is where See what failed goes, `sources_tab` where an old table
+is explained; neither can be in `tabs`. `labels` turn your company codes into names,
+`currency` formats amounts. Like `progress`, the check runs only while agent access is on
+and synced for the app.
+
+The action answers `{"verdict": "ok" | "stale" | "blocked", "tables": [{"key":
+"journal", "last_import": "2026-12-01T04:00:00Z", "stale": true}], "data_version":
+{"present": true, "missing_subunits": ["ACME_DE_01"], "versions": [...]},
+"failed_checks": [{"source": "trial_balance" | "completeness" | "score", "check":
+"ACME_CZ_01", "detail": "difference 12400, status unbalanced"}]}`. The server writes its own
+sentences from these fields and never shows your `reason`. An answer in another shape, or
+an app that doesn't answer, shows nothing: the page's own waking and not-answering states
+come first.
+
 #### Letting agents drive the app's screen
 
 An agent can also ask the person's open view of the app to do something on screen:

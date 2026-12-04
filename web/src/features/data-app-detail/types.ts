@@ -195,6 +195,15 @@ export interface AgentAccess {
   tabs: AgentAccessTab[]
   actions?: AgentAccessAction[]
   ui_targets?: unknown[]
+  /** The pages the app's data check covers, the parameter carrying the month on screen and where to send people. */
+  trust?: AgentAccessTrust | null
+}
+
+export interface AgentAccessTrust {
+  tabs: string[]
+  month_parameter?: string
+  details_tab?: string
+  sources_tab?: string
 }
 
 export type AgentAccessSync = Partial<AgentAccess>

@@ -13164,6 +13164,70 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   gap: 4px;
 }
 
+/* An app page's data check (TrustBar): the tag then one line, in the flag bar's frame. */
+.trust-bar {
+  align-items: center;
+}
+
+.trust-bar__text {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  margin-top: 0;
+}
+
+.trust-bar__text .flag-tag {
+  flex: none;
+}
+
+/* An app page under a data check: the frame keeps running beneath the cover while it shows. */
+.trust-host {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.trust-host__frame {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.trust-cover {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+  background: var(--ds-surface);
+}
+
+/* The Not ready stop (TrustStop): the message, then what failed, read left to right. */
+.trust-stop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.trust-stop__reasons {
+  margin: 0;
+  padding-left: 20px;
+  text-align: left;
+  color: var(--ds-text-primary);
+}
+
+.trust-stop__reasons li + li {
+  margin-top: 2px;
+}
+
 @media (max-width: 600px) {
   .flag-bar {
     flex-wrap: wrap;
