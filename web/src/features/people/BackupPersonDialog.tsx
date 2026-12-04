@@ -24,7 +24,7 @@ const toOption = (person: AgentContact): PersonOption => ({
 async function searchPeople(term: string): Promise<PersonOption[]> {
   const found = await peopleApi.search({ q: term, limit: 20 })
   return found.data.flatMap((row) =>
-    row.kind === 'person' && row.user_id && row.email
+    row.kind === 'person' && row.user_id && row.email && row.status !== 'deactivated'
       ? [{ id: row.user_id, email: row.email, name: row.name }]
       : [],
   )

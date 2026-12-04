@@ -167,6 +167,10 @@ export function PlaceSection({
   const backupOptions: PlaceOption[] | undefined = backupPeople
     ? [
         { value: NONE, label: 'No backup' },
+        ...(shown.backup?.user_id &&
+        !backupPeople.some((person) => person.user_id === shown.backup?.user_id)
+          ? [{ value: shown.backup.user_id, label: personName(shown.backup) }]
+          : []),
         ...backupPeople
           .filter((person) => person.user_id !== shown.owner.user_id)
           .map((person) => ({ value: person.user_id, label: personName(person) })),
