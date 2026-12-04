@@ -16,7 +16,8 @@ LISTED = 50
 NOTE = (
     "Counts documents with a passage that contains one of the words or phrases in `counted`, not documents "
     "that are about them. Words match whole and exactly: another form (a plural, an inflected form) is "
-    "counted only if it is listed."
+    "counted only if it is listed. Rarely, a longer word cut at a passage edge counts as the part that is left, "
+    "so check the cited passage when the number matters."
 )
 
 

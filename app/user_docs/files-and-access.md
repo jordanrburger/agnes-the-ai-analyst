@@ -401,7 +401,9 @@ number is incomplete, for example when some files have no searchable text, such
 as spreadsheets or files still being processed. The number
 counts documents that mention the words, not documents that are about the
 subject. Words match whole and exactly, so a plural or another form is counted
-only when the agent asks for it too. On a very large set of files, counting a
+only when the agent asks for it too. In rare cases a longer word split between two
+passages of a file counts as its shorter part, so the number can be a little high.
+On a very large set of files, counting a
 very common word or a phrase of common words can run out of time, and the agent
 then has no number to give. This is on unless your administrator turns it off.
 
