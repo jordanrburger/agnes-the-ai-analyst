@@ -98,6 +98,12 @@ def _purge_then_write(
     )
 
     source_id = fields["id"]
+    sources = mcp_sources_repo()
+    current = sources.get(source_id)
+    if current is None:
+        raise McpSourceGone(source_id)
+    if expected_updated_at is not None and current.get("updated_at") != expected_updated_at:
+        raise McpSourceChanged(source_id)
     purged: list[str] = []
     if purge_secrets:
         shared_secrets_repo().delete(source_id)
@@ -108,7 +114,6 @@ def _purge_then_write(
         mcp_oauth_flows_repo().delete_for_source(source_id)
         mcp_source_oauth_clients_repo().delete(source_id)
         purged.append(PURGED_OAUTH)
-    sources = mcp_sources_repo()
     if not sources.update(**fields, expected_updated_at=expected_updated_at):
         raise _missed_update(sources, source_id)
     return purged
