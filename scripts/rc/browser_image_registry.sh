@@ -13,12 +13,14 @@ trap 'docker logout ghcr.io > /dev/null' EXIT
 printf '%s' "${GH_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin > /dev/null
 
 digest_of() {
-  local err
+  local out err
+  out="$(mktemp)"
   err="$(mktemp)"
-  if docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' 2> "${err}" | jq -r .digest; then
+  if docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' > "${out}" 2> "${err}"; then
+    jq -er .digest "${out}"
     return 0
   fi
-  if grep -qiE "not found|manifest unknown" "${err}"; then
+  if grep -qF "$1: not found" "${err}"; then
     echo missing
     return 0
   fi
@@ -27,9 +29,11 @@ digest_of() {
 }
 
 visibility() {
-  local err
+  local out err
+  out="$(mktemp)"
   err="$(mktemp)"
-  if gh api "/orgs/${GITHUB_REPOSITORY_OWNER}/packages/container/${RC_BROWSER_PACKAGE}" --jq .visibility 2> "${err}"; then
+  if gh api "/orgs/${GITHUB_REPOSITORY_OWNER}/packages/container/${RC_BROWSER_PACKAGE}" --jq .visibility > "${out}" 2> "${err}"; then
+    cat "${out}"
     return 0
   fi
   if grep -q "HTTP 404" "${err}"; then
