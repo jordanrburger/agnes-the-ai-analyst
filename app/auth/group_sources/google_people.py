@@ -12,6 +12,7 @@ from typing import Any
 
 from app.auth.directory_sync import retry
 from app.auth.group_sources.google_client import SCOPE, GoogleDirectoryClient, GoogleNotFound, GoogleUnavailable
+from app.instance_config import with_brand
 from src.directory.sync import ListedUser, Listing, ListingError, ProfileGone, listing_error
 
 MAX_PAGES = 5000
@@ -19,7 +20,7 @@ PAGE_SIZE = 500
 KEYLESS_CUSTOM_ADDRESS_CODE = "keyless_custom_address"
 KEYLESS_CUSTOM_ADDRESS = (
     "A custom address for Google needs a stored service-account key: without one, "
-    "Agnes would send a Google access token to that address. Store the key, or remove the custom address."
+    "{brand} would send a Google access token to that address. Store the key, or remove the custom address."
 )
 
 _lock = threading.Lock()
@@ -141,7 +142,7 @@ def _client() -> GoogleDirectoryClient:
         raise ListingError("not_configured", None, str(exc)) from exc
     base_url = source_settings("google").base_url
     if key is None and base_url:
-        raise ListingError(KEYLESS_CUSTOM_ADDRESS_CODE, None, KEYLESS_CUSTOM_ADDRESS)
+        raise ListingError(KEYLESS_CUSTOM_ADDRESS_CODE, None, with_brand(KEYLESS_CUSTOM_ADDRESS))
     signer = (
         ("key", hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()[:16])
         if key is not None

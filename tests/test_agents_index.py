@@ -47,8 +47,14 @@ def _agent(agent_id: str, name: str, owner: str, status: str = "ready", **extra)
 
 
 def test_index_lists_the_callers_agents_as_cards(web_client):
+    from src.repositories import file_corpora_repo
+
     cookie = _login(web_client, "dana", "dana@test.com")
-    _agent("close-checker", "Close checker", "dana")
+    _login(web_client, "tomas", "tomas@test.com")
+    corpora = file_corpora_repo()
+    owned = corpora.create(name="Quarter close", slug="close", description=None, created_by="dana")
+    other = corpora.create(name="Private title", slug="other", description=None, created_by="tomas")
+    _agent("close-checker", "Close checker", "dana", knowledge=json.dumps([owned, other, "stale-source"]))
     _agent("scratch", "Scratch", "dana", status="draft")
 
     resp = web_client.get("/api/v1/agents/index", cookies=cookie)
@@ -61,6 +67,12 @@ def test_index_lists_the_callers_agents_as_cards(web_client):
     assert by_id["close-checker"]["mine"] is True
     assert by_id["close-checker"]["editable"] is True
     assert by_id["close-checker"]["ownership"]["kind"] == "mine"
+    assert by_id["close-checker"]["ingredients"] == [
+        "Quarter close",
+        other.replace("-", " ").replace("_", " ").capitalize(),
+        "Stale source",
+    ]
+    assert by_id["close-checker"]["created_at"], "the list carries the creation date so it can be ordered by it"
     assert {"attention_total", "chat_enabled", "can_chat", "is_admin"} <= body.keys()
 
 

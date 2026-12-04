@@ -6,6 +6,7 @@ import { errorText } from '../format'
 import { ReasonField, StopsAndContinues, agentLabel, reasonIsValid } from '../ui'
 import { AtStake } from './AtStake'
 import { accessName, buyingAgent } from './model'
+import { useBrand } from '../../../brand'
 
 const CONTINUES = [
   'Other purchased access and new purchases keep working',
@@ -20,6 +21,7 @@ export interface RevokeAccessProps {
 }
 
 export function RevokeAccess({ client, access, onCancel, onDone }: RevokeAccessProps) {
+  const brand = useBrand()
   const [reason, setReason] = useState('')
   const revoke = useMutation({
     meta: { success: { inPlace: true }, errorShownInline: true },
@@ -40,7 +42,7 @@ export function RevokeAccess({ client, access, onCancel, onDone }: RevokeAccessP
       onConfirm={() => revoke.mutate(reason.trim())}
     >
       <StopsAndContinues
-        stops={`Every call to the ${name} through Agnes is refused, for ${agent} and everyone it is shared with. No sharing change or renewal undoes it.`}
+        stops={`Every call to the ${name} through ${brand.full} is refused, for ${agent} and everyone it is shared with. No sharing change or renewal undoes it.`}
         continues={CONTINUES}
       />
       <AtStake access={access} />

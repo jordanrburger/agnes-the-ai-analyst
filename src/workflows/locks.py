@@ -100,3 +100,8 @@ def chain_problem(gates: list[dict[str, Any]]) -> str | None:
     ):
         return "authority"
     return None
+
+
+def activation_replaced(gates: list[dict[str, Any]]) -> bool:
+    current = all(g["current_epoch"] == g["run_epoch"] and g["activation_epoch"] == g["run_epoch"] for g in gates)
+    return current and any(not activation_runs(g["activation_state"], g["mode"]) for g in gates)

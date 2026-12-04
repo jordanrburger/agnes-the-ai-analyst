@@ -189,7 +189,9 @@ def test_a_column_missing_in_every_row_is_unverified_and_named_for_that_reader_o
     for shown in (refreshed, throttled["results"]["big"], snapshot):
         assert (shown["rows"], _standing(shown["verification"])) == ([[1]], MISSING)
         assert "evidence" not in shown
-    read = agent_access.read_query(pub, "big", level="read", viewer=VIEWER, live=live, schedule_review=False)
+    read = agent_access.read_query(
+        pub, "big", level="read", policy="legacy_snapshot", viewer=VIEWER, live=live, schedule_review=False
+    )
     assert ArtifactQueryResult(**read).verification.missing_columns == {"issues": ["id"]}
     (entry,) = live.manifest_for(pub, viewer=VIEWER)["queries"]
     assert entry["missing_columns"] == {"issues": ["id"]} and entry["complete"] is True
@@ -682,7 +684,9 @@ def test_a_view_as_session_and_an_agent_never_fetch(live, pub, upstream, monkeyp
 
     monkeypatch.setattr("src.artifacts.code_review.viewer_hold", lambda *_a, **_k: None)
     with pytest.raises(ArtifactError) as missing:
-        agent_access.read_query(pub, "big", level="read", viewer=VIEWER, live=live, schedule_review=False)
+        agent_access.read_query(
+            pub, "big", level="read", policy="legacy_snapshot", viewer=VIEWER, live=live, schedule_review=False
+        )
     assert missing.value.code == "no_snapshot"
     monkeypatch.setattr("src.source_access.principal.is_view_as", lambda _user: True)
     with pytest.raises(SourceAccessRefusal):
@@ -1531,3 +1535,118 @@ def test_certified_inputs_open_directly_while_fetches_passthrough_and_view_as_st
         _open_directly(live, pub)
     assert (off.value.code, off.value.status) == ("direct_unavailable", 404)
     assert upstream.calls == [] and runner.calls == []
+
+
+def _behind_a_pending_head(svc, repos, pub, monkeypatch) -> tuple[dict, dict]:
+    svc.submit_version(
+        actor={"id": "u1"},
+        artifact_id=pub["id"],
+        content={"html": "<p>pending</p>"},
+        note=None,
+        base_version=pub["head_version"],
+        title=None,
+        design_system_ref=None,
+        queries=[dict(ENTRY)],
+    )
+    head = repos["pub"].get(pub["id"])
+    readers = {"see": pub["head_version"]}
+    monkeypatch.setattr(
+        "src.artifacts.code_review.reader_view",
+        lambda artifact, repo=None: {**artifact, "head_version": readers["see"]},
+    )
+    return head, readers
+
+
+def _read_as_agent(live, head) -> dict:
+    from types import SimpleNamespace
+
+    from src.artifacts import agent_access
+    from src.artifacts.compute import HttpOrigin
+
+    request = SimpleNamespace(state=SimpleNamespace(token_payload={}, chat_session_id=None))
+    return agent_access.read_query(
+        head,
+        "big",
+        level="read",
+        viewer=VIEWER,
+        policy=agent_access.FRESH_WHEN_ENABLED,
+        origin=HttpOrigin(request),
+        live=live,
+    )
+
+
+def _open_served(live, head, served_version) -> dict:
+    from types import SimpleNamespace
+
+    from app.artifacts.reader_auth import DataContext
+    from src.artifacts import compute
+
+    served = {**head, "head_version": served_version}
+    verified = DataContext(
+        artifact=served,
+        user=VIEWER,
+        level="read",
+        claims={"ver": served_version, "bnd": {"sb": "cookie"}},
+        current_version=head["head_version"],
+    )
+    request = SimpleNamespace(state=SimpleNamespace(token_payload={}, chat_session_id=None))
+    context = compute.ComputeContext.for_reader(verified, request)
+    return compute.ArtifactCompute(live).compute_one(context, "big", purpose="open").answer
+
+
+def _ask_in_chat(live, head, served_version, monkeypatch) -> dict:
+    from types import SimpleNamespace
+
+    from src.artifacts import agent_access
+    from src.artifacts.compute import SessionOrigin
+
+    monkeypatch.setattr(
+        "src.source_access.session_origin._get_session",
+        lambda session_id: SimpleNamespace(origin="session", surface=SimpleNamespace(value="web"), agent_id=None),
+    )
+    monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, artifact: "read")
+    computed = agent_access.chat_query(
+        head,
+        "big",
+        level="read",
+        viewer=VIEWER,
+        reader=VIEWER,
+        origin=SessionOrigin("chat-1"),
+        live=live,
+        hold_version=served_version,
+    )
+    assert computed is not None
+    return computed[1].answer
+
+
+def test_an_approved_version_behind_a_pending_head_delivers_its_certified_input_rows(
+    live, pub, svc, repos, upstream, runner, review, direct_switch, monkeypatch
+):
+    head, _readers = _behind_a_pending_head(svc, repos, pub, monkeypatch)
+    agent = _read_as_agent(live, head)
+    assert agent["error"] is None and agent["rows"]
+    line = _open_served(live, head, pub["head_version"])
+    assert "error" not in line and line["rows"]
+    chat = _ask_in_chat(live, head, pub["head_version"], monkeypatch)
+    assert "error" not in chat and chat["rows"] == line["rows"]
+
+
+def test_a_served_version_that_moves_while_a_certified_input_query_runs_is_refused(
+    live, pub, svc, repos, upstream, runner, review, direct_switch, monkeypatch
+):
+    head, readers = _behind_a_pending_head(svc, repos, pub, monkeypatch)
+    plain_run = runner.run
+
+    def run(sql, **kwargs):
+        readers["see"] = head["head_version"]
+        return plain_run(sql, **kwargs)
+
+    monkeypatch.setattr(runner, "run", run)
+    agent = _read_as_agent(live, head)
+    assert agent["rows"] == [] and agent["error"]
+    readers["see"] = pub["head_version"]
+    line = _open_served(live, head, pub["head_version"])
+    assert line["error"]["code"] == "report_changed" and "rows" not in line
+    readers["see"] = pub["head_version"]
+    chat = _ask_in_chat(live, head, pub["head_version"], monkeypatch)
+    assert chat["error"]["code"] == "report_changed" and "rows" not in chat

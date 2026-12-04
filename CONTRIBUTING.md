@@ -176,10 +176,12 @@ under `infra/`, which is the managed-cloud path by definition.
 Every container image any component, instance, CI job, test harness or
 development environment pulls comes from a private registry Keboola controls:
 `agnes-upstream` for Agnes app builds, `agnes-releases` for everything a fleet
-release or platform runs, or another private Keboola Artifact Registry
-repository. That covers compose services and overlays, Terraform module
+release or platform runs, another private Keboola Artifact Registry
+repository, or a private GitHub package that
+[`docs/container-images.md`](docs/container-images.md#the-registries) lists
+with its approval (a CI-only image a workflow reads with its own token). That covers compose services and overlays, Terraform module
 defaults, startup and host scripts, images the app pulls at runtime (data-app
-runtimes, sandboxes) and `FROM` stages. A public registry — `ghcr.io/keboola/*`,
+runtimes, sandboxes) and `FROM` stages. A public registry — a public `ghcr.io/keboola/*` package,
 Docker Hub, `gcr.io`, a public ACR — is not a place Agnes pulls from, including
 as a fallback default.
 
@@ -192,7 +194,8 @@ as a fallback default.
   manifests in keboola/agnes-fleet: they name each image by source and digest,
   and the pull request that adds the manifest checks it and its merge copies it
   into `agnes-releases`. The pull request description names the mechanism for
-  each image.
+  each image. The source a copying mechanism reads from may be a public image;
+  what a component or CI job runs is the private copy.
 - **A manual copy** is the exception: only with the explicit approval of the
   person you work for, recorded in the pull request description, following
   the documented procedure and listed in its register.
@@ -1160,7 +1163,7 @@ mirror is missing.
 | New local client adapter (a coding client Agnes converges on a user's machine, next to Claude Code and Codex) | a `ClientDef` in `src/clients.py` `CLIENTS` + `cli/clients/<id>.py` registered in `cli/clients/__init__.py` + shim-based contract tests (model: `tests/test_client_codex.py`) + its row in the `docs/clients.md` capability table + a `scripts/dev/codex_compat_probe.py`-style probe of the real client | BLOCKING | `tests/test_clients_docs.py` (table vs `CLIENTS`) + `tests/test_client_adapter_boundary.py` + `tests/test_clients_registry.py` |
 | New Access Adapter (a Merchant whose prepaid access an agent can buy) | the adapter in `src/wallet/access_adapters.py` `ADAPTERS` with its pinned purchase URL, extraction pointer, MCP endpoint, balance URL and tool allowlist + its foundation tools in `app/api/mcp/foundation_tools.py` and its runtime tools in every agent runtime + the approval classification of each tool name + captured fixtures + `docs/on-prem-deployment.md` Appendix A row for its hosts + `app/user_docs/purchased-access.md` | BLOCKING | none — review only |
 | New dependency on a cloud provider's own service (Secret Manager, a native GCS/S3/Blob client, a managed queue, Cloud Logging, KMS, the metadata server, a `google.cloud.*`/`boto3`/`azure.*` import outside `connectors/`) | explicit approval before it is written, and the PR body states the on-prem outcome: the same code path through a portable seam (the default), an on-prem alternative behind the same interface, or deliberately unavailable on-prem with a clean failure and a row in `docs/on-prem-deployment.md` Appendix B. A new outbound destination adds a row to Appendix A. Full rule: [Cloud-agnostic by default — on-prem parity](#cloud-agnostic-by-default--on-prem-parity) | BLOCKING | none — review only |
-| New or bumped container image reference — a compose `image:` or `${VAR:-default}` fallback, a Terraform variable default, a startup or host script, a `FROM` line, a workflow, an image the app pulls at runtime | the reference points at a private Keboola registry (`agnes-upstream`, `agnes-releases` or another private Keboola Artifact Registry repository), and the PR body names the mechanism that makes that version available there (preferred: a keboola/agnes-fleet release or platform manifest); a manual copy only with recorded approval and a row in [`docs/container-images.md`](docs/container-images.md) | BLOCKING | none — review only |
+| New or bumped container image reference — a compose `image:` or `${VAR:-default}` fallback, a Terraform variable default, a startup or host script, a `FROM` line, a workflow, an image the app pulls at runtime | the reference points at a private Keboola registry (`agnes-upstream`, `agnes-releases`, another private Keboola Artifact Registry repository, or a private GitHub package listed in [`docs/container-images.md`](docs/container-images.md#the-registries)), and the PR body names the mechanism that makes that version available there (preferred: a keboola/agnes-fleet release or platform manifest); a manual copy only with recorded approval and a row in [`docs/container-images.md`](docs/container-images.md) | BLOCKING | none — review only |
 | New process, datastore or outside system; a new call between components, or from a component to a datastore or an outside system | a container (`docs/c4/l2/containers.dsl`), a software system (`docs/c4/model/external-systems.dsl`) or a relationship (`docs/c4/l3/<container>/relationships.dsl`) in the same PR, then `python3 scripts/c4.py generate` | BLOCKING for a process, datastore or outside system; advisory for a relationship | none — review only (`REVIEW.md` §5, `agnes-reviewer-rules` §12; `tests/test_c4_model.py` keeps the model itself sound) |
 | Synchronous work added to async code of a uvicorn server process (`app`, `api`, `gateway`, `worker`) — an `async def` route, a dependency, middleware, a lifespan hook or a background coroutine | a synchronous wait is always offloaded and CPU work that can exceed 10 ms on production-size input is offloaded (a worker thread, or a subprocess for work that holds the GIL), and the PR description lists what the move changes ([Keep the event loop free](#keep-the-event-loop-free)) | BLOCKING | partial — `scripts/verify_syncmap.py` (direct `*_repo()` calls in some new or re-declared async routes; a warning on added lines that call a repository, a known synchronous wait or a same-module helper that makes one), `tests/test_event_loop_offload_guard.py` and targeted regression tests (named paths); the rest is review only |
 | Any added or changed code line, in any language, tests included | no comment, `TODO`/`FIXME` or commented-out code — the why goes in the PR description. Runtime-consumed docstrings (FastAPI route/model, MCP tool, Typer/Click command) and tool directives (`# noqa`, `# type: ignore[...]`) are not comments. Full rule: [No comments in code](#no-comments-in-code) | BLOCKING | none — review only |
@@ -1307,7 +1310,16 @@ Agnes ESLint rules, tsc, vitest, vite build; `pnpm --dir web precheck` applies
 the fixes). The post-edit hook runs eslint and oxlint `--fix` on every edited
 `web/src/**/*.ts(x)` and the pinned oxfmt on every edited file under `web/`
 (CSS, JSON, Markdown, YAML, HTML and scripts too; oxfmt skips what
-`web/.oxfmtrc.json` ignores), so `Web static` does not fail on format. A file
+`web/.oxfmtrc.json` ignores), so `Web static` does not fail on format. It does
+not run tsc: a whole-project typecheck took about 50 s per edit. Instead the
+`Stop` hook (`scripts/dev/web_typecheck.py`) runs `tsr generate` and an
+incremental `tsc --noEmit` once at the end of a turn that edited web
+TypeScript (and `SubagentStop` does the same for a subagent working in a
+worktree of its own, such as an `/agnes-build` builder; a subagent sharing the
+parent's checkout leaves the check to the parent's `Stop`), skips it when the web TypeScript is unchanged since the last clean
+run, and reports the result to the person without blocking; a typecheck that
+cannot run says so instead of passing. Its build-info and state files live in
+the worktree's git directory, never in the tracked tree. A file
 oxfmt cannot parse blocks the edit. The tools run from `web/node_modules/.bin`,
 not through pnpm, and `node` comes from `PATH` or, failing that, `fnm env`.
 Without `web/node_modules` or `node` the hook prints a one-line hint and exits

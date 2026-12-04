@@ -184,20 +184,37 @@ def _milestone_rows(active_days: int, period_days: int) -> list[dict]:
     return rows
 
 
-def _claude_accounts(user_id: str, since: datetime) -> dict[str, int] | None:
+def _claude_accounts(user_id: str, since: datetime) -> dict[str, int | None] | None:
     from src.repositories import use_pg
     from src.session_telemetry.account import ACCOUNT_KINDS
 
     if not use_pg():
         return None
     try:
-        found = usage_repo().sessions_by_claude_account(user_id, since)
+        found, organizations = usage_repo().claude_account_split(user_id, since)
     except Exception:
         logger.warning("could not read Claude account split for %s", user_id, exc_info=True)
         return None
-    counts = {kind: found.get(kind, 0) for kind in ACCOUNT_KINDS}
+    counts: dict[str, int | None] = {kind: found.get(kind, 0) for kind in ACCOUNT_KINDS}
     counts["unknown"] = sum(n for kind, n in found.items() if kind not in ACCOUNT_KINDS)
+    counts["organizations"] = organizations
     return counts
+
+
+def _with_claude_organizations(rows: list[dict], since: datetime) -> bool:
+    from app.switches import switch_value
+    from src.repositories import use_pg
+
+    if not rows or not switch_value("activity_leaderboard_organizations") or not use_pg():
+        return False
+    try:
+        counts = usage_repo().shared_claude_organization_counts(since, [r["user_id"] for r in rows])
+    except Exception:
+        logger.warning("could not count Claude organizations for the leaderboard", exc_info=True)
+        return False
+    for row in rows:
+        row["claude_organizations"] = counts.get(row["user_id"])
+    return True
 
 
 def build_activity_strip(user_id: str, period_days: int, username: str | None = None) -> dict:
@@ -631,6 +648,7 @@ def _build_activity_leaderboard(
         mine = next(r for r in ranked_all if r["user_id"] == current_user_id)
         leaderboard_rows.append(_row_payload(mine))
 
+    with_organizations = _with_claude_organizations(leaderboard_rows, since)
     team_rollup = [_team_stats(name, member_ids, activity_by_user) for name, member_ids in pooled_small_teams(teams)]
 
     return {
@@ -642,6 +660,7 @@ def _build_activity_leaderboard(
         "top_count": len(top),
         "teams": team_rollup,
         "with_seat": any(r.get("enterprise") for r in rows),
+        "with_organizations": with_organizations,
     }
 
 

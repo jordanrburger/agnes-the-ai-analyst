@@ -22,6 +22,7 @@ import { LIST_KEY } from './keys'
 import { workflowPage } from './paths'
 import { readinessHref } from './readiness'
 import { useServiceJobs } from './ServiceJobPicker'
+import { useBrand } from '../../brand'
 
 const DEFAULT_MINUTES = 60
 
@@ -52,6 +53,7 @@ function InstanceWorkflowForm({
   goal: string
   onClose: () => void
 }) {
+  const brand = useBrand()
   const forms = useFormSections()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -167,8 +169,8 @@ function InstanceWorkflowForm({
       }
     >
       <p>
-        It runs as Agnes and starts one job of an app bound to a service account. Creating it saves
-        version 1 and grants it that job; nothing runs until an admin activates it.
+        It runs as {brand.full} and starts one job of an app bound to a service account. Creating it
+        saves version 1 and grants it that job; nothing runs until an admin activates it.
       </p>
       {picker.appState}
       {picker.ready

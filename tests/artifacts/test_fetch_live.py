@@ -29,6 +29,7 @@ from src.artifacts.live_data import VIEWER_RUN_LEASE_PREFIX
 from src.artifacts.mcp_fetch_admission import admit_all as real_admit_all
 from src.source_access import session_origin
 from tests._wait import wait_until
+from tests.artifacts.test_filtered_runs import direct_switch  # noqa: F401
 from tests.artifacts.test_live_data import (  # noqa: F401
     VIEWER,
     _artifact,
@@ -561,13 +562,17 @@ def test_ask_agnes_reads_fetched_numbers_from_the_cache_only(live, pub, upstream
 
     monkeypatch.setattr("src.artifacts.code_review.viewer_hold", lambda *_a, **_k: None)
     with pytest.raises(ArtifactError) as missing:
-        agent_access.read_query(pub, "open_issues", level="read", viewer=VIEWER, live=live, schedule_review=False)
+        agent_access.read_query(
+            pub, "open_issues", level="read", policy="legacy_snapshot", viewer=VIEWER, live=live, schedule_review=False
+        )
     assert missing.value.code == "no_snapshot"
     assert upstream.calls == [] and runner.calls == []
 
     _refresh(live, pub)
     upstream.check = PassthroughOutcome(FORBIDDEN, "grant_denied", "no grant", source_id="src-gh")
-    read = agent_access.read_query(pub, "open_issues", level="read", viewer=VIEWER, live=live, schedule_review=False)
+    read = agent_access.read_query(
+        pub, "open_issues", level="read", policy="legacy_snapshot", viewer=VIEWER, live=live, schedule_review=False
+    )
     assert read["rows"] == [] and read["error"]
 
 
@@ -665,9 +670,76 @@ def test_ask_agnes_computes_a_catalog_query_without_dispatching_fetches(live, re
     from src.artifacts import agent_access
 
     monkeypatch.setattr("src.artifacts.code_review.viewer_hold", lambda *_a, **_k: None)
-    read = agent_access.read_query(real_pub, "revenue", level="read", viewer=VIEWER, live=live, schedule_review=False)
+    read = agent_access.read_query(
+        real_pub, "revenue", level="read", policy="legacy_snapshot", viewer=VIEWER, live=live, schedule_review=False
+    )
     assert read["rows"] == [[1]] and len(runner.calls) == 1
     assert upstream.calls == []
+
+
+def test_r11_an_agent_read_of_a_report_with_tool_fetches_keeps_the_kept_path_counted_apart(
+    live, real_pub, upstream, runner, monkeypatch, direct_switch
+):
+    from types import SimpleNamespace
+
+    from src.artifacts import agent_access, compute, ledger_access
+    from tests.artifacts.test_compute import _delta, _ledger_accesses
+
+    monkeypatch.setattr("src.artifacts.code_review.viewer_hold", lambda *_a, **_k: None)
+
+    def no_core(*args, **kwargs):
+        raise AssertionError("a report with tool fetches is not computed by the core yet")
+
+    monkeypatch.setattr(compute.ArtifactCompute, "compute_one", no_core)
+    live.cache = ledger_access.counted(live.cache, "agent_access")
+    request = SimpleNamespace(state=SimpleNamespace(token_payload={}, chat_session_id=None))
+    before = _ledger_accesses()
+    read = agent_access.read_query(
+        real_pub,
+        "revenue",
+        level="read",
+        policy=agent_access.FRESH_WHEN_ENABLED,
+        origin=compute.HttpOrigin(request),
+        viewer=VIEWER,
+        live=live,
+        schedule_review=False,
+    )
+    assert read["rows"] == [[1]] and len(runner.calls) == 1 and upstream.calls == []
+    counted = _delta(before, _ledger_accesses())
+    assert counted.get(("agent_unsupported", "read"), 0) > 0
+    assert not any(consumer == "agent_access" for consumer, _op in counted)
+    assert agent_access.computes_on_read(live, real_pub) is False
+
+
+@pytest.mark.parametrize("given", ["session_origin", "http_origin"])
+def test_a_read_that_falls_back_keeps_the_person_session_rule_of_its_declared_origin(
+    live, real_pub, upstream, runner, monkeypatch, direct_switch, given
+):
+    from types import SimpleNamespace
+
+    from src.artifacts import agent_access, compute
+    from src.source_access.refusals import SourceAccessRefusal
+
+    monkeypatch.setattr("src.artifacts.code_review.viewer_hold", lambda *_a, **_k: None)
+    agent_access.read_query(
+        real_pub, "revenue", level="read", policy="legacy_snapshot", viewer=VIEWER, live=live, schedule_review=False
+    )
+    runs = len(runner.calls)
+    monkeypatch.setattr("src.source_access.session_origin._get_session", lambda session_id: None)
+    request = SimpleNamespace(state=SimpleNamespace(token_payload={}, chat_session_id="shared-session"))
+    origin = compute.SessionOrigin("shared-session") if given == "session_origin" else compute.HttpOrigin(request)
+    with pytest.raises(SourceAccessRefusal) as refused:
+        agent_access.read_query(
+            real_pub,
+            "revenue",
+            level="read",
+            policy=agent_access.FRESH_WHEN_ENABLED,
+            origin=origin,
+            viewer=VIEWER,
+            live=live,
+            schedule_review=False,
+        )
+    assert refused.value.reason == "principal_unresolvable" and len(runner.calls) == runs
 
 
 def test_ask_agnes_carries_completeness_of_fetched_numbers(live, real_pub, upstream, monkeypatch):
@@ -678,7 +750,7 @@ def test_ask_agnes_carries_completeness_of_fetched_numbers(live, real_pub, upstr
     _refresh(live, real_pub)
 
     read = agent_access.read_query(
-        real_pub, "open_issues", level="read", viewer=VIEWER, live=live, schedule_review=False
+        real_pub, "open_issues", level="read", policy="legacy_snapshot", viewer=VIEWER, live=live, schedule_review=False
     )
     assert read["complete"] is False and read["completeness"]["reason"] == "upstream_incomplete"
     assert read["stale"] is False and read["run_date"]

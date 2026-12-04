@@ -11,6 +11,7 @@ import { PersonAvatar } from '../../patterns/PersonAvatar'
 import { PersonPicker, type PersonOption } from '../../patterns/PersonPicker'
 import { StateView } from '../../patterns/StateView'
 import { errorCode } from './api'
+import { currentBrand } from '../../brand'
 import type {
   DecisionOffer,
   DecisionOfferApi,
@@ -21,8 +22,12 @@ import type {
 
 const MAX_NOTE = 500
 
+const brandName = () => currentBrand().full
+
 export const DECISION_OFFER_COPY = {
-  label: 'Something Agnes needs settled',
+  get label() {
+    return `Something ${brandName()} needs settled`
+  },
   answer: 'Answer',
   hide: 'Hide in this chat',
   hideBlocked: 'Send or clear your note first.',
@@ -36,13 +41,15 @@ export const DECISION_OFFER_COPY = {
   stop: "Don't ask me about this",
   appliesToEveryone:
     'You decide questions like this, so your answer becomes the company answer for everyone.',
-  goesToDeciders:
-    'Your answer goes to the people who decide this. Agnes tells you what they decide.',
+  get goesToDeciders() {
+    return `Your answer goes to the people who decide this. ${brandName()} tells you what they decide.`
+  },
   countsTowardSettling:
     "Your answer counts toward settling this. It is settled when the people behind both answers pick the same one, or when an admin or the metric's owner decides.",
   curatorAnswer: 'You look after this knowledge, so your answer counts.',
-  approvesProposal:
-    'You look after this knowledge, so your answer approves or rejects what a colleague taught Agnes.',
+  get approvesProposal() {
+    return `You look after this knowledge, so your answer approves or rejects what a colleague taught ${brandName()}.`
+  },
   goesToCurators: 'Your answer goes to the people who look after this knowledge.',
   askedBy: (name: string) => `${name} asks you to decide.`,
   askedByShort: (name: string) => `Asked by ${name}`,
@@ -55,19 +62,27 @@ export const DECISION_OFFER_COPY = {
   ask: 'Ask',
   asking: 'Sending…',
   sent: (sentTo: DecisionSentTo) =>
-    `Agnes asks ${sentTo.name} ${CHANNEL_WORDS[sentTo.channel]}. You get a notice when they answer.`,
+    `${brandName()} asks ${sentTo.name} ${channelWords(sentTo.channel)}. You get a notice when they answer.`,
   sentSomewhere: 'Sent. You get a notice when they answer.',
   settled: 'Thanks. That is now the company answer.',
-  confirmed: 'Thanks. Agnes marks it confirmed.',
-  retired: "Thanks. Agnes won't use it any more.",
-  answered:
-    'Thanks. Your answer went to the people who decide this. Agnes tells you what they decide.',
+  get confirmed() {
+    return `Thanks. ${brandName()} marks it confirmed.`
+  },
+  get retired() {
+    return `Thanks. ${brandName()} won't use it any more.`
+  },
+  get answered() {
+    return `Thanks. Your answer went to the people who decide this. ${brandName()} tells you what they decide.`
+  },
   answeredFact: 'Thanks. Your answer went to the people who look after this knowledge.',
   answeredTowardSettling:
     'Thanks. It is settled once the people behind the other answer pick the same one.',
-  disagreed:
-    'Thanks. This was settled differently before, so Agnes asks the people who decide it to look again.',
-  notSureDone: 'Thanks. Agnes leaves this one for someone else.',
+  get disagreed() {
+    return `Thanks. This was settled differently before, so ${brandName()} asks the people who decide it to look again.`
+  },
+  get notSureDone() {
+    return `Thanks. ${brandName()} leaves this one for someone else.`
+  },
   notMeDone: "Got it. We won't ask you this one again.",
   stopped: "We won't ask you again.",
   gone: 'Someone settled this already. Thanks anyway.',
@@ -75,10 +90,10 @@ export const DECISION_OFFER_COPY = {
   failed: "Couldn't send that. Try again.",
 } as const
 
-const CHANNEL_WORDS: Record<DecisionSentTo['channel'], string> = {
-  chat: 'in their chat app and in their next Agnes conversation',
-  conversation: 'in their next Agnes conversation',
-}
+const channelWords = (channel: DecisionSentTo['channel']): string =>
+  channel === 'chat'
+    ? `in their chat app and in their next ${brandName()} conversation`
+    : `in their next ${brandName()} conversation`
 
 const KIND_BADGE: Record<DecisionOfferKind, string> = {
   two_answers: DECISION_OFFER_COPY.twoAnswers,

@@ -2,6 +2,7 @@ import { Button, FormGroup, Label, RadioGroup, Select, Textarea } from '@keboola
 import { useEffect, useState } from 'react'
 import { DialogShell } from '../../patterns/DialogShell'
 import type { DataRequest, DataRequestResolution } from './api'
+import { useBrand } from '../../brand'
 
 type Resolution = DataRequestResolution['resolution']
 
@@ -45,6 +46,7 @@ export function DataRequestResolveDialog({
   onCancel,
   onResolve,
 }: DataRequestResolveDialogProps) {
+  const brand = useBrand()
   const [resolution, setResolution] = useState<Resolution>('added')
   const [note, setNote] = useState('')
   const [tables, setTables] = useState('')
@@ -95,7 +97,7 @@ export function DataRequestResolveDialog({
           value={resolution}
           onValueChange={setResolution}
         >
-          <RadioGroup.Item value="added" description="The data is in Agnes now.">
+          <RadioGroup.Item value="added" description={`The data is in ${brand.full} now.`}>
             Added
           </RadioGroup.Item>
           <RadioGroup.Item

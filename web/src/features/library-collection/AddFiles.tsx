@@ -3,6 +3,7 @@ import { Upload } from '@keboola/design/icons'
 import { useState } from 'react'
 import type { CollectionPage } from './types'
 import { filesCount, isSingle } from './words'
+import { useBrand } from '../../brand'
 
 export interface AddFilesProps {
   page: CollectionPage
@@ -11,6 +12,7 @@ export interface AddFilesProps {
 }
 
 export const AddFiles = ({ page, busy, onUpload }: AddFilesProps) => {
+  const brand = useBrand()
   const [files, setFiles] = useState<File[]>([])
   if (page.source_managed_by) {
     return (
@@ -23,7 +25,7 @@ export const AddFiles = ({ page, busy, onUpload }: AddFilesProps) => {
         {page.sharepoint_visible_to && page.sharepoint_visible_to.length > 0 && (
           <p
             className="tw:m-0"
-            title="From SharePoint's own permissions, captured periodically by the sharepoint-acl-sync job. Agnes's own access for this collection may differ (see Sharing) unless this scope's access mode is mirrored."
+            title={`From SharePoint's own permissions, captured periodically by the sharepoint-acl-sync job. ${brand.full}'s own access for this collection may differ (see Sharing) unless this scope's access mode is mirrored.`}
           >
             In SharePoint, this folder is visible to:{' '}
             {page.sharepoint_visible_to.map((name, index) => (

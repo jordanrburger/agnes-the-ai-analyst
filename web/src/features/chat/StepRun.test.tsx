@@ -7,7 +7,8 @@ import type { AssistantMessageFrame, ServerFrame } from '../../api/chatFrames'
 import { chatApi } from './api'
 import { EMPTY_TAKEN } from './attachments'
 import { createJourneys } from './journeys'
-import { emptyTranscript, type HistoryMessage, type TranscriptState } from './model'
+import { emptyTranscript, type HistoryMessage, type ToolPart, type TranscriptState } from './model'
+import { notedParts } from './StepRun'
 import type { OpenSocket } from './stream'
 import { Transcript } from './Transcript'
 import { transcriptReducer } from './transcriptReducer'
@@ -291,4 +292,26 @@ it('uses the existing ticket proof for the loaded stopped turn on reload', async
   ).toBe(false)
   shown.unmount()
   queryClient.clear()
+})
+
+it('keeps an earlier failure in view when the answer ends by handing a change to its card', () => {
+  const failed: ToolPart = {
+    type: 'tool',
+    tool: 'Bash',
+    tool_use_id: 'failed',
+    state: 'output-error',
+    args: {},
+    result: 'Command failed with exit code 1.',
+  }
+  const card: ToolPart = {
+    type: 'tool',
+    tool: 'admin_knowledge_digest_delete',
+    tool_use_id: 'card',
+    state: 'output-available',
+    args: {},
+    result: '409 Conflict — waits on a card. (admin_change_waiting_on_card)',
+  }
+  expect(notedParts([failed, card])).toEqual([failed, card])
+  expect(notedParts([card, failed])).toEqual([card, failed])
+  expect(notedParts([card])).toEqual([])
 })

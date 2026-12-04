@@ -1,18 +1,28 @@
+import AgnesCore
 import Foundation
 import LocalAuthentication
 import UserNotifications
 
 enum PushCategory {
   static let needsYou = "AGNES_NEEDS_YOU"
+  static let approval = "AGNES_APPROVAL"
   static let update = "AGNES_UPDATE"
   static let review = "AGNES_REVIEW"
   static let remind = "AGNES_REMIND"
+  static let approve = "AGNES_APPROVE"
+  static let deny = "AGNES_DENY"
 
   static var all: Set<UNNotificationCategory> {
     let review = UNNotificationAction(identifier: review, title: PhoneText.pushReview, options: [.foreground])
     let remind = UNNotificationAction(identifier: remind, title: PhoneText.pushRemind, options: [])
+    let approve = UNNotificationAction(
+      identifier: approve, title: PhoneText.pushApprove, options: [.authenticationRequired])
+    let deny = UNNotificationAction(
+      identifier: deny, title: PhoneText.pushDeny, options: [.authenticationRequired, .destructive])
     return [
       UNNotificationCategory(identifier: needsYou, actions: [review, remind], intentIdentifiers: [], options: []),
+      UNNotificationCategory(
+        identifier: approval, actions: [approve, deny, review], intentIdentifiers: [], options: []),
       UNNotificationCategory(identifier: update, actions: [], intentIdentifiers: [], options: []),
     ]
   }
@@ -22,13 +32,25 @@ enum PushAction: Equatable, Sendable {
   case open
   case review
   case remind
+  case approve
+  case deny
 
   init?(identifier: String) {
     switch identifier {
     case UNNotificationDefaultActionIdentifier: self = .open
     case PushCategory.review: self = .review
     case PushCategory.remind: self = .remind
+    case PushCategory.approve: self = .approve
+    case PushCategory.deny: self = .deny
     default: return nil
+    }
+  }
+
+  var decision: ApprovalDecision? {
+    switch self {
+    case .approve: .allow
+    case .deny: .deny
+    case .open, .review, .remind: nil
     }
   }
 }
@@ -45,6 +67,15 @@ enum DeviceCheck: Equatable, Sendable {
   case refused
 }
 
+struct ApprovalGate {
+  var check: @MainActor (String) async -> DeviceCheck
+  var settled: @MainActor (String) -> Void = { _ in }
+
+  @MainActor static let askOwner = ApprovalGate(check: { _ in
+    await SystemDeviceOwnerCheck().check(reason: PhoneText.approveCheckReason)
+  })
+}
+
 @MainActor
 protocol DeviceOwnerChecking: AnyObject {
   func check(reason: String) async -> DeviceCheck
@@ -52,11 +83,8 @@ protocol DeviceOwnerChecking: AnyObject {
 
 @MainActor
 final class SystemDeviceOwnerCheck: DeviceOwnerChecking {
-  static let reuseSeconds: TimeInterval = 60
-
   func check(reason: String) async -> DeviceCheck {
     let context = LAContext()
-    context.touchIDAuthenticationAllowableReuseDuration = Self.reuseSeconds
     var failure: NSError?
     guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &failure) else { return Self.outcome(failure) }
     do {

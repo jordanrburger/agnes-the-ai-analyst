@@ -7,6 +7,7 @@ import { accountSections, DisplayNameDialog } from '../../features/me-profile/se
 import { legacyProfileTarget } from '../../features/settings/legacy'
 import { settingsNav, SettingsPending } from '../../features/settings/nav'
 import { DetailPage, useLookNext } from '../../patterns'
+import { useBrand } from '../../brand'
 
 export const Route = createFileRoute('/settings/profile')({
   beforeLoad: ({ location }) => {
@@ -18,6 +19,7 @@ export const Route = createFileRoute('/settings/profile')({
 })
 
 function SettingsProfileRoute() {
+  const brand = useBrand()
   const lookNext = useLookNext()
   const { api: client, bootstrap } = Route.useRouteContext()
   const api = meProfileApi(client)
@@ -39,7 +41,7 @@ function SettingsProfileRoute() {
       header={() => ({
         eyebrow: lookNext ? undefined : 'Settings',
         title: 'Profile',
-        subtitle: 'Who you are in Agnes and how you sign in.',
+        subtitle: `Who you are in ${brand.full} and how you sign in.`,
       })}
       sections={(profile) => accountSections({ profile, onEditName: () => setEditingName(true) })}
     >

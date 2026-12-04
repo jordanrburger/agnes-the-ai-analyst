@@ -20,6 +20,7 @@ import {
 } from '../../people/model'
 import type { NotificationItem } from '../api'
 import { InboxMark } from '../InboxMark'
+import { currentBrand } from '../../../brand'
 
 export interface CapabilityEvidencePanelProps {
   item: NotificationItem
@@ -41,7 +42,7 @@ export function evidenceAnsweredLine(
   if (ask.state !== 'confirmed') return null
   if (chosen)
     return `${name}’s card now counts you among the people who confirmed ${chosen.name}. ${PRIVATE}`
-  return `Agnes keeps your Yes, and it counts once ${name} has a capability for this work. ${PRIVATE}`
+  return `${currentBrand().full} keeps your Yes, and it counts once ${name} has a capability for this work. ${PRIVATE}`
 }
 
 function initialChoice(ask: CapabilityEvidenceAsk): string {

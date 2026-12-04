@@ -8,17 +8,22 @@ const PendingSchema = z.array(
     afterMessageId: z.string().nullable(),
     unsent: z.boolean(),
     admission: z.boolean().optional(),
+    at: z.number().optional(),
+    plain: z.boolean().optional(),
   }),
 )
 
 export type PendingSubmit = z.infer<typeof PendingSchema>[number]
 
-const key = (chatId: string) => `agnes-chat-pending:${chatId}`
+export const RESUME_WITHIN_MS = 24 * 60 * 60 * 1000
 
-export const readPending = (chatId: string): PendingSubmit[] => {
+const PREFIX = 'agnes-chat-pending:'
+
+export const pendingKey = (chatId: string) => `${PREFIX}${chatId}`
+
+export const parsePending = (raw: string | null): PendingSubmit[] => {
+  if (!raw) return []
   try {
-    const raw = sessionStorage.getItem(key(chatId))
-    if (!raw) return []
     const parsed = PendingSchema.safeParse(JSON.parse(raw))
     return parsed.success ? parsed.data : []
   } catch {
@@ -26,14 +31,47 @@ export const readPending = (chatId: string): PendingSubmit[] => {
   }
 }
 
+const takeLegacy = (chatId: string): string | null => {
+  const raw = sessionStorage.getItem(pendingKey(chatId))
+  if (raw === null) return null
+  localStorage.setItem(pendingKey(chatId), raw)
+  sessionStorage.removeItem(pendingKey(chatId))
+  return raw
+}
+
+export const readPending = (chatId: string): PendingSubmit[] => {
+  try {
+    return parsePending(localStorage.getItem(pendingKey(chatId)) ?? takeLegacy(chatId))
+  } catch {
+    return []
+  }
+}
+
+export const forgetPending = () => {
+  for (const store of [localStorage, sessionStorage]) {
+    try {
+      for (const stored of Object.keys(store))
+        if (stored.startsWith(PREFIX)) store.removeItem(stored)
+    } catch {
+      continue
+    }
+  }
+}
+
 export const writePending = (chatId: string, submits: readonly PendingSubmit[]) => {
   try {
-    if (submits.length > 0) sessionStorage.setItem(key(chatId), JSON.stringify(submits))
-    else sessionStorage.removeItem(key(chatId))
+    if (submits.length > 0) localStorage.setItem(pendingKey(chatId), JSON.stringify(submits))
+    else localStorage.removeItem(pendingKey(chatId))
   } catch {
     return
   }
 }
+
+export const resumable = (submit: PendingSubmit, now: number) =>
+  !submit.unsent &&
+  submit.plain === true &&
+  submit.at !== undefined &&
+  now - submit.at < RESUME_WITHIN_MS
 
 export const updatePending = (
   chatId: string,

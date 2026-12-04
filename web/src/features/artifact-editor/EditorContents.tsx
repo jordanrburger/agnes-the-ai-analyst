@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useRouteContext } from '@tanstack/react-router'
 import { useEffect, useState, type ReactNode } from 'react'
 import { Note, ViewerLeadPanel } from '../../patterns'
+import { useBrand } from '../../brand'
 import { artifactDetailApi, KEYS as DETAIL_KEYS } from '../artifact-detail/api'
 import { viewerApi, VIEWER_KEYS } from '../artifact-viewer/api'
 import { Contents, useSpaceTrail, type SpaceSearch } from '../artifact-viewer/contents'
@@ -123,6 +124,7 @@ export function EditorContents({
   tools: (moving: PageItem | null, setMoving: (page: PageItem | null) => void) => ReactNode
 }) {
   const template = useRouteContext({ from: '__root__' }).bootstrap.artifacts?.edit_prompt
+  const brand = useBrand()
   const [problem, setProblem] = useState<Extract<SwitchResult, { ok: false }> | null>(null)
   const [moving, setMoving] = useState<PageItem | null>(null)
   useEffect(() => {
@@ -172,7 +174,7 @@ export function EditorContents({
             navigate: onNavigate,
             hint: (target) =>
               target && pages.find((p) => p.id === target)?.source_type !== 'markdown'
-                ? 'HTML page, edited with Agnes'
+                ? `HTML page, edited with ${brand.full}`
                 : undefined,
             changed: (target) =>
               target === pageId ? currentDirty : changed?.has(draftKey(target)) === true,
@@ -201,7 +203,7 @@ export function EditorContents({
                     action={
                       askHref
                         ? {
-                            label: 'Edit with Agnes',
+                            label: `Edit with ${brand.full}`,
                             onClick: () => window.location.assign(askHref),
                           }
                         : undefined

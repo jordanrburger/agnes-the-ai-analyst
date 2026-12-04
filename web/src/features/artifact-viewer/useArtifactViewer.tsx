@@ -58,7 +58,7 @@ import { viewerApi, VIEWER_KEYS, type ArtifactView, type VersionRow } from './ap
 import { NoticeSlot, bannerItems } from './banners'
 import { useVersionBannerShut } from './versionBannerShut'
 import { CommentComposer, CommentsBody, commentsQuery, useComments } from './CommentsPanel'
-import { CompareView } from './VersionsPanel'
+import { CompareView, versionLink } from './VersionsPanel'
 import { SHEET_TARGETS, SettingsSheet } from './settings/SettingsSheet'
 import { DecisionsBody } from './DecisionsPanel'
 import {
@@ -876,7 +876,6 @@ export function useArtifactViewer(
     else void copyTitledLink(text, title, { copied: `${what} copied` })
   }
 
-  const showingRow = versionRows?.find((v) => v.number === showing)
   const [agnesPassage, setAgnesPassage] = useState<AgnesPassage | null>(null)
   const clearAgnesPassage = useCallback(() => setAgnesPassage(null), [])
   const agnesOn =
@@ -1373,6 +1372,7 @@ export function useArtifactViewer(
     api,
     id: enabled && afterFirst ? id : '',
     imagesEnabled: !!pageFlags?.knowledge_spaces_enabled,
+    trashed,
     pages: pageTitles,
     allPages: flagsPending
       ? undefined
@@ -2026,6 +2026,15 @@ export function useArtifactViewer(
       return `${pageUrl(a, viewedPage.id)}${search.page_version && pageVersion ? `/v/${pageVersion}` : ''}`
     return showing !== null && head !== null && showing !== head ? `${base}/v/${showing}` : base
   }
+  const shareLinkVersion = (() => {
+    const reader = versions.data?.readerVersion ?? head
+    if (onPage || showing === null || reader === null || showing === reader || !data?.url)
+      return null
+    const newest = versionRows?.length ? Math.max(...versionRows.map((v) => v.number)) : reader
+    const awaitingReview = versions.data?.readerVersion != null && showing > reader
+    const url = awaitingReview ? null : versionLink(data.url, showing)
+    return { showing, current: reader, currentIsNewest: newest <= reader, url }
+  })()
   const newTabHref = () => {
     const params = new URLSearchParams(window.location.search)
     params.delete('edit')
@@ -2410,6 +2419,10 @@ export function useArtifactViewer(
               }}
               onCompare={(from, to) => setComparing({ from, to })}
               onAll={() => setSettings('pd-versions')}
+              onCopyLink={(n) => {
+                const link = versionLink(data?.url ?? null, n)
+                if (link) void copyText(link, { copied: `Link to v${n} copied` })
+              }}
             />
           )}
           <Marks
@@ -2570,6 +2583,10 @@ export function useArtifactViewer(
                 }
             : undefined,
           shownUrl: shownUrl(a),
+          versionLink:
+            !onPage && showing !== null && head !== null && showing !== head
+              ? { number: showing, href: versionLink(a.url ?? null, showing) }
+              : null,
           newTabHref: standalone() ? undefined : newTabHref(),
           presentUrl: onPage && viewedPage ? pageUrl(a, viewedPage.id) : a.url,
           printUrl: a.url ? `${shownUrl(a)}?reader=once` : null,
@@ -2671,7 +2688,7 @@ export function useArtifactViewer(
                 trashed: trashed,
                 showing: onPage ? head : showing,
                 head: head,
-                showingNote: onPage ? undefined : showingRow?.note,
+                newest: versionRows?.length ? Math.max(...versionRows.map((v) => v.number)) : null,
                 onBackToCurrent: () => pick(null),
                 versionShut: versionBanner.shut,
                 onDismissVersion: versionBanner.dismiss,
@@ -3026,6 +3043,7 @@ export function useArtifactViewer(
                   you: !!bootstrap.user.id && data.owner_user_id === bootstrap.user.id,
                 },
                 linkTitle: data.title || 'Untitled artifact',
+                linkVersion: shareLinkVersion,
               }}
               extraDirty={shareExtraDirty}
               ownership={ownership}

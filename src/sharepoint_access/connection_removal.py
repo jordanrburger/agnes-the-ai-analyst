@@ -72,6 +72,7 @@ def purge_connection_state(connection_id: str) -> None:
 
 
 def prune_removed_connections() -> list[str]:
+    from src.facts.collection_scope import collection_id_of
     from src.repositories import (
         sharepoint_acl_repo,
         sharepoint_directory_sync_repo,
@@ -85,22 +86,27 @@ def prune_removed_connections() -> list[str]:
         | sharepoint_directory_sync_repo().connection_ids()
     )
     live = {str(c["id"]) for c in source_connections_repo().list()}
-    removed = sorted(known - live)
+    removed = sorted(connection_id for connection_id in known - live if collection_id_of(connection_id) is None)
     for connection_id in removed:
         logger.warning("sharepoint connection %s is gone; dropping its access and crawl state", connection_id)
         purge_connection_state(connection_id)
     return removed
 
 
-def collection_routed(collection_id: str, *, excluding_connection_id: str | None = None) -> bool:
+def routed_collection_ids(*, excluding_connection_id: str | None = None) -> set[str]:
     from connectors.sharepoint.drive_paths import connection_collection_ids
     from src.repositories import source_connections_repo
 
-    return any(
-        collection_id in connection_collection_ids(other.get("config") or {})
+    return {
+        collection_id
         for other in source_connections_repo().list(source_type="sharepoint")
         if other.get("id") != excluding_connection_id
-    )
+        for collection_id in connection_collection_ids(other.get("config") or {})
+    }
+
+
+def collection_routed(collection_id: str, *, excluding_connection_id: str | None = None) -> bool:
+    return collection_id in routed_collection_ids(excluding_connection_id=excluding_connection_id)
 
 
 def holds_foreign_files(collection: dict[str, Any]) -> bool:

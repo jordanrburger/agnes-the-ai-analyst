@@ -3,6 +3,7 @@ import { AgnesSparkle } from './AgnesSparkle'
 import { AppLink } from './AppLink'
 import { IconButton } from './IconButton'
 import { askAgnes } from './askHandoff'
+import { useBrand } from '../brand'
 
 export type AskAgnesButtonProps = (
   | { prompt: string; href?: never; onClick?: never; label?: string }
@@ -14,10 +15,12 @@ export function AskAgnesButton({
   prompt,
   href,
   onClick,
-  label = 'Ask Agnes to make one',
+  label: givenLabel,
   look = 'quiet',
   tooltip,
 }: AskAgnesButtonProps) {
+  const brand = useBrand()
+  const label = givenLabel ?? `Ask ${brand.full} to make one`
   const ask = () => {
     if (onClick) onClick()
     else if (prompt !== undefined) askAgnes(prompt)

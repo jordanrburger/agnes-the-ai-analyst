@@ -6,6 +6,7 @@ struct NeedsYouView: View {
   @Environment(AppModel.self) private var app
   let session: AuthSession
   var revision: Int? = nil
+  var onClose: (() -> Void)? = nil
   @State private var path: [ScreenRoute] = []
   @State private var opener = ArtifactLinkOpener()
   @State private var confirmingSignOut = false
@@ -18,7 +19,7 @@ struct NeedsYouView: View {
       path: $path, firstRow: model.items.first?.id, emptyText: PhoneText.pickNeedsYou, emptySymbol: "bell"
     ) {
       List {
-        otherServers
+        OtherServersSection()
         content(model)
       }
       .listStyle(.insetGrouped)
@@ -27,14 +28,23 @@ struct NeedsYouView: View {
       .navigationTitle(PhoneText.needsYouTitle)
       .serverBanner(shown: model.phase == .loaded)
       .refreshable { await app.refreshNeedsYou() }
-      .onServerReturn(visible: app.tab == .needsYou) { Task { await app.refreshNeedsYou() } }
+      .onServerReturn(visible: app.tab == .home) { Task { await app.refreshNeedsYou() } }
       .task { await app.refreshNeedsYou() }
       .toolbar {
+        if let onClose {
+          ToolbarItem(placement: .topBarLeading) {
+            Button(action: onClose) {
+              Label(PhoneText.homeTitle, systemImage: "chevron.backward")
+                .labelStyle(.titleAndIcon)
+            }
+          }
+        }
         AccountToolbar(session: session, confirmingSignOut: $confirmingSignOut, signingOut: signingOut)
       }
       .overlay(alignment: .top) {
         if opener.resolving { ResolvingBadge() }
       }
+      .floatingAgnes()
     } detail: { route in
       if let api = app.api, case .artifact(let artifact) = route {
         ArtifactScreen(route: artifact, api: api)
@@ -63,37 +73,6 @@ struct NeedsYouView: View {
 
   private var listShowing: Bool {
     sizeClass == .regular || path.isEmpty
-  }
-
-  @ViewBuilder
-  private var otherServers: some View {
-    let others = app.otherServersWithNew
-    if !others.isEmpty {
-      Section {
-        ForEach(others, id: \.account.origin) { other in
-          Button {
-            app.select(other.account.origin)
-          } label: {
-            HStack(spacing: 12) {
-              Image(systemName: "server.rack")
-                .foregroundStyle(Paper.action)
-                .accessibilityHidden(true)
-              Text(PhoneText.newOnServer(other.count, host: other.account.session.displayHost))
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Paper.text)
-              Spacer(minLength: 8)
-              Image(systemName: "chevron.right")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(Paper.textMuted)
-                .accessibilityHidden(true)
-            }
-            .contentShape(Rectangle())
-          }
-          .accessibilityHint(PhoneText.switchesServer)
-          .listRowBackground(Paper.surface)
-        }
-      }
-    }
   }
 
   @ViewBuilder
@@ -130,16 +109,29 @@ struct NeedsYouView: View {
   }
 
   private func opensInSafari(_ item: NeedsYouItem) -> Bool {
+    NeedsYouOpening.opensInSafari(item, app: app)
+  }
+
+  private func act(on item: NeedsYouItem) {
+    NeedsYouOpening.act(on: item, app: app, opener: opener) { route in path = [.artifact(route)] }
+  }
+}
+
+@MainActor
+enum NeedsYouOpening {
+  static func opensInSafari(_ item: NeedsYouItem, app: AppModel) -> Bool {
     guard let api = app.api else { return true }
     if case .web = NeedsYouAction.of(item, api: api, classify: { app.linkTarget(for: $0)?.link }) { return true }
     return false
   }
 
-  private func act(on item: NeedsYouItem) {
+  static func act(
+    on item: NeedsYouItem, app: AppModel, opener: ArtifactLinkOpener, show: @escaping (ArtifactRoute) -> Void
+  ) {
     guard let api = app.api else { return }
     switch NeedsYouAction.of(item, api: api, classify: { app.linkTarget(for: $0)?.link }) {
     case .artifact(_, let url):
-      opener.open(url, app: app) { route in path = [.artifact(route)] }
+      opener.open(url, app: app, push: show)
     case .web(let url):
       HandOffs.shared.open(url)
     case .conversation(let sessionID, let requestID):
@@ -151,10 +143,45 @@ struct NeedsYouView: View {
   }
 }
 
+struct OtherServersSection: View {
+  @Environment(AppModel.self) private var app
+
+  var body: some View {
+    let others = app.otherServersWithNew
+    if !others.isEmpty {
+      Section {
+        ForEach(others, id: \.account.origin) { other in
+          Button {
+            app.select(other.account.origin)
+          } label: {
+            HStack(spacing: 12) {
+              Image(systemName: "server.rack")
+                .foregroundStyle(Paper.action)
+                .accessibilityHidden(true)
+              Text(PhoneText.newOnServer(other.count, host: other.account.session.displayHost))
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Paper.text)
+              Spacer(minLength: 8)
+              Image(systemName: "chevron.right")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Paper.textMuted)
+                .accessibilityHidden(true)
+            }
+            .contentShape(Rectangle())
+          }
+          .accessibilityHint(PhoneText.switchesServer)
+          .listRowBackground(Paper.surface)
+        }
+      }
+    }
+  }
+}
+
 struct NeedsYouRowView: View {
   let item: NeedsYouItem
   let external: Bool
   var isNew = false
+  var compact = false
 
   var body: some View {
     HStack(alignment: .top, spacing: 12) {
@@ -181,9 +208,9 @@ struct NeedsYouRowView: View {
           Text(body)
             .font(.footnote)
             .foregroundStyle(Paper.textSecondary)
-            .lineLimit(3)
+            .lineLimit(compact ? 1 : 3)
         }
-        Text(metaLine([kindLabel, item.reason, RelativeStamp.text(item.createdAt)]))
+        Text(metaLine(compact ? [kindLabel, RelativeStamp.text(item.createdAt)] : [kindLabel, item.reason, RelativeStamp.text(item.createdAt)]))
           .font(.system(size: 13))
           .foregroundStyle(Paper.textMuted)
           .lineLimit(1)

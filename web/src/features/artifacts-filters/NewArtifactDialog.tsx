@@ -18,6 +18,7 @@ import { Note } from '../../patterns'
 import { startWriting } from '../artifact-editor/WorkingCopiesSection'
 import { NEW_REPORT_PATH } from './api'
 import type { DesignSystemRow } from './DesignSystems'
+import { useBrand } from '../../brand'
 import {
   contentSystemItems,
   createErrorMessage,
@@ -77,6 +78,7 @@ export function NewArtifactDialog({
   webEditor = false,
   preset,
 }: NewArtifactDialogProps) {
+  const brand = useBrand()
   const [imported, setImported] = useState(false)
   const [starting, setStarting] = useState(false)
   const choosing = webEditor && !imported && !preset
@@ -132,7 +134,7 @@ export function NewArtifactDialog({
                   variant="secondary"
                   onClick={() => window.location.assign(NEW_REPORT_PATH)}
                 >
-                  Create with Agnes
+                  Create with {brand.full}
                 </Button>
                 <Button
                   type="button"

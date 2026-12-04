@@ -621,7 +621,7 @@ final class MultiServerTests: XCTestCase {
     let countA = FakeNeedsYouBackend(newCount: 4)
     let countB = FakeNeedsYouBackend(newCount: 2)
     let harness = await makeHarness(counts: [originA: countA, originB: countB])
-    harness.model.tab = .agents
+    harness.model.tab = .team
 
     await harness.model.refreshNeedsYou()
     await harness.model.refreshOtherCounts()
@@ -657,7 +657,7 @@ final class MultiServerTests: XCTestCase {
     XCTAssertEqual(model.shownCounts[originB], 3)
 
     model.select(originB)
-    XCTAssertEqual(model.tab, .needsYou)
+    XCTAssertEqual(model.tab, .home)
     XCTAssertTrue(model.otherServersWithNew.isEmpty)
     model.setNeedsYouListShowing(true)
     await model.refreshNeedsYou()

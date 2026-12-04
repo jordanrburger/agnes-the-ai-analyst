@@ -20,6 +20,7 @@ from app.auth.session_principal import PRINCIPAL_TYPES
 from app.chat import admin_changes
 from app.chat.admin_change_execute import DecisionRefused, decide, execute
 from app.chat.types import validate_chat_session_id
+from app.instance_config import get_instance_brand_short
 
 logger = logging.getLogger(__name__)
 
@@ -128,7 +129,9 @@ def _require_same_origin(request: Request) -> None:
     sent = _origin(request.headers.get("origin") or "")
     expected = _origin(public_base_url(request=request))
     if not sent or sent != expected:
-        raise _refuse(403, "admin_change_origin", "This decision must come from the Agnes web app.")
+        raise _refuse(
+            403, "admin_change_origin", f"This decision must come from the {get_instance_brand_short()} web app."
+        )
 
 
 def _person(user: Any) -> dict:

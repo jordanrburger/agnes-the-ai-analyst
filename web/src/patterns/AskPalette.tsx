@@ -1,5 +1,6 @@
 import { XIcon } from '@keboola/design/icons'
 import { useEffect, useRef, useState } from 'react'
+import { useBrand } from '../brand'
 import { ASK_CONTEXT_NOUN, type AskContext } from './askContext'
 import { Composer, type ComposerHandle } from './Composer'
 import './AskPalette.css'
@@ -45,6 +46,7 @@ export function AskPalette({
   onClearContext,
   initialValue,
 }: AskPaletteProps) {
+  const brand = useBrand()
   const dialog = useRef<HTMLDialogElement | null>(null)
   const composer = useRef<ComposerHandle | null>(null)
   const [value, setValue] = useState('')
@@ -66,7 +68,7 @@ export function AskPalette({
     <dialog
       ref={dialog}
       className="ask-palette"
-      aria-label="Ask Agnes"
+      aria-label={`Ask ${brand.full}`}
       onClose={onClose}
       onCancel={(event) => {
         event.preventDefault()
@@ -80,8 +82,8 @@ export function AskPalette({
         <Composer
           ref={composer}
           size="large"
-          label="Ask Agnes"
-          placeholder="Ask Agnes anything…"
+          label={`Ask ${brand.full}`}
+          placeholder={`Ask ${brand.full} anything…`}
           value={value}
           onChange={setValue}
           busy={sending}

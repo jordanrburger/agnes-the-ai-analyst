@@ -1,6 +1,7 @@
 import { Alert, Badge } from '@keboola/design'
 import { CodeBlock, Note, StatusMark, Timestamp } from '../../patterns'
 import { copyText } from '../../patterns/useCopy'
+import { currentBrand } from '../../brand'
 import type {
   DangerAction,
   FormField,
@@ -353,7 +354,7 @@ export function resetActions(data: PromptsData, deps: SectionDeps): DangerAction
     .map(([kind]) => ({
       id: `reset-${kind}`,
       title: `Reset the ${KINDS[kind].title.toLowerCase()}`,
-      description: 'Go back to the prompt Agnes ships with.',
+      description: `Go back to the prompt ${currentBrand().full} ships with.`,
       actionLabel: 'Reset to default',
       confirmTitle: 'Reset to the shipped default?',
       confirmBody:

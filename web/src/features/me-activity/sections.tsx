@@ -350,12 +350,20 @@ export function overviewMeta(rangeLabel: string, updatingToDays: number | null):
 function claudeAccountSections(strip: ActivityStrip): DetailSection[] {
   const accounts = strip.claude_accounts
   if (!accounts) return []
-  if (accounts.enterprise_org + accounts.other_account + accounts.no_account === 0) return []
+  const organizations = accounts.organizations ?? null
+  if (
+    accounts.enterprise_org + accounts.other_account + accounts.no_account === 0 &&
+    organizations === null
+  )
+    return []
   return [
     {
       id: 'claude-account',
       title: 'Claude account',
-      meta: 'How many of your Claude Code sessions ran under each kind of Claude account.',
+      meta:
+        organizations === null
+          ? 'How many of your Claude Code sessions ran under each kind of Claude account.'
+          : 'How many of your Claude Code sessions ran under each kind of Claude account, and how many different Claude organizations they used.',
       body: (
         <FactList
           layout="grid"
@@ -364,11 +372,13 @@ function claudeAccountSections(strip: ActivityStrip): DetailSection[] {
             { label: 'Another account', value: formatNumber(accounts.other_account) },
             { label: 'No account', value: formatNumber(accounts.no_account) },
             { label: 'Not labelled', value: formatNumber(accounts.unknown) },
+            ...(organizations === null
+              ? []
+              : [{ label: 'Different Claude organizations', value: formatNumber(organizations) }]),
           ]}
         />
       ),
-      footer:
-        'Sessions active in this period, as in Sessions above. No account means the session used an API key or a cloud provider instead of a Claude sign-in. Not labelled covers sessions from before the label existed, uploaded sessions and other tools.',
+      footer: `Sessions active in this period, as in Sessions above. No account means the session used an API key or a cloud provider instead of a Claude sign-in. Not labelled covers sessions from before the label existed, uploaded sessions and other tools.${organizations === null ? '' : ' Different Claude organizations counts the Claude organizations your sessions reported in this period, one per subscription; sessions that reported none are not counted.'}`,
     },
   ]
 }
@@ -524,6 +534,21 @@ const leaderboardColumns: Column<ActivityLeaderboard['rows'][number]>[] = [
   { id: 'active_days', header: 'Active days', cell: (row) => formatNumber(row.active_days) },
 ]
 
+const claudeOrganizationsColumn: Column<ActivityLeaderboard['rows'][number]> = {
+  id: 'claude_organizations',
+  header: 'Claude organizations',
+  cell: (row) =>
+    row.claude_organizations === null || row.claude_organizations === undefined
+      ? 'Not reported'
+      : formatNumber(row.claude_organizations),
+}
+
+const leaderboardColumnsWithOrganizations = [
+  ...leaderboardColumns.slice(0, 3),
+  claudeOrganizationsColumn,
+  ...leaderboardColumns.slice(3),
+]
+
 const teamColumns: Column<ActivityLeaderboard['teams'][number]>[] = [
   {
     id: 'team',
@@ -585,6 +610,7 @@ function leaderboardSections(
   const onBoard = board.rows.some((row) => row.is_me)
   const topCount = board.top_count ?? 0
   const withSeat = board.with_seat
+  const withOrganizations = board.with_organizations ?? false
   const teams = [...board.teams].sort((a, b) => b.tokens - a.tokens)
   return [
     {
@@ -601,7 +627,7 @@ function leaderboardSections(
             a rank.
           </p>
           <IndexBody
-            columns={leaderboardColumns}
+            columns={withOrganizations ? leaderboardColumnsWithOrganizations : leaderboardColumns}
             rows={board.rows}
             rowKey={(row) => String(board.rows.indexOf(row))}
             state="ready"
@@ -610,7 +636,7 @@ function leaderboardSections(
           />
         </>
       ),
-      footer: `Tokens are input, output and cache tokens across a person's sessions in the period${withSeat ? ', plus their Claude Enterprise (seat) usage outside Claude Code' : ''}.${caveat ? LEADERBOARD_UPLOAD_CAVEAT : ''}${onBoard ? '' : ' You are not on the board yet — your first session in this period adds you with its tokens.'}`,
+      footer: `Tokens are input, output and cache tokens across a person's sessions in the period${withSeat ? ', plus their Claude Enterprise (seat) usage outside Claude Code' : ''}.${withOrganizations ? " Claude organizations counts the different Claude organizations a person's sessions reported in the period, one per subscription." : ''}${caveat ? LEADERBOARD_UPLOAD_CAVEAT : ''}${onBoard ? '' : ' You are not on the board yet — your first session in this period adds you with its tokens.'}`,
     },
     {
       id: 'teams',

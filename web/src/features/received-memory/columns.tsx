@@ -1,4 +1,5 @@
 import { ReadMore, RowActions, StatusMark, type Column, type RowAction } from '../../patterns'
+import { currentBrand } from '../../brand'
 import { DISPUTED_LABEL } from '../memory-common/words'
 import type { ReceivedItem } from './api'
 import { pluralize } from '../../patterns/pluralize'
@@ -42,7 +43,9 @@ export const RECEIVED_COLUMNS: Column<ReceivedItem>[] = [
   },
   {
     id: 'statement',
-    header: 'What Agnes uses',
+    get header() {
+      return `What ${currentBrand().full} uses`
+    },
     cell: (item) => <ReadMore lines={3}>{item.statement}</ReadMore>,
   },
   {

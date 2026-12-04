@@ -37,7 +37,7 @@ import {
   type HomeSection,
   type LayoutPreset,
 } from './homeLayout'
-import { AddTileDialog } from './Tiles'
+import { AddTileDialog } from './AddTileDialog'
 
 const SECTION_ICON: Record<HomeSection, ReactNode> = {
   numbers: <ChartLine size={16} />,

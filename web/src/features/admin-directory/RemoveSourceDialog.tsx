@@ -6,6 +6,7 @@ import { toast } from '../../patterns/toast'
 import { PEOPLE_KEY } from '../people/api'
 import { ADMIN_DIRECTORY_KEY, directoryFailure, removeSource } from './api'
 import { removalOutcome } from './importSummary'
+import { currentBrand } from '../../brand'
 
 export interface RemoveSourceDialogProps {
   source: string
@@ -20,7 +21,7 @@ export function scimRemovalBody(source: string, people: number): string {
     people > 0
       ? `${pluralize(people, 'person', 'people')} depart with the grace period, unless another source or sync still reports them`
       : `${source} holds nobody, so nobody leaves`
-  return `${who}. Agnes also drops the SCIM source’s settings and its token, so your identity provider is refused until you issue another one. Admin edits stay. This cannot be reverted from History, because the SCIM source was pushed, not imported from a file. To bring it back, add ${source} again and let your identity provider push everyone.`
+  return `${who}. ${currentBrand().full} also drops the SCIM source’s settings and its token, so your identity provider is refused until you issue another one. Admin edits stay. This cannot be reverted from History, because the SCIM source was pushed, not imported from a file. To bring it back, add ${source} again and let your identity provider push everyone.`
 }
 
 function removalBody(source: string, people: number, scim?: boolean): string {

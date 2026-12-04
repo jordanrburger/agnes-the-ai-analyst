@@ -103,14 +103,11 @@ export const readOnlyCopy = (kind: string | null | undefined): string =>
   (kind && Object.hasOwn(READ_ONLY_COPY, kind) ? READ_ONLY_COPY[kind] : undefined) ??
   SESSION_READ_ONLY_COPY
 
-export const RECONNECT_FAILED_COPY =
-  'Could not get back to this conversation. Your saved messages are still available — reload the page to reconnect.'
+export const CONVERSATION_GONE_COPY =
+  'This conversation could not be opened. It may have been deleted, or it belongs to someone else. Start a new conversation to keep working.'
 
 export const STALE_PROBLEM_COPY =
   'A problem was reported. Your saved messages are still available; try continuing here.'
-
-export const START_FAILED_COPY =
-  'This conversation could not start right now. Nothing is wrong on your side — try again in a moment or reload the page.'
 
 export const QUIESCE_COPY: Readonly<Record<string, string>> = {
   chat_turn_quiescing: 'Finishing the interrupted answer…',
@@ -335,8 +332,6 @@ export const RESTORE_COPY = {
     'That conversation could not be opened — it may have been deleted, or it belongs to someone else. Nothing was lost from it; this is a new chat.',
   failedStatus: 'Conversation could not be opened.',
   failedToast: 'That conversation could not be opened.',
-  resumeNote:
-    'Could not reconnect to this conversation just now. Nothing is lost — send a message or reload the page to try again.',
 } as const
 
 export const HISTORY_COPY = {
@@ -347,9 +342,12 @@ export const HISTORY_COPY = {
 } as const
 
 export const SEND_FAILURE_COPY = {
-  notReady: (detail: string) => `Runner did not become ready: ${detail}`,
-  droppedBeforeReady: 'WebSocket dropped before runner became ready.',
-  droppedBeforeSend: 'WebSocket dropped before the message could be sent.',
+  notReady:
+    'Couldn’t reach the agent for two minutes, so your message wasn’t sent. Use Retry to try again.',
+  droppedBeforeReady:
+    'Couldn’t reach the agent for two minutes, so your message wasn’t sent. Use Retry to try again.',
+  droppedBeforeSend:
+    'The connection dropped before your message went out. Use Retry to send it again.',
 } as const
 
 export const withDetail = (text: string, detail: string) => (detail ? `${text} (${detail})` : text)

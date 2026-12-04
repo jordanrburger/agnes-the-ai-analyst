@@ -74,6 +74,7 @@ _CORPUS_FILE_SOURCES_UNSCOPED = _Methods(
         "get",
         "get_by_source_doc_id",
         "graph_anchored_paths",
+        "latest_indexed_changes",
         "pending_extraction_candidates",
         "resolve",
         "resolve_doc_labels",

@@ -52,7 +52,7 @@ def test_a_summary_keeps_its_origin_when_a_later_write_sends_none(usage, pg_engi
     assert _one(pg_engine_with_schema, "select input_tokens from usage_session_summary") == 9
 
 
-def test_sessions_are_counted_per_claude_account_for_one_person(usage):
+def test_sessions_are_counted_per_claude_account_for_one_person(usage, pg_engine_with_schema):
     usage.upsert_summary(
         _summary(session_file="telemetry/a.jsonl", claude_account="enterprise_org"), processor_version=13
     )
@@ -64,8 +64,65 @@ def test_sessions_are_counted_per_claude_account_for_one_person(usage):
     usage.upsert_summary(
         _summary(session_file="telemetry/e.jsonl", user_id="u2", claude_account="no_account"), processor_version=13
     )
+    _client_session(pg_engine_with_schema, "a", "telemetry/a.jsonl", "org-ent")
+    _client_session(pg_engine_with_schema, "b", "telemetry/b.jsonl", "org-ent")
+    _client_session(pg_engine_with_schema, "c", "telemetry/c.jsonl", "")
     since = datetime(2026, 10, 1, tzinfo=UTC)
-    assert usage.sessions_by_claude_account("u1", since) == {"enterprise_org": 2, "no_account": 1, "unknown": 1}
+    assert usage.claude_account_split("u1", since) == ({"enterprise_org": 2, "no_account": 1, "unknown": 1}, 1)
+    assert usage.claude_account_split("u3", since) == ({}, None)
+
+
+def _client_session(engine, session_id: str, session_file: str, organization_id: str | None) -> None:
+    now = datetime(2026, 10, 5, tzinfo=UTC)
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "insert into client_sessions (id, client, client_session_id, part, legacy_key, organization_id, "
+                "first_received_at, last_received_at) values (:id, 'claude_code', :id, :part, :file, :org, :now, :now)"
+            ),
+            {"id": session_id, "part": now.date(), "file": session_file, "org": organization_id, "now": now},
+        )
+
+
+def test_claude_organizations_are_counted_once_per_person(usage, pg_engine_with_schema):
+    sessions = [
+        ("u1", "a", "Org-One"),
+        ("u1", "b", "org-one"),
+        ("u1", "c", "org-two"),
+        ("u1", "d", "org-three"),
+        ("u1", "e", ""),
+        ("u1", "f", None),
+        ("u2", "g", "org-one"),
+        ("u2", "h", ""),
+        ("u3", "i", None),
+    ]
+    for user_id, name, organization_id in sessions:
+        usage.upsert_summary(_summary(session_file=f"telemetry/{name}.jsonl", user_id=user_id), processor_version=13)
+        _client_session(pg_engine_with_schema, name, f"telemetry/{name}.jsonl", organization_id)
+    since = datetime(2026, 10, 1, tzinfo=UTC)
+    assert usage.shared_claude_organization_counts(since, ["u1", "u2", "u3"]) == {"u1": 3, "u2": 1}
+    assert usage.shared_claude_organization_counts(since, []) == {}
+
+
+def test_a_held_back_session_adds_no_organization_others_see(usage, pg_engine_with_schema, monkeypatch):
+    from src.repositories import session_taxonomy_pg
+
+    monkeypatch.setattr(session_taxonomy_pg, "_sensitivity_gate_active", lambda: True)
+    for name, organization_id in (("a", "org-1"), ("b", "org-2"), ("c", "org-3")):
+        usage.upsert_summary(_summary(session_file=f"telemetry/{name}.jsonl"), processor_version=13)
+        _client_session(pg_engine_with_schema, name, f"telemetry/{name}.jsonl", organization_id)
+    with pg_engine_with_schema.begin() as conn:
+        for name, restricted in (("a", False), ("b", True)):
+            conn.execute(
+                sa.text(
+                    "insert into session_classification (source, thread_id, decision, thresholds_version, "
+                    "owner_restricted, rated_at, content_seen_at) values ('analyst', :t, 'normal', 1, :r, now(), now())"
+                ),
+                {"t": name, "r": restricted},
+            )
+    since = datetime(2026, 10, 1, tzinfo=UTC)
+    assert usage.shared_claude_organization_counts(since, ["u1"]) == {"u1": 1}
+    assert usage.claude_account_split("u1", since)[1] == 3
 
 
 def test_a_file_summary_has_no_origin(usage, pg_engine_with_schema):

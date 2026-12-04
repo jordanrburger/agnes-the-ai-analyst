@@ -33,7 +33,7 @@ import {
   provenanceOf,
   showsSourcesRow,
   SOURCES_VISIBLE,
-  UNVERIFIED_TITLE,
+  unverifiedTitle,
 } from './sources'
 import { pluralize } from '../../patterns/pluralize'
 
@@ -132,7 +132,7 @@ export const AnswerProvenance = ({
                 icon={sourcesLabel ? <Database aria-hidden /> : <Lightbulb aria-hidden />}
                 label={sourcesLabel || assumptionsLabel || 'Based on'}
                 note={unchecked.length > 0 ? `${unchecked.length} not checked` : undefined}
-                noteTitle={UNVERIFIED_TITLE}
+                noteTitle={unverifiedTitle()}
                 title="Sources"
               >
                 {(close) => (

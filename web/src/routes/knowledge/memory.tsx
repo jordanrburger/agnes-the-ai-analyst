@@ -59,6 +59,7 @@ import { knowledgeHeader, knowledgePath } from '../../features/knowledge/tabs'
 import { useFolded } from '../../features/knowledge/useFolded'
 import { learnedChecksOn } from '../../features/knowledge/learnedChecks'
 import { useValidatedSearch } from '../../useValidatedSearch'
+import { useBrand } from '../../brand'
 
 interface KnowledgeMemorySearch {
   q?: string
@@ -118,6 +119,7 @@ const columnsFor = (
 ]
 
 function KnowledgeMemoryRoute() {
+  const brand = useBrand()
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => knowledgeMemoryApi(api), [api])
   const search = useValidatedSearch(Route)
@@ -184,8 +186,8 @@ function KnowledgeMemoryRoute() {
         ...knowledgeHeader('memory'),
         subtitle: (
           <>
-            What Agnes picked up for the company and its groups. What it remembers only for you is
-            in <AppLink href="/settings/memory">Settings › My memory</AppLink>.
+            What {brand.full} picked up for the company and its groups. What it remembers only for
+            you is in <AppLink href="/settings/memory">Settings › My memory</AppLink>.
           </>
         ),
       }}
@@ -255,7 +257,7 @@ function KnowledgeMemoryRoute() {
           menu: (row: KnowledgeMemoryRow) => [
             { label: 'Open', onSelect: () => open(row) },
             ...(row.item.in_my_areas ? [{ label: 'Open full page', href: itemPath(row.key) }] : []),
-            { label: 'Ask Agnes about it', onSelect: () => askAboutMemory(row) },
+            { label: `Ask ${brand.full} about it`, onSelect: () => askAboutMemory(row) },
             ...(row.item.state === 'active'
               ? [{ label: 'Report or ask', onSelect: () => report.open(memoryReportTarget(row)) }]
               : []),
@@ -279,13 +281,11 @@ function KnowledgeMemoryRoute() {
           empty: reviewer
             ? {
                 title: 'No memory yet',
-                message:
-                  'Agnes learns from conversations. Items you approve in Improvement show up here and reach the people you choose.',
+                message: `${brand.full} learns from conversations. Items you approve in Improvement show up here and reach the people you choose.`,
               }
             : {
                 title: 'Nothing in Memory reaches you yet',
-                message:
-                  'Memory is what Agnes has learned about your company. Once a reviewer approves an item for you, it shows up here.',
+                message: `Memory is what ${brand.full} has learned about your company. Once a reviewer approves an item for you, it shows up here.`,
               },
           nothingFound: <NothingFoundIn tab="memory" term={search.q ?? ''} />,
           failed: 'Memory could not load. Reload the page to try again.',

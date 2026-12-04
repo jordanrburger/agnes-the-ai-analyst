@@ -35,7 +35,7 @@ What a change costs, and how to leave each variant:
 | Built-in `bge-m3` | Artifacts are embedded again while `better_search` is on. Collection chunks are embedded again when the vector length differs from the new model (`bge-m3` has 1024 numbers, `bge-small` 384) | `search.embeddings.builtin_model: bge-small`; artifact search alone: `better_search` off |
 | Built-in `bge-small` | The same rule | `better_search` off for artifact search; there is no lighter built-in model |
 | Keboola GPU | The same rule, plus the time the service needs for the whole backlog | Choose `bge-small` or `bge-m3` as the search model (that empties the addresses the choice filled in; see [Keboola GPU](#keboola-gpu)), then `agnes admin search-key clear`, then remove the hosts from the allowlist |
-| Our GPU, through the model gateway | The same rule, plus the time the server needs for the whole backlog | Empty `search.embeddings.url` and `.model`, and `search.reranker.url` and `.model` when a re-ranker is set (it keeps receiving queries and passages otherwise), then `agnes admin search-key clear`, then remove the hosts from the allowlist |
+| Our GPU, through the model gateway | The same rule, plus the time the server needs for the whole backlog | Empty `search.embeddings.url`, `.provider` and `.model`, and `search.reranker.url`, `.provider` and `.model` when a re-ranker is set (it keeps receiving queries and passages otherwise), then `agnes admin search-key clear`, then remove the hosts from the allowlist |
 | The customer's own server | The same rule | The same steps |
 | A vendor API | Artifacts are embedded again with the vendor model while `better_search` is on, so their text goes to the vendor. Collection chunks go there only when their vector has another length than the model's; a vector of the same length stays | The same steps |
 
@@ -95,6 +95,10 @@ the preset. After the preset changes, the instance keeps calling what was copied
 and the page shows a built-in model as selected. Choose `keboola-gpu` again to
 copy the new values, or choose a built-in model to stop.
 
+A picked provider (`search.embeddings.provider`, `search.reranker.provider`) is
+overridden while the preset's addresses are stored. Choosing a built-in model
+empties those addresses and the picked provider.
+
 `agnes admin config apply --dry-run` compares your file with the stored settings,
 so it does not list the values the server fills in or empties for this choice.
 
@@ -105,7 +109,8 @@ so it does not list the values the server fills in or empties for this choice.
 | Model server host on the allowlist | `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, written by the `llm_base_url_host_allowlist` input of the `customer-instance` module | `host:port`. Whoever runs the server sets it, never an admin in the UI. Checked on save and before every call |
 | Embeddings address, model, dimensions | `search.embeddings.*` | Editable in `/admin/server-config` (Integrations → Artifact search) or with `agnes admin config apply`. Both url and model: with only one, search uses words only |
 | Optional re-ranking model | `search.reranker.*` | Without it, results are ranked by embeddings and words only. With it, artifact search re-ranks its best candidates (`top_n`), and so does Collections search once `features.collections_rerank` is on (off by default: the text of those passages goes to the re-ranker, so turn it on only after the ranking harness of ADR 0015 has run on both corpora). A failing model leaves the order as it was |
-| API key of the model server | Vault row `search/api_key` | `agnes admin search-key set --value-stdin`, never part of a config file |
+| Or a named provider instead of an address | `search.embeddings.provider`, `search.reranker.provider` | The name of an `openai_compat` entry in `ai.providers` with a `base_url`, so a model server is entered once. Agnes calls `base_url` plus `/embeddings` or `/rerank` with that provider's key only (`agnes admin ai-key set --provider NAME`; none stored, none sent). Set `.model` too. A non-empty `url` wins. Adding a provider in the web UI needs `llm_model_routing`; `agnes admin config apply` does not |
+| API key of a typed address | Vault row `search/api_key` | `agnes admin search-key set --value-stdin`, never part of a config file |
 | The artifact switch | `features.better_search` | Gates artifact indexing and search only. Collections use the model as soon as it is set |
 
 ## The pgvector step
@@ -220,8 +225,8 @@ model it has. Run the evaluation again before keeping the new model.
 ## Turning it off
 
 Artifact search: turn the switch off. Search goes back to matching words and the
-index stays unused. Everything else: empty `search.embeddings.url` and `.model` to
+index stays unused. Everything else: empty `search.embeddings.url`, `.provider` and `.model` to
 use the built-in model again (collection chunks are embedded again when the
 vector length differs, artifacts when `better_search` is on), and empty
-`search.reranker.url` and `.model` to stop re-ranking, or set
+`search.reranker.url`, `.provider` and `.model` to stop re-ranking, or set
 `builtin_model: bge-small` for the lighter model.

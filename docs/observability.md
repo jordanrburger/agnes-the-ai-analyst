@@ -169,6 +169,7 @@ their own usage with `agnes query` instead of an admin page:
 | `agnes_sessions` | `usage_session_summary` | own rows (non-admin) / all (admin) |
 | `agnes_sessions_everyone` | `usage_session_summary` (fixed column list) | only with `usage_visible_to_everyone` on: every session except other people's private ones, for every signed-in person including admins |
 | `agnes_telemetry` | `usage_events` | own rows (non-admin) / all (admin) |
+| `agnes_telemetry_everyone` | `usage_events` (fixed column list) | only with `usage_visible_to_everyone` on: every event except those of other people's private sessions, for every signed-in person including admins |
 | `agnes_audit` | `audit_log` | own rows / all for a holder of the audit log right on a full-surface credential (the admin role while super admin mode is off), except another person's personal-capture rows |
 | `agnes_turns` | `usage_turns` | own rows (non-admin) / all (admin) |
 | `agnes_llm_calls` | `llm_calls` | own rows (non-admin) / all (admin), except another person's personal-memory calls |
@@ -333,32 +334,37 @@ What this does not cover:
   duplicate written before version 13 and sorts after the other holder, both
   rows stay.
 
-The first five tables are filtered to the caller's own rows (a full-surface
+The `agnes_sessions`, `agnes_telemetry`, `agnes_audit`, `agnes_turns` and
+`agnes_llm_calls` tables are filtered to the caller's own rows (a full-surface
 admin sees everyone; a `surface='stack'` admin credential sees its own rows).
 With the `usage_visible_to_everyone` switch on (`features.usage_visible_to_everyone`,
-off by default), a further table, `agnes_sessions_everyone`, lists everyone's
-sessions to every signed-in person on any credential surface, admins included.
-It reads `usage_session_summary` through a fixed column list (who, where, when,
-activity counters, main model, tokens, Claude account; no session file, upload time or processor
-columns). Another person's sessions marked private (`private_client_sessions`,
-set by `/agnes-private` and `agnes mark-private`) are filtered out in the
-Postgres read, matched on `session_id` or the session file's name, and the
-`row_scope` note says so; the caller's own private sessions stay.
-`agnes_sessions` keeps its own-rows meaning whatever the switch says, so a
-query, artifact or dashboard written against it never starts counting other
-people. With the switch off the table is left out of the catalog and of the
-package's table list, and a query on it answers 403. `agnes_telemetry`, `agnes_turns`, `agnes_llm_calls`,
-`agnes_audit`, the issue tables, the two run tables and another person's
-personal-memory LLM calls are not covered, because they carry working
-directories, suggestion text, tool and MCP names, per-turn timing and per-call
-costs; chat-agent and channel principals, service accounts and
-system identities keep their usual scope (principals get 403 on the table).
-Whoever should see usage data still needs the `agnes-usage` grant, which the
+off by default), two further tables list everyone's usage to every signed-in
+person on any credential surface, admins included. `agnes_sessions_everyone`
+reads `usage_session_summary` through a fixed column list (who, where, when,
+activity counters, main model, tokens, Claude account; no session file, upload
+time or processor columns). `agnes_telemetry_everyone` reads `usage_events` the same way (who,
+when, session, event type, tool, skill, sub-agent, command, error flag, source,
+reference, model; no working directory, friction tags, session file or
+processor columns). Rows of another person's sessions marked private
+(`private_client_sessions`, set by `/agnes-private` and `agnes mark-private`)
+are filtered out in the Postgres read, matched on `session_id` or the session
+file's name, and the `row_scope` note says so; the caller's own private
+sessions stay. `agnes_sessions` and `agnes_telemetry` keep their own-rows
+meaning whatever the switch says, so a query, artifact or dashboard written
+against them never starts counting other people. With the switch off the
+tables are left out of the catalog and of the package's table list, and a
+query on them answers 403. `agnes_turns`, `agnes_llm_calls`, `agnes_audit`,
+the issue tables, the two run tables and another person's personal-memory LLM
+calls are not covered, because they carry suggestion text, per-turn timing and
+per-call costs; chat-agent and channel principals, service accounts and
+system identities keep their usual scope (principals get 403 on the tables).
+Whoever should see usage data still needs the `agnes-usage` grant, which a
 table joins on the first boot that registers it, so for "everyone sees
-everyone's sessions" grant the package to Everyone as well. A query over
-`agnes_sessions_everyone` copies the visible session rows its `WHERE` keeps
-through a time range or an `=`/`IN` on a text column, up to the 1,000,000-row
-materialisation cap. `agnes_extraction_runs` and `agnes_facts_ingest_runs` are
+everyone's usage" grant the package to Everyone as well. A query over either
+table copies the visible rows its `WHERE` keeps through a time range or an
+`=`/`IN` on a text column, up to the 1,000,000-row materialisation cap;
+`usage_events` is large, so a query over `agnes_telemetry_everyone` needs a
+range on `occurred_at`. `agnes_extraction_runs` and `agnes_facts_ingest_runs` are
 **admin/operator data, not per-user data**: a crawl run belongs to a
 data-source connection and an ingest batch belongs to a set of collections —
 neither belongs to a person, so there is no "own rows" for a non-admin to
@@ -975,8 +981,8 @@ caller cannot key feedback on another session's turn) writes one
 user_id)` — a second submit updates it rather than piling up a second
 opinion. Audited as `chat.feedback` (session, turn, verdict, reasons — never
 the comment). The web chat renders thumbs on every completed assistant bubble
-(the frame carries `turn_id`) and a short optional comment on thumbs-down, or,
-with the `quick_choices` switch on, a "What was wrong?" card with the reasons;
+(the frame carries `turn_id`) and, on thumbs-down, a "What was wrong?" card
+with the reasons;
 read the queue with `agnes admin telemetry feedback` (never prints the comment
 text in its table — use `--json` for that). The queue also lists external
 outcomes reported for agent runs (`POST /api/v1/agents/{slug}/runs/{run_id}/outcome`),
@@ -1503,7 +1509,7 @@ sample identically — see the table below.
 | `agnes_artifact_preview_recycles_total` | Counter | `reason` | Per-replica | `sum() by (...)` — additive. |
 | `agnes_artifact_searches_total` | Counter | `mode` (`semantic`, `degraded`), `partial` (`true`, `false`) | Per-replica | `sum() by (...)` — additive. Artifact searches ranked by relevance; the share of `degraded` is the first abort figure of a `better_search` rollout. Shipped to Datadog as `agnes.artifact.searches.count`. |
 | `agnes_artifact_live_phase_seconds` | Histogram | `phase` (`version`, `audience`, `hold`, `manifest`, `manifest_cache_hit`, `manifest_cache_miss`, `manifest_cache_wait`, `manifest_validate`, `manifest_validate_failed`, `viewer_cache`, `entitlement`, `fetch_gate`, `approvals`, `refresh_state`, `frame`; per-reader refresh runs: `refresh_admit`, `refresh_deps`, `refresh_handler_wait`, `refresh_handler`, `refresh_thread_start`, `refresh_setup`, `refresh_lease_wait`, `refresh_prepare`, `refresh_queue_wait`, `refresh_slot_wait`, `refresh_ready`, `refresh_entry_prepare`, `refresh_query`, `refresh_entry_finish`, `refresh_publish`, `refresh_pg_wait`, `refresh_certified`, `refresh_certified_join`, `refresh_fetches`, `refresh_commit`, `refresh_keep`, `refresh_finish`, `refresh_total`) | Per-replica | `sum() by (phase)` — additive for the live-data-state steps only. Time each step of answering an artifact's live-data state took, recorded only when the step ran; `manifest` covers `viewer_cache`, `entitlement` and `fetch_gate`, and the steps inside `manifest` also run for the artifact data routes. With `artifact_live_direct` on, `manifest_validate` is one observation per validation of an artifact version's query set, failed ones included, `manifest_validate_failed` one per validation that raised, `manifest_cache_hit` one per answer from the kept copy, `manifest_cache_miss` one per answer that was not (it covers `manifest_validate` and `manifest_cache_wait`), and `manifest_cache_wait` one per caller that waited for another request's validation; these overlap the steps they run inside and are not additive. What runs before `version` (the read-access check, the rate limit and building the live-data service) is not timed as a step: it is the rest of the route's `agnes_http_request_duration_seconds`. The `refresh_*` labels get one observation per per-reader refresh run when it ends: `refresh_admit` is `refresh_deps` + `refresh_handler_wait` + `refresh_handler`, the per-query labels (`refresh_queue_wait` through `refresh_pg_wait`) observe the run's sum over its queries, which run in parallel and overlap, and `refresh_pg_wait` overlaps every other phase, so the `refresh_*` labels do not add up to `refresh_total`. The per-run record is the `artifact.data.viewer_refresh_timed` audit row ([artifacts](artifacts.md)). Shipped to Datadog as `agnes.artifact.live_phase_seconds.sum` and `.count`, without buckets. |
-| `agnes_artifact_viewer_ledger_accesses_total` | Counter | `consumer` (`reader_snapshot`, `refresh_viewer`, `agent_access`, `home_pins`, `monitoring`, `prepared_numbers`, `numbers_page`, `chat_grounding`, `render_trace`, `action_inputs`, `certified_input`, `unattributed`), `op` (`read`, `write`) | Per-replica | `sum() by (consumer)` — one count per attempt to read or write a per-reader live-data cache key (`artdata:`, `artvr-ledger:`, `artvr-r:`, `artcert:`, `artfetch:`), misses and failures included; a delete counts as a write. The consumer is the one the live-data service was built for (the reader host maps its data, refresh, numbers and prepared-numbers routes; a number trace and the filtered-run lookup behind it count under the feature that asked, `chat_grounding` or `render_trace`), or `certified_input` inside the certified-input cache. A direct open through the compute core reads and writes none, so the counts per consumer are the burn-down of the per-reader result cache; `unattributed` stays at zero unless a new caller builds the service without naming its consumer. Shipped to Datadog as `agnes.artifact.viewer_ledger_accesses.count`. |
+| `agnes_artifact_viewer_ledger_accesses_total` | Counter | `consumer` (`reader_snapshot`, `refresh_viewer`, `agent_access`, `agent_unsupported`, `home_pins`, `monitoring`, `prepared_numbers`, `numbers_page`, `chat_grounding`, `render_trace`, `action_inputs`, `certified_input`, `unattributed`), `op` (`read`, `write`) | Per-replica | `sum() by (consumer)` — one count per attempt to read or write a per-reader live-data cache key (`artdata:`, `artvr-ledger:`, `artvr-r:`, `artcert:`, `artfetch:`), misses and failures included; a delete counts as a write. The consumer is the one the live-data service was built for (the reader host maps its data, refresh, numbers and prepared-numbers routes; a number trace and the filtered-run lookup behind it count under the feature that asked, `chat_grounding` or `render_trace`), or `certified_input` inside the certified-input cache. A direct open through the compute core reads and writes none, and neither does an agent read of a report that computes on read (`artifact_live_direct`); an agent read of a per-reader report the core cannot compute yet (MCP tool fetches, passthrough BigQuery under certified inputs) keeps the kept-result path and counts under `agent_unsupported`, so the counts per consumer are the burn-down of the per-reader result cache; `unattributed` stays at zero unless a new caller builds the service without naming its consumer. Shipped to Datadog as `agnes.artifact.viewer_ledger_accesses.count`. |
 | `agnes_search_model_calls_total` | Counter | `endpoint` (`embeddings`, `reranker`), `result` (`ok`, `error`, `timeout`, `paused`) | Per-replica | `sum() by (...)` — additive. Search-time calls to the embedding and re-ranking models, Collections retrieval through the same endpoint included (not indexing, not the admin check); a call cut short by the search deadline counts as `timeout`, an answer the checks reject as `error`; `paused` is a search that skipped the model because it is paused after repeated failures. Shipped as `agnes.search.model_calls.count`. |
 | `agnes_workflow_runs_open` | Gauge | `state` (`queued`, `running`, `waiting_for_approval`, `blocked`, `outcome_unknown`) | **Global.** Live root workflow runs that have not ended, sampled at scrape time from `workflow_runs` (`_WorkflowRunsCollector`). Shipped as `agnes.workflow.runs_open`. | `max() by (state)`; alert on `blocked` or `outcome_unknown` staying above zero. |
 | `agnes_workflow_runs_oldest_open_age_seconds` | Gauge | `state` | **Global.** Age of the oldest open live run in each state, 0 when none: from its creation, and for `blocked` from when it became blocked (`blocked_since`). A blocked run fails after `workflows.blocked_run_max_minutes`, so `blocked` stays under that limit plus about 15 minutes; a run waiting for a person may age for days. Shipped as `agnes.workflow.runs_oldest_open_age_seconds`. | `max() by (state)` |

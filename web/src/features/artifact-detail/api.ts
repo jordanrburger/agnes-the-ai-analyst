@@ -520,6 +520,17 @@ export const artifactDetailApi = (api: ApiClient) => ({
         body,
       }),
     ),
+  reactToComment: (
+    id: string,
+    threadId: string,
+    body: { comment_id: string; reaction: 'up' | 'down' | 'heart' | null },
+  ): Promise<CommentThread> =>
+    unwrap(
+      api.PUT('/api/artifacts/{artifact_id}/comments/{thread_id}/reactions', {
+        params: { path: { artifact_id: id, thread_id: threadId } },
+        body,
+      }),
+    ),
   postComment: (id: string, body: { body: string; title?: string; version?: number }) =>
     unwrap(api.POST('/api/artifacts/{artifact_id}/comments', { ...path(id), body })),
   decisions: (id: string): Promise<DecisionsResponse> =>

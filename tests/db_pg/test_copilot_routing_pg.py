@@ -72,7 +72,18 @@ def routing_app(pg_engine_with_schema, e2e_env, shared_app, monkeypatch, request
             "agent_job_durable_runs": True,
             "agent_run_cancel": True,
         },
-        "chat": {"enabled": True, "provider": "docker", "harness": "copilot"},
+        "chat": {
+            "enabled": True,
+            "provider": "docker",
+            "harness": "copilot",
+            "copilot": {
+                "routing": {
+                    "light": {"model": "claude-haiku-5-5", "reasoning_effort": "low"},
+                    "standard": {"model": "claude-sonnet-5-5", "reasoning_effort": "medium"},
+                    "heavy": {"model": "claude-opus-5-5", "reasoning_effort": "high"},
+                }
+            },
+        },
     }
     monkeypatch.delenv("AGNES_CHAT_PROVIDER", raising=False)
     monkeypatch.setenv("STATE_DIR", str(e2e_env["data_dir"] / "state"))
@@ -1998,7 +2009,7 @@ def test_stopped_stream_usage_does_not_hydrate_next_turn(copilot_app, monkeypatc
 
     app, session, _, engine = copilot_app
     selected_model = "claude-opus-5-5"
-    agents_repo().update("route-agent", model=selected_model)
+    agents_repo().update("route-agent", model="claude-opus-4-8")
     body = _body()
     body["model"] = selected_model
     body["messages"][0]["content"] = body["messages"][0]["content"][1:]
@@ -3704,8 +3715,10 @@ def test_selected_copilot_requires_rollout_and_honors_each_prerequisite(copilot_
 
     app, session, settings, _ = copilot_app
     settings["features"].clear()
-    assert settings["features"] == {}
     config = ChatConfig(enabled=True, provider="docker", harness="copilot")
+    assert _chat_harness_ok(config)
+    assert copilot_enabled(config)
+    settings["features"].update(copilot_conversations=False, agent_job_durable_runs=False, agent_run_cancel=False)
     assert not _chat_harness_ok(config)
     assert not copilot_enabled(config)
     assert durable_turns.enabled()
@@ -3806,18 +3819,9 @@ def test_selected_copilot_requires_rollout_and_honors_each_prerequisite(copilot_
     settings["features"].clear()
     _select_harness(settings, "claude-code")
     assert not selected_copilot()
-    assert "agent_run_cancel" in feature_hidden_tool_names()
-    assert durable_turns.enabled()
-    assert not any(
-        (
-            early_admission.enabled(),
-            agent_jobs.durable_runs_enabled(),
-            agent_run_cancel.enabled(),
-        )
-    )
-    assert not copilot_background_runs.enabled()
-    settings["features"].update(chat_durable_turns=True, agent_job_durable_runs=True, agent_run_cancel=True)
+    assert "agent_run_cancel" not in feature_hidden_tool_names()
     assert not early_admission.enabled()
+    assert not copilot_background_runs.enabled()
     assert all((durable_turns.enabled(), agent_jobs.durable_runs_enabled(), agent_run_cancel.enabled()))
 
 
@@ -3945,12 +3949,6 @@ def test_admin_copilot_activation_validates_merged_policy_pins_and_independent_c
     payload = {"sections": {"features": {"copilot_conversations": True}}}
     agents_repo().update("route-agent", model="claude-sonnet-4-6")
     before = path.read_bytes()
-    refused = client.post("/api/admin/server-config", json=payload, headers=headers)
-    assert refused.status_code == 422, refused.text
-    assert refused.json()["detail"]["error"] == "copilot_agent_model_incompatible"
-    assert refused.json()["detail"]["field"] == "agents.route-agent.model"
-    assert path.read_bytes() == before
-    agents_repo().update("route-agent", model="claude-sonnet-5-5")
     invalid_policy = {
         "sections": {
             "features": {"copilot_conversations": True},
@@ -4011,7 +4009,7 @@ def test_admin_copilot_activation_validates_merged_policy_pins_and_independent_c
 
 def test_broker_enforces_routing_transitions_and_rejects_ungoverned_batches(routing_app, monkeypatch):
     app, session, settings, _engine = routing_app
-    settings["chat"]["copilot"] = {"routing": {"max_changes": 1}}
+    settings["chat"]["copilot"]["routing"]["max_changes"] = 1
     observed = []
 
     async def run():
@@ -4146,7 +4144,7 @@ def test_fixed_provider_model_runs_on_its_named_provider_with_its_own_key(
     if fixed_by == "agent_pin":
         agents_repo().update("route-agent", model="qwen-3")
     else:
-        settings["chat"]["copilot"] = {"conversation": {"model": "qwen-3"}}
+        settings["chat"]["copilot"]["conversation"] = {"model": "qwen-3"}
     seen = []
 
     async def provider(request):

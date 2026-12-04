@@ -3,7 +3,6 @@ title: Answer questions and approvals with the keyboard
 summary: Number keys choose, Enter continues and Esc is the safe answer on a question or approval card.
 section: Getting started
 order: 32
-requires: quick_choices
 ---
 
 When the agent asks you something or needs your OK, the card takes the keyboard while it is open,

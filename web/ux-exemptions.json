@@ -106,6 +106,10 @@
       "kind": "undo",
       "reason": "Delete is deferred (scheduleDelete) and Undo cancels it before the request is sent."
     },
+    "features/dashboard/AddTileGallery.tsx": {
+      "kind": "reversible",
+      "reason": "Unpins a number from Home. Pinning it again uses the same toggle."
+    },
     "features/dashboard/Tiles.tsx": {
       "kind": "reversible",
       "reason": "Unpins a number from the home; pinning it again is the same toggle."
@@ -344,9 +348,9 @@
       "kind": "not-a-page",
       "reason": "A search inside a picker, dialog, popover or side panel that ends when the choice is made; not a page list."
     },
-    "features/dashboard/Tiles.tsx": {
+    "features/dashboard/AddTileGallery.tsx": {
       "kind": "not-a-page",
-      "reason": "Filters candidates inside the Add tile dialog on the dashboard; the term ends when the dialog closes."
+      "reason": "Filters candidates inside the Add numbers dialog on Home."
     },
     "features/agent-panel-compact/ScheduleCard.tsx": {
       "kind": "not-a-page",

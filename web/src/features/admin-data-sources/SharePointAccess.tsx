@@ -2,6 +2,7 @@ import { Button, ButtonInline, FormGroup, Label, TextInput } from '@keboola/desi
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { ApiError } from '../../api/errors'
+import { useBrand } from '../../brand'
 import {
   AppLink,
   DialogShell,
@@ -89,6 +90,7 @@ interface Props {
 export function SharePointAccess({ source, client, connection }: Props) {
   const id = source.id
   const queryClient = useQueryClient()
+  const brand = useBrand()
   const docPerms = source.file_source?.document_permissions ?? false
   const scopes = useQuery({
     queryKey: ['admin-data-sources', 'sp-scopes', id],
@@ -155,8 +157,7 @@ export function SharePointAccess({ source, client, connection }: Props) {
     },
     {
       label: 'SharePoint says',
-      title:
-        'Who can see this content in SharePoint itself — informational, independent of Agnes access. Only a scope already in mirrored mode derives Agnes access from this; mirrored mode is retired for new scopes.',
+      title: `Who can see this content in SharePoint itself — informational, independent of ${brand.full} access. Only a scope already in mirrored mode derives ${brand.full} access from this; mirrored mode is retired for new scopes.`,
       value: (
         <>
           {snapshotValue}
@@ -471,6 +472,7 @@ function SiteGroupMapDialog({
   onClose: () => void
   onSaved: () => void
 }) {
+  const brand = useBrand()
   const groups = useQuery({ queryKey: ['admin-data-sources', 'groups'], queryFn: client.groups })
   const [map, setMap] = useState<Record<string, string[]>>(initial)
   const [newName, setNewName] = useState('')
@@ -531,8 +533,8 @@ function SiteGroupMapDialog({
       }
     >
       <p>
-        Give the people in a SharePoint site group access through Agnes groups. A site group with no
-        group ticked is unmapped when you save.
+        Give the people in a SharePoint site group access through {brand.full} groups. A site group
+        with no group ticked is unmapped when you save.
       </p>
       {!groups.data ? (
         <StateView

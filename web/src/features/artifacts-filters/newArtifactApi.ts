@@ -4,6 +4,7 @@ import type { components } from '../../api/schema'
 import { listAllDesignSystems } from './api'
 import type { ContentSystemRow } from './ContentSystems'
 import type { DesignSystemRow } from './DesignSystems'
+import { currentBrand } from '../../brand'
 
 export type NewArtifactBody = components['schemas']['ArtifactCreate']
 export type CreatedArtifact = components['schemas']['ArtifactOut']
@@ -66,7 +67,7 @@ export function contentSystemItems(rows: ContentSystemRow[]): { value: string; l
 
 export function designSystemItems(rows: DesignSystemRow[]): { value: string; label: string }[] {
   return [
-    { value: NONE, label: 'None — Agnes default styling' },
+    { value: NONE, label: `None — ${currentBrand().full} default styling` },
     ...rows
       .filter((row) => row.head_version)
       .map((row) => ({

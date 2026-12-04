@@ -29,6 +29,7 @@ import {
 import { humanize, isObj, originText, type StepTitles } from './present'
 import type { FieldOrigin } from './types'
 import { formatNumber } from '../../patterns/numberFormat'
+import { useBrand } from '../../brand'
 
 function Text({
   text,
@@ -299,6 +300,7 @@ export function SentView({
   markdownFields?: readonly string[]
   names?: Record<string, DestinationName>
 }) {
+  const brand = useBrand()
   const entries = envelopeInput(content.payload)
   if (!entries) return <JsonValue value={content.payload} label={label} />
   const people = recipientList(content.payload)
@@ -322,7 +324,7 @@ export function SentView({
           body: <JsonValue value={content} label="Full action (JSON)" />,
         }}
       >
-        The action exactly as Agnes stored it.
+        The action exactly as {brand.full} stored it.
       </Note>
     </div>
   )

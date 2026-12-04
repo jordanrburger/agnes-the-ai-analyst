@@ -74,7 +74,8 @@ python3 scripts/dev/ui_flow.py states
 ```
 
 Each line is `<id>: <look.sh command>`, followed by `setup first:` when the
-state needs data or a scenario. Leave the data as you found it where you can:
+state needs data or a scenario, and by `on the same instance:` with the port
+and run folder that setup must use. Leave the data as you found it where you can:
 do not send a message, create a record or delete one unless a state cannot be
 judged without it, and list each such change in a `Data changed:` line of
 your reply. Do that setup before you look (and undo a
