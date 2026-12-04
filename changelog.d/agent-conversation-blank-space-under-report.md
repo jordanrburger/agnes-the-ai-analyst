@@ -23,8 +23,8 @@
 - **The agent panel no longer asks for team channels, voice calls or contacts
   when those features are off**, so it stops producing failed requests in the
   browser on such instances.
-- **Buttons beside a section title, such as Add under Works with, take a click
-  anywhere in a 24 px tall area**, not only on their text.
+- **Add under Works with in the agent panel takes a tap anywhere in a 44 px
+  area on a touch screen**, like the panel's other buttons.
 
 ### Internal
 - The data app code editor tests pass on Node 25: they read the commit form

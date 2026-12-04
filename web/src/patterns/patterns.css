@@ -857,20 +857,6 @@ a[role='menuitem'].page-action-menu__item:focus-visible {
   gap: 8px;
 }
 
-.pattern-section__actions :is(button, a) {
-  position: relative;
-}
-
-.pattern-section__actions :is(button, a)::after {
-  content: '';
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: max(100%, 24px);
-  height: max(100%, 24px);
-  transform: translate(-50%, -50%);
-}
-
 :root[data-look='next'] .pattern-section:not([data-tone]) {
   border-color: var(--ds-border);
 }
