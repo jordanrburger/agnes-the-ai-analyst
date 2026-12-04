@@ -54190,6 +54190,7 @@ export interface components {
             env_name?: string | null;
             error?: string | null;
             expires_in_days?: number | null;
+            filename?: string | null;
             metadata_reason?: string | null;
             not_after?: string | null;
             origin?: string | null;

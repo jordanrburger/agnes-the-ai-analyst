@@ -187,6 +187,8 @@ def _resolve_add_config(
         typer.echo(_spec_help(source_type), err=True)
         raise typer.Exit(1)
 
+    if source_type == "sharepoint" and not cfg:
+        return cfg
     try:
         # `validate_connection_config`, not `spec.validate` — the former also
         # refuses a credential VALUE in `config` (see `reject_secret_values`),

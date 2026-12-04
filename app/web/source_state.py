@@ -833,7 +833,7 @@ def sharepoint_pipeline_cell(
 
     try:
         from connectors.sharepoint.graph_client import certificate_metadata
-        from connectors.sharepoint.settings import resolve_sharepoint_settings
+        from connectors.sharepoint.settings import certificate_filename, resolve_sharepoint_settings
 
         settings = resolve_sharepoint_settings(conn)
         cert_cell: dict[str, Any] = {
@@ -848,7 +848,7 @@ def sharepoint_pipeline_cell(
         else:
             meta = certificate_metadata(settings.private_key)
             if meta["certificate"] is not None:
-                cert_cell.update(meta["certificate"])
+                cert_cell.update(meta["certificate"], filename=certificate_filename(conn))
             else:
                 cert_cell["metadata_reason"] = meta["reason"]
         cell["certificate"] = cert_cell
@@ -861,12 +861,16 @@ def sharepoint_pipeline_cell(
         cell["certificate"] = {"origin": None, "env_name": None, "set_at": None, "error": str(e)}
         try:
             from connectors.sharepoint.graph_client import certificate_metadata
-            from connectors.sharepoint.settings import stored_certificate_pem
+            from connectors.sharepoint.settings import certificate_filename, stored_certificate_pem
 
             stored = certificate_metadata(stored_certificate_pem(conn)).get("certificate")
             if stored:
                 cell["certificate"].update(
-                    {key: value for key, value in stored.items() if key != "status"}, origin="vault", error=None
+                    {key: value for key, value in stored.items() if key != "status"},
+                    origin="vault",
+                    error=None,
+                    filename=certificate_filename(conn),
+                    status="awaiting_ids",
                 )
         except Exception:
             logger.debug("source card: no stored sharepoint certificate for %s", conn.get("id"), exc_info=True)

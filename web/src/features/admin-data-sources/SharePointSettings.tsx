@@ -13,7 +13,6 @@ import { useState } from 'react'
 import { ApiError } from '../../api/errors'
 import {
   ConfirmAction,
-  CopyValue,
   DialogShell,
   FactList,
   Note,
@@ -26,7 +25,7 @@ import { formatTimestamp } from '../../patterns/timeFormat'
 import { toast } from '../../patterns/toast'
 import type { AdminDataSourcesClient } from './api'
 import { PEM_ACCEPT, pemCheck, type SpGeneratedCertificate } from './sharepoint'
-import { CertificateNote, downloadCertificateAction } from './SpCertificate'
+import { CertificateNote, saveCertificate } from './SpCertificate'
 import { VAULT_MISSING, configOf } from './SourceActions'
 import {
   PROVIDERS,
@@ -115,9 +114,12 @@ export function SharePointSettings({ source, client, connection }: Props) {
           <FactList
             layout="properties"
             label="Credential"
-            facts={rows
-              .filter((row) => row.key !== 'thumbprint' || !cert?.thumbprint_x5t)
-              .map((row) => ({ key: row.key, label: row.label, value: row.value, tone: row.tone }))}
+            facts={rows.map((row) => ({
+              key: row.key,
+              label: row.label,
+              value: row.value,
+              tone: row.tone,
+            }))}
           />
         ) : (
           <StateView
@@ -125,13 +127,10 @@ export function SharePointSettings({ source, client, connection }: Props) {
             message="No credential stored yet. Use Update… to generate or upload a certificate, or add a client secret."
           />
         )}
-        {cert?.thumbprint_x5t && (
-          <CopyValue label="Thumbprint" value={cert.thumbprint_sha1_hex ?? cert.thumbprint_x5t} />
-        )}
         {cert?.certificate_pem && (
           <ButtonInline
-            onClick={
-              downloadCertificateAction(`agnes-sharepoint-${id}.cer`, cert.certificate_pem).onClick
+            onClick={() =>
+              saveCertificate(cert.filename ?? `${id}.cer`, cert.certificate_pem ?? '')
             }
           >
             Download certificate
@@ -354,6 +353,7 @@ function CredentialDialog({
   const [busy, setBusy] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const [generated, setGenerated] = useState<SpGeneratedCertificate | null>(null)
+  const [uploading, setUploading] = useState(secret)
   const check = secret ? null : pemCheck(value)
   const generate = () => {
     setBusy(true)
@@ -362,11 +362,7 @@ function CredentialDialog({
       .spGenerateCertificate(connectionId, stored)
       .then((certificate) => {
         setGenerated(certificate)
-        toast.success(
-          certificate.replaced
-            ? 'New certificate created and stored.'
-            : 'Certificate created and stored.',
-        )
+        saveCertificate(certificate.filename, certificate.certificate_pem)
         onSaved()
       })
       .catch((e: unknown) =>
@@ -437,10 +433,44 @@ function CredentialDialog({
       )
       .finally(() => setBusy(false))
   }
+  if (!uploading)
+    return (
+      <DialogShell
+        open
+        title={stored ? 'Replace certificate' : 'Create certificate'}
+        onDismiss={onClose}
+        error={error ?? undefined}
+        actions={
+          <>
+            <Button type="button" variant="invisible" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              disabled={busy}
+              onClick={() => (stored ? setConfirming(true) : generate())}
+            >
+              {busy ? 'Generating…' : 'Generate new certificate'}
+            </Button>
+          </>
+        }
+      >
+        <p>
+          The server creates a new key pair and keeps the private key in its vault. You download
+          only the public certificate (.cer) for the client&apos;s IT.
+          {stored &&
+            ' The connection stops reading SharePoint until they upload it to the app registration.'}
+        </p>
+        <ButtonInline onClick={() => setUploading(true)}>
+          Upload your own certificate instead
+        </ButtonInline>
+      </DialogShell>
+    )
   return (
     <DialogShell
       open
-      title={secret ? 'Update client secret' : 'Update certificate'}
+      title={secret ? 'Update client secret' : 'Upload your own certificate'}
       onDismiss={onClose}
       error={error ?? undefined}
       initialFocusId="sp-credential"
@@ -449,16 +479,6 @@ function CredentialDialog({
           <Button type="button" variant="invisible" onClick={onClose}>
             Cancel
           </Button>
-          {!secret && (
-            <Button
-              type="button"
-              variant="secondary"
-              disabled={busy}
-              onClick={() => (stored ? setConfirming(true) : generate())}
-            >
-              Generate new certificate
-            </Button>
-          )}
           <Button type="button" variant="primary" disabled={busy} onClick={save}>
             {busy ? 'Saving…' : secret ? 'Save secret' : 'Save certificate'}
           </Button>
@@ -502,6 +522,11 @@ function CredentialDialog({
         </FileUpload>
       )}
       {check && <Note tone={check.ok ? 'neutral' : 'warn'}>{check.text}</Note>}
+      {!secret && (
+        <ButtonInline onClick={() => setUploading(false)}>
+          Generate one on the server instead
+        </ButtonInline>
+      )}
     </DialogShell>
   )
 }

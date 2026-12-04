@@ -94,4 +94,27 @@ describe('PanelSteps', () => {
     expect(screen.getByText('Source added.')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Done' })).toBeTruthy()
   })
+
+  it('finishes from the primary when the step says so', async () => {
+    const user = userEvent.setup()
+    render(
+      <PanelSteps
+        open
+        onOpenChange={() => {}}
+        title="Connect"
+        label="Connect steps"
+        steps={[
+          { label: 'Connect', body: <p>Token</p>, submitLabel: 'Create only', finishes: true },
+          { label: 'Share', body: <p>Share</p> },
+        ]}
+        finishLabel="Share & finish"
+        onFinish={() => {}}
+        result={{ label: 'Done', body: <p>Created.</p> }}
+      />,
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Create only' }))
+    expect(screen.getByText('Created.')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Done' })).toBeTruthy()
+  })
 })

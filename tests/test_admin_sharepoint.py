@@ -2580,6 +2580,7 @@ class TestGenerateCertificate:
         assert stored.startswith(body["certificate_pem"])
         assert len(body["thumbprint_sha1_hex"]) == 40
         assert body["replaced"] is False
+        assert body["filename"] == "cert-generate-conn-sharepoint.cer"
 
         meta = c.get(f"{BASE}/{conn_id}/certificate", headers=_auth(token)).json()
         assert meta["certificate"]["thumbprint_sha1_hex"] == body["thumbprint_sha1_hex"]

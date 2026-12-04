@@ -140,7 +140,11 @@ export function certificateRows(cert: SourceCertificate | null | undefined): Cer
     return rows
   }
   if (cert.thumbprint_x5t)
-    rows.push({ key: 'thumbprint', label: 'Thumbprint', value: cert.thumbprint_x5t })
+    rows.push({
+      key: 'thumbprint',
+      label: 'Thumbprint',
+      value: cert.thumbprint_sha1_hex ?? cert.thumbprint_x5t,
+    })
   if (cert.subject) rows.push({ key: 'subject', label: 'Subject', value: cert.subject })
   if (cert.not_after) {
     const days = cert.expires_in_days ?? 0

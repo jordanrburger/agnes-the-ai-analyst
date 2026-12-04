@@ -192,17 +192,17 @@ change travels, and what hides a document, is in
    ask whoever runs the server.
 2. **Connect.** On [Data sources](/admin/data-sources) choose **Add
    source**, then **SharePoint** and **Continue**. If **Connection method**
-   appears, choose **Connect a SharePoint tenant**. Under **Credential**,
-   keep **Generate certificate**: {{ brand }} creates the key pair, keeps the
-   private key in its vault and offers the public certificate as **Download
-   certificate**.
-   - **No IDs from IT yet:** name the connection and choose **Generate
-     certificate only**. Download the `.cer` and send it to IT. When they send
-     back the IDs, open **Connect SharePoint** again, pick the connection under
-     **Continue an existing connection** and enter them.
-   - **IDs already known:** fill in **Tenant ID** and **Client (application)
-     ID** and choose **Connect**. Download the certificate from the next step.
-     The folder tree loads once IT has uploaded it and granted consent.
+   appears, choose **Connect a SharePoint tenant**. Name the connection and,
+   under **Credential**, keep **Generate certificate**: {{ brand }} creates
+   the key pair, keeps the private key in its vault and downloads only the
+   public certificate (a `.cer` named after the connection) to your computer.
+   - **No IDs from IT yet:** leave **Tenant ID** and **Client (application)
+     ID** empty and choose **Generate certificate**. Send the `.cer` to IT.
+     When they send back the IDs, open **Connect SharePoint** again, pick the
+     connection under **Continue an existing connection** and enter them.
+   - **IDs already known:** fill them in and choose **Connect**. The `.cer`
+     downloads and the next step names it; the folder tree loads once IT has
+     uploaded it and granted consent.
 
    **Upload certificate** is for a client who brings their own certificate and
    private key. **Server certificate** is listed only when the server's
@@ -210,7 +210,8 @@ change travels, and what hides a document, is in
    generated certificate, open the connection, choose **Update…** under
    **Credential** and **Generate new certificate**; the connection stops working
    until IT uploads the new one. **Download certificate** there gets the
-   current one again.
+   current one again, and **Upload your own certificate instead** in the same
+   dialog takes a certificate the client made.
 3. **Scope.** If the app has `Sites.Selected`, add each granted site under
    **Add a site by URL** first. Then tick the sites, libraries or folders to
    index. Each scope you tick in the connect flow becomes its own

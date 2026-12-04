@@ -74,6 +74,7 @@ export interface PanelStep {
   submitLabel?: string
   busyLabel?: string
   alternative?: PanelStepAlternative
+  finishes?: boolean
 }
 
 export interface PanelStepsResult {
@@ -176,6 +177,10 @@ export function PanelSteps({
   const advance = () => {
     if (working || !step) return
     void attempt('validate', step.validate, () => {
+      if (step.finishes && !last) {
+        finish(index, true)
+        return
+      }
       if (!last) {
         setCurrent(index + 1)
         setProgressed(true)

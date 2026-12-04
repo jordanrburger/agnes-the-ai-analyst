@@ -38,6 +38,11 @@ const NEXT_REASON = {
   people: 'Reaches nobody',
 } as const
 
+const CERTIFICATE_WORDS: Record<string, string> = {
+  expiring_soon: 'expiring soon',
+  awaiting_ids: 'waiting for IDs',
+}
+
 export function sourceStatus(s: DataSource): { tone: StatusTone; reason: string } | null {
   if (isDocumentSource(s.source_type)) return null
   if (s.source_type === 'google_drive' || s.source_type === 'confluence_service')
@@ -134,7 +139,11 @@ function fileSourceFacts(s: DataSource): StripFact[] {
         }
       : { label: 'Last run', value: f.crawl_status ?? 'Never run' },
   ]
-  if (f.certificate_status) facts.push({ label: 'Certificate', value: f.certificate_status })
+  if (f.certificate_status)
+    facts.push({
+      label: 'Certificate',
+      value: CERTIFICATE_WORDS[f.certificate_status] ?? f.certificate_status,
+    })
   if (f.collections_no_group)
     facts.push({ label: 'Collections', value: `${f.collections_no_group} shared with nobody` })
   return facts

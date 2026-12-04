@@ -39,6 +39,7 @@ import {
   SP_NAME_MISSING,
   SP_NAME_TAKEN,
   checkSpForm,
+  spGeneratesOnly,
   connectSharePoint,
   crawlFilterText,
   loadSpLevel,
@@ -64,7 +65,7 @@ import {
   type SpSearchMode,
 } from './sharepoint'
 import { ConnectionSaveError } from './snowflake'
-import { CertificateNote, certificateItem } from './SpCertificate'
+import { CertificateLine, CertificateNote, saveCertificate } from './SpCertificate'
 import { DocumentPreparationHelp } from './DocumentSourceFields'
 import {
   LEGACY_GPU_PREPARATION,
@@ -86,6 +87,9 @@ export interface SharePointPanelProps {
 }
 
 const NEW_CONNECTION = '__new__'
+const FIX_NAME = 'Fix the connection name above.'
+const FIX_IDS = 'Fix the tenant and client ID above.'
+const FIELD_SUMMARIES = [FIX_NAME, FIX_IDS]
 const NO_SERVER_CERTIFICATE: string[] = []
 
 const detailOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
@@ -196,7 +200,9 @@ function ConnectBody({
       {chosen === NEW_CONNECTION && (
         <>
           <FormGroup state={nameError ? 'error' : 'default'}>
-            <Label htmlFor="sp-name">Connection name (optional)</Label>
+            <Label htmlFor="sp-name">
+              {form.credential === 'generate' ? 'Connection name' : 'Connection name (optional)'}
+            </Label>
             <TextInput
               id="sp-name"
               value={form.name}
@@ -209,8 +215,7 @@ function ConnectBody({
             ) : (
               form.credential === 'generate' && (
                 <FormGroup.Help>
-                  Needed for Generate certificate only, so you can find the connection again when
-                  the IDs come back.
+                  So you can find the connection again when IT sends back the IDs.
                 </FormGroup.Help>
               )
             )}
@@ -245,8 +250,8 @@ function ConnectBody({
             {form.credential === 'generate' && (
               <FormGroup.Help>
                 The server creates the key pair and keeps the private key in its vault. You download
-                only the public certificate (.cer) for the client&apos;s IT. No IDs yet? Use
-                Generate certificate only and finish the connection later.
+                only the public certificate (.cer) for the client&apos;s IT. No IDs yet? Leave them
+                empty: Generate certificate makes it now and you connect later.
               </FormGroup.Help>
             )}
           </FormGroup>
@@ -563,16 +568,16 @@ export function SharePointPanel({
     if (message === SP_IDS_REQUIRED || message === SP_IDS_HALF) {
       setIdentityError(
         message === SP_IDS_REQUIRED && form.credential === 'generate'
-          ? 'Fill in both IDs to connect, or leave them empty and choose Generate certificate only.'
+          ? 'Fill in both IDs, or leave both empty to generate the certificate now and connect later.'
           : message,
       )
       document.getElementById(form.tenantId.trim() ? 'sp-client' : 'sp-tenant')?.focus()
-      return 'Fix the tenant and client ID above.'
+      return FIX_IDS
     }
     if (message !== SP_NAME_MISSING && message !== SP_NAME_TAKEN) return message
     setNameError(message)
     document.getElementById('sp-name')?.focus()
-    return 'Fix the connection name above.'
+    return FIX_NAME
   }
 
   const saveNew = async (
@@ -590,7 +595,10 @@ export function SharePointPanel({
       const saved = createdId
         ? { id: createdId, certificate: await storeSpCredential(client, createdId, form) }
         : await connectSharePoint(client, form)
-      if (saved.certificate) setCertificate(saved.certificate)
+      if (saved.certificate) {
+        setCertificate(saved.certificate)
+        saveCertificate(saved.certificate.filename, saved.certificate.certificate_pem)
+      }
       setCreatedId(saved.id)
       onSaved(saved.id)
       setCredentialPending(false)
@@ -930,13 +938,16 @@ export function SharePointPanel({
         onRetryServerCredentials={() => void serverCredentials.refetch({ cancelRefetch: false })}
       />
     ),
-    submitLabel: chosen === NEW_CONNECTION ? 'Connect' : 'Continue to scope',
-    busyLabel: 'Connecting…',
-    validate: connect,
-    alternative:
-      chosen === NEW_CONNECTION && form.credential === 'generate'
-        ? { label: 'Generate certificate only', busyLabel: 'Generating…', run: generateOnly }
-        : undefined,
+    submitLabel:
+      chosen !== NEW_CONNECTION
+        ? 'Continue to scope'
+        : spGeneratesOnly(form)
+          ? 'Generate certificate'
+          : 'Connect',
+    busyLabel: chosen === NEW_CONNECTION && spGeneratesOnly(form) ? 'Generating…' : 'Connecting…',
+    validate: chosen === NEW_CONNECTION && spGeneratesOnly(form) ? generateOnly : connect,
+    finishes: chosen === NEW_CONNECTION && spGeneratesOnly(form),
+    clearsError: (message) => FIELD_SUMMARIES.includes(message),
   }
 
   const scopeStep: PanelStep = {
@@ -947,6 +958,7 @@ export function SharePointPanel({
           Pick the sites, libraries or folders to index. Each one becomes its own collection in the
           Library.
         </p>
+        {certificate && <CertificateLine certificate={certificate} />}
         <Note
           items={[
             {
@@ -964,7 +976,6 @@ export function SharePointPanel({
                 'A site that defines a custom permission level without “Open Items” is not hidden either. SharePoint may report that level as read. The connection’s document-permissions panel lists such sites after the first walk.',
             },
             ...proposalItems,
-            ...(certificate ? [certificateItem(certificate)] : []),
           ]}
         />
         {scopes.isPending ? (

@@ -9,7 +9,12 @@ from pydantic import BaseModel
 from app.api.admin_sharepoint import _require_sharepoint_enabled, _sharepoint_connection_or_404
 from app.auth.access import require_admin
 from connectors.sharepoint.graph_client import certificate_metadata, generate_certificate
-from connectors.sharepoint.settings import SharePointSettingsError, resolve_sharepoint_settings, stored_certificate_pem
+from connectors.sharepoint.settings import (
+    SharePointSettingsError,
+    certificate_filename,
+    resolve_sharepoint_settings,
+    stored_certificate_pem,
+)
 from src.audit_helpers import log_safe
 from src.repositories import connection_secrets_repo
 
@@ -37,9 +42,9 @@ def certificate(connection_id: str, _user: dict = Depends(require_admin)) -> dic
     except SharePointSettingsError as exc:
         stored = stored_certificate_pem(row)
         if stored:
-            return certificate_metadata(stored)
+            return {**certificate_metadata(stored), "filename": certificate_filename(row)}
         return {"certificate": None, "reason": f"sharepoint_cert_unresolved: {exc}"}
-    return certificate_metadata(settings.private_key)
+    return {**certificate_metadata(settings.private_key), "filename": certificate_filename(row)}
 
 
 class GenerateCertificateBody(BaseModel):
@@ -109,7 +114,7 @@ async def generate_connection_certificate(
     )
     return GeneratedCertificate(
         certificate_pem=certificate_pem,
-        filename=f"agnes-sharepoint-{connection_id}.cer",
+        filename=certificate_filename(row),
         thumbprint_sha1_hex=metadata.get("thumbprint_sha1_hex"),
         thumbprint_x5t=metadata.get("thumbprint_x5t"),
         subject=metadata.get("subject"),

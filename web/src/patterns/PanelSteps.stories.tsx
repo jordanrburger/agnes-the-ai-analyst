@@ -104,6 +104,36 @@ function ConnectWizard() {
   )
 }
 
+function FinishesEarlyWizard() {
+  const [open, setOpen] = useState(true)
+  const [token, setToken] = useState('')
+  return (
+    <PanelSteps
+      open={open}
+      onOpenChange={setOpen}
+      title="Add a data source"
+      label="Data source steps"
+      steps={[
+        {
+          label: 'Connect',
+          submitLabel: token.trim() ? 'Connect' : 'Create only',
+          finishes: !token.trim(),
+          body: (
+            <FormGroup>
+              <Label htmlFor="story-early-token">Token (optional)</Label>
+              <TextInput id="story-early-token" value={token} onValueChange={setToken} />
+            </FormGroup>
+          ),
+        },
+        { label: 'Share', body: <p>Pick the groups that can read the tables.</p> },
+      ]}
+      finishLabel="Share & finish"
+      onFinish={() => wait(600)}
+      result={{ label: 'Done', body: <p>Saved. Add the token later to finish connecting.</p> }}
+    />
+  )
+}
+
 const meta = {
   title: 'Patterns/PanelSteps',
   component: PanelStepsIndicator,
@@ -123,6 +153,10 @@ export const Wizard: Story = {
 
 export const AsyncStepsWithResult: Story = {
   render: () => <ConnectWizard />,
+}
+
+export const PrimaryFinishesEarly: Story = {
+  render: () => <FinishesEarlyWizard />,
 }
 
 export const IndicatorInProgress: Story = {}

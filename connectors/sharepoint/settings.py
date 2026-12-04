@@ -33,6 +33,8 @@ from __future__ import annotations
 import base64
 import logging
 import os
+import re
+import unicodedata
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
@@ -204,6 +206,14 @@ def server_certificate_envs() -> list[str]:
     names = sorted(name for name in get_allowed_config_secret_envs() if is_config_secret_env_allowed(name))
     usable = [name for name in names if _usable_certificate(os.environ.get(name) or "")]
     return sorted(usable, key=lambda name: name != SHAREPOINT_CERT_PRIVATE_KEY_ENV)
+
+
+def certificate_filename(connection: Dict[str, Any]) -> str:
+    name = unicodedata.normalize("NFKD", str(connection.get("name") or "")).encode("ascii", "ignore").decode()
+    stem = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:60].strip("-")
+    if not stem:
+        return f"agnes-sharepoint-{connection.get('id') or 'connection'}.cer"
+    return f"{stem}.cer" if "sharepoint" in stem else f"{stem}-sharepoint.cer"
 
 
 def stored_certificate_pem(connection: Dict[str, Any]) -> str:

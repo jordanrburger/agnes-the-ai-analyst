@@ -28071,6 +28071,7 @@ class SourceCertificate(BaseModel):
     status: str | None = None
     metadata_reason: str | None = None
     certificate_pem: str | None = None
+    filename: str | None = None
 
 
 class RejectionDoc(BaseModel):

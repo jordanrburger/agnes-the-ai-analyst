@@ -323,9 +323,10 @@ _SPECS: Dict[str, ConnectionSpec] = {
         required=("tenant_id", "client_id"),
         optional=("auth_method",),
         hints={"auth_method": "certificate | client_secret (default certificate)"},
-        secret_help="agnes admin connection secret <id> --from-file cert.pem  "
-        "(the certificate AND its private key in one PEM), or the Entra client secret "
-        "for auth_method=client_secret",
+        secret_help="agnes admin sharepoint certificate generate <id>  (the server makes the key "
+        "pair and writes only the public .cer for IT; works before tenant_id/client_id), or "
+        "agnes admin connection secret <id> --from-file cert.pem for your own certificate AND its "
+        "private key in one PEM, or the Entra client secret for auth_method=client_secret",
     ),
     "google_drive": ConnectionSpec(
         "google_drive",

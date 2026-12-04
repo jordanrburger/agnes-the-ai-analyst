@@ -167752,6 +167752,17 @@
             ],
             "title": "Expires In Days"
           },
+          "filename": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filename"
+          },
           "metadata_reason": {
             "anyOf": [
               {

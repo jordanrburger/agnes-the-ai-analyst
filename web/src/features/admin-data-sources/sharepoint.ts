@@ -115,7 +115,11 @@ export function pemCheck(pem: string): { ok: boolean; text: string } | null {
       }
 }
 
+export const spGeneratesOnly = (form: SpForm): boolean =>
+  form.credential === 'generate' && !form.tenantId.trim() && !form.clientId.trim()
+
 export function checkSpForm(form: SpForm): string | null {
+  if (form.credential === 'generate' && !form.name.trim()) return SP_NAME_MISSING
   const identity = checkSpIdentity(form)
   if (identity) return identity
   if (form.credential === 'upload') {
