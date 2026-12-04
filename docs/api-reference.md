@@ -2345,6 +2345,7 @@ window, use `GET /export`.
 - /api/admin/telemetry/route-compare/{job_id}
 - /api/admin/telemetry/shadow-runs
 - /api/admin/telemetry/summary
+- /api/admin/telemetry/web-events
 - /api/admin/telemetry/web-journeys
 
   `llm-cost`, `llm-calls` and `feedback` are the LLM observability read
@@ -2445,6 +2446,8 @@ window, use `GET /export`.
   `notes` rather than shown on a handful of points. Admin-only,
   Postgres-backed only (typed `501` on the frozen DuckDB backend), mirrored
   by `agnes admin telemetry web-journeys`.
+
+  `GET /api/admin/telemetry/web-events?window=1d|7d|30d&user=&limit=` (defaults `7d`, `20`; `limit` 1-200) reads the browser activity the pages report (see [`observability.md`](observability.md) → *Browser activity*): `pages`, `exits`, `errors`, `actions`, `load`, and `timeline` (that person's events, newest first, 200 at most) when `user` is an email or user id; an unknown user is `404`. Admin-only, Postgres-backed only (typed `501` otherwise), audited as `usage.web_events`, mirrored by `agnes admin telemetry web-events`.
 ### `/api/admin/conversations/corpus` — Conversation corpus export (evaluation, design 2026-09-08 §3.12)
 
 One COMPLETE record per chat session (every surface), for an evaluation pipeline —
@@ -14908,9 +14911,9 @@ fanned out into group members' installs and cannot be uninstalled
 
 ### `/api/telemetry` — Client-side telemetry ingest
 
-- /api/telemetry/client-errors
+- /api/telemetry/web-events
 
-  `POST /api/telemetry/client-errors` takes 1-20 browser errors per call (script error, rejected promise, failed request: kind, truncated message, script location, HTTP status, page path without query string) and writes one `client_error` log record per entry. It stores nothing and carries no user or session id. Same auth as the chat API (restricted principals refused), rate limited (30/minute), `extra="forbid"`, `204` on success. `client_diag.js` sends each distinct entry once, at most 20 per page load. See [`observability.md`](observability.md) → *Browser errors in the log*.
+  `POST /api/telemetry/web-events` takes 1-50 browser events per call (`kind` `pageview`, `action`, `error` or `timing`, the page `path`, a random per-page-load `visit` id, and optional `name`, `detail`, `status`, `duration_ms`). Any signed-in user may call it (restricted principals are refused), it is rate limited (60/minute), `extra="forbid"`, and always answers `204`. Every `error` event is written to the log as an anonymous `client_error` record. On Postgres with `features.web_journey_metrics` on, all events are stored with the caller's user id (table `web_events`, retention `retention.web_journeys_days`); otherwise the response carries `X-Agnes-Web-Events: errors-only` and nothing is stored. See [`observability.md`](observability.md) → *Browser activity*.
 - /api/telemetry/web-journeys
 
   `POST /api/telemetry/web-journeys` is the client-side half of #2951 phase
