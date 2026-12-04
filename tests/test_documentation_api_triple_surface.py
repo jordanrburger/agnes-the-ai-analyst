@@ -4585,6 +4585,13 @@ _EXEMPT: dict[str, str] = {
         "reason an agent has no browser to instrument. The admin-facing "
         "aggregate read is the triple-surface-classified sibling right above."
     ),
+    "/api/telemetry/client-errors": (
+        "the browser's automatic report of its own errors and failed requests "
+        "— an instrumentation POST fired by client_diag.js, never a user- or "
+        "agent-invoked action. No CLI surface (a terminal has no page to fail) "
+        "and no MCP tool (an agent has no browser). An admin reads the "
+        "records in the instance log."
+    ),
     "/api/admin/prompts/{kind}": _PROMPTS_REASON,
     "/api/admin/prompts/{kind}/source": _PROMPTS_REASON,
     "/api/admin/prompts/{kind}/bind-git": _PROMPTS_REASON,

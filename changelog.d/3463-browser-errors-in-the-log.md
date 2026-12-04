@@ -1,0 +1,2 @@
+### Added
+- The browser now reports the errors and failed requests it collects (script errors, rejected promises, failed API calls) to the server, which writes one `client_error` record per entry to the instance log. An admin can find them in Cloud Logging or Datadog without waiting for a user to file a report. The record carries the page path without its query string, a truncated message and the HTTP status, and no user or session id. Page-by-page flow is not recorded.

@@ -1354,6 +1354,7 @@ POSTURE: dict[str, str] = {
     # of numbers per sample; there's nothing an admin needs to see PER
     # request beyond what the aggregate read below already answers.
     "POST /api/telemetry/web-journeys": "exempt:noise",
+    "POST /api/telemetry/client-errors": "exempt:noise",
     "POST /api/otlp/v1/{signal}": "exempt:noise",
     "PUT /api/admin/telemetry/identities/{identity_id}": "telemetry.identity.assign",
     "DELETE /api/admin/telemetry/identities/{identity_id}": "telemetry.identity.unassign",

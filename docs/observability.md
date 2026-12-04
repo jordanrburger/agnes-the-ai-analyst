@@ -1172,6 +1172,10 @@ and the Gemini runtime (`connectors/llm/runtime.py`) constructs
 `create_vertex_client` or `create_async_vertex_client`, whose HTTP client sets
 the label headers on every request. Aliases and other indirection are left to review.
 
+## Browser errors in the log
+
+The page keeps the last 20 browser errors and failed requests in memory for the "Report a problem" dialog (`app/web/static/js/client_diag.js`) and also posts each distinct one, at most 20 per page load, to `POST /api/telemetry/client-errors`. The server writes one record per entry with `event: client_error`, `client_error_kind` (`error`, `rejection`, `fetch`), `client_error_message`, `client_error_source`, `client_error_status` and `client_error_path`. The path has no query string and the record has no user or session id. Find them in Cloud Logging with `jsonPayload.event="client_error"`, or in Datadog on `@event:client_error`. Page-by-page flow and session replay are not recorded.
+
 ## Web journey metrics — client-measured, no content, no user id
 
 Phase 1 of #2951: the browser measures four web-chat journeys and posts

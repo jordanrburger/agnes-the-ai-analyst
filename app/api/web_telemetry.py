@@ -13,6 +13,7 @@ see, only the aggregate the read endpoint already answers.
 
 from __future__ import annotations
 
+import logging
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Request
@@ -24,6 +25,8 @@ from app.switches import switch_value
 from src.repositories import RequiresPostgresBackend, use_pg, web_journeys_repo
 
 router = APIRouter(prefix="/api/telemetry", tags=["telemetry"])
+
+logger = logging.getLogger(__name__)
 
 #: The four journeys the client is allowed to report — anything else is a
 #: 422 (pydantic ``Literal``), never silently stored under a new label.
@@ -83,4 +86,59 @@ async def ingest_web_journeys(
     if not switch_value("web_journey_metrics"):
         return
     web_journeys_repo().record([s.model_dump() for s in body.samples])
+    return
+
+
+ClientErrorKind = Literal["error", "rejection", "fetch"]
+
+_MAX_ERRORS_PER_REQUEST = 20
+_MAX_TEXT = 300
+
+
+class ClientErrorIn(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    kind: ClientErrorKind
+    message: str = Field(max_length=_MAX_TEXT)
+    source: str | None = Field(default=None, max_length=_MAX_TEXT)
+    status: int | None = Field(default=None, ge=0, le=999)
+    path: str = Field(max_length=_MAX_TEXT)
+
+
+class ClientErrorsIn(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    errors: list[ClientErrorIn] = Field(min_length=1, max_length=_MAX_ERRORS_PER_REQUEST)
+
+
+@router.post("/client-errors", status_code=204)
+@_rate_limiter.limit("30/minute")
+async def ingest_client_errors(
+    request: Request,
+    body: ClientErrorsIn,
+    user: dict = Depends(require_chat_access),
+) -> None:
+    """Log browser errors and failed requests the page already collected.
+
+    One ``event: client_error`` log record per entry, so the instance's log
+    pipeline (Cloud Logging, Datadog) answers "which errors do users hit"
+    without a new table. The record carries the page path (no query string),
+    the error kind, a truncated message, the script location and the HTTP
+    status of a failed request. It carries no user id, no session id and no
+    message content. A restricted principal is refused like every other
+    chat-adjacent write.
+    """
+    _reject_restricted_principal(user, "record browser errors")
+    for e in body.errors:
+        logger.warning(
+            "client_error",
+            extra={
+                "event": "client_error",
+                "client_error_kind": e.kind,
+                "client_error_message": e.message,
+                "client_error_source": e.source,
+                "client_error_status": e.status,
+                "client_error_path": e.path,
+            },
+        )
     return

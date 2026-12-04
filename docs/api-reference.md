@@ -14908,6 +14908,9 @@ fanned out into group members' installs and cannot be uninstalled
 
 ### `/api/telemetry` — Client-side telemetry ingest
 
+- /api/telemetry/client-errors
+
+  `POST /api/telemetry/client-errors` takes 1-20 browser errors per call (script error, rejected promise, failed request: kind, truncated message, script location, HTTP status, page path without query string) and writes one `client_error` log record per entry. It stores nothing and carries no user or session id. Same auth as the chat API (restricted principals refused), rate limited (30/minute), `extra="forbid"`, `204` on success. `client_diag.js` sends each distinct entry once, at most 20 per page load. See [`observability.md`](observability.md) → *Browser errors in the log*.
 - /api/telemetry/web-journeys
 
   `POST /api/telemetry/web-journeys` is the client-side half of #2951 phase

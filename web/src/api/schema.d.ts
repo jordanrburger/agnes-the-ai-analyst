@@ -22063,6 +22063,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/telemetry/client-errors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["ingest_client_errors_api_telemetry_client_errors_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/telemetry/web-journeys": {
         parameters: {
             query?: never;
@@ -36417,6 +36433,16 @@ export interface components {
         };
         ClearStopResponse: {
             stop: components["schemas"]["ShareStop"];
+        };
+        ClientErrorIn: {
+            kind: "error" | "rejection" | "fetch";
+            message: string;
+            path: string;
+            source?: string | null;
+            status?: number | null;
+        };
+        ClientErrorsIn: {
+            errors: components["schemas"]["ClientErrorIn"][];
         };
         ClientIdentityList: {
             identities: components["schemas"]["ClientIdentityRow"][];
@@ -132785,6 +132811,49 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["TelegramVerifyResponse"];
                 };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ingest_client_errors_api_telemetry_client_errors_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClientErrorsIn"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             401: {
                 headers: {

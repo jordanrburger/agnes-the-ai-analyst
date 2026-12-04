@@ -188,3 +188,40 @@ def test_rejects_a_restricted_principal(client: TestClient, fake_repo: _Recordin
     r = client.post(ENDPOINT, json={"samples": [_sample()]})
     assert r.status_code == 403, r.text
     assert fake_repo.calls == []
+
+
+CLIENT_ERRORS = "/api/telemetry/client-errors"
+
+
+def _client_error(**overrides) -> dict:
+    body = {"kind": "fetch", "message": "GET /api/x", "status": 500, "path": "/chat"}
+    body.update(overrides)
+    return body
+
+
+def test_client_errors_are_logged_without_identity(caplog):
+    import logging
+
+    client = _client()
+    with caplog.at_level(logging.WARNING, logger="app.api.web_telemetry"):
+        r = client.post(CLIENT_ERRORS, json={"errors": [_client_error()]})
+    assert r.status_code == 204
+    rec = next(x for x in caplog.records if getattr(x, "event", "") == "client_error")
+    assert rec.client_error_kind == "fetch"
+    assert rec.client_error_status == 500
+    assert rec.client_error_path == "/chat"
+    assert TEST_USER["email"] not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"errors": []},
+        {"errors": [_client_error(kind="other")]},
+        {"errors": [_client_error(extra="x")]},
+        {"errors": [_client_error(message="x" * 301)]},
+        {"errors": [_client_error()] * 21},
+    ],
+)
+def test_client_errors_reject_bad_bodies(body):
+    assert _client().post(CLIENT_ERRORS, json=body).status_code == 422
