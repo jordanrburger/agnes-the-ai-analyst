@@ -93,14 +93,14 @@ export function WorksWithCard({
       <OverflowMenu
         label="Add to this agent"
         trigger={
-          <ButtonInline color="link" type="button">
+          <ButtonInline color="link" type="button" className="pattern-hit">
             Add
           </ButtonInline>
         }
         items={addItems}
       />
     ) : only ? (
-      <ButtonInline color="link" onClick={only.onSelect}>
+      <ButtonInline color="link" className="pattern-hit" onClick={only.onSelect}>
         Add
       </ButtonInline>
     ) : undefined

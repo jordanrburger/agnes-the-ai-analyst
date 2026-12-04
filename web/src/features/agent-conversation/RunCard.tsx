@@ -2,6 +2,8 @@ import { Button, ButtonInline } from '@keboola/design'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ConfirmAction, Note, ResourceChip, StatusMark, type NoteAction } from '../../patterns'
 import { ProseBlock } from '../../patterns/ProseView'
+import { focusedBelowClip } from '../../patterns/ReadMore'
+import { announceScroll } from '../chat/useStickToBottom'
 import { STATUS_WORDS, runStatus } from '../../patterns/statusWords'
 import type { ApiClient } from '../../api/client'
 import { useCardFix, type CardFix } from '../agent-fixes/useCardFix'
@@ -106,6 +108,7 @@ function Runs({
 
 export const LONG_REPORT_CHARS = 600
 const CLAMP_PX = 240
+const FADE_START_PX = 160
 
 function Findings({
   card,
@@ -141,7 +144,17 @@ function Findings({
         <div
           ref={body}
           className={clamped ? 'run-card__body run-card__body--clamped' : 'run-card__body'}
-          inert={clamped || undefined}
+          onFocus={(event) => {
+            const el = body.current
+            const target = event.target
+            if (!clamped || !el || !focusedBelowClip(el, target, FADE_START_PX)) return
+            el.scrollTop = 0
+            setOpen(true)
+            requestAnimationFrame(() => {
+              announceScroll(target)
+              target.scrollIntoView({ block: 'nearest' })
+            })
+          }}
         >
           <ProseBlock source={text} />
         </div>
