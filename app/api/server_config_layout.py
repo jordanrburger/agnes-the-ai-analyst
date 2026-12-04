@@ -7454,7 +7454,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Knowledge Graph",
         "tier": "advanced",
         "help": "Collections search can answer how many documents a person can read mention a word or phrase, "
-        "with up to 50 of them and one passage each. It counts mentions, not what a document is about. Off by default.",
+        "with up to 50 of them and one passage each. It counts mentions, not what a document is about. On by default.",
         "control": "toggle",
     },
     "features.collections_search_index": {
